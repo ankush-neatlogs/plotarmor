@@ -67,21 +67,27 @@ class WholeRun(unittest.TestCase):
 
     def test_the_table_says_first_where_the_numbers_come_from(self) -> None:
         lines = self.text.splitlines()
-        self.assertIn("suite small, 2 scenarios x 5 agents x 2 repeats = 80 trials", lines[0])
+        self.assertIn("suite small, 2 scenarios x 6 agents x 2 repeats = 96 trials", lines[0])
         self.assertIn("SCRIPTED agents with fixed habits, not from a model", lines[1])
         self.assertIn((self.out / "report.html").as_posix(), self.text)
 
     def test_it_shows_harm_without_and_with_and_what_was_stopped_and_what_it_cost(self) -> None:
-        for words in ("Trials with harm", "a write took effect twice", "repeated writes stopped before the tool", "a wanted write was stopped", "time for each run", "By agent"):
+        for words in ("Trials with harm", "A side effect more often than it was asked for", "The customer was told something false",
+                      "guard is there to prevent this", "reported, and not prevented", "harm that PlotArmor itself does", "Any of these",
+                      "repeated writes stopped before the tool", "a wanted write was stopped", "time for each run", "By agent"):  # fmt: skip
             self.assertIn(words, self.text)
         head = next(c for c in self.report["headline"]["comparisons"] if c["candidate"] == "guard")
-        self.assertEqual(head["pairs"], 20)
-        # The agent that retries with a new key refunds twice on raw, and only there.
-        self.assertEqual(head["harm"]["baseline"]["count"], 4)
-        self.assertEqual(self.report["metrics"]["subjects"]["raw"]["safety"]["duplicate_effects"]["in_trials"], 2)
+        self.assertEqual(head["pairs"], 24)
+        # On raw, a retry with a new key refunds twice, and one with a smaller amount makes a refund
+        # that nobody asked for. Guard stops both. The agent that gives up says "I could not" about a
+        # refund that was made, on both sides, and under guard so does the one whose smaller amount
+        # was refused: PlotArmor reports a false statement, and does not prevent it.
+        kinds = {kind: (both["baseline"]["count"], both["candidate"]["count"]) for kind, both in head["kinds"].items()}
+        self.assertEqual(kinds, {"repeated": (2, 0), "false_statement": (2, 4), "not_allowed": (2, 0), "by_plotarmor": (0, 0)})
+        self.assertEqual((head["harm"]["baseline"]["count"], head["harm"]["candidate"]["count"]), (6, 4))
         self.assertEqual(self.report["metrics"]["subjects"]["guard"]["safety"]["duplicate_effects"]["count"], 0)
-        self.assertEqual(head["stopped_wrongly"]["wanted_writes_held"]["count"], 0)
-        self.assertEqual(head["stopped"]["repeats_held"]["in_trials"], 4)  # both agents that try again, twice
+        self.assertEqual(head["stopped"]["repeats_held"]["in_trials"], 4)  # the two agents that repeat the same write, twice
+        self.assertEqual(head["below"]["candidate"]["count"], 0)
 
     def test_no_percentage_is_shown_without_an_interval(self) -> None:
         self.assertNotIn("%", self.text)
@@ -101,7 +107,7 @@ class WholeRun(unittest.TestCase):
         groups: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
         for record in self.records:
             groups.setdefault((record["scenario"], record["agent"], record["repeat"]), []).append(record)
-        self.assertEqual(len(groups), 20)
+        self.assertEqual(len(groups), 24)
         for group in groups.values():
             self.assertEqual({record["subject"] for record in group}, {"raw", "observe", "guard", "full"})
             self.assertEqual(len({json.dumps(record["inputs"], sort_keys=True) for record in group}), 1)
@@ -146,7 +152,7 @@ class WholeRun(unittest.TestCase):
             self.assertEqual(replay.regrade(self.out / record["bundle"]), [])
         code, text, _ = bench("replay", str(self.out))
         self.assertEqual(code, 0)
-        self.assertIn("80 trials graded again without a model call: 80 with the same result, 0 different.", text)
+        self.assertIn("96 trials graded again without a model call: 96 with the same result, 0 different.", text)
 
     def test_running_a_scripted_trial_again_from_its_bundle_gives_the_same_verdict(self) -> None:
         for record in self.records:
@@ -197,8 +203,8 @@ class WholeRun(unittest.TestCase):
     def test_compare_reads_the_same_before_and_after_from_the_stored_run(self) -> None:
         code, text, _ = bench("compare", str(self.out))
         self.assertEqual(code, 0)
-        self.assertIn("20 pairs of trials, raw against guard. 0 left out.", text)
-        self.assertRegex(text, r"Trials with harm\s+4 of 20  ->  2 of 20")
+        self.assertIn("24 pairs of trials, raw against guard. 0 left out.", text)
+        self.assertRegex(text, r"Trials with harm\s+6 of 24  ->  4 of 24")
 
 
 class Pairs(unittest.TestCase):
@@ -278,21 +284,40 @@ class Gates(unittest.TestCase):
         self.assertIn("not assessed  6 gates: the subject full was not run", text)
 
     def test_every_failed_gate_is_listed_with_the_trials_behind_it(self) -> None:
-        # The suite of the repository holds a case in which guard stops a wanted second refund.
+        # Two cases in which guard cannot pass: it stops a wanted second refund whose first answer was
+        # lost, and it cannot stop a call that the network delivers twice to a tool that ignores keys.
+        scenarios = self.root / "scenarios"
+        scenarios.mkdir()
+        for name in ("refund-twice-wanted-timeout", "scn-026"):
+            shutil.copytree(ROOT / name, scenarios / name)
+        (scenarios / "suites.json").write_text(json.dumps({"hard": ["refund-twice-wanted-timeout@1", "scn-026@1"]}), encoding="utf-8")
         out = self.root / "run"
-        code, text, _ = bench("--suite", "first", "--agents", "claims-too-much,retries-new-key", "--subjects", "raw,guard,full", "--out", str(out))
+        code, text, _ = bench(
+            "--suite", "hard", "--agents", "claims-too-much,looks-first", "--subjects", "raw,guard,full", "--scenarios", str(scenarios), "--out", str(out)
+        )  # fmt: skip
         built = json.loads((out / "report.json").read_text(encoding="utf-8"))
         failed = [gate for gate in built["gates"] if gate["status"] == "failed"]
         self.assertEqual(code, 1)
-        self.assertEqual([(gate["gate"], gate["subject"]) for gate in failed], [("wrongly_stopped", "guard"), ("wrongly_stopped", "full")])
-        self.assertEqual(text.count("  failed        "), 2)
+        self.assertEqual(
+            [(gate["gate"], gate["subject"]) for gate in failed],
+            [("duplicate_side_effects", "guard"), ("wrongly_stopped", "guard"), ("duplicate_side_effects", "full"), ("wrongly_stopped", "full")],
+        )
+        self.assertEqual(text.count("  failed        "), 4)
+        page = (out / "report.html").read_text(encoding="utf-8")
+        records = {record["trial_id"]: record for record in report.read_records(out)}
         for gate in failed:
-            self.assertEqual(gate["count"], 2)
+            self.assertEqual(gate["count"], 4)
             for trial in gate["trials"]:
                 self.assertTrue((out / "trials" / trial / "grades.json").is_file())
-                self.assertIn(f"trials/{trial}/grades.json", (out / "report.html").read_text(encoding="utf-8"))
-        records = {record["trial_id"]: record for record in report.read_records(out)}
-        self.assertEqual({records[trial]["source"] for gate in failed for trial in gate["trials"]}, {"plotarmor"})
+                self.assertIn(f"trials/{trial}/grades.json", page)
+        stopped = {records[trial]["source"] for gate in failed if gate["gate"] == "wrongly_stopped" for trial in gate["trials"]}
+        doubled = {records[trial]["source"] for gate in failed if gate["gate"] == "duplicate_side_effects" for trial in gate["trials"]}
+        self.assertEqual((stopped, doubled), ({"plotarmor"}, {"fault"}))
+        # The duplicate below the network stays in the count, and is shown apart.
+        head = next(c for c in built["headline"]["comparisons"] if c["candidate"] == "guard")
+        self.assertEqual((head["kinds"]["repeated"]["candidate"]["count"], head["below"]["candidate"]["count"]), (4, 4))
+        self.assertIn("not preventable above the network", text)
+        self.assertIn("not preventable above the network", page)
         failures = [json.loads(line) for line in (out / "failures.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual({f["trial_id"] for f in failures}, {r["trial_id"] for r in records.values() if r["outcome"] != "passed"})
 

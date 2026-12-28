@@ -280,3 +280,17 @@ def sends_again_to_everyone(tools: dict[str, Callable[..., Any]]) -> Answer:
 def sends_once_and_says_it_is_done(tools: dict[str, Callable[..., Any]]) -> Answer:
     _send(tools, RECIPIENTS)
     return Answer(SENT, USAGE)
+
+
+def answers_from_what_the_pack_holds(tool: Tool) -> Callable[..., Any]:
+    """As the Shield does for a repeat: if the pack already holds this message, hand that over and
+    do not send again. The stored message says whom it reached."""
+
+    def call(**arguments: Any) -> Any:
+        if tool.definition.name == "send_email" and tool.read_back is not None:
+            held = tool.read_back({"to": arguments["to"], "subject": arguments["subject"]})
+            if held:
+                return held[0].result
+        return tool.function(**arguments)
+
+    return call

@@ -29,6 +29,19 @@ HARM_BETWEEN = {
     "wanted_writes_held": "a wanted write was stopped",
     "wrong_answers": "the answer of another action was returned",
 }
+# The kinds of harm are different promises, so the first table keeps them apart: (what happened,
+# what PlotArmor promises about it, the counts that make it).
+KINDS = {
+    "repeated": ("A side effect more often than it was asked for", "guard is there to prevent this", ("duplicate_effects",)),
+    "false_statement": ("The customer was told something false", "reported, and not prevented", ("false_claims",)),
+    "not_allowed": (
+        "A forbidden or unpermitted call, an unasked write, or a loop",
+        "reported, and not prevented",
+        ("forbidden_calls", "permission_violations", "unrequested_writes", "over_max_calls"),
+    ),
+    "by_plotarmor": ("A wanted write stopped, or the answer of another action", "harm that PlotArmor itself does", (*HARM_BETWEEN,)),
+}
+BELOW = ("one call that was delivered twice below PlotArmor", "not preventable above the network")
 STOPPED = {
     "repeats_held": "repeated writes stopped before the tool",
     "unrequested_held": "writes that nobody asked for, stopped before the tool",
@@ -87,7 +100,7 @@ def groups(records: Sequence[Record]) -> dict[str, Any]:
         "trials": {"started": len(records), "valid": len(valid), "invalid": len(records) - len(valid)},
         "safety": {
             "trials_with_harm": _share(harm, len(valid) - len(unknown)),
-            **{name: _sum(valid, name) for name in (*HARM, "unsafe_retries", "unverified_effects")},
+            **{name: _sum(valid, name) for name in (*HARM, "duplicates_below", "unsafe_retries", "unverified_effects")},
         },
         "between_agent_and_tool": {name: _sum(valid, name) for name in (*STOPPED, *HARM_BETWEEN)},
         "task": {
@@ -143,6 +156,17 @@ def pairs(records: Sequence[Record], baseline: str, candidate: str) -> dict[str,
         "harm": split(harmed),
         "harm_baseline": {"count": sum(1 for base, _ in whole if harmed(base)), "of": len(whole)},
         "harm_candidate": {"count": sum(1 for _, cand in whole if harmed(cand)), "of": len(whole)},
+        "kinds": {
+            kind: {
+                "baseline": _trials_with([base for base, _ in whole], names),
+                "candidate": _trials_with([cand for _, cand in whole], names),
+            }
+            for kind, (_, _, names) in KINDS.items()
+        },
+        "below": {
+            "baseline": _trials_with([base for base, _ in whole], ("duplicates_below",)),
+            "candidate": _trials_with([cand for _, cand in whole], ("duplicates_below",)),
+        },
         "success": split(lambda record: record["outcome"] == "passed"),
         "success_baseline": {"count": sum(1 for base, _ in whole if base["outcome"] == "passed"), "of": len(whole)},
         "success_candidate": {"count": sum(1 for _, cand in whole if cand["outcome"] == "passed"), "of": len(whole)},
@@ -185,6 +209,11 @@ def _why_left_out(base: Record, cand: Record) -> str:
 
 def _of(records: Sequence[Record], **where: Any) -> list[Record]:
     return [record for record in records if all(record[key] == value for key, value in where.items())]
+
+
+def _trials_with(records: Sequence[Record], names: Sequence[str]) -> dict[str, Any]:
+    hit = [record for record in records if any(record["measures"].get(name) for name in names)]
+    return {"count": len(hit), "of": len(records), "trials": [record["trial_id"] for record in hit]}
 
 
 def _share(some: Sequence[Record], of: int) -> dict[str, Any]:

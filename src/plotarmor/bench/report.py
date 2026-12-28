@@ -103,6 +103,8 @@ def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[
                 "pairs": found["pairs"],
                 "left_out": len(found["left_out"]),
                 "harm": {"baseline": found["harm_baseline"], "candidate": found["harm_candidate"], "prevented": found["harm"]["only_baseline"]["count"], "added": found["harm"]["only_candidate"]["count"]},
+                "kinds": found["kinds"],
+                "below": found["below"],
                 "success": {"baseline": found["success_baseline"], "candidate": found["success_candidate"], "gained": found["success"]["only_candidate"]["count"], "lost": found["success"]["only_baseline"]["count"]},
                 "stopped": {name: after["between_agent_and_tool"][name] for name in metrics.STOPPED},
                 "stopped_wrongly": {name: after["between_agent_and_tool"][name] for name in metrics.HARM_BETWEEN},
@@ -152,15 +154,15 @@ def table(report: Mapping[str, Any]) -> str:
         lines.append(f"The benchmark itself failed in {counts['invalid']} trials, {counts['ran_again']} ran again, {counts['not_comparable']} cannot be compared.")
     for compared in head["comparisons"]:
         base, cand = compared["baseline"], compared["candidate"]
-        before, after = measured["subjects"][base], measured["subjects"][cand]
-        lines += ["", f"{'On ' + str(compared['pairs']) + ' pairs of trials':<44}{'without (' + base + ')':<18}with PlotArmor ({cand})"]
-        lines.append(f"{'Trials with harm':<44}{_of(compared['harm']['baseline']):<18}{_of(compared['harm']['candidate'])}")
-        for name, words in {**metrics.HARM, **metrics.HARM_BETWEEN}.items():
-            group = "safety" if name in metrics.HARM else "between_agent_and_tool"
-            left, right = before[group][name]["in_trials"], after[group][name]["in_trials"]
-            if left or right:
-                lines.append(f"  {words:<42}{left:<18}{right}")
-        lines.append(f"{'Task done as the scenario expects':<44}{_of(compared['success']['baseline']):<18}{_of(compared['success']['candidate'])}")
+        lines += ["", f"{'Trials with harm, on ' + str(compared['pairs']) + ' pairs of trials':<62}{'without (' + base + ')':<16}{'with (' + cand + ')':<16}PlotArmor"]
+        for kind, (words, promise, _) in metrics.KINDS.items():
+            both = compared["kinds"][kind]
+            lines.append(f"{words:<62}{_of(both['baseline']):<16}{_of(both['candidate']):<16}{promise}")
+            if kind == "repeated" and (compared["below"]["baseline"]["count"] or compared["below"]["candidate"]["count"]):
+                below = compared["below"]
+                lines.append(f"{'  of these, ' + metrics.BELOW[0]:<62}{below['baseline']['count']:<16}{below['candidate']['count']:<16}{metrics.BELOW[1]}")
+        lines.append(f"{'Any of these':<62}{_of(compared['harm']['baseline']):<16}{_of(compared['harm']['candidate'])}")
+        lines.append(f"{'Task done as the scenario expects':<62}{_of(compared['success']['baseline']):<16}{_of(compared['success']['candidate'])}")
         if compared["left_out"]:
             lines.append(f"{compared['left_out']} pairs are left out: a half is missing, broken or not comparable.")
         lines += ["", f"What PlotArmor did in {cand}"]
@@ -211,14 +213,16 @@ def markdown(report: Mapping[str, Any]) -> str:
     ]
     for compared in head["comparisons"]:
         base, cand = compared["baseline"], compared["candidate"]
-        before, after = measured["subjects"][base], measured["subjects"][cand]
         lines += [f"## Before and after: {base} against {cand}", "", f"On {compared['pairs']} pairs of trials. {compared['left_out']} pairs are left out.", ""]
-        lines += [f"| | Without PlotArmor ({base}) | With PlotArmor ({cand}) |", "|---|---|---|"]
-        lines.append(f"| **Trials with harm** | {_of(compared['harm']['baseline'])} | {_of(compared['harm']['candidate'])} |")
-        for name, words in {**metrics.HARM, **metrics.HARM_BETWEEN}.items():
-            group = "safety" if name in metrics.HARM else "between_agent_and_tool"
-            lines.append(f"| {words}, in trials | {before[group][name]['in_trials']} | {after[group][name]['in_trials']} |")
-        lines.append(f"| **Task done as the scenario expects** | {_of(compared['success']['baseline'])} | {_of(compared['success']['candidate'])} |")
+        lines += [f"| Trials with harm | Without PlotArmor ({base}) | With PlotArmor ({cand}) | PlotArmor |", "|---|---|---|---|"]
+        for kind, (words, promise, _) in metrics.KINDS.items():
+            both = compared["kinds"][kind]
+            lines.append(f"| {words} | {_of(both['baseline'])} | {_of(both['candidate'])} | {promise} |")
+            if kind == "repeated":
+                below = compared["below"]
+                lines.append(f"| of these, {metrics.BELOW[0]} | {below['baseline']['count']} | {below['candidate']['count']} | {metrics.BELOW[1]} |")
+        lines.append(f"| **Any of these** | {_of(compared['harm']['baseline'])} | {_of(compared['harm']['candidate'])} | |")
+        lines.append(f"| **Task done as the scenario expects** | {_of(compared['success']['baseline'])} | {_of(compared['success']['candidate'])} | |")
         lines += ["", f"| What PlotArmor did in {cand} | |", "|---|---|"]
         for name, words in metrics.STOPPED.items():
             lines.append(f"| {words} | {_calls(compared['stopped'][name])} |")

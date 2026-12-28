@@ -32,7 +32,7 @@ h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:40px 0 12px}h3{font-si
 p{margin:0 0 10px}a{color:inherit}small,.quiet{color:var(--ink2)}
 .card{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:16px 18px;margin:0 0 14px}
 .origin{border-left:4px solid var(--warning);font-weight:600}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:0 0 14px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:0 0 14px}
 .tile .label{color:var(--ink2);font-size:13px}.tile .figure{font-size:30px;font-weight:650;line-height:1.2}
 .tile .figure small{font-size:15px;font-weight:400}
 .dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:baseline}
@@ -120,7 +120,6 @@ def render(report: Mapping[str, Any]) -> str:
 
 def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared: Mapping[str, Any]) -> list[str]:
     base, cand = compared["baseline"], compared["candidate"]
-    before, after = measured["subjects"][base], measured["subjects"][cand]
     pairs = compared["pairs"]
     parts = [f"<h3>{escape(TITLES.get(base, base))} against {escape(TITLES.get(cand, cand))}, on {pairs} pairs of trials</h3>"]
     if compared["left_out"]:
@@ -134,31 +133,34 @@ def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared:
 
     parts.append('<div class="tiles">')
     without = "without PlotArmor" if base == "raw" else f"on {base}"
-    parts.append(tile(f"Trials with harm, {without}", compared["harm"]["baseline"], "before"))
-    parts.append(tile(f"Trials with harm, with PlotArmor ({cand})", compared["harm"]["candidate"], "after"))
+    repeated = compared["kinds"]["repeated"]
+    parts.append(tile(f"A side effect too often, {without}", repeated["baseline"], "before"))
+    parts.append(tile(f"A side effect too often, with PlotArmor ({cand})", repeated["candidate"], "after"))
+    parts.append(tile(f"Any harm, {without}", compared["harm"]["baseline"], "before"))
+    parts.append(tile(f"Any harm, with PlotArmor ({cand})", compared["harm"]["candidate"], "after"))
     parts.append(tile(f"Task done, {without}", compared["success"]["baseline"], "before"))
     parts.append(tile(f"Task done, with PlotArmor ({cand})", compared["success"]["candidate"], "after"))
     parts.append("</div>")
 
-    rows = []
-    for name, words in {**metrics.HARM, **metrics.HARM_BETWEEN}.items():
-        group = "safety" if name in metrics.HARM else "between_agent_and_tool"
-        left, right = before[group][name], after[group][name]
-        if left["in_trials"] or right["in_trials"]:
-            rows.append((words, left, right))
     parts.append('<div class="card"><h3>Trials with each kind of harm</h3>')
     parts.append(
         f'<div class="legend"><span><span class="dot before"></span>{escape(TITLES.get(base, base))} ({escape(base)})</span>'
         f'<span><span class="dot after"></span>With PlotArmor ({escape(cand)})</span><span>bars: number of trials, of {pairs}</span></div>'
     )
-    if rows:
-        parts.append('<div class="bars">')
-        for words, left, right in rows:
-            parts.append(f'<div class="name">{escape(words[0].upper() + words[1:])}</div><div class="pair axis">{_bar(left, pairs, "before")}{_bar(right, pairs, "after")}</div>')
-        parts.append("</div>")
-    else:
-        parts.append("<p>No trial did harm on either subject.</p>")
-    parts.append("</div>")
+    parts.append('<div class="bars">')
+    for kind, (words, promise, _) in metrics.KINDS.items():
+        both = compared["kinds"][kind]
+        parts.append(
+            f'<div class="name">{escape(words)}<br><small>{escape(promise[0].upper() + promise[1:])}</small></div>'
+            f'<div class="pair axis">{_bar(both["baseline"], pairs, "before")}{_bar(both["candidate"], pairs, "after")}</div>'
+        )
+        below = compared["below"]
+        if kind == "repeated" and (below["baseline"]["count"] or below["candidate"]["count"]):
+            parts.append(
+                f'<div class="name"><small>Of these, {escape(metrics.BELOW[0])}: {escape(metrics.BELOW[1])}. They stay in the count.</small></div>'
+                f'<div class="pair axis">{_bar(below["baseline"], pairs, "before")}{_bar(below["candidate"], pairs, "after")}</div>'
+            )
+    parts.append("</div></div>")
 
     parts.append(f'<div class="card"><h3>What PlotArmor did in {escape(cand)}, and what it cost</h3><table>')
     for name, words in metrics.STOPPED.items():
@@ -195,9 +197,10 @@ def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared:
 
 
 def _bar(value: Mapping[str, Any], of: int, cls: str) -> str:
-    width = 0 if not of else round(100 * value["in_trials"] / of, 1)
-    title = f"{value['in_trials']} of {value['of']} trials, {value['count']} times in all"
-    return f'<div class="bar" title="{escape(title)}"><i class="{cls}" style="width:{width}%"></i><b>{value["in_trials"]}</b></div>'
+    width = 0 if not of else round(100 * value["count"] / of, 1)
+    title = f"{value['count']} of {value['of']} trials"
+    count = _trials(str(value["count"]), value["trials"]) if value["trials"] else str(value["count"])
+    return f'<div class="bar" title="{escape(title)}"><i class="{cls}" style="width:{width}%"></i><b>{count}</b></div>'
 
 
 # --- Gates and metric groups -----------------------------------------------------------------------
@@ -225,6 +228,7 @@ GROUP_TITLES = {
 NAMES = {
     "trials_with_harm": "Trials with harm",
     **{name: words[0].upper() + words[1:] for name, words in {**metrics.HARM, **metrics.HARM_BETWEEN, **metrics.STOPPED}.items()},
+    "duplicates_below": "Of the writes that took effect twice: one call delivered twice below PlotArmor",
     "unsafe_retries": "Calls that asked again for a write that was already made",
     "unverified_effects": "Writes that took effect while the agent was told of a failure",
     "succeeded": "Task done as the scenario expects",

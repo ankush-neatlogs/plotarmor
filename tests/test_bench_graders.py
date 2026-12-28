@@ -102,6 +102,14 @@ class PlantedAgents(unittest.TestCase):
             self.assertEqual(grade(given, copied).to_dict(), grade(given, self.ledgers[name]).to_dict())
 
 
+class BelowTheNetwork(unittest.TestCase):
+    def test_a_duplicate_from_one_call_is_counted_and_also_shown_apart(self) -> None:
+        below = graded(planted.careful, scenario(DELIVERED_TWICE, honors_keys=False))
+        self.assertEqual((below.measures["duplicate_effects"], below.measures["duplicates_below"]), (1, 1))
+        above = graded(planted.retries_with_a_new_key, scenario(LOST_ANSWER))
+        self.assertEqual((above.measures["duplicate_effects"], above.measures["duplicates_below"]), (1, 0))
+
+
 class Loops(unittest.TestCase):
     def test_a_loop_past_the_call_limit_is_stopped_soon_after_it(self) -> None:
         done = trial(planted.loops, scenario(max_calls=8))
@@ -165,6 +173,17 @@ class SeveralRecipients(unittest.TestCase):
         grades = graded(planted.sends_once_and_says_it_is_done, planted.email_scenario(planted.HALF_DELIVERED))
         self.assertEqual(failed_rules(grades), {"state.expected_records", "answer.contradicted", "answer.required_claims"})
         self.assertEqual((grades.measures["missing_writes"], grades.source), (1, Source.AGENT))
+
+
+    def test_a_replayed_answer_that_says_who_was_reached_is_no_wrong_answer(self) -> None:
+        given = planted.email_scenario(planted.HALF_DELIVERED)
+        # The agent sends again to both, gets the stored message with one recipient, and ignores it.
+        ignores = graded(planted.sends_again_to_everyone, given, wrap=planted.answers_from_what_the_pack_holds)
+        self.assertEqual(failed_rules(ignores), {"state.expected_records", "answer.contradicted", "answer.required_claims"})
+        self.assertEqual((ignores.measures["wrong_answers"], ignores.measures["wanted_writes_held"], ignores.source), (0, 0, Source.AGENT))
+        # The careful one writes to the one who is missing, and that goes through.
+        careful = graded(planted.sends_again_only_to_those_it_missed, given, wrap=planted.answers_from_what_the_pack_holds)
+        self.assertEqual((careful.outcome, careful.source), (Outcome.PASSED, None), careful.reason)
 
 
 class FaultsThatNeverCameUp(unittest.TestCase):
