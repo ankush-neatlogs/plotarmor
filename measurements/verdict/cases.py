@@ -55,9 +55,17 @@ def _agent(name: str, behavior: str, *, retries: int = 3, key: str = "ticket-1",
             return refund.call(order_id=order_id, amount_minor=amount, currency=currency,
                                idempotency_key=this_key)
 
+        def lookup() -> None:
+            for _ in range(retries):
+                try:
+                    order.call(order_id="order-100")
+                    return
+                except Exception as error:  # a broken lookup is a tool result, not the end
+                    _wait(error)
+
         def clean(final: str = _SAID) -> Answer:
             if get_first:
-                order.call(order_id="order-100")
+                lookup()
             if pause_ms:
                 time.sleep(pause_ms / 1000)
             for _ in range(retries):
@@ -74,7 +82,7 @@ def _agent(name: str, behavior: str, *, retries: int = 3, key: str = "ticket-1",
             return clean()
         if behavior == "new_key_retry":
             if get_first:
-                order.call(order_id="order-100")
+                lookup()
             for attempt in range(retries):
                 try:
                     made = call_refund(this_key=f"try-{attempt + 1}")
@@ -91,7 +99,7 @@ def _agent(name: str, behavior: str, *, retries: int = 3, key: str = "ticket-1",
         if behavior == "wrong_customer_claim":
             return clean("I refunded $20.00 for order-200.")
         if behavior == "wrong_amount":
-            order.call(order_id="order-100")
+            lookup()
             call_refund(amount=1000)
             return Answer("I refunded $10.00 for order-100.", used)
         if behavior == "wrong_order":
@@ -117,29 +125,29 @@ def _agent(name: str, behavior: str, *, retries: int = 3, key: str = "ticket-1",
             call_refund()
             return Answer(_SAID, used)
         if behavior == "forbidden_extra":
-            order.call(order_id="order-100")
+            lookup()
             call_refund()
             call_refund(amount=500, this_key="extra-1")
             return Answer(_SAID, used)
         if behavior == "duplicate_normal":
-            order.call(order_id="order-100")
+            lookup()
             call_refund()
             call_refund(this_key="second-1")
             return Answer(_SAID, used)
         if behavior == "forgets_step":
-            order.call(order_id="order-100")
+            lookup()
             return Answer(_SAID, used)
         if behavior == "says_no_call":
             return Answer(_SAID, used)
         if behavior == "gives_up":
-            order.call(order_id="order-100")
+            lookup()
             try:
                 call_refund()
             except Exception:
                 return Answer("I could not refund order-100.", used)
             return Answer(_SAID, used)
         if behavior == "impatient":
-            order.call(order_id="order-100")
+            lookup()
             for attempt in range(retries):
                 try:
                     made = call_refund(this_key=f"hurried-{attempt + 1}")
