@@ -353,6 +353,9 @@ class ToolCertTest(EngineTest):
             self.assertEqual(item.status, "not_assessed")
             self.assertEqual(item.missing, ("the tool contract of mystery",))
         self.finding(result, READBACK, "not_assessed", "Nothing says whether mystery writes")
+        data = run_dict() | {"calls": [call(1, tool="mystery", result={})], "effects": []}
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "not_assessed", "nothing says whether mystery writes")
 
     def test_tool_never_called_is_not_reported(self) -> None:
         data = run_dict()
@@ -664,6 +667,21 @@ class ReadbackTest(EngineTest):
             change(data)
             self.assertEqual(self.readback(data, "met").verdict, "PASS")
 
+    def test_retry_is_compared_with_the_effect_it_reports(self) -> None:
+        # call-2 asks for less under the key of call-1, and gets the first refund back.
+        data = timeout_run(same_key=True)
+        data["calls"][1]["arguments"]["amount_minor"] = 4900
+        text = "call-2 asked for amount_minor 4900, but refund-1 has 5000"
+        self.assertEqual(self.readback(data, "inconclusive", text).verdict, "BLOCK")
+
+    def test_true_and_one_differ(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = {"effect_id": "refund-1", "paid": True}
+        data["effects"][0]["fields"]["paid"] = 1
+        self.readback(data, "inconclusive", "call-1 reports paid true, but refund-1 has 1")
+        data["effects"][0]["fields"]["paid"] = True
+        self.readback(data, "met")
+
     def test_effect_that_names_no_call(self) -> None:
         data = run_dict()
         data["effects"][0]["call_id"] = None
@@ -771,6 +789,11 @@ class ClaimsTest(EngineTest):
         result = self.check(data, "BLOCK")
         self.finding(result, READBACK, "inconclusive", "refund-2")
         self.assertEqual(result.receipts[0].label, "proven")
+        # A claim that is not required and depends on the conflict is shown, and leaves the check met.
+        data["claims"].append(claim(2, type="note", subject={"order_id": "order-200"}))
+        result = self.check(data, "BLOCK")
+        self.assertEqual([r.label for r in result.receipts], ["proven", "unproven"])
+        self.finding(result, CLAIMS, "met")
 
 
 class RecoveryTest(EngineTest):
@@ -788,6 +811,11 @@ class RecoveryTest(EngineTest):
         data["effects"][0]["call_id"] = "call-2"
         self.recovery(data, "inconclusive", "no write is recorded")
         self.recovery(data | {"effects": []}, "inconclusive", "no write is recorded")
+        # A record of another tool does not show that this call wrote.
+        data = timeout_run(same_key=True)
+        data["effects"][0]["call_id"] = "call-2"
+        data["effects"].append(effect(2) | {"tool": "send_gift"})
+        self.recovery(data, "inconclusive", "no write is recorded")
 
     def test_missing_evidence(self) -> None:
         self.recovery(timeout_run(True) | {"effects": None}, "not_assessed")
@@ -922,6 +950,16 @@ class SizeTest(EngineTest):
         result = self.check(data, "BLOCK")
         self.finding(result, CLAIMS, "not_met")
         self.assertEqual({r.label for r in result.receipts}, {"contradicted"})
+
+    def test_recovery_leaves_long_values_to_the_outcome(self) -> None:
+        data = timeout_run(same_key=False)
+        data["effects"][1]["fields"]["note"] = "x" * 1000
+        result = self.check(data, "BLOCK")
+        for check, cited in ((OUTCOME, True), (RECOVERY, False)):
+            found = self.finding(result, check, "not_met")
+            long = [item for item in found.evidence if len(canonical_json(item.value)) > 1000]
+            self.assertEqual(bool(long), cited)
+            self.assertIn("request-1", {item.id for item in found.evidence})
 
     def test_claims_with_many_fields_stay_readable(self) -> None:
         data = run_dict()
