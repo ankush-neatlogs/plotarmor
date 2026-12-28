@@ -1,0 +1,115 @@
+# Wrapping the tools of an agent
+
+PlotArmor records and protects only the tools that you wrap. You need Python 3.11 or later and `uv pip install -e .` in this repository. Save this as `agent.py`, and run it with `.venv/bin/python agent.py`:
+
+```python
+from plotarmor.runtime import Armor
+
+armor = Armor("support-agent", "1", events="plotarmor.db")
+
+@armor.tool
+def get_order(order_id: str) -> dict:
+    """Look up an order."""
+    return {"order_id": order_id, "paid": 50}
+
+with armor.run(task_id="ticket-1") as run:
+    get_order("order-1")
+    run.final("Your order is paid.")
+
+for event in armor.read(run.id):
+    print(event.seq, event.body.kind)
+```
+
+It prints `1 run_started`, `2 tool_call`, `3 tool_result`, `4 message` and `5 run_ended`. A call is on disk before the tool starts, so a call that never returns is on record too.
+
+A wrapped tool keeps its name, signature, docstring and async nature, and returns and raises the same objects. Wrap first, and then give the tools to the framework. A dict, list or tuple works as well: `tools = armor.wrap([get_order, search])`.
+
+## Say what a tool does
+
+Without more, the side effect of a tool is `unknown`, and checks that need it are `not_assessed`. Declare it:
+
+```python
+refunds = {}
+
+def find_refunds(identity):
+    return [r for r in refunds.values() if r.fields["order_id"] == identity["order_id"]]
+
+@armor.tool(
+    side_effect="irreversible",      # or read, write, destructive
+    identity_fields=("order_id",),   # which thing it acts on
+    content_fields=("amount",),      # what must stay the same in a repeat
+    timeout_ms=30_000,               # the longest time that a call can still be working
+    effect_id_field="refund_id",     # where the result names the new record
+    read_back=find_refunds,          # lists the effects in the target system itself, as FoundEffect
+    redact=("note",),                # never stored in events
+)
+def create_refund(order_id: str, amount: int, note: str = "") -> dict:
+    from plotarmor.interfaces import FoundEffect
+    refund_id = f"refund-{len(refunds) + 1}"
+    refunds[refund_id] = FoundEffect(refund_id, {"order_id": order_id, "amount": amount})
+    return {"refund_id": refund_id}
+```
+
+`ToolDef` in [tool.py](../src/plotarmor/schema/tool.py) explains every field. For tools from elsewhere: `armor.wrap(tools, {"search": {"side_effect": "read"}})`.
+
+## Observe and guard
+
+| | Observe (default) | Guard |
+|---|---|---|
+| Set with | `Armor(...)` | `Armor(..., mode="guard", actions="claims.db")` |
+| A repeated write | Goes through. With `actions` set, the record shows what guard would do | Gets the first answer, or a `WriteRefused` that says why |
+| The event store fails | Nothing changes for the agent. The loss is counted in `run_ended.lost_events` | The same |
+| The claim store or the Shield fails | Nothing changes for the agent | `on_shield_failure` of the tool: `refuse` (default) or `allow` |
+
+A store that hangs holds up a call for at most `store_timeout` (2 seconds). While it hangs, later calls do not wait for it. An async tool also waits for the store, so keep the SQLite file on a local disk.
+
+## Which run a call belongs to
+
+- **Tasks and `asyncio.to_thread`:** the run follows by itself.
+- **Thread pools and plain threads:** Python does not pass the run on. Use `pool.submit(run.bind(tool), ...)`, or `run.bind(tools)` for all.
+- **Sub-agents:** `armor.run()` inside a run makes a sub-agent with the same task, requests and mode. For another process, send `run.delegate("mail-agent").to_dict()` and start it there with `armor.run(handoff=Handoff.from_dict(data))`.
+- **No run:** the call goes through and is recorded as a run of its own, with a warning in the log. In guard mode it is `unprotected`, because nobody knows which work it repeats.
+
+Use the same `task_id` when work is started again. Otherwise a repeated write looks like new work.
+
+## Check a run
+
+```python
+from plotarmor.engine import check_run
+from plotarmor.runtime import to_run
+
+request = {"id": "r-1", "source": "ticket", "tool": "create_refund",
+           "fields": {"order_id": "order-1", "amount": 50}, "count": 1}
+with armor.run(task_id="ticket-2", requests=[request]) as run:
+    create_refund("order-1", 50)
+    run.final("I refunded 50.")
+run.read_effects()   # asks read_back what really happened
+result = check_run(to_run(armor.read(run.id)))
+print({finding.check: finding.status.value for finding in result.findings}["outcome.requested_effects"])
+```
+
+It prints `met`. `requests` must come from outside the agent, such as the ticket. Report model turns with `run.usage(...)`. Anything that you leave out is `not_assessed`, never a pass. An effect that may be older than the run cannot be blamed on it, so its tool then counts as not read back.
+
+## What is not covered
+
+| Not recorded, not protected | What to do |
+|---|---|
+| A tool that you did not wrap, and HTTP, SQL or shell calls that the agent's code makes directly | Put them in a function and wrap it. PlotArmor cannot see that they are missing |
+| Tools that the model provider runs, such as hosted web search, code execution or remote MCP servers | Nothing in your process can see them. Do not use them for writes |
+| An agent in another program, such as a CLI agent | Wrap the tools on the side that runs them |
+
+| Covered only in part | What happens |
+|---|---|
+| A tool that makes several writes | It is one call. Make one tool for each write |
+| A tool that starts a job and returns at once | The call counts as done, not the job. Wrap the function that waits for it |
+| A tool that returns a generator, or an awaitable from a function that is not `async` | It is passed on, and the call is recorded as one that never ended. A generator function is refused when you wrap it |
+| A tool object of a framework | It is refused when you wrap it. Wrap the function, and make the tool object from it |
+| A write without `identity_fields`, or outside a run | It goes through. With `actions` set, it is recorded as `unprotected` |
+| A result that is not JSON, or is over 256 KiB | The agent gets it. The record says `not_json` or `too_large` |
+| A value under a secret name such as `password`, `token` or `authorization` | It is removed before storage. A secret in free text is not found: name its field in `redact` |
+
+## What it costs
+
+A wrapped read takes 0.08 ms more without storage (p95 0.10 ms), 0.12 ms with SQLite (p95 0.15 ms) and 0.15 ms when each event waits for the disk (`SqliteEventStore(path, synchronous="FULL")`, p95 0.21 ms). Measured on an Apple M5 Pro with small arguments, by `python -m tests.measure_runtime_overhead`. macOS does not flush the cache of the drive, so expect some milliseconds for `FULL` on other systems. By default an event survives the end of the process, but the last ones may be lost with the power.
+
+Owner of this page: the runtime lane.
