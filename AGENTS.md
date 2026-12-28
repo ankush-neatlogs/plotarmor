@@ -1,0 +1,53 @@
+# Working on PlotArmor
+
+PlotArmor puts itself between an AI agent and its tools. Before release it breaks and tests the tools on purpose and certifies the agent. After release it records what the agent did and stops a repeated side effect. [docs/product-promise.md](docs/product-promise.md) says what it promises.
+
+These rules apply to every agent and person who changes this repository.
+
+## Rules that are never traded away
+
+- **Missing evidence is never a pass.** It is `not_assessed`. Conflicting evidence is `inconclusive`.
+- **No model decides a result that a rule can decide.** A result can be recomputed from the stored evidence.
+- **Nothing is done until it works.** No stub marked Done, no invented result, no test that passes because a check was skipped. Say what does not work.
+- **Synthetic data only.** No customer data, credentials, production systems or real payment, email or ticket systems. No code, paths or internals of other Neatlogs repositories: say in general terms what a connector needs.
+- **No paid model calls.** Use scripted agents and recorded responses until a dollar cap is recorded on the board.
+
+## Work
+
+- The [project board](https://github.com/users/ankush-neatlogs/projects/1) says what to do. Work without a card gets a card first. `python3 scripts/board.py --help` reads and moves cards.
+- A worker gets a pack of related cards in one module, and one worktree. Each module has one owner at a time. If you need a change in a module you do not own, ask for it in your handoff; do not make it.
+- Status: **In Progress** when you start, **In Review** when your branch is pushed, **Blocked** with the reason in the card, **Done** with the commit SHA once it is on `main`. The coordinator sets Done.
+- If a card is unnecessary or a duplicate, say why on the card. Do not build filler.
+- Decide routine questions yourself and note the decision in the card or the document it concerns. Only the user decides on money, deployment, publishing, production access, licensing and turning on blocking.
+
+## Commits
+
+- Every change is committed. Make at least one commit per card, and start the message with the card key: `IDEM-004: persist the action claim before a write`.
+- Branch from the latest `origin/main`, push your branch, and never amend, rebase or force-push what you have pushed. The coordinator merges to `main` after review and tests, then deletes the branch.
+- Before each commit, run the checks below and `git diff --check`, and read your diff.
+
+## Checks
+
+```sh
+uv venv --python 3.13 .venv && uv pip install -e .
+.venv/bin/python -m unittest discover -s tests
+```
+
+A server in a test binds port 0. Never send a request to a port you did not open. Stop every process you start.
+
+## Code
+
+- Python 3.11 or later. The core has no dependencies outside the standard library. The service and the adapters may have them, as optional extras.
+- Simple, typed and short. Add an abstraction when a second user of it exists. Comments say why, not what.
+- Test behavior through the public interface, including the failure that the code exists to prevent.
+- Text for users is short and plain. An error says what happened and what to do.
+
+## Review
+
+- A pack is reviewed once, at an exact commit, by a different model family from its author. Contracts, security, tenancy, the Shield, certificates and releases get two reviewers.
+- A wrong verdict, evidence that points at the wrong record, a lost or repeated side effect, a leak between tenants, or something that does not work as documented blocks the merge. Everything else becomes a card.
+- Disagreements are settled by reproducing the problem.
+
+## Handoff
+
+At most 15 lines: cards, base and head SHA, what works now, checks run with their results, decisions made, what is still open.
