@@ -141,6 +141,9 @@
         },
         "answer": {
           "$ref": "#/$defs/Payload"
+        },
+        "shared": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -188,6 +191,18 @@
           "anyOf": [
             {
               "$ref": "#/$defs/TotalRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_at_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             {
               "type": "null"

@@ -173,7 +173,7 @@ Why this is right, if the owner's declaration is: both numbers hold all that oth
 
 With `ToolDef.job`, an answer that names a job proves only that the job has started. The slot is `accepted` and keeps the id and the answer. Its settle time has the `timeout_ms` of the job in it, also if the answer got lost.
 
-After every `claim` that is not RUN, the Shield asks `job_status` about the jobs of this action, whatever their content. The order does not matter here: a status is about one attempt, and `finish` changes nothing if the slot has moved on.
+After a `claim` that is not RUN, the Shield asks `job_status` about the jobs of this action, whatever their content. After a terminal status it reads again before the next claim. A job can finish during the status call.
 
 | The status | The slot | Next |
 |---|---|---|
@@ -182,11 +182,11 @@ After every `claim` that is not RUN, the Shield asks `job_status` about the jobs
 | `running` | stays `accepted` | Nothing is to be found out about it, so look on as if it were `done`: another equal write may be in doubt, and this call may be for that one. If there is none, give the answer that accepted the job |
 | `unknown`, or it fails | `uncertain`, so that `plotarmor settle` lists it. It is asked about again next time | The read-back or the total decides |
 
-- One job is one write. If two slots have the same job id, because the system took the second call for a repeat or uses its ids again, the status says nothing about either.
-- **A job need not name its effect.** So if a rival has a job or is still `claimed`, and there are not more effects of ours than rivals, the outcome is unknown: it could hear later that it succeeded, and then both would have the same effect.
+- One job is one write. The store marks a job id as shared across slots of the same tool in a project, even for different orders. A shared id proves nothing. The store rejects a status if the id became shared during the lookup.
+- **A job need not name its effect.** So if either slot has a job or is still `claimed`, and there are not more effects of ours than rivals, the outcome is unknown: it could hear later that it succeeded, and then both would have the same effect.
 - If the slot in doubt is not the one that `claim` named, a total says nothing about it: the job that is at work overlaps with it.
 - If the store cannot keep what the system said, nothing runs, and the call is refused as `shield_failed`.
-- `Job.wait_ms` limits how long a call waits for all of this. After that it is refused as uncertain, and the text says when the job must be over.
+- `Job.wait_ms` limits the wait for status calls and pauses. A zero limit skips the status call. The Shield ignores late answers. A synchronous lookup can continue on a worker thread. The limit does not interrupt the action store or the initial read.
 - An action receipt is made from the record of the run, which has no status of the job. So it stays `uncertain`, unless the effects of the run were read.
 
 ### How a write ends

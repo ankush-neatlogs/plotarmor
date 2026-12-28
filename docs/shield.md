@@ -85,7 +85,9 @@ def packing_status(job_id):
 
 If the answer that names the job got lost, nobody can ask for it, and only a `read_back` or a `total` can tell. A repeat then waits until the job must be over. With `wait_ms` it waits no longer than that: it is refused, and the text says when to call again. Without `wait_ms` it waits as long as it takes, so set it if your agent gives up on a slow call.
 
-If neither the status nor a read can tell, the write is in doubt, and a person decides.
+The limit includes status calls. A zero limit skips the status call. A synchronous status call can continue after the limit, but the Shield ignores its answer. Set a timeout on the connection too. The limit does not interrupt the action store or the initial read.
+
+If two orders share a job id for the same tool in one project, the status cannot identify either job. If neither the status nor a read can tell, the write is in doubt, and a person decides.
 
 ## Try it
 

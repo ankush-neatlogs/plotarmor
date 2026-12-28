@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from plotarmor.schema import ClaimOutcome, TotalRead
+from plotarmor.schema import AcceptedJob, ActionState, ClaimOutcome, Payload, TotalRead
 from plotarmor.shield import ActionStoreError, SqliteActionStore
 from tests.action_store import NOW, ActionStoreConformance, MemoryActionStoreTest, action, attempt
 
@@ -130,6 +130,20 @@ class SqliteFileTest(StoreCase, unittest.TestCase):
             other.execute("PRAGMA user_version = 3")
         with self.assertRaisesRegex(ActionStoreError, "has schema version 3"):
             self.open()
+
+    def test_a_file_with_job_ids_from_before_the_store_checked_for_reuse(self) -> None:
+        store = self.open()
+        job = AcceptedJob("job-1", Payload.of(None))
+        for order in ("order-1", "order-2"):
+            slot = store.claim(action(order), attempt(), NOW).record
+            self.assertTrue(store.finish(slot, ActionState.ACCEPTED, NOW, job=job))
+        store.close()
+        with contextlib.closing(sqlite3.connect(self.path)) as other, other:
+            other.execute("UPDATE slots SET record = json_remove(record, '$.job.shared')")
+        store = self.open()
+        for order in ("order-1", "order-2"):
+            stored = store.claim(action(order), attempt("repeat"), NOW).record
+            self.assertTrue(stored.job.shared)
 
     def test_a_file_of_version_1_keeps_its_claims(self) -> None:
         store = self.open()

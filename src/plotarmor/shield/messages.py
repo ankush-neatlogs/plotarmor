@@ -130,7 +130,7 @@ def _rest(
     elif found is None:
         look = ", but could not look" if tool.total is None else ""
         out.append(f"PlotArmor knows of nothing else that this task has sent{look}.")
-    elif not out:
+    elif not out and tool.job is None:
         out.append("Nothing else was sent. Say exactly that to whoever asked for it.")
     return out
 
@@ -180,6 +180,11 @@ def _why(
             f"This call did not run. Call it again with the same values {_when(again_in_ms)}: then PlotArmor "
             f"looks once more, and does it if it was not done. Nothing is done twice. If that does not help: "
             f"{_ask(thing, earlier)}"
+        ]
+    if working and not in_doubt:
+        return [
+            "This call did not run, because it would do the same again. Call it again with the same values "
+            "later to check the job. If it failed without a write, PlotArmor lets the tool try again."
         ]
     if not in_doubt:
         return ["This call did not run, because it would do the same again. Do not try again."]

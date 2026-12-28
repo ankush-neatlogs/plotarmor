@@ -6,6 +6,8 @@ does what they say, one call at a time.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 import math
 import time
@@ -122,12 +124,12 @@ class Shield:
         effect that the read found."""
         pause = FIRST_PAUSE
         answer: _Verdict | None = None  # to a repeat, when nothing is left to be made
-        found, total, read_again = None, None, True
         while True:
-            if read_again:
-                job.read_at, job.could_not_look = job.now(), False
-                found = yield from _read_back(job)
-                total = yield from self._read_total(job)
+            job.read_at, job.could_not_look = job.now(), False
+            if job.call.tool.read_back is not None:
+                job.read_at_store = self._store.now_ms()
+            found = yield from _read_back(job)
+            total = yield from self._read_total(job)
             attempt = job.attempt(found, total)
             claim = self._store.claim(job.action, attempt, job.now())
             if claim.outcome is ClaimOutcome.RUN:
@@ -137,9 +139,8 @@ class Shield:
             read_at = job.read_at + to_store_time
             job.earlier = claim.record
             asked = yield from self._ask_about_jobs(job, claim)
-            read_again = asked is not None
             if asked is None:
-                continue  # with the same read: it says as much about the slots as before
+                continue  # a job could have made its effect during the status call
             # `claim.others` has what moved the total since the first slot was tried, and not since another.
             total_is_about_it = asked.record.slot == claim.record.slot
             claim = asked
@@ -215,12 +216,16 @@ class Shield:
         store knows it now, so claim again."""
         asked, ended = {}, False
         slots = (claim.record, *claim.others)
-        ids = [slot.job.job_id for slot in slots if slot.job and slot.state is not ActionState.FAILED]
+        ids = [
+            slot.job.job_id
+            for slot in slots
+            if slot.tool == job.tool.name and slot.job and slot.state is not ActionState.FAILED
+        ]
         for slot in slots:
             if slot.action_key != claim.record.action_key or slot.job is None or slot.state not in rules.OPEN:
                 continue
             status = JobStatus(JobState.UNKNOWN)
-            if ids.count(slot.job.job_id) == 1:  # one job is one write, so it cannot speak for two slots
+            if not slot.job.shared and ids.count(slot.job.job_id) == 1:
                 status = yield from _job_status(job, slot.job.job_id)
             if status.state is JobState.FAILED:
                 self._store.finish(slot, ActionState.FAILED, job.now())
@@ -433,6 +438,7 @@ class _Job:
     clock: Callable[[], float]
     claimed: Attempt = field(init=False)  # the last attempt that the store was asked for, by our clock
     read_at: int = 0  # when the last read-back started
+    read_at_store: int | None = None
     could_not_look: bool = False  # the target system was asked since then, and did not answer
     gives_up_at: float = field(init=False)  # it then stops waiting for a job
     earlier: ActionRecord | None = None  # an attempt that may have made this write already
@@ -461,9 +467,8 @@ class _Job:
         self.claimed = Attempt(
             run_id=self.call.context.run_id,
             call_id=self.call.call_id,
-            # The store takes this for a time before its own now, but the claim can take a while to get
-            # there: up to `start_ms`, or it is made again. So this is never later than the read.
             at_ms=max(0, self.read_at - start_ms),
+            read_at_ms=self.read_at_store,
             settles_at_ms=rules.settles_at(self.tool, now, start_ms),
             known_effect_ids=known,
             total=total,
@@ -484,13 +489,35 @@ def _read_back(job: _Job) -> Generator[Step, Any, tuple[FoundEffect, ...] | None
 
 
 def _job_status(job: _Job, job_id: str) -> Generator[Step, Any, JobStatus]:
-    if job.call.tool.job_status is not None:
-        try:
-            answer = yield from job.ask(job.call.tool.job_status, job_id)
-            return rules.check_status(answer)
-        except Exception as exc:  # noqa: BLE001 - it is the owner's code
-            _logger.warning("the status of a job of %s failed: %s", job.tool.name, type(exc).__name__)
-    return JobStatus(JobState.UNKNOWN)
+    status = job.call.tool.job_status
+    unknown = JobStatus(JobState.UNKNOWN)
+    left = job.gives_up_at - job.now()
+    if status is None or left <= 0:
+        return unknown
+    try:
+        ask = status if math.isinf(left) else _limited_status(status, left / 1000)
+        answer = yield from job.ask(ask, job_id)
+        return rules.check_status(answer) if job.now() < job.gives_up_at else unknown
+    except TimeoutError:
+        if not math.isinf(job.gives_up_at):
+            job.gives_up_at = job.now()
+    except Exception as exc:  # noqa: BLE001 - it is the owner's code
+        _logger.warning("the status of a job of %s failed: %s", job.tool.name, type(exc).__name__)
+    return unknown
+
+
+def _limited_status(status: Callable[[str], Any], seconds: float) -> Callable[[str], Any]:
+    """The owner can block before returning an awaitable, or while we await it."""
+    from plotarmor.runtime.patience import Patience
+
+    def ask(job_id: str) -> Any:
+        end = time.monotonic() + seconds
+        answer = status(job_id) if inspect.iscoroutinefunction(status) else Patience(seconds).call(status, job_id)
+        if inspect.isawaitable(answer):
+            return asyncio.wait_for(answer, max(0, end - time.monotonic()))
+        return answer
+
+    return ask
 
 
 def _meaning(

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -318,6 +320,157 @@ class JobTest(unittest.TestCase):
             replace(PACK, identity_fields=(), content_fields=(), read_back=None)
         with self.assertRaisesRegex(ValueError, "job_status needs job"):
             Tool(replace(PACK, job=None, read_back=None), print, job_status=print)
+
+
+class JobEvidenceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.world = Warehouse()
+
+    def test_a_job_id_reused_for_another_order_cannot_free_the_first_slot(self) -> None:
+        w = self.world
+        first = w.call()
+        w.ends("J-1")
+        w.jobs.clear()
+        w.call("b", "B", order="O-2")
+        w.ends("J-1", JobState.FAILED)
+        self.assertEqual(w.call("r"), first)
+        self.assertEqual(w.calls, 2)
+        self.assertIs(w.slots()[0].confirmed_by, ConfirmedBy.READ_BACK)
+
+    def test_an_id_reused_during_a_status_call_invalidates_the_answer(self) -> None:
+        w = self.world
+        w.call()
+        w.ends("J-1")
+
+        def reused(job: str) -> str:
+            w.jobs.clear()
+            w.call("b", "B", order="O-2")
+            w.ends(job, JobState.FAILED)
+            return "failed"
+
+        w.job_status = reused
+        w.call("r")
+        self.assertEqual(w.calls, 2)
+        self.assertIs(w.slots()[0].confirmed_by, ConfirmedBy.READ_BACK)
+
+    def test_a_crash_after_a_delayed_claim_cannot_move_the_read_past_a_job(self) -> None:
+        w = self.world
+        w.call()
+        w.now = 60
+        claim = w.store.claim
+
+        def delayed(*args: Any) -> None:
+            w.ends("J-1")
+            w.now += 4.5
+            claim(*args)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(w.store, "claim", delayed), self.assertRaises(KeyboardInterrupt):
+            w.call("b", "B")
+        self.assertEqual(w.calls, 1)
+        w.now = 200
+        with self.assertRaises(WriteRefused):
+            w.call("r", "B")
+        self.assertEqual((w.last.decision, w.calls), (UNCERTAIN, 1))
+        self.assertIsNone(w.slots("B")[0].effect_id)
+
+    def test_a_job_cannot_take_the_parcel_of_a_later_job_with_a_lost_answer(self) -> None:
+        w = self.world
+        w.call()
+        w.ends("J-1", JobState.FAILED)
+        w.now, w.answers = 70, ["late"]
+        with self.assertRaises(ToolTimeout):
+            w.call("b", "B")
+        w.ends("J-2")
+        w.now, w.job_status = 140, None
+        with self.assertRaises(WriteRefused):
+            w.call("r")
+        self.assertIs(w.last.decision, UNCERTAIN)
+        self.assertIsNone(w.slots()[0].effect_id)
+        with self.assertRaises(WriteRefused):
+            w.call("s", "B")
+        self.assertEqual((w.last.decision, w.calls), (DONE, 2))
+        self.assertEqual(w.slots("B")[0].effect_id, "P-2")
+
+    def test_a_status_can_finish_another_parcel_after_the_read(self) -> None:
+        w = self.world
+        w.call()
+        w.ends("J-1")
+        w.call("b", "B")
+
+        def finish(job: str) -> str:
+            w.ends(job)
+            return "succeeded"
+
+        w.job_status = finish
+        with self.assertRaises(WriteRefused) as refused:
+            w.call("c", "B", boxes=3)
+        self.assertNotIn("Nothing else was sent", str(refused.exception))
+        self.assertIn("2 records", str(refused.exception))
+        self.assertEqual(w.last.found_effect_ids, ("P-1", "P-2"))
+
+    def test_a_hidden_acceptance_can_be_checked_again(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, redact=("job",))
+        w.call()
+        with self.assertRaises(WriteRefused) as refused:
+            w.call("repeat")
+        self.assertIn("Call it again with the same values", str(refused.exception))
+        self.assertNotIn("Do not try again.", str(refused.exception))
+        w.ends("J-1", JobState.FAILED)
+        self.assertEqual(w.call("after")["job"], "J-2")
+
+    def test_zero_budget_does_not_start_a_status_call(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, job=Job("job", 60_000, wait_ms=0))
+        w.call()
+        w.ends("J-1", JobState.FAILED)
+        with self.assertRaises(WriteRefused):
+            w.call("repeat")
+        self.assertEqual((w.last.decision, w.calls, w.asked), (UNCERTAIN, 1, []))
+        w.tool = PACK
+        self.assertEqual(w.call("later")["job"], "J-2")
+
+    def test_the_wait_limit_includes_a_blocked_status_call(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, job=Job("job", 60_000, wait_ms=100))
+        w.call()
+        release, finished = threading.Event(), threading.Event()
+
+        def blocked(job: str) -> str:
+            release.wait(3)
+            finished.set()
+            return "failed"
+
+        w.job_status = blocked
+        try:
+            with self.assertRaises(WriteRefused):
+                w.call("r")
+            self.assertFalse(finished.is_set())
+            self.assertEqual((w.calls, w.last.decision), (1, UNCERTAIN))
+        finally:
+            release.set()
+            self.assertTrue(finished.wait(3))
+
+    def test_the_wait_limit_includes_an_async_status_call(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, job=Job("job", 60_000, wait_ms=100))
+        w.call()
+
+        async def blocked(job: str) -> str:
+            await asyncio.sleep(3)
+            return "failed"
+
+        w.job_status = blocked
+        with self.assertRaises(WriteRefused):
+            asyncio.run(w.acall("r", None))
+        self.assertEqual((w.calls, w.last.decision), (1, UNCERTAIN))
+
+
+class SqliteJobEvidenceTest(JobEvidenceTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.world.use_sqlite(self)
 
 
 class WrapperTest(unittest.TestCase):

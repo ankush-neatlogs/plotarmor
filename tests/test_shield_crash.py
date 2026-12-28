@@ -24,7 +24,7 @@ LATER = 100_000  # longer than any attempt of the test tool can last
 # The steps of a new write, in order.
 STEPS = [
     f"{name}:{when}"
-    for name in ("read_back", "claim", "record", "write", "finish")
+    for name in ("now_ms", "read_back", "claim", "record", "write", "finish")
     for when in ("before", "after")
 ]
 
@@ -85,7 +85,7 @@ class KilledAtEveryStepTest(unittest.TestCase):
 
     def test_a_write_that_is_being_resolved(self) -> None:
         """The first process died before or after the write, and the second one while it finds out."""
-        lost = [s for s in STEPS if s.startswith(("read_back", "claim"))] + ["retry:before", "retry:after"]
+        lost = [s for s in STEPS if s.startswith(("now_ms", "read_back", "claim"))] + ["retry:before", "retry:after"]
         lost += [s for s in STEPS if s.startswith(("record", "write", "finish"))]
         found = [s for s in STEPS if not s.startswith("write")]
         cases = [("write:before", step) for step in lost] + [("write:after", step) for step in found]
@@ -100,8 +100,7 @@ class KilledAtEveryStepTest(unittest.TestCase):
 
     def test_with_only_a_total_to_read(self) -> None:
         """A second refund of the same amount, for another order, moves the total in between."""
-        before = [f"{name}:{when}" for name in ("now_ms", "read_total") for when in ("before", "after")]
-        steps = [*before, *(step for step in STEPS if not step.startswith("read_back"))]
+        steps = [step.replace("read_back", "read_total") for step in STEPS]
 
         def check(folder: Path, step: str) -> None:
             self.killed(folder, die=step, total=True)
@@ -140,7 +139,7 @@ class KilledAtEveryStepTest(unittest.TestCase):
         self.each(cases, check)
 
     def test_without_a_read_back_it_is_refused_and_never_repeated(self) -> None:
-        steps = [step for step in STEPS if not step.startswith("read_back")]
+        steps = [step for step in STEPS if not step.startswith(("now_ms", "read_back"))]
 
         def check(folder: Path, step: str) -> None:
             self.killed(folder, die=step, read_back=False)

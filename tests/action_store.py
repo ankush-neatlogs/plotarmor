@@ -88,7 +88,8 @@ class MemoryActionStore:
             return Claim(REPLAY if same else CONFLICT, last, now, tuple(self._others(last)))
 
     def shifted(self, attempt: Attempt, by: int) -> Attempt:
-        return replace(attempt, at_ms=attempt.at_ms + by, settles_at_ms=attempt.settles_at_ms + by)
+        start = attempt.at_ms + by if attempt.read_at_ms is None else attempt.read_at_ms
+        return replace(attempt, at_ms=start, read_at_ms=None, settles_at_ms=attempt.settles_at_ms + by)
 
     def _others(self, record: ActionRecord) -> list[ActionRecord]:
         target = self.targets[record.org_id, record.project_id, record.action_key]
@@ -110,7 +111,7 @@ class MemoryActionStore:
     def _row(self, record: ActionRecord) -> ActionRecord | None:
         rows = self.rows.get((record.org_id, record.project_id, record.action_key), [])
         row = rows[record.slot - 1] if len(rows) >= record.slot else None
-        same = row and (row.state, row.attempt_number) == (record.state, record.attempt_number)
+        same = row and (row.state, row.attempt_number, row.job) == (record.state, record.attempt_number, record.job)
         return row if same else None
 
     def _put(self, record: ActionRecord) -> None:
@@ -181,6 +182,16 @@ class MemoryActionStore:
                 else:
                     nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
                     self._put(replace(other, state=UNCERTAIN, extra_effect_ids=(), **nothing))
+            if job is not None:
+                for place, slots in self.rows.items():
+                    if place[:2] != (record.org_id, record.project_id):
+                        continue
+                    for other in slots:
+                        if other == record or other.tool != record.tool:
+                            continue
+                        if other.job and other.job.job_id == job.job_id:
+                            self._put(replace(other, job=replace(other.job, shared=True)))
+                            ended = replace(ended, job=replace(job, shared=True))
             self._put(ended)
             return True
 
@@ -393,6 +404,21 @@ class ActionStoreConformance:
         self.assertTrue(self.store.finish(doubt, FAILED, NOW))
         again = self.claim(action(), attempt("call-3"))
         self.assertEqual((again.outcome, again.record.attempt_number, again.record.job), (RUN, 2, None))
+
+    def test_only_the_same_tool_in_the_same_project_shares_job_ids(self: Any) -> None:
+        ours = action()
+        job = AcceptedJob("job-1", Payload.of(None))
+        for other in (ours, action(org_id="org-2"), action(project_id="other"), action(tool="other")):
+            self.assertTrue(self.store.finish(self.claim(other).record, ACCEPTED, NOW, job=job))
+        [first] = self.slots(ours)
+        self.assertFalse(first.job.shared)
+        theirs = action("order-2")
+        self.assertTrue(self.store.finish(self.claim(theirs).record, ACCEPTED, NOW, job=job))
+        self.assertFalse(self.store.finish(first, FAILED, NOW))
+        second = self.slots(theirs)[0]
+        self.assertTrue(second.job.shared)
+        self.assertIsNotNone(self.store.retry(second, attempt("again"), NOW))
+        self.assertTrue(self.slots(ours)[0].job.shared)
 
     def test_another_try_forgets_the_job(self: Any) -> None:
         first = self.claim(action()).record

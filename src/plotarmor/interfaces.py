@@ -231,7 +231,8 @@ class ActionStore(Protocol):
     A store decides with its own clock. The times that a caller gives come from any steady clock of
     the caller, and `now_ms` is what that clock says at the call. Only the lengths of time between
     them count: the store moves them to its own clock before it uses or saves them. So the times in a
-    record are the store's, and make sense only next to `Claim.now_ms`.
+    record are the store's, and make sense only next to `Claim.now_ms`. One exception: `Attempt.read_at_ms`
+    is already on the store clock. Use it for `at_ms` and clear it before storage.
 
     `plotarmor.shield.rules` has these tables as functions without I/O.
     """
@@ -290,6 +291,8 @@ class ActionStore(Protocol):
         past its settle time. The settlement is added to those of the slot, which stay for good.
 
         With the state `accepted`, `job` is the job that the tool has started. The slot keeps it.
+        If another slot of this tool in this project has the same job id, mark both jobs as shared.
+        A change to this flag counts as a change of slot for both `finish` and `retry`.
         """
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:

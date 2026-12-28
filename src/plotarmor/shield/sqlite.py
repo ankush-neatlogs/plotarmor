@@ -66,6 +66,7 @@ _FROM_1 = (
     "CREATE INDEX slots_by_total ON slots (org_id, project_id, total_key, settles_at_ms)",
     "PRAGMA user_version = 2",
 )
+_JOB_ID = "json_extract(record, '$.job.job_id')"
 _ACTION = "org_id = ? AND project_id = ? AND action_key = ?"
 _TARGET = "org_id = ? AND project_id = ? AND target_key = ?"
 
@@ -113,6 +114,13 @@ class SqliteActionStore:
         with self._transaction() as connection:
             now = self._now(connection)
             slots = self._slots(connection, action.org_id, action.project_id, action.key)
+            # An older file can contain reused ids without the shared flag.
+            for slot in slots:
+                if slot.job and not slot.job.shared and slot.state in rules.OPEN:
+                    checked = self._mark_shared(connection, slot, slot.job)
+                    if checked != slot:
+                        self._save(connection, checked, action.target_key)
+                        slots = self._slots(connection, action.org_id, action.project_id, action.key)
             claim = rules.decide(action, rules.on_store_clock(attempt, now_ms, now), slots, now)
             if claim.outcome is ClaimOutcome.RUN:
                 self._save(connection, claim.record, action.target_key)
@@ -171,6 +179,8 @@ class SqliteActionStore:
                 f"{_TARGET} AND effect_id = ?",
                 (record.org_id, record.project_id, target_key, effect_id),
             )
+            if job is not None:
+                ended = self._mark_shared(connection, ended, job)
             slots = rules.give_effect(ended, holders)
             for slot in slots:
                 self._save(connection, slot, target_key)
@@ -241,6 +251,22 @@ class SqliteActionStore:
             others |= {_place(other): other for other in on_it}
         others.pop(_place(record), None)
         return tuple(others[place] for place in sorted(others))
+
+    def _mark_shared(self, connection: sqlite3.Connection, record: ActionRecord, job: AcceptedJob) -> ActionRecord:
+        """A status lookup has no identity fields. Its id must distinguish orders as well as tickets."""
+        where = f"""
+            org_id = ? AND project_id = ? AND json_valid(record) AND json_extract(record, '$.tool') = ?
+            AND {_JOB_ID} = ? AND NOT (action_key = ? AND slot = ?)
+        """
+        values = (record.org_id, record.project_id, record.tool, job.job_id, record.action_key, record.slot)
+        others = self._read(connection, where, values)
+        if not others:
+            return record
+        for other in others:
+            if other.job is not None and not other.job.shared:
+                _, target = self._stored(connection, other)
+                self._save(connection, replace(other, job=replace(other.job, shared=True)), target)
+        return replace(record, job=replace(job, shared=True))
 
     def _stored(
         self, connection: sqlite3.Connection, record: ActionRecord
@@ -345,6 +371,11 @@ class SqliteActionStore:
             connection.create_function("settles_at", 1, lambda text: json.loads(text)["attempt"]["settles_at_ms"])
             for statement in _FROM_1:
                 connection.execute(statement)
+
+        connection.execute(
+            f"CREATE INDEX IF NOT EXISTS slots_by_job ON slots (org_id, project_id, {_JOB_ID}) "
+            f"WHERE json_valid(record) AND {_JOB_ID} IS NOT NULL"
+        )
 
     def _damaged(self, what: str) -> ActionStoreError:
         return ActionStoreError(

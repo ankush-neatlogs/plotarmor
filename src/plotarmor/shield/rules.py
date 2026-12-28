@@ -54,9 +54,13 @@ def moved(time_ms: int, caller_now_ms: int, store_now_ms: int) -> int:
 
 
 def on_store_clock(attempt: Attempt, caller_now_ms: int, store_now_ms: int) -> Attempt:
+    start = attempt.read_at_ms
+    if start is None:
+        start = moved(attempt.at_ms, caller_now_ms, store_now_ms)
     return replace(
         attempt,
-        at_ms=moved(attempt.at_ms, caller_now_ms, store_now_ms),
+        at_ms=start,
+        read_at_ms=None,
         settles_at_ms=moved(attempt.settles_at_ms, caller_now_ms, store_now_ms),
     )
 
@@ -142,7 +146,11 @@ def add_settlement(ended: ActionRecord, settlement: Settlement, now_ms: int) -> 
 
 
 def has_moved_on(stored: ActionRecord | None, record: ActionRecord) -> bool:
-    return stored is None or (stored.state, stored.attempt_number) != (record.state, record.attempt_number)
+    return stored is None or (stored.state, stored.attempt_number, stored.job) != (
+        record.state,
+        record.attempt_number,
+        record.job,
+    )
 
 
 def tried_again(record: ActionRecord, attempt: Attempt) -> ActionRecord:
@@ -373,7 +381,7 @@ def meaning(
         # Some can still hear from the system, very late. If that names their effect, they take it back from
         # us. If it does not, we would both keep the same effect. A job need not name any.
         named = tool.effect_id_field is not None and tool.job is None
-        if not named and any(_may_be_told(other) for other in still_open):
+        if not named and any(_may_be_told(slot) for slot in (mine, *still_open)):
             return Reading(Meaning.UNKNOWN)
     extra = [*same[1 + len(rivals) :], *strange]
     return Reading(Meaning.HAPPENED, same[0], tuple(effect.effect_id for effect in extra))
