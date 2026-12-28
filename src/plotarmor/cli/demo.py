@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from plotarmor.agents import Answer, InProcessAgent, Trial, run_trial, same_inputs
+from plotarmor.agents import Answer, DifferentInputs, InProcessAgent, Trial, run_trial, same_inputs
 from plotarmor.contract import Effect, Request, Run, RunResult, Status, Verdict, canonical_json
 from plotarmor.interfaces import AgentAdapter, AgentTool
 from plotarmor.models import ModelResponse, ScriptedClient, TokenUsage
@@ -237,7 +237,6 @@ def compare(
     scenario: Scenario,
     directory: str | Path,
     agent: Callable[[], AgentAdapter] = ReferenceAgent,
-    subjects: Sequence[Subject] = SUBJECTS,
 ) -> Comparison:
     """Run the scenario once on each subject, in `directory`, which must be new or empty.
 
@@ -253,7 +252,7 @@ def compare(
     tools = {request.tool for request in scenario.requests}
     asked_for = sum(request.count for request in scenario.requests)
     rows: dict[Subject, Judged] = {}
-    for subject in subjects:
+    for subject in SUBJECTS:
         subject_agent = agent()
         home = directory / subject.value
         home.mkdir()
@@ -334,7 +333,7 @@ def proof(comparison: Comparison) -> tuple[Point, ...]:
     """What `plotarmor demo` claims, each point checked against the ledgers and the recorded events."""
     raw, observe, guard = (comparison.rows[subject] for subject in SUBJECTS)
     asked = raw.asked_for
-    points = [Point(True, "The agent, the model script, the request, the seed and the fault plan were the same.")]
+    points = [_same_inputs(comparison)]
 
     lost = [_lost_answers(row) for row in (raw, observe, guard)]
     points.append(
@@ -353,7 +352,7 @@ def proof(comparison: Comparison) -> tuple[Point, ...]:
     )
     points.append(
         Point(
-            observe.transcript == raw.transcript and _same(observe.ledger, raw.ledger),
+            bool(raw.transcript) and observe.transcript == raw.transcript and _same(observe.ledger, raw.ledger),
             "Observe mode changed nothing: the agent saw the same answers, and the ledger is the same.",
         )
     )
@@ -384,6 +383,16 @@ def proof(comparison: Comparison) -> tuple[Point, ...]:
         )
     )
     return tuple(points)
+
+
+def _same_inputs(comparison: Comparison) -> Point:
+    """`compare` has refused anything else. It is checked again here, so that no line of the proof is
+    true by assertion."""
+    try:
+        same_inputs([row.trial for row in comparison.rows.values()])
+    except DifferentInputs as exc:
+        return Point(False, str(exc))
+    return Point(True, "The agent, the model script, the request, the seed and the fault plan were the same.")
 
 
 def _lost_answers(row: Judged) -> int:

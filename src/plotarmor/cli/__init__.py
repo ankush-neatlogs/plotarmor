@@ -103,15 +103,18 @@ def _check(file: str | None, sample: str | None) -> int:
 
 def _demo(directory: str | None, as_json: bool) -> int:
     # Imported here: `check` does not need the agent, the sandbox and the stores.
-    from plotarmor.agents import DifferentInputs
     from plotarmor.cli import demo
 
     try:
         code, text = demo.main(directory or tempfile.mkdtemp(prefix="plotarmor-demo-"), as_json)
-    except (demo.ProofError, DifferentInputs) as exc:
+    except (demo.ProofError, demo.DifferentInputs) as exc:
         raise _InputError(f"demo: nothing is proven. {exc}") from exc
     except OSError as exc:
         raise _InputError(f"demo: {exc.filename or directory}: {exc.strerror or exc}") from exc
+    except Exception as exc:
+        # A traceback would exit with 1, which says that the proof was judged and does not hold.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"demo: internal error, nothing is proven: {detail}") from exc
     print(text)
     return code
 

@@ -254,6 +254,12 @@ class RefusedTest(DemoCase):
         self.assertEqual((code, text), (2, ""))
         self.assertIn("nothing is proven. The raw and the guard trial differ in agent", problems)
 
+    def test_a_demo_that_breaks_is_not_a_proof_that_failed(self) -> None:
+        with mock.patch.object(demo, "run_trial", side_effect=RuntimeError("no disk")):
+            code, text, problems = self.command("demo")
+        self.assertEqual((code, text), (2, ""))
+        self.assertIn("internal error, nothing is proven: RuntimeError: no disk", problems)
+
     def test_a_report_that_is_not_what_the_ledger_holds_fails_loudly(self) -> None:
         def first_only(pack: PaymentsPack, identity: Any) -> Any:
             return pack._effects("create_refund", identity)[:1]
