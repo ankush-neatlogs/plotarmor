@@ -1,0 +1,33 @@
+{
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "run_id": "run-1",
+  "agent": {
+    "name": "refund-agent",
+    "version": "1.4.0",
+    "model": "scripted-1",
+    "provider": "none",
+    "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "config_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "plane": "build",
+  "mode": "guard",
+  "task_id": "ticket-2001",
+  "parent_run_id": null,
+  "root_run_id": null,
+  "requests": [
+    {
+      "id": "ticket-2001",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "certificate_id": null,
+  "synthetic": true
+}

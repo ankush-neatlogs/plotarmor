@@ -1,0 +1,71 @@
+{
+  "name": "create_refund",
+  "version": "1",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "order_id": {
+        "type": "string"
+      },
+      "amount_minor": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "currency": {
+        "type": "string"
+      },
+      "note": {
+        "type": "string"
+      },
+      "request_key": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "order_id",
+      "amount_minor",
+      "currency"
+    ],
+    "additionalProperties": false
+  },
+  "side_effect": "irreversible",
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "refund_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "refund_id"
+    ]
+  },
+  "timeout_ms": 1000,
+  "permissions": [
+    "payments.refund"
+  ],
+  "identity_fields": [
+    "order_id"
+  ],
+  "content_fields": [
+    "amount_minor",
+    "currency"
+  ],
+  "idempotency": "key",
+  "key_argument": "request_key",
+  "effect_id_field": "refund_id",
+  "read_back": {
+    "settle_ms": 200
+  },
+  "errors": {
+    "invalid_amount": "no_effect"
+  },
+  "on_shield_failure": "refuse",
+  "pagination": null,
+  "redact": [
+    "note"
+  ],
+  "not_applicable": {
+    "pagination": "The tool does not list anything."
+  }
+}

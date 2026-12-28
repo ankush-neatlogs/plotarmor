@@ -33,6 +33,8 @@ uv venv --python 3.13 .venv && uv pip install -e .
 .venv/bin/python -m unittest discover -s tests
 ```
 
+After a change to a record in `src/plotarmor/schema/` or `contract.py`, run `.venv/bin/python -m plotarmor.schema schemas` and commit the files.
+
 A server in a test binds port 0. Never send a request to a port you did not open. Stop every process you start.
 
 ## Code

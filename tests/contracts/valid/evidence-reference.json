@@ -1,0 +1,12 @@
+{
+  "run_id": "run-1",
+  "record_type": "event",
+  "record_id": "12",
+  "path": "body.content.value",
+  "sha256": "ec7a9e0133d6fd78b8f319ef1ffa84779564794459aae8adcc4bc3ebb3ef2785",
+  "quote": {
+    "start": 0,
+    "end": 49,
+    "text": "Your refund of $50.00 for order-1042 is complete."
+  }
+}

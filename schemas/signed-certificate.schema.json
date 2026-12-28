@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SignedCertificate",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "payload": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "key_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "algorithm": {
+      "enum": [
+        "ed25519"
+      ]
+    }
+  },
+  "required": [
+    "payload",
+    "key_id",
+    "signature"
+  ]
+}
