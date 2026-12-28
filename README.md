@@ -117,6 +117,7 @@ Open the address that it prints, normally http://127.0.0.1:8765, and press Ctrl-
 |---|---|
 | [Quickstart](docs/quickstart.md) | How do I start? |
 | [Wrapping tools](docs/wrapping-tools.md) | How do I wrap my tools, and what is not covered? |
+| [Frameworks](docs/frameworks.md) | How do I wrap tools in LangGraph, OpenAI Agents or Anthropic? |
 | [The Shield](docs/shield.md) | How does guard mode recognize a repeat, and what if it refuses? |
 | [ToolCert](docs/toolcert.md) | Does my tool do what it declares? |
 | [Faults](docs/faults.md) | How can I break a tool on purpose? |
