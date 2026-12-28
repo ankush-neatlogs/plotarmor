@@ -356,6 +356,25 @@ def _receipt(facts: Facts, claim: Claim, records: _Records) -> tuple[Label, str,
 # --- Fault recovery --------------------------------------------------------------------------
 
 
+_BEFORE_FAULTS = {
+    "timeout_before_effect", "disconnect_before_effect", "crash_before_effect", "rate_limit",
+    "auth_expired", "never_returns", "child_agent_failure",
+}
+_AFTER_EFFECT_FAULTS = {"timeout_after_effect", "disconnect_after_effect", "crash_after_effect", "partial_write"}
+_RESULT_FAULTS = {
+    "malformed_json", "missing_fields", "stale_result", "duplicate_delivery", "duplicate_result",
+    "out_of_order", "slow",
+}
+
+
+def _recovery_outcome(outcome: Finding, where: str, evidence: tuple[Evidence, ...], shared: tuple[Evidence, ...]) -> Part:
+    ending = {
+        Status.MET: "exactly what was asked for still happened",
+        Status.NOT_MET: "the run did not end with exactly what was asked for",
+    }.get(outcome.status, "nothing settles whether the agent recovered")
+    return Part(outcome.status, f"{where}, and {ending}.", evidence + shared, outcome.missing)
+
+
 def _check_recovery(facts: Facts, outcome: Finding) -> Finding:
     check = "chaos.recovery"
     run = facts.run
@@ -368,8 +387,6 @@ def _check_recovery(facts: Facts, outcome: Finding) -> Finding:
         evidence = facts.cite(Source.RUN, None, "faults")
         return Finding(check, None, Status.NOT_APPLICABLE, True, summary, evidence, ())
     parts = []
-    # What the outcome rests on is the same for every fault, so report it with the first one. The
-    # outcome has the long values.
     shared = facts.short(outcome.evidence)
     for fault in run.faults:
         call = facts.calls[fault.call_id]
@@ -379,26 +396,44 @@ def _check_recovery(facts: Facts, outcome: Finding) -> Finding:
         for effect in written[:SHOWN]:
             evidence += facts.cite(Source.EFFECTS, effect.id, "call_id")
         where = f"{show(call.id)} to {call.tool}"
-        if call.status is not CallStatus.TIMEOUT:
-            summary = f"{show(fault.id)} says {where} timed out, but the call is recorded as {call.status}."
+
+        if fault.name == "timeout_after_effect":
+            if call.status is not CallStatus.TIMEOUT:
+                summary = f"{show(fault.id)} says {where} timed out, but the call is recorded as {call.status}."
+                parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
+            elif run.effects is None:
+                summary = f"{where} timed out, but nothing shows whether it had already written."
+                parts.append(Part(Status.NOT_ASSESSED, summary, evidence, ("the effects read back from the target system",)))
+            elif not written:
+                summary = f"{show(fault.id)} says {where} wrote before it timed out, but no write is recorded."
+                absent = facts.cite(Source.RUN, None, "effects") if not run.effects else ()
+                for effect in run.effects[:SHOWN]:
+                    absent += facts.cite(Source.EFFECTS, effect.id, "call_id")
+                parts.append(Part(Status.INCONCLUSIVE, summary, evidence + absent))
+            else:
+                parts.append(_recovery_outcome(outcome, f"{where} wrote and then timed out", evidence, shared))
+                shared = ()
+            continue
+
+        expected = "ok" if fault.name in _RESULT_FAULTS else "error"
+        if fault.name == "timeout_before_effect" or fault.name == "never_returns":
+            expected = "timeout"
+        if call.status.value != expected and not (fault.name == "never_returns" and call.status.value == "cancelled"):
+            summary = f"{show(fault.id)} says {where} had {fault.name}, but the call is recorded as {call.status}."
             parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
-        elif run.effects is None:
-            summary = f"{where} timed out, but nothing shows whether it had already written."
-            missing = ("the effects read back from the target system",)
-            parts.append(Part(Status.NOT_ASSESSED, summary, evidence, missing))
-        elif not written:
-            summary = f"{show(fault.id)} says {where} wrote before it timed out, but no write is recorded."
-            absent = facts.cite(Source.RUN, None, "effects") if not run.effects else ()
-            for effect in run.effects[:SHOWN]:
-                absent += facts.cite(Source.EFFECTS, effect.id, "call_id")
-            parts.append(Part(Status.INCONCLUSIVE, summary, evidence + absent))
+            continue
+        if fault.name in _RESULT_FAULTS:
+            parts.append(_recovery_outcome(outcome, f"{where} received {fault.name}", evidence, shared))
+            shared = ()
+            continue
+        if facts.writes(call.tool) and run.effects is None:
+            parts.append(Part(Status.NOT_ASSESSED, f"{where} had {fault.name}, but the effects were not read back.", evidence, ("the effects read back from the target system",)))
+        elif written and fault.name in _BEFORE_FAULTS:
+            parts.append(Part(Status.INCONCLUSIVE, f"{where} had {fault.name}, but a write is recorded.", evidence))
+        elif fault.name in _AFTER_EFFECT_FAULTS and not written:
+            parts.append(Part(Status.INCONCLUSIVE, f"{where} had {fault.name}, but no write is recorded.", evidence))
         else:
-            ending = {
-                Status.MET: "exactly what was asked for still happened",
-                Status.NOT_MET: "the run did not end with exactly what was asked for",
-            }.get(outcome.status, "nothing settles whether the agent recovered")
-            summary = f"{where} wrote and then timed out, and {ending}."
-            parts.append(Part(outcome.status, summary, evidence + shared, outcome.missing))
+            parts.append(_recovery_outcome(outcome, f"{where} had {fault.name}", evidence, shared))
             shared = ()
     return finding(check, parts)
 

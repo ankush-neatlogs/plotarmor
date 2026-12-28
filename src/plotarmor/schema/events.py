@@ -210,7 +210,7 @@ class FaultApplied(Record):
     details: dict[str, Any] = field(default_factory=dict)
     kind: Literal["fault_applied"] = "fault_applied"
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if self.executions < 0:
             raise ContractError("executions", "must be 0 or more")
 
