@@ -1,0 +1,114 @@
+// What a result or a certificate is called, and what an agent's results say together.
+import type { Verification } from "../api/client.ts";
+import type { Assessment, Certificate, Finding, Passport, RunResult } from "../api/types.ts";
+import { plural } from "./format.ts";
+import type { Mark } from "./words.ts";
+import { CLAIM } from "./words.ts";
+
+/** Only a certificate that was verified just now is called "Certified". Everything else falls short of it. */
+export function certificateMark(certificate: Certificate, verification: Verification | undefined, now: number): Mark {
+  if (verification?.state === "revoked") return { text: "Taken back", icon: "cross", tone: "bad" };
+  if (verification?.state === "bad_signature") return { text: "Not valid: the signature is wrong", icon: "cross", tone: "bad" };
+  if (certificate.kind !== "certificate") return { text: "Not certified", icon: "bang", tone: "care" };
+  if (verification?.state === "expired" || certificate.expires_at_ms <= now) return { text: "Expired", icon: "clock", tone: "bad" };
+  if (verification?.state !== "valid") return { text: "Not verified", icon: "missing", tone: "missing" };
+  return { text: "Certified", icon: "check", tone: "good" };
+}
+
+export function verdictMark(assessment: Assessment): Mark {
+  const live = assessment.plane === "production";
+  switch (assessment.verdict) {
+    case "PASS": return { text: live ? "As certified" : "Passed", icon: "check", tone: "good" };
+    case "WARN": return { text: live ? "Warning" : "Not certified", icon: "bang", tone: "care" };
+    case "BLOCK":
+      // Nothing is stopped by this result alone, and missing evidence is not a proven failure.
+      if (live && !openChecks(assessment).some(({ check }) => check.status === "not_met")) return { text: "Not proven", icon: "missing", tone: "missing" };
+      return { text: live ? "Not as certified" : "Blocked", icon: "cross", tone: "bad" };
+    default: return { text: String(assessment.verdict), icon: "missing", tone: "missing" }; // a newer service
+  }
+}
+
+export const isOpen = (status: string) => status !== "met" && status !== "not_applicable";
+
+/** The one finding to show when there is room for one: a duplicate, then a false statement, then the rest. */
+export function mainFinding(result: RunResult): Finding | undefined {
+  const first = ["idempotency.no_duplicate_actions", "receipts.final_claims", "outcome.requested_effects"];
+  const place = (finding: Finding) =>
+    (finding.required ? 0 : 100) + (finding.status === "not_met" ? 0 : 10) + (first.indexOf(finding.check) + 1 || first.length + 1);
+  return result.findings.filter((finding) => isOpen(finding.status)).sort((a, b) => place(a) - place(b))[0];
+}
+
+/** The checks that keep a result from a pass, those that failed first. */
+export function openChecks(assessment: Assessment) {
+  const order = ["not_met", "inconclusive", "not_assessed"];
+  const place = (status: string) => (order.indexOf(status) + 1 || order.length + 1);
+  return assessment.claims
+    .flatMap((claim) => claim.checks.filter((check) => isOpen(check.status)).map((check) => ({ claim: claim.claim, check })))
+    .sort((a, b) => place(a.check.status) - place(b.check.status));
+}
+
+export function cause(assessment: Assessment): string {
+  const first = openChecks(assessment)[0];
+  if (first) return first.check.summary;
+  const open = assessment.claims.find((claim) => claim.status !== "met");
+  if (open) return `${CLAIM[open.claim]?.says ?? open.claim}: nothing was checked.`;
+  const runs = assessment.coverage?.covered_runs ?? assessment.run_ids.length;
+  return `Every claim was met in ${plural(runs, "recorded run")}.`;
+}
+
+export type AgentState = {
+  readonly name: string;
+  readonly build: Assessment | null; // the newest build result
+  readonly certificate: Certificate | null; // the newest one, also of an older version
+  readonly production: Assessment | null; // the newest window
+};
+
+/** The state of each agent, worked out from the newest results. Those that need a look come first. */
+export function agentStates(
+  assessments: readonly Assessment[], certificates: readonly Certificate[], passports: readonly Passport[],
+): AgentState[] {
+  const names = new Set([...assessments, ...passports].map((record) => record.agent.name));
+  for (const certificate of certificates) names.add(certificate.assessment.agent.name);
+  const newest = <T>(records: readonly T[], at: (record: T) => number): T | null =>
+    records.reduce<T | null>((best, record) => (best === null || at(record) > at(best) ? record : best), null);
+  const states = [...names].map((name): AgentState => {
+    const mine = assessments.filter((assessment) => assessment.agent.name === name);
+    return {
+      name,
+      build: newest(mine.filter((item) => item.plane === "build"), (item) => item.created_at_ms),
+      certificate: newest(certificates.filter((item) => item.assessment.agent.name === name), (item) => item.issued_at_ms),
+      production: newest(mine.filter((item) => item.plane === "production"), (item) => item.window?.to_ms ?? item.created_at_ms),
+    };
+  });
+  return states.sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+export type Need = "production" | "certificate" | "build" | "warning" | "untested" | "none";
+
+/** What needs a look first. The order of this list is the order on the page. */
+const NEEDS: readonly Need[] = ["production", "certificate", "build", "warning", "untested", "none"];
+
+export function needOf({ build, certificate, production }: AgentState, verification: Verification | undefined, now: number): Need {
+  if (production?.verdict === "BLOCK") return "production";
+  if (certificate && certificateMark(certificate, verification, now).tone === "bad") return "certificate";
+  if (build?.verdict === "BLOCK") return "build";
+  if (build?.verdict === "WARN" || production?.verdict === "WARN") return "warning";
+  return build || certificate || production ? "none" : "untested";
+}
+
+export const byNeed = (a: Need, b: Need) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
+
+/** The whole list in one sentence. */
+export function summary(needs: readonly Need[]): string {
+  const count = (need: Need) => needs.filter((item) => item === need).length;
+  const parts = [
+    [count("production"), "needs a look in production", "need a look in production"],
+    [count("certificate"), "lost its certificate", "lost their certificates"],
+    [count("build"), "has a new version that is blocked", "have a new version that is blocked"],
+    [count("warning"), "has a warning", "have a warning"],
+    [count("untested"), "was never tested", "were never tested"],
+  ] as const;
+  const said = parts.filter(([n]) => n > 0).map(([n, one, many], index) => `${n}${index === 0 ? (n === 1 ? " agent" : " agents") : ""} ${n === 1 ? one : many}`);
+  if (said.length === 0) return `${plural(needs.length, "agent")}, and nothing needs a look.`;
+  return `${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0]}.`;
+}
