@@ -156,7 +156,12 @@ def put_guard_in_front(tau2: Any, declared: ModuleType, record: Path) -> None:
 
 def keep_apart(out: Path, name: str, guard: bool) -> Path:
     """A run with PlotArmor and one without never share a folder: resuming would mix them."""
-    folder = out / "simulations" / name
+    root = (out / "simulations").resolve()
+    if not name or Path(name).name != name or name in (".", "..") or (root / name).is_symlink():
+        raise SystemExit("tau2: give one run name, not a path, for --save-to")
+    if os.environ.get("PLOTARMOR_TAU2_RUNS") != str(root):
+        raise SystemExit("tau2: use the budget gate with the original --out folder")
+    folder = root / name
     record = folder / RECORD
     if folder.exists() and record.exists() != guard:
         other = "without" if guard else "with"

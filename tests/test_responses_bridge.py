@@ -111,9 +111,10 @@ class BridgeTest(unittest.TestCase):
             return stream(wire(events(message("ok"))))
 
         self.provider.answer = answer
-        self.ask(self.client())
+        self.ask(self.client(cap=1000))
         self.assertEqual(len(observed), 1)
         self.assertEqual(observed[0][0]["kind"], "reserve")
+        self.assertEqual(observed[0][0]["request_bytes"], len(json.dumps(self.provider.seen[0][2]).encode()))
 
     def test_existing_owner_cannot_raise_the_cap_even_if_it_started_first(self) -> None:
         first = Ledger(self.path, 1, 0, 1e6, 1, model="m-1")
@@ -170,7 +171,7 @@ class BridgeTest(unittest.TestCase):
                 Ledger(self.path, cap, price, output, limit, model=model).hold(0)
 
     def test_wrong_requested_or_returned_model_is_not_a_result(self) -> None:
-        client = self.client()
+        client = self.client(cap=1000)
         with self.assertRaises(CapReached):
             client.create(model="another", messages=HI)
         self.assertEqual(self.provider.seen, [])

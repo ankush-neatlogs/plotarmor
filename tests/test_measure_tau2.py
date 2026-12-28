@@ -288,6 +288,7 @@ class CommandTest(unittest.TestCase):
             ]
             with (
                 mock.patch.object(sys, "argv", args),
+                mock.patch.dict(os.environ, PLOTARMOR_TAU2_RUNS=str((Path(name) / "simulations").resolve())),
                 mock.patch.object(run, "checked", return_value=Path(name)),
                 mock.patch.object(run, "load", return_value=NS(main=lambda: None)),
             ):
@@ -570,8 +571,34 @@ class GateTest(unittest.TestCase):
     def benchmark(self, door: gate.Gate, *asks: tuple[str, str]) -> tuple[int, list[str]]:
         out = self.folder / "out.txt"
         script = f"import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-c', {BENCHMARK!r}, sys.argv[1]], stdout=open({str(out)!r}, 'w')).returncode)"
-        code = gate.run(door, [sys.executable, "-c", script, json.dumps(asks)])
+        code = gate.run(door, [sys.executable, "-c", script, json.dumps(asks), "--out", str(self.folder / "runs")])
         return code, out.read_text().splitlines()
+
+    def test_restart_cannot_change_ledger_folder_or_adopt_unbound_output(self) -> None:
+        command = [sys.executable, "-c", "pass", "--out", str(self.folder / "runs")]
+        with mock.patch.object(gate, "serve", side_effect=InterruptedError) as start:
+            with self.assertRaises(InterruptedError):
+                gate.run(self.gate("deepseek-1214"), command)
+            saved = self.folder / "runs" / "simulations" / "retail"
+            saved.mkdir(parents=True)
+            with self.assertRaises(InterruptedError):
+                gate.run(self.gate("deepseek-1214"), command)
+            replacement = gate.Gate(gate.models(gate.MODELS, self.folder / "other", ["deepseek-1214=5"]))
+            with self.assertRaisesRegex(SystemExit, "budget"):
+                gate.run(replacement, command)
+            (saved.parent / ".plotarmor-budget.json").unlink()
+            with self.assertRaisesRegex(SystemExit, "budget"):
+                gate.run(replacement, command)
+            self.assertEqual(start.call_count, 2)
+
+    def test_run_must_stay_inside_the_bound_output_folder(self) -> None:
+        out = self.folder / "runs"
+        for name in ("../old", "/old", "subfolder/old", ".."):
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                run.keep_apart(out, name, False)
+        with mock.patch.dict(os.environ, PLOTARMOR_TAU2_RUNS=str(self.folder / "unrelated")):
+            with self.assertRaisesRegex(SystemExit, "budget"):
+                run.keep_apart(out, "sample", False)
 
     def test_a_listed_model_passes_with_the_key_that_the_benchmark_never_had(self) -> None:
         door = self.gate("qwen", "deepseek-1214")

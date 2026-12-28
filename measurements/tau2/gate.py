@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
 from measurements import openrouter  # noqa: E402
-from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError  # noqa: E402
+from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError, bind_run  # noqa: E402
 from plotarmor.models.http import _hide  # noqa: E402
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
@@ -244,14 +244,26 @@ def without_keys(environ: Mapping[str, str], address: str, word: str) -> dict[st
     child = {name: value for name, value in environ.items() if not any(part in name.upper() for part in SECRET)}
     child.update(dict.fromkeys(ADDRESSES, address))
     child.update(dict.fromkeys(KEYS, word))
-    child["PYTHON_DOTENV_DISABLED"] = "1"  # the benchmark reads .env files of the folders above it, which could hold a key
+    child["PYTHON_DOTENV_DISABLED"] = (
+        "1"  # the benchmark reads .env files of the folders above it, which could hold a key
+    )
     return child
 
 
 def run(gate: Gate, command: Sequence[str]) -> int:
+    options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    options.add_argument("--out", type=Path, required=True)
+    parsed, _ = options.parse_known_args(command)
+    folder = (parsed.out / "simulations").resolve()
+    try:
+        bind_run(folder, [model.ledger for model in gate.models.values()])
+    except (CapReached, OSError, ValueError) as error:
+        raise SystemExit(f"tau2: cannot resume with this budget: {error}") from error
     server = serve(gate)
     address = f"http://127.0.0.1:{server.server_address[1]}/v1"
-    child = subprocess.Popen(list(command), env=without_keys(os.environ, address, gate.word))
+    environment = without_keys(os.environ, address, gate.word)
+    environment["PLOTARMOR_TAU2_RUNS"] = str(folder)
+    child = subprocess.Popen(list(command), env=environment)
     try:
         while child.poll() is None and gate.stopped is None:
             time.sleep(0.2)
