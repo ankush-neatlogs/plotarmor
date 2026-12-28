@@ -1,0 +1,165 @@
+"""The only way from the benchmark to a model.
+
+The benchmark calls models through litellm, which has its own way to each provider, so a gate around
+`openai.OpenAI` would miss it. Here the gate is a small server on this machine. The process of the
+benchmark gets its address and a random word instead of a key, and no key at all: whatever its
+configuration says, it cannot reach a provider. This process has the key, and before each request it asks
+`measurements.openrouter` if the model may be called and the ledger if the money is there.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+from typing import Any
+
+from measurements.openrouter import NotAllowed, check
+from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError
+from plotarmor.models import ModelResponse, TokenUsage
+
+OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+Answer = tuple[int, dict[str, Any]]
+Send = Callable[[dict[str, Any]], Answer]
+
+
+class Relay:
+    """`send` passes one chat request on and returns the status and the answer."""
+
+    def __init__(self, send: Send) -> None:
+        self.stopped: str | None = None  # why nothing more is sent
+        word = self.word = secrets.token_hex(16)
+        relay = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.headers.get("Authorization") != f"Bearer {word}" or not self.path.endswith("/chat/completions"):
+                    status, answer = 403, _error("not for you")
+                else:
+                    status, answer = relay._pass_on(send, json.loads(body))
+                data = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_: Any) -> None:
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_port}/v1"
+
+    def _pass_on(self, send: Send, body: dict[str, Any]) -> Answer:
+        if self.stopped is None:
+            try:
+                return send(body)
+            except (CapReached, NotAllowed) as reason:
+                self.stopped = str(reason)
+            except Exception as error:  # noqa: BLE001 - the benchmark must get an answer, or it waits
+                return 500, _error(f"the relay failed: {type(error).__name__}")
+        return 402, _error(self.stopped)
+
+    def __enter__(self) -> Relay:
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, url: str = OPENROUTER) -> Send:
+    """Sends what litellm wrote, with `fixed` on top: the provider, reasoning and the output limit."""
+
+    def send(body: dict[str, Any]) -> Answer:
+        body = {**body, "model": body.get("model"), **fixed}
+        if body["model"] != model:
+            raise NotAllowed(f"this run is for {model}, not for {body['model']}")
+        check(OPENROUTER, body)
+        data = json.dumps(body).encode()
+        held = ledger.hold(len(data))
+        request = urllib.request.Request(
+            url, data, {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "benchmark"}
+        )
+        status, answer = 502, _error("the provider gave no answer")
+        try:
+            with _direct.open(request, timeout=600) as response:
+                status, answer = response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            # The text of the provider can quote the key, so only its status is passed on.
+            status, answer = error.code, _error(f"the provider answered HTTP {error.code}")
+        except (OSError, ValueError):
+            pass
+        finally:
+            ledger.settle(held, _usage(answer), "" if status == 200 else f"HTTP {status}")
+        if "choices" not in answer and status == 200:
+            return 502, _error("the provider answered without a message")
+        return status, answer
+
+    return send
+
+
+def responses(model: str, reasoning: Mapping[str, Any] | None, base_url: str, ledger: Ledger) -> Send:
+    """For a server that speaks only the Responses API."""
+    client = ChatClient(ledger, base_url)
+
+    def send(body: dict[str, Any]) -> Answer:
+        if body.get("model") != model:
+            raise NotAllowed(f"this run is for {model}, not for {body.get('model')}")
+        try:
+            answer = client.create(
+                model=model,
+                messages=[{"content": None, **message} for message in body["messages"]],
+                tools=body.get("tools") or (),
+                extra_body={"reasoning": dict(reasoning)} if reasoning else None,
+            )
+        except ProviderError as error:
+            return error.status_code or 502, _error(str(error))
+        choice = _plain(answer.choices[0])
+        if choice["finish_reason"] == "refusal":
+            choice["finish_reason"] = "stop"  # litellm knows no refusal. The text says it
+        choice = {"index": 0, **choice}
+        usage = _plain(answer.usage)
+        usage["total_tokens"] = (usage["prompt_tokens"] or 0) + (usage["completion_tokens"] or 0)
+        return 200, {
+            "id": f"relay-{secrets.token_hex(8)}",
+            "object": "chat.completion",
+            "created": 0,
+            "model": answer.model or model,
+            "choices": [choice],
+            "usage": usage,
+        }
+
+    return send
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # the key would go with it
+
+
+_direct = urllib.request.build_opener(_NoRedirect)
+
+
+def _usage(answer: Mapping[str, Any]) -> ModelResponse | None:
+    usage = answer.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    return ModelResponse(usage=TokenUsage(usage.get("prompt_tokens"), usage.get("completion_tokens")))
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, SimpleNamespace):
+        return {name: _plain(item) for name, item in vars(value).items()}
+    return [_plain(item) for item in value] if isinstance(value, list) else value
+
+
+def _error(message: str) -> dict[str, Any]:
+    return {"error": {"message": message}}

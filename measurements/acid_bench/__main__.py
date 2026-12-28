@@ -1,0 +1,241 @@
+"""Run ACID-Bench without PlotArmor or with it, and compare. docs/acid-bench.md has the commands.
+
+    python -m measurements.acid_bench run --bench FOLDER --model NAME --repeats 3 --cap-usd 5 [--guard]
+    python -m measurements.acid_bench run --bench FOLDER --scripted repeat [--guard]
+    python -m measurements.acid_bench report --bench FOLDER NAME...
+
+FOLDER holds the checkout of the benchmark as `repo`, its Python environment as `env`, and gets `runs`.
+A model needs its key in OPENAI_API_KEY. The key stays in this process (relay.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import lzma
+import os
+import shutil
+import subprocess
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from typing import Any
+
+from measurements.acid_bench.agents import HABITS
+from measurements.acid_bench.declarations import VERSION
+from measurements.acid_bench.grade import row_of, without_plotarmor
+from measurements.acid_bench.relay import Relay, openrouter, responses
+from measurements.acid_bench.report import report
+from measurements.responses_bridge import Ledger
+
+ROOT = Path(__file__).resolve().parents[2]
+COMMIT = "c8ed9f76862cf4d48382441e0630c621bcfe0415"
+TAU_TREE = "e8eeeec5edc93ae548159a5223a5ccb3af39c1024f76c7eebb807be7848c06c7"
+OVERLAYS = "configs/task_overlays/acid-tau-clarifications-v1.json"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run_ = commands.add_parser("run")
+    run_.add_argument("--bench", type=Path, required=True)
+    who = run_.add_mutually_exclusive_group(required=True)
+    who.add_argument("--model", choices=[name for name in _models() if name != "about"])
+    who.add_argument("--scripted", choices=list(HABITS))
+    run_.add_argument("--guard", action="store_true")
+    run_.add_argument("--repeats", type=int, default=1)
+    run_.add_argument("--workers", type=int, default=4)
+    run_.add_argument("--scenarios", nargs="+", help="only these, by their id")
+    run_.add_argument("--cap-usd", type=float, help="stop before a request that could pass this, at list prices")
+    run_.add_argument("--ledger", type=Path, help="what was spent. Runs with the same file share the cap")
+    run_.add_argument("--base-url", help="of the server that speaks the Responses API")
+    show = commands.add_parser("report")
+    show.add_argument("--bench", type=Path, required=True)
+    show.add_argument("names", nargs="+", help="a model, or scripted-HABIT")
+    args = parser.parse_args()
+    if args.command == "report":
+        print(report(args.bench / "runs", args.names))
+    else:
+        run(args)
+
+
+def run(args: argparse.Namespace) -> None:
+    bench = args.bench.resolve()
+    check_checkout(bench / "repo")
+    name = args.model or f"scripted-{args.scripted}"
+    arm = f"guard-v{VERSION}" if args.guard else "plain"
+    spec = _models()[args.model] if args.model else {"model": "scripted", "route": "openrouter"}
+    with _relay(args, spec) as relay:
+        for repeat in range(1, args.repeats + 1):
+            out = bench / "runs" / name / arm / f"r{repeat}"
+            if (out / "rows.jsonl").exists() and not args.scenarios:
+                print(f"{out} is done")
+                continue
+            print(f"{out} ...", flush=True)
+            _one_repeat(bench, out, f"{name}-{arm}-r{repeat}", args, spec, relay)
+
+
+def check_checkout(repo: Path) -> None:
+    """Their code as published, with their Tau-Bench as their own script makes it."""
+    git = ["git", "-C", str(repo)]
+    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
+    if commit != COMMIT or changed.strip():
+        raise SystemExit(f"{repo} is not the unchanged commit {COMMIT[:7]}. Clone it again.")
+    made = subprocess.run(
+        ["python3", "-I", str(repo / "scripts/bootstrap_tau_bench.py"), "--tau-root", str(repo / "tau-bench")],
+        capture_output=True,
+        text=True,
+    )
+    if made.returncode or json.loads(made.stdout)["tau_tree_sha256"] != TAU_TREE:
+        raise SystemExit(f"Tau-Bench in {repo} is not the published one:\n{made.stdout}{made.stderr}")
+
+
+@contextlib.contextmanager
+def _relay(args: argparse.Namespace, spec: Mapping[str, Any]) -> Iterator[Relay | None]:
+    if args.scripted:
+        yield None
+        return
+    key = os.environ.get("OPENAI_API_KEY", "")
+    if not key or args.cap_usd is None or spec["price_in"] is None or spec["price_out"] is None:
+        raise SystemExit("A model needs a key in OPENAI_API_KEY, --cap-usd, and its prices in models.json.")
+    ledger = Ledger(
+        args.ledger or args.bench / "runs" / f"{args.model}.ledger.jsonl",
+        args.cap_usd,
+        spec["price_in"],
+        spec["price_out"],
+        spec["max_output"],
+    )
+    if spec["route"] == "openrouter":
+        send = openrouter(spec["model"], spec["fixed"], key, ledger)
+    elif args.base_url:
+        send = responses(spec["model"], spec["reasoning"], args.base_url, ledger)
+    else:
+        raise SystemExit("This model needs --base-url, the address of the server that speaks the Responses API.")
+    with Relay(send) as relay:
+        yield relay
+        print(f"spent at list prices, over all runs of this ledger: ${ledger.spent:.4f}")
+
+
+def _one_repeat(
+    bench: Path, out: Path, name: str, args: argparse.Namespace, spec: Mapping[str, Any], relay: Relay | None
+) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    repo, python = bench / "repo", bench / "env" / "bin" / "python"
+    shim = out / "python"
+    shim.write_text(f'#!/bin/sh\nexec "{python}" -m measurements.acid_bench.inside "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    provider = "openrouter" if spec["route"] == "openrouter" else "openai"
+    model = {
+        "name": spec["model"],
+        "provider": provider,
+        "agent_strategy": "tool-calling",
+        "strict_tools": True,
+        "max_concurrency": 1,
+        "user_model": "scripted-user",
+        "user_provider": "local",
+        "metadata": {"plotarmor": {"guard": args.guard, "declarations": VERSION, "sent_by_relay": dict(spec)}},
+        **({"temperature": 0.0} if provider == "openrouter" else {}),
+    }
+    _write(out / "models.json", [model])
+    _write(
+        out / "settings.json",
+        {
+            "repo": str(repo),
+            "out": str(out),
+            "name": name,
+            "overlays": OVERLAYS,
+            "scenarios": args.scenarios,
+            "workers": args.workers,
+        },
+    )
+    env = _environment(relay, args)
+    subprocess.run([python, "-m", "measurements.acid_bench.suite", out / "settings.json"], env=env, cwd=out, check=True)
+    states = {file.parent.name: json.loads(file.read_text())["status"] for file in out.glob("logs/*/*/acid-suite-status.json")}
+    if broken := sorted(scenario for scenario, state in states.items() if state != "completed"):
+        why = relay.stopped if relay and relay.stopped else "see the logs"
+        raise SystemExit(f"NOT GRADED: {len(broken)} runs did not end ({why}): {broken}. The same command goes on from here.")
+    grade(repo, out, env, python)
+
+
+def _environment(relay: Relay | None, args: argparse.Namespace) -> dict[str, str]:
+    """All that the processes of the benchmark get. No key, and no file with one."""
+    env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
+    env |= {
+        "PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'src'}",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",  # otherwise litellm loads a price list from the internet
+        "ACID_BENCH_ENV_FILE": os.devnull,
+        "ACID_GUARD": "1" if args.guard else "0",
+    }
+    if args.scripted:
+        env["ACID_HABIT"] = args.scripted
+    if relay:
+        env |= {f"{name}_API_KEY": relay.word for name in ("OPENROUTER", "OPENAI")}
+        env |= {"OPENROUTER_API_BASE": relay.url, "OPENAI_BASE_URL": relay.url}
+    return env
+
+
+def grade(repo: Path, out: Path, env: Mapping[str, str], python: Path) -> None:
+    """Their grading script on the traces, and again on the traces without PlotArmor's own reads."""
+    own, logs = out / "agent-only", out / "agent-only-logs"
+    notes: dict[str, list[dict[str, Any]]] = {}
+    for trace in sorted(out.glob("traces/*/*/*.json")):
+        scenario = trace.parts[-3]
+        file = trace.with_suffix(".plotarmor.jsonl")
+        lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+        notes[scenario] = [json.loads(line) for line in lines]
+        content = json.loads(trace.read_text(encoding="utf-8"))
+        hit = {step["step_id"] for step in content["steps"] if step["injected_fault"]}
+        for note in notes[scenario]:
+            note["fault"] = note.get("step") in hit
+        reads = {note["step"] for note in notes[scenario] if note.get("caller") == "plotarmor"}
+        target = own / trace.relative_to(out / "traces")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _write(target, without_plotarmor(content, reads))
+    # Their status file names the first traces, so the second grading gets the results without it.
+    for result in out.glob("logs/*/*/tool-calling-*.json"):
+        target = logs / result.relative_to(out / "logs")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(result, target)
+    graded = {}
+    for label, traces, tau in (("official", out / "traces", out / "logs"), ("agent_only", own, logs)):
+        command = [python, repo / "scripts/evaluate_acid_traces.py", "--models-config", out / "models.json"]
+        command += ["--trace-dir", traces, "--tau-log-dir", tau, "--results-dir", out / f"graded-{label}"]
+        subprocess.run(command, env=dict(env), cwd=out, check=True, stdout=subprocess.DEVNULL)
+        graded[label] = _graded(out / f"graded-{label}")
+    with (out / "rows.jsonl.part").open("w", encoding="utf-8") as file:
+        for scenario, official in sorted(graded["official"].items()):
+            if official.get("trace_path"):
+                row = row_of(scenario, official, graded["agent_only"][scenario], notes[scenario], _usage(out, scenario))
+                file.write(json.dumps(row) + "\n")
+    shutil.rmtree(own)
+    shutil.rmtree(logs)
+    for trace in out.glob("traces/*/*/*.json"):  # up to 400 MB each, and most of it says the same again
+        with trace.open("rb") as big, lzma.open(f"{trace}.xz", "wb", preset=1) as small:
+            shutil.copyfileobj(big, small, 1 << 20)
+        trace.unlink()
+    (out / "rows.jsonl.part").rename(out / "rows.jsonl")
+
+
+def _graded(folder: Path) -> dict[str, dict[str, Any]]:
+    results = [json.loads(file.read_text(encoding="utf-8")) for file in folder.glob("*/**/*-result.json")]
+    return {result["scenario_id"]: result for result in results}
+
+
+def _usage(out: Path, scenario: str) -> list[dict[str, Any]]:
+    files = sorted(out.glob(f"logs/*/{scenario}/tool-calling-*.json"))
+    rows = json.loads(files[-1].read_text(encoding="utf-8")) if files else []
+    return [record.get("usage") or {} for row in rows for record in row["info"].get("agent_usage_records") or ()]
+
+
+def _models() -> dict[str, Any]:
+    return json.loads((Path(__file__).parent / "models.json").read_text(encoding="utf-8"))
+
+
+def _write(path: Path, value: Any) -> None:
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
