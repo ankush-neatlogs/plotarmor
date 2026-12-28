@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import logging
+import pkgutil
 import sqlite3
 import unittest
 from typing import Any
 
+import plotarmor
 from plotarmor.contract import Claim, Request, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.interfaces import FoundEffect, ToolTimeout, WriteRefused
@@ -18,6 +19,7 @@ from plotarmor.schema import Decision, PriceTable
 from tests.runtime_support import RuntimeCase
 
 REFUND = {"order_id": "order-1", "amount": 50}
+HERE = {module.name for module in pkgutil.iter_modules(plotarmor.__path__, "plotarmor.")}
 PRICES = PriceTable("1", {}, {"create_refund": 5})
 
 
@@ -25,7 +27,7 @@ def asked(count: int = 1) -> list[Request]:
     return [Request("request-1", "ticket", "create_refund", REFUND, count)]
 
 
-@unittest.skipUnless(importlib.util.find_spec("plotarmor.shield"), "the Shield is not on this branch yet")
+@unittest.skipUnless("plotarmor.shield" in HERE, "the Shield is not on this branch yet")
 class RealShieldTest(RuntimeCase):
     def setUp(self) -> None:
         super().setUp()

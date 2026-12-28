@@ -25,7 +25,7 @@ class _Item:
     id: str
     kind: UsageKind
     call_id: str | None
-    cost_microusd: int | None
+    cost_microusd: int
 
 
 def _evaluate(

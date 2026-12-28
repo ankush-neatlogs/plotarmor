@@ -6,13 +6,13 @@ import unittest
 from typing import Any, Callable
 
 from plotarmor.interfaces import ToolError
-from plotarmor.schema import Idempotency
 from plotarmor.sandbox.calendar import CalendarPack
 from plotarmor.sandbox.database import DatabasePack
 from plotarmor.sandbox.email import EmailPack
 from plotarmor.sandbox.files import FilesPack
 from plotarmor.sandbox.payments import PaymentsPack
 from plotarmor.sandbox.tickets import TicketsPack
+from plotarmor.schema import Idempotency
 
 PAYMENTS_STATE = {
     "orders": {

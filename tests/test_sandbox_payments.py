@@ -7,8 +7,8 @@ import threading
 import unittest
 
 from plotarmor.interfaces import FoundEffect, ToolError
-from plotarmor.schema.jsonschema import mismatches, unsupported
 from plotarmor.sandbox.payments import PaymentsPack
+from plotarmor.schema.jsonschema import mismatches, unsupported
 
 
 def state(order_count: int = 1) -> dict:

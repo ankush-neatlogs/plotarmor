@@ -61,7 +61,7 @@ class Recorder:
         except BaseException as error:
             ms = _ms_since(started)
             # `failed` and not `error`: Python deletes the name `error` after this block.
-            self._store(lambda failed=error: _failure(call, failed, ms))
+            self._store(lambda failed=error: _failure(call, failed, ms))  # type: ignore[misc]
             raise
         if not is_unfinished(result):
             ms = _ms_since(started)
