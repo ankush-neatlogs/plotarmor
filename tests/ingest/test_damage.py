@@ -545,6 +545,30 @@ class MissingAndDamageTest(unittest.TestCase):
             events_without_source(single.events),
         )
 
+    def test_duplicate_spans_keep_clipping_and_the_source_of_the_selected_copy(self) -> None:
+        complete = tool_span("s1")
+        flagged = tool_span("s1")
+        flagged["attributes"].insert(0, attr("plotarmor.clipped", True, "bool"))
+        marked = tool_span("s1", result='{"zzz":"[truncated]"}')
+        escaped = tool_span("s1", result=r'{"zzz":"\u005btruncated]"}')
+        for clipped, arguments_state in (
+            (flagged, PayloadState.CLIPPED),
+            (marked, PayloadState.COMPLETE),
+            (escaped, PayloadState.COMPLETE),
+        ):
+            digest = hashlib.sha256(json.dumps(clipped).encode()).hexdigest()
+            for spans in ([complete, clipped], [clipped, complete]):
+                with self.subTest(arguments=arguments_state, first=spans[0] is clipped):
+                    result = read(otel(spans), context("span.json"))
+                    self.assertIn("conflicting_duplicate_span", codes(result))
+                    self.assertIn("clipped_value", codes(result))
+                    self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
+                    _, call, reply = result.events
+                    self.assertEqual(call.body.arguments.state, arguments_state)
+                    self.assertEqual(reply.body.result.state, PayloadState.CLIPPED)
+                    self.assertEqual(call.source_ref.sha256, digest)
+                    self.assertEqual(reply.source_ref.sha256, digest)
+
     def test_conflicting_duplicate_spans_choose_the_same_content_in_either_order(self) -> None:
         first = tool_span("s1", call_id="call-1", arguments='{"order":"aaa"}')
         second = tool_span("s1", call_id="call-1", arguments='{"order":"zzz"}')

@@ -30,6 +30,8 @@ from .source import JsonDepthError, SourceText, json_spans, raw_ref, sha256_text
 from .types import Capability, Ref
 
 _OTLP_KEYS = ("resourceSpans", "resource_spans")
+_ARGUMENT_KEYS = ("gen_ai.tool.call.arguments", "gen_ai.tool.arguments")
+_RESULT_KEYS = ("gen_ai.tool.call.result", "gen_ai.tool.result", "gen_ai.tool.call.output", "gen_ai.tool.output")
 _SCOPE_KEYS = (
     "scopeSpans",
     "scope_spans",
@@ -251,6 +253,19 @@ class _SpanEntry:
     start_ms: int | None = None
     end_ms: int | None = None
     clipped: bool = False
+
+    def copy_order(self) -> tuple[bool, bool, str]:
+        # Keep the less complete evidence with its own source, never a flag from a different copy.
+        for keys in (_ARGUMENT_KEYS, _RESULT_KEYS):
+            _, value = _first_attr(self.attrs, *keys)
+            if isinstance(value, str) and "\\" in value and value.lstrip().startswith(("{", "[")):
+                try:
+                    value = loads(value)
+                except ContractError:
+                    pass  # The payload parser reports invalid JSON on the selected span.
+            if contains_clipped_marker(value):
+                return not self.clipped, False, self.signature
+        return not self.clipped, True, self.signature
 
 
 def _time_field(span: dict[str, Any], names: tuple[str, ...], ref: Ref, col: Collector) -> int | None:
@@ -685,19 +700,25 @@ def read_otel(source: SourceText, context: Any) -> Collector:
                 )
                 entries.append(entry)
 
-    # Remove duplicate spans, deterministically for conflicting copies.
+    selected = col.select_trace(
+        [(entry.trace_id, entry.ref, entry) for entry in entries], context.trace_id, require_id=True
+    )
     grouped: dict[Any, list[_SpanEntry]] = {}
-    for entry in entries:
+    for _, entry in selected:
+        entry.attrs = _attributes(entry.span.get("attributes"), entry.ref, col)
+        entry.clipped = _clipped_flag(entry.attrs)
         if entry.span_id is not None:
             identity: Any = ("id", entry.trace_id or "", entry.span_id)
         else:
             identity = ("content", entry.signature)
         grouped.setdefault(identity, []).append(entry)
-    kept: list[_SpanEntry] = []
+    entries = []
     for identity in sorted(grouped, key=repr):
-        group = sorted(grouped[identity], key=lambda item: item.signature)
+        group = grouped[identity]
+        if len(group) > 1:
+            group.sort(key=_SpanEntry.copy_order)
         first = group[0]
-        kept.append(first)
+        entries.append(first)
         for extra in group[1:]:
             if extra.signature == first.signature:
                 col.problem("duplicate_span", "duplicate span with the same content; one kept", extra.ref)
@@ -707,19 +728,13 @@ def read_otel(source: SourceText, context: Any) -> Collector:
                     "span id appears with different content; kept deterministic first",
                     extra.ref,
                 )
-    selected = col.select_trace(
-        [(entry.trace_id, entry.ref, entry) for entry in kept], context.trace_id, require_id=True
-    )
-    entries = [entry for _, entry in selected]
 
     for entry in entries:
-        entry.attrs = _attributes(entry.span.get("attributes"), entry.ref, col)
         operation_name, operation_raw = _first_attr(entry.attrs, "gen_ai.operation.name", "gen_ai.operation")
         operation = operation_raw.lower() if isinstance(operation_raw, str) else None
         if operation_name is not None and operation_raw is not None and not isinstance(operation_raw, str):
             col.problem("invalid_operation", f"{operation_name} must be text", entry.ref.with_path(operation_name))
         entry.kind = _classify(entry.attrs, operation)
-        entry.clipped = _clipped_flag(entry.attrs)
         if entry.clipped:
             col.problem("clipped_value", "span is marked clipped or truncated; payloads are clipped", entry.ref)
         entry.start_ns = _time_field(
@@ -820,9 +835,7 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
     tool = _nonempty_str(attrs.get("gen_ai.tool.name")) or _nonempty_str(
         attrs.get("gen_ai.tool.call.name")
     )
-    args_key, args_raw = _first_attr(
-        attrs, "gen_ai.tool.call.arguments", "gen_ai.tool.arguments"
-    )
+    args_key, args_raw = _first_attr(attrs, *_ARGUMENT_KEYS)
     arguments_present = args_key is not None
     arguments: Any = None
     arguments_clipped = entry.clipped
@@ -869,13 +882,7 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
         )
         return
     span_status_error, span_status_ok, status_message = _status_info(entry.span)
-    result_key_name, result_raw = _first_attr(
-        attrs,
-        "gen_ai.tool.call.result",
-        "gen_ai.tool.result",
-        "gen_ai.tool.call.output",
-        "gen_ai.tool.output",
-    )
+    result_key_name, result_raw = _first_attr(attrs, *_RESULT_KEYS)
     failed, error_code, error_message, exception_found = _error_from_span(
         entry, span_status_error, status_message, col
     )

@@ -140,6 +140,8 @@ Codes include:
 - `clipped_value`: the source has a clipping marker or a clipped flag. The payload state is
   `clipped`, the visible value stays, and the problem marks the place. If copies of a call or
   result disagree about clipping, the importer reports a conflict and keeps the clipped copy.
+  For duplicate OTLP spans, it checks the span flags and tool payload markers before it selects a
+  copy. The source reference identifies the selected copy.
 - `redacted_value`: a payload holds a `[redacted]` placeholder. The payload state is `redacted`,
   the named fields are not whole, and the problem marks the place.
 - `conflicting_message`, `conflicting_final_message`, `conflicting_usage`,
