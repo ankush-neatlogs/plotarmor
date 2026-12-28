@@ -246,6 +246,10 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 .on-record-name { color: var(--quiet); font-size: 0.92rem; }
 .on-record .quiet { font-size: 0.85rem; color: var(--ink); }
 
+/* A run with a thousand calls: what is out of sight is not laid out. */
+.timeline[data-long] .moment { content-visibility: auto; contain-intrinsic-size: auto 16rem; }
+.events[data-long] li { content-visibility: auto; contain-intrinsic-size: auto 2.3rem; }
+
 /* The timeline. Time goes down. */
 .timeline { display: grid; gap: 1.5rem; }
 .moment { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.15rem 1rem; }

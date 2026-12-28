@@ -17,7 +17,8 @@ export function money(microusd: number | null | undefined): string {
 }
 
 export function duration(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return UNKNOWN;
+  // A clock can be set back while a run goes on. Such a length is not known.
+  if (ms === null || ms === undefined || ms < 0) return UNKNOWN;
   if (ms < 1_000) return `${ms} ms`;
   if (ms < 60_000) return `${Math.floor(ms / 100) / 10} s`;
   const units: [number, string][] = [[86_400_000, "day"], [3_600_000, "h"], [60_000, "min"], [1_000, "s"]];

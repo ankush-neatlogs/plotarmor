@@ -17,7 +17,7 @@ export function RunPage() {
   const { runId } = route.useParams();
   useTitle(runId);
   const passport = useQuery(queries.passport(runId));
-  return <Async query={passport} what="this run" whole>{(data) => <RunView passport={data} />}</Async>;
+  return <Async query={passport} what="this run" whole>{(data) => <RunView key={data.run_id} passport={data} />}</Async>;
 }
 
 function RunView({ passport }: { passport: Passport }) {
@@ -25,7 +25,7 @@ function RunView({ passport }: { passport: Passport }) {
   const events = useQuery(queries.events(runId, !final));
   const result = useQuery({ ...queries.result(runId), enabled: final });
   const receipts = useQuery({ ...queries.receipts(runId), enabled: final });
-  const view = useMemo(() => events.data && readRun(events.data.events, result.data ?? null), [events.data, result.data]);
+  const view = useMemo(() => events.data && readRun(events.data.events, events.data.more), [events.data]);
   const context = view?.start?.body.context;
   const settled = view && (!final || !result.isPending);
   const first = settled ? headline(view, passport, result.data ?? null) : null;
@@ -57,7 +57,7 @@ function RunView({ passport }: { passport: Passport }) {
             <>
               {receipts.isError && <Problem error={receipts.error} what="the checked statements" again={() => void receipts.refetch()} />}
               <Timeline view={view!} receipts={receipts.data?.records ?? null} open={!final} />
-              {more && <Missing>This run is longer than what is shown. These are its first {number(events.data!.events.length)} records, so counts on this page may be too low.</Missing>}
+              {more && <Missing>This run is longer than what is shown. Only {number(view!.events.length)} of its records are here, so what happened cannot be counted.</Missing>}
             </>
           )}
         </Async>
@@ -72,7 +72,7 @@ function RunView({ passport }: { passport: Passport }) {
         </section>
       )}
 
-      {events.data && <AllEvents events={events.data.events} />}
+      {view && <AllEvents events={view.events} />}
       <About passport={passport} />
     </article>
   );
@@ -164,7 +164,7 @@ function AllEvents({ events }: { events: readonly Event[] }) {
     <section className="section" aria-labelledby="records">
       <h2 id="records">All records</h2>
       <p className="quiet">Everything above is worked out from these {number(events.length)} records.</p>
-      <ol className="events">
+      <ol className="events" data-long={events.length > 500 || undefined}>
         {events.map((event) => (
           <li key={event.seq}>
             <Details id={`event-${event.seq}`} summary={<><span className="seq">{event.seq}</span> {EVENT[event.body.kind] ?? readable(event.body.kind)}

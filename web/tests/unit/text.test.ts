@@ -59,6 +59,7 @@ describe("numbers and time", () => {
     expect(duration(86_400_000)).toBe("1 day");
     expect(duration(2 * 86_400_000 + 3_600_000)).toBe("2 days 1 h");
     expect(duration(null)).toBe("unknown");
+    expect(duration(-5)).toBe("unknown"); // the clock was set back
   });
 
   it("says how far away a time is", () => {

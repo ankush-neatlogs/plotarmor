@@ -125,5 +125,5 @@ test("a long run says that it is cut", async ({ app }) => {
     return route.fulfill({ json: { records, next_cursor: String(from + 200) } });
   });
   await app.goto(RUN);
-  await expect(app.getByText("These are its first 2,000 records")).toBeVisible({ timeout: 15_000 });
+  await expect(app.getByText("Only 10,000 of its records are here")).toBeVisible({ timeout: 15_000 });
 });

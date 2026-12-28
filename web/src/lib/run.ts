@@ -46,7 +46,6 @@ export type ActionItem = {
   readonly happened: number | null;
   /** Effects of the same write that no call of this run made, such as those of an earlier run. */
   readonly elsewhere: readonly Effect[];
-  readonly status: RunResult["actions"][number]["status"] | null; // from the referee
 };
 
 export type Item =
@@ -57,6 +56,8 @@ export type Item =
   | { readonly kind: "end"; readonly seq: number; readonly at: number; readonly end: RunEnded };
 
 export type RunView = {
+  /** Every event once, in the order of `seq`. Whatever is shown comes from this list. */
+  readonly events: readonly Event[];
   readonly start: Seen<RunStarted> | null;
   readonly end: Seen<RunEnded> | null;
   readonly items: readonly Item[];
@@ -68,12 +69,25 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** One form for values that a repeated call may write differently, like `normal` in schema/action.py. */
-function same(a: unknown, b: unknown): boolean {
-  const norm = (value: unknown): unknown => (typeof value === "string" ? value.normalize("NFC").trim() : value);
-  return canonical(norm(a)) === canonical(norm(b));
+function normal(value: unknown): unknown {
+  if (typeof value === "string") return value.normalize("NFC").trim();
+  if (Array.isArray(value)) return value.map(normal);
+  if (isRecord(value) && !isRaw(value)) return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, normal(item)]));
+  return value;
+}
+// A number that JavaScript would round is kept in an object of its own. See parseJson.
+const isRaw = (value: object) => (JSON as unknown as { isRawJSON?: (value: unknown) => boolean }).isRawJSON?.(value) ?? false;
+
+const same = (a: unknown, b: unknown) => canonical(normal(a)) === canonical(normal(b));
+
+/** Order comes from `seq` only. Pages can overlap, and an event can be sent twice. */
+function inOrder(events: readonly Event[]): Event[] {
+  return [...new Map(events.map((event) => [event.seq, event])).values()].sort((a, b) => a.seq - b.seq);
 }
 
-export function readRun(events: readonly Event[], result: RunResult | null = null): RunView {
+/** `cut`: there are more events than were loaded, so nothing can be counted and the start may be absent. */
+export function readRun(received: readonly Event[], cut = false): RunView {
+  const events = inOrder(received);
   const of = <K extends Event["body"]["kind"]>(kind: K) =>
     events.filter((event) => event.body.kind === kind)
       .map((event) => ({ seq: event.seq, at: event.at_ms, body: event.body as Extract<Event["body"], { kind: K }> }));
@@ -84,13 +98,17 @@ export function readRun(events: readonly Event[], result: RunResult | null = nul
   const decisions = new Map(of("shield_decision").map((item) => [item.body.call_id, item]));
   const results = new Map(of("tool_result").map((item) => [item.body.call_id, item]));
   const faults = of("fault_applied");
-  const gaps = findGaps(events);
+  const gaps = findGaps(events, cut);
   const missing = Math.max(end?.body.lost_events ?? 0, gaps.reduce((sum, gap) => sum + gap.to - gap.seq + 1, 0));
 
   const readings = of("effects_read");
   const readTools = new Set(readings.flatMap((item) => item.body.tools));
   const effects = readings.flatMap((item) => item.body.effects);
-  const wasRead = (tool: string) => readTools.has(tool) && missing === 0;
+  const wasRead = (tool: string) => readTools.has(tool) && missing === 0 && !cut;
+  // Found by key, because a run can have a thousand calls and as many effects.
+  const effectsOfCall = Map.groupBy(effects, (effect) => `${effect.call_id} ${effect.tool}`);
+  const effectsOfWrite = Map.groupBy(effects, (effect) => writeKey(effect.tool, effect.fields, tools.get(effect.tool)));
+  const faultsOfCall = Map.groupBy(faults, (fault) => fault.body.call_id);
 
   const attempts = of("tool_call").map((call, index): Attempt => {
     const { call_id, tool } = call.body;
@@ -98,24 +116,25 @@ export function readRun(events: readonly Event[], result: RunResult | null = nul
       number: index + 1,
       call,
       decision: decisions.get(call_id) ?? null,
-      faults: faults.filter((fault) => fault.body.call_id === call_id),
+      faults: faultsOfCall.get(call_id) ?? [],
       result: results.get(call_id) ?? null,
     };
     const definition = tools.get(tool) ?? null;
-    const mine = effects.filter((effect) => effect.call_id === call_id && effect.tool === tool);
+    const mine = effectsOfCall.get(`${call_id} ${tool}`) ?? [];
     const did = whatItDid(attempt, definition, mine, wasRead(tool), end !== null);
     const told = attempt.result?.body.status;
     const replyLost = isWrite(definition) && (did.kind === "wrote" || did.kind === "unknown") && told !== "ok" && (told !== undefined || end !== null);
     return { ...attempt, did, replyLost };
   });
 
-  const requests = start?.body.context.requests ?? null;
+  const asked = countRequests(start?.body.context.requests ?? null, tools);
   const items: Item[] = groupAttempts(attempts, tools).map((group): ActionItem => {
     const first = group[0]!;
     const { tool } = first.call.body;
     const definition = tools.get(tool) ?? null;
     const identity = identityOf(first.call.body, definition);
-    const mine = identity && effects.filter((effect) => effect.tool === tool && has(effect.fields, identity));
+    const key = identity && writeKey(tool, identity, definition);
+    const mine = key === null ? null : effectsOfWrite.get(key) ?? [];
     const callIds = new Set(group.map((attempt) => attempt.call.body.call_id));
     return {
       kind: "action",
@@ -125,10 +144,9 @@ export function readRun(events: readonly Event[], result: RunResult | null = nul
       writes: isWrite(definition),
       identity,
       attempts: group,
-      asked: identity && askedFor(requests, tool, identity),
+      asked: key === null ? null : asked(tool, key),
       happened: mine && wasRead(tool) ? mine.length : null,
       elsewhere: (mine ?? []).filter((effect) => effect.call_id === null || !callIds.has(effect.call_id)),
-      status: (identity && result?.actions.find((action) => action.tool === tool && has(action.identity, identity))?.status) ?? null,
     };
   });
   for (const { seq, at, body } of of("message")) items.push({ kind: "message", seq, at, message: body });
@@ -137,15 +155,15 @@ export function readRun(events: readonly Event[], result: RunResult | null = nul
   if (end) items.push({ kind: "end", seq: end.seq, at: end.at, end: end.body });
   items.sort((a, b) => a.seq - b.seq);
 
-  return { start, end, items, final: of("message").findLast((item) => item.body.final) ?? null, missing };
+  return { events, start, end, items, final: of("message").findLast((item) => item.body.final) ?? null, missing };
 }
 
 /** A tool whose side effect nobody declared is never treated as a read. */
 const isWrite = (tool: ToolDef | null) => tool?.side_effect !== "read";
 
-function findGaps(events: readonly Event[]): { seq: number; to: number }[] {
+function findGaps(events: readonly Event[], cut: boolean): { seq: number; to: number }[] {
   const gaps = [];
-  let next = 1;
+  let next = cut ? (events[0]?.seq ?? 1) : 1;
   for (const { seq } of events) {
     if (seq > next) gaps.push({ seq: next, to: seq - 1 });
     next = seq + 1;
@@ -184,38 +202,47 @@ function identityOf(call: ToolCall, tool: ToolDef | null): Readonly<Record<strin
   return Object.fromEntries(tool.identity_fields.map((name) => [name, values[name]]));
 }
 
-const has = (record: Readonly<Record<string, unknown>>, values: Readonly<Record<string, unknown>>) =>
-  Object.entries(values).every(([name, value]) => Object.hasOwn(record, name) && same(record[name], value));
-
-/** How often the requests ask for this write. Null when a request leaves out what would tell. */
-function askedFor(requests: readonly Request[] | null, tool: string, identity: Readonly<Record<string, unknown>>): number | null {
-  if (requests === null) return null;
-  let count = 0;
-  for (const request of requests.filter((item) => item.tool === tool)) {
-    const lacks = Object.keys(identity).some((name) => request.fields[name] === undefined || request.fields[name] === null);
-    if (lacks) return null;
-    if (has(request.fields, identity)) count += request.count;
-  }
-  return count;
+/** One text for each write that the owner tells apart. Null: the values do not say which one it is. */
+function writeKey(name: string, values: Readonly<Record<string, unknown>>, tool: ToolDef | null | undefined): string | null {
+  if (!tool?.identity_fields.length || tool.identity_fields.some((field) => values[field] === undefined || values[field] === null)) return null;
+  return `${name} ${canonical(tool.identity_fields.map((field) => normal(values[field])))}`;
 }
 
-/** Calls that are attempts at the same thing. For a write the Shield's key says so. */
+/** How often the requests ask for a write. Null when a request leaves out what would tell. */
+function countRequests(requests: readonly Request[] | null, tools: ReadonlyMap<string, ToolDef>) {
+  const counts = new Map<string, number>();
+  const unclear = new Set<string>();
+  for (const request of requests ?? []) {
+    const key = writeKey(request.tool, request.fields, tools.get(request.tool));
+    if (key === null) unclear.add(request.tool);
+    else counts.set(key, (counts.get(key) ?? 0) + request.count);
+  }
+  return (tool: string, key: string) => (requests === null || unclear.has(tool) ? null : counts.get(key) ?? 0);
+}
+
+/** Calls that are attempts at the same thing. For a write, the owner's fields say so. */
 function groupAttempts(attempts: readonly Attempt[], tools: ReadonlyMap<string, ToolDef>): Attempt[][] {
-  const groups: { key: string | null; list: Attempt[] }[] = [];
+  const groups: Attempt[][] = [];
+  const byKey = new Map<string, Attempt[]>();
+  const byCall = new Map<string, Attempt[]>();
   for (const attempt of attempts) {
     const call = attempt.call.body;
     const tool = tools.get(call.tool) ?? null;
-    const identity = identityOf(call, tool);
-    const key = attempt.decision?.body.action_key ?? (isWrite(tool) && identity ? `${call.tool} ${canonical(identity)}` : null);
-    const group = groups.find(({ key: other, list }) =>
-      (key !== null && key === other)
-      || list.some((earlier) => earlier.call.body.call_id === call.retry_of)
-      || (key === null && list.at(-1)!.call.body.tool === call.tool && list.at(-1)!.result?.body.status !== "ok"
-        && canonical(list.at(-1)!.call.body.arguments.value) === canonical(call.arguments.value)));
-    if (group) group.list.push(attempt);
-    else groups.push({ key, list: [attempt] });
+    const values = isRecord(call.arguments.value) ? call.arguments.value : {};
+    const write = isWrite(tool);
+    const key = write ? writeKey(call.tool, values, tool) ?? attempt.decision?.body.action_key ?? null : `${call.tool} ${canonical(values)}`;
+    const alike = key === null ? undefined : byKey.get(key);
+    // A read with the same arguments is another try only if the one before had failed by then.
+    const before = alike?.at(-1)?.result;
+    const again = write || (before && before.body.status !== "ok" && before.seq < attempt.call.seq) ? alike : undefined;
+    const group = (call.retry_of === null ? undefined : byCall.get(call.retry_of)) ?? again;
+    const list = group ?? [];
+    if (!group) groups.push(list);
+    list.push(attempt);
+    byCall.set(call.call_id, list);
+    if (key !== null && !(write && alike)) byKey.set(key, list);
   }
-  return groups.map((group) => group.list);
+  return groups;
 }
 
 // --- Comparing attempts ----------------------------------------------------------------------------

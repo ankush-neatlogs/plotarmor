@@ -7,7 +7,22 @@ export const retry = (count: number, error: Error) =>
   count < 2 && error instanceof ApiError && (error.kind === "offline" || error.kind === "failed");
 
 const OPEN_RUN_MS = 5_000; // how often an unfinished run is read again
-export const MAX_EVENT_PAGES = 10; // 2,000 events. A longer run says that there is more
+const LONG_RUN_MS = 30_000; // the same for one with many events
+export const MAX_EVENT_PAGES = 50; // 10,000 events, about 2,000 calls. A longer run says that there is more
+
+type Events = { readonly events: readonly Event[]; readonly more: boolean };
+
+async function readEvents(run: string, signal: AbortSignal): Promise<Events> {
+  const events: Event[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
+    const { records, next_cursor } = await api.events(run, cursor, signal);
+    events.push(...records);
+    if (next_cursor === null) return { events, more: false };
+    cursor = next_cursor;
+  }
+  return { events, more: true };
+}
 
 export const queries = {
   passports: (filter: RunFilter, cursor: string | undefined, limit: number) =>
@@ -22,22 +37,12 @@ export const queries = {
       refetchInterval: ({ state }) => (state.data && !state.data.final ? OPEN_RUN_MS : false),
     }),
   events: (run: string, open: boolean) =>
-    queryOptions({
+    queryOptions<Events>({
       // The passport of an open run is not updated, so its events are read again until it ends. `open`
       // is in the key, so they are read once more after that.
       queryKey: ["run", run, "events", open],
-      refetchInterval: open ? OPEN_RUN_MS : false,
-      queryFn: async ({ signal }) => {
-        const events: Event[] = [];
-        let cursor: string | undefined;
-        for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
-          const { records, next_cursor } = await api.events(run, cursor, signal);
-          events.push(...records);
-          if (next_cursor === null) return { events, more: false };
-          cursor = next_cursor;
-        }
-        return { events, more: true };
-      },
+      refetchInterval: ({ state }) => (!open ? false : (state.data?.events.length ?? 0) > 1_000 ? LONG_RUN_MS : OPEN_RUN_MS),
+      queryFn: ({ signal }) => readEvents(run, signal),
       placeholderData: (earlier) => earlier,
     }),
   result: (run: string) => queryOptions({ queryKey: ["run", run, "result"], queryFn: ({ signal }) => api.result(run, signal) }),

@@ -13,7 +13,7 @@ import { Details, Icon, MarkView, Missing, Reference, Text, Value } from "./part
 export function Timeline({ view, receipts, open }: { view: RunView; receipts: readonly ClaimReceipt[] | null; open: boolean }) {
   const began = view.start?.at ?? 0;
   return (
-    <ol className="timeline">
+    <ol className="timeline" data-long={view.items.length > 200 || undefined}>
       {view.items.map((item) => (
         <li key={`${item.kind}-${item.seq}`} className="moment" data-kind={item.kind}>
           <p className="when">{timeOf(item) === null ? "" : <><span className="visually-hidden">After </span>{duration(timeOf(item)! - began)}</>}</p>
@@ -159,7 +159,7 @@ function Write({ item, view }: { item: ActionItem; view: RunView }) {
         {item.attempts.map((attempt, index) => (
           <Fragment key={attempt.call.seq}>
             {index > 0 && <Between before={item.attempts[index - 1]!} after={attempt} />}
-            <AttemptColumn attempt={attempt} item={item} index={index} />
+            <AttemptColumn attempt={attempt} item={item} index={index} next={item.attempts[index + 1]} />
           </Fragment>
         ))}
       </div>
@@ -189,7 +189,7 @@ function Tally({ item, ended }: { item: ActionItem; ended: boolean }) {
   );
 }
 
-function AttemptColumn({ attempt, item, index }: { attempt: Attempt; item: ActionItem; index: number }) {
+function AttemptColumn({ attempt, item, index, next }: { attempt: Attempt; item: ActionItem; index: number; next: Attempt | undefined }) {
   const { did, decision, replyLost } = attempt;
   const passed = did.kind !== "stopped";
   const id = attempt.call.body.call_id;
@@ -207,7 +207,11 @@ function AttemptColumn({ attempt, item, index }: { attempt: Attempt; item: Actio
         <Stage name="Tool" node={{ wrote: "full", reported: "half", unknown: "unknown", stopped: "skipped", nothing: "empty", answered: "full", waiting: "unknown" }[did.kind]}>
           <ToolDid attempt={attempt} item={item} />
         </Stage>
-        <Stage name="Agent was told" node={!attempt.result ? "unknown" : attempt.result.body.status === "ok" ? "agent" : "agent-bad"}><Told attempt={attempt} /></Stage>
+        <Stage name="Agent was told" node={!attempt.result ? "unknown" : attempt.result.body.status === "ok" ? "agent" : "agent-bad"}>
+          {/* A fault stands between two attempts. Without a next one, it is told here. */}
+          {(!next || overlap(attempt, next)) && attempt.faults.map((fault) => <InjectedLine key={fault.seq} fault={fault.body.fault} />)}
+          <Told attempt={attempt} />
+        </Stage>
       </dl>
     </article>
   );
@@ -290,6 +294,10 @@ function Told({ attempt }: { attempt: Attempt }) {
   );
 }
 
+/** The next attempt did not wait for the end of this one, so nothing that went wrong here caused it. */
+const overlap = (before: Attempt, after: Attempt) =>
+  before.result === null ? before.did.kind === "waiting" : after.call.seq < before.result.seq;
+
 /** What went wrong in the attempt before, and so why the next one came. */
 function Between({ before, after }: { before: Attempt; after: Attempt }) {
   const ended = before.result?.at ?? null;
@@ -298,6 +306,16 @@ function Between({ before, after }: { before: Attempt; after: Attempt }) {
   const fault = before.faults.at(-1)?.body;
   const status = before.result?.body.status;
   const words = fault ? FAULT[fault.fault] : null;
+  if (overlap(before, after)) {
+    return (
+      <div className="between" data-kind="calm">
+        <div className="between-card">
+          <p><strong>At the same time</strong></p>
+          <p>Call {after.number} began before call {before.number} had ended.</p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="between" data-kind={fault ? "injected" : status === "ok" ? "calm" : "real"}>
       <div className="between-card">
