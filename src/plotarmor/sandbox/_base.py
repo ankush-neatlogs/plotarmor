@@ -1,0 +1,140 @@
+"""Shared in-memory state, ledger, controlled clock, and stable JSON helpers for tool packs."""
+
+from __future__ import annotations
+
+import copy
+import threading
+from collections.abc import Mapping
+from typing import Any
+
+from plotarmor.interfaces import FoundEffect
+
+
+def stable_json(value: Any) -> Any:
+    """Return a deep copy with object keys in a stable order."""
+    if isinstance(value, Mapping):
+        return {key: stable_json(value[key]) for key in sorted(value)}
+    if isinstance(value, (list, tuple)):
+        return [stable_json(item) for item in value]
+    return copy.deepcopy(value)
+
+
+def object_schema(
+    properties: dict[str, Any],
+    required: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required),
+        "additionalProperties": False,
+    }
+
+
+class Pack:
+    """Base of the fake systems. Subclasses define their own domain state under one lock."""
+
+    name = "pack"
+
+    def __init__(
+        self,
+        state: Mapping[str, Any] | None = None,
+        *,
+        visibility_delay_ms: int = 0,
+    ) -> None:
+        if isinstance(visibility_delay_ms, bool) or not isinstance(visibility_delay_ms, int):
+            raise ValueError("visibility_delay_ms must be a whole number")
+        if visibility_delay_ms < 0:
+            raise ValueError("visibility_delay_ms must be zero or more")
+        self._lock = threading.RLock()
+        self._clock_ms = 0
+        self._visibility_delay_ms = visibility_delay_ms
+        self._ledger: list[dict[str, Any]] = []
+        self._next_order = 1
+        self._load(copy.deepcopy(dict(state)) if state is not None else None)
+
+    @property
+    def ledger(self) -> list[dict[str, Any]]:
+        """Every effect that happened, in the order it happened."""
+        with self._lock:
+            return stable_json(self._ledger)
+
+    @property
+    def now_ms(self) -> int:
+        with self._lock:
+            return self._clock_ms
+
+    @property
+    def visibility_delay_ms(self) -> int:
+        return self._visibility_delay_ms
+
+    def advance(self, ms: int) -> None:
+        """Move the controlled clock forward."""
+        if isinstance(ms, bool) or not isinstance(ms, int) or ms < 0:
+            raise ValueError("ms must be a whole number that is zero or more")
+        with self._lock:
+            self._clock_ms += ms
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return the full state as JSON in a stable order."""
+        with self._lock:
+            document = {
+                "pack": self.name,
+                "clock_ms": self._clock_ms,
+                "visibility_delay_ms": self._visibility_delay_ms,
+                **self._state(),
+                "ledger": self._ledger,
+            }
+            return stable_json(document)
+
+    def _load(self, state: Mapping[str, Any] | None) -> None:
+        raise NotImplementedError
+
+    def _state(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def _record(
+        self,
+        effect_id: str,
+        tool: str,
+        fields: Mapping[str, Any],
+        result: Mapping[str, Any],
+    ) -> None:
+        """Append one ledger entry. The caller holds the lock."""
+        self._ledger.append(
+            {
+                "id": effect_id,
+                "tool": tool,
+                "order": self._next_order,
+                "fields": stable_json(fields),
+                "result": stable_json(result),
+                "visible_at_ms": self._clock_ms + self._visibility_delay_ms,
+            }
+        )
+        self._next_order += 1
+
+    def _effects(
+        self,
+        tool: str,
+        identity: Mapping[str, Any] | None = None,
+    ) -> tuple[FoundEffect, ...]:
+        """Return visible ledger effects for a tool, filtered by identity fields."""
+        with self._lock:
+            found = []
+            for entry in self._ledger:
+                if entry["tool"] != tool:
+                    continue
+                if entry["visible_at_ms"] > self._clock_ms:
+                    continue
+                if identity is not None and any(
+                    entry["fields"].get(key) != value for key, value in identity.items()
+                ):
+                    continue
+                found.append(
+                    FoundEffect(
+                        effect_id=entry["id"],
+                        fields=stable_json(entry["fields"]),
+                        result=stable_json(entry["result"]),
+                    )
+                )
+            return tuple(found)
