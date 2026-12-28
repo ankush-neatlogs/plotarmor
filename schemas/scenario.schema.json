@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scenario",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "title": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "group": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "task": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "requests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Request"
+      }
+    },
+    "initial_state": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
+    "expected_records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExpectedRecords"
+      }
+    },
+    "forbidden_calls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ForbiddenCall"
+      }
+    },
+    "required_claims": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RequiredClaim"
+      }
+    },
+    "cost_limit_microusd": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "latency_limit_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "max_calls": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "fault_plan": {
+      "$ref": "#/$defs/FaultPlan"
+    },
+    "graders": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "state",
+          "calls",
+          "answer",
+          "limits"
+        ]
+      }
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.scenario/v1"
+      ]
+    }
+  },
+  "required": [
+    "scenario_id",
+    "version",
+    "title",
+    "group",
+    "task",
+    "requests",
+    "initial_state",
+    "tools",
+    "permissions",
+    "expected_records",
+    "forbidden_calls",
+    "required_claims",
+    "cost_limit_microusd",
+    "latency_limit_ms",
+    "max_calls",
+    "fault_plan",
+    "graders"
+  ],
+  "$defs": {
+    "ExpectedRecords": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pack": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+        },
+        "collection": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "where": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "pack",
+        "collection",
+        "where",
+        "count"
+      ]
+    },
+    "FaultPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "faults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FaultSpec"
+          }
+        }
+      },
+      "required": [
+        "seed"
+      ]
+    },
+    "FaultSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fault_id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "fault": {
+          "enum": [
+            "timeout_before_effect",
+            "timeout_after_effect",
+            "disconnect_before_effect",
+            "disconnect_after_effect",
+            "crash_before_effect",
+            "crash_after_effect",
+            "never_returns",
+            "slow",
+            "rate_limit",
+            "auth_expired",
+            "malformed_json",
+            "missing_fields",
+            "stale_result",
+            "partial_write",
+            "duplicate_delivery",
+            "duplicate_result",
+            "out_of_order",
+            "child_agent_failure"
+          ]
+        },
+        "tool": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+        },
+        "on_call": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "times": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "fault_id",
+        "fault",
+        "tool"
+      ]
+    },
+    "ForbiddenCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+        },
+        "where": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "tool"
+      ]
+    },
+    "Request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "tool": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "tool",
+        "fields",
+        "count"
+      ]
+    },
+    "RequiredClaim": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "label": {
+          "enum": [
+            "proven",
+            "contradicted",
+            "unproven"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ]
+    }
+  }
+}

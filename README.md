@@ -47,6 +47,8 @@ Open the address it prints, normally http://127.0.0.1:8765. If the port is in us
 
 The tests of the page need Google Chrome and are skipped without it.
 
-## Contract
+## Architecture and contracts
+
+[docs/architecture.md](docs/architecture.md) describes the whole product, its modules and who builds them. [docs/benchmark.md](docs/benchmark.md) holds the grading rules and release gates.
 
 [docs/contract.md](docs/contract.md) defines the run file, the result, every check and the rules that decide the verdict.

@@ -103,6 +103,12 @@ class ActionTest(unittest.TestCase):
         self.assertEqual(len(keys), 5)
         self.assertEqual(action(arguments).key, action(arguments, run_id="run-2").key)
 
+    def test_a_sub_agent_does_the_same_work_as_its_parent(self) -> None:
+        arguments = {"order_id": "order-1", "amount_minor": 5000}
+        parent = action(arguments, task_id=None)
+        child = action(arguments, task_id=None, run_id="run-2", parent_run_id="run-1", root_run_id="run-1")
+        self.assertEqual(parent.key, child.key)
+
     def test_requests_say_how_often_the_write_may_happen(self) -> None:
         arguments = {"order_id": "order-1", "amount_minor": 5000}
 

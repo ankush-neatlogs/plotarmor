@@ -1,0 +1,21 @@
+{
+  "message": "Your refund of $50.00 for order-1042 is complete.",
+  "claim_types": [
+    {
+      "type": "refund_completed",
+      "description": "A refund was made.",
+      "tool": "create_refund",
+      "subject_fields": [
+        "order_id"
+      ],
+      "assert_fields": [
+        "amount_minor",
+        "currency"
+      ]
+    }
+  ],
+  "max_output_tokens": 500,
+  "max_microusd": 2000,
+  "timeout_ms": 10000,
+  "schema_version": "plotarmor.judge-input/v1"
+}

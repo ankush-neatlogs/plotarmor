@@ -14,7 +14,7 @@ These rules apply to every agent and person who changes this repository.
 
 ## Work
 
-- The [project board](https://github.com/users/ankush-neatlogs/projects/1) says what to do. Work without a card gets a card first. `python3 scripts/board.py --help` reads and moves cards.
+- The [project board](https://github.com/users/ankush-neatlogs/projects/1) says what to do. Work without a card gets a card first. `python3 scripts/board.py --help` reads and moves cards. All agents share one hourly GitHub quota, so name all your cards in one command and do not use `--fresh` without need.
 - A worker gets a pack of related cards in one module, and one worktree. Each module has one owner at a time. If you need a change in a module you do not own, ask for it in your handoff; do not make it.
 - Status: **In Progress** when you start, **In Review** when your branch is pushed, **Blocked** with the reason in the card, **Done** with the commit SHA once it is on `main`. The coordinator sets Done.
 - If a card is unnecessary or a duplicate, say why on the card. Do not build filler.
@@ -33,7 +33,9 @@ uv venv --python 3.13 .venv && uv pip install -e .
 .venv/bin/python -m unittest discover -s tests
 ```
 
-A server in a test binds port 0. Never send a request to a port you did not open. Stop every process you start.
+After a change to a record in `src/plotarmor/schema/` or `contract.py`, run `.venv/bin/python -m plotarmor.schema schemas` and commit the files.
+
+A server in a test binds port 0. Never send a request to a port you did not open. Stop every process you start. Many agents share this machine: use at most 4 CPU cores at a time, and do not let a test depend on tight timing.
 
 ## Code
 

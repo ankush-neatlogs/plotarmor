@@ -97,7 +97,7 @@ class ToolDef(Record):
         """Whether the Shield can recognize a repeat of this write."""
         return self.writes and bool(self.identity_fields)
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if self.input_schema.get("type") != "object":
             raise ContractError("input_schema.type", "must be 'object'")
         properties = self.input_schema.get("properties", {})

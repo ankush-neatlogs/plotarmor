@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Revocation",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "org_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "assessment_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "certificate_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "at_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.revocation/v1"
+      ]
+    }
+  },
+  "required": [
+    "org_id",
+    "project_id",
+    "assessment_id",
+    "certificate_id",
+    "at_ms",
+    "actor",
+    "reason"
+  ]
+}

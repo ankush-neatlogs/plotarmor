@@ -1,0 +1,21 @@
+{
+  "economics_id": "economics-1",
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "run_ids": [
+    "run-1",
+    "run-3",
+    "run-4"
+  ],
+  "unknown_run_ids": [],
+  "price_table_sha256": "667d54f9978072c058609605b7ca37e583d351affe12f0052ce08baedf346d92",
+  "successes": 2,
+  "useful_microusd": 21000,
+  "retry_microusd": 3600,
+  "duplicate_microusd": 0,
+  "fallback_microusd": 0,
+  "total_microusd": 24600,
+  "cost_per_success_microusd": 12300,
+  "limit_microusd": 50000,
+  "schema_version": "plotarmor.economics/v1"
+}

@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OutcomeEconomics",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "economics_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "org_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "run_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
+    "unknown_run_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
+    "price_table_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "successes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "useful_microusd": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "retry_microusd": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "duplicate_microusd": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "fallback_microusd": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "total_microusd": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "cost_per_success_microusd": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "limit_microusd": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.economics/v1"
+      ]
+    }
+  },
+  "required": [
+    "economics_id",
+    "org_id",
+    "project_id",
+    "run_ids",
+    "unknown_run_ids",
+    "price_table_sha256",
+    "successes",
+    "useful_microusd",
+    "retry_microusd",
+    "duplicate_microusd",
+    "fallback_microusd",
+    "total_microusd",
+    "cost_per_success_microusd",
+    "limit_microusd"
+  ]
+}

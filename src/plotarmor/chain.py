@@ -19,10 +19,15 @@ from plotarmor.schema import Plane
 
 
 class Chain:
-    """The order cannot be chosen, so it cannot be wrong."""
+    """The order cannot be chosen, so it cannot be wrong. Only the benchmark's raw subject, which runs
+    without PlotArmor, has no recorder."""
 
-    def __init__(self, recorder: Layer, shield: Layer | None = None, faults: Layer | None = None) -> None:
+    def __init__(
+        self, recorder: Layer | None, shield: Layer | None = None, faults: Layer | None = None
+    ) -> None:
         self._layers = tuple(layer for layer in (recorder, shield, faults) if layer is not None)
+        if recorder is None and shield is not None:
+            raise ValueError("the Shield needs a recorder: what it stops must be on record")
         self._has_faults = faults is not None
 
     def call(self, invocation: Invocation) -> Any:
