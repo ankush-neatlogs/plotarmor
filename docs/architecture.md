@@ -111,7 +111,7 @@ The Shield calls `read_back` before it claims. This one read serves two purposes
 
 The target system does not say which call made an effect, so all slots that write to the same thing count: with the same tool and identity, also those of other tickets. `Claim.others` holds them. An effect is **ours** if it has all identity and content fields, the same content, and a result that fits the output schema. A content field that the call left out may have any value.
 
-Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt, those that another slot holds in `effect_id`, and for each other open slot with other content one effect with that content. A **rival** is another slot with our content that may have made one of the rest and does not say which: it is claimed, uncertain, or done without an `effect_id`. The first row that applies wins.
+Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt and those that another slot holds in `effect_id`. Another slot with other content, which does not say what it made, explains one effect with that content: remove that one too. A **rival** is another slot with our content that may have made one of the rest and does not say which: it is claimed, uncertain, or done without an `effect_id`. The first row that applies wins.
 
 | What is left | Meaning | Next |
 |---|---|---|
