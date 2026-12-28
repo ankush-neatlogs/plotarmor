@@ -6,6 +6,7 @@ import { ApiError } from "../api/client.ts";
 import { queries } from "../api/queries.ts";
 import type { Passport, RunResult } from "../api/types.ts";
 import { duration } from "../lib/format.ts";
+import { shortIds } from "../lib/text.ts";
 import { mainFinding } from "../lib/results.ts";
 import { look, SECTION, SECTION_NAME, VERDICT } from "../lib/words.ts";
 import { Async, Empty, Icon, MarkView, Text, Time, useTitle } from "../ui/parts.ts";
@@ -65,7 +66,7 @@ function RunTable({ runs }: { runs: readonly Passport[] }) {
       <tbody role="rowgroup">
         {runs.map((run, index) => (
           <tr key={run.run_id} role="row">
-            <th scope="row" role="rowheader"><Link to="/runs/$runId" params={{ runId: run.run_id }}><Text>{run.run_id}</Text></Link>
+            <th scope="row" role="rowheader"><Link to="/runs/$runId" params={{ runId: run.run_id }}><span title={run.run_id}><Text>{shortIds(run.run_id)}</Text></span></Link>
               {run.parent_run_id && <span className="quiet"><Icon name="fork" /> part of another run</span>}</th>
             <td role="cell"><Text>{run.agent.name}</Text> <span className="version"><Text>{run.agent.version}</Text></span><span className="quiet">{run.plane === "build" ? "before release" : "in production"}</span></td>
             <td role="cell"><Result run={run} query={results[index]!} /></td>
@@ -82,7 +83,7 @@ function Result({ run, query }: { run: Passport; query: UseQueryResult<RunResult
   if (!run.final) return <MarkView mark={{ text: "Not finished", icon: "clock", tone: "missing" }} />;
   if (query.data) {
     const open = mainFinding(query.data);
-    return <><MarkView mark={look(VERDICT, query.data.verdict)} />{open && <span className="quiet"><Text>{open.summary}</Text></span>}</>;
+    return <><MarkView mark={look(VERDICT, query.data.verdict)} />{open && <span className="quiet"><Text>{shortIds(open.summary)}</Text></span>}</>;
   }
   if (query.isError) return <MarkView mark={{ text: query.error instanceof ApiError && query.error.kind === "not_found" ? "No result" : "Could not be read", icon: "missing", tone: "missing" }} />;
   return <span className="quiet">Reading</span>;

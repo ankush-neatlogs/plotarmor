@@ -1,14 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link, useLocation } from "@tanstack/react-router";
-import { useEffect, useMemo } from "react";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import { useMemo } from "react";
 import { queries } from "../api/queries.ts";
 import type { Event, Finding, Passport, RunResult } from "../api/types.ts";
-import { between, duration, money, number } from "../lib/format.ts";
+import { between, duration, money, number, times } from "../lib/format.ts";
 import { headline, readRun } from "../lib/run.ts";
 import { isOpen } from "../lib/results.ts";
-import { readable } from "../lib/text.ts";
+import { readToolTest } from "../lib/tooltest.ts";
+import { readable, shortIds } from "../lib/text.ts";
 import { checkTitle, look, SECTION, SECTION_NAME, STATUS, VERDICT } from "../lib/words.ts";
 import { Async, Details, Fact, Facts, Json, MarkView, Missing, Pointers, Problem, Sentence, Text, Time, useTitle, Value } from "../ui/parts.ts";
+import { ToolTestTable } from "../ui/tooltest.tsx";
+import { useHash } from "../ui/hash.ts";
 import { Timeline } from "../ui/timeline.tsx";
 
 const route = getRouteApi("/runs/$runId");
@@ -28,7 +31,10 @@ function RunView({ passport }: { passport: Passport }) {
   const view = useMemo(() => events.data && readRun(events.data.events, events.data.more), [events.data]);
   const context = view?.start?.body.context;
   const settled = view && (!final || !result.isPending);
-  const first = settled ? headline(view, passport, result.data ?? null) : null;
+  const test = useMemo(() => view && readToolTest(view.events), [view]);
+  const first = !settled ? null : test
+    ? { text: `PlotArmor called ${test.tool} ${times(test.calls)} to test it.`, more: "What this proves is in the result that this test belongs to." }
+    : headline(view, passport, result.data ?? null);
   useHash(Boolean(settled));
   return (
     <article>
@@ -39,7 +45,7 @@ function RunView({ passport }: { passport: Passport }) {
           {first?.more && <p className="lead"><Text>{first.more}</Text></p>}
         </div>
         <Facts>
-          <Fact name="Result"><Verdict passport={passport} result={result.data} failed={result.isError} /></Fact>
+          {!test && <Fact name="Result"><Verdict passport={passport} result={result.data} failed={result.isError} /></Fact>}
           <Fact name="Agent"><Link to="/runs" search={{ agent: passport.agent.name }}><Text>{passport.agent.name}</Text></Link> <span className="version"><Text>{passport.agent.version}</Text></span></Fact>
           <Fact name="Where">{passport.plane === "build" ? "Before release" : "In production"}{context && `, ${context.mode === "guard" ? "guard mode" : "only watched"}`}</Fact>
           <Fact name="Started"><Time at={passport.started_at_ms} /></Fact>
@@ -48,7 +54,7 @@ function RunView({ passport }: { passport: Passport }) {
         </Facts>
       </header>
 
-      {final && <OnRecord passport={passport} />}
+      {final && !test && <OnRecord passport={passport} />}
 
       <section className="section" aria-labelledby="happened">
         <h2 id="happened">What happened</h2>
@@ -56,7 +62,7 @@ function RunView({ passport }: { passport: Passport }) {
           {({ more }) => (
             <>
               {receipts.isError && <Problem error={receipts.error} what="the checked statements" again={() => void receipts.refetch()} />}
-              <Timeline view={view!} receipts={receipts.data?.records ?? null} open={!final} />
+              {test ? <ToolTestTable test={test} /> : <Timeline view={view!} receipts={receipts.data?.records ?? null} open={!final} />}
               {more && <Missing>This run is longer than what is shown. Only {number(view!.events.length)} of its records are here, so what happened cannot be counted.</Missing>}
             </>
           )}
@@ -65,7 +71,7 @@ function RunView({ passport }: { passport: Passport }) {
 
       <Family passport={passport} />
 
-      {final && (
+      {final && !test && (
         <section className="section" aria-labelledby="checks">
           <h2 id="checks">Checks</h2>
           <Async query={result} what="the checks">{(data) => <Findings result={data} />}</Async>
@@ -146,7 +152,7 @@ const FindingRow = ({ finding }: { finding: Finding }) => (
     <div className="check-mark"><MarkView mark={look(STATUS, finding.status)} /></div>
     <div className="check-body">
       <h3>{checkTitle(finding.check)}{finding.subject && <span className="subject"> <Text>{readable(finding.subject)}</Text></span>}{!finding.required && <span className="quiet"> not required</span>}</h3>
-      <p><Text>{finding.summary}</Text></p>
+      <p><Text>{shortIds(finding.summary)}</Text></p>
       {finding.missing.length > 0 && <Missing>Missing: <Text>{finding.missing.join(", ")}</Text></Missing>}
       {finding.evidence.length > 0 && <Details summary={`Evidence (${finding.evidence.length})`}>{() => <Pointers items={finding.evidence} />}</Details>}
     </div>
@@ -168,7 +174,7 @@ function AllEvents({ events }: { events: readonly Event[] }) {
         {events.map((event) => (
           <li key={event.seq}>
             <Details id={`event-${event.seq}`} summary={<><span className="seq">{event.seq}</span> {EVENT[event.body.kind] ?? readable(event.body.kind)}
-              {"call_id" in event.body && event.body.call_id && <span className="quiet"> <Text>{event.body.call_id}</Text></span>}
+              {"call_id" in event.body && event.body.call_id && <span className="quiet"> <Text>{shortIds(event.body.call_id)}</Text></span>}
               <span className="event-at">{duration(between(began, event.at_ms))}</span></>}>
               {() => <Json value={event} label={`Record ${event.seq}`} />}
             </Details>
@@ -191,20 +197,3 @@ const About = ({ passport }: { passport: Passport }) => (
     </Facts>
   </section>
 );
-
-/** Go to the record that the address names, and open it. The records load after the page does. */
-function useHash(ready: boolean) {
-  const hash = useLocation({ select: (location) => location.hash });
-  useEffect(() => {
-    if (!ready || !hash) return;
-    const node = document.getElementById(hash);
-    if (!node) return;
-    if (node instanceof HTMLDetailsElement) node.open = true;
-    const target = node.querySelector<HTMLElement>("summary") ?? node;
-    if (!(node instanceof HTMLDetailsElement)) node.tabIndex = -1;
-    node.scrollIntoView({ block: "center" });
-    (node instanceof HTMLDetailsElement ? target : node).focus({ preventScroll: true });
-  }, [ready, hash]);
-}
-
-

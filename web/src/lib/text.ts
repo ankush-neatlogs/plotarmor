@@ -58,6 +58,10 @@ export function canonical(value: unknown): string {
   ) ?? "undefined";
 }
 
+/** Ids of runs and calls, cut so that they can still be told apart in a list. Nothing else is cut: another
+ * long number could be the evidence. */
+export const shortIds = (text: string) => text.replace(/\b((?:run|call|toolcert)-[0-9a-f]{8})[0-9a-f]{8,}\b/g, "$1…");
+
 /** `create_refund` as "Create refund". */
 export function readable(name: string): string {
   const words = name.replaceAll(/[_-]+/g, " ").trim();
