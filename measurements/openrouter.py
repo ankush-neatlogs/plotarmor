@@ -22,21 +22,40 @@ ALLOWED = frozenset(
         "qwen/qwen3.8-flash",
     }
 )
+CLAUDE_PREFIX = "anthropic/claude-"
+_OUTPUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 
 
 class NotAllowed(BaseException):
     """Not an Exception: a benchmark would take that for a passing failure and try again."""
 
 
-def check(url: str, body: Any) -> None:
-    """Raises unless this request goes to OpenRouter for a listed model, and for no other as a fallback."""
+def check(url: str, body: Any, *, output_limit: int | None = None) -> None:
+    """Raise unless one pinned, listed model uses one OpenRouter completion."""
     address = urlsplit(url)
     if (address.scheme, address.hostname) != ("https", "openrouter.ai"):
         raise NotAllowed(f"this gate only leads to OpenRouter, not to {address.hostname}")
     given = body if isinstance(body, dict) else {}
-    wanted = [given.get("model"), *(given.get("models") or ())]
-    if refused := [name for name in wanted if name not in ALLOWED]:
-        raise NotAllowed(f"not allowed through OpenRouter without the user's yes: {refused}")
+    model = given.get("model")
+    if isinstance(model, str) and model.startswith(CLAUDE_PREFIX):
+        raise NotAllowed("Claude calls are held until the coordinator releases them")
+    if model not in ALLOWED:
+        raise NotAllowed(f"not allowed through OpenRouter without the user's yes: {[model]}")
+    if "models" in given:
+        raise NotAllowed("fallback models are not allowed")
+    if "n" in given and (isinstance(given["n"], bool) or not isinstance(given["n"], int) or given["n"] != 1):
+        raise NotAllowed("only one completion is allowed")
+    fields = [name for name in _OUTPUT_FIELDS if name in given]
+    if output_limit is not None:
+        if isinstance(output_limit, bool) or not isinstance(output_limit, int) or output_limit <= 0:
+            raise NotAllowed("the pinned output limit is invalid")
+        if len(fields) != 1:
+            raise NotAllowed("the request has no single pinned output limit")
+        value = given[fields[0]]
+        if isinstance(value, bool) or not isinstance(value, int) or value != output_limit:
+            raise NotAllowed("the request output limit is not the single pinned cap")
+    elif fields:
+        raise NotAllowed("the request has no pinned output limit")
 
 
 def main() -> None:
