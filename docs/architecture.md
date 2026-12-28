@@ -168,6 +168,8 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 | While resolving | `uncertain` or `claimed` | RESOLVE again. Two at once cannot both run: `retry` succeeds for one |
 | In any of these, without a read-back | `claimed` | Refused as uncertain. A person decides |
 
+**A person decides** with `settle(...)` or `plotarmor settle`, after looking in the target system. The slot becomes `done`, confirmed by `person`, or `failed`, and then the next call makes the write. Only a slot that is `uncertain`, or `claimed` and past its settle time, can be settled. `ActionRecord.settlements` keeps who said so, why and when, also when the slot is used again. [shield.md](shield.md#settling-a-write-in-doubt) shows how.
+
 ### Clocks
 
 "Did not happen" rests on time: a write that is still running must not be taken for lost. So the time of day of an agent's machine is used for nothing. The Shield measures lengths of time on a steady clock. The store adds them to its own clock, and says in `Claim.now_ms` what that clock shows.

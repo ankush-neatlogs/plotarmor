@@ -25,6 +25,7 @@ from plotarmor.schema import (
     ExternalAction,
     Payload,
     PayloadState,
+    Settlement,
     ToolDef,
     sha256_of,
 )
@@ -60,7 +61,7 @@ def decide(action: ExternalAction, attempt: Attempt, slots: Sequence[ActionRecor
         for slot in slots:
             if slot.state is ActionState.FAILED:
                 again = _claimed(action, attempt, slot.slot, slot.attempt_number + 1)
-                return Claim(ClaimOutcome.RUN, again, now_ms)
+                return Claim(ClaimOutcome.RUN, replace(again, settlements=slot.settlements), now_ms)
         return Claim(ClaimOutcome.RUN, _claimed(action, attempt, len(slots) + 1, 1), now_ms)
     for slot in same:
         if slot.state is ActionState.UNCERTAIN or (
@@ -100,6 +101,14 @@ def check_open(record: ActionRecord) -> None:
         raise ValueError(f"the write has ended: it is {record.state}")
 
 
+def add_settlement(ended: ActionRecord, settlement: Settlement, now_ms: int) -> ActionRecord:
+    """A person can look too early as well: a write that is still running may land after that."""
+    left = ended.attempt.settles_at_ms - now_ms
+    if left > 0:
+        raise ValueError(f"The write may still be running. Look again in {left // 1000 + 1} seconds.")
+    return replace(ended, settlements=(*ended.settlements, settlement))
+
+
 def has_moved_on(stored: ActionRecord | None, record: ActionRecord) -> bool:
     return stored is None or (stored.state, stored.attempt_number) != (record.state, record.attempt_number)
 
@@ -121,10 +130,11 @@ def give_effect(ended: ActionRecord, others: Iterable[ActionRecord]) -> tuple[Ac
     holder = next((o for o in others if has_one and o.effect_id == ended.effect_id), None)
     if holder is None:
         return (ended,)
-    if ended.confirmed_by is ConfirmedBy.READ_BACK:
+    if ended.confirmed_by is not ConfirmedBy.RESPONSE:
         return ()
-    if holder.confirmed_by is ConfirmedBy.RESPONSE or (holder.finished_at_ms or 0) < ended.attempt.at_ms:
-        # It had this effect before we wrote, so a system that uses its ids again has made ours.
+    guessed_since = (holder.finished_at_ms or 0) >= ended.attempt.at_ms
+    if holder.confirmed_by is not ConfirmedBy.READ_BACK or not guessed_since:
+        # If it had this effect before we wrote, a system that uses its ids again has made ours.
         return (replace(ended, effect_id=None),)
     # The tool itself says whose effect it is. The read-back had to guess between equal ones.
     guessed = replace(
@@ -264,8 +274,8 @@ def meaning(
     for other in claim.others:
         # Which of several equal effects went to this slot was a guess, made with a newer read than this
         # one. The effect that it left for us may not be in this read, so read again.
-        by_read_back = other.confirmed_by is ConfirmedBy.READ_BACK and other.effect_id in ids
-        if by_read_back and (other.finished_at_ms or 0) >= read_at_ms:
+        looked_up = other.confirmed_by is not ConfirmedBy.RESPONSE and other.effect_id in ids
+        if looked_up and (other.finished_at_ms or 0) >= read_at_ms:
             return Reading(Meaning.TOO_EARLY, settled_at_ms=other.finished_at_ms or 0)
     for other in claim.others:
         # This effect was not there before our attempt, although the write that has its id had long ended.

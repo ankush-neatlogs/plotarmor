@@ -71,7 +71,8 @@
         {
           "enum": [
             "response",
-            "read_back"
+            "read_back",
+            "person"
           ]
         },
         {
@@ -96,6 +97,12 @@
       "items": {
         "type": "string",
         "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      }
+    },
+    "settlements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Settlement"
       }
     }
   },
@@ -192,6 +199,34 @@
       "required": [
         "state",
         "value"
+      ]
+    },
+    "Settlement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "person": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "happened": {
+          "type": "boolean"
+        },
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "person",
+        "reason",
+        "happened",
+        "at_ms"
       ]
     }
   }

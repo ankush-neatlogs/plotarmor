@@ -425,7 +425,8 @@ def _run(claim: Claim, found: _Found) -> _Verdict:
 
 def _replay(claim: Claim, found: _Found) -> _Verdict:
     record = claim.record
-    reason, extra = f"{_by(record)} made this write.", record.extra_effect_ids
+    says = ", as a person has confirmed" if record.confirmed_by is ConfirmedBy.PERSON else ""
+    reason, extra = f"{_by(record)} made this write{says}.", record.extra_effect_ids
     if record.result is not None and rules.can_replay(record.result):
         return _Verdict(Decision.REPLAY, reason, record, found, copy_json(record.result.value), extra)
     reason += f" {_lost(record.result)}"

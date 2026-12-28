@@ -47,6 +47,11 @@ def refusal(
     )
 
 
+def write_name(slot: ActionRecord) -> str:
+    """How a person names a write to `plotarmor settle`."""
+    return f"{slot.action_key[:12]}/{slot.slot}"
+
+
 def not_checked(action: ExternalAction | None, tool: ToolDef) -> str:
     """PlotArmor failed before the write."""
     what = f"{tool.name} for {_identity(action, tool)}" if action else tool.name
@@ -97,6 +102,8 @@ def _why(
                 "Do not try other values. Call it again with the same values as the first time: then PlotArmor "
                 "finds out what happened, and nothing is done twice."
             )
+        elif in_doubt:
+            out += ["Do not try again with other values.", _ask(thing, earlier)]
         elif len(earlier) < action.allowed:
             out.append(
                 f"{action.allowed} of these were asked for, so {action.allowed - len(earlier)} may still be "
@@ -110,7 +117,15 @@ def _why(
             "This call did not run, because it would do the same again. The full answer is no longer available. "
             "Do not try again."
         ]
-    return [f"This call did not run. Do not try again. Ask a person to check {thing} in the target system."]
+    return ["This call did not run. Do not try again.", _ask(thing, earlier)]
+
+
+def _ask(thing: str, earlier: list[_Earlier]) -> str:
+    names = [write_name(slot) for slot, _ in earlier if slot.state is not ActionState.DONE]
+    return (
+        f"Ask a person to check {thing} in the target system. "
+        f"The write is {' and '.join(names)}: with `plotarmor settle`, that person can say what became of it."
+    )
 
 
 def _content(

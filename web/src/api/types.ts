@@ -20,7 +20,7 @@ export type ActionReceipt = {
   readonly stopped_call_ids: readonly (string)[];
   readonly issued_at_ms: number;
   readonly effect_id: string | null;
-  readonly confirmed_by: "response" | "read_back" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | null;
   readonly result_expires_at_ms: number | null;
   readonly evidence: readonly (EvidenceRef)[];
   readonly schema_version: "plotarmor.action-receipt/v1";
@@ -38,9 +38,10 @@ export type ActionRecord = {
   readonly attempt: Attempt;
   readonly effect_id: string | null;
   readonly result: Payload | null;
-  readonly confirmed_by: "response" | "read_back" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | null;
   readonly finished_at_ms: number | null;
   readonly extra_effect_ids: readonly (string)[];
+  readonly settlements: readonly (Settlement)[];
 };
 
 export type Agent = {
@@ -104,6 +105,8 @@ export type Call = {
   readonly error: CallError | null;
   readonly answered_from: EarlierWrite | null;
   readonly extra_effect_ids: readonly (string)[];
+  readonly shield_ms: number | null;
+  readonly action_key: string | null;
 };
 
 export type CallError = {
@@ -296,6 +299,11 @@ export type Fault = {
   readonly id: string;
   readonly name: string;
   readonly call_id: string;
+  readonly executions: number | null;
+  readonly effect_ids: readonly (string)[];
+  readonly hidden_error: string | null;
+  readonly retry_after_ms: number | null;
+  readonly retried_after_ms: number | null;
 };
 
 export type FaultApplied = {
@@ -304,6 +312,8 @@ export type FaultApplied = {
   readonly fault: "timeout_before_effect" | "timeout_after_effect" | "disconnect_before_effect" | "disconnect_after_effect" | "crash_before_effect" | "crash_after_effect" | "never_returns" | "slow" | "rate_limit" | "auth_expired" | "malformed_json" | "missing_fields" | "stale_result" | "partial_write" | "duplicate_delivery" | "duplicate_result" | "out_of_order" | "child_agent_failure";
   readonly executions: number;
   readonly kind: "fault_applied";
+  readonly phase: "before_effect" | "after_effect" | null;
+  readonly details: Readonly<Record<string, unknown>>;
 };
 
 export type FaultPlan = {
@@ -539,6 +549,7 @@ export type RunEnded = {
   readonly lost_events: number;
   readonly reason: string;
   readonly kind: "run_ended";
+  readonly unfired_faults: readonly (FaultSpec)[];
 };
 
 export type RunResult = {
@@ -587,6 +598,13 @@ export type Scenario = {
 export type Scope = {
   readonly org_id: string;
   readonly project_id: string;
+};
+
+export type Settlement = {
+  readonly person: string;
+  readonly reason: string;
+  readonly happened: boolean;
+  readonly at_ms: number;
 };
 
 export type ShieldDecision = {

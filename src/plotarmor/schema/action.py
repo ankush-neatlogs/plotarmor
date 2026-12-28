@@ -125,6 +125,7 @@ class ActionState(StrEnum):
 class ConfirmedBy(StrEnum):
     RESPONSE = "response"
     READ_BACK = "read_back"
+    PERSON = "person"  # `ActionRecord.settlements` says who
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,11 +148,24 @@ class Attempt(Record):
 
 
 @dataclass(frozen=True, slots=True)
+class Settlement(Record):
+    """What a person found out about a write that nothing else could tell about. `at_ms` is the time of
+    day in milliseconds since 1970."""
+
+    person: str
+    reason: str
+    happened: bool
+    at_ms: int
+
+
+@dataclass(frozen=True, slots=True)
 class ActionRecord(Record):
     """The stored state of one permitted write. An action that may happen n times has n slots.
 
     `extra_effect_ids` are effects that a read-back found beyond what the slots can explain, for example
     because a proxy below the Shield delivered one call twice. The Shield cannot undo them.
+    `settlements` are the decisions of people about this slot, the oldest first. They stay when the slot
+    is used again.
     """
 
     org_id: str
@@ -168,6 +182,7 @@ class ActionRecord(Record):
     confirmed_by: ConfirmedBy | None = None
     finished_at_ms: int | None = None
     extra_effect_ids: tuple[str, ...] = added(())
+    settlements: tuple[Settlement, ...] = added(())
 
     def validate(self) -> None:
         if (self.state is ActionState.DONE) != (self.confirmed_by is not None):

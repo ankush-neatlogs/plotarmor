@@ -33,6 +33,7 @@ from plotarmor.schema import (
     ConfirmedBy,
     ExternalAction,
     Payload,
+    Settlement,
 )
 
 RUN, RESOLVE, WAIT, REPLAY, CONFLICT = ClaimOutcome
@@ -65,7 +66,8 @@ class MemoryActionStore:
             if room or not live:
                 for i, row in enumerate(rows):
                     if row.state is FAILED:
-                        rows[i] = replace(new, slot=row.slot, attempt_number=row.attempt_number + 1)
+                        number = row.attempt_number + 1
+                        rows[i] = replace(new, slot=row.slot, attempt_number=number, settlements=row.settlements)
                         return Claim(RUN, rows[i], now)
                 rows.append(replace(new, slot=len(rows) + 1))
                 return Claim(RUN, rows[-1], now)
@@ -126,6 +128,7 @@ class MemoryActionStore:
         extra_effect_ids: tuple[str, ...] = (),
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
+        settlement: Settlement | None = None,
     ) -> bool:
         if record.state not in (CLAIMED, UNCERTAIN):
             raise ValueError("ended")
@@ -144,14 +147,18 @@ class MemoryActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
             )
+            if settlement is not None:
+                if now < ended.attempt.settles_at_ms:
+                    raise ValueError("The write may still be running")
+                ended = replace(ended, settlements=(*record.settlements, settlement))
             if self._row(record) is None:
                 return False
             for other in self._others(record) if effect_id else ():
                 if other.effect_id != effect_id:
                     continue
-                if confirmed_by is ConfirmedBy.READ_BACK:
+                if confirmed_by is not ConfirmedBy.RESPONSE:
                     return False
-                if other.confirmed_by is ConfirmedBy.RESPONSE or other.finished_at_ms < record.attempt.at_ms:
+                if other.confirmed_by is not ConfirmedBy.READ_BACK or other.finished_at_ms < record.attempt.at_ms:
                     ended = replace(ended, effect_id=None)
                 else:
                     nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
@@ -348,6 +355,25 @@ class ActionStoreConformance:
             self.store.finish(failed, DONE, NOW, confirmed_by=ConfirmedBy.RESPONSE)
         with self.assertRaises(ValueError):
             self.store.retry(failed, attempt("call-2"), NOW)
+
+    # --- a person ---
+
+    def test_a_person_settles_a_write_that_is_over(self: Any) -> None:
+        says = Settlement("Ana", "I looked", False, 1)
+        first = self.claim(action(), attempt(lasts=self.SHORT)).record
+        with self.assertRaisesRegex(ValueError, "still be running"):
+            self.store.finish(first, FAILED, NOW, settlement=says)
+        self.assertEqual(self.slots(action()), [first])
+        self.pass_time(self.SHORT)
+        self.assertTrue(self.store.finish(first, FAILED, NOW, settlement=says))
+        # The next write in this slot does not wipe out who opened it.
+        again = self.claim(action(), attempt("call-2", lasts=0)).record
+        self.assertEqual((again.state, again.settlements), (CLAIMED, (says,)))
+        third = self.store.retry(again, attempt("call-3", lasts=0), NOW)
+        done = replace(says, happened=True)
+        by = {"confirmed_by": ConfirmedBy.PERSON, "effect_id": "e1", "settlement": done}
+        self.assertTrue(self.store.finish(third, DONE, NOW, **by))
+        self.assertEqual(self.slots(action())[0].settlements, (says, done))
 
     # --- one effect, one slot ---
 

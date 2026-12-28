@@ -29,6 +29,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _demo(args.dir, args.json)
         if args.command == "toolcert":
             return _toolcert(args)
+        if args.command == "settle":
+            return _settle(args)
     except _InputError as exc:
         print(f"plotarmor: {exc}", file=sys.stderr)
         return 2
@@ -89,6 +91,24 @@ def _parser() -> argparse.ArgumentParser:
     )
     toolcert.add_argument("--plan", action="store_true", help="say which calls it would make, and stop")
     toolcert.add_argument("--json", action="store_true", help="print the result and its evidence as JSON")
+
+    settle = commands.add_parser(
+        "settle",
+        help="say what became of a write that PlotArmor refuses as uncertain",
+        description="List the writes in doubt, or settle one after you have looked in the target system. If it "
+        "is there, the agent is told from then on that it is done. If it is not, the next call makes it.",
+        epilog="Exit codes: 0 when it is done, 2 when nothing was changed.",
+    )
+    settle.add_argument("file", metavar="FILE", help="the file with the claims, which Armor gets as `actions`")
+    settle.add_argument("write", nargs="?", metavar="WRITE", help="its name in the list; without it, print the list")
+    found = settle.add_mutually_exclusive_group()
+    found.add_argument("--happened", action="store_true", default=None, help="the write is in the target system")
+    found.add_argument(
+        "--did-not-happen", action="store_false", dest="happened", default=None, help="it is not there, for sure"
+    )
+    settle.add_argument("--by", metavar="NAME", help="who looked")
+    settle.add_argument("--reason", metavar="TEXT", help="how you know it")
+    settle.add_argument("--effect-id", metavar="ID", help="the id of the record in the target system")
 
     serve = commands.add_parser("serve", help="open the local UI")
     serve.add_argument("file", nargs="?", metavar="FILE", help="a run file to show with the samples")
@@ -160,6 +180,23 @@ def _toolcert(args: argparse.Namespace) -> int:
         # A traceback would exit with 1, which says that a tool was tested and is not certified.
         detail = " ".join(f"{type(exc).__name__}: {exc}".split())
         raise _InputError(f"toolcert: internal error, nothing is certified: {detail}") from exc
+
+
+def _settle(args: argparse.Namespace) -> int:
+    from plotarmor.cli import settle
+    from plotarmor.shield import ActionStoreError, CannotSettle
+
+    try:
+        return settle.main(
+            args.file,
+            args.write,
+            happened=args.happened,
+            person=args.by,
+            reason=args.reason,
+            effect_id=args.effect_id,
+        )
+    except (ActionStoreError, CannotSettle) as exc:
+        raise _InputError(f"settle: {exc}") from exc
 
 
 def _read_file(file: str) -> Run:

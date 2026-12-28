@@ -124,9 +124,34 @@ The agent gets a text that begins with what is known about the refund itself, su
 | Code | What is known | What a person does |
 |---|---|---|
 | `refuse_conflict` | The task already used this action with other content | Decide which amount is right. If both are, put both in the requests of the run |
-| `refuse_uncertain` | An earlier call may have written, and nothing can tell | Look in the target system. If the write is missing, make it there by hand. The Shield does not, as long as nothing can tell |
+| `refuse_uncertain` | An earlier call may have written, and nothing can tell | Look in the target system, and settle the write (below). Until then every repeat is refused |
 | `refuse_done` | It was done, and the result is not stored | Nothing. The message names the effect |
 | `shield_failed` | PlotArmor could not use its store | Fix the store, then start the task again |
+
+## Settling a write in doubt
+
+`claims.db` stands for the file that `Armor` gets as `actions`. List the writes in doubt:
+
+```sh
+.venv/bin/plotarmor settle claims.db
+```
+
+```text
+4e1b7b91f01e/1  create_refund  org-demo/project-demo  call-1 in run-1  4 min 10 s ago
+```
+
+The first word names the write. It is also in the text that the agent got, and the record of the run has its `action_key` and `slot`. The list holds no values, because the file has only their hashes: find the order in the record of the run. Look in the target system, and then say what you found:
+
+```sh
+.venv/bin/plotarmor settle claims.db 4e1b7b91f01e/1 --happened --effect-id re_1 --by Ana --reason "in the dashboard"
+.venv/bin/plotarmor settle claims.db 4e1b7b91f01e/1 --did-not-happen --by Ana --reason "not in the dashboard"
+```
+
+- **`--happened`:** a repeat is refused as done, and the agent is told so with the id.
+- **`--did-not-happen`:** the next call with this write makes it. Say it only when you are sure: if the write is there after all, the customer gets two.
+- If you have made the write by hand, say `--happened` with the id of your record.
+
+Only a write in doubt can be settled, and not before the tool can no longer be working on it. The name, the reason and the time stay with the write in the claims file. From Python: `settle(store, org_id, project_id, action_key, slot, happened=..., person=..., reason=...)`.
 
 ## When the store fails
 
