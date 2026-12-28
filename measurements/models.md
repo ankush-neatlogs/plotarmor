@@ -12,6 +12,8 @@ Chosen on 28 December 2026 by how much they are used, before any of them ran wit
 | Qwen3.8 Flash, `qwen/qwen3.8-flash` | The same | OpenRouter, Alibaba, as published | off, as published |
 | GPT-6.3 Astra, `gpt-6.3-astra` | The contrast: a frontier model | A third-party gateway | its normal default |
 
+**Not run: Gemini 3 Flash and Gemini 3.8 Flash.** On 28 December 2026, before any run of theirs, the provider refused both: "The request is prohibited due to a violation of provider Terms Of Service." We did not look for a way around that. Their rows stay in the report as not run, and no other model takes their place.
+
 Extra, only to check our setup: `deepseek/deepseek-v4.1-flash`, the older build with published results, at Alibaba with reasoning off, as published. It started before this list was written, without PlotArmor.
 
 The rule for reasoning is that of SafeRetry-Bench: the lowest setting that the model has. The report says what the provider really did, from the reasoning tokens in its answers.
