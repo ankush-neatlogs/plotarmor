@@ -155,7 +155,7 @@ const FindingRow = ({ finding }: { finding: Finding }) => (
 
 const EVENT: Record<Event["body"]["kind"], string> = {
   run_started: "Run started", message: "Message", tool_call: "Tool called", tool_result: "Tool result", shield_decision: "PlotArmor decided",
-  fault_applied: "Fault", model_usage: "Model turn", delegation: "Sub-agent started", effects_read: "Target system read", run_ended: "Run ended",
+  fault_applied: "Fault", model_usage: "Model turn", delegation: "Sub-agent started", effects_before: "Target system read before the run", effects_read: "Target system read", run_ended: "Run ended",
 };
 
 function AllEvents({ events }: { events: readonly Event[] }) {
