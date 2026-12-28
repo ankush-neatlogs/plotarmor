@@ -6,6 +6,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,8 +117,8 @@ class CommandTest(unittest.TestCase):
             os.chdir(folder)
             code, out, err = run("my_toolcert_tools")
             self.assertEqual(code, 0, err)
-            self.assertIn("my_toolcert_tools:ping  does not declare output_schema", out)
-            self.assertIn("my_toolcert_tools:plain  does not declare side_effect", out)
+            self.assertIn("my_toolcert_tools:ping  a tool that does not declare output_schema", out)
+            self.assertNotIn("plain", out, "a plain function next to tools is a helper")
             self.assertIn("my_toolcert_tools:lookup  a test of get_order", out)
             for name in ("lookup", "tests"):
                 code, out, err = run(f"my_toolcert_tools:{name}")
@@ -131,7 +133,29 @@ class CommandTest(unittest.TestCase):
             self.assertIn("ping accepted a call with name as a number", out)
             code, _, err = run("my_toolcert_tools:nothing")
             self.assertEqual(code, 2)
+            Path(folder, "my_plain_tools.py").write_text("def plain(name: str) -> dict: ...")
+            self.addCleanup(sys.modules.pop, "my_plain_tools", None)
+            self.assertIn("plain  a function that does not declare side_effect", run("my_plain_tools")[1])
             os.chdir(here)
+
+
+class DocsTest(unittest.TestCase):
+    def test_the_example_of_the_page_does_what_the_page_says(self) -> None:
+        page = (Path(__file__).parent.parent / "docs" / "toolcert.md").read_text(encoding="utf-8")
+        (code,) = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "my_tools.py").write_text(code)
+            cases = [
+                (["my_tools"], 0, "my_tools:refund_test  a test of create_refund"),
+                (["my_tools:refund_test", "--plan"], 0, "will stay there"),
+                (["my_tools:refund_test"], 0, "create_refund, version 1: CERTIFIED"),
+            ]
+            for argv, exit_code, text in cases:
+                with self.subTest(argv):
+                    command = [sys.executable, "-m", "plotarmor", "toolcert", *argv]
+                    done = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(done.returncode, exit_code, done.stdout + done.stderr)
+                    self.assertIn(text, done.stdout)
 
 
 if __name__ == "__main__":

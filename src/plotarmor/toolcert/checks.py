@@ -723,7 +723,9 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
     steps = [step for step in facts.steps if step.calls]
     changed = [step for step in steps if step.wrote]
     if tool.side_effect is SideEffectKind.UNKNOWN:
-        text = f"{tool.name} does not declare its side effect. It {'wrote' if changed else 'was not seen to write'}."
+        looked = any(step.wrote is not None for step in steps)
+        found = "It wrote" if changed else "It was not seen to write" if looked else "Nobody could see whether it writes"
+        text = f"{tool.name} does not declare its side effect. {found}."
         yield Part(OPEN, text, declared, "side_effect in the definition")
     elif tool.side_effect is SideEffectKind.READ:
         for step in changed:
