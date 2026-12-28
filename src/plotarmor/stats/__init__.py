@@ -14,6 +14,11 @@ from .comparison import (
     paired_variance_change,
 )
 from .gates import Direction, GateResult, HolmAdjustment, Verdict, gate, holm_adjust
+from .planning import (
+    independent_runs_for_rate_precision,
+    independent_runs_to_rule_out_rate,
+    independent_values_for_mean_precision,
+)
 from .rates import EventRate, Proportion, SpreadSummary, event_rate, proportion, summarize_repeats
 
 __all__ = [
@@ -39,6 +44,9 @@ __all__ = [
     "event_rate",
     "gate",
     "holm_adjust",
+    "independent_runs_for_rate_precision",
+    "independent_runs_to_rule_out_rate",
+    "independent_values_for_mean_precision",
     "paired_difference",
     "paired_disagreement_change",
     "paired_ratio",
