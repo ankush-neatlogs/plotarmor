@@ -1,5 +1,6 @@
 """In-memory fake systems with an effect ledger for deterministic checks."""
 
+from plotarmor.sandbox.calendar import CalendarPack
 from plotarmor.sandbox.database import DatabasePack
 from plotarmor.sandbox.email import EmailPack
 from plotarmor.sandbox.payments import PaymentsPack
@@ -12,6 +13,15 @@ PACKS = {
     "tickets": TicketsPack,
     "database": DatabasePack,
     "search": SearchPack,
+    "calendar": CalendarPack,
 }
 
-__all__ = ["DatabasePack", "EmailPack", "PACKS", "PaymentsPack", "SearchPack", "TicketsPack"]
+__all__ = [
+    "CalendarPack",
+    "DatabasePack",
+    "EmailPack",
+    "PACKS",
+    "PaymentsPack",
+    "SearchPack",
+    "TicketsPack",
+]
