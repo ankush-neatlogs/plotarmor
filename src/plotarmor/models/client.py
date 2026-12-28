@@ -32,11 +32,13 @@ class ToolCall:
 
 @dataclass(frozen=True, slots=True)
 class TokenUsage:
-    """None is unknown, never zero. `input_tokens` includes the cached ones."""
+    """None is unknown, never zero. `input_tokens` includes the cached ones, and `output_tokens` the
+    ones for reasoning."""
 
     input_tokens: int | None = None
     output_tokens: int | None = None
     cached_input_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +47,7 @@ class ModelResponse:
 
     `finish_reason` is `stop`, `tool_calls`, `length` or `refusal`, the provider's own word for
     anything else, or None. `state` is what the provider wants back unchanged in the next request.
+    `failed_attempts` came before this answer. They may be billed, and `usage` does not hold them.
     """
 
     text: str | None = None
@@ -53,6 +56,7 @@ class ModelResponse:
     model_id: str | None = None
     finish_reason: str | None = None
     state: Any = None
+    failed_attempts: int = 0
 
     def message(self) -> dict[str, Any]:
         """This response as the next message of the conversation."""
@@ -75,8 +79,9 @@ class ModelResponse:
 class ModelError(RuntimeError):
     """The model gave no usable answer. The message never holds a key.
 
-    `kind` is `no_key`, `auth`, `rate_limit`, `timeout`, `network`, `http`, `bad_response` or
-    `script_ended`. `status` is the HTTP status if there was one.
+    `kind` is `no_key`, `auth`, `rate_limit`, `timeout`, `network`, `http`, `bad_response`,
+    `script_ended`, or `provider_failed`: a status of 5xx, an answer that was cut off, or an error in
+    the middle of one. `status` is the HTTP status if there was one.
     """
 
     def __init__(self, kind: str, message: str, status: int | None = None) -> None:

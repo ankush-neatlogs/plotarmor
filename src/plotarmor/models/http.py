@@ -1,4 +1,4 @@
-"""Live models: OpenAI-compatible chat completions and Anthropic messages."""
+"""Live models: OpenAI-compatible chat completions, OpenAI responses and Anthropic messages."""
 
 from __future__ import annotations
 
@@ -15,11 +15,16 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from .client import Message, ModelError, ModelResponse, TokenUsage, ToolCall, ToolSchema
+from .fields import arguments, count, text
+from .responses import StreamFailed, from_responses, read_stream, to_responses
 
 _DEFAULTS = {
     "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+    "responses": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
     "anthropic": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
 }
+_PATHS = {"openai": "/chat/completions", "responses": "/responses", "anthropic": "/messages"}
+_SET_BY_CLIENT = {"model", "messages", "tools", "system", "stream", "input", "instructions", "store"}
 _RETRY_STATUS = {408, 409, 429}  # and every 5xx
 _MAX_WAIT_S = 30.0
 
@@ -29,25 +34,35 @@ class ModelSettings:
     """`key_env` names the environment variable that holds the key. An empty name sends no key, for
     a local server. `timeout_s` is how long one attempt may wait for data. `options` goes into the
     request as it is, such as {"max_tokens": 1000}, and into a recording, so never put a secret there.
+
+    `responses` reads its answer as a stream. There `timeout_s` is the longest silence, which a
+    keep-alive ends too, and `total_s` the longest time for one whole attempt. `limits_output` says
+    if the server keeps to an output limit. Not every server with this API does, so None means no
+    for `responses` and yes for the others. Without it, a cost can only be capped at the most that
+    the model may ever write.
     """
 
-    api: Literal["openai", "anthropic"]
+    api: Literal["openai", "responses", "anthropic"]
     model: str
     base_url: str | None = None
     key_env: str | None = None
     timeout_s: float = 60.0
     retries: int = 2
     options: Mapping[str, Any] = field(default_factory=dict)
+    total_s: float = 600.0
+    limits_output: bool | None = None
 
     def __post_init__(self) -> None:
         if self.api not in _DEFAULTS:
             raise ValueError(f"api is {self.api!r}. Use one of: {', '.join(_DEFAULTS)}.")
         if not self.model:
             raise ValueError("model is empty. Name the model to use.")
-        if self.timeout_s <= 0 or self.retries < 0:
-            raise ValueError("timeout_s must be over 0, and retries 0 or more.")
-        if taken := {"model", "messages", "tools", "system", "stream"} & set(self.options):
+        if self.timeout_s <= 0 or self.total_s <= 0 or self.retries < 0:
+            raise ValueError("timeout_s and total_s must be over 0, and retries 0 or more.")
+        if taken := _SET_BY_CLIENT & set(self.options):
             raise ValueError(f"options may not hold {', '.join(sorted(taken))}: the client sets it.")
+        if self.api == "responses" and "max_tokens" in self.options:
+            raise ValueError("The responses API calls its output limit max_output_tokens, not max_tokens.")
         url = urllib.parse.urlsplit(self.base_url or "https://default")
         local = url.hostname in {"localhost", "127.0.0.1", "::1"}
         if not url.hostname or (url.scheme != "https" and not (url.scheme == "http" and local)):
@@ -62,15 +77,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class HttpModel:
-    """Calls the provider. Tries again after a timeout, a lost connection and the statuses 408, 409,
-    429 and 5xx, and raises ModelError for the last failure. An attempt that timed out may still be
-    billed, and its usage is not known."""
+    """Calls the provider. Tries again after a timeout, a lost connection, a stream that was cut and
+    the statuses 408, 409, 429 and 5xx, and raises ModelError for the last failure. An attempt that
+    failed may still be billed, and its usage is not known."""
 
     def __init__(self, settings: ModelSettings) -> None:
         self.settings = settings
         base_url, key_env = _DEFAULTS[settings.api]
-        path = "/chat/completions" if settings.api == "openai" else "/messages"
-        self._url = (settings.base_url or base_url).rstrip("/") + path
+        self._url = (settings.base_url or base_url).rstrip("/") + _PATHS[settings.api]
         self._key_env = key_env if settings.key_env is None else settings.key_env
         handlers: list[Any] = [_NoRedirect]
         if urllib.parse.urlsplit(self._url).scheme == "http":
@@ -80,22 +94,28 @@ class HttpModel:
 
     @property
     def about(self) -> Mapping[str, Any]:
-        return {"api": self.settings.api, "model": self.settings.model, "options": dict(self.settings.options)}
+        about = {"api": self.settings.api, "model": self.settings.model, "options": dict(self.settings.options)}
+        return about if self.limits_output else {**about, "limits_output": False}
+
+    @property
+    def limits_output(self) -> bool:
+        """False: the server may write more than the limit in `options` allows."""
+        said = self.settings.limits_output
+        return self.settings.api != "responses" if said is None else said
 
     def complete(self, messages: Sequence[Message], tools: Sequence[ToolSchema] = ()) -> ModelResponse:
-        openai = self.settings.api == "openai"
+        ask, understand = _FORMS[self.settings.api]
         body = {
             "model": self.settings.model,
-            **(_to_openai(messages, tools) if openai else _to_anthropic(messages, tools)),
+            **ask(messages, tools),
             **self.settings.options,
         }
         key = self._key()
-        data = self._post(json.dumps(body).encode(), key)
+        data, failed = self._post(json.dumps(body).encode(), key)
         try:
             # A server that leaves out the id of a call gets one that no other turn has.
             spare = f"call_{len(messages)}"
-            response = _from_openai(data, spare) if openai else _from_anthropic(data, spare)
-            return _hide_in_response(key, response)
+            return replace(_hide_in_response(key, understand(data, spare)), failed_attempts=failed)
         except (KeyError, IndexError, TypeError, AttributeError, ValueError):
             pass
         raise ModelError("bad_response", f"The answer of the provider does not have the form of the {self.settings.api} API.")
@@ -111,8 +131,11 @@ class HttpModel:
             raise ModelError("no_key", f"{self._key_env} holds characters that an API key cannot have.")
         return key
 
-    def _post(self, body: bytes, key: str) -> Any:
+    def _post(self, body: bytes, key: str) -> tuple[Any, int]:
+        """The answer, and how many attempts failed before it."""
         headers = {"Content-Type": "application/json", "User-Agent": "plotarmor"}
+        if self.settings.api == "responses":
+            headers["Accept"] = "text/event-stream"
         if self.settings.api == "anthropic":
             headers["anthropic-version"] = "2023-06-01"
         if key and self.settings.api == "anthropic":
@@ -124,7 +147,7 @@ class HttpModel:
         while True:
             answer, wait = self._attempt(request, key)
             if not isinstance(answer, ModelError):
-                return answer
+                return answer, attempt
             if wait is None or attempt == self.settings.retries:
                 raise answer
             time.sleep(min(max(wait, 0.5 * 2**attempt), _MAX_WAIT_S))
@@ -135,7 +158,11 @@ class HttpModel:
         seconds = self.settings.timeout_s
         try:
             with self._opener.open(request, timeout=seconds) as response:
+                if self.settings.api == "responses":
+                    return read_stream(response, seconds, self.settings.total_s), None
                 return json.loads(response.read()), None
+        except StreamFailed as failure:
+            return ModelError(failure.kind, _hide(key, str(failure))[:600]), 0.0 if failure.again else None
         except urllib.error.HTTPError as error:
             with error:
                 return _http_error(error, key)
@@ -193,23 +220,12 @@ def _http_error(error: urllib.error.HTTPError, key: str) -> tuple[ModelError, fl
         detail = ": " + _hide(key, str(said))[:500]
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
         pass
-    failure = ModelError("rate_limit" if status == 429 else "http", f"The provider answered HTTP {status}{detail}", status)
+    kind = "rate_limit" if status == 429 else "provider_failed" if status >= 500 else "http"
+    failure = ModelError(kind, f"The provider answered HTTP {status}{detail}", status)
     if status not in _RETRY_STATUS and status < 500:
         return failure, None
     wait = error.headers.get("Retry-After", "")
     return failure, float(wait) if wait.isascii() and wait.isdigit() else 0.0
-
-
-def _count(usage: Any, *path: str) -> int | None:
-    for name in path:
-        usage = usage.get(name) if isinstance(usage, dict) else None
-    return usage if type(usage) is int and usage >= 0 else None
-
-
-def _text(value: Any) -> str | None:
-    if value is not None and not isinstance(value, str):
-        raise TypeError("text expected")
-    return value or None
 
 
 # --- OpenAI-compatible chat completions ----------------------------------------------------------
@@ -247,31 +263,22 @@ def _to_openai(messages: Sequence[Message], tools: Sequence[ToolSchema]) -> dict
     return body
 
 
-def _arguments(text: Any) -> dict[str, Any] | str:
-    if isinstance(text, dict):  # some compatible servers send the object itself
-        return text
-    try:
-        value = json.loads(text)
-    except ValueError:
-        return str(text)
-    return value if isinstance(value, dict) else str(text)
-
-
 def _from_openai(data: Any, spare: str) -> ModelResponse:
     choice = data["choices"][0]
     message, usage = choice["message"], data.get("usage")
     calls = tuple(
-        ToolCall(call.get("id") or f"{spare}_{i}", call["function"]["name"], _arguments(call["function"]["arguments"]))
+        ToolCall(call.get("id") or f"{spare}_{i}", call["function"]["name"], arguments(call["function"]["arguments"]))
         for i, call in enumerate(message.get("tool_calls") or ())
     )
-    refusal, reason = _text(message.get("refusal")), choice.get("finish_reason")
+    refusal, reason = text(message.get("refusal")), choice.get("finish_reason")
     return ModelResponse(
-        text=refusal or _text(message.get("content")),
+        text=refusal or text(message.get("content")),
         tool_calls=calls,
         usage=TokenUsage(
-            _count(usage, "prompt_tokens"),
-            _count(usage, "completion_tokens"),
-            _count(usage, "prompt_tokens_details", "cached_tokens"),
+            count(usage, "prompt_tokens"),
+            count(usage, "completion_tokens"),
+            count(usage, "prompt_tokens_details", "cached_tokens"),
+            count(usage, "completion_tokens_details", "reasoning_tokens"),
         ),
         model_id=data.get("model"),
         finish_reason="refusal" if refusal or reason == "content_filter" else reason,
@@ -328,16 +335,23 @@ def _from_anthropic(data: Any, spare: str) -> ModelResponse:
         for i, b in enumerate(blocks)
         if b["type"] == "tool_use"
     )
-    cached, written = _count(usage, "cache_read_input_tokens"), _count(usage, "cache_creation_input_tokens")
-    fresh = _count(usage, "input_tokens")  # here without the cached ones
+    cached, written = count(usage, "cache_read_input_tokens"), count(usage, "cache_creation_input_tokens")
+    fresh = count(usage, "input_tokens")  # here without the cached ones
     return ModelResponse(
         text="".join(b["text"] for b in blocks if b["type"] == "text") or None,
         tool_calls=calls,
         usage=TokenUsage(
-            None if fresh is None else fresh + (cached or 0) + (written or 0), _count(usage, "output_tokens"), cached
+            None if fresh is None else fresh + (cached or 0) + (written or 0), count(usage, "output_tokens"), cached
         ),
         model_id=data.get("model"),
         finish_reason=_ANTHROPIC_REASONS.get(reason, reason),
         # Thinking is signed, and the API wants it back as it was.
         state=blocks if any(b["type"] not in ("text", "tool_use") for b in blocks) else None,
     )
+
+
+_FORMS = {
+    "openai": (_to_openai, _from_openai),
+    "responses": (to_responses, from_responses),
+    "anthropic": (_to_anthropic, _from_anthropic),
+}

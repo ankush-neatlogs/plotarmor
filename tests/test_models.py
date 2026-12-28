@@ -197,7 +197,7 @@ class HttpModelTest(unittest.TestCase):
         for _ in range(3):
             self.answer({"error": {"message": f"overloaded {KEY}"}}, 503)
         error = self.failure(self.model())
-        self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("http", 503, 3))
+        self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("provider_failed", 503, 3))
         self.assertIn("overloaded [key]", str(error))
 
     def test_a_timeout_says_so(self) -> None:
