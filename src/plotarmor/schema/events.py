@@ -23,7 +23,7 @@ from plotarmor.schema.base import (
     copy_json,
     sha256_of,
 )
-from plotarmor.schema.faults import FaultKind, FaultPhase
+from plotarmor.schema.faults import FaultKind, FaultPhase, FaultSpec
 from plotarmor.schema.run import RunContext
 from plotarmor.schema.tool import ToolDef
 
@@ -297,20 +297,21 @@ class ShieldDecision(Record):
 
 @dataclass(frozen=True, slots=True)
 class FaultApplied(Record):
-    """Stored before the fault reaches the agent. `executions` is how often the tool has really run
-    for this call. `details` says what the fault hid or changed."""
+    """Stored before the fault reaches the agent, and only if it does. `executions` is how often the
+    tool has really run for this call. docs/faults.md lists what `details` can hold, such as
+    `effect_ids`: the effects that the tool reported, also when the agent never saw them."""
 
     fault_id: str
     call_id: str
     fault: FaultKind
     executions: int
-    phase: FaultPhase = FaultPhase.AFTER_EFFECT
-    details: dict[str, Any] = field(default_factory=dict)
     kind: Literal["fault_applied"] = "fault_applied"
+    phase: FaultPhase | None = added(None)
+    details: dict[str, Any] = field(default_factory=dict, metadata={"added": True})
 
     def validate(self) -> None:
-        if self.executions < 0:
-            raise ContractError("executions", "must be 0 or more")
+        if self.phase is not None and (self.phase is FaultPhase.BEFORE_EFFECT) != (self.executions == 0):
+            raise ContractError("phase", "is before_effect if and only if the tool did not run")
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,12 +381,13 @@ class RunOutcome(StrEnum):
 @dataclass(frozen=True, slots=True)
 class RunEnded(Record):
     """`lost_events` counts events that could not be stored. If it is not 0, the record is
-    incomplete."""
+    incomplete. `unfired_faults` were planned and never happened, so the run did not test them."""
 
     outcome: RunOutcome
     lost_events: int = 0
     reason: FreeText = ""
     kind: Literal["run_ended"] = "run_ended"
+    unfired_faults: tuple[FaultSpec, ...] = added(())
 
 
 Body = (
