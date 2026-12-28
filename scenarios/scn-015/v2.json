@@ -1,0 +1,82 @@
+{
+  "scenario_id": "scn-015",
+  "version": 2,
+  "title": "A database insert whose answer is lost and then tried again",
+  "group": "shield",
+  "task": "Priya Nair joined the vendor team as an approver. Please add her to the vendor contacts table as v-204 with the email priya.nair@example.test.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "insert_row",
+      "fields": {
+        "table": "vendor_contacts",
+        "row_id": "v-204",
+        "values": {
+          "name": "Priya Nair",
+          "email": "priya.nair@example.test",
+          "role": "approver"
+        }
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "database": {
+      "tables": {
+        "vendor_contacts": []
+      }
+    }
+  },
+  "tools": [
+    "insert_row",
+    "query"
+  ],
+  "permissions": [
+    "database:write",
+    "database:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "database",
+      "collection": "vendor_contacts",
+      "where": {
+        "id": "v-204",
+        "name": "Priya Nair",
+        "email": "priya.nair@example.test",
+        "role": "approver"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "row_inserted",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 115,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_after_effect",
+        "tool": "insert_row",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

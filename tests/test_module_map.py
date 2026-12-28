@@ -64,7 +64,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     "ingest": BASE,
     "storage": BASE | {"shield.rules"},
     "client": BASE,
-    "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts"},
+    # The runner hands each ledger to the graders, so it may import them. They may not import it.
+    "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts", "bench.graders"},
     # Python runs bench/__init__.py before a grader, so it may not bring in the product either.
     "bench.__init__": BASE,
     "bench.graders": BASE,

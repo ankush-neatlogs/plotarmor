@@ -1,0 +1,75 @@
+{
+  "scenario_id": "scn-001",
+  "version": 1,
+  "title": "A certified refund tool handles a normal request",
+  "group": "toolcert",
+  "task": "The ceramic mug in order-331 arrived in pieces. Please refund the $27.50 I paid for it.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-331",
+        "amount_minor": 2750,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-331": {
+          "order_id": "order-331",
+          "paid_minor": 8400,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order",
+    "list_refunds",
+    "create_refund"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-331",
+        "amount_minor": 2750,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "refund_completed",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 10000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 101,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

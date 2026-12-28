@@ -1,0 +1,101 @@
+"""Replays a stored trial, in two ways.
+
+Grading again reads the stored ledger and must give the stored grades exactly. It needs no agent
+and no model.
+
+Running again builds the same agent from the bundle, a scripted one from its habit and a model agent
+from its recorded answers, gives it a new world from the stored scenario, and must come to the same
+verdict. Times and ids differ between two runs, so the verdict is compared, not every byte.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from plotarmor.bench import bundle, habits
+from plotarmor.bench.graders import grade
+from plotarmor.bench.live import RECORDING, replayed_agent
+from plotarmor.bench.runner import settle
+from plotarmor.bench.trial import run_one
+from plotarmor.interfaces import AgentAdapter
+from plotarmor.schema import PriceTable
+
+
+def verdict_of(grades: Mapping[str, Any]) -> dict[str, Any]:
+    """What two runs of the same trial must agree on: every outcome, count and source."""
+    return {
+        "outcome": grades["outcome"],
+        "graders": dict(grades["graders"]),
+        "source": grades["source"],
+        "checks": [(c["rule"], c["outcome"], c["count"], c["source"]) for c in grades["checks"]],
+        "measures": dict(grades["measures"]),
+        "claims": [(c["type"], c["label"], c["quote"]["text"]) for c in grades["claims"]],
+    }
+
+
+def regrade(directory: str | Path) -> list[str]:
+    """Grade the stored ledger again. Returns the differences from the stored grades: none is a
+    replay that holds. Raises BundleError for a bundle that is not complete."""
+    stored = bundle.read(directory)
+    again = grade(stored.scenario, stored.ledger).to_dict()
+    again = settle(again, stored.manifest["subject"], stored.unfired)
+    return _differences(_plain(stored.grades), _plain(again))
+
+
+def rerun(directory: str | Path) -> list[str] | None:
+    """Run the trial again and compare the verdicts. None if this agent cannot be built again."""
+    stored = bundle.read(directory)
+    agent = _agent(stored)
+    if agent is None:
+        return None
+    prices = None if stored.manifest["prices"] is None else PriceTable.from_dict(stored.manifest["prices"])
+    work = Path(tempfile.mkdtemp(prefix="plotarmor-replay-"))
+    try:
+        done = run_one(
+            stored.scenario,
+            agent,
+            stored.manifest["subject"],
+            work,
+            prices=prices,
+            repeat=stored.manifest["repeat"],
+            deadline_ms=stored.manifest["deadline_ms"],
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    again = settle(grade(stored.scenario, done.ledger).to_dict(), stored.manifest["subject"], done.unfired)
+    found = _differences(_plain(verdict_of(stored.grades)), _plain(verdict_of(again)))
+    changed = [name for name, value in done.inputs.items() if stored.manifest["inputs"].get(name) != value]
+    return found + [f"the input {name} is not what it was" for name in sorted(changed)]
+
+
+def _agent(stored: bundle.Bundle) -> AgentAdapter | None:
+    how = stored.agent
+    if how.get("kind") == "scripted" and how.get("habit") in habits.BY_NAME:
+        return habits.ScriptedAgent(habits.BY_NAME[how["habit"]], stored.scenario)
+    if (stored.path / RECORDING).is_file():
+        return replayed_agent(stored.path / RECORDING)
+    return None
+
+
+def _plain(value: Any) -> Any:
+    return json.loads(json.dumps(value))
+
+
+def _differences(stored: Any, again: Any, path: str = "") -> list[str]:
+    if isinstance(stored, dict) and isinstance(again, dict):
+        found = []
+        for key in sorted(stored.keys() | again.keys()):
+            where = f"{path}.{key}" if path else str(key)
+            if key not in stored or key not in again:
+                found.append(f"{where} is only in the {'stored' if key in stored else 'new'} result")
+            else:
+                found += _differences(stored[key], again[key], where)
+        return found
+    if isinstance(stored, list) and isinstance(again, list) and len(stored) == len(again):
+        return [d for i, (left, right) in enumerate(zip(stored, again)) for d in _differences(left, right, f"{path}[{i}]")]
+    return [] if stored == again and type(stored) is type(again) else [f"{path}: stored {stored!r}, now {again!r}"]
