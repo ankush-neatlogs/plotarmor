@@ -153,6 +153,11 @@ def _run(args: argparse.Namespace) -> int:
                 "published": e.published,
                 "title": e.scenario.title,
                 "faulted": bool(e.scenario.fault_plan.faults),
+                # Read from the scenario. ToolCert is not run by the benchmark.
+                "ignores_keys": sorted(
+                    pack for pack, state in e.scenario.initial_state.items()
+                    if isinstance(state, dict) and state.get("honors_idempotency_keys") is False
+                ),
                 "not_graded": {grader.value: why for grader, why in e.scenario.not_graded.items()},
             }
             for e in entries
@@ -165,7 +170,7 @@ def _run(args: argparse.Namespace) -> int:
         "numbers_from": numbers_from,
         "model": model,
         "prices": None if prices is None else {"version": prices.version, "synthetic": prices is habits.SCRIPTED_PRICES},
-        "intervals": None if intervals.method() is None else intervals.method().name,  # type: ignore[union-attr]
+        "intervals": intervals.NAME,
         "cap": None if budget is None else budget.to_dict(),
         "stopped": stopped[0] if stopped else None,
         "duration_ms": round((time.perf_counter() - started) * 1000),
@@ -344,6 +349,9 @@ def _compare(args: argparse.Namespace) -> int:
     print(f"{'Task done as the scenario expects':<40}{found['success_baseline']['count']} of {found['pairs']}  ->  {found['success_candidate']['count']} of {found['pairs']}")
     print(f"{'Harm only in ' + baseline:<40}{found['harm']['only_baseline']['count']}")
     print(f"{'Harm only in ' + candidate:<40}{found['harm']['only_candidate']['count']}")
+    for name in ("harm", "success"):
+        words, _, _, change, p_value = intervals.evidence(metrics.MEASURES[name][0], found["statistics"]["measures"][name])
+        print(f"{words}, change with its 95% interval over scenarios: {change}{'. ' + p_value if p_value else ''}")
     for line in refused:
         print(f"Not compared: {line}.")
     for left in found["left_out"]:

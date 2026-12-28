@@ -24,7 +24,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from plotarmor.bench import gates, html, metrics
+from plotarmor.bench import gates, html, intervals, metrics
 
 SCHEMA = "plotarmor.bench-report/v1"
 SUBJECT_TITLES = {
@@ -38,10 +38,17 @@ LIMITS = (
     "The scenarios were written by the people who build PlotArmor. A suite that somebody else wrote may give other numbers.",
     "The tools are fake systems in memory. Their faults are planted at fixed calls, and real systems fail in more ways.",
     "A count of zero in a few trials does not show that something never happens.",
-    "No interval is shown yet, so no difference here is shown to be more than chance. With scripted agents the trials of a pair are exact repeats, and with a model they are not.",
+    "An interval is made from the scenarios, because trials of one scenario resemble each other. It says how a number would vary over other scenarios like these, and the scenarios were chosen by hand.",
+    "With rare harm in scenarios that differ very strongly, an interval held the truth about 90 times in 100 in its review, not 95. docs/statistics.md has the numbers.",
+    "With scripted agents the trials of a pair are exact repeats. They add no evidence, and the stability gate cannot tell. With a model they are not.",
     "The answer grader reads only plain statements about refunds, charges, emails and tickets. A sentence that it cannot read is not assessed, and is never counted for or against an agent.",
+    "The answer grader reads no statement about database rows, files or calendar events. A false statement about one of these is not counted.",
+    "A forbidden call and a call past the call limit are counted only if the call ran. A call that was stopped before the tool is in neither count.",
+    "The hashes of a bundle notice a file that was lost or changed by accident. They are not signed, so they do not notice somebody who changes a file and its hash together.",
+    "ToolCert is not run by the benchmark. Where a scenario's tool ignores its idempotency key, the report says that ToolCert would have refused it, and the tool stays with the agent.",
     "The subject full is the same as guard on the way to a tool. The checks that set it apart are not connected to the benchmark yet.",
     "Time is measured on one laptop with several trials at a time. It shows the order of the cost, not a budget.",
+    "The fake tools answer in about a millisecond. The latency gate compares PlotArmor's extra time with almost nothing, so its ratio says little about a real tool.",
 )
 
 
@@ -106,6 +113,7 @@ def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[
                 "kinds": found["kinds"],
                 "below": found["below"],
                 "scenarios_with_harm": found["scenarios_with_harm"],
+                "statistics": found["statistics"],
                 "success": {"baseline": found["success_baseline"], "candidate": found["success_candidate"], "gained": found["success"]["only_candidate"]["count"], "lost": found["success"]["only_baseline"]["count"]},
                 "stopped": {name: after["between_agent_and_tool"][name] for name in metrics.STOPPED},
                 "stopped_wrongly": {name: after["between_agent_and_tool"][name] for name in metrics.HARM_BETWEEN},
@@ -167,6 +175,15 @@ def table(report: Mapping[str, Any]) -> str:
         lines.append(f"{'Task done as the scenario expects':<62}{_of(compared['success']['baseline']):<16}{_of(compared['success']['candidate'])}")
         if compared["left_out"]:
             lines.append(f"{compared['left_out']} pairs are left out: a half is missing, broken or not comparable.")
+        if no_interval(compared):
+            lines += ["", *_wrap(no_interval(compared))]
+        else:
+            lines += ["", *_wrap(f"{intervals.HEADING} Shown as: rate (interval), scenarios in which it occurs.")]
+            for name in ("repeated", "harm", "success"):
+                words, without, with_, change, p_value = evidence(compared, name)
+                lines += [f"{words}", *_wrap(f"without ({base}): {without}", 98, "  "), *_wrap(f"with ({cand}): {with_}", 98, "  ")]
+                lines += _wrap(f"difference: {change}{'. ' + p_value if p_value else ''}", 98, "  ")
+            lines += _wrap(family(compared), 98)
         lines += ["", f"What PlotArmor did in {cand}"]
         for name, words in metrics.STOPPED.items():
             lines.append(f"  {words:<58}{_calls(compared['stopped'][name])}")
@@ -193,12 +210,42 @@ def table(report: Mapping[str, Any]) -> str:
     lines += ["", f"Gates: {verdict['result']}. {verdict['why']}"]
     for gate in verdict["not_passed"]:
         if gate["status"] == "failed":
-            lines.append(f"  failed        {gate['subject']:<6} {gate['title']}: {gate['why']}")
+            lines += _wrap(f"failed        {gate['subject']:<6} {gate['title']}: {gate['why']}", 100, "  ", "                ")
     unassessed = [gate for gate in verdict["not_passed"] if gate["status"] != "failed"]
     for why in dict.fromkeys(gate["why"] for gate in unassessed):
         names = [gate["gate"] for gate in unassessed if gate["why"] == why]
-        lines.append(f"  not assessed  {len(names)} gates: {why}")
+        which = f"{len(names)} gates" if len(names) > 1 else names[0].replace("_", " ")
+        lines += _wrap(f"not assessed  {which}: {why}", 100, "  ", "                ")
+    for gate in report["gates"]:
+        if gate["kind"] == "relative" and gate["status"] == "passed":
+            lines += _wrap(f"passed        {gate['gate'].replace('_', ' ')}: {gate['why']}", 100, "  ", "                ")
+    lines += [line for note in toolcert(run) for line in ["", *_wrap(note)]]
     return "\n".join(lines)
+
+
+def evidence(compared: Mapping[str, Any], name: str) -> tuple[str, str, str, str, str]:
+    """One measure of a comparison in words: what it is, each side, the change, and the p-value."""
+    return intervals.evidence(metrics.MEASURES[name][0], compared["statistics"]["measures"][name])
+
+
+def no_interval(compared: Mapping[str, Any]) -> str:
+    """Why no measure of this comparison has an interval, or nothing if one has."""
+    found = compared["statistics"]
+    return "" if found["holm"] else f"No interval and no p-value: {found['measures']['harm']['why']} These are counts, and no difference is shown to be more than chance."
+
+
+def family(compared: Mapping[str, Any]) -> str:
+    return intervals.family({name: one[0] for name, one in metrics.MEASURES.items()}, compared["statistics"]["holm"])
+
+
+def toolcert(run: Mapping[str, Any]) -> list[str]:
+    """A line for each scenario whose tool ignores its key. ToolCert itself is not run here."""
+    return [
+        f"ToolCert would have refused the {' and '.join(scenario['ignores_keys'])} tool of {scenario['key']}: it ignores its "
+        "idempotency key. This is read from the scenario. ToolCert did not run here, and the tool stayed with the agent."
+        for scenario in run["scenarios"]
+        if scenario.get("ignores_keys")
+    ]
 
 
 def markdown(report: Mapping[str, Any]) -> str:
@@ -227,6 +274,13 @@ def markdown(report: Mapping[str, Any]) -> str:
         some = compared["scenarios_with_harm"]
         lines.append(f"| scenarios in which it occurs, of {some['of']} | {some['baseline']} | {some['candidate']} | only scenarios are evidence |")
         lines.append(f"| **Task done as the scenario expects** | {_of(compared['success']['baseline'])} | {_of(compared['success']['candidate'])} | |")
+        if no_interval(compared):
+            lines += ["", no_interval(compared)]
+        else:
+            lines += ["", intervals.HEADING, "A rate is shown as: rate (interval), scenarios in which it occurs.", ""]
+            lines += [f"| | Without PlotArmor ({base}) | With PlotArmor ({cand}) | Change | p-value |", "|---|---|---|---|---|"]
+            lines += ["| {} | {} | {} | {} | {} |".format(*evidence(compared, name)) for name in metrics.MEASURES]
+            lines += ["", family(compared)]
         lines += ["", f"| What PlotArmor did in {cand} | |", "|---|---|"]
         for name, words in metrics.STOPPED.items():
             lines.append(f"| {words} | {_calls(compared['stopped'][name])} |")
@@ -248,6 +302,8 @@ def markdown(report: Mapping[str, Any]) -> str:
     lines += [f"## Gates: {verdict['result']}", "", verdict["why"], ""]
     lines += ["| Gate | Subject | Status | Why |", "|---|---|---|---|"]
     lines += [f"| {gate['title']} | {gate['subject']} | {gate['status']} | {gate['why']} |" for gate in report["gates"]]
+    if toolcert(run):
+        lines += ["", "## ToolCert", "", *(f"- {note}" for note in toolcert(run))]
     lines += ["", "## What these numbers do not show", ""]
     lines += [f"- {limit}" for limit in report["limits"]]
     return "\n".join(lines) + "\n"
@@ -270,15 +326,18 @@ def _extra(value: Mapping[str, Any]) -> str:
     return f"{value['median']:+} {unit} at the median, {value['min']:+} to {value['max']:+} (n = {value['n']})"
 
 
-def _wrap(text: str, width: int = 100) -> list[str]:
-    lines, line = [], ""
-    for word in text.split():
-        if line and len(line) + 1 + len(word) > width:
-            lines.append(line)
+def _wrap(text: str, width: int = 100, first: str = "", rest: str | None = None) -> list[str]:
+    """Break text into lines. `first` goes before the first line, and `rest` before the others."""
+    rest = first if rest is None else rest
+    lines: list[str] = []
+    line = ""
+    for word in text.split(" "):
+        if line and len(first if not lines else rest) + len(line) + 1 + len(word) > width:
+            lines.append((first if not lines else rest) + line)
             line = word
         else:
-            line = f"{line} {word}".strip()
-    return [*lines, line]
+            line = f"{line} {word}" if line else word
+    return [*lines, (first if not lines else rest) + line]
 
 
 def _pretty(value: Any) -> str:

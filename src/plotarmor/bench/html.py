@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
-from plotarmor.bench import metrics
+from plotarmor.bench import intervals, metrics
 
 SUBJECTS = ("raw", "observe", "guard", "full")
 TITLES = {"raw": "Without PlotArmor", "observe": "Observe", "guard": "Guard", "full": "Full"}
@@ -166,6 +166,22 @@ def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared:
         f'{some["candidate"]}. Only scenarios are evidence: more trials of one scenario make its count steadier, and prove no more.</p></div>'
     )
 
+    titles = {name: one[0] for name, one in metrics.MEASURES.items()}
+    found = compared["statistics"]
+    if found["holm"] is None:
+        why = found["measures"]["harm"]["why"]
+        parts.append(f'<p class="quiet">No interval and no p-value: {escape(why)} These are counts, and no difference is shown to be more than chance.</p>')
+    else:
+        parts.append(
+            f'<div class="card"><h3>With 95% intervals</h3><p class="quiet">{escape(intervals.HEADING)} A rate is shown as: rate (interval), '
+            "scenarios in which it occurs.</p><table>"
+            f"<tr><th></th><th>{escape(TITLES.get(base, base))} ({escape(base)})</th><th>With PlotArmor ({escape(cand)})</th><th>Change</th><th>p-value</th></tr>"
+        )
+        for name in metrics.MEASURES:
+            cells = intervals.evidence(titles[name], found["measures"][name])
+            parts.append("<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in cells) + "</tr>")
+        parts.append(f'</table><p class="quiet" style="margin-top:12px">{escape(intervals.family(titles, found["holm"]))}</p></div>')
+
     parts.append(f'<div class="card"><h3>What PlotArmor did in {escape(cand)}, and what it cost</h3><table>')
     for name, words in metrics.STOPPED.items():
         parts.append(f"<tr><td>{escape(words[0].upper() + words[1:])}</td><td>{_calls(compared['stopped'][name])}</td></tr>")
@@ -294,7 +310,7 @@ def _value(value: Any, key: str) -> str:
     text = f'{value["count"]} <small>of {value["of"]}</small>'
     rate = value.get("rate")
     if rate and "value" in rate:
-        text += f'<br><small>{rate["value"]:.0%}, 95% interval {rate["low"]:.0%} to {rate["high"]:.0%}, n = {rate["n"]}</small>'
+        text += f"<br><small>{escape(intervals.rate_text(rate))}</small>"
     return _trials(text, value["trials"]) if value.get("trials") else text
 
 
@@ -316,7 +332,12 @@ def _scenarios(run: Mapping[str, Any], trials: Sequence[Mapping[str, Any]]) -> l
         mine = [trial for trial in trials if trial["scenario"] == scenario["key"]]
         fault = "with a planted fault" if scenario["faulted"] else "without a fault"
         fixed = "published" if scenario["published"] else "a draft, not published"
-        skipped = "".join(f" Not graded by {escape(grader)}: {escape(why)}." for grader, why in sorted(scenario.get("not_graded", {}).items()))
+        refused = "".join(
+            f" ToolCert would have refused the {escape(pack)} tool: it ignores its idempotency key. This is read from the scenario. "
+            "ToolCert did not run here, and the tool stayed with the agent."
+            for pack in scenario.get("ignores_keys", ())
+        )
+        skipped = refused + "".join(f" Not graded by {escape(grader)}: {escape(why)}." for grader, why in sorted(scenario.get("not_graded", {}).items()))
         parts.append(
             f'<div class="card"><h3>{escape(scenario["title"])}</h3><p class="quiet"><code>{escape(scenario["key"])}</code>, {fault}, {fixed}, '
             f'manifest hash <code>{escape(scenario["sha256"][:16])}</code>.{skipped}</p><table>'
