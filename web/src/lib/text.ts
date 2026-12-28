@@ -58,6 +58,16 @@ export function canonical(value: unknown): string {
   ) ?? "undefined";
 }
 
+/** The text with the numbers that the page gives to calls in place of their ids. */
+export function withNames(text: string, names: ReadonlyMap<string, string>): string {
+  const named = text.replace(/\b[\w-]+\b/g, (word) => names.get(word) ?? word);
+  return shortIds(named === text ? text : named.charAt(0).toUpperCase() + named.slice(1));
+}
+
+/** Ids of runs and calls, cut so that they can still be told apart in a list. Nothing else is cut: another
+ * long number could be the evidence. */
+export const shortIds = (text: string) => text.replace(/\b((?:run|call|toolcert)-[0-9a-f]{8})[0-9a-f]{8,}\b/g, "$1…");
+
 /** `create_refund` as "Create refund". */
 export function readable(name: string): string {
   const words = name.replaceAll(/[_-]+/g, " ").trim();

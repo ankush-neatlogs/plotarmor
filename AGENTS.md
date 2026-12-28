@@ -61,10 +61,13 @@ A server in a test binds port 0. Never send a request to a port you did not open
 | Claude Opus 5.6 | `claudeAgent-neatlogs` / `claude-opus-5-6` | chosen for the task | Architecture, contracts, the Shield, security, UI |
 | GPT-6.3 Astra | `pi-neatlogs` / `gateway/gpt-6.3-astra` | xhigh | Faults, graders, statistics, adversarial reviews |
 | GPT-6.1 Sol | `pi-neatlogs` / `gateway/gpt-6.1-sol`, or `codex` | chosen for the task | Most module work, reviews |
-| Muse Wonder | `pi-neatlogs` / `openrouter/meta/muse-wonder` | max | Reviews while the gateway of Astra and Sol is unstable; it may also take Astra's work |
 | DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides. It never reviews |
 
-No other model is used. Fable and Opus are one family, so neither reviews the other. Reviews go to Astra, or to Muse Wonder when Astra's gateway fails; nobody waits for the gateway. Where two reviews are due and the gateway is down, one by Muse is enough to go on, and the card says that the second is still owed. Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
+No other model is used. Fable and Opus are one family, so neither reviews the other. Reviews go to Astra or Sol through `gateway/`, one reviewer at a time while a benchmark run uses the same gateway, and none while a run of Astra goes on. If the gateway is slow, the review waits. Where two reviews are due, one is enough to go on, and the card says that the second is still owed.
+
+**OpenRouter: only small models from a fixed list.** For workers, reviewers and benchmarks alike: `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-v4.1-flash`, `qwen/qwen3.8-flash`. Claude Haiku 5.5 is on hold until the user has decided on its route. No other model without the user's yes to that model, asked with its price and an estimate; never Gemini or an OpenAI model. The one exception is Muse Wonder (`meta/muse-wonder`, max) for reviews, and only when the gateway is down or slow: the coordinator starts it and reports the cost. It is never a model under test. The list in code is `measurements/openrouter.py`, and every benchmark that uses OpenRouter starts through it: a configuration file of somebody else may name other models.
+
+Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
 
 ## Review
 

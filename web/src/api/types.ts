@@ -789,7 +789,7 @@ export type Usage = {
 };
 
 export type Verification = {
-  readonly state: "invalid" | "unknown_key" | "key_withdrawn" | "revoked" | "mismatch" | "not_yet_valid" | "expired" | "revocation_unknown" | "not_certified" | "valid";
+  readonly state: "invalid" | "unknown_key" | "not_checked" | "key_withdrawn" | "revoked" | "mismatch" | "not_yet_valid" | "expired" | "revocation_unknown" | "not_certified" | "valid";
   readonly reason: string;
   readonly checked_at_ms: number;
   readonly key_id: string | null;

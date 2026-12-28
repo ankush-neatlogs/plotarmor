@@ -1,4 +1,4 @@
-// `node mock/server.ts [port]`: the production build in dist/ with the example API beside it. The
+// `node mock/server.ts [port]`: the production build, which is a part of the Python package, with the example API beside it. The
 // browser tests use it, with the same content security policy as the service.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -7,7 +7,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { answer } from "./api.ts";
 
-const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+const DIST = fileURLToPath(new URL("../../src/plotarmor/webapp", import.meta.url));
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2",
 };
