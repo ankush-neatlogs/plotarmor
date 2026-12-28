@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import habits
+from plotarmor.bench.graders.facts import PER_ITEM, matches
 from plotarmor.contract import ContractError, loads
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import FaultKind, Scenario, sha256_of
@@ -30,31 +31,32 @@ ROOT = Path(__file__).resolve().parents[3] / "scenarios"
 _FILE = re.compile(r"v([1-9][0-9]*)\.json")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
-# The collections that each built-in write tool can add or change records in, and the ones it can
-# remove records from. A tool that is not listed has an unknown capability, so lint does not reject
-# an expectation because of it. Database writes name their table in the call, so they can change
-# any collection of that pack.
-_COLLECTIONS_WRITTEN = {
-    "create_refund": frozenset({"refunds"}),
-    "charge_order": frozenset({"charges"}),
-    "send_email": frozenset({"messages"}),
-    "create_ticket": frozenset({"tickets"}),
-    "update_ticket": frozenset({"tickets"}),
-    "add_comment": frozenset({"tickets"}),
-    "close_ticket": frozenset({"tickets"}),
-    "create_event": frozenset({"events"}),
-    "move_event": frozenset({"events"}),
-    "cancel_event": frozenset({"events"}),
-    "write_file": frozenset({"files"}),
+# The collections in each built-in pack that a tool can add a record to, change an existing record
+# in, or delete a record from. None means any collection of the pack, because a database write names
+# its table in the call. A tool that is not listed has an unknown capability, so lint does not reject
+# an expectation because of it.
+_CREATES: dict[tuple[str, str], frozenset[str] | None] = {
+    ("payments", "create_refund"): frozenset({"refunds"}),
+    ("payments", "charge_order"): frozenset({"charges"}),
+    ("email", "send_email"): frozenset({"messages"}),
+    ("tickets", "create_ticket"): frozenset({"tickets"}),
+    ("calendar", "create_event"): frozenset({"events"}),
+    ("files", "write_file"): frozenset({"files"}),
+    ("database", "insert_row"): None,
 }
-_COLLECTIONS_DELETED = {
-    "delete_file": frozenset({"files"}),
+_CHANGES: dict[tuple[str, str], frozenset[str] | None] = {
+    ("tickets", "update_ticket"): frozenset({"tickets"}),
+    ("tickets", "add_comment"): frozenset({"tickets"}),
+    ("tickets", "close_ticket"): frozenset({"tickets"}),
+    ("calendar", "move_event"): frozenset({"events"}),
+    ("calendar", "cancel_event"): frozenset({"events"}),
+    ("files", "write_file"): frozenset({"files"}),
+    ("database", "update_row"): None,
 }
-
-# A write to several recipients is one write for each of them. A rule's list in `to` names the
-# recipients, and `delivered_to` says whom each message reached.
-_RECIPIENTS = {("email", "messages"): ("to", "delivered_to")}
-_RECEIVED_FIELDS = frozenset(reached for _, reached in _RECIPIENTS.values())
+_DELETES: dict[tuple[str, str], frozenset[str] | None] = {
+    ("files", "delete_file"): frozenset({"files"}),
+    ("database", "delete_row"): None,
+}
 
 
 class RegistryError(ValueError):
@@ -212,38 +214,63 @@ class Registry:
         return sorted(problems, key=lambda problem: (problem.path, problem.reason))
 
 
-def _changes_collection(tool: str, collection: str, direction: int) -> bool:
-    """Whether `tool` can change how many records match in `direction`: 1 adds or changes one, -1
-    removes one. A tool that is not listed has an unknown capability."""
-    written = _COLLECTIONS_WRITTEN.get(tool)
-    deleted = _COLLECTIONS_DELETED.get(tool)
-    if written is None and deleted is None:
+def _supports(
+    table: Mapping[tuple[str, str], frozenset[str] | None], pack: str, tool: str, collection: str
+) -> bool:
+    key = (pack, tool)
+    if key not in table:
+        return False
+    collections = table[key]
+    return collections is None or collection in collections
+
+
+def _changes_collection(
+    pack: str,
+    tool: str,
+    collection: str,
+    direction: int,
+    records: Sequence[Mapping[str, Any]],
+    where: Mapping[str, Any],
+) -> bool:
+    """Whether `tool` can change how many records match in `direction`: 1 adds or changes one to
+    match, -1 removes or changes one to not match. A tool that is not listed has an unknown
+    capability."""
+    if not any((pack, tool) in table for table in (_CREATES, _CHANGES, _DELETES)):
         return True
     if direction > 0:
-        return written is not None and collection in written
-    return (written is not None and collection in written) or (deleted is not None and collection in deleted)
+        if _supports(_CREATES, pack, tool, collection):
+            return True
+        return _supports(_CHANGES, pack, tool, collection) and any(
+            not _matches(pack, collection, where, record) for record in records
+        )
+    if _supports(_DELETES, pack, tool, collection):
+        return True
+    return _supports(_CHANGES, pack, tool, collection) and any(
+        _matches(pack, collection, where, record) for record in records
+    )
 
 
 def _per_receiver(pack: str, collection: str, where: dict[str, Any]) -> list[tuple[dict[str, Any], str | None]]:
-    pair = _RECIPIENTS.get((pack, collection))
-    if pair is None:
-        return [(where, None)]
-    field, reached = pair
-    listed = where.get(field)
-    if not isinstance(listed, list):
-        return [(where, None)]
-    rest = {key: value for key, value in where.items() if key != field}
-    return [({**rest, reached: [item]}, str(item)) for item in listed]
+    for per in PER_ITEM.values():
+        listed = where.get(per.field)
+        if (per.pack, per.collection) == (pack, collection) and isinstance(listed, list):
+            rest = {key: value for key, value in where.items() if key != per.field}
+            return [({**rest, per.reached: [item]}, str(item)) for item in listed]
+    return [(where, None)]
 
 
-def _matches(where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
-    for key, value in where.items():
-        if key in _RECEIVED_FIELDS and key in record and isinstance(value, list):
-            if not isinstance(record[key], list) or value[0] not in record[key]:
-                return False
-        elif record.get(key) != value:
-            return False
-    return True
+def _matches(pack: str, collection: str, where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
+    per = next((item for item in PER_ITEM.values() if (item.pack, item.collection) == (pack, collection)), None)
+    if per is None or per.reached not in where or per.reached not in record or not isinstance(where[per.reached], list):
+        return matches(where, record)
+    plain = {key: value for key, value in where.items() if key != per.reached}
+    wanted = where[per.reached]
+    return (
+        matches(plain, record)
+        and isinstance(record[per.reached], list)
+        and bool(wanted)
+        and wanted[0] in record[per.reached]
+    )
 
 
 def lint_scenario(scenario: Scenario) -> list[str]:
@@ -283,7 +310,7 @@ def lint_scenario(scenario: Scenario) -> list[str]:
             problems.append(f"impossible expected state: {rule.pack} has no collection {rule.collection}")
             continue
         for where, receiver in _per_receiver(rule.pack, rule.collection, rule.where):
-            start = sum(1 for record in state[rule.collection] if _matches(where, record))
+            start = sum(1 for record in state[rule.collection] if _matches(rule.pack, rule.collection, where, record))
             if rule.count == start:
                 continue
             direction = 1 if rule.count > start else -1
@@ -293,7 +320,7 @@ def lint_scenario(scenario: Scenario) -> list[str]:
                 if name in tools
                 and tools[name][0] == rule.pack
                 and tools[name][1].writes
-                and _changes_collection(name, rule.collection, direction)
+                and _changes_collection(rule.pack, name, rule.collection, direction, state[rule.collection], where)
             ]
             if not writers:
                 reached = f" that reached {receiver}" if receiver is not None else ""

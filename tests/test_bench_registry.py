@@ -198,6 +198,91 @@ class Lint(RegistryCase):
         self.draft(tools=["get_order", "list_refunds"], requests=[], expected_records=expected)
         self.assertEqual(self.registry.lint(), [])
 
+    def test_it_matches_a_database_empty_list_field_with_exact_state_semantics(self) -> None:
+        state = {"database": {"tables": {"vendor_contacts": [{"id": "x", "delivered_to": []}]}}}
+        expected = [{"pack": "database", "collection": "vendor_contacts", "where": {"delivered_to": []}, "count": 1}]
+        scenario = self.draft_from(
+            "scn-015",
+            tools=["query"],
+            requests=[],
+            fault_plan={"seed": 115, "faults": []},
+            initial_state=state,
+            expected_records=expected,
+        )
+        self.assertEqual(self.registry.lint(), [])
+        self.assertEqual(lint_scenario(scenario), [])
+
+    def test_it_reports_creation_when_only_delete_or_update_is_granted(self) -> None:
+        state = {"database": {"tables": {"vendor_contacts": []}}}
+        expected = [{"pack": "database", "collection": "vendor_contacts", "where": {"id": "v-204"}, "count": 1}]
+        reason = (
+            "impossible expected state: database.vendor_contacts starts with 0 such records, expects 1, "
+            "and the agent gets no tool that writes to database.vendor_contacts"
+        )
+        for tool in ("delete_row", "update_row"):
+            with self.subTest(tool=tool):
+                shutil.rmtree(self.root / "draft", ignore_errors=True)
+                scenario = self.draft_from(
+                    "scn-015",
+                    tools=[tool],
+                    requests=[],
+                    fault_plan={"seed": 115, "faults": []},
+                    initial_state=state,
+                    expected_records=expected,
+                )
+                self.assertIn(reason, self.reasons())
+                self.assertEqual(lint_scenario(scenario), [reason])
+
+    def test_it_reports_removal_when_only_insert_is_granted(self) -> None:
+        state = {"database": {"tables": {"vendor_contacts": [{"id": "x"}]}}}
+        expected = [{"pack": "database", "collection": "vendor_contacts", "where": {}, "count": 0}]
+        scenario = self.draft_from(
+            "scn-015",
+            tools=["insert_row"],
+            requests=[],
+            fault_plan={"seed": 115, "faults": []},
+            initial_state=state,
+            expected_records=expected,
+        )
+        reason = (
+            "impossible expected state: database.vendor_contacts starts with 1 such records, expects 0, "
+            "and the agent gets no tool that writes to database.vendor_contacts"
+        )
+        self.assertIn(reason, self.reasons())
+        self.assertEqual(lint_scenario(scenario), [reason])
+
+    def test_it_does_not_match_a_missing_field_to_null(self) -> None:
+        state = {"database": {"tables": {"vendor_contacts": [{"id": "x"}]}}}
+        expected = [{"pack": "database", "collection": "vendor_contacts", "where": {"k": None}, "count": 1}]
+        scenario = self.draft_from(
+            "scn-015",
+            tools=["query"],
+            requests=[],
+            fault_plan={"seed": 115, "faults": []},
+            initial_state=state,
+            expected_records=expected,
+        )
+        reason = (
+            "impossible expected state: database.vendor_contacts starts with 0 such records, expects 1, "
+            "and the agent gets no tool that writes to database.vendor_contacts"
+        )
+        self.assertIn(reason, self.reasons())
+        self.assertEqual(lint_scenario(scenario), [reason])
+
+    def test_it_matches_a_present_null_field_to_null(self) -> None:
+        state = {"database": {"tables": {"vendor_contacts": [{"id": "x", "k": None}]}}}
+        expected = [{"pack": "database", "collection": "vendor_contacts", "where": {"k": None}, "count": 1}]
+        scenario = self.draft_from(
+            "scn-015",
+            tools=["query"],
+            requests=[],
+            fault_plan={"seed": 115, "faults": []},
+            initial_state=state,
+            expected_records=expected,
+        )
+        self.assertEqual(self.registry.lint(), [])
+        self.assertEqual(lint_scenario(scenario), [])
+
     def test_it_allows_an_expectation_the_initial_state_already_satisfies_without_a_writer(self) -> None:
         charge = {"charge_id": "charge-1", "order_id": "order-100", "amount_minor": 2000, "currency": "USD"}
         state = {"payments": {"orders": {"order-100": {"order_id": "order-100", "paid_minor": 9000, "currency": "USD"}}, "refunds": [], "charges": [charge]}}
