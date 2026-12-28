@@ -251,6 +251,59 @@ class Lint(RegistryCase):
         self.assertIn(reason, self.reasons())
         self.assertEqual(lint_scenario(scenario), [reason])
 
+    def test_it_bounds_an_update_to_the_existing_records(self) -> None:
+        state = {"database": {"tables": {"vendor_contacts": [{"id": "x"}]}}}
+        cases = (
+            (
+                {},
+                0,
+                "impossible expected state: database.vendor_contacts starts with 1 such records, expects 0, "
+                "and the agent gets no tool that writes to database.vendor_contacts",
+            ),
+            (
+                {"changed": True},
+                2,
+                "impossible expected state: database.vendor_contacts starts with 0 such records, expects 2, "
+                "and the agent gets no tool that adds records to database.vendor_contacts",
+            ),
+        )
+        for where, count, reason in cases:
+            with self.subTest(where=where, count=count):
+                shutil.rmtree(self.root / "draft", ignore_errors=True)
+                scenario = self.draft_from(
+                    "scn-015",
+                    tools=["update_row"],
+                    requests=[],
+                    fault_plan={"seed": 115, "faults": []},
+                    initial_state=state,
+                    expected_records=[
+                        {"pack": "database", "collection": "vendor_contacts", "where": where, "count": count}
+                    ],
+                )
+                self.assertIn(reason, self.reasons())
+                self.assertEqual(lint_scenario(scenario), [reason])
+
+    def test_it_allows_a_filtered_update_of_existing_records(self) -> None:
+        cases = (
+            ([{"id": "x"}], {"changed": True}, 1),
+            ([{"id": "x", "changed": True}], {"changed": True}, 0),
+        )
+        for records, where, count in cases:
+            with self.subTest(where=where, count=count):
+                shutil.rmtree(self.root / "draft", ignore_errors=True)
+                scenario = self.draft_from(
+                    "scn-015",
+                    tools=["update_row"],
+                    requests=[],
+                    fault_plan={"seed": 115, "faults": []},
+                    initial_state={"database": {"tables": {"vendor_contacts": records}}},
+                    expected_records=[
+                        {"pack": "database", "collection": "vendor_contacts", "where": where, "count": count}
+                    ],
+                )
+                self.assertEqual(self.registry.lint(), [])
+                self.assertEqual(lint_scenario(scenario), [])
+
     def test_it_does_not_match_a_missing_field_to_null(self) -> None:
         state = {"database": {"tables": {"vendor_contacts": [{"id": "x"}]}}}
         expected = [{"pack": "database", "collection": "vendor_contacts", "where": {"k": None}, "count": 1}]

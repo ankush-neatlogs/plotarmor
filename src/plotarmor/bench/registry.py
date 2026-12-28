@@ -240,14 +240,22 @@ def _changes_collection(
     if direction > 0:
         if _supports(_CREATES, pack, tool, collection):
             return True
-        return _supports(_CHANGES, pack, tool, collection) and any(
+        return _supports(_CHANGES, pack, tool, collection) and bool(where) and any(
             not _matches(pack, collection, where, record) for record in records
         )
     if _supports(_DELETES, pack, tool, collection):
         return True
-    return _supports(_CHANGES, pack, tool, collection) and any(
+    return _supports(_CHANGES, pack, tool, collection) and bool(where) and any(
         _matches(pack, collection, where, record) for record in records
     )
+
+
+def _can_add(pack: str, tool: str, collection: str) -> bool:
+    """Whether `tool` can add records to `collection`. A tool that is not listed has an unknown
+    capability."""
+    if not any((pack, tool) in table for table in (_CREATES, _CHANGES, _DELETES)):
+        return True
+    return _supports(_CREATES, pack, tool, collection)
 
 
 def _per_receiver(pack: str, collection: str, where: dict[str, Any]) -> list[tuple[dict[str, Any], str | None]]:
@@ -314,19 +322,28 @@ def lint_scenario(scenario: Scenario) -> list[str]:
             if rule.count == start:
                 continue
             direction = 1 if rule.count > start else -1
-            writers = [
+            granted = [
                 name
                 for name in scenario.tools
-                if name in tools
-                and tools[name][0] == rule.pack
-                and tools[name][1].writes
-                and _changes_collection(rule.pack, name, rule.collection, direction, state[rule.collection], where)
+                if name in tools and tools[name][0] == rule.pack and tools[name][1].writes
             ]
+            writers = [
+                name
+                for name in granted
+                if _changes_collection(rule.pack, name, rule.collection, direction, state[rule.collection], where)
+            ]
+            reached = f" that reached {receiver}" if receiver is not None else ""
             if not writers:
-                reached = f" that reached {receiver}" if receiver is not None else ""
                 problems.append(
                     f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records{reached}, "
                     f"expects {rule.count}, and the agent gets no tool that writes to {rule.pack}.{rule.collection}"
+                )
+            elif rule.count > len(state[rule.collection]) and not any(
+                _can_add(rule.pack, name, rule.collection) for name in granted
+            ):
+                problems.append(
+                    f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records{reached}, "
+                    f"expects {rule.count}, and the agent gets no tool that adds records to {rule.pack}.{rule.collection}"
                 )
     schemas = {name: definition.input_schema for name, (_, definition) in tools.items()}
     problems += [f"a scripted agent cannot play it: {reason}" for reason in habits.playable(scenario, schemas)]
