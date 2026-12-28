@@ -208,7 +208,7 @@ function Actions({ report }: { report: Report }) {
     <>
       {failed && (
         <>
-          <h3>Where it went wrong. Each run shows both writes side by side</h3>
+          <h3>Where it went wrong. Each run shows both writes</h3>
           <Cases runs={runs} names={names} icon="cross" />
         </>
       )}

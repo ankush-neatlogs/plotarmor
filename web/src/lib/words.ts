@@ -108,7 +108,7 @@ const CHECKS: Readonly<Record<string, string>> = {
   "toolcert.pagination": "Pages of results",
   "toolcert.rate_limits": "Rate limit",
   "toolcert.errors": "Failures have an error code",
-  "toolcert.idempotency": "A repeated key writes once",
+  "toolcert.idempotency": "Repeats act as declared",
   "toolcert.output": "Answers match the declaration",
   "toolcert.read_back": "Writes can be read back",
   "toolcert.side_effect": "It writes only if it says so",

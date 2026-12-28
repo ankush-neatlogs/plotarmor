@@ -148,6 +148,25 @@ test("a record that was deleted takes the certificate with it", async ({ page, o
   await expect(region(page, "The six areas").getByRole("listitem").last()).toContainText("Evidence missing");
 });
 
+test("a certificate that was changed is not called one", async ({ page, open }) => {
+  const shown = await open((directory) => {
+    const folder = join(directory, "records", "UnverifiedCertificate");
+    const file = join(folder, readdirSync(folder)[0]!);
+    const record = JSON.parse(readFileSync(file, "utf8"));
+    record.signature = record.signature.replace(/^./, (first: string) => (first === "A" ? "B" : "A"));
+    writeFileSync(file, JSON.stringify(record));
+  });
+  await page.goto(shown.result);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not valid: it is not what was signed");
+});
+
+test("a result that nobody signed is not called certified", async ({ page, open }) => {
+  const shown = await open((directory) => rmSync(join(directory, "records", "UnverifiedCertificate"), { recursive: true }));
+  await page.goto(shown.result);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Passed");
+  await expect(page.getByText("Nobody signed this result. So it is not a certificate that others can rely on.")).toBeVisible();
+});
+
 test("a record that was changed is not shown as proof", async ({ page, open }) => {
   const shown = await open((directory) => {
     const folder = join(directory, "records", "OutcomeEconomics");

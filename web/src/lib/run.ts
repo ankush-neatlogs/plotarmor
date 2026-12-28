@@ -279,7 +279,8 @@ export function fieldsOf(attempt: Attempt, first: Attempt, tool: ToolDef | null)
 export type Headline = { readonly text: string; readonly more: string | null };
 
 const nameOf = (item: ActionItem) => {
-  const target = item.identity && Object.values(item.identity).filter((value) => typeof value === "string" || typeof value === "number").join(", ");
+  const values = Object.values(item.identity ?? {}).flat().filter((value) => typeof value === "string" || typeof value === "number");
+  const target = values.map((value) => (/\s/.test(String(value)) ? `“${value}”` : value)).join(", ");
   return target ? `${readable(item.tool)} for ${target}` : readable(item.tool);
 };
 

@@ -1,6 +1,6 @@
 // The joined report of `plotarmor assess`: what the page draws from it. The sentences come from the report
 // itself, so that the command line and the page cannot say different things.
-import type { Assessment, Check, ClaimReport, EvidenceRef, OutcomeEconomics, ReceiptReport } from "../api/types.ts";
+import type { Assessment, Check, ClaimReport, EvidenceRef, OutcomeEconomics, ReceiptReport, Verification } from "../api/types.ts";
 import type { Area } from "./results.ts";
 import { faultName } from "./words.ts";
 
@@ -16,7 +16,11 @@ export type Report = {
   readonly guard: boolean;
   readonly areas: readonly Area[];
   readonly not_tried: readonly NotTried[];
-  readonly certificate: { readonly id: string; readonly kind: "certificate" | "baseline"; readonly signed: boolean; readonly expires_at_ms: number } | null;
+  /** `signed`: the signature was checked and is good. `state` is null when nobody signed it. */
+  readonly certificate: {
+    readonly id: string; readonly kind: "certificate" | "baseline"; readonly signed: boolean; readonly expires_at_ms: number;
+    readonly state: Verification["state"] | null; readonly reason: string | null;
+  } | null;
   readonly directory: string;
   readonly assessment: Assessment;
   readonly parts: {

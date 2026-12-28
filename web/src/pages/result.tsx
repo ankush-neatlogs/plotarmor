@@ -83,7 +83,7 @@ function Result({ report, verification, checking, signed, ...view }: View & { re
         <p className="over"><Text>{agent.name}</Text> <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}{report && <> · {report.verdict}</>}</p>
         <h1><MarkView mark={mark} large /></h1>
         <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : report ? <><strong><Text>{report.title}</Text></strong> <Text>{report.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
-        <p className="quiet">{explain(assessment, certificate, mark, { undone, unsigned: report?.certificate?.signed === false, reason: verification?.reason })}
+        <p className="quiet">{explain(assessment, certificate, mark, { undone, unsigned: report?.certificate?.signed === false ? report.certificate : null, reason: verification?.reason })}
           {isGuarded(assessment) && " It is about the agent with PlotArmor's guard switched on."}</p>
         {report?.next && <p className="next"><Icon name="arrow" /> <span><Text>{report.next}</Text></span></p>}
       </header>
@@ -112,11 +112,11 @@ function Result({ report, verification, checking, signed, ...view }: View & { re
   );
 }
 
-type State = { readonly undone: boolean; readonly unsigned: boolean; readonly reason: string | undefined };
+type State = { readonly undone: boolean; readonly unsigned: Report["certificate"]; readonly reason: string | undefined };
 
 function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark, { undone, unsigned, reason }: State): string {
   if (undone) return "There is a certificate, but records behind it were changed or are gone. It proves nothing now.";
-  if (unsigned && assessment.verdict === "PASS") return "Nobody signed this result, so it is not a certificate that others can check.";
+  if (unsigned && assessment.verdict === "PASS") return `${(unsigned.state && unsigned.reason) || "Nobody signed this result."} So it is not a certificate that others can rely on.`;
   if (assessment.plane === "production") return "This compares production with the certificate. It does not certify a version.";
   if (mark.text === "Not verified") return `${reason ?? "Nobody could check the certificate."} Do not rely on it yet.`;
   if (mark.text === "Certified") return "This covers the version, tools and faults below, in the runs that were recorded. It says nothing about other versions.";
