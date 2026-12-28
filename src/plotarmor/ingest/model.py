@@ -562,6 +562,11 @@ def checked_payload(
     return payload(value, clipped, redacted)
 
 
+def _record_order(raw: RawCall | RawResult) -> tuple[bool, int, str]:
+    assert raw.ref is not None
+    return raw.at_ms is None, raw.at_ms or 0, raw.ref.sha256
+
+
 def _call_signature(raw: RawCall) -> str:
     return content_signature(
         {
@@ -569,6 +574,7 @@ def _call_signature(raw: RawCall) -> str:
             "tool_version": raw.tool_version,
             "arguments": raw.arguments if raw.arguments_present else "<missing>",
             "arguments_present": raw.arguments_present,
+            "arguments_clipped": raw.arguments_clipped,
             "idempotency_key": raw.idempotency_key,
             "model_call_id": raw.model_call_id,
             "retry_of": raw.retry_of,
@@ -582,6 +588,7 @@ def _result_signature(raw: RawResult) -> str:
             "status": raw.status.value,
             "result": raw.result if raw.result_present else "<missing>",
             "result_present": raw.result_present,
+            "result_clipped": raw.result_clipped,
             "error_code": raw.error_code,
             "error_message": raw.error_message,
             "duration_ms": raw.duration_ms,
@@ -667,7 +674,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
                 raise ValueError("ingest adapter produced a call without a source reference")
             groups.setdefault(_call_signature(raw), []).append(raw)
         for signature in sorted(groups):
-            group = groups[signature]
+            group = sorted(groups[signature], key=_record_order)
             unique_calls.append(group[0])
             for extra in group[1:]:
                 col.problem(
@@ -720,14 +727,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
             by_signature.setdefault(call_entry[1], []).append(call_entry)
         unique_entries: list[tuple[RawCall, str, str]] = []
         for signature in sorted(by_signature):
-            same = sorted(
-                by_signature[signature],
-                key=lambda item: (
-                    item[0].key,
-                    item[0].ref.sha256 if item[0].ref is not None else "",
-                    item[0].ref.position.path if item[0].ref is not None else "",
-                ),
-            )
+            same = sorted(by_signature[signature], key=lambda item: _record_order(item[0]))
             unique_entries.append(same[0])
             for extra_entry in same[1:]:
                 col.problem(
@@ -736,7 +736,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
                     extra_entry[0].ref,
                 )
         if len(unique_entries) > 1:
-            unique_entries.sort(key=lambda item: (item[1], item[0].key))
+            unique_entries.sort(key=lambda item: (not item[0].arguments_clipped, item[1]))
             kept_entry = unique_entries[0]
             for extra_entry in unique_entries[1:]:
                 col.problem(
@@ -856,7 +856,7 @@ def _build_drafts(
             groups.setdefault(_result_signature(raw), []).append(raw)
         kept: list[RawResult] = []
         for signature in sorted(groups):
-            group = groups[signature]
+            group = sorted(groups[signature], key=_record_order)
             kept.append(group[0])
             for extra in group[1:]:
                 col.problem(
@@ -866,15 +866,16 @@ def _build_drafts(
                 )
         kept.sort(
             key=lambda item: (
-                1 if item.at_ms is None else 0,
-                item.at_ms if item.at_ms is not None else 0,
+                not item.result_clipped,
+                item.at_ms is None,
+                item.at_ms or 0,
                 _result_signature(item),
             )
         )
         for extra in kept[1:]:
             col.problem(
                 "conflicting_results",
-                "tool call has more than one result; kept the earliest deterministic result",
+                "tool call has more than one result; one deterministic result kept",
                 extra.ref,
             )
         if not kept:

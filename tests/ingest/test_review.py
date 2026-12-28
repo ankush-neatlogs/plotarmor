@@ -167,6 +167,37 @@ class ReviewFixTest(unittest.TestCase):
         self.assertEqual(call.arguments.state, PayloadState.CLIPPED)
         self.assertEqual(tool_result.result.state, PayloadState.CLIPPED)
 
+    def test_equal_records_keep_the_earliest_time_in_either_order(self) -> None:
+        calls = [log_line(ts=ts, kind="tool_call", call_id="c", tool="refund", arguments={}) for ts in (1, 2)]
+        replies = [log_line(ts=ts, kind="tool_result", call_id="c", result={}, duration_ms=2) for ts in (3, 4)]
+        for rows in (calls + replies, calls[::-1] + replies[::-1]):
+            result = read(rows, context("duplicates.jsonl"))
+            self.assertEqual([event.at_ms for event in result.events[1:]], [1, 3])
+
+    def test_conflicting_clipping_flags_keep_the_clipped_record_in_either_order(self) -> None:
+        call = dict(kind="tool_call", ts=0, call_id="c", tool="refund", arguments={"order": "a"})
+        reply = dict(kind="tool_result", ts=1, call_id="c", result={"ok": True}, duration_ms=1)
+        mapping = {key: key for key in ("kind", "call_id", "tool", "arguments", "result", "duration_ms", "clipped")}
+        mapping["ts"] = "timestamp"
+        for flags in ((True, False), (False, True)):
+            rows = [dict(row, clipped=flag) for row in (call, reply) for flag in flags]
+            for name, source, paths in (
+                ("jsonl", [json.dumps(row) for row in rows], None),
+                ("custom", json.dumps(rows), mapping),
+            ):
+                with self.subTest(name=name, flags=flags):
+                    result = read(source, context(name, paths))
+                    self.assertIn("conflicting_call", codes(result))
+                    self.assertIn("conflicting_results", codes(result))
+                    self.assertNotIn("duplicate_call", codes(result))
+                    self.assertNotIn("duplicate_result", codes(result))
+                    _, start, end = result.events
+                    self.assertEqual(start.body.arguments.state, PayloadState.CLIPPED)
+                    self.assertEqual(end.body.result.state, PayloadState.CLIPPED)
+                    for row, event in ((call, start), (reply, end)):
+                        clipped = json.dumps(dict(row, clipped=True))
+                        self.assertEqual(event.source_ref.sha256, hashlib.sha256(clipped.encode()).hexdigest())
+
     def test_zero_token_count_and_cost_are_unknown(self) -> None:
         source = log_line(
             ts=0,
