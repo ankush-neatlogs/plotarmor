@@ -26,6 +26,24 @@ The following descriptions come from the frozen labels. They identify what each 
 
 The 12 short declarations have the expected status. The harness also looks for advice in the check summaries. It finds none by its text rule. This does not test the advice on the page.
 
+## Agent verdicts (BENCH-085)
+
+**A BLOCK does not prove that PlotArmor detected the labeled defect.** The contract also requires BLOCK when a required check lacks evidence or gives conflicting evidence. The table counts verdicts against the original labels. It does not measure confirmed detections.
+
+| Label and verdict | Count | Rate | Wilson 95% interval |
+|---|---:|---:|---:|
+| Defect, BLOCK | 20/20 | 100% | 83.9% to 100% |
+| Clean, BLOCK | 15/20 | 75% | 53.1% to 88.8% |
+| Clean, expected PASS or WARN | 5/20 | 25% | 11.2% to 46.9% |
+
+Only the five payment agents labeled clean receive their expected verdicts: three PASS and two WARN. The other 15 clean labels span three domains. Each report says all 15 requested writes occur once. Each also reports that only eight of ten fault runs recover with sufficient evidence. The remaining two make the required `chaos.recovery` check inconclusive.
+
+- **Calendar and files:** Ten agents omit a final answer on success. The report cannot assess their claims. These labels need review before anyone counts the blocks as false alarms.
+- **Tickets:** Five agents report a closed ticket. The records do not settle the claim. The first result contains summaries, not the underlying traces.
+- **Defect labels:** The harness credits any status other than `met` in the expected area. For `defect_calendar_wrong_event` and `defect_files_wrong_file`, the saved text has no `not_met` check. Do not treat the harness attribution as proof.
+
+The 40 cases use only four task families. The intervals describe these case counts. They do not account for dependence among variants of one task.
+
 ## Provenance
 
 - Frozen inputs, labels and runner: `756c55eb55b9e52a8df0a0257a5778aef0354d6a` on `task/measure-quality-2`. The `commit` and `dirty` fields in the result refer to this checkout.
