@@ -18,8 +18,10 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from plotarmor import certificate
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.cli.assess import as_json, load
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
 from plotarmor.contract import ContractError, RunResult, loads
+from plotarmor.passport import finalize
 from plotarmor.schema import (
     ActionReceipt,
     Assessment,
@@ -27,11 +29,14 @@ from plotarmor.schema import (
     DriftReport,
     Passport,
     UnverifiedCertificate,
+    Verification,
+    VerificationState,
 )
 from plotarmor.server import is_loopback
 
 SCOPE = (ORGANIZATION, PROJECT)
-WEB = Path(__file__).parents[3] / "web" / "dist"
+_BUILT = (Path(__file__).parents[1] / "webapp", Path(__file__).parents[3] / "web" / "dist")
+WEB = next((folder for folder in _BUILT if (folder / "index.html").is_file()), _BUILT[0])
 _POLICY = "default-src 'self'; frame-ancestors 'none'"
 _LISTS: dict[str, Any] = {
     "assessments": Assessment,
@@ -77,18 +82,32 @@ class Shown:
                 return self._one(_ONE[part], run_id)
             case [name] if name in _LISTS:
                 found = self.records.list(*SCOPE, _LISTS[name], limit=10**6).records
-                records = [record.to_dict() for record in found]
+                held = [self._held(r) if isinstance(r, Assessment) else r for r in found]
+                records = [record.to_dict() for record in held]
                 wanted = {k: v for k, v in query.items() if k not in ("cursor", "limit")}
                 return _page([r for r in records if all(_at(r, k) == v for k, v in wanted.items())], query)
+            case ["assessments", assessment_id, "report"]:
+                if (done := load(self.directory, assessment_id)) is None:
+                    raise NotThere
+                return as_json(done)
             case [name, record_id] if name in ("assessments", "certificates"):
                 return self._one(_LISTS[name], record_id)
         raise NotThere
 
     def _one(self, kind: Any, record_id: str) -> Any:
         found = self.records.get(*SCOPE, kind, record_id)
+        if found is None and kind is Passport:
+            # The test of a tool is no run of the agent, so it is not listed. Its evidence can be opened.
+            events = DirectoryEvents(self.directory).read(*SCOPE, record_id, 0)
+            found = finalize(events, record_id) if events else None
         if found is None:
             raise NotThere
-        return found.to_dict()
+        return (self._held(found) if isinstance(found, Assessment) else found).to_dict()
+
+    def _held(self, assessment: Assessment) -> Assessment:
+        done = load(self.directory, assessment.assessment_id)
+        assert done is not None
+        return done.assessment
 
     def _verify(self, certificate_id: str) -> Any:
         signed = self.records.get(*SCOPE, UnverifiedCertificate, certificate_id)
@@ -97,7 +116,12 @@ class Shown:
         now = time.time_ns() // 1_000_000
         about = signed.read_unverified().assessment.assessment_id
         revocations = certificate.revocations_of(self.records, *SCOPE, about, now)
-        return certificate.verify(signed, self.keys, now, revocations, certificate.Expected(*SCOPE)).to_dict()
+        answer = certificate.verify(signed, self.keys, now, revocations, certificate.Expected(*SCOPE))
+        evidence = certificate.StoredEvidence(DirectoryEvents(self.directory), self.records, *SCOPE)
+        if answer.usable and (gaps := certificate.unsupported(signed.read_unverified().assessment, evidence)):
+            text = f"The signature is good, but the evidence in this directory is not whole: {gaps[0]}"
+            return Verification(VerificationState.INVALID, text, now, answer.key_id).to_dict()
+        return answer.to_dict()
 
 
 def _page(records: Sequence[Any], query: Mapping[str, str]) -> dict[str, Any]:

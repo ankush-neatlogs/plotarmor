@@ -113,7 +113,7 @@ def report(
     failed = [run for run in faulted if outcome(run).status is not Status.MET]
     if failed:
         names = [f"{kind.replace('_', ' ')} in {tool}" for run in failed for kind, tool in _planned(run)]
-        said += f" Not after: {', '.join(names)}."
+        said += f" It failed after: {', '.join(names)}."
     everyone = [*normal, *faulted]
     details = {
         "runs": [shown(run) for run in faulted],
