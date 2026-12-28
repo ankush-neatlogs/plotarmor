@@ -24,7 +24,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from plotarmor.bench import gates, metrics
+from plotarmor.bench import gates, html, metrics
 
 SCHEMA = "plotarmor.bench-report/v1"
 SUBJECT_TITLES = {
@@ -78,6 +78,7 @@ def build(out: Path) -> dict[str, Any]:
     _write(out / "replay" / "index.json", _pretty(replay))
     _write(out / "report.json", _pretty(report))
     _write(out / "report.md", markdown(report))
+    _write(out / "report.html", html.render(report))
     return report
 
 
