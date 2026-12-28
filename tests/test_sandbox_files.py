@@ -73,7 +73,7 @@ class FilesPackTests(unittest.TestCase):
         pack.advance(25)
         self.assertEqual(
             tool.read_back({"path": "a.txt"}),
-            (FoundEffect("a.txt", {"path": "a.txt", "content": "one"}, written),),
+            (FoundEffect("write-1", {"path": "a.txt", "content": "one"}, written),),
         )
         pack.delete_file("a.txt")
         pack.advance(25)
@@ -89,6 +89,15 @@ class FilesPackTests(unittest.TestCase):
         self.assertEqual(second.list_files()["files"], [])
         self.assertNotEqual(first.snapshot(), second.snapshot())
         self.assertEqual(first.snapshot(), first.snapshot())
+
+    def test_every_write_to_one_path_has_its_own_effect_id(self) -> None:
+        """With the path as id, two writes looked like one, and a run with a write and a delete of one
+        file could not be judged."""
+        for content in ("one", "two"):
+            self.pack.write_file("a.txt", content)
+        self.pack.delete_file("a.txt")
+        ids = [effect.id for effect in self.pack.effects()]
+        self.assertEqual(len(set(ids)), 3, ids)
 
 
 if __name__ == "__main__":
