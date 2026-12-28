@@ -3,7 +3,7 @@ import { getRouteApi, Link, useLocation } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 import { queries } from "../api/queries.ts";
 import type { Event, Finding, Passport, RunResult } from "../api/types.ts";
-import { duration, money, number } from "../lib/format.ts";
+import { between, duration, money, number } from "../lib/format.ts";
 import { headline, readRun } from "../lib/run.ts";
 import { isOpen } from "../lib/results.ts";
 import { readable } from "../lib/text.ts";
@@ -154,12 +154,12 @@ const FindingRow = ({ finding }: { finding: Finding }) => (
 );
 
 const EVENT: Record<Event["body"]["kind"], string> = {
-  run_started: "Run started", message: "Message", tool_call: "Tool called", tool_result: "Tool result", shield_decision: "PlotArmor decided",
+  run_started: "Run started", tool_added: "Tool added", message: "Message", tool_call: "Tool called", tool_result: "Tool result", shield_decision: "PlotArmor decided",
   fault_applied: "Fault", model_usage: "Model turn", delegation: "Sub-agent started", effects_before: "Target system read before the run", effects_read: "Target system read", run_ended: "Run ended",
 };
 
 function AllEvents({ events }: { events: readonly Event[] }) {
-  const began = events[0]?.at_ms ?? 0;
+  const began = events[0]?.at_ms;
   return (
     <section className="section" aria-labelledby="records">
       <h2 id="records">All records</h2>
@@ -169,7 +169,7 @@ function AllEvents({ events }: { events: readonly Event[] }) {
           <li key={event.seq}>
             <Details id={`event-${event.seq}`} summary={<><span className="seq">{event.seq}</span> {EVENT[event.body.kind] ?? readable(event.body.kind)}
               {"call_id" in event.body && event.body.call_id && <span className="quiet"> <Text>{event.body.call_id}</Text></span>}
-              <span className="event-at">{duration(event.at_ms - began)}</span></>}>
+              <span className="event-at">{duration(between(began, event.at_ms))}</span></>}>
               {() => <Json value={event} label={`Record ${event.seq}`} />}
             </Details>
           </li>

@@ -13,8 +13,9 @@ from typing import Any
 
 from plotarmor.contract import FAULT_NAMES, RUN_SCHEMA, Claim, Run, _plain, canonical_json
 from plotarmor.runtime.effects import Calls
-from plotarmor.runtime.payloads import parse_record
+from plotarmor.runtime.payloads import record_of
 from plotarmor.schema import (
+    ContractError,
     Decision,
     EffectsRead,
     ErrorMeaning,
@@ -26,9 +27,11 @@ from plotarmor.schema import (
     PayloadState,
     PriceTable,
     ResultStatus,
+    ShieldDecision,
     SideEffectKind,
     ToolDef,
 )
+from plotarmor.schema.inputs import price_at
 
 _NAME = re.compile(r"[A-Za-z0-9_-]+")  # the names that the referee can cite
 
@@ -38,19 +41,25 @@ def to_run(
     *,
     claim_types: Sequence[str] = (),
     max_cost_per_success_microusd: int | None = None,
-    prices: PriceTable | None = None,
+    prices: PriceTable | Iterable[PriceTable] | None = None,
     claims: Sequence[Claim] | None = None,
     unclassified_text: Sequence[str] = (),
     title: str | None = None,
+    earlier: Iterable[Event] = (),
 ) -> Run:
     """`events` are those of one run and its sub-agents, as `armor.read` returns them.
 
-    `claim_types` and the cost limit are the owner's policy. `claims` and `unclassified_text` come
-    from the lane that reads the final message; None means that nobody read it."""
+    `claim_types` and the cost limit are the owner's policy. Of several `prices`, the one that applied
+    at the time of the call or turn counts. `claims` and `unclassified_text` come
+    from the lane that reads the final message; None means that nobody read it. `earlier` holds the
+    other runs that made a write which this one was answered with, as `armor.read_earlier` returns
+    them. Without them nothing shows who made that write."""
     calls = Calls(events)
+    others = _Earlier(calls, earlier)
+    tables = [prices] if isinstance(prices, PriceTable) else list(prices or ())
     context = calls.context
     effects = _effects(calls) if calls.complete else None
-    made = [_call(calls, call_id) for call_id in calls.made]
+    made = [_call(calls, others, call_id) for call_id in calls.made]
     _add_retries(calls, made)
     cut = {call["tool"] for call in made if _is_cut(calls, call["id"], effects)}
     tools = [_tool(tool) for tool in calls.tools.values() if tool.name not in cut]
@@ -75,7 +84,7 @@ def to_run(
             "final_message": _final_message(calls.root),
             "claims": None if claims is None else [_plain(claim) for claim in claims],
             "unclassified_text": list(unclassified_text),
-            "usage": _usage(calls, prices) if calls.complete else None,
+            "usage": _usage(calls, tables) if calls.complete else None,
             "faults": _faults(calls.events) if calls.complete else None,
         }
     )
@@ -84,7 +93,43 @@ def to_run(
 # --- Calls -----------------------------------------------------------------------------------------
 
 
-def _call(calls: Calls, call_id: str) -> dict[str, Any]:
+class _Earlier:
+    """Other runs of the same work, each on its own."""
+
+    def __init__(self, calls: Calls, events: Iterable[Event]) -> None:
+        self._work = calls.context
+        self._events: dict[str, list[Event]] = {}
+        self._calls: dict[str, Calls | None] = {}
+        for event in events:
+            if (event.org_id, event.project_id) != (self._work.org_id, self._work.project_id):
+                raise ContractError("earlier", "are from another organization or project")
+            self._events.setdefault(event.run_id, []).append(event)
+
+    def write(self, decision: ShieldDecision | None, tool: str) -> dict[str, Any] | None:
+        """The call that made the write, if it is on record and belongs to the same work."""
+        if decision is None or decision.ran_as is None or decision.ran_in_run not in self._events:
+            return None
+        run_id = decision.ran_in_run
+        if run_id not in self._calls:
+            try:
+                self._calls[run_id] = Calls(self._events[run_id])
+            except ContractError:  # its start is not on record
+                self._calls[run_id] = None
+        calls = self._calls[run_id]
+        if calls is None or calls.context.work_id != self._work.work_id:
+            return None
+        call = calls.made.get(decision.ran_as)
+        if call is None or call.tool != tool:
+            return None
+        return {
+            "run_id": run_id,
+            "call_id": call.call_id,
+            "arguments": _fields(call.arguments)[0],
+            "idempotency_key": _key(calls, call.call_id),
+        }
+
+
+def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
     call = calls.made[call_id]
     tool, result = calls.tools.get(call.tool), calls.result(call_id)
     out: dict[str, Any] = {
@@ -96,18 +141,24 @@ def _call(calls: Calls, call_id: str) -> dict[str, Any]:
         "fallback_for": call.fallback_for,
         "result": None,
         "error": None,
+        "extra_effect_ids": list(calls.extra.get(call_id, ())),
     }
     if result is None:
-        error = {"code": "never_ended", "message": "The end of this call is not on record."}
-        lasted = max(0, calls.events[-1].at_ms - calls.started_ms(call_id))  # at least
-        return {**out, "status": "timeout", "duration_ms": lasted, "error": error}
+        begun, last = calls.started_ms(call_id), calls.events[-1].at_ms
+        lasted = None if begun is None or last is None else max(0, last - begun)  # at least
+        return {**out, "status": "never_ended", "duration_ms": lasted}
     out["duration_ms"] = result.duration_ms
     if result.status is ResultStatus.OK:
         assert result.result is not None
         fields = _fields(result.result)[0]
         if result.effect_id is not None:
             fields["effect_id"] = result.effect_id
-        return {**out, "status": "ok", "result": fields}
+        out |= {"status": "ok", "result": fields}
+        if calls.maker(call_id) not in calls.made:
+            out["answered_from"] = others.write(calls.replay(call_id), call.tool)
+            if out["answered_from"] is not None:
+                out["idempotency_key"] = out["answered_from"]["idempotency_key"]
+        return out
     assert result.error is not None
     unknown = tool is not None and tool.errors.get(result.error.code) is ErrorMeaning.UNKNOWN
     if unknown or result.status in (ResultStatus.TIMEOUT, ResultStatus.CANCELLED):
@@ -161,24 +212,24 @@ def _repeats(calls: Calls, call_id: str, other: dict[str, Any]) -> bool:
 
 def _fields(payload: Payload) -> tuple[dict[str, Any], set[str]]:
     """The whole fields of a recorded object, and the names of those that are not all there."""
-    record = parse_record(payload.value)
+    record = record_of(payload)
     if record is None:
-        known = payload.state is PayloadState.COMPLETE
-        return ({"value": payload.value} if known else {}), set()
-    cut = {path.partition(".")[0] for path in payload.removed}
-    cut |= {name for name in record if not _NAME.fullmatch(name)}
-    return {name: value for name, value in record.items() if name not in cut}, cut
+        return ({"value": payload.value} if payload.has() else {}), set()
+    whole = {k: v for k, v in record.value.items() if record.has(k) and _NAME.fullmatch(k)}
+    gaps = {path.partition(".")[0] for path in record.removed}
+    return whole, (record.value.keys() | gaps) - whole.keys()
 
 
 def _is_cut(calls: Calls, call_id: str, effects: list[dict[str, Any]] | None) -> bool:
     """Whether a check of this tool would need something that was not stored."""
     call = calls.made[call_id]
     tool, result = calls.tools.get(call.tool), calls.result(call_id)
-    if tool is None or result is None:
+    if tool is None:
         return True
     known = tool.input_schema.get("properties", {})
-    sent, cut = _fields(call.arguments)
-    if call.arguments.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON) or cut & known.keys():
+    sent = _fields(call.arguments)[0]
+    nobody_knows_where = not call.arguments.has() and not call.arguments.removed
+    if nobody_knows_where or not all(map(call.arguments.has, known)):
         return True
     # The referee knows one type for each argument, so it would call an allowed null wrong.
     if any(value is None for value in sent.values()):
@@ -186,9 +237,9 @@ def _is_cut(calls: Calls, call_id: str, effects: list[dict[str, Any]] | None) ->
     # The referee refuses every argument that is not listed. An open schema allows it.
     if sent.keys() - known.keys() and tool.input_schema.get("additionalProperties", True) is not False:
         return True
-    if result.result is None or not tool.writes:
+    if result is None or result.result is None or not tool.writes:
         return False
-    if result.result.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON):
+    if result.result.value is None and not result.result.has():
         return True
     compared = {name for e in effects or () if e["tool"] == call.tool for name in e["fields"]}
     return bool(_fields(result.result)[1] & compared)
@@ -268,13 +319,13 @@ def _final_message(events: list[Event]) -> str | None:
     return text if text.strip() else None
 
 
-def _usage(calls: Calls, prices: PriceTable | None) -> list[dict[str, Any]] | None:
+def _usage(calls: Calls, tables: list[PriceTable]) -> list[dict[str, Any]] | None:
     """All costs or none: a total without one of its parts would look too low."""
-    turns = [event.body for event in calls.events if isinstance(event.body, ModelUsage)]
+    turns = [(event.at_ms, event.body) for event in calls.events if isinstance(event.body, ModelUsage)]
     by_model_id = {call.model_call_id: call_id for call_id, call in calls.made.items()}
     items: list[dict[str, Any]] = []
-    for turn in turns:
-        cost = turn.cost_microusd
+    for at_ms, turn in turns:
+        cost, prices = turn.cost_microusd, price_at(tables, at_ms)
         if cost is None and prices is not None:
             cost = prices.cost_of(turn)
         chosen = [by_model_id.get(name) for name in turn.chose]
@@ -285,6 +336,7 @@ def _usage(calls: Calls, prices: PriceTable | None) -> list[dict[str, Any]] | No
         answered = decision is not None and decision.enforced and decision.decision is not Decision.RUN
         if answered or (result is not None and result.status is ResultStatus.REFUSED):
             continue  # the tool did not run
+        prices = price_at(tables, calls.started_ms(call_id))
         cost = prices.tool_call_microusd.get(call.tool) if prices is not None else None
         items.append({"id": f"tool-{call_id}", "kind": "tool", "call_id": call_id, "cost_microusd": cost})
     if not turns or any(item["cost_microusd"] is None for item in items):

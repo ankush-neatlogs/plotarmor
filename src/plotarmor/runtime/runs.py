@@ -41,6 +41,7 @@ from plotarmor.schema import (
     Role,
     RunContext,
     RunOutcome,
+    ToolAdded,
     ToolDef,
 )
 
@@ -113,6 +114,7 @@ class Run:
         self._pid = os.getpid()
         self._events_store = events
         definitions = tuple(tool.definition for tool in tools.values())
+        self._defined = {tool.name: [tool] for tool in definitions}
         self._log = StoredRunLog(events, patience, _without_secrets(context, definitions), definitions)
         self._call_ids: dict[str, str] = {}  # by the id that the model gave the call
         self._outer: Token[Run | None] | None = None
@@ -406,16 +408,11 @@ class Run:
             execution.model_call_id = about.model_call_id
             execution.retry_of = self._call_ids.get(about.retry_of or "")
             execution.fallback_for = self._call_ids.get(about.fallback_for or "")
-        name = tool.definition.name
-        known = self._tools.get(name)
-        if known is not tool and (known is None or known.definition != tool.definition):
-            self._tools[name] = tool
-            logger.warning(
-                "%s was wrapped after run %s started, so its definition is not on record. "
-                "Wrap the tools first.",
-                name,
-                self.id,
-            )
+        with self._read_lock:  # the definition is on record before any thread calls the tool
+            if tool.definition not in self._defined.setdefault(tool.definition.name, []):
+                self._defined[tool.definition.name].append(tool.definition)
+                self._tools[tool.definition.name] = tool
+                self._log.record(ToolAdded(tool.definition))
 
     def _note(self, make: Callable[[], Body]) -> None:
         if self._state == "ended":

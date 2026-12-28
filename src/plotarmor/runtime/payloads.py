@@ -15,9 +15,9 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from uuid import UUID
 
+from plotarmor.contract import MAX_DEPTH, MAX_RECORDS
 from plotarmor.interfaces import error_code
 from plotarmor.schema import ContractError, ErrorInfo, Payload, PayloadState, ToolDef
-from plotarmor.schema.base import copy_json
 
 MAX_ERROR_CHARS = 4_000
 REDACTED = "[redacted]"
@@ -40,64 +40,69 @@ def is_secret(name: str) -> bool:
 
 def payload(value: Any, redact: tuple[str, ...] = ()) -> Payload:
     """Store `value` without the `redact` fields and secrets, at any depth, also inside JSON text.
+    What has no JSON form is taken out by name, and the rest is still evidence.
 
     The hash of a value that is too large covers what is left after that. A hash of the original
     would let someone who knows the rest try short secrets until the hash fits.
     """
+    removed: list[str] = []
     try:
-        data = copy_json(value)  # so that nobody changes it meanwhile, and it cannot contain itself
+        cleaned = _clean(value, frozenset(redact), "", removed, 0)
     except ContractError:
         return Payload(PayloadState.NOT_JSON, None)
-    removed: list[str] = []
-    stored = Payload.of(_clean(data, frozenset(redact), "", removed))
-    return _with_removed(stored, removed)
+    return _with_removed(Payload.of(cleaned), tuple(removed))
 
 
-def arguments_payload(arguments: Mapping[str, Any], redact: tuple[str, ...]) -> Payload:
-    """An argument without a JSON form, such as a connection that a framework passes in, is taken
-    out by name. The others are still evidence."""
-    data, objects = {}, []
-    for name, value in arguments.items():
-        try:
-            data[name] = copy_json(value)
-        except ContractError:
-            objects.append(name)
-    return _with_removed(payload(data, redact), objects)
-
-
-def _with_removed(stored: Payload, removed: list[str]) -> Payload:
-    if not removed:
+def _with_removed(stored: Payload, removed: tuple[str, ...]) -> Payload:
+    if not removed or stored.state is PayloadState.NOT_JSON:
         return stored
     state = PayloadState.REDACTED if stored.state is PayloadState.COMPLETE else stored.state
-    return Payload(state, stored.value, (*stored.removed, *removed), stored.sha256)
+    return Payload(state, stored.value, (*removed, *stored.removed), stored.sha256)
 
 
-def _clean(value: Any, redact: frozenset[str], where: str, removed: list[str]) -> Any:
-    if isinstance(value, list):
-        return [_clean(item, redact, f"{where}{i}.", removed) for i, item in enumerate(value)]
+def _clean(value: Any, redact: frozenset[str], where: str, removed: list[str], depth: int) -> Any:
+    if depth > MAX_DEPTH:  # it may contain itself
+        raise ContractError(where, "is nested too deep")
+    if isinstance(value, (list, tuple)):
+        # Payload.of cuts a long list. What it leaves out needs no cleaning, but it has to see it.
+        items = enumerate(value[:MAX_RECORDS])
+        kept = [_clean(item, redact, f"{where}{i}.", removed, depth + 1) for i, item in items]
+        return [*kept, *value[MAX_RECORDS:]]
     if isinstance(value, dict):
         out = {}
-        for key, item in value.items():
-            if key in redact or is_secret(key):
+        for key, item in list(value.items()):
+            if isinstance(key, str) and (key in redact or is_secret(key)):
                 removed.append(where + key)
-            else:
-                out[key] = _clean(item, redact, f"{where}{key}.", removed)
+                continue
+            try:
+                out[key] = _clean(item, redact, f"{where}{key}.", removed, depth + 1)
+            except ContractError:
+                if depth:
+                    raise
+                out[key] = object()  # one endless argument, which Payload.of takes out by name
         return out
     if isinstance(value, str) and (record := _parsed(value)) is not None:
         before = len(removed)
-        cleaned = _clean(record, redact, where, removed)
+        cleaned = _clean(record, redact, where, removed, depth + 1)
         if len(removed) > before:
             return json.dumps(cleaned, ensure_ascii=False)
     return value
 
 
-def parse_record(value: Any) -> dict[str, Any] | None:
-    """The record that a tool returned, as an object or as JSON text."""
-    record = _parsed(value) if isinstance(value, str) else value
-    try:
-        return copy_json(record) if isinstance(record, dict) else None
-    except ContractError:
+def record_of(stored: Payload) -> Payload | None:
+    """The object in a payload, which a tool may also have returned as JSON text."""
+    if isinstance(stored.value, dict):
+        return stored
+    record = _parsed(stored.value) if isinstance(stored.value, str) else None
+    if not isinstance(record, dict) or stored.state is PayloadState.CLIPPED:
         return None
+    return _with_removed(Payload.of(record), stored.removed)
+
+
+def field_of(value: Any, name: str) -> Any:
+    """A field of the record that a tool returned, as an object or as JSON text."""
+    record = _parsed(value) if isinstance(value, str) else value
+    return record.get(name) if isinstance(record, dict) else None
 
 
 def _parsed(text: str) -> Any:
@@ -106,7 +111,7 @@ def _parsed(text: str) -> Any:
         return None
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 

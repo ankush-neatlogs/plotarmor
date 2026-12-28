@@ -4,19 +4,19 @@
 import { Link } from "@tanstack/react-router";
 import { Fragment, type ReactNode } from "react";
 import type { ClaimReceipt, Effect, Message, Payload } from "../api/types.ts";
-import { duration, plural, times } from "../lib/format.ts";
+import { between, duration, plural, times } from "../lib/format.ts";
 import { fieldsOf, type ActionItem, type Attempt, type Item, type RunView } from "../lib/run.ts";
 import { readable } from "../lib/text.ts";
 import { DECISION, FAULT, LABEL, look, RESULT, type Mark } from "../lib/words.ts";
 import { Details, Icon, MarkView, Missing, Reference, Text, Value } from "./parts.ts";
 
 export function Timeline({ view, receipts, open }: { view: RunView; receipts: readonly ClaimReceipt[] | null; open: boolean }) {
-  const began = view.start?.at ?? 0;
+  const began = view.start?.at;
   return (
     <ol className="timeline" data-long={view.items.length > 200 || undefined}>
       {view.items.map((item) => (
         <li key={`${item.kind}-${item.seq}`} className="moment" data-kind={item.kind}>
-          <p className="when">{timeOf(item) === null ? "" : <><span className="visually-hidden">After </span>{duration(timeOf(item)! - began)}</>}</p>
+          <p className="when">{timeOf(item) === null ? "" : <><span className="visually-hidden">After </span>{duration(between(began, timeOf(item)))}</>}</p>
           <div className="what"><Moment item={item} view={view} receipts={receipts} /></div>
         </li>
       ))}
@@ -102,6 +102,7 @@ function Held({ payload }: { payload: Payload }) {
         {isPlain(payload.value)
           ? <span className="pairs">{Object.entries(payload.value).map(([name, value]) => <Pair key={name} name={name} value={value} />)}</span>
           : <Value value={payload.value} />}
+        {payload.state === "clipped" && <Missing>It was cut short before PlotArmor received it.</Missing>}
         {payload.removed.length > 0 && <Missing>Removed before it was stored: <Text>{payload.removed.join(", ")}</Text></Missing>}
       </>
     );
@@ -300,8 +301,7 @@ const overlap = (before: Attempt, after: Attempt) =>
 
 /** What went wrong in the attempt before, and so why the next one came. */
 function Between({ before, after }: { before: Attempt; after: Attempt }) {
-  const ended = before.result?.at ?? null;
-  const wait = ended === null ? null : after.call.at - ended;
+  const wait = between(before.result?.at, after.call.at);
   const calls = after.number - before.number - 1;
   const fault = before.faults.at(-1)?.body;
   const status = before.result?.body.status;

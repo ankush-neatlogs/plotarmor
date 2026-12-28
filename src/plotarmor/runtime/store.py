@@ -8,13 +8,13 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Literal
 
 from plotarmor.contract import canonical_json
 from plotarmor.interfaces import EventStore
-from plotarmor.schema import ContractError, Delegation, Event
+from plotarmor.schema import ContractError, Delegation, Event, ShieldDecision
 
 logger = logging.getLogger("plotarmor")
 
@@ -115,6 +115,18 @@ def read_run(store: EventStore, org_id: str, project_id: str, run_id: str) -> It
     while page := store.read(org_id, project_id, run_id, seq):
         yield from page
         seq = page[-1].seq
+
+
+def read_earlier(store: EventStore, work: Iterable[Event]) -> Iterator[Event]:
+    """The other runs that made a write which the Shield answered a call in `work` with. `to_run`
+    needs them to show who made it."""
+    work = list(work)
+    seen = {event.run_id for event in work}
+    for event in work:
+        run_id = event.body.ran_in_run if isinstance(event.body, ShieldDecision) else None
+        if run_id is not None and run_id not in seen:
+            seen.add(run_id)
+            yield from read_run(store, event.org_id, event.project_id, run_id)
 
 
 def read_work(store: EventStore, org_id: str, project_id: str, run_id: str) -> Iterator[Event]:

@@ -434,7 +434,20 @@ class RedactionTest(RuntimeCase):
         self.assertEqual(self.bodies("run_ended")[0].lost_events, 0)
         messages = [result.error.message for result in self.bodies("tool_result")]
         self.assertEqual(messages, ["[redacted]", "cannot use [redacted]", "[redacted]"])
-        self.assertEqual({call.arguments.state for call in self.bodies("tool_call")}, {PayloadState.REDACTED})
+        self.assertEqual({call.arguments.state for call in self.bodies("tool_call")}, {PayloadState.PARTIAL})
+
+    def test_one_value_without_a_json_form_does_not_cost_the_rest(self) -> None:
+        big = 2**60 + 1  # as many databases make ids
+        echo = self.armor.tool(lambda **sent: sent, name="echo", redact=("pin",), effect_id_field="id")
+        with self.armor.run():
+            echo(id=big, name="a", rows=[{"id": big, "pin": "1234", "n": 1}], many=list(range(1_200)))
+            echo(text=json.dumps({"id": big, "pin": "1234"}))
+        for payload in (self.bodies("tool_call")[0].arguments, self.bodies("tool_result")[0].result):
+            self.assertIs(payload.state, PayloadState.PARTIAL)
+            self.assertEqual((payload.value["name"], payload.value["rows"]), ("a", [{"n": 1}]))
+            self.assertEqual(set(payload.removed), {"id", "rows.0.id", "rows.0.pin", "many.1000"})
+        self.assertEqual(self.bodies("tool_result")[0].effect_id, str(big))
+        self.assertEqual(self.bodies("tool_call")[1].arguments.value["text"], json.dumps({"id": big}))
 
     def test_large_payloads_and_objects(self) -> None:
         tool = self.armor.tool(lambda connection, text: text, name="echo")
