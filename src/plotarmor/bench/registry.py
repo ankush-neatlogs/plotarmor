@@ -211,8 +211,11 @@ def lint_scenario(scenario: Scenario) -> list[str]:
     problems += [f"duplicate id: request {name}" for name in sorted({i for i in ids if ids.count(i) > 1})]
 
     for spec in scenario.fault_plan.faults:
-        if spec.on_call + spec.times - 1 > scenario.max_calls:
-            problems.append(f"fault {spec.fault_id} breaks a call beyond max_calls, so it can never apply")
+        if spec.on_call > scenario.max_calls:
+            problems.append(
+                f"fault {spec.fault_id} starts on call {spec.on_call}, and the agent can make only "
+                f"{scenario.max_calls} calls, so it can never apply"
+            )
 
     for rule in scenario.expected_records:
         state = packs[rule.pack].state()

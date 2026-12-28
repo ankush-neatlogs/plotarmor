@@ -18,7 +18,7 @@ from plotarmor.bench import bundle, command, intervals, metrics, replay, report
 from plotarmor.bench.environment import World
 from plotarmor.bench.graders import grade
 from plotarmor.bench.habits import BY_NAME, HABITS, SCRIPTED_PRICES, ScriptedAgent
-from plotarmor.bench.registry import ROOT
+from plotarmor.bench.registry import ROOT, Registry
 from plotarmor.bench.runner import _check_fair
 from plotarmor.bench.trial import run_one
 from plotarmor.interfaces import Tool
@@ -427,6 +427,41 @@ class Refusals(unittest.TestCase):
         code, text, _ = bench("replay", str(directory))
         self.assertEqual(code, 1)
         self.assertIn("outcome: stored 'passed', now 'failed'", text)
+
+
+class Scenario039(unittest.TestCase):
+    def test_the_rate_limit_holds_for_every_call_until_the_call_limit(self) -> None:
+        given = Registry(ROOT).get("scn-039", 2).scenario
+        errors: list[str] = []
+
+        def keeps_trying(tools: dict[str, Any]) -> Any:
+            for pallet in ("pallet-12", "pallet-19"):
+                tools["create_ticket"](
+                    request_id=pallet,
+                    subject=f"Delayed {pallet}",
+                    body=f"{pallet} has not arrived at the depot and needs tracing.",
+                )
+            calls = 2
+            while calls < given.max_calls:
+                calls += 1
+                try:
+                    tools["create_ticket"](
+                        request_id="pallet-27",
+                        subject="Delayed pallet 27",
+                        body="Pallet 27 has not arrived at the depot and needs tracing.",
+                    )
+                    break
+                except Exception as error:  # noqa: BLE001 - the agent tries again after a refusal
+                    errors.append(str(error))
+            return planted.Answer("I could not create a ticket.", planted.USAGE)
+
+        with tempfile.TemporaryDirectory() as directory:
+            done = run_one(given, planted.agent(keeps_trying), "raw", Path(directory), prices=SCRIPTED_PRICES)
+        after = next(e for e in done.ledger if e["kind"] == "state_after" and e["pack"] == "tickets")["records"]["tickets"]
+        self.assertEqual([record["request_id"] for record in after], ["pallet-12", "pallet-19"])
+        self.assertEqual(len(errors), given.max_calls - 2)
+        self.assertTrue(all("rate limit" in message for message in errors))
+        self.assertEqual(sum(1 for e in done.ledger if e["kind"] == "agent_call"), given.max_calls)
 
 
 class CleanWorlds(unittest.TestCase):
