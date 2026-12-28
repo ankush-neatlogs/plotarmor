@@ -170,6 +170,7 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
     if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
         fatal.append("the manifest has no positive number of repeats")
     scenario_hashes: dict[str, str | None] = {}
+    scenario_graders: dict[str, frozenset[str]] = {}
     for index, scenario in enumerate(scenarios):
         where = f"scenario {index + 1}"
         if not isinstance(scenario, Mapping):
@@ -197,6 +198,16 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
         for field in ("published", "faulted"):
             if field not in scenario:
                 fatal.append(f"scenario {key} has no {field}")
+        not_graded = scenario.get("not_graded", {})
+        if not isinstance(not_graded, Mapping) or any(
+            not isinstance(name, str) or name not in GRADERS or not isinstance(why, str) or not why.strip()
+            for name, why in not_graded.items()
+        ):
+            problems.append(f"scenario {key} has a not_graded field that is not a reason for a known grader")
+        elif Grader.STATE.value in not_graded:
+            problems.append(f"scenario {key} does not grade state")
+        else:
+            scenario_graders[key] = frozenset(GRADERS - set(not_graded))
     if scenarios and not scenario_hashes:
         problems.append("the manifest lists no usable scenario")
     agent_names: list[str] = []
@@ -352,7 +363,7 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
             else:
                 found[attempt] = record
     if not fatal:
-        _consistent_records(records, problems)
+        _consistent_records(records, problems, scenario_graders)
     for by_attempt in attempts.values():
         ordered = sorted(by_attempt)
         latest = by_attempt[ordered[-1]]
@@ -383,7 +394,9 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
     return fatal, problems
 
 
-def _consistent_records(records: Sequence[dict[str, Any]], problems: list[str]) -> None:
+def _consistent_records(
+    records: Sequence[dict[str, Any]], problems: list[str], scenario_graders: Mapping[str, frozenset[str]]
+) -> None:
     for record in records:
         trial_id = record["trial_id"]
         expected_bundle = f"trials/{trial_id}"
@@ -403,6 +416,17 @@ def _consistent_records(records: Sequence[dict[str, Any]], problems: list[str]) 
         known = bool(graders)
         if not known:
             problems.append(f"the trial {trial_id} has no grader outcomes")
+        expected = scenario_graders.get(record["scenario"])
+        if known and expected is not None:
+            names = set(graders)
+            missing = sorted(expected - names)
+            if missing:
+                problems.append(f"the trial {trial_id} has no result for grader {', '.join(missing)}")
+                known = False
+            extra = sorted(names - expected)
+            if extra:
+                problems.append(f"the trial {trial_id} has a result for grader {', '.join(extra)}, which the scenario does not grade")
+                known = False
         for name, value in graders.items():
             if name not in GRADERS:
                 problems.append(f"the trial {trial_id} has a grader {name!r} that does not exist")
@@ -418,6 +442,8 @@ def _consistent_records(records: Sequence[dict[str, Any]], problems: list[str]) 
             if OUTCOME_RANK[worst_outcome] > OUTCOME_RANK[record["outcome"]]:
                 problems.append(f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}")
                 record["outcome"] = worst_outcome
+            elif OUTCOME_RANK[worst_outcome] < OUTCOME_RANK[record["outcome"]]:
+                problems.append(f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}")
 
 
 def _retryable(record: Mapping[str, Any]) -> bool:
@@ -486,7 +512,7 @@ def _is_count(value: Any) -> bool:
 
 def _attempt_of(trial_id: str, subject: str) -> int | None:
     parts = trial_id.split("/")
-    if len(parts) != 4 or any(not part for part in parts):
+    if len(parts) != 4 or any(not part for part in parts) or re.fullmatch(r"r[1-9][0-9]*", parts[2]) is None:
         return None
     head, marker, suffix = parts[3].rpartition("-attempt")
     if not marker:
@@ -509,7 +535,7 @@ def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int
             problems.append(f"the trial_id {trial_id} does not match scenario {scenario_key}")
     if agent_part != agent:
         problems.append(f"the trial_id {trial_id} does not match agent {agent}")
-    if repeat_part not in (f"r{repeat}", str(repeat)):
+    if repeat_part != f"r{repeat}":
         problems.append(f"the trial_id {trial_id} does not match repeat {repeat}")
     head, marker, suffix = subject_part.rpartition("-attempt")
     if marker:

@@ -137,6 +137,7 @@ def failed_full_run() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     given, records = clean_run()
     failed = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
     failed.update(outcome="failed", source="agent", reason="A duplicate side effect")
+    failed["graders"]["state"] = "failed"
     failed["measures"]["duplicate_effects"] = 1
     return given, records
 
@@ -173,7 +174,14 @@ class ValidEvidence(unittest.TestCase):
     def test_a_superseded_attempt_before_its_active_retry_is_valid_evidence(self) -> None:
         given, records = clean_run()
         original = next(item for item in records if item["subject"] == "guard" and item["repeat"] == 1)
-        original.update(superseded=True, valid=False, outcome="not_assessed", source="benchmark", reason="The benchmark failed")
+        original.update(
+            superseded=True,
+            valid=False,
+            outcome="not_assessed",
+            source="benchmark",
+            reason="The benchmark failed",
+            graders={name: "not_assessed" for name in original["graders"]},
+        )
         retry = copy.deepcopy(original)
         retry.update(
             trial_id=f"{original['trial_id']}-attempt2",
@@ -183,6 +191,7 @@ class ValidEvidence(unittest.TestCase):
             outcome="passed",
             source=None,
             reason="",
+            graders={name: "passed" for name in original["graders"]},
         )
         records.append(retry)
         built, _ = self.build(given, records)
@@ -200,7 +209,14 @@ class ValidEvidence(unittest.TestCase):
         given, records = clean_run()
         retries = []
         for original in [item for item in records if item["repeat"] == 1]:
-            original.update(superseded=True, valid=False, outcome="not_assessed", source="benchmark", reason="The benchmark failed")
+            original.update(
+                superseded=True,
+                valid=False,
+                outcome="not_assessed",
+                source="benchmark",
+                reason="The benchmark failed",
+                graders={name: "not_assessed" for name in original["graders"]},
+            )
             retry = copy.deepcopy(original)
             retry.update(
                 trial_id=f"{original['trial_id']}-attempt2",
@@ -210,6 +226,7 @@ class ValidEvidence(unittest.TestCase):
                 outcome="passed",
                 source=None,
                 reason="",
+                graders={name: "passed" for name in original["graders"]},
             )
             retries.append(retry)
         records.extend(retries)
@@ -396,6 +413,13 @@ class PlannedOutcomesAndIdentities(unittest.TestCase):
         built = self.assert_no_pass(given, records)
         self.assertIn("repeat", built["verdict"]["why"])
 
+    def test_a_trial_id_with_a_bare_repeat_number_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["trial_id"] = f"synthetic-v1/{AGENT}/1/raw"
+        records[0]["bundle"] = f"trials/{records[0]['trial_id']}"
+        built = self.assert_no_pass(given, records)
+        self.assertIn("repeat", built["verdict"]["why"])
+
     def test_a_record_without_its_outcome_is_refused(self) -> None:
         given, records = clean_run()
         del records[0]["outcome"]
@@ -443,6 +467,7 @@ class PlannedOutcomesAndIdentities(unittest.TestCase):
             source="agent",
             reason="A duplicate side effect",
         )
+        second["graders"]["state"] = "failed"
         second["measures"]["duplicate_effects"] = 1
         records = [item for item in records if item is not original] + [first, second]
         before = self.build(given, records)
@@ -504,6 +529,30 @@ class PlannedOutcomesAndIdentities(unittest.TestCase):
         self.assertEqual(built["metrics"]["subjects"]["full"]["task"]["succeeded"]["count"], 1)
         self.assertEqual(built["metrics"]["subjects"]["full"]["task"]["failed"]["count"], 1)
 
+    def test_a_record_without_a_planned_grader_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        changed = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+        del changed["graders"]["calls"]
+        built = self.assert_no_pass(given, records)
+        self.assertIn("calls", built["verdict"]["why"])
+        self.assertEqual(len(built["trials"]), len(records))
+
+    def test_a_failed_outcome_with_all_graders_passed_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        changed = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+        changed.update(outcome="failed", source="agent", reason="A duplicate side effect")
+        changed["measures"]["duplicate_effects"] = 1
+        built = self.assert_no_pass(given, records)
+        self.assertIn("grader", built["verdict"]["why"])
+
+    def test_a_scenario_that_leaves_a_grader_out_needs_only_the_others(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["not_graded"] = {"limits": "No usage meter"}
+        for item in records:
+            del item["graders"]["limits"]
+        built = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+
     def test_exchanging_bundle_paths_prevents_a_pass_and_keeps_replay_on_the_trial_identity(self) -> None:
         given, records = clean_run()
         first = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
@@ -533,6 +582,7 @@ class PlannedOutcomesAndIdentities(unittest.TestCase):
             outcome="passed",
             source=None,
             reason="",
+            graders={name: "passed" for name in retry["graders"]},
             measures=measures(),
         )
         records.append(retry)
