@@ -59,8 +59,16 @@ _about: ContextVar[_About | None] = ContextVar("plotarmor_about", default=None)
 
 
 def current_run() -> Run | None:
-    """The run that this code belongs to, or None."""
-    return _active.get()
+    """The run that this code belongs to, or None. A run that has ended has no more code.
+
+    Work that was started in a run can go on after it. It may then serve another task, so it does
+    not belong to that run, nor to its parent."""
+    run = _active.get()
+    return run if run is not None and run._state == "started" else None
+
+
+def why_no_run() -> str:
+    return "outside a run" if _active.get() is None else "after its run had ended, or before it started"
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,6 +328,10 @@ class Run:
             )
 
     def _note(self, make: Callable[[], Body]) -> None:
+        if self._state == "ended":
+            logger.warning(
+                "Something was recorded for run %s after its end. It cannot be judged now.", self.id
+            )
         try:
             body = make()
         except Exception as exc:  # noqa: BLE001 - a wrong token count must not stop the agent

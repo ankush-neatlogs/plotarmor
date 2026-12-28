@@ -75,6 +75,9 @@ class ToRunCase(RuntimeCase):
         }
         return armor, armor.tool(create_refund, **{**settings, **changes})
 
+    def numbered(self, first: Event, bodies: list[Any]) -> list[Event]:
+        return [replace(first, seq=i, body=body) for i, body in enumerate(bodies, 1)]
+
     def judge(self, events: Any, **changes: Any) -> Any:
         settings: dict[str, Any] = {
             "claim_types": ["refund_completed"],
@@ -211,9 +214,6 @@ class JudgedTest(ToRunCase):
     def decision(self, call_id: str, decision: Decision, **more: Any) -> ShieldDecision:
         return ShieldDecision(call_id, decision, True, "test", "a" * 64, 1, **more)
 
-    def numbered(self, first: Event, bodies: list[Any]) -> list[Event]:
-        return [replace(first, seq=i, body=body) for i, body in enumerate(bodies, 1)]
-
 
 class MissingTest(ToRunCase):
     """Each case leaves out one thing. The result is BLOCK, and nothing is called wrong for it."""
@@ -291,6 +291,19 @@ class MissingTest(ToRunCase):
             )
             self.assertIs(check.status, status)
 
+    def test_anything_but_a_reading_after_the_end(self) -> None:
+        events = self.good_run()
+        bodies = [event.body for event in events]
+        read = next(body for body in bodies if body.kind == "effects_read")
+        self.judge(self.numbered(events[0], [*bodies, read]))
+        self.assertIs(self.result.verdict, Verdict.PASS)
+        for late in bodies[1:]:
+            if late is not read:
+                with self.subTest(late.kind):
+                    run = self.judge(self.numbered(events[0], [*bodies, late]))
+                    self.assertEqual((run.effects, run.faults, run.usage), (None, None, None))
+                    self.assertIs(self.result.verdict, Verdict.BLOCK)
+
     def test_a_write_after_the_reading(self) -> None:
         armor, refund = self.agent()
         with armor.run(requests=[REQUEST]) as run:
@@ -303,7 +316,7 @@ class MissingTest(ToRunCase):
         call_id = next(e.body.call_id for e in events if isinstance(e.body, ToolCall))
         for kind, faults in ((FaultKind.TIMEOUT_AFTER_EFFECT, 1), (FaultKind.SLOW, None)):
             fault = FaultApplied("fault-1", call_id, kind, 1)
-            run = to_run([*events, replace(events[-1], seq=len(events) + 1, body=fault)])
+            run = to_run(self.numbered(events[0], [*(e.body for e in events[:-1]), fault, events[-1].body]))
             self.assertEqual(run.faults and len(run.faults), faults)
 
 

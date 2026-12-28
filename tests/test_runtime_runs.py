@@ -8,7 +8,7 @@ import logging
 import sys
 import threading
 
-from plotarmor.runtime import current_run
+from plotarmor.runtime import current_run, to_run
 from plotarmor.schema import ContractError, Request, Role
 from tests.runtime_support import RuntimeCase
 
@@ -113,6 +113,49 @@ class OutsideTest(RuntimeCase):
             thread.join()
         self.assertEqual(self.kinds(run.id), ["run_started", "run_ended"])
         self.assertEqual(len(self.bodies("tool_call")), 1)
+
+    def test_a_call_after_the_end_does_not_go_into_the_run(self) -> None:
+        async def twice(n: int) -> int:
+            return 2 * n
+
+        echo = self.armor.tool(lambda n: n, name="echo")
+        twice = self.armor.tool(twice)
+        run = self.armor.run()
+        early = run.bind(echo)
+        with self.assertLogs("plotarmor", logging.WARNING) as logs:
+            early(0)  # nor does one before the start
+            with run:
+                context, bound = contextvars.copy_context(), run.bind([echo, twice])
+                self.assertIs(context.run(current_run), run)
+            self.assertIsNone(context.run(current_run))
+            self.assertEqual((context.run(echo, 1), bound[0](2), asyncio.run(bound[1](3))), (1, 2, 6))
+            with context.run(self.armor.run) as other:
+                self.assertIsNone(other.context.parent_run_id)
+        self.assertIn("after its run had ended", logs.output[0])
+        self.assertEqual(self.kinds(run.id), ["run_started", "run_ended"])
+        self.assertEqual(len(self.bodies("tool_call")), 4)
+        self.assertEqual(len({event.run_id for event in self.store.events}), 6)
+
+    def test_a_call_that_ends_after_its_run_stays_with_it(self) -> None:
+        """It began there. The run is then not complete, and to_run says so."""
+
+        async def agent() -> str:
+            go = asyncio.Event()
+            wait = self.armor.tool(go.wait, name="wait")
+            with self.armor.run() as run:
+                task = asyncio.create_task(wait())
+                await asyncio.sleep(0)
+            go.set()
+            await task
+            with self.assertLogs("plotarmor", logging.WARNING):
+                run.final("too late")
+            return run.id
+
+        run_id = asyncio.run(agent())
+        self.assertEqual(
+            self.kinds(run_id), ["run_started", "tool_call", "run_ended", "tool_result", "message"]
+        )
+        self.assertIsNone(to_run(self.armor.read(run_id)).effects)
 
     def test_async_errors_outside_a_run(self) -> None:
         async def fails() -> None:

@@ -169,8 +169,11 @@ def _is_complete(runs: dict[str, list[Event]], first: RunContext) -> bool:
     if first.parent_run_id is not None:
         return False
     for events in runs.values():
-        ends = [event.body for event in events if isinstance(event.body, RunEnded)]
-        if events[-1].seq != len(events) or not ends or any(end.lost_events for end in ends):
+        end = next((i for i, event in enumerate(events) if isinstance(event.body, RunEnded)), None)
+        if end is None or events[end].body.lost_events or events[-1].seq != len(events):
+            return False
+        # Only a reading may follow. After anything else the run had not ended, whatever it says.
+        if not all(isinstance(event.body, EffectsRead) for event in events[end + 1 :]):
             return False
     named = {
         event.body.child_run_id

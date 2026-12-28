@@ -13,7 +13,7 @@ from typing import Any, TypeVar, Unpack, overload
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
-from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id
+from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, why_no_run
 from plotarmor.runtime.store import SqliteEventStore, read_work
 from plotarmor.runtime.tools import Binder, Declared, check_function, describe
 from plotarmor.schema import AgentVersion, Event, FaultPlan, Mode, Plane, Request, RunContext, ToolDef
@@ -261,7 +261,7 @@ class Armor:
         """
         if tool.name not in self._told:
             self._told.add(tool.name)
-            where = "outside a run" if parent is None else "in a process forked from its run"
+            where = why_no_run() if parent is None else "in a process forked from its run"
             logger.warning(
                 "%s was called %s, so it is recorded as a run of its own. "
                 "In a thread pool, submit run.bind(function).",
