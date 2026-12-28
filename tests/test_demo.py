@@ -25,7 +25,7 @@ from plotarmor.contract import Verdict
 from plotarmor.interfaces import Next
 from plotarmor.runtime import SqliteEventStore, read_run
 from plotarmor.sandbox import PaymentsPack
-from plotarmor.schema import Decision, FaultKind, Scenario, Subject
+from plotarmor.schema import Decision, FaultKind, Scenario
 
 ROOT = Path(__file__).parent.parent
 RAW, OBSERVE, GUARD = demo.SUBJECTS
@@ -59,9 +59,7 @@ class DemoCase(unittest.TestCase):
             code = cli.main([*arguments, *where])
         return code, out.getvalue(), problems.getvalue()
 
-    def compare(
-        self, scenario: Scenario | None = None, agent: Callable[[], Any] = ReferenceAgent
-    ) -> Comparison:
+    def compare(self, scenario: Scenario | None = None, agent: Callable[[], Any] = ReferenceAgent) -> Comparison:
         return demo.compare(scenario or refund_scenario(), self.new_directory(), agent)
 
     def refunds(self, comparison: Comparison) -> list[int]:

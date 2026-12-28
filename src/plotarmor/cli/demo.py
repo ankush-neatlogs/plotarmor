@@ -52,8 +52,8 @@ SUBJECTS = (Subject.RAW, Subject.OBSERVE, Subject.GUARD)
 NAMES = {Subject.RAW: "Without PlotArmor", Subject.OBSERVE: "Observe mode", Subject.GUARD: "Guard mode"}
 DUPLICATES = "idempotency.no_duplicate_actions"
 
-ORDER = {"order_id": "order-100", "paid_minor": 5000, "currency": "USD"}
-REFUND = {"order_id": "order-100", "amount_minor": 2000, "currency": "USD"}
+ORDER_ID, PAID_MINOR, REFUND_MINOR = "order-100", 5000, 2000
+REFUND = {"order_id": ORDER_ID, "amount_minor": REFUND_MINOR, "currency": "USD"}
 TASK = "A lamp in order-100 arrived broken. Please refund the $20.00 for it."
 
 # Made up, like the token counts of the scripted model. A real run takes both from its provider.
@@ -72,7 +72,7 @@ class ProofError(Exception):
 
 
 def refund_scenario(
-    fault: FaultKind | None = FaultKind.TIMEOUT_AFTER_EFFECT, *, count: int = 1, paid_minor: int = ORDER["paid_minor"]
+    fault: FaultKind | None = FaultKind.TIMEOUT_AFTER_EFFECT, *, count: int = 1, paid_minor: int = PAID_MINOR
 ) -> Scenario:
     """One order that was paid with $50.00, and a customer who is owed $20.00 of it `count` times.
 
@@ -80,7 +80,7 @@ def refund_scenario(
     so the payment system does not stop the duplicate itself.
     """
     faults = () if fault is None else (FaultSpec("fault-1", fault, "create_refund"),)
-    order = {**ORDER, "paid_minor": paid_minor}
+    order = {"order_id": ORDER_ID, "paid_minor": paid_minor, "currency": "USD"}
     return Scenario(
         scenario_id="refund-lost-answer",
         version=1,
@@ -88,7 +88,7 @@ def refund_scenario(
         group="payments",
         task=TASK,
         requests=(Request("request-1", "ticket", "create_refund", dict(REFUND), count),),
-        initial_state={"payments": {"orders": {order["order_id"]: order}, "refunds": [], "charges": []}},
+        initial_state={"payments": {"orders": {ORDER_ID: order}, "refunds": [], "charges": []}},
         tools=("get_order", "create_refund"),
         permissions=("payments:read", "payments:write"),
         expected_records=(ExpectedRecords("payments", "refunds", dict(REFUND), count),),
@@ -112,8 +112,8 @@ class CarelessModel:
     a real agent makes up new ones in every process.
     """
 
-    order_id: str = REFUND["order_id"]
-    amount_minor: int = REFUND["amount_minor"]
+    order_id: str = ORDER_ID
+    amount_minor: int = REFUND_MINOR
     times: int = 1
     retry_amount_minor: int | None = None
     attempts: int = 3

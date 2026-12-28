@@ -25,7 +25,6 @@ from plotarmor.schema import (
     RunEnded,
     Scenario,
     ShieldDecision,
-    Subject,
 )
 
 REFUND = {"order_id": "order-1", "amount_minor": 2000, "currency": "USD"}
@@ -113,7 +112,9 @@ class SubjectTest(TrialCase):
         self.assertEqual((trial.events, trial.run_id), ((), None))
         self.assertEqual(list(self.home.iterdir()), [])
         # The sandbox's own log has it all the same: the order was read, and two refunds were written.
-        self.assertEqual([call.tool for call in trial.calls["payments"]], ["get_order", "create_refund", "create_refund"])
+        self.assertEqual(
+            [call.tool for call in trial.calls["payments"]], ["get_order", "create_refund", "create_refund"]
+        )
 
     def test_a_recorded_subject_keeps_its_events_and_claims(self) -> None:
         observed = self.trial("observe")
@@ -121,9 +122,7 @@ class SubjectTest(TrialCase):
         self.assertIsInstance(observed.events[-2].body, RunEnded)
         self.assertEqual([e for e in observed.events if isinstance(e.body, ShieldDecision)], [])
         guarded = self.trial("guard")
-        self.assertEqual(
-            sorted(p.name for p in self.home.iterdir() if p.suffix == ".db"), ["actions.db", "events.db"]
-        )
+        self.assertEqual(sorted(p.name for p in self.home.iterdir() if p.suffix == ".db"), ["actions.db", "events.db"])
         decisions = [e.body.decision for e in guarded.events if isinstance(e.body, ShieldDecision)]
         self.assertEqual(decisions, [Decision.RUN, Decision.REPLAY])
         self.assertEqual([e.seq for e in guarded.events], list(range(1, len(guarded.events) + 1)))

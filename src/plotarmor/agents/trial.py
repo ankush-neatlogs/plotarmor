@@ -34,7 +34,6 @@ from plotarmor.schema import (
     Event,
     ExitStatus,
     FaultApplied,
-    FaultPlan,
     FaultSpec,
     Mode,
     Plane,
@@ -135,9 +134,10 @@ def run_trial(
         "state_before": {name: _snapshot(pack) for name, pack in packs.items()},
         "deadline_ms": deadline_ms,
     }
+    run_id: str | None = None
+    events: tuple[Event, ...] = ()
     if subject is Subject.RAW:
         result, faults = _raw(agent, version, scenario, tools, task_id, deadline_ms)
-        run_id, events = None, ()
     else:
         result, run_id, events = _recorded(
             agent, version, scenario, subject, tools, task_id, deadline_ms, Path(directory)
@@ -179,9 +179,7 @@ def _raw(
     def through(tool: Tool) -> Callable[..., Any]:
         def call(**arguments: Any) -> Any:
             call_id = f"call-{uuid.uuid4().hex[:16]}"
-            return chain.call(
-                Invocation(context, tool, call_id, arguments, lambda: tool.function(**arguments))
-            )
+            return chain.call(Invocation(context, tool, call_id, arguments, lambda: tool.function(**arguments)))
 
         return call
 
@@ -214,7 +212,7 @@ def _recorded(
             plane=Plane.BUILD,
             synthetic=True,
         )
-        wrapped = armor.wrap(dict(tools))
+        wrapped: dict[str, Any] = armor.wrap(dict(tools))  # the same names, now functions
         run = armor.run(task_id=task_id, requests=scenario.requests, run_id=_run_id(), faults=scenario.fault_plan)
         with run:
             run.message(scenario.task)
