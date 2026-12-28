@@ -813,6 +813,7 @@
             "refuse_conflict",
             "refuse_uncertain",
             "refuse_done",
+            "not_needed",
             "unprotected",
             "shield_failed"
           ]

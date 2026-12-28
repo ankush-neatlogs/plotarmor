@@ -55,7 +55,8 @@ class Tool:
     `read_back` takes the identity fields and returns every effect that has them, or raises if it
     cannot tell. It must read the target system itself, not a cache. It may be async if the tool is.
     It gets the identity in its normal form, such as text without spaces around it, and must find an
-    effect that was written with another form of it.
+    effect that was written with another form of it. It must read with the tenant's own access:
+    PlotArmor cannot see whose effects it returns.
 
     `write_part` is for sandbox tools: make some of the write and raise. The `partial_write` fault
     calls it with the arguments in place of the tool.

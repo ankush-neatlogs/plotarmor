@@ -258,6 +258,7 @@ class Decision(StrEnum):
     REFUSE_CONFLICT = "refuse_conflict"  # the same action with other content
     REFUSE_UNCERTAIN = "refuse_uncertain"  # it may have happened, and nothing can tell
     REFUSE_DONE = "refuse_done"  # it happened, but its result is no longer stored
+    NOT_NEEDED = "not_needed"  # the tool declares that a repeat has no second effect
     UNPROTECTED = "unprotected"  # the write has no identity, so a repeat cannot be recognized
     SHIELD_FAILED = "shield_failed"  # PlotArmor failed. `enforced` says if the write was refused
 
@@ -285,7 +286,7 @@ class ShieldDecision(Record):
     kind: Literal["shield_decision"] = "shield_decision"
 
     def validate(self) -> None:
-        known = self.decision not in (Decision.UNPROTECTED, Decision.SHIELD_FAILED)
+        known = self.decision not in (Decision.NOT_NEEDED, Decision.UNPROTECTED, Decision.SHIELD_FAILED)
         if known and None in (self.action_key, self.slot):
             raise ContractError("action_key", f"and slot are needed for {self.decision}")
         if self.ran_in_run is not None and self.ran_as is None:
