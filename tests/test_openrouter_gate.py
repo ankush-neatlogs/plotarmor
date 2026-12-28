@@ -27,7 +27,7 @@ class GateTest(unittest.TestCase):
     def test_only_listed_models_and_only_openrouter(self) -> None:
         for name in ALLOWED:
             check(URL, {"model": name})
-        refused = ["openai/gpt-6-sol", "openai/gpt-6-luna", "google/gemini-3.8-flash", "meta/muse-wonder", "anthropic/claude-opus-5.6", "", None]
+        refused = ["openai/gpt-6-sol", "openai/gpt-6-luna", "google/gemini-3.8-flash", "meta/muse-wonder", "anthropic/claude-haiku-5.5", "", None]
         for model in refused:
             with self.subTest(model), self.assertRaises(NotAllowed):
                 check(URL, {"model": model})
