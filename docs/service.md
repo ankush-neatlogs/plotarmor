@@ -15,7 +15,9 @@ docker compose up --detach --wait      # Postgres, the migrations, the first key
 docker compose logs setup              # shows that key. It starts with pa_
 ```
 
-The service now answers on `http://127.0.0.1:8080`, from this machine only. Set `PLOTARMOR_PORT` to use another port. The key is for the project `default` of the organization `local`: set `PLOTARMOR_ORGANIZATION` and `PLOTARMOR_PROJECT` before the first start to name them yourself. The passwords of the database are made up at the first start and stay in the Docker volume `plotarmor_secrets`.
+The service now answers on `http://127.0.0.1:8080`, from this machine only. Set `PLOTARMOR_PORT` to use another port. The key is for the project `default` of the organization `local`: set `PLOTARMOR_ORGANIZATION` and `PLOTARMOR_PROJECT` before the first start to name them yourself. The first start creates the database passwords in the Docker volume `plotarmor_secrets`.
+
+The API never mounts `plotarmor_secrets`. Its read-only volume `plotarmor_api_access` contains only the URL for `plotarmor_service`. The setup job uses the administrator URL for migrations. On upgrade, the secrets job uses the existing passwords to create the separate API volume.
 
 To let other machines reach it, put a proxy with TLS in front of the port. The service itself speaks plain HTTP, and a key that travels without TLS can be read on the way.
 

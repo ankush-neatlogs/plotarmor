@@ -4,28 +4,32 @@
 #   docker compose logs setup          # the key of the first project, shown once
 #
 # The service listens on this machine only, on port 8080, or on PLOTARMOR_PORT. Postgres is reachable
-# by the service alone. The passwords of the database are made up at the first start and kept in the
-# volume `secrets`. No password is in this file or in the environment.
+# by the service alone. The API gets only the service URL. The administrator files stay on a
+# separate volume that the API never mounts.
 name: plotarmor
 
 services:
   secrets:
     image: postgres:16-alpine
     network_mode: none
-    volumes: [secrets:/secrets]
+    volumes: ["secrets:/secrets", "api_access:/api-access"]
     entrypoint: ["sh", "-eu", "-c"]
     command:
       - |
         cd /secrets
-        if [ ! -s service_url ]; then
-          admin=$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-          service=$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-          printf %s "$$admin" > admin_password
-          printf %s "$$service" > service_password
-          printf 'postgresql://postgres:%s@db:5432/plotarmor' "$$admin" > admin_url
-          printf 'postgresql://plotarmor_service:%s@db:5432/plotarmor' "$$service" > service_url
-        fi
-        chmod 444 admin_password service_password admin_url service_url
+        umask 077
+        for file in admin_password service_password; do
+          if [ ! -s "$$file" ]; then
+            value=$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+            test "$${#value}" = 48
+            printf %s "$$value" > "$$file"
+          fi
+        done
+        printf 'postgresql://postgres:%s@db:5432/plotarmor' "$$(cat admin_password)" > admin_url.new
+        printf 'postgresql://plotarmor_service:%s@db:5432/plotarmor' "$$(cat service_password)" > /api-access/service_url.new
+        chmod 444 admin_password service_password admin_url.new /api-access/service_url.new
+        mv -f admin_url.new admin_url
+        mv -f /api-access/service_url.new /api-access/service_url
 
   db:
     image: postgres:16-alpine
@@ -51,9 +55,9 @@ services:
       db: {condition: service_healthy}
     environment:
       PLOTARMOR_ADMIN_DATABASE_URL_FILE: /secrets/admin_url
-      PLOTARMOR_DATABASE_URL_FILE: /secrets/service_url
+      PLOTARMOR_DATABASE_URL_FILE: /api-access/service_url
       PLOTARMOR_SERVICE_PASSWORD_FILE: /secrets/service_password
-    volumes: [secrets:/secrets:ro]
+    volumes: ["secrets:/secrets:ro", "api_access:/api-access:ro"]
     command: ["setup", "--organization", "${PLOTARMOR_ORGANIZATION:-local}", "--project", "${PLOTARMOR_PROJECT:-default}"]
 
   api:
@@ -61,8 +65,8 @@ services:
     depends_on:
       setup: {condition: service_completed_successfully}
     environment:
-      PLOTARMOR_DATABASE_URL_FILE: /secrets/service_url
-    volumes: [secrets:/secrets:ro]
+      PLOTARMOR_DATABASE_URL_FILE: /api-access/service_url
+    volumes: ["api_access:/api-access:ro"]
     ports: ["127.0.0.1:${PLOTARMOR_PORT:-8080}:8080"]
     read_only: true
     cap_drop: [ALL]
@@ -77,3 +81,4 @@ services:
 volumes:
   data:
   secrets:
+  api_access:

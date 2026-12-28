@@ -52,6 +52,15 @@ class ComposeTest(unittest.TestCase):
         self.addCleanup(self.compose, "down", "--volumes", "--rmi", "local", "--timeout", "5")
         self.compose("up", "--detach", "--build", "--wait", "--quiet-pull")
 
+        self.compose(
+            "exec", "-T", "api", "python", "-c",
+            "import os, pathlib; url = pathlib.Path(os.environ['PLOTARMOR_DATABASE_URL_FILE']); "
+            "assert url.is_file() and os.access(url, os.R_OK); "
+            "assert list(url.parent.iterdir()) == [url]; "
+            "assert not any(os.access('/secrets/' + file, os.R_OK) "
+            "for file in ('admin_password', 'admin_url', 'service_password'))",
+        )  # fmt: skip
+
         said = self.compose("logs", "--no-log-prefix", "setup").splitlines()
         self.assertIn("migrated: 0001_first", said)
         keys = [line for line in said if line.startswith("pa_")]
