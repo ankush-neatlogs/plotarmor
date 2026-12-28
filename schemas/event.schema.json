@@ -53,6 +53,9 @@
           "$ref": "#/$defs/Delegation"
         },
         {
+          "$ref": "#/$defs/EffectsBefore"
+        },
+        {
           "$ref": "#/$defs/EffectsRead"
         },
         {
@@ -216,6 +219,34 @@
         "call_id",
         "idempotency_key",
         "fields"
+      ]
+    },
+    "EffectsBefore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "kind": {
+          "enum": [
+            "effects_before"
+          ]
+        }
+      },
+      "required": [
+        "tools",
+        "effects"
       ]
     },
     "EffectsRead": {
