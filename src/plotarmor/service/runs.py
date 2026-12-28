@@ -17,7 +17,7 @@ from plotarmor.contract import ContractError, RunResult
 from plotarmor.engine import check_run
 from plotarmor.interfaces import Conflict, check_scope
 from plotarmor.runtime import read_earlier, to_run
-from plotarmor.schema import ActionReceipt, Delegation, Event, Passport, Record, sha256_of
+from plotarmor.schema import ActionReceipt, Delegation, Event, Passport, Record, RunEnded, sha256_of
 from plotarmor.storage import Database, PostgresEventStore, PostgresRecordStore
 
 logger = logging.getLogger("plotarmor.service")
@@ -52,7 +52,7 @@ def settle(
         work = tuple(passport.read_work(snapshot, org_id, project_id, run_id))
         if not work or work[0].seq != 1:
             return None
-        due = passport.is_due(work, _now_ms(database))
+        due = _is_due(snapshot, work, org_id, project_id, _now_ms(database))
         branch = _branch(work, run_id) if due else ()
         earlier = tuple(read_earlier(snapshot, branch))
 
@@ -85,6 +85,18 @@ def _branch(work: Sequence[Event], run_id: str) -> Sequence[Event]:
         if event.run_id in selected and isinstance(event.body, Delegation):
             selected.add(event.body.child_run_id)
     return tuple(event for event in work if event.run_id in selected)
+
+
+def _is_due(snapshot: object, work: Sequence[Event], org_id: str, project_id: str, now_ms: int) -> bool:
+    """Do not close an unfinished run while a recent batch may still be on its way."""
+    received = getattr(snapshot, "latest_received_ms", None)
+    latest = received(org_id, project_id, tuple(sorted({event.run_id for event in work}))) if received else None
+    started = {event.run_id for event in work}
+    ended = {event.run_id for event in work if isinstance(event.body, RunEnded)}
+    named = {event.body.child_run_id for event in work if isinstance(event.body, Delegation)}
+    if latest is not None and not (started | named <= ended) and now_ms - latest < passport.CLOSE_AFTER_MS:
+        return False
+    return passport.is_due(work, now_ms)
 
 
 def settle_open(

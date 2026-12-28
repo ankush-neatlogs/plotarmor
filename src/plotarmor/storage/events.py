@@ -42,6 +42,17 @@ class _Snapshot:
             events.append(event)
         return events
 
+    def latest_received_ms(self, org_id: str, project_id: str, run_ids: Sequence[str]) -> int | None:
+        if not run_ids:
+            return None
+        self._cursor.execute(
+            "SELECT floor(extract(epoch FROM max(received_at)) * 1000)::bigint "
+            "FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = ANY(%s)",
+            (org_id, project_id, list(run_ids)),
+        )
+        (found,) = self._cursor.fetchone()
+        return found
+
 
 class PostgresEventStore:
     def __init__(self, database: Database) -> None:

@@ -55,7 +55,7 @@ The lock is `pg_advisory_xact_lock` on a number that is made of the project and 
 
 ### Final passports (PASS-012, API-009, API-010)
 
-The service reads the run, its sub-agents and earlier writes in one read-only Postgres snapshot (`REPEATABLE READ`). The result and action receipts use those events. Later events do not change a final passport.
+The service reads the run, its sub-agents and earlier writes in one read-only Postgres snapshot (`REPEATABLE READ`). The result and action receipts use those events. Later events do not change a final passport. An unfinished run uses server `received_at` for its 24-hour quiet period, because agent event times can be stale during replay.
 
 The record store commits the final passport, result and receipts in one transaction. If a receipt fails, the transaction rolls back. The next request can try again. A concurrent request that loses the race uses the winner's passport, not its own evidence.
 

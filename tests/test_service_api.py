@@ -6,17 +6,23 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import threading
 import time
 import unittest
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
 import psycopg
 
+from plotarmor.client import EventSender, HttpActionStore
+from plotarmor.interfaces import FoundEffect
+from plotarmor.runtime import Armor
 from plotarmor.schema import Passport
 from plotarmor.service import create_app
 from plotarmor.storage import StorageError, create_key, revoke_key
 from tests.action_store import NOW, action, attempt
+from tests.runtime_support import MemoryEvents
 from tests.service_support import ServiceCase
 
 
@@ -206,6 +212,100 @@ class RunTest(ServiceCase):
         with later(2 * 24 * 60 * 60):  # a run that never ends is closed after a day
             status, closed = self.call("GET", f"/v1/runs/{going}/passport", key)
         self.assertEqual((status, closed["final"], closed["ended_at_ms"]), (200, True, None))
+
+    def test_a_partial_replay_stays_open_during_simultaneous_lists(self) -> None:
+        key = self.key()
+        client = self.client()
+        local = MemoryEvents()
+        first_post, release = threading.Event(), threading.Event()
+
+        class GatedClient:
+            def _send(self, method: str, path: str, body: bytes) -> Any:
+                answer = client._send(method, path, body)
+                if method == "POST" and path.endswith("/events") and not first_post.is_set():
+                    first_post.set()
+                    if not release.wait(10):
+                        raise TimeoutError("the test did not release the first event batch")
+                return answer
+
+        sender = EventSender(local, GatedClient(), every=30)
+        self.addCleanup(sender.close, 10)
+        self.addCleanup(release.set)
+        armor = Armor(
+            "refund-agent", "1", mode="guard", organization="org-1", project="project-1",
+            events=sender, actions=HttpActionStore(client), store_timeout=10,
+        )  # fmt: skip
+        refunds: list[dict[str, Any]] = []
+
+        def create_refund(order_id: str, amount: int) -> dict[str, Any]:
+            refund = {"refund_id": f"refund-{len(refunds) + 1}", "order_id": order_id, "amount": amount}
+            refunds.append(refund)
+            return dict(refund)
+
+        def read_back(identity: Any) -> list[FoundEffect]:
+            return [
+                FoundEffect(refund["refund_id"], refund, dict(refund))
+                for refund in refunds
+                if refund["order_id"] == identity["order_id"]
+            ]
+
+        refund = armor.tool(
+            create_refund, side_effect="irreversible", identity_fields="order_id", content_fields="amount",
+            effect_id_field="refund_id", timeout_ms=1_000, read_back=read_back,
+        )  # fmt: skip
+        with armor.run(
+            task_id="ticket-replay",
+            requests=[{"tool": "create_refund", "fields": {"order_id": "order-1", "amount": 50}}],
+        ) as run:
+            for _ in range(5):
+                run.message("界" * 80_000)
+            refund(order_id="order-1", amount=50)
+            run.final("I refunded 50.")
+            run.read_effects()
+        run_id = str(run.id)
+        shift = 25 * 60 * 60 * 1000
+        local.events[:] = [
+            replace(event, at_ms=None if event.at_ms is None else event.at_ms - shift)
+            for event in local.events
+        ]
+
+        flushed: list[bool] = []
+        delivery = threading.Thread(target=lambda: flushed.append(sender.flush(10)))
+        delivery.start()
+        self.assertTrue(first_post.wait(10))
+
+        listed: list[tuple[int, Any]] = []
+        gate = threading.Barrier(3)
+
+        def list_passports() -> None:
+            gate.wait()
+            listed.append(self.call("GET", "/v1/passports", key))
+
+        requests = [threading.Thread(target=list_passports) for _ in range(2)]
+        for request in requests:
+            request.start()
+        gate.wait()
+        for request in requests:
+            request.join(10)
+        self.assertEqual([status for status, _ in listed], [200, 200])
+        self.assertEqual(
+            [[item["run_id"] for item in page["records"]] for _, page in listed], [[run_id], [run_id]],
+        )
+        self.assertTrue(all(not page["records"][0]["final"] for _, page in listed))
+        status, before = self.call("GET", f"/v1/runs/{run_id}/passport", key)
+        self.assertEqual((status, before["final"], before["last_seq"]), (200, False, 1))
+
+        release.set()
+        delivery.join(10)
+        self.assertEqual(flushed, [True])
+        self.assertTrue(sender.close())
+        status, after = self.call("GET", f"/v1/runs/{run_id}/passport", key)
+        self.assertEqual((status, after["final"], after["last_seq"]), (200, True, len(local.events)))
+        status, receipts = self.call("GET", f"/v1/action-receipts?run_id={run_id}", key)
+        self.assertEqual((status, len(receipts["records"])), (200, 1))
+        status, result = self.call("GET", f"/v1/runs/{run_id}/result", key)
+        checks = {finding["check"]: finding["status"] for finding in result["findings"]}
+        self.assertEqual((status, checks["outcome.requested_effects"]), (200, "met"))
 
     def test_a_failed_receipt_insert_rolls_back_the_passport_and_result(self) -> None:
         run, key = self.refund_run(), self.key()

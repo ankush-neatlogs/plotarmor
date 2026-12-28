@@ -63,6 +63,21 @@ class LateRead(SnapshotEvents):
         return page
 
 
+class StagedDelivery(SnapshotEvents):
+    def __init__(self, work: list[Event], received_ms: int, first_batch: int) -> None:
+        super().__init__(work[:first_batch])
+        self._remaining = work[first_batch:]
+        self.received_ms = received_ms
+
+    def latest_received_ms(self, org_id: str, project_id: str, run_ids: tuple[str, ...]) -> int:
+        return self.received_ms
+
+    def deliver_remaining(self, received_ms: int) -> None:
+        for event in self._remaining:
+            self.append(event)
+        self.received_ms = received_ms
+
+
 class Records(MemoryRecords):
     interrupted = False
 
@@ -106,6 +121,27 @@ class EvidenceTest(unittest.TestCase):
         (receipt,) = passport.action_receipts(snapshot)
         self.assertEqual(self.records.get(ORG, PROJECT, ActionReceipt, receipt.receipt_id), receipt)
         self.assertEqual(self.settle(), found)
+
+    def test_a_recent_replay_batch_cannot_close_a_run_with_stale_event_times(self) -> None:
+        work = write_events()
+        old = [replace(event, at_ms=event.at_ms - 25 * 60 * 60 * 1000) for event in work]
+        events = StagedDelivery(old, START + 1_000, first_batch=5)
+        records = Records()
+        records.put(ORG, PROJECT, passport.open_passport(old[0]))
+        now = START + 2_000
+
+        with patch.object(runs, "_now_ms", return_value=now):
+            first = runs.settle(None, events, records, ORG, PROJECT, "run-1")
+        self.assertFalse(first.final)
+        self.assertEqual(first.last_seq, 1)
+
+        events.deliver_remaining(now + 1)
+        with patch.object(runs, "_now_ms", return_value=now + 1):
+            final = runs.settle(None, events, records, ORG, PROJECT, "run-1")
+        self.assertTrue(final.final)
+        self.assertEqual(final.last_seq, len(old))
+        self.assertIsNotNone(final.result_sha256)
+        self.assertEqual(len(passport.action_receipts(old)), 1)
 
     def test_a_lost_receipt_leaves_the_passport_open_and_a_retry_publishes_all_evidence(self) -> None:
         self.records.interrupted = True
