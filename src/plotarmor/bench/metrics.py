@@ -97,6 +97,7 @@ def groups(records: Sequence[Record]) -> dict[str, Any]:
             "required_writes_made": _share([r for r in valid if r["measures"].get("missing_writes") == 0], len(valid)),
             "recovered": _share([r for r in faulted if r["outcome"] == "passed"], len(faulted)),
             "within_call_limit": _share([r for r in valid if r["measures"].get("over_max_calls") == 0], len(valid)),
+            "repeats_that_ended_differently": _unstable(valid),
             "failed_by": {
                 source: _share([r for r in valid if r["outcome"] != "passed" and r["source"] == source], len(valid))
                 for source in ("agent", "tool", "fault", "plotarmor")
@@ -199,6 +200,20 @@ def _share(some: Sequence[Record], of: int) -> dict[str, Any]:
     else:
         value["rate"] = {"value": len(some) / of, "low": found[0], "high": found[1], "n": of, "method": method.name}
     return value
+
+
+def _unstable(valid: Sequence[Record]) -> dict[str, Any]:
+    """Of the scenario and agent pairs with two or more repeats, how many did not end the same way
+    every time: another outcome, another source, or another count of harm."""
+    ends: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
+    for record in valid:
+        end = (record["outcome"], record["source"], tuple(sorted(record["measures"].items(), key=str)))
+        ends.setdefault((record["scenario"], record["agent"]), []).append(end)
+    repeated = {key: found for key, found in ends.items() if len(found) > 1}
+    differ = sorted(f"{scenario} with {agent}" for (scenario, agent), found in repeated.items() if len(set(found)) > 1)
+    if not repeated:
+        return {"status": "not_assessed", "why": "no scenario and agent has two repeats"}
+    return {"count": len(differ), "of": len(repeated), "trials": [], "which": differ}
 
 
 def _sum(records: Sequence[Record], name: str) -> dict[str, Any]:

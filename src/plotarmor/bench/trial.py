@@ -4,6 +4,7 @@
 PlotArmor: the state of the fake systems before and after, their own logs, and a note of every call
 as the agent made it. That note is taken between the agent and whatever wraps the tools, in the same
 way on every subject, so the difference between it and a pack's own log is what was in between.
+The same place stops an agent that is past the scenario's call limit.
 
 A trial never raises. Whatever breaks in the benchmark itself is written into the ledger as a
 `crash`, and the graders then call the trial invalid.
@@ -93,7 +94,7 @@ def run_one(
     def work() -> None:
         try:
             parts.world = World(scenario, wrap)
-            parts.tap = Tap(agent, parts.world)
+            parts.tap = Tap(agent, parts.world, scenario.max_calls)
             parts.step = "run"
             started = clock()
             trial = run_trial(
@@ -161,8 +162,8 @@ class Tap:
     """An agent adapter around the agent under test. It passes everything on, and notes each call
     with what the agent got back, and which calls of the packs' own logs ran during it."""
 
-    def __init__(self, agent: AgentAdapter, world: World) -> None:
-        self._agent, self._world = agent, world
+    def __init__(self, agent: AgentAdapter, world: World, max_calls: int | None = None) -> None:
+        self._agent, self._world, self._max_calls = agent, world, max_calls
         self._lock = threading.Lock()
         self._open = 0
         self.calls: list[Entry] = []
@@ -192,6 +193,10 @@ class Tap:
                     "overlapped": self._open > 1,
                 }
                 self.calls.append(note)
+                if self._max_calls is not None and sum(note["seen"].values()) > self._max_calls:
+                    # A loop that does not end by itself. It is past the limit and is graded as that;
+                    # this only keeps it from running on until the deadline.
+                    self._agent.stop()
                 if self._open > 1:
                     for other in self.calls:
                         if other["status"] == "unfinished":

@@ -252,6 +252,13 @@ class Pairs(unittest.TestCase):
         self.assertEqual(rate, {"value": 0.5, "low": 0.25, "high": 0.75, "n": 2, "method": "test-interval"})
         self.assertEqual(metrics.groups([self.record("guard")])["task"]["succeeded"]["rate"]["status"], "not_assessed")
 
+    def test_repeats_that_end_differently_are_counted_and_one_repeat_says_nothing(self) -> None:
+        same = metrics.groups([self.record("guard", 1), self.record("guard", 2)])["task"]["repeats_that_ended_differently"]
+        self.assertEqual((same["count"], same["of"]), (0, 1))
+        differ = metrics.groups([self.record("guard", 1), self.record("guard", 2, outcome="failed", source="agent")])["task"]
+        self.assertEqual(differ["repeats_that_ended_differently"]["which"], ["s@1 with a"])
+        self.assertEqual(metrics.groups([self.record("guard")])["task"]["repeats_that_ended_differently"]["status"], "not_assessed")
+
     def test_an_unknown_cost_is_not_assessed_and_never_zero(self) -> None:
         economics = metrics.groups([self.record("guard", 1), self.record("guard", 2, cost_microusd=None)])["economics"]
         self.assertEqual(economics["total_microusd"], {"status": "not_assessed", "why": "the cost of 1 of 2 trials is not known"})
