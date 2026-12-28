@@ -1,0 +1,438 @@
+"""PlotArmor in front of the tools of tau2-bench, on a small shop of our own with the same form.
+
+The benchmark itself is not part of this repository, so its tasks and published conversations are played
+by hand: docs/tau2.md has the commands and what they gave.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace as NS
+from typing import Any
+from unittest import mock
+
+from measurements.responses_bridge import Ledger
+from measurements.tau2 import declarations, declarations_2, gate, guard, tasks
+from plotarmor.shield import sqlite as store_module
+from tests.test_models_responses import KEY, Provider, events, message, stream, wire
+
+# The declarations were fixed before the first run with a model. A change needs a new version and a new file.
+FROZEN = {
+    declarations: "fac816c20313de76b73011b2482b880fb8b2ab9789ec9f7c3dcde5f96a6dc1e0",
+    declarations_2: "3cb3f0f60565cb15dc8a40a3aeafcae6f987ffaa2c7c37427d7f36d354e72992",
+}
+
+
+@dataclass
+class Call:
+    name: str
+    arguments: dict[str, Any]
+    id: str = "c"
+    requestor: str = "assistant"
+
+
+@dataclass
+class Message:
+    """As the benchmark's message of a tool: a call that was not executed must carry the error flag."""
+
+    id: str
+    content: str
+    role: str = "tool"
+    requestor: str = "assistant"
+    error: bool = False
+    execution_status: str = "executed"
+
+    def __post_init__(self) -> None:
+        if self.execution_status == "rejected" and not self.error:
+            raise ValueError("A rejected tool call must have error=True")
+
+
+class Shop:
+    """What the benchmark's environment offers: tools by name, and a message for each call."""
+
+    def __init__(self) -> None:
+        self.orders = {
+            name: {"order_id": name, "status": "delivered", "address": "old", "return_items": None, "return_payment_method_id": None}
+            for name in ("#1", "#2")
+        }
+        self.ran: list[str] = []
+
+    def get_domain_name(self) -> str:
+        return "retail"
+
+    def get_tools(self) -> list[Any]:
+        domain = declarations.RETAIL
+        fields = {write.tool: (*write.identity, *write.content) for write in domain.writes}
+        schema = lambda names: {"type": "object", "properties": {name: {} for name in names}}  # noqa: E731
+        names = {**dict.fromkeys(domain.reads, ()), **fields}
+        return [NS(name=name, openai_schema={"function": {"name": name, "parameters": schema(of)}}) for name, of in names.items()]
+
+    def make_tool_call(self, tool_name: str, requestor: str = "assistant", **arguments: Any) -> Any:
+        self.ran.append(tool_name)
+        return getattr(self, tool_name)(**arguments)
+
+    @staticmethod
+    def to_json_str(answer: Any) -> str:
+        return answer if isinstance(answer, str) else json.dumps(answer)
+
+    def get_response(self, call: Call) -> Message:
+        try:
+            return Message(call.id, self.to_json_str(self.make_tool_call(call.name, call.requestor, **call.arguments)))
+        except Exception as error:  # noqa: BLE001 - as the benchmark does
+            return Message(call.id, f"Error: {error}", error=True)
+
+    def set_state(self, calls: list[Call]) -> None:
+        for call in calls:
+            self.get_response(call)
+
+    def get_db_hash(self) -> str:
+        return hashlib.sha256(json.dumps(self.orders, sort_keys=True).encode()).hexdigest()
+
+    # --- The tools ---
+
+    def get_order_details(self, order_id: str) -> dict[str, Any]:
+        return self.orders[order_id]
+
+    def return_delivered_order_items(self, order_id: str, item_ids: list[str], payment_method_id: str) -> dict[str, Any]:
+        order = self.orders[order_id]
+        if order["status"] != "delivered":
+            raise ValueError("Non-delivered order cannot be returned")
+        if payment_method_id != "card":
+            raise ValueError("Payment method should be the original payment method")
+        order.update(status="return requested", return_items=sorted(item_ids), return_payment_method_id=payment_method_id)
+        return order
+
+    def modify_pending_order_address(self, order_id: str, address: str) -> dict[str, Any]:
+        self.orders[order_id]["address"] = address
+        return self.orders[order_id]
+
+    def transfer_to_human_agents(self, summary: str) -> str:
+        return "Transfer successful"
+
+
+def give_back(order: str = "#1", payment: str = "card") -> Call:
+    return Call("return_delivered_order_items", {"order_id": order, "item_ids": ["a"], "payment_method_id": payment})
+
+
+class GuardTest(unittest.TestCase):
+    def shop(self, declared: Any = declarations, **more: Any) -> tuple[Shop, guard.Guard]:
+        shop = Shop()
+        armor = guard.put_in_front(shop, Message, declared, **more)
+        self.addCleanup(armor.close)
+        return shop, armor
+
+    def test_a_right_write_goes_through_as_without_guard(self) -> None:
+        alone, (shop, armor) = Shop(), self.shop()
+        for call in (Call("get_order_details", {"order_id": "#1"}), give_back(), give_back("#2")):
+            self.assertEqual(shop.get_response(call), alone.get_response(call))
+        self.assertEqual(shop.get_db_hash(), alone.get_db_hash())
+        # A customer may ask for the same kind of action twice. Only the writes pass PlotArmor.
+        self.assertEqual([(d["tool"], d["did"], d["decision"]) for d in armor.did], [("return_delivered_order_items", "passed", "run")] * 2)
+        self.assertEqual({order["status"] for order in shop.orders.values()}, {"return requested"})
+
+    def test_a_lookup_of_plotarmor_is_no_message_and_changes_nothing(self) -> None:
+        shop, armor = self.shop()
+        before = shop.get_db_hash()
+        self.assertEqual(list(armor.tools["return_delivered_order_items"].read_back({"order_id": "#1"})), [])
+        self.assertEqual((shop.get_db_hash(), armor.lookups), (before, 1))
+        shop.get_response(give_back())
+        self.assertEqual(shop.ran, ["get_order_details", "get_order_details", "return_delivered_order_items"])
+        found = armor.tools["return_delivered_order_items"].read_back({"order_id": "#1"})
+        self.assertEqual([(f.effect_id, f.fields["item_ids"], f.result["status"]) for f in found], [("#1 return requested", ["a"], "return requested")])
+
+    def test_the_same_again_is_answered_from_the_record_and_marked_as_not_executed(self) -> None:
+        shop, armor = self.shop()
+        first, again = shop.get_response(give_back()), shop.get_response(give_back())
+        self.assertEqual(json.loads(again.content), json.loads(first.content))
+        # The grader plays every executed call again. This one did not reach the tool.
+        self.assertEqual((again.execution_status, again.error, first.execution_status), ("rejected", True, "executed"))
+        self.assertEqual(shop.ran.count("return_delivered_order_items"), 1)
+        self.assertEqual([d["did"] for d in armor.did], ["passed", "answered"])
+
+    def test_a_corrected_call_after_an_error_is_refused_with_version_1_and_made_with_version_2(self) -> None:
+        for declared, did, status in ((declarations, "refused", "delivered"), (declarations_2, "passed", "return requested")):
+            with self.subTest(declared.VERSION):
+                shop, armor = self.shop(declared)
+                wrong = shop.get_response(give_back(payment="paypal"))
+                self.assertEqual((wrong.content, wrong.execution_status), ("Error: Payment method should be the original payment method", "executed"))
+                right = shop.get_response(give_back())
+                self.assertEqual((armor.did[-1]["did"], shop.orders["#1"]["status"]), (did, status))
+                if did == "refused":
+                    self.assertEqual((right.execution_status, right.error), ("rejected", True))
+                    self.assertRegex(right.content, "^Error: Nobody knows yet whether return_delivered_order_items for order_id #1 is done")
+                    self.assertEqual(armor.did[-1]["decision"], "refuse_conflict")
+
+    def test_the_same_again_after_an_error_waits_and_looks_with_version_1(self) -> None:
+        self.addCleanup(setattr, store_module, "_steady_ms", store_module._steady_ms)
+        clock = NS(now=1000.0)
+        shop, armor = self.shop(clock=lambda: clock.now, wait=lambda seconds: setattr(clock, "now", clock.now + seconds))
+        shop.get_response(give_back(payment="paypal"))
+        shop.return_delivered_order_items = lambda **_: shop.orders["#1"]  # type: ignore[method-assign]
+        clock.now += 3
+        self.assertFalse(shop.get_response(give_back(payment="paypal")).error)
+        again = armor.did[-1]
+        self.assertEqual((again["did"], again["again"]), ("passed", True))
+        # Until the first try can no longer be at work, and a lookup would show it.
+        self.assertGreater(again["waited_s"], declarations.REQUEST_S)
+        self.assertLess(again["waited_s"], declarations.REQUEST_S + declarations.SHOWS_UP_S)
+
+    def test_a_write_that_names_the_state_goes_through_every_time(self) -> None:
+        shop, armor = self.shop()
+        for address in ("new", "old", "new", "new"):
+            shop.get_response(Call("modify_pending_order_address", {"order_id": "#1", "address": address}))
+        shop.get_response(Call("transfer_to_human_agents", {"summary": "x"}))
+        self.assertEqual(shop.ran.count("modify_pending_order_address"), 4)
+        self.assertEqual([d["decision"] for d in armor.did], ["not_needed"] * 4 + ["unprotected"])
+        self.assertEqual(armor.lookups, 0)
+
+    def test_what_is_not_a_call_of_the_agent_goes_straight_through(self) -> None:
+        shop, armor = self.shop()
+        shop.set_state([give_back(), give_back()])  # the benchmark sets a state by playing calls again
+        shop.get_response(Call("return_delivered_order_items", give_back("#2").arguments, requestor="user"))
+        self.assertTrue(shop.get_response(Call("no_such_tool", {})).error)
+        self.assertEqual((armor.did, shop.ran.count("return_delivered_order_items")), ([], 3))
+
+    def test_tools_that_nobody_declared_stop_the_run(self) -> None:
+        class Other(Shop):
+            def get_tools(self) -> list[Any]:
+                return [*super().get_tools(), NS(name="wipe_disk", openai_schema={})]
+
+        with self.assertRaisesRegex(ValueError, "wipe_disk"):
+            guard.put_in_front(Other(), Message)
+
+
+class DeclarationsTest(unittest.TestCase):
+    def test_they_are_as_they_were_before_the_first_run(self) -> None:
+        for declared, frozen in FROZEN.items():
+            with self.subTest(declared.VERSION):
+                self.assertEqual(guard.sha256_of(declared), frozen)
+
+    def test_another_trip_or_other_passengers_are_another_booking(self) -> None:
+        ada, bob = ({"first_name": name, "last_name": "L", "dob": "1990-01-01"} for name in ("Ada", "Bob"))
+        flight = {"flight_number": "HAT001", "date": "2024-05-20", "price": 100, "origin": "SFO"}
+        booked = {"cabin": "economy", "insurance": "no", "total_baggages": 0, "nonfree_baggages": 0, "status": "confirmed"}
+        answers = {
+            "get_user_details": {"reservations": ["R1", "R2"], "payment_methods": {"certificate_1": {"source": "certificate", "amount": 50}, "card": {"source": "credit_card"}}},
+            "R1": {**booked, "reservation_id": "R1", "flights": [flight], "passengers": [ada]},
+            "R2": {**booked, "reservation_id": "R2", "flights": [flight], "passengers": [bob], "status": "cancelled"},
+        }
+        read = lambda tool, **arguments: answers[arguments.get("reservation_id", tool)]  # noqa: E731
+        found = {f.id: f for f in declarations.bookings_of_user(read, {"user_id": "u"})}
+        self.assertEqual(found["R1"].fields["flights"], [{"flight_number": "HAT001", "date": "2024-05-20"}])
+        self.assertEqual((found["R1"].fields["passengers"], found["R2"].fields["passengers"]), ([ada], [bob]))
+        self.assertEqual([f.id for f in declarations.cancelled_reservation(read, {"reservation_id": "R2"})], ["R2 cancelled"])
+        self.assertEqual(list(declarations.cancelled_reservation(read, {"reservation_id": "R1"})), [])
+        self.assertEqual([(f.id, f.fields) for f in declarations.certificates_of_user(read, {"user_id": "u"})], [("certificate_1", {"amount": 50})])
+
+
+class TasksTest(unittest.TestCase):
+    def test_only_tasks_with_a_write_that_the_database_alone_decides(self) -> None:
+        def task(name: str, tool: str, basis: list[str], **judged: Any) -> dict[str, Any]:
+            return {"id": name, "evaluation_criteria": {"actions": [{"name": tool}], "reward_basis": basis, **judged}}
+
+        both = ["DB", "NL_ASSERTION", "COMMUNICATE"]
+        retail = [
+            task("write", "cancel_pending_order", both, nl_assertions=None, communicate_info=[]),
+            task("read", "get_order_details", ["DB"]),
+            task("transfer", "transfer_to_human_agents", ["DB"]),
+            task("judged", "modify_user_address", both, nl_assertions=["The agent refuses."]),
+            task("told", "modify_user_address", both, communicate_info=["42"]),
+            task("not in the reward", "modify_user_address", ["DB"], nl_assertions=["x"], communicate_info=["42"]),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            for domain, found in (("retail", retail), ("airline", [])):
+                Path(folder, "data/tau2/domains", domain).mkdir(parents=True)
+                Path(folder, "data/tau2/domains", domain, "tasks.json").write_text(json.dumps(found))
+            chosen = tasks.choose(Path(folder))
+            self.assertEqual((set(chosen["retail"]), chosen["airline"]), ({"write", "not in the reward"}, ()))
+            self.assertEqual(chosen, tasks.choose(Path(folder)))  # the order has a seed
+            with self.assertRaisesRegex(SystemExit, "other lists"):
+                tasks.report(Path(folder))
+
+    def test_what_the_committed_tasks_can_show(self) -> None:
+        self.assertEqual([len(tasks.CHOSEN[domain]) for domain in ("retail", "airline")], [68, 21])
+        self.assertEqual(len({(domain, name) for domain, names in tasks.CHOSEN.items() for name in names}), 89)
+        # A smaller run takes the same share from the front of each list.
+        self.assertEqual((tasks.front("airline"), tasks.front("airline", 0.1)), (tasks.CHOSEN["airline"], ("12", "39", "15")))
+        self.assertEqual((len(tasks.front("retail", 0.5)), tasks.front("retail", 0.5)[:2]), (34, ("53", "74")))
+        # "No loss found" in 89 tasks leaves room for a loss of several points, also with four runs each way.
+        self.assertAlmostEqual(tasks.can_exclude(89, 1), 0.094, places=3)
+        self.assertAlmostEqual(tasks.can_exclude(89, 4), 0.047, places=3)
+        self.assertGreater(tasks.can_exclude(20, 4), 0.10)
+
+
+class Upstream(ThreadingHTTPServer):
+    """Stands for OpenRouter. It keeps what it was sent, and answers with `status`."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, dict[str, Any]]] = []
+        self.status = 200
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(handler) -> None:  # noqa: N805
+                body = json.loads(handler.rfile.read(int(handler.headers["Content-Length"])))
+                self.seen.append((handler.headers["Authorization"], body))
+                answer: dict[str, Any] = {"error": {"message": "key synthetic-router, why it failed"}}
+                if self.status == 200:
+                    answer = {"choices": [{"message": {"role": "assistant", "content": "Hi"}}], "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+                data = json.dumps(answer).encode()
+                handler.send_response(self.status)
+                handler.send_header("Content-Length", str(len(data)))
+                handler.end_headers()
+                handler.wfile.write(data)
+
+            def log_message(handler, *_: Any) -> None:  # noqa: N805
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+
+
+# What a benchmark does: it reads the address and the key from its environment, and asks for a model.
+BENCHMARK = """
+import json, os, sys, urllib.error, urllib.request
+for path, model in json.loads(sys.argv[1]):
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": "Hi"}]}).encode()
+    headers = {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"], "Content-Type": "application/json"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(os.environ["OPENAI_BASE_URL"] + path, body, headers)) as reply:
+            print(model, reply.status, json.load(reply)["choices"][0]["message"]["content"])
+    except urllib.error.HTTPError as error:
+        print(model, error.code, json.load(error)["error"]["message"])
+print("keys:", sorted(name for name, value in os.environ.items() if "synthetic" in value))
+"""
+HAIKU, DEEPSEEK, ASTRA = "anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
+CHAT = "/v1/chat/completions"
+
+
+class GateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.upstream = Upstream()
+        self.serve(self.upstream)
+        keys = {"OPENROUTER_API_KEY": "synthetic-router", "OPENAI_API_KEY": KEY, "SOME_TOKEN": "synthetic-other"}
+        patch = mock.patch.dict(os.environ, keys)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def serve(self, server: Any) -> None:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def gate(self, *names: str, cap: float = 5, responses_url: str | None = None) -> gate.Gate:
+        url = f"http://127.0.0.1:{self.upstream.server_port}/api/v1/chat/completions"
+        return gate.Gate(gate.models(gate.MODELS, self.folder, [f"{name}={cap}" for name in names]), responses_url, url)
+
+    def ask(self, door: gate.Gate, **more: Any) -> tuple[int, str]:
+        body = {"model": HAIKU, "messages": [{"role": "user", "content": "Hi"}], **more}
+        status, answer = door.answer(CHAT, f"Bearer {door.word}", json.dumps(body).encode())
+        return status, json.dumps(answer)
+
+    def benchmark(self, door: gate.Gate, *asks: tuple[str, str]) -> tuple[int, list[str]]:
+        out = self.folder / "out.txt"
+        script = f"import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-c', {BENCHMARK!r}, sys.argv[1]], stdout=open({str(out)!r}, 'w')).returncode)"
+        code = gate.run(door, [sys.executable, "-c", script, json.dumps(asks)])
+        return code, out.read_text().splitlines()
+
+    def test_a_listed_model_passes_with_the_key_that_the_benchmark_never_had(self) -> None:
+        door = self.gate("haiku", "deepseek-1214")
+        code, said = self.benchmark(door, ("/chat/completions", HAIKU), ("/chat/completions", DEEPSEEK))
+        self.assertEqual((code, said), (0, [f"{HAIKU} 200 Hi", f"{DEEPSEEK} 200 Hi", "keys: []"]))
+        self.assertEqual([(key, body["model"]) for key, body in self.upstream.seen], [("Bearer synthetic-router", HAIKU), ("Bearer synthetic-router", DEEPSEEK)])
+        # What is fixed for the model goes with every request: its provider, no reasoning, the longest answer.
+        sent = self.upstream.seen[0][1]
+        self.assertEqual((sent["provider"], sent["reasoning"], sent["max_tokens"]), ({"order": ["anthropic"], "allow_fallbacks": False}, {"effort": "none"}, 4096))
+        spent = [json.loads(line) for line in (self.folder / "haiku.jsonl").read_text().splitlines()]
+        self.assertEqual([(round(line["usd"], 9), line["known"]) for line in spent], [(2e-6, True)])
+        self.assertNotIn("synthetic", "".join(file.read_text() for file in self.folder.glob("*.jsonl")))
+
+    def test_a_default_model_of_a_judge_stops_the_run(self) -> None:
+        for path, model in (
+            ("/chat/completions", "gpt-5.5"),  # the benchmark's judge of what was communicated
+            ("/chat/completions", "gpt-5.4-mini-2026-03-17"),  # its judge of assertions, which no option sets
+            ("/responses", HAIKU),  # another API
+            ("/chat/completions", DEEPSEEK),  # allowed, but not named for this run: it has no cap
+            ("/chat/completions", ASTRA),  # named for this run, but nobody said where the proxy is
+        ):
+            with self.subTest(model=model, path=path):
+                door = self.gate("haiku", "astra")
+                code, said = self.benchmark(door, (path, model), ("/chat/completions", HAIKU))
+                self.assertEqual((code, self.upstream.seen), (3, []))
+                self.assertIn("refused by the gate", "".join(said))
+                self.assertIsNotNone(door.stopped)
+
+    def test_no_fallback_no_stream_nothing_over_the_cap_and_nobody_else(self) -> None:
+        for more, cap, why in (({"models": ["openai/gpt-6-sol"]}, 5, "NotAllowed"), ({"stream": True}, 5, "stream"), ({}, 1e-6, "CapReached")):
+            with self.subTest(why):
+                door = self.gate("haiku", cap=cap)
+                self.assertEqual((self.ask(door, **more)[0], self.upstream.seen), (403, []))
+                self.assertIn(why, str(door.stopped))
+        door = self.gate("haiku")
+        status, _ = door.answer(CHAT, "Bearer synthetic-router", json.dumps({"model": HAIKU, "messages": []}).encode())
+        self.assertEqual((status, self.upstream.seen), (403, []))
+        # A model that this project may not call through OpenRouter cannot be named in the file either.
+        other = self.folder / "models.json"
+        other.write_text(json.dumps({"luna": {"model": "openai/gpt-6-luna", "route": "openrouter", "price_in": 1, "price_out": 1, "max_output": 1}}))
+        for file, name in ((other, "luna"), (gate.MODELS, "about"), (gate.MODELS, "gpt-5.5")):
+            with self.subTest(name), self.assertRaises(SystemExit):
+                gate.models(file, self.folder, [f"{name}=1"])
+
+    def test_what_the_provider_says_is_passed_on_without_the_key(self) -> None:
+        for self.upstream.status, says in ((404, "why it failed"), (401, "HTTP 401")):
+            status, text = self.ask(self.gate("haiku"))
+            self.assertEqual(status, self.upstream.status)
+            self.assertIn(says, text)
+            self.assertNotIn("synthetic-router", text)
+
+    def test_a_refusal_that_all_would_get_ends_the_run_and_a_passing_one_does_not(self) -> None:
+        for self.upstream.status, ends in ((404, True), (400, True), (429, False), (500, False)):
+            door = self.gate("haiku")
+            self.ask(door)
+            self.assertEqual("HTTP" in (door.stopped or ""), ends, self.upstream.status)
+        # One conversation that the provider refuses does not end the others.
+        door, self.upstream.status = self.gate("haiku"), 200
+        self.ask(door)
+        self.upstream.status = 400
+        self.assertEqual((self.ask(door)[0], door.stopped), (400, None))
+
+    def test_a_model_of_the_local_proxy_is_asked_through_the_responses_api(self) -> None:
+        provider = Provider()
+        self.serve(provider)
+        provider.answers[:] = [stream(wire(events(message("Done."))))]
+        door = self.gate("astra", cap=1e9, responses_url=f"http://127.0.0.1:{provider.server_port}/v1")
+        status, text = self.ask(door, model=ASTRA, tool_choice="auto")
+        answer = json.loads(text)
+        self.assertEqual((status, answer["choices"][0]["message"], answer["usage"]["prompt_tokens"]), (200, {"role": "assistant", "content": "Done."}, 90))
+        self.assertEqual((provider.seen[0][2]["stream"], "reasoning" in provider.seen[0][2], self.upstream.seen), (True, False, []))
+        # The Responses API gets no temperature, and the benchmark sends one unless it is told otherwise.
+        self.assertEqual((self.ask(door, model=ASTRA, temperature=0.0)[0], len(provider.seen)), (403, 1))
+        self.assertIn("temperature", str(door.stopped))
+
+    def test_the_benchmark_gets_no_secret_and_reads_no_env_file(self) -> None:
+        ours = {"PATH": "/bin", "OPENAI_API_KEY": "a", "ANTHROPIC_AUTH_TOKEN": "b", "DB_PASSWORD": "c"}
+        child = gate.without_keys(ours, "http://gate/v1", "word")
+        self.assertEqual({name for name in child if child[name] in "abc"}, set())
+        self.assertEqual((child["PATH"], child["OPENROUTER_API_BASE"], child["ANTHROPIC_BASE_URL"]), ("/bin", "http://gate/v1", "http://gate/v1"))
+        self.assertEqual((child["OPENAI_API_KEY"], child["ANTHROPIC_API_KEY"], child["PYTHON_DOTENV_DISABLED"]), ("word", "word", "1"))
+
+    def test_each_model_has_its_own_ledger_and_cap(self) -> None:
+        made = gate.models(gate.MODELS, self.folder, ["haiku=5", "astra=150"])
+        self.assertEqual({name: (model.route, type(model.ledger)) for name, model in made.items()}, {HAIKU: ("openrouter", Ledger), ASTRA: ("responses", Ledger)})
+        self.assertAlmostEqual(made[ASTRA].ledger.hold(1000), (1000 * 8 + 128000 * 40) / 1e6)
+
+
+if __name__ == "__main__":
+    unittest.main()
