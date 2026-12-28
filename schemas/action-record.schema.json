@@ -156,6 +156,8 @@
           "enum": [
             "complete",
             "redacted",
+            "partial",
+            "clipped",
             "too_large",
             "not_json"
           ]

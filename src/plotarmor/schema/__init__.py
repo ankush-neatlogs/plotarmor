@@ -33,6 +33,8 @@ from plotarmor.schema.events import (
     RunOutcome,
     RunStarted,
     ShieldDecision,
+    SourceRef,
+    ToolAdded,
     ToolCall,
     ToolResult,
 )
@@ -157,6 +159,8 @@ __all__ = [
     "RunOutcome",
     "RunStarted",
     "SandboxCall",
+    "SourceRef",
+    "ToolAdded",
     "Scenario",
     "SectionName",
     "SectionState",

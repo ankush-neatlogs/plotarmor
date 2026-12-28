@@ -22,14 +22,27 @@
       "maximum": 9007199254740991
     },
     "at_ms": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "body": {
       "anyOf": [
         {
           "$ref": "#/$defs/RunStarted",
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "$ref": "#/$defs/ToolAdded",
           "required": [
             "kind"
           ]
@@ -93,6 +106,16 @@
     "schema_version": {
       "enum": [
         "plotarmor.event/v1"
+      ]
+    },
+    "source_ref": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceRef"
+        },
+        {
+          "type": "null"
+        }
       ]
     }
   },
@@ -490,6 +513,8 @@
           "enum": [
             "complete",
             "redacted",
+            "partial",
+            "clipped",
             "too_large",
             "not_json"
           ]
@@ -811,6 +836,17 @@
             }
           ]
         },
+        "ran_in_run": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "enum": [
             "shield_decision"
@@ -822,6 +858,46 @@
         "decision",
         "enforced",
         "reason"
+      ]
+    },
+    "SourceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "position": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})$"
+        }
+      },
+      "required": [
+        "source",
+        "position",
+        "sha256"
+      ]
+    },
+    "ToolAdded": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "$ref": "#/$defs/ToolDef"
+        },
+        "kind": {
+          "enum": [
+            "tool_added"
+          ]
+        }
+      },
+      "required": [
+        "tool"
       ]
     },
     "ToolCall": {
@@ -1090,9 +1166,16 @@
           ]
         },
         "duration_ms": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "result": {
           "anyOf": [
