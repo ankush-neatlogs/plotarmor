@@ -23,8 +23,7 @@ from plotarmor.receipts import (
     check_messages,
     report,
 )
-from plotarmor.receipts.report import JudgeCost
-from plotarmor.schema import JudgeInput, JudgeOutput, ModelPrice, PriceTable
+from plotarmor.schema import JudgeCost, JudgeInput, JudgeOutput, ModelPrice, PriceTable
 from tests.receipts_support import R50, recorded, refund
 
 PRICES = PriceTable(

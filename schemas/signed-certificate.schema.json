@@ -1,9 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "SignedCertificate",
+  "title": "UnverifiedCertificate",
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "certificate_id": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
     "payload": {
       "type": "string",
       "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
@@ -23,6 +27,7 @@
     }
   },
   "required": [
+    "certificate_id",
     "payload",
     "key_id",
     "signature"

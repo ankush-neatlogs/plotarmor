@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { Verification } from "../api/client.ts";
+import type { Verification } from "../api/types.ts";
 import { queries } from "../api/queries.ts";
 import type { Assessment } from "../api/types.ts";
 import { date, plural } from "../lib/format.ts";

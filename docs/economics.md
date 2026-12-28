@@ -78,7 +78,7 @@ The result is `EconomicsSummary`:
 - `total_is_lower_bound`: `true` when `total_microusd` is a number and `unknown_cost_run_ids` is not empty. Then `total_microusd` is a lower bound, not a plain total.
 - `costs_per_run`: per-run total in `run_id` order. `known_run_costs(summary)` returns whole numbers only and raises if a cost is unknown.
 
-`to_outcome_economics(...)` produces the stored `plotarmor.schema.OutcomeEconomics` record for a scope. It refuses when `total_microusd` is `null`, because that schema record needs whole numbers.
+`to_outcome_economics(...)` produces the stored `plotarmor.schema.OutcomeEconomics` record for a scope. When no run has a known cost, its total and groups are `null` too.
 `to_dict()` is the data shape for the UI and exports.
 
 ECON-008: variance over repeats belongs to `stats/` on branch `task/stats`. `economics` gives `costs_per_run` and `known_run_costs(summary)` for `stats.summarize_repeats`.
