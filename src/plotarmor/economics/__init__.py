@@ -34,7 +34,7 @@ from plotarmor.economics.summary import (
     run_cost,
     summarize,
 )
-from plotarmor.economics.usage import usage_from_events
+from plotarmor.economics.usage import usage_from_events, usage_problem
 
 __all__ = [
     "CSV_COLUMNS",
@@ -62,4 +62,5 @@ __all__ = [
     "safe_csv_cell",
     "summarize",
     "usage_from_events",
+    "usage_problem",
 ]

@@ -30,6 +30,7 @@ from plotarmor.economics import (
     safe_csv_cell,
     summarize,
     usage_from_events,
+    usage_problem,
 )
 from plotarmor.engine import check_run
 from plotarmor.fixtures import SAMPLES, load_sample
@@ -39,6 +40,7 @@ from plotarmor.schema import (
     Decision,
     ErrorInfo,
     Event,
+    Message,
     Mode,
     ModelUsage,
     OutcomeEconomics,
@@ -46,7 +48,10 @@ from plotarmor.schema import (
     Plane,
     PriceTable,
     ResultStatus,
+    Role,
     RunContext,
+    RunEnded,
+    RunOutcome,
     RunStarted,
     ShieldDecision,
     ToolCall,
@@ -256,15 +261,15 @@ class UsageEventsTest(unittest.TestCase):
     def test_answered_and_refused_calls_have_no_tool_cost(self) -> None:
         key = "0" * 64
         events = events_of(
+            model_usage("u1", "synthetic-model-small", cost_microusd=9),
             tool_call("call-1"),
-            tool_result("call-1"),
             tool_call("call-2"),
-            tool_result("call-2", ResultStatus.REFUSED),
             tool_call("call-3"),
+            tool_result("call-1"),
+            tool_result("call-2", ResultStatus.REFUSED),
             tool_result("call-3"),
             ShieldDecision("call-1", Decision.REPLAY, True, "already done", key, 1),
             ShieldDecision("call-3", Decision.RUN, True, "new", key, 1),
-            model_usage("u1", "synthetic-model-small", cost_microusd=9),
         )
         items = usage_from_events(events, table_at_start())
         assert items is not None
@@ -272,6 +277,127 @@ class UsageEventsTest(unittest.TestCase):
             ("u1", None),
             ("tool-call-3", "call-3"),
         ])
+
+    def test_parallel_calls_from_one_turn_are_known(self) -> None:
+        events = events_of(
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1", "m2", "m3"),
+                input_tokens=1000,
+                output_tokens=0,
+            ),
+            tool_call("call-1", model_call_id="m1"),
+            tool_call("call-2", model_call_id="m2"),
+            tool_call("call-3", model_call_id="m3"),
+            tool_result("call-1"),
+            tool_result("call-2"),
+            tool_result("call-3"),
+        )
+        items = usage_from_events(events, table_at_start())
+        assert items is not None
+        self.assertEqual(
+            [(item.id, item.kind, item.call_id, item.cost_microusd) for item in items],
+            [
+                ("u1", "model", None, 1000),
+                ("tool-call-1", "tool", "call-1", 500),
+                ("tool-call-2", "tool", "call-2", 500),
+                ("tool-call-3", "tool", "call-3", 500),
+            ],
+        )
+        self.assertIsNone(usage_problem(events, table_at_start()))
+
+    def test_missing_model_turn_after_result_or_message_is_unknown(self) -> None:
+        two_rounds = events_of(
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1",),
+                input_tokens=1000,
+                output_tokens=0,
+            ),
+            tool_call("call-1", model_call_id="m1"),
+            tool_result("call-1"),
+            tool_call("call-2"),
+            tool_result("call-2"),
+        )
+        self.assertIsNone(usage_from_events(two_rounds, table_at_start()))
+        reason = usage_problem(two_rounds, table_at_start())
+        assert reason is not None
+        self.assertIn("call-2", reason)
+        after_message = events_of(
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1",),
+                input_tokens=1000,
+                output_tokens=0,
+            ),
+            tool_call("call-1", model_call_id="m1"),
+            Message("message-1", Role.AGENT, Payload.of("next")),
+            tool_call("call-2"),
+            tool_result("call-2"),
+        )
+        self.assertIsNone(usage_from_events(after_message, table_at_start()))
+        message_reason = usage_problem(after_message, table_at_start())
+        assert message_reason is not None
+        self.assertIn("call-2", message_reason)
+        complete = events_of(
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1",),
+                input_tokens=1000,
+                output_tokens=0,
+            ),
+            tool_call("call-1", model_call_id="m1"),
+            tool_result("call-1"),
+            model_usage(
+                "u2",
+                "synthetic-model-small",
+                chose=("m2",),
+                input_tokens=1000,
+                output_tokens=0,
+            ),
+            tool_call("call-2", model_call_id="m2"),
+            tool_result("call-2"),
+        )
+        self.assertIsNotNone(usage_from_events(complete, table_at_start()))
+        self.assertIsNone(usage_problem(complete, table_at_start()))
+
+    def test_gap_and_lost_events_make_usage_unknown(self) -> None:
+        events = events_of(
+            tool_call("call-1", model_call_id="m1"),
+            tool_result("call-1"),
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1",),
+                input_tokens=10,
+                output_tokens=0,
+            ),
+        )
+        self.assertIsNotNone(usage_from_events(events, table_at_start()))
+        gap = [event for event in events if event.seq != 2]
+        self.assertIsNone(usage_from_events(gap, table_at_start()))
+        gap_reason = usage_problem(gap, table_at_start())
+        assert gap_reason is not None
+        self.assertIn("sequence", gap_reason)
+        lost = [
+            *events,
+            Event(
+                "org-synthetic",
+                "project-synthetic",
+                "run-events",
+                5,
+                2000,
+                RunEnded(RunOutcome.COMPLETED, lost_events=1),
+            ),
+        ]
+        self.assertIsNone(usage_from_events(lost, table_at_start()))
+        lost_reason = usage_problem(lost, table_at_start())
+        assert lost_reason is not None
+        self.assertIn("lost", lost_reason)
 
     def test_no_model_turn_means_unknown_usage(self) -> None:
         events = events_of(tool_call("call-1"), tool_result("call-1"))
