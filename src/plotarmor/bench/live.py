@@ -59,7 +59,9 @@ class ModelAgent(InProcessAgent):
             usage = tuple(
                 ModelUsage(
                     f"usage-{number}",
-                    turn.model_id or str(about["model"]),
+                    # The name that was asked for, which is the one with a price. What the provider
+                    # calls the model in its answers is kept with the money, and shown if it differs.
+                    str(about["model"]),
                     turn.usage.input_tokens,
                     turn.usage.output_tokens,
                     turn.usage.cached_input_tokens,

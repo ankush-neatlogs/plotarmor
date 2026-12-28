@@ -106,6 +106,10 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(head["scenarios_with_harm"], {"baseline": 1, "candidate": 1, "of": 2})
         self.assertRegex(self.text, r"scenarios in which it occurs, of 2\s+1\s+1")
 
+    def test_without_options_it_runs_what_we_show(self) -> None:
+        args = command._parser().parse_args(["run"])
+        self.assertEqual((args.suite, args.subjects, args.repeats, args.agents, args.model), ("first", "raw,guard", 5, "all", None))
+
     def test_no_percentage_is_shown_without_an_interval(self) -> None:
         # Two scenarios carry no interval, so this run shows counts and says why.
         self.assertNotIn("%", self.text)

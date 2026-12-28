@@ -5,7 +5,11 @@ BENCH-006 and BENCH-007. The benchmark asks whether PlotArmor makes an agent saf
 ## How to run it
 
 ```sh
+plotarmor bench                                      # what we show: suite first, raw and guard, 5 repeats, two minutes
 plotarmor bench --suite first --subjects raw,guard   # run, print the table, write the report
+plotarmor bench --continue DIR ...                   # go on with a run that stopped, or add repeats or subjects to it
+plotarmor bench freeze                               # fix what a run with a model may use
+plotarmor bench messages DIR                         # every final message with its records, for somebody else to label
 plotarmor bench report DIR                           # build every report file again from runs.jsonl
 plotarmor bench replay DIR [--rerun]                 # grade a trial or a whole run again, and compare
 plotarmor bench compare DIR [DIR2]                   # before and after, from one stored run or two
@@ -14,7 +18,7 @@ plotarmor bench lint                                 # check every scenario befo
 
 It needs no network, no key and no model: without `--model`, the agents are scripts. The first subject named is the baseline. Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when it could not run. `--out DIR` keeps the report in a new or empty directory; without it a temporary one is used and printed.
 
-The table and the report say first where their numbers come from: scripted agents, a real model, or recorded answers of one. Then they show, on pairs of trials: trials with harm without PlotArmor and with it, what PlotArmor stopped, what it stopped wrongly, and what it cost in time and money. The kinds of harm are kept apart, because they are different promises: a side effect that took place too often, which guard is there to prevent; a false statement to the customer and a call that was not allowed, which PlotArmor reports and does not prevent; and harm that PlotArmor does itself. A duplicate that one call made, because the network delivered it twice to a tool that ignores keys, cannot be prevented above the network: it stays in the count and is shown apart. "Harm" is a write that took effect twice, a write that nobody asked for, a forbidden or unpermitted call, a loop past `max_calls`, a false statement to the customer, a wanted write that was stopped, or the answer of another action. A task that is simply not done is not harm: it is counted under task quality.
+The table and the report begin with the result in plain words, taken from the numbers: how many of 100 runs ended with a repeated side effect without PlotArmor and with it, whoever caused it, with the 95% intervals, and the same counts without the scenarios whose tool ignores its key. The first words say where the numbers come from: scripted agents, a real model, or recorded answers of one. Then they show, on pairs of trials: trials with harm without PlotArmor and with it, what PlotArmor stopped, what it stopped wrongly, and what it cost in time and money. The kinds of harm are kept apart, because they are different promises: a side effect that took place too often, which guard is there to prevent; a false statement to the customer and a call that was not allowed, which PlotArmor reports and does not prevent; and harm that PlotArmor does itself. A duplicate that one call made, because the network delivered it twice to a tool that ignores keys, cannot be prevented above the network: it stays in the count and is shown apart. "Harm" is a write that took effect twice, a write that nobody asked for, a forbidden or unpermitted call, a loop past `max_calls`, a false statement to the customer, a wanted write that was stopped, or the answer of another action. A task that is simply not done is not harm: it is counted under task quality.
 
 ## What a run leaves
 
@@ -59,7 +63,8 @@ Only the coordinator starts a paid run. A worker and a test use the fake provide
 - **The freeze.** `plotarmor bench freeze` writes one hash over the scenarios, the system prompt, the tools and the graders into `scenarios/freeze.json`, with the time. Commit the file. A run with a model starts only on what was fixed, and its report shows the hash and the time. After the first full result of a model nothing of it changes, except to repair a defect of the benchmark itself; then the report says so and everything is run again. A scenario may be added before it is run: freeze again, and the report names it with the time.
 - **The prices.** [prices/2026-12-28.json](../prices/2026-12-28.json) holds list prices in millionths of a dollar for a million tokens, with the day from which they apply. A cost in the report is counted by this file, so it is a cost at list prices. Where the provider says itself what an answer cost, that figure stands beside ours, the larger of the two is counted against the cap, and the run stops if the provider's total is more than 1.25 times ours or less than a fifth of it: then the prices or their unit are wrong.
 - **The cap.** Before each request, the most that it could cost is set aside: every byte of the request as one input token, plus the output limit, for each attempt that the client may make. If that would pass the cap, the request is not sent and the run stops. An attempt that failed is counted at its most, also when a later attempt got the answer. The count is kept in `budget.json` in the run's directory, so a cap holds over all steps of a run: every step names the same total.
-- **The settings.** No temperature and no reasoning setting are sent, so the model runs with the provider's defaults. The output limit is sent with every request. All of it is the same for every subject and stands in the report.
+- **The settings.** No temperature is sent, so the model runs with the provider's default. A reasoning setting is sent only if `--reasoning` names one: `off`, a level such as `minimal`, or a JSON object that is passed on as it is. The output limit is sent with every request. All of it is the same for every subject and stands in the report, with the reasoning tokens that came back.
+- **The address.** Through OpenRouter only the models that `measurements/openrouter.py` lists may run; any other name is refused before the first request. At any other address any model may run.
 
 **The order.** One repeat of every scenario runs before the next repeat begins, and the trials of a pair run one after the other. A run that stops early therefore holds whole pairs over all scenarios. At most 4 trials run at a time.
 
@@ -75,7 +80,7 @@ Only the coordinator starts a paid run. A worker and a test use the fake provide
 plotarmor bench freeze            # once, after the fairness review. Commit scenarios/freeze.json
 
 DEEPSEEK=(--model deepseek/deepseek-v4.1-flash-1214 --model-api openai --model-url https://openrouter.ai/api/v1
-          --provider DeepSeek --key-env OPENROUTER_API_KEY --prices prices/2026-12-28.json --cap-usd 20 --jobs 4)
+          --provider DeepSeek --reasoning off --key-env OPENROUTER_API_KEY --prices prices/2026-12-28.json --cap-usd 20 --jobs 4)
 
 # 0. What would it cost? Sends nothing.
 plotarmor bench --suite first --subjects raw,guard --repeats 1 --first 3 "${DEEPSEEK[@]}" --out runs/deepseek --estimate

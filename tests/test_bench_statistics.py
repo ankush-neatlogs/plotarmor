@@ -281,6 +281,33 @@ class Report(unittest.TestCase):
         self.assertEqual(sorted(holm["family"]), ["harm", "recovery", "repeated", "stability", "success"])
         self.assertEqual(set(holm["adjusted"].values()), {5 * 2 / 64})
 
+    def test_the_first_lines_say_the_result_in_plain_words_taken_from_the_numbers(self) -> None:
+        first, second, third = self.report["headline"]["sentences"]
+        self.assertEqual(
+            first,
+            "Scripted agents, not a model. Without PlotArmor, 13 of 100 runs ended with a repeated side effect, whoever caused it. "
+            "With PlotArmor's guard, none of 90 did.",
+        )
+        self.assertEqual(
+            second,
+            "95% intervals over the 18 scenarios: without, 13.3% (3.7% to 24.8%), in 6 of 18 scenarios; with, none in 90 trials: below 15.3%, "
+            "or below 3.3% if all trials are independent. The difference is -13.3 points (-24.8 to -3.7), p = 0.031; after correction, p = 0.156.",
+        )
+        # The scenario whose tool ignores its key has harm on raw in this run, so the line without it has 10 of 85.
+        self.assertEqual(third, "Without the 1 scenarios whose tool ignores its key (s02@1): 10 of 85 runs without PlotArmor and 0 of 85 with it.")
+        self.assertTrue(self.text.startswith(first[:60]))
+        self.assertIn(first, self.markdown.replace("**", ""))
+        self.assertIn("Without PlotArmor, 13 of 100 runs ended with a repeated side effect", self.page)
+
+    def test_a_repeat_that_is_left_with_guard_is_named_with_its_cause(self) -> None:
+        # One scenario keeps its repeat with guard, and each of them was made by one call that was delivered twice.
+        below = run(measures=lambda scenario, repeat: {"duplicate_effects": 1, "duplicates_below": 1} if scenario == 0 else {})
+        for one in below:
+            if one["subject"] == "guard" and one["scenario"] == "s00@1":
+                one["measures"].update({"duplicate_effects": 1, "duplicates_below": 1})
+        first = built(below, manifest())["headline"]["sentences"][0]
+        self.assertIn("With PlotArmor's guard, 6 of 100 did, all in 1 scenario where the network itself delivers a call twice, below PlotArmor.", first)
+
     def test_the_gates_are_listed_with_their_reasons(self) -> None:
         self.assertIn("Gates: WARN. 2 relative gates cannot tell.", self.text)
         self.assertIn("passed task success: The whole 95% interval 0.03685 to 0.2477 is at least -0.02.", self.text)

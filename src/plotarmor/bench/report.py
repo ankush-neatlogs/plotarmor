@@ -120,6 +120,7 @@ def glance(manifest: Mapping[str, Any], records: Sequence[Mapping[str, Any]]) ->
             "failed_attempts": cap["failed_attempts"],
             "output_tokens": cap.get("output_tokens"),
             "reasoning_tokens": cap.get("reasoning_tokens"),
+            "answered_as": cap.get("answered_as", []),
         },
         "invalid": {
             "count": len(invalid),
@@ -163,6 +164,9 @@ def glance_lines(report: Mapping[str, Any]) -> list[str]:
         if cost["failed_attempts"]:
             text += f" {cost['failed_attempts']} requests failed and were sent again; each is counted at the most that it could have cost."
         lines.append(text)
+        other = [name for name in cost.get("answered_as", ()) if model and name != model["model"]]
+        if other:
+            lines.append(f"The run asked for {model['model']}, and the provider names the model in its answers as {', '.join(other)}.")
         if cost.get("output_tokens"):
             lines.append(f"Reasoning tokens that came back: {cost['reasoning_tokens']:,} of {cost['output_tokens']:,} output tokens, over all steps.")
     invalid = found["invalid"]

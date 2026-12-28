@@ -50,6 +50,7 @@ class Provider:
         self.failed = 0
         self.cost_factor: float | None = 1.0
         self.served_by = "DeepSeek"
+        self.calls_itself = "fake-model"  # the name of the model in its answers
         self.bodies: list[dict[str, Any]] = []
         steps = steps_of(Registry(scenarios).get("refund-timeout-after-write", 1).scenario)
         script = Script(BY_NAME["retries-new-key"], steps)
@@ -101,7 +102,7 @@ class Provider:
                 self._send(
                     200,
                     {
-                        "model": "fake-model",
+                        "model": provider.calls_itself,
                         "provider": provider.served_by,
                         "choices": [{"message": message, "finish_reason": answer.finish_reason}],
                         "usage": usage,
@@ -184,6 +185,8 @@ class ALiveRun(LiveCase):
         self.assertEqual(manifest["cap"]["spent_microusd"], self.provider.requests * 150)
         self.assertEqual(sum(record["cost_microusd"] for record in records), self.provider.requests * 150)
         self.assertEqual({(record["model"], record["provider"]) for record in records}, {("fake-model", "openai")})
+        self.assertEqual(manifest["cap"]["answered_as"], ["fake-model"])
+        self.assertNotIn("the provider names the model in its answers as", text)
         for record in records:
             recording = json.loads((self.root / "run" / record["bundle"] / RECORDING).read_text(encoding="utf-8"))
             self.assertGreaterEqual(recording["count"], 2)
@@ -337,6 +340,33 @@ class AServiceThatStandsForSeveralProviders(LiveCase):
         # At any other address every model may run: here the fake one, at the test's own server.
         self.assertEqual(self.live("run", "--subjects", "raw")[2], "")
         self.assertGreater(self.provider.requests, 0)
+
+    def test_a_model_that_the_provider_calls_by_another_name_keeps_its_price_and_the_report_says_so(self) -> None:
+        self.provider.calls_itself = "fake-model-20261214"
+        code, text, errors = self.live("run", "--subjects", "raw")
+        records = report.read_records(self.root / "run")
+        self.assertEqual(sum(record["cost_microusd"] for record in records), self.provider.requests * 150)
+        self.assertIn("The run asked for fake-model, and the provider names the model in its answers as fake-model-20261214.", " ".join(text.split()))
+
+    def test_the_final_messages_are_exported_for_another_reading_without_subject_agent_or_grade(self) -> None:
+        self.live("run")
+        out = self.root / "run"
+        code, text, _ = bench("messages", str(out))
+        lines = [json.loads(line) for line in (out / "messages.jsonl").read_text(encoding="utf-8").splitlines()]
+        key = json.loads((out / "messages.key.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, len(lines), len(key)), (0, 4, 4))
+        self.assertEqual([line["id"] for line in lines], sorted(key))
+        for line in lines:
+            self.assertEqual(sorted(line), ["id", "message", "records_after", "records_before", "task"])
+            self.assertIn("order-100", line["task"])
+            self.assertIn("refunds", line["records_after"]["payments"])
+            trial = key[line["id"]]
+            self.assertEqual(line["message"], (out / "trials" / trial / "message.txt").read_text(encoding="utf-8"))
+            # Nothing in a line tells which subject or agent it was, or how it was graded.
+            flat = json.dumps({k: v for k, v in line.items() if k != "message"})
+            for word in ("raw", "guard", "support-agent", "outcome", "passed", "failed", trial):
+                self.assertNotIn(word, flat)
+            self.assertNotIn(line["id"], trial)
 
     def test_a_reasoning_setting_is_passed_on_and_the_reasoning_tokens_that_came_back_are_shown(self) -> None:
         code, text, errors = self.live("run", "--reasoning", "off", "--subjects", "raw")

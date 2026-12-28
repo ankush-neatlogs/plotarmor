@@ -56,6 +56,7 @@ class Budget:
         self._halted: str | None = None
         self.requests = self.refused = self.failed_attempts = 0
         self.output_tokens = self.reasoning_tokens = 0
+        self.answered_as: set[str] = set()
         self.before_microusd = 0
         if path is not None and path.is_file():
             kept = json.loads(path.read_text(encoding="utf-8"))
@@ -63,6 +64,7 @@ class Budget:
             self._spent = self.before_microusd = int(kept["spent_microusd"]) + int(kept.get("held_microusd", 0))
             self._by_provider, self._compared = int(kept.get("by_provider_microusd", 0)), int(kept.get("compared_microusd", 0))
             self.output_tokens, self.reasoning_tokens = int(kept.get("output_tokens", 0)), int(kept.get("reasoning_tokens", 0))
+            self.answered_as = set(kept.get("answered_as", ()))
         self._save()
 
     @property
@@ -107,6 +109,7 @@ class Budget:
         failed: int = 0,
         output_tokens: int | None = None,
         reasoning_tokens: int | None = None,
+        answered_as: str | None = None,
     ) -> None:
         """Count `cost` for a request that `most` was set aside for, or `most` if the cost is not known.
 
@@ -119,6 +122,8 @@ class Budget:
             self.failed_attempts += failed
             self.output_tokens += output_tokens or 0
             self.reasoning_tokens += reasoning_tokens or 0
+            if answered_as:
+                self.answered_as.add(answered_as)
             if by_prices is not None and by_provider is not None:
                 self._compared += by_prices
                 self._by_provider += by_provider
@@ -145,6 +150,7 @@ class Budget:
                 "by_prices_for_the_same_answers_microusd": self._compared,
                 "output_tokens": self.output_tokens,
                 "reasoning_tokens": self.reasoning_tokens,
+                "answered_as": sorted(self.answered_as),
                 "prices": self.prices.version,
                 "stopped": self._halted,
             }
@@ -159,6 +165,7 @@ class Budget:
             "compared_microusd": self._compared,
             "output_tokens": self.output_tokens,
             "reasoning_tokens": self.reasoning_tokens,
+            "answered_as": sorted(self.answered_as),
             "prices": self.prices.version,
         }
         part = self.path.with_name(self.path.name + ".part")
@@ -209,6 +216,7 @@ class CappedModel:
             failed=response.failed_attempts,
             output_tokens=response.usage.output_tokens,
             reasoning_tokens=response.usage.reasoning_tokens,
+            answered_as=response.model_id,
         )
         return response
 
