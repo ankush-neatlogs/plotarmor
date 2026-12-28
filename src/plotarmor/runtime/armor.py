@@ -14,7 +14,7 @@ from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, why_no_run
-from plotarmor.runtime.store import SqliteEventStore, read_work
+from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
 from plotarmor.runtime.tools import Binder, Declared, check_function, describe
 from plotarmor.schema import AgentVersion, Event, FaultPlan, Mode, Plane, Request, RunContext, ToolDef
 
@@ -237,6 +237,11 @@ class Armor:
     def read(self, run_id: str) -> list[Event]:
         """The stored events of a run and of its sub-agents."""
         return list(read_work(self.events, self._context.org_id, self._context.project_id, run_id))
+
+    def read_earlier(self, run_id: str) -> list[Event]:
+        """The events of other runs that made a write which this run was answered with, such as the
+        run before a restart. Give them to `to_run` as `earlier`."""
+        return list(read_earlier(self.events, self.read(run_id)))
 
     def _new_context(
         self,

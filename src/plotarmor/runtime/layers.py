@@ -12,7 +12,7 @@ from typing import Any
 
 from plotarmor.interfaces import Flow, Invocation, Layer, Next, WriteRefused
 from plotarmor.runtime.log import StoredRunLog
-from plotarmor.runtime.payloads import arguments_payload, error_info, parse_record, payload
+from plotarmor.runtime.payloads import error_info, field_of, payload
 from plotarmor.schema import (
     Body,
     Decision,
@@ -90,7 +90,7 @@ def _call(call: Invocation) -> ToolCall:
         call.call_id,
         tool.name,
         tool.version,
-        arguments_payload(call.arguments, tool.redact),
+        payload(dict(call.arguments), tool.redact),
         idempotency_key=str(key) if key is not None and str(key).strip() else None,
         model_call_id=getattr(about, "model_call_id", None),
         retry_of=getattr(about, "retry_of", None),
@@ -102,7 +102,7 @@ def _success(call: Invocation, result: Any, ms: int) -> ToolResult:
     tool = call.tool.definition
     effect_id = None
     if tool.effect_id_field is not None and tool.effect_id_field not in tool.redact:
-        found = (parse_record(result) or {}).get(tool.effect_id_field)
+        found = field_of(result, tool.effect_id_field)
         if isinstance(found, (str, int)) and not isinstance(found, bool) and str(found).strip():
             effect_id = str(found)
     return ToolResult(
