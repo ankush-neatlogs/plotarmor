@@ -404,6 +404,45 @@ class GuardFailureTest(ModeCase):
             self.assertEqual(refund("order-1"), "an old answer")
         self.assertEqual(self.ledger, [])
 
+    def test_the_shield_may_read_and_wait_before_it_decides(self) -> None:
+        found: list[Any] = []
+
+        def looks(call: Invocation) -> Flow:
+            found.append((yield Do(lambda: "effect")))
+            yield Sleep(0.001)
+            return (yield Next(call))
+
+        self.use(shield_that(looks))
+        armor, refund = self.refunds("guard")
+
+        async def send(to: str) -> str:
+            return to
+
+        tool = armor.tool(send, side_effect="write")
+        with armor.run():
+            self.assertIs(refund("order-1"), self.ledger[0])
+            self.assertEqual(asyncio.run(tool("a")), "a")
+        self.assertEqual(found, ["effect", "effect"])
+
+    def test_a_call_that_is_cancelled_while_the_shield_waits(self) -> None:
+        self.use(shield_that(waits))
+        armor, _ = self.refunds("guard")
+        ran = []
+
+        async def send(to: str) -> None:
+            ran.append(to)
+
+        tool = armor.tool(send, side_effect="write")
+
+        async def agent() -> None:
+            with armor.run():
+                await asyncio.wait_for(tool("a"), 0.01)
+
+        with self.assertRaises(TimeoutError):
+            asyncio.run(agent())
+        self.assertEqual(ran, [])
+        self.assertIs(self.bodies("tool_result")[0].status, ResultStatus.CANCELLED)
+
     def test_work_that_has_not_ended_is_not_stored_as_done(self) -> None:
         armor, _ = self.refunds("guard")
 
