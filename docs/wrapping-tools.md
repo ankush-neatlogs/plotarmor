@@ -76,6 +76,8 @@ def send_letter(to: str) -> str:
     return f"Sent as letter-{len(sent)}"
 ```
 
+`read_back` can run in another thread than the tool. A database connection that only works in the thread that made it, as in SQLite, has to be opened anew in each `read_back`.
+
 Every record needs an id of its own. If a target system uses an id again, for example a fake one in memory that was restarted, guard mode takes the new record for the old one. `Armor.local` forgets with it.
 
 `ToolDef` in [tool.py](../src/plotarmor/schema/tool.py) explains every field. For tools from elsewhere: `armor.wrap(tools, {"search": {"side_effect": "read"}})`.

@@ -2,16 +2,22 @@
 
 An AI agent refunds a customer. The refund is made, but the answer gets lost, so the agent tries again. Now the customer has two refunds, and the agent reports one.
 
-PlotArmor sits between an agent and its tools. It records every call, checks in the target system what really happened, and says PASS, WARN or BLOCK with its reasons. In guard mode it also stops the second refund, and gives the agent the answer of the first.
+PlotArmor sits between an agent and its tools. It records every call, checks in the target system what really happened, and gives a verdict with its reasons:
+
+- **PASS:** everything that was checked is proven.
+- **WARN:** what must be right is proven. Something else is not known, such as the cost.
+- **BLOCK:** something that must be right is wrong, or not proven.
+
+In guard mode it also stops the second refund, and gives the agent the answer of the first.
 
 It is for developers whose agents do things that cannot be undone: payments, emails, tickets, records. It wraps ordinary Python functions, before you hand them to your agent or its framework.
 
 ## See it in two minutes
 
-You need macOS or Linux, `git`, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. The repository is private for now: ask the GitHub user `ankush-neatlogs` for access.
+You need macOS or Linux, [`gh`](https://cli.github.com) (the command line of GitHub), and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. The repository is private for now: ask the GitHub user `ankush-neatlogs` for access, and run `gh auth login` with the account that got it.
 
 ```sh
-git clone https://github.com/ankush-neatlogs/plotarmor.git
+gh repo clone ankush-neatlogs/plotarmor
 cd plotarmor
 uv venv --python 3.13 .venv
 uv pip install -e .
@@ -66,7 +72,7 @@ The numbers, the verdicts and the story are read from the ledger and the recorde
 
 ## Use it with your own tool
 
-**[The quickstart](docs/quickstart.md) takes 15 minutes.** You wrap a tool that reads and one that writes, see a double write happen, see PlotArmor stop it, and get a verdict that says what to do.
+**[The quickstart](docs/quickstart.md)** takes about 15 minutes, and your first own tool about 25 more. You wrap a tool that reads and one that writes, see a double write happen, see PlotArmor stop it, and get a verdict that says what to do.
 
 [Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, what it costs, and what is not covered.
 

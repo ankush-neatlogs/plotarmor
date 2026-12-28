@@ -1,15 +1,15 @@
-# Quickstart: stop a double write in 15 minutes
+# Quickstart: stop a double write
 
-You wrap two tools, one that reads and one that writes. You see an agent do the same write twice, you see PlotArmor stop it, and you get a verdict on the run with its reasons. Then you do the same with a tool of your own.
+You wrap two tools, one that reads and one that writes. You see an agent do the same write twice, you see PlotArmor stop it, and you get a verdict on the run with its reasons. Then you do the same with a tool of your own. Plan 15 minutes for the example, and about 25 more for your first own tool.
 
-You need macOS or Linux, `git`, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. No key, no account and no model: a small function plays the agent.
+You need macOS or Linux, [`gh`](https://cli.github.com) (the command line of GitHub), and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. No key, no account and no model: a small function plays the agent.
 
 ## 1. Install
 
-The repository is private for now: ask the GitHub user `ankush-neatlogs` for access. Then:
+The repository is private for now: ask the GitHub user `ankush-neatlogs` for access, and run `gh auth login` with the account that got it. "Not found" means that `gh` uses another account. Then:
 
 ```sh
-git clone https://github.com/ankush-neatlogs/plotarmor.git
+gh repo clone ankush-neatlogs/plotarmor
 cd plotarmor
 uv venv --python 3.13 .venv
 uv pip install -e .
@@ -163,14 +163,16 @@ Wrap your function in the same way. For a tool that writes, answer these questio
 
 | Setting | Question | Without it |
 |---|---|---|
-| `side_effect` | Does it only `"read"`, or does it `"write"`? | It is not protected. Guard mode says so when you wrap it |
-| `identity_fields` | Which arguments say what is acted on? For an email the recipient, for a refund the order | It is not protected |
+| `side_effect` | Does it only `"read"`, or does it `"write"`? | Nothing about it can be proven, so no run gets a PASS. Guard mode says so when you wrap it |
+| `identity_fields` | Which arguments say what is acted on? For an email the recipient, for a refund the order | It is not protected. Guard mode says so too |
 | `content_fields` | Which arguments must be the same in a second try? The amount, the subject | Another amount counts as the same write, and gets the first answer |
-| `timeout_ms` | How long can one call still be writing at most? | You cannot set `identity_fields` |
+| `timeout_ms` | How long can one call still be writing at most? | `identity_fields` is refused: it needs `timeout_ms` in the same place |
 | `effect_id_field` | Which field of the answer names the new record? | A record cannot be matched with its call |
 | `read_back` | How do you list all records with this identity in the target system itself? | After a lost answer, a second try is refused instead of answered |
 
-`read_back` gets the identity, such as `{"customer_id": "customer-7"}`, and returns a list of records as dicts, with the same names as the arguments and the answer of the tool. If the tool returns something else than a dict, see [wrapping-tools.md](wrapping-tools.md#say-what-a-tool-does).
+Several fields go in a tuple: `content_fields=("pickup_time", "seats")`.
+
+`read_back` gets the identity, such as `{"customer_id": "customer-7"}`, and returns a list of records as dicts, with the same names as the arguments and the answer of the tool. It can run in another thread than the tool, so open a new database connection in each `read_back`. If the tool returns something else than a dict, see [wrapping-tools.md](wrapping-tools.md#say-what-a-tool-does).
 
 Then change four places in `shop.py`:
 
@@ -189,6 +191,8 @@ When it works, leave out `faults`: that part only breaks the first call on purpo
 |---|---|---|
 | `... was called outside a run` | The call was not inside the `with` block, so PlotArmor does not know which work it belongs to | Start the agent inside `with armor.run(...) as run:`. In a thread pool, submit `run.bind(function)` |
 | `... is not protected` | Guard mode cannot tell if a call repeats another one | Add the line that the message shows |
+| `... say that it writes` | It is protected, but nothing about it can be proven | Add `side_effect="write"` |
+| `... names ..., which is not an argument` | A field name is misspelled | Take one from the list in the message |
 | `read_back returned a record without ...` | The record has other names than the arguments | Return dicts with the names of the arguments and of `effect_id_field` |
 | `read_back failed with ...` | Your function raised an error | The message names the file and the line |
 | `run ... is still going` | `armor.check(run)` stands inside the `with` block | Move it below the block |

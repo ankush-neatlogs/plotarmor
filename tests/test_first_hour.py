@@ -2,7 +2,7 @@
 
 Every block of commands runs in a shell, every program is saved under the name that the page gives it,
 and every output that a page shows is compared with the real one. Only the clone comes from this
-checkout and not from GitHub: git is told so, and the command stays as it is.
+checkout and not from GitHub: a small `gh` in the PATH does that, and the command stays as it is.
 """
 
 from __future__ import annotations
@@ -37,11 +37,14 @@ class FirstHourTest(unittest.TestCase):
                 (origin / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, origin / name)
         self.env = {name: value for name, value in os.environ.items() if name in ("PATH", "HOME", "TMPDIR", "LANG")}
-        self.env |= {
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": f"url.file://{origin.parent}/.insteadOf",
-            "GIT_CONFIG_VALUE_0": "https://github.com/ankush-neatlogs/",
-        }
+        gh = self.home / "bin" / "gh"
+        gh.parent.mkdir()
+        gh.write_text(
+            '#!/bin/sh\n[ "$*" = "repo clone ankush-neatlogs/plotarmor" ] || exit 1\n'
+            f"exec git clone -q file://{origin} plotarmor\n"
+        )
+        gh.chmod(0o755)
+        self.env["PATH"] = f"{gh.parent}{os.pathsep}{self.env['PATH']}"
         who = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
         for command in (["init", "-q"], ["add", "-A"], [*who, "commit", "-q", "-m", "clean"]):
             subprocess.run(["git", *command], cwd=origin, check=True, env=self.env, capture_output=True)
