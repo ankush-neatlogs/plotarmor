@@ -21,6 +21,7 @@ from plotarmor.schema import (
     EffectsRead,
     Event,
     EvidenceRef,
+    FaultApplied,
     Message,
     ModelUsage,
     Passport,
@@ -261,6 +262,10 @@ def _tools(work: _Work) -> _Section:
             out.missing.append(f"the start of {call_id}")
         if result.result is not None and result.result.state is PayloadState.NOT_JSON:
             out.missing.append(f"the result of {call_id}, which is not JSON")
+    for event in work.mine:
+        about = getattr(event.body, "call_id", None)
+        if isinstance(event.body, (ShieldDecision, FaultApplied)) and about not in made:
+            out.missing.append(f"the start of {about}")
     out.missing += work.gaps("tool calls")
     if not work.calls and work.end:
         out.cite(work.end, "body.lost_events")

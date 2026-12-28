@@ -4,9 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from plotarmor import __version__
 from plotarmor.contract import RunResult, Status
 from plotarmor.passport.finalize import Receipts, finalize
-from plotarmor.schema import Check, ContractError, Event, Passport, SectionName, SectionState
+from plotarmor.schema import (
+    Check,
+    ClaimName,
+    ClaimReport,
+    ContractError,
+    Event,
+    Passport,
+    SectionName,
+    SectionState,
+)
+from plotarmor.schema.results import link, named
 
 SHOWN = 20  # an assessment names all runs, so a check needs to show only some
 
@@ -35,18 +46,33 @@ def differences(
     return tuple(name for name in old if old[name] != new[name]) + late
 
 
-def check_passports(passports: Sequence[Passport], run_ids: Sequence[str]) -> tuple[Check, ...]:
-    """The checks of the claim `passport`: every run has a final passport, and no section of any has a
-    gap or a conflict. `run_ids` are the covered runs of the window with their sub-agents."""
+def passport_report(
+    org_id: str, project_id: str, passports: Sequence[Passport], run_ids: Sequence[str], created_at_ms: int
+) -> ClaimReport:
+    """The report of the claim `passport` for a window.
+
+    `run_ids` are the covered runs that no other run started. `passports` are theirs and those of all
+    their sub-agents. Every one must be final, and no section may have a gap or a conflict.
+    """
     by_run = {passport.run_id: passport for passport in passports}
-    if len(by_run) != len(passports) or not by_run.keys() <= set(run_ids):
-        raise ContractError("passports", "repeat a run or have one that is not in run_ids")
-    absent = [run_id for run_id in run_ids if run_id not in by_run or not by_run[run_id].final]
-    final = [by_run[run_id] for run_id in run_ids if run_id not in absent]
-    out = [_final(final, absent)]
+    if any((p.org_id, p.project_id) != (org_id, project_id) for p in passports):
+        raise ContractError("passports", "are from another project")
+    needed = list(run_ids)
+    for run_id in needed:  # grows while it is read
+        children = by_run[run_id].child_run_ids if run_id in by_run else ()
+        needed += [child for child in children if child not in needed]
+    if len(by_run) != len(passports) or not by_run.keys() <= set(needed):
+        raise ContractError("passports", "repeat a run, or have one that no covered run started")
+    absent = [run_id for run_id in needed if run_id not in by_run or not by_run[run_id].final]
+    final = [by_run[run_id] for run_id in needed if run_id not in absent]
+    checks = [_final(final, absent)]
     if final:
-        out += [_section(name, final) for name in SectionName]
-    return tuple(out)
+        checks += [_section(name, final) for name in SectionName]
+    draft = ClaimReport(
+        "none", org_id, project_id, ClaimName.PASSPORT, f"passport/{__version__}", tuple(run_ids),
+        tuple(checks), created_at_ms, tuple(link(passport) for passport in final),
+    )  # fmt: skip
+    return named(draft, "report_id", "report-passport")
 
 
 def _final(final: Sequence[Passport], absent: Sequence[str]) -> Check:
