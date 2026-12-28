@@ -2,16 +2,20 @@
 
 A recording is a JSON file:
 
-    {"version": 1, "model": {"api": ..., "model": ...}, "turns": [
+    {"version": 1, "model": {"api": ..., "model": ...}, "edited": false, "count": 1, "digest": ..., "turns": [
         {"sent": 1, "answered": 2, "request": {"messages": [...], "tools": [...]},
          "response": {...}  or  "error": {"kind", "message", "status"}}]}
 
 `sent` and `answered` count the events of the recording. Two turns ran in parallel if one was sent
 before the other was answered. A replay accepts those in any order, and all others only in theirs.
+
+`count` and `digest` show a change by accident. They are no signature: `accept_edit` renews them, and
+sets `edited`, so that nobody takes the result for what a model really said.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -73,30 +77,31 @@ class RecordingClient:
             turn["answered"] = self._clock
             self._turns.append(turn)
             self._turns.sort(key=lambda t: t["sent"])
-            part = self._path.with_name(self._path.name + ".part")
-            part.write_text(self._text(), encoding="utf-8")
-            os.replace(part, self._path)
+            _replace(self._path, self._text())
 
     def _text(self) -> str:
-        data = {"version": RECORDING_VERSION, "model": dict(self._client.about), "turns": self._turns}
-        return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        return _file_text(dict(self._client.about), self._turns, edited=False)
 
 
 class ReplayClient:
-    """Answers from a recording. A request that is not the recorded one raises RecordingMismatch."""
+    """Answers from a recording. A request that is not the recorded one raises RecordingMismatch, and
+    a file that was changed raises ValueError. `edited` tells that a person accepted a change."""
 
     def __init__(self, path: str | Path) -> None:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        version = data.get("version") if isinstance(data, dict) else None
-        if version != RECORDING_VERSION:
-            raise ValueError(f"{path} has version {version!r}, and this code reads {RECORDING_VERSION}. Record it again.")
-        try:
-            self.about: Mapping[str, Any] = data["model"]
-            self._left = [(i + 1, turn, _outcome(turn)) for i, turn in enumerate(data["turns"])]
-            for _, turn, _ in self._left:
-                turn["sent"] + turn["answered"], turn["request"]["messages"], turn["request"]["tools"]
-        except (KeyError, TypeError) as error:
-            raise ValueError(f"{path} is damaged ({type(error).__name__}: {error}). Record it again.") from None
+        data, self._left = _load(Path(path))
+        turns, count = data["turns"], data.get("count")
+        problem = None
+        if count != len(turns):
+            problem = f"{count} turns were recorded and it has {len(turns)}"
+        elif data.get("digest") != _digest(data):
+            problem = "its content does not fit its digest"
+        if problem:
+            raise ValueError(
+                f"{path} was changed after the recording: {problem}. Restore it or record it again. If you "
+                f"edited it on purpose, run: python -m plotarmor.models accept {path}"
+            )
+        self.about: Mapping[str, Any] = data["model"]
+        self.edited: bool = data["edited"]
         self._count = len(self._left)
         self._lock = threading.Lock()
 
@@ -135,7 +140,52 @@ def _is_empty_recording(path: Path) -> bool:
         data = json.loads(path.read_text(encoding="utf-8"))
     except ValueError:
         return False
-    return isinstance(data, dict) and data.get("version") == RECORDING_VERSION and data.get("turns") == []
+    return isinstance(data, dict) and data.get("version") == RECORDING_VERSION and data.get("turns") == [] and data.get("count") == 0
+
+
+def accept_edit(path: str | Path) -> int:
+    """Make a recording that was edited on purpose valid again. Returns its number of turns."""
+    path = Path(path)
+    data, turns = _load(path)
+    _replace(path, _file_text(data["model"], data["turns"], edited=True))
+    return len(turns)
+
+
+def _digest(data: Mapping[str, Any]) -> str:
+    content = [data["version"], data["model"], data["edited"], data["turns"]]
+    return "sha256:" + hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+def _file_text(model: Mapping[str, Any], turns: list[dict[str, Any]], *, edited: bool) -> str:
+    data: dict[str, Any] = {"version": RECORDING_VERSION, "model": model, "edited": edited, "turns": turns}
+    head = {key: data[key] for key in ("version", "model", "edited")}
+    data = {**head, "count": len(turns), "digest": _digest(data), "turns": turns}
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def _replace(path: Path, text: str) -> None:
+    part = path.with_name(path.name + ".part")
+    part.write_text(text, encoding="utf-8")
+    os.replace(part, path)
+
+
+def _load(path: Path) -> tuple[dict[str, Any], list[tuple[int, dict[str, Any], ModelResponse | dict[str, Any]]]]:
+    """The file and its turns with their number and outcome. Checks the form, not the digest."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ValueError(f"{path} is not complete JSON. Record it again.") from None
+    version = data.get("version") if isinstance(data, dict) else None
+    if version != RECORDING_VERSION:
+        raise ValueError(f"{path} has version {version!r}, and this code reads {RECORDING_VERSION}. Record it again.")
+    try:
+        data["model"]["model"], data.setdefault("edited", False)
+        turns = [(i + 1, turn, _outcome(turn)) for i, turn in enumerate(data["turns"])]
+        for _, turn, _ in turns:
+            turn["sent"] + turn["answered"], turn["request"]["messages"], turn["request"]["tools"]
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"{path} is damaged ({type(error).__name__}: {error}). Record it again.") from None
+    return data, turns
 
 
 def _outcome(turn: Mapping[str, Any]) -> ModelResponse | dict[str, Any]:

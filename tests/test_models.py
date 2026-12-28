@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -25,6 +28,7 @@ from plotarmor.models import (
     TokenUsage,
     ToolCall,
 )
+from plotarmor.models.__main__ import main as accept_main
 
 KEY = "synthetic-key-0123456789"
 TOOL = {"name": "look_up", "description": "Look up", "input_schema": {"type": "object", "properties": {}}}
@@ -74,6 +78,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_CONNECT(self) -> None:
+        self.server.seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, None))
+        self.send_error(502)
+
     def log_message(self, *args: Any) -> None:
         pass
 
@@ -84,6 +92,9 @@ def openai_answer(message: dict[str, Any], reason: str = "stop", **more: Any) ->
 
 class HttpModelTest(unittest.TestCase):
     def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
         self.provider = Provider()
         thread = threading.Thread(target=self.provider.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
@@ -98,7 +109,7 @@ class HttpModelTest(unittest.TestCase):
 
     def model(self, api: str = "openai", **settings: Any) -> HttpModel:
         url = f"http://127.0.0.1:{self.provider.server_port}/v1"
-        return HttpModel(ModelSettings(api, "m", url, **{"key_env": "TEST_KEY", **settings}))  # type: ignore[arg-type]
+        return HttpModel(ModelSettings(api, "m", **{"base_url": url, "key_env": "TEST_KEY", **settings}))  # type: ignore[arg-type]
 
     def answer(self, body: Any, status: int = 200, **headers: str) -> None:
         self.provider.answers.append((status, body, {k.replace("_", "-"): v for k, v in headers.items()}))
@@ -234,6 +245,57 @@ class HttpModelTest(unittest.TestCase):
         self.assertNotIn(KEY, text)
         self.assertEqual(json.loads(text)["model"], {"api": "openai", "model": "m", "options": {}})
 
+    def test_a_proxy_never_sees_the_key(self) -> None:
+        proxy = Provider()
+        thread = threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        proxy.answers.append((200, openai_answer({"content": "from the proxy"}), {}))
+        address = f"http://127.0.0.1:{proxy.server_port}"
+        names = ("http_proxy", "https_proxy", "all_proxy")
+        env = {name: address for name in (*names, *map(str.upper, names))} | {"no_proxy": "", "NO_PROXY": ""}
+        with mock.patch.dict(os.environ, env):
+            self.answer(openai_answer({"content": "direct"}))
+            self.assertEqual(self.model().complete([user("Hi")]).text, "direct")
+            self.assertEqual(proxy.seen, [])
+            # https still uses the proxy, which is asked only for a tunnel.
+            error = self.failure(self.model(base_url="https://provider.invalid/v1", retries=0))
+        self.assertEqual(error.kind, "network")
+        self.assertEqual([path for path, _, _ in proxy.seen], ["provider.invalid:443"])
+        self.assertNotIn(KEY, str(proxy.seen))
+
+    def test_no_form_of_the_key_leaves_the_client(self) -> None:
+        def escaped(text: str) -> str:
+            return "".join(f"\\u{ord(c):04x}" for c in text)
+
+        for key in (KEY, "k-1/2"):
+            forms = [key, escaped(key), key[:4] + "***" + key[-4:], key[:4] + "..." + key[-2:], "…" + key[-4:]]
+            for form in forms:
+                with self.subTest(key=key, form=form), mock.patch.dict(os.environ, {"TEST_KEY": key}):
+                    self.provider.answers.clear()
+                    path = self.folder / "run.json"
+                    path.unlink(missing_ok=True)
+                    recorder = RecordingClient(self.model(retries=0), path)
+                    # The body is raw JSON, so that the escapes arrive as such.
+                    self.answer('{"error": {"message": "bad key %s."}}' % form, 400)
+                    self.answer('{"error": "bad key %s."}' % form, 500)
+                    call = {"function": {"name": form, "arguments": '{"%s": ["%s"]}' % (form, form)}}
+                    cut = {"function": {"name": "x", "arguments": '{"a": "%s' % form}}
+                    self.answer(openai_answer({"content": f"It is {form}.", "tool_calls": [call, cut]}))
+                    for _ in range(2):
+                        with self.assertRaises(ModelError) as caught:
+                            recorder.complete([user("Hi")])
+                        self.assertTrue(str(caught.exception).endswith("bad key [key]."), caught.exception)
+                    response = recorder.complete([user("Hi")])
+                    self.assertEqual(response.text, "It is [key].")
+                    self.assertEqual(response.tool_calls[0].arguments, {"[key]": ["[key]"]})
+                    self.assertEqual(response.tool_calls[1].arguments, '{"a": "[key]')
+                    for each in (key, escaped(key), form):
+                        self.assertNotIn(each, path.read_text())
+                        self.assertNotIn(each, str(response))
+
     def test_settings_that_cannot_work_are_refused(self) -> None:
         cases: list[dict[str, Any]] = [
             {"api": "other"},
@@ -341,6 +403,67 @@ class RecordingTest(unittest.TestCase):
             RecordingClient(HttpModel(ModelSettings("openai", "m", key_env="PLOTARMOR_TEST_NO_KEY")), self.path).complete([user("Hi")])
         self.record("one")
         self.assertEqual(ReplayClient(self.path).complete([user("same")], [TOOL]).text, "one")
+
+    def test_a_changed_recording_is_refused_until_the_edit_is_accepted(self) -> None:
+        self.record("one", "two")
+        good = self.path.read_text()
+
+        def change(edit: Any) -> str:
+            data = json.loads(good)
+            edit(data)
+            return json.dumps(data)
+
+        def shorten(data: Any) -> None:
+            data["turns"].pop()
+
+        def reword(data: Any) -> None:
+            data["turns"][1]["response"]["text"] = "2"
+
+        def rename(data: Any) -> None:
+            data["model"]["model"] = "a better one"
+
+        for edit in (shorten, reword, rename):
+            with self.subTest(edit.__name__):
+                self.path.write_text(change(edit))
+                with self.assertRaises(ValueError) as caught:
+                    ReplayClient(self.path)
+                self.assertIn(f"python -m plotarmor.models accept {self.path}", str(caught.exception))
+        self.path.write_text(change(shorten))
+        with self.assertRaisesRegex(ValueError, "2 turns were recorded and it has 1"):
+            ReplayClient(self.path)
+        with self.assertRaises(FileExistsError):
+            RecordingClient(ScriptedClient([]), self.path)
+
+        self.path.write_text(change(reword))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(accept_main(["accept", str(self.path)]), 0)
+        replay = ReplayClient(self.path)
+        self.assertEqual([replay.complete([user("same")], [TOOL]).text for _ in range(2)], ["one", "2"])
+        self.assertTrue(replay.edited)
+
+        # Spaces and the order of the keys are not a change, and half a file cannot be accepted.
+        self.path.write_text(json.dumps(json.loads(good), sort_keys=True))
+        self.assertFalse(ReplayClient(self.path).edited)
+        self.path.write_text(good[:-20])
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(accept_main(["accept", str(self.path)]), 1)
+        self.assertIn("Record it again", said.getvalue())
+        self.assertEqual(self.path.read_text(), good[:-20])
+
+    def test_a_cancelled_request_leaves_a_recording_that_works(self) -> None:
+        def script(messages: list[dict[str, Any]], tools: Any) -> ModelResponse:
+            if messages[0]["content"] == "cancel":
+                raise asyncio.CancelledError
+            return ModelResponse("re: " + messages[0]["content"])
+
+        recorder = RecordingClient(ScriptedClient(script), self.path)
+        recorder.complete([user("a")])
+        with self.assertRaises(asyncio.CancelledError):
+            recorder.complete([user("cancel")])
+        recorder.complete([user("b")])
+        replay = ReplayClient(self.path)
+        self.assertEqual([replay.complete([user(name)]).text for name in "ab"], ["re: a", "re: b"])
+        replay.check_finished()
 
     def test_a_file_that_is_no_recording_is_refused(self) -> None:
         for text in ('{"version": 2}', "[]", '{"version": 1, "model": {}, "turns": [{}]}'):

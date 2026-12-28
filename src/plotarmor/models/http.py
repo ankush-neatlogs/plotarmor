@@ -5,12 +5,13 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from .client import Message, ModelError, ModelResponse, TokenUsage, ToolCall, ToolSchema
@@ -71,7 +72,11 @@ class HttpModel:
         path = "/chat/completions" if settings.api == "openai" else "/messages"
         self._url = (settings.base_url or base_url).rstrip("/") + path
         self._key_env = key_env if settings.key_env is None else settings.key_env
-        self._opener = urllib.request.build_opener(_NoRedirect)
+        handlers: list[Any] = [_NoRedirect]
+        if urllib.parse.urlsplit(self._url).scheme == "http":
+            # A proxy would read the key of a plain request. For https it only sees a tunnel.
+            handlers.append(urllib.request.ProxyHandler({}))
+        self._opener = urllib.request.build_opener(*handlers)
 
     @property
     def about(self) -> Mapping[str, Any]:
@@ -84,11 +89,13 @@ class HttpModel:
             **(_to_openai(messages, tools) if openai else _to_anthropic(messages, tools)),
             **self.settings.options,
         }
-        data = self._post(json.dumps(body).encode())
+        key = self._key()
+        data = self._post(json.dumps(body).encode(), key)
         try:
             # A server that leaves out the id of a call gets one that no other turn has.
             spare = f"call_{len(messages)}"
-            return _from_openai(data, spare) if openai else _from_anthropic(data, spare)
+            response = _from_openai(data, spare) if openai else _from_anthropic(data, spare)
+            return _hide_in_response(key, response)
         except (KeyError, IndexError, TypeError, AttributeError, ValueError):
             pass
         raise ModelError("bad_response", f"The answer of the provider does not have the form of the {self.settings.api} API.")
@@ -104,8 +111,7 @@ class HttpModel:
             raise ModelError("no_key", f"{self._key_env} holds characters that an API key cannot have.")
         return key
 
-    def _post(self, body: bytes) -> Any:
-        key = self._key()
+    def _post(self, body: bytes, key: str) -> Any:
         headers = {"Content-Type": "application/json", "User-Agent": "plotarmor"}
         if self.settings.api == "anthropic":
             headers["anthropic-version"] = "2023-06-01"
@@ -129,9 +135,7 @@ class HttpModel:
         seconds = self.settings.timeout_s
         try:
             with self._opener.open(request, timeout=seconds) as response:
-                text = response.read().decode()
-            # The provider should never send the key back. If it does, it stops here.
-            return json.loads(_hide(key, text)), None
+                return json.loads(response.read()), None
         except urllib.error.HTTPError as error:
             with error:
                 return _http_error(error, key)
@@ -143,9 +147,38 @@ class HttpModel:
             return ModelError("bad_response", "The answer of the provider is not JSON."), None
 
 
-def _hide(key: str, text: str) -> str:
-    # A short one is a placeholder for a local server, such as "ollama", and can be part of a real answer.
-    return text.replace(key, "[key]") if len(key) >= 12 else text
+def _hide(key: str, value: Any) -> Any:
+    """The value without the key in any of its texts: whole, with \\u escapes, or shortened by the
+    provider as in "sk-a***wxyz". A provider should never send it back, but some do in errors."""
+    if not key:
+        return value
+    if isinstance(value, dict):
+        return {_hide(key, name): _hide(key, item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_hide(key, item) for item in value]
+    if not isinstance(value, str):
+        return value
+    # Arguments that are not valid JSON stay raw text, so their escapes were never decoded.
+    whole = "".join(rf"(?:\\*{re.escape(char)}|\\+u(?i:{ord(char):04x}))" for char in key)
+    starts = "|".join(re.escape(key[:n]) for n in range(len(key), 2, -1))
+    ends = "|".join(re.escape(key[n:]) for n in range(len(key)))
+    long_ends = "|".join(re.escape(key[n:]) for n in range(len(key) - 2))
+    gap = r"(?:[*•…]+|\.{3,})"
+    shortened = rf"|(?:{starts}){gap}(?:{ends})?|{gap}(?:{long_ends})" if len(key) > 2 else ""
+    return re.sub(whole + shortened, "[key]", value)
+
+
+def _hide_in_response(key: str, response: ModelResponse) -> ModelResponse:
+    return replace(
+        response,
+        text=_hide(key, response.text),
+        tool_calls=tuple(
+            ToolCall(_hide(key, c.id), _hide(key, c.name), _hide(key, c.arguments)) for c in response.tool_calls
+        ),
+        model_id=_hide(key, response.model_id),
+        finish_reason=_hide(key, response.finish_reason),
+        state=_hide(key, response.state),
+    )
 
 
 def _http_error(error: urllib.error.HTTPError, key: str) -> tuple[ModelError, float | None]:
