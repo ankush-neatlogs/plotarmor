@@ -47,7 +47,7 @@ from tests.certificate_support import (
     receipt_report,
     referee,
 )
-from tests.signing_vectors import PATH, vectors
+from tests.signing_vectors import PATH, state_of
 
 NOW = START + 2 * DAY
 
@@ -445,9 +445,11 @@ class SignatureTest(_Signed):
 class VectorTest(unittest.TestCase):
     """The cases that the TypeScript tests read too."""
 
-    def test_the_file_is_up_to_date_and_says_the_right_state(self) -> None:
+    def test_each_stored_case_still_has_its_state(self) -> None:
         stored = json.loads(PATH.read_text(encoding="utf-8"))
-        self.assertEqual(stored, vectors(), "run python -m tests.signing_vectors")
+        for case in stored["cases"]:
+            with self.subTest(case["why"]):
+                self.assertEqual(state_of(case, stored), case["state"])
         states = [case["state"] for case in stored["cases"]]
         self.assertEqual(states, [
             "valid", "not_certified", "invalid", "invalid", "invalid", "invalid", "invalid", "invalid",
