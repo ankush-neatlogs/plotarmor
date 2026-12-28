@@ -22,6 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ${{ fromJSON(github.ref == 'refs/heads/main' && '["3.11", "3.13", "3.14"]' || '["3.13"]') }}
+    # The stores of the service are tested on a real Postgres 16. It holds synthetic data only, lives as
+    # long as the job, and its password opens nothing else.
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+        env:
+          POSTGRES_PASSWORD: only-for-this-job
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready --username=postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -42,7 +56,9 @@ jobs:
       - name: Install project and tools
         run: uv sync --locked --group dev
       - name: Run repository checks
+        env:
+          # Without this the tests of the stores fail here. They are skipped only on a laptop without Docker.
+          PLOTARMOR_TEST_POSTGRES: postgresql://postgres:only-for-this-job@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
         run: scripts/check.sh
 
-  # Add the Postgres service job here when the storage lane lands.
   # Add the web and TypeScript jobs here when those lanes land.

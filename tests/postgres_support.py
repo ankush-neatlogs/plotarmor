@@ -1,10 +1,11 @@
 """A Postgres 16 server for the tests, and a fresh database for each test class.
 
-- With `PLOTARMOR_TEST_POSTGRES` set to the URL of a superuser, that server is used. CI does this.
-- Otherwise one container is started with Docker for the whole test process, on a random port, and
-  removed when the process ends. It also stops by itself after an hour, in case the process is killed.
-- Without either, the tests are skipped on a laptop, with a message that says what to do. In CI that is
-  an error: a test that did not run has proven nothing.
+- With `PLOTARMOR_TEST_POSTGRES` set to the URL of a superuser, that server is used. CI does this, and
+  there the tests fail without it: a test that did not run has proven nothing.
+- Otherwise, on a laptop, one container is started with Docker for the whole test process, on a random
+  port, and removed when the process ends. It also stops by itself after an hour, in case the process
+  is killed.
+- Without Docker too, the tests are skipped on a laptop, with a message that says what to do.
 
 All data is synthetic, and so are the passwords: they are made up for each run.
 """
@@ -43,11 +44,12 @@ def server() -> str:
 
 
 def _start_container() -> str:
+    if os.environ.get("CI"):
+        # CI gives the tests a Postgres of its own. Without it they fail: nothing is started here instead.
+        raise RuntimeError(f"PLOTARMOR_TEST_POSTGRES is not set. {NEEDS}")
     docker = shutil.which("docker")
     running = docker and subprocess.run([docker, "info"], capture_output=True, check=False).returncode == 0
     if not running:
-        if os.environ.get("CI"):
-            raise RuntimeError(NEEDS)
         raise unittest.SkipTest(NEEDS)
     assert docker is not None
     password = secrets.token_hex(16)
