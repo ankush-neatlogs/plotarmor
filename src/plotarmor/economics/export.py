@@ -57,6 +57,10 @@ def safe_csv_cell(value: Any) -> str:
     return value
 
 
+def _id_cell(ids: list[str]) -> str:
+    return json.dumps(ids, ensure_ascii=False, separators=(",", ":"))
+
+
 def _require_summary(summary: Any) -> EconomicsSummary:
     if not isinstance(summary, EconomicsSummary):
         raise ContractError("export", "must be an EconomicsSummary")
@@ -75,13 +79,13 @@ def export_csv(summary: EconomicsSummary) -> str:
     infrastructure = data["infrastructure"]
     row = {
         "schema_version": EXPORT_SCHEMA_VERSION,
-        "run_ids": ";".join(data["run_ids"]),
+        "run_ids": _id_cell(data["run_ids"]),
         "attempts": data["attempts"],
         "successes": data["successes"],
         "unknown_runs": data["unknown_runs"],
-        "unknown_run_ids": ";".join(data["unknown_run_ids"]),
+        "unknown_run_ids": _id_cell(data["unknown_run_ids"]),
         "unknown_cost_runs": data["unknown_cost_runs"],
-        "unknown_cost_run_ids": ";".join(data["unknown_cost_run_ids"]),
+        "unknown_cost_run_ids": _id_cell(data["unknown_cost_run_ids"]),
         "useful_microusd": data["useful_microusd"],
         "retry_microusd": data["retry_microusd"],
         "duplicate_microusd": data["duplicate_microusd"],

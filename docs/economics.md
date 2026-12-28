@@ -107,7 +107,7 @@ The 80% threshold uses integer arithmetic: `spend * 5 >= limit * 4`. A lower-bou
 ## Exports (ECON-010)
 
 `export_json(summary)` returns deterministic JSON with `"schema_version": "plotarmor.economics-export/v1"`. It holds all summary fields, per-run rows, and the infrastructure shares.
-`export_csv(summary)` returns one row with fixed `CSV_COLUMNS` and the same schema version.
+`export_csv(summary)` returns one row with fixed `CSV_COLUMNS` and the same schema version. The id list columns hold JSON arrays in one cell, so an id with `;` stays one id.
 `safe_csv_cell` prefixes `'` to text that starts with `=`, `+`, `-`, `@` or a tab. A real negative number stays a number, for example `-1500`.
 
 ## One worked example

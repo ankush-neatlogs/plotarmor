@@ -795,7 +795,12 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(row["infrastructure_microusd"], "9000")
         self.assertEqual(row["infrastructure_rule"], "equal_per_run")
         self.assertEqual(row["total_is_lower_bound"], "false")
-        self.assertEqual(row["run_ids"], ";".join(sorted(r["run_id"] for r in summary.to_dict()["runs"])))
+        self.assertEqual(
+            json.loads(row["run_ids"]),
+            sorted(r["run_id"] for r in summary.to_dict()["runs"]),
+        )
+        self.assertEqual(json.loads(row["unknown_run_ids"]), [])
+        self.assertEqual(json.loads(row["unknown_cost_run_ids"]), [])
 
     def test_unknown_runs_and_total_are_marked_in_both_exports(self) -> None:
         data = run_dict()
@@ -813,7 +818,7 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(row["total_is_lower_bound"], "false")
         self.assertEqual(row["total_microusd"], "")
         self.assertEqual(row["useful_microusd"], "")
-        self.assertEqual(row["unknown_cost_run_ids"], "run-clean")
+        self.assertEqual(json.loads(row["unknown_cost_run_ids"]), ["run-clean"])
         self.assertEqual(row["cost_per_success_microusd"], "")
 
     def test_csv_cells_are_safe_and_negative_numbers_stay_numbers(self) -> None:
@@ -841,8 +846,27 @@ class ExportTest(unittest.TestCase):
         )
         rows = list(csv.reader(io.StringIO(export_csv(evil))))
         row = dict(zip(rows[0], rows[1], strict=True))
-        self.assertEqual(row["run_ids"], "'=cmd")
+        self.assertTrue(row["run_ids"].startswith("["))
+        self.assertEqual(json.loads(row["run_ids"]), ["=cmd"])
         self.assertEqual(row["total_microusd"], "10")
+        tricky = EconomicsSummary(
+            runs=(
+                RunCost('run-1;2', 1, 10, 0, 0, 0, 10, 10, None),
+                RunCost('run-"q"', 1, 5, 0, 0, 0, 5, 5, None),
+            ),
+            attempts=2,
+            successes=2,
+            useful_microusd=15,
+            retry_microusd=0,
+            duplicate_microusd=0,
+            fallback_microusd=0,
+            total_microusd=15,
+            cost_per_success_microusd=8,
+            unknown_run_ids=(),
+        )
+        tricky_rows = list(csv.reader(io.StringIO(export_csv(tricky))))
+        tricky_row = dict(zip(tricky_rows[0], tricky_rows[1], strict=True))
+        self.assertEqual(json.loads(tricky_row["run_ids"]), ['run-1;2', 'run-"q"'])
 
 
 class ReconciliationTest(unittest.TestCase):
