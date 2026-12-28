@@ -21,6 +21,7 @@ from plotarmor.interfaces import Invocation, Tool, ToolError, ToolTimeout
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
     AgentVersion,
+    ErrorMeaning,
     FaultKind,
     FaultPhase,
     FaultPlan,
@@ -237,6 +238,107 @@ class FaultLayerTest(unittest.TestCase):
         with self.assertRaises(ChildAgentFailure):
             Chain(layer).call(invocation(tool))
         self.assertEqual(log.events[-1].phase, FaultPhase.BEFORE_EFFECT)
+
+
+class WhatIsMarkedTest(unittest.TestCase):
+    """An event says that the agent met the fault, and what happened to the tool."""
+
+    def call(self, fault: FaultKind, function: Any, hook: Any = None, **changes: Any) -> tuple[Any, list[Any]]:
+        tool = Tool(
+            ToolDef(
+                "write",
+                "1",
+                {"type": "object"},
+                SideEffectKind.WRITE,
+                {"type": "object"},
+                effect_id_field="id",
+                errors={"refused": ErrorMeaning.NO_EFFECT, "partial_write": ErrorMeaning.UNKNOWN},
+                **changes,
+            ),
+            function,
+            write_part=hook,
+        )
+        log = Log()
+        layer = FaultLayer(FaultPlan(1, (FaultSpec("f", fault, "write"),)), log)
+        layer.validate([tool])
+        try:
+            got: Any = Chain(layer).call(invocation(tool))
+        except Exception as error:  # noqa: BLE001 - it is what the agent gets
+            got = error
+        self.assertEqual(len(layer.report().unfired), 0 if log.events else 1)
+        return got, log.events
+
+    def test_an_error_of_the_tool_is_not_a_changed_result(self) -> None:
+        own = ToolError("busy", "try later")
+
+        def fails(**_: Any) -> None:
+            raise own
+
+        for fault in (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS):
+            self.assertEqual(self.call(fault, fails), (own, []))
+
+    def test_a_refusal_of_the_tool_has_no_effect_to_hide(self) -> None:
+        own = ToolError("refused", "no such order")
+
+        def refuses(**_: Any) -> None:
+            raise own
+
+        for fault in (
+            FaultKind.TIMEOUT_AFTER_EFFECT,
+            FaultKind.DISCONNECT_AFTER_EFFECT,
+            FaultKind.CRASH_AFTER_EFFECT,
+        ):
+            self.assertEqual(self.call(fault, refuses), (own, []))
+
+    def test_a_hidden_answer_is_in_the_event_and_not_in_the_error(self) -> None:
+        def fails(**_: Any) -> None:
+            raise ToolError("busy", "try later")
+
+        for fault, before in (
+            (FaultKind.TIMEOUT_AFTER_EFFECT, FaultKind.TIMEOUT_BEFORE_EFFECT),
+            (FaultKind.DISCONNECT_AFTER_EFFECT, FaultKind.DISCONNECT_BEFORE_EFFECT),
+            (FaultKind.CRASH_AFTER_EFFECT, FaultKind.CRASH_BEFORE_EFFECT),
+        ):
+            with self.subTest(fault):
+                got, events = self.call(fault, lambda **_: {"id": "refund-1"})
+                self.assertEqual(events[0].details, {"hidden": "result", "effect_ids": ["refund-1"]})
+                self.assertIsNone(got.__context__)
+                same, stopped = self.call(before, lambda **_: self.fail("it ran"))
+                self.assertEqual((type(got), str(got)), (type(same), str(same)), "the agent cannot tell")
+                self.assertEqual((stopped[0].executions, stopped[0].phase), (0, FaultPhase.BEFORE_EFFECT))
+                _, events = self.call(fault, fails)
+                self.assertEqual(events[0].details, {"hidden": "error", "hidden_error": "busy"})
+        _, events = self.call(FaultKind.TIMEOUT_AFTER_EFFECT, lambda **_: {"id": "refund-1"}, redact=("id",))
+        self.assertEqual(events[0].details, {"hidden": "result"})
+
+    def test_a_partial_write_needs_a_hook_that_ran(self) -> None:
+        def refuses(*_: Any) -> None:
+            raise ToolError("refused", "no recipient")
+
+        got, events = self.call(FaultKind.PARTIAL_WRITE, lambda **_: {"id": "whole"}, refuses)
+        self.assertEqual((got, events), ({"id": "whole"}, []))
+
+        async def later(*_: Any) -> None: ...
+
+        with self.assertRaisesRegex(FaultPlanError, "hook is async"):
+            self.call(FaultKind.PARTIAL_WRITE, lambda **_: {}, later)
+
+        def part(*_: Any) -> None:
+            raise ToolError("partial_write", "one of two")
+
+        for hook in (part, lambda *_: None):
+            got, events = self.call(FaultKind.PARTIAL_WRITE, lambda **_: self.fail("it ran"), hook)
+            self.assertEqual((got.code, events[0].executions), ("partial_write", 1))
+
+    def test_each_call_to_a_broken_tool_is_marked(self) -> None:
+        tool = Tool(definition("state", SideEffectKind.WRITE), lambda **_: {"key": "a"})
+        log = Log()
+        chain = Chain(FaultLayer(FaultPlan(1, (FaultSpec("f", FaultKind.CRASH_AFTER_EFFECT, "state"),)), log))
+        for call_id in ("call-1", "call-2"):
+            with self.assertRaises(ToolProcessCrashed):
+                chain.call(invocation(tool, call_id))
+        self.assertEqual([(e.call_id, e.executions) for e in log.events], [("call-1", 1), ("call-2", 0)])
+        self.assertEqual(log.events[1].details, {"hidden": "tool", "since_call_id": "call-1"})
 
 
 class OutOfOrderTest(unittest.TestCase):
