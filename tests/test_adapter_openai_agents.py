@@ -228,7 +228,7 @@ class OpenAIAgentsMissingExtraTest(unittest.TestCase):
         armor = Armor.local("test-agent", folder=Path(folder.name))
         self.addCleanup(armor.events.close)
         with mock.patch.dict(sys.modules, {"agents": None}), self.assertRaisesRegex(
-            ImportError, r"plotarmor\[openai-agents\]"
+            ImportError, r"-e '\.\[openai-agents\]'"
         ):
             adapter.wrap(armor, [])
 

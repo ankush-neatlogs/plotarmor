@@ -9,7 +9,7 @@ from typing import Any
 def missing_extra(extra: str) -> ImportError:
     return ImportError(
         f"This adapter needs the optional extra '{extra}'. "
-        f"Install it with: uv pip install 'plotarmor[{extra}]'"
+        f"In your PlotArmor checkout, run: uv pip install -e '.[{extra}]'"
     )
 
 

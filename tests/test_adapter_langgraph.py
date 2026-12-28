@@ -205,7 +205,7 @@ class LangGraphMissingExtraTest(unittest.TestCase):
         armor = Armor.local("test-agent", folder=Path(folder.name))
         blocked = {"langchain_core.tools": None, "langchain_core.runnables.config": None}
         with mock.patch.dict(sys.modules, blocked), self.assertRaisesRegex(
-            ImportError, r"plotarmor\[langgraph\]"
+            ImportError, r"-e '\.\[langgraph\]'"
         ):
             adapter.wrap(armor, [])
 

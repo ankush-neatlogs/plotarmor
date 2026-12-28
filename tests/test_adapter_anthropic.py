@@ -320,7 +320,7 @@ class AnthropicMissingExtraTest(unittest.TestCase):
             return original(name, *args, **kwargs)
 
         with mock.patch("builtins.__import__", side_effect=blocked), self.assertRaisesRegex(
-            ImportError, r"plotarmor\[anthropic\]"
+            ImportError, r"-e '\.\[anthropic\]'"
         ):
             adapter.wrap(armor, [])
 

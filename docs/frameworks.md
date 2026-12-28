@@ -205,7 +205,7 @@ What is not covered:
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `ImportError` with `plotarmor[<extra>]` | The framework package is not installed | Run `uv pip install -e '.[<extra>]'` |
+| `ImportError` that names an extra | The framework package is not installed | Run `uv pip install -e '.[<extra>]'` |
 | `... was called outside a run` | The tool ran outside `with armor.run(...)` | Start the agent inside the run block |
 | The tool raises an exception | PlotArmor passes the same exception to the framework | Let the framework handle it as before |
 | `WriteRefused` with `refuse_uncertain` | Guard mode cannot tell if the first write happened | Add a `read_back` to the tool |
