@@ -47,7 +47,12 @@ def _lines(path: Path) -> list[str]:
 
 
 def _record(line: str) -> dict[str, Any]:
-    value = json.loads(line, parse_constant=_reject_constant, object_pairs_hook=_unique_object)
+    try:
+        value = json.loads(line, parse_constant=_reject_constant, object_pairs_hook=_unique_object)
+    except _Invalid:
+        raise
+    except ValueError as exc:
+        raise _Invalid(str(exc)) from None
     if not isinstance(value, dict):
         raise _Invalid("record must be a JSON object")
     return value
@@ -258,7 +263,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                 continue
             if kind == "reserve":
                 raw_reservation = record.get("reservation")
-                if not isinstance(raw_reservation, str) or not raw_reservation.strip():
+                if not isinstance(raw_reservation, str) or not raw_reservation or raw_reservation != raw_reservation.strip():
                     fail(
                         "missing_ledger_id",
                         "reserve record has no valid reservation ID",
@@ -267,7 +272,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                         unknown={"kind": "missing_ledger_id", "line": number, "field": "reservation"},
                     )
                     continue
-                reservation = _identifier(raw_reservation, "reservation")
+                reservation = raw_reservation
                 usd_amount = _amount(record.get("usd"), "usd")
                 request_bytes = _count(record.get("request_bytes"), "request_bytes")
                 budget = _budget(record.get("budget"))
@@ -293,7 +298,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                 continue
             if kind == "settle":
                 raw_reservation = record.get("reservation")
-                if not isinstance(raw_reservation, str) or not raw_reservation.strip():
+                if not isinstance(raw_reservation, str) or not raw_reservation or raw_reservation != raw_reservation.strip():
                     fail(
                         "missing_ledger_id",
                         "settle record has no valid reservation ID",
@@ -302,7 +307,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                         unknown={"kind": "missing_ledger_id", "line": number, "field": "reservation"},
                     )
                     continue
-                reservation = _identifier(raw_reservation, "reservation")
+                reservation = raw_reservation
                 usd_amount = _amount(record.get("usd"), "usd")
                 known = record.get("known")
                 if not isinstance(known, bool):

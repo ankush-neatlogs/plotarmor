@@ -146,6 +146,84 @@ class ReconcileUsageTest(unittest.TestCase):
                 self.assertIn(expected, self.unknown_kinds(report))
                 self.assertEqual(report["counts"]["matched"], 0)
 
+    def test_whitespace_ids_are_missing_ids_on_both_sides(self) -> None:
+        provider_cases = (
+            ("provider id", [reserve(), settle()], [usage(record_id=" response-1 ")], "missing_provider_id"),
+            ("provider reservation", [reserve(), settle()], [usage(reservation=" reservation-1 ")], "missing_reservation_id"),
+            ("provider reservation tab", [reserve(), settle()], [usage(reservation="\t")], "missing_reservation_id"),
+        )
+        for name, ledger, provider, expected in provider_cases:
+            with self.subTest(name):
+                code, report, _ = self.run_tool(ledger, provider)
+                self.assertEqual(code, 1)
+                self.assertIn(expected, self.codes(report))
+                self.assertIn(expected, self.unknown_kinds(report))
+                self.assertEqual(report["counts"]["matched"], 0)
+
+        ledger_cases = (
+            ("reserve surrounding spaces", [reserve(reservation=" reservation-1 ")], []),
+            ("reserve whitespace only", [reserve(reservation="   ")], []),
+            ("reserve tab only", [reserve(reservation="\t")], []),
+            ("reserve missing", [{key: value for key, value in reserve().items() if key != "reservation"}], []),
+            ("reserve non-string", [reserve(reservation=123)], []),
+            ("settle surrounding spaces", [reserve(), settle(reservation=" reservation-1 ")], [usage()]),
+            ("settle whitespace only", [reserve(), settle(reservation="   ")], []),
+            ("settle missing", [reserve(), {key: value for key, value in settle().items() if key != "reservation"}], []),
+            ("settle non-string", [reserve(), settle(reservation=123)], []),
+        )
+        for name, ledger, provider in ledger_cases:
+            with self.subTest(name):
+                code, report, _ = self.run_tool(ledger, provider)
+                self.assertEqual(code, 1)
+                self.assertIn("missing_ledger_id", self.codes(report))
+                self.assertIn("missing_ledger_id", self.unknown_kinds(report))
+                self.assertEqual(report["counts"]["matched"], 0)
+                finding = next(item for item in report["findings"] if item["code"] == "missing_ledger_id")
+                self.assertEqual(finding["source"], "ledger")
+                unknown = next(item for item in report["unknowns"] if item["kind"] == "missing_ledger_id")
+                self.assertEqual(unknown["field"], "reservation")
+
+    def test_oversized_json_integers_fail_closed_on_both_sides(self) -> None:
+        def raw_lines(rows: list[dict[str, Any]], digits: int = 5000, sign: str = "") -> str:
+            return "".join(
+                json.dumps(row, separators=(",", ":")).replace('"__HUGE__"', sign + "9" * digits) + "\n"
+                for row in rows
+            )
+
+        provider_cases = (
+            ("input_tokens 5000 digits", usage(input_tokens="__HUGE__"), 5000, ""),
+            ("output_tokens 5000 digits", usage(output_tokens="__HUGE__"), 5000, ""),
+            ("input_tokens 4301 digits", usage(input_tokens="__HUGE__"), 4301, ""),
+            ("output_tokens negative", usage(output_tokens="__HUGE__"), 5000, "-"),
+        )
+        for name, row, digits, sign in provider_cases:
+            with self.subTest(name):
+                code, report, _ = self.run_tool([reserve(), settle()], raw_lines([row], digits, sign))
+                self.assertEqual(code, 1)
+                self.assertIn("invalid_provider_record", self.codes(report))
+                self.assertEqual(report["counts"]["matched"], 0)
+
+        ledger_cases = (
+            ("reserve usd", [reserve(usd="__HUGE__")]),
+            ("reserve request_bytes", [reserve(request_bytes="__HUGE__")]),
+            ("reserve at", [reserve(at="__HUGE__")]),
+            ("reserve budget max", [reserve(budget={**BUDGET, "max": "__HUGE__"})]),
+            ("settle usd", [reserve(), settle(usd="__HUGE__")]),
+            ("settle input_tokens", [reserve(), settle(input_tokens="__HUGE__")]),
+            ("settle output_tokens", [reserve(), settle(output_tokens="__HUGE__")]),
+        )
+        for name, rows in ledger_cases:
+            with self.subTest(name):
+                code, report, _ = self.run_tool(raw_lines(rows), [])
+                self.assertEqual(code, 1)
+                self.assertIn("invalid_ledger_record", self.codes(report))
+                self.assertEqual(report["counts"]["matched"], 0)
+
+        with self.subTest("negative ledger integer"):
+            code, report, _ = self.run_tool(raw_lines([reserve(usd="__HUGE__")], 4301, "-"), [])
+            self.assertEqual(code, 1)
+            self.assertIn("invalid_ledger_record", self.codes(report))
+
     def test_duplicate_records_fail(self) -> None:
         cases = (
             ("duplicate_provider_id", [reserve(), settle()], [usage(), usage()]),
