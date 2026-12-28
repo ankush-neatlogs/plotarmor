@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "plotarmor"
+description = "Deterministic checks for AI agent runs that act on external systems."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+dynamic = ["version"]
+classifiers = ["Private :: Do Not Upload"]
+
+[project.scripts]
+plotarmor = "plotarmor.cli:main"
+
+[tool.hatch.version]
+path = "src/plotarmor/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/plotarmor"]
