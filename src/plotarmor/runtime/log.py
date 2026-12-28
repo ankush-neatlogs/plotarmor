@@ -33,6 +33,7 @@ class StoredRunLog:
         self._lost = 0
         self._doubt: Event | None = None  # it failed, and may be stored all the same
         self._late: Job | None = None  # the call that is still storing `_doubt`
+        self._tried = False  # to store the start
         self._taken = False  # the run id belongs to another run
         self._warned = False
 
@@ -83,12 +84,14 @@ class StoredRunLog:
                 self._seq = 1
             except ContractError:
                 # Event 1 is there. It is ours if an earlier try failed after storing it.
-                self._taken = not self._stored(self._start)
+                self._taken = not (self._tried and self._stored(self._start))
                 self._seq = 0 if self._taken else 1
                 if self._taken:
                     self._warn(f"another run already has the id {self._context.run_id!r}")
             except Exception as exc:  # noqa: BLE001 - whatever the store raises, the agent goes on
                 self._warn(exc)
+            finally:
+                self._tried = True
         return self._seq > 0
 
     def _append(self, body: Body) -> bool | None:
