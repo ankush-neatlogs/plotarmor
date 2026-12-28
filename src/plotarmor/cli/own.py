@@ -61,6 +61,7 @@ DECLARE = """    armor.assessment(
         run_agent,         # your function: it runs the agent once and returns its last message
         test_system=True,  # yes, my tools may really be called, dozens of times: this is a test system
         fresh=...,         # a function that brings the test system back to its start
+        state=...,         # a function that returns all of its records, as dicts
         asked=...,         # what the user asked for, as in armor.run(requests=...)
         says=...,          # how the agent reports it, as in armor.check(run, says=...)
     )"""
@@ -322,7 +323,9 @@ class OwnJob:
             out[self._type_check(wrong[0])] = (
                 f"Let {_and(wrong)} refuse an argument of a wrong type, for example like this. A model can send anything."
             )
-        return [{"line": line, "why": why} for line, why in out.items()]
+        # The cost comes last: it alone never gives a BLOCK.
+        ordered = sorted(out.items(), key=lambda item: "cost_usd=" in item[0])
+        return [{"line": line, "why": why} for line, why in ordered]
 
     def _type_check(self, tool: str) -> str:
         kinds = {"string": "str", "integer": "int", "number": "(int, float)", "boolean": "bool", "array": "list"}
@@ -355,6 +358,8 @@ def _output_line(tool: str, normal: Sequence[Judged]) -> tuple[str, str]:
             body = event.body
             if isinstance(body, ToolResult) and body.call_id in calls and body.result is not None:
                 value = body.result.value
+                if type(value) in kinds and not isinstance(value, dict):
+                    return f'armor.tool(..., output_schema={{"type": "{kinds[type(value)]}"}})', why
                 if isinstance(value, dict) and all(type(item) in kinds for item in value.values()):
                     fields = ", ".join(f'"{key}": {{"type": "{kinds[type(item)]}"}}' for key, item in value.items())
                     return (

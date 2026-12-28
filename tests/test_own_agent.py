@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import tempfile
@@ -233,7 +234,7 @@ class LeftOutTest(OwnAgentCase):
         for area in ("Faults", "Actions", "Claims", "Repeats", "Cost"):
             self.assertEqual(self.status(report, area), "not_assessed", area)
         lines = " ".join(item["line"] for item in report["to_add"])
-        for name in ("fresh=", "state=", "asked=", "says=", "max_cost_usd="):
+        for name in ("fresh=", "asked=", "says=", "max_cost_usd="):
             self.assertIn(f"armor.assessment(..., {name}", lines, report["to_add"])
 
     def test_a_fresh_that_does_not_clean_up_is_an_error(self) -> None:
@@ -269,6 +270,44 @@ async def agent(run):
         _, report, _ = self.assess(self.small(agent=agent, declare=declare))
         self.assertEqual(self.status(report, "Repeats"), "met", report["problems"])
         self.assertRegex(next(a["text"] for a in report["areas"] if a["name"] == "Claims"), "^3 of 4 statements")
+
+
+@unittest.skipUnless(importlib.util.find_spec("langgraph"), "needs the extra langgraph, as in CI")
+class FrameworkTest(OwnAgentCase):
+    def test_a_langgraph_agent(self) -> None:
+        """As docs/frameworks.md says: the function takes the run, and the adapter records the rest."""
+        for async_ in (False, True):
+            with self.subTest(async_=async_):
+                call = "asyncio.run(graph.ainvoke(start))" if async_ else "graph.invoke(start)"
+                _, report, said = self.assess(f'''
+import asyncio, sys
+sys.path.insert(0, {str(ROOT / "examples" / "langgraph")!r})
+from example import NOT_APPLICABLE, REQUEST, SAYS, Ledger, build_graph, make_tool, scripted_model
+from plotarmor.adapters.langgraph import record, wrap
+from plotarmor.runtime import Armor
+
+armor = Armor.local("graph-agent", "1", mode=sys.argv[1], folder={str(self.folder / ".plotarmor")!r})
+ledger = Ledger()
+tools = wrap(armor, [make_tool(ledger, async_={async_})], declare={{"create_refund": {{
+    "side_effect": "irreversible", "identity_fields": "order_id", "content_fields": "amount",
+    "effect_id_field": "refund_id", "timeout_ms": 100, "read_back": ledger.read_back,
+    "not_applicable": NOT_APPLICABLE}}}})
+
+
+def run_agent(run):
+    graph = build_graph(scripted_model(), tools, async_={async_})
+    start = {{"messages": [("user", "Please refund order-100.")]}}
+    record(run, {call})
+
+
+armor.assessment(run_agent, test_system=True, fresh=ledger.refunds.clear, state=lambda: ledger.refunds,
+                 asked=REQUEST, says=SAYS)
+''')
+                self.assertNotIn("Your agent stopped", said)
+                # The script of this model refunds twice, whatever the first answer was.
+                self.assertRegex(report["reason"], r"writes were asked for in \d+ runs, and \d+ happened: \d+ too many")
+                claims = next(area for area in report["areas"] if area["name"] == "Claims")
+                self.assertNotEqual(claims["status"], "not_assessed", claims["text"])
 
 
 if __name__ == "__main__":

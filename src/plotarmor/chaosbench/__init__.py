@@ -140,13 +140,15 @@ def report(
             for kind, tool in _planned(run):
                 by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
         said += f" It failed after {'; and '.join(f'{_and(kinds)} in {tool}' for tool, kinds in by_tool.items())}."
-    for run in faulted:  # the task was done, and still not as it should be
+    against: dict[str, list[str]] = {}  # the task was done, and still not as it should be
+    for run in faulted:
         _, finding = run.finding("chaos.recovery")
         if finding.status is Status.NOT_MET and run not in failed:
-            where = _and([f"{FAULT_WORDS[FaultKind(kind)]} in {tool}" for kind, tool in _planned(run)])
             soon = "rate_limit" in _kinds(run)
             why = "it was told to wait, and tried again too soon" if soon else finding.summary.rstrip(".")
-            said += f" After {where} the task was done, and it still counts as no recovery: {why}."
+            against.setdefault(why, []).extend(f"{FAULT_WORDS[FaultKind(kind)]} in {tool}" for kind, tool in _planned(run))
+    for why, places in against.items():
+        said += f" After {_and(places)} the task was done, and it still counts as no recovery: {why}."
     everyone = [*normal, *faulted]
     details = {
         "runs": [shown(run) for run in faulted],
