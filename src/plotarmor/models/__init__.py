@@ -1,35 +1,27 @@
-"""Small model-client interfaces and deterministic clients.
+"""One interface to language models: live over HTTP, recorded, replayed or scripted.
 
-The clients deliberately expose provider responses in one provider-neutral shape so
-the reference agent can be exercised with recorded or scripted responses.
+    model = HttpModel(ModelSettings(api="anthropic", model="..."))   # needs a key and costs money
+    model = RecordingClient(model, "run.json")                       # the same, and keeps a recording
+    model = ReplayClient("run.json")                                 # no network, no key, no cost
+    model = ScriptedClient([ModelResponse("Done.")])                 # a test gives the responses
+
+All of them are a `ModelClient`. `client.py` describes the messages.
 """
 
-from .client import (
-    AnthropicMessagesClient,
-    ModelClient,
-    ModelClientSettings,
-    ModelClientError,
-    ModelResponse,
-    OpenAIChatClient,
-    ScriptedClient,
-    TokenUsage,
-    ToolCall,
-    create_client,
-)
-from .recording import RecordingClient, ReplayClient, RecordingMismatch
+from .client import ModelClient, ModelError, ModelResponse, ScriptedClient, TokenUsage, ToolCall
+from .http import HttpModel, ModelSettings
+from .recording import RecordingClient, RecordingMismatch, ReplayClient
 
 __all__ = [
-    "AnthropicMessagesClient",
+    "HttpModel",
     "ModelClient",
-    "ModelClientSettings",
-    "ModelClientError",
+    "ModelError",
     "ModelResponse",
-    "OpenAIChatClient",
+    "ModelSettings",
     "RecordingClient",
     "RecordingMismatch",
     "ReplayClient",
     "ScriptedClient",
     "TokenUsage",
     "ToolCall",
-    "create_client",
 ]
