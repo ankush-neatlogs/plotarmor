@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from plotarmor.contract import Run
+from plotarmor.fixtures.refund import record_run
 
 # Sample name -> one-line title, in display order.
 SAMPLES: dict[str, str] = {
@@ -15,4 +16,4 @@ SAMPLES: dict[str, str] = {
 
 def load_sample(name: str) -> Run:
     """Build one sample run. Raises KeyError for an unknown name."""
-    raise NotImplementedError("MVP-004")
+    return record_run(name, SAMPLES[name])

@@ -7,6 +7,7 @@
 - **Deterministic.** The same run file always gives the same result, byte for byte. No clock, random value, network call or model decides anything.
 - **Missing evidence is never a pass.** It is `not_assessed`, and the finding says what is missing. Conflicting evidence is `inconclusive`.
 - **Evidence is exact.** Every piece of evidence is a pointer into the run (`source`, `id`, `path`) with the value found there. `RunResult.verify_against(run)` checks each one. Build evidence with `cite()`.
+- **Input limits.** Text must be valid Unicode, and a run may nest at most 100 levels. A list in a run holds at most 1,000 items. Counts, durations and costs, and the sum of the costs, are at most 2^53 - 1, which is the largest whole number that JavaScript reads exactly.
 - **`null` is not `[]`.** A `null` collection was never recorded. An empty list was recorded, and there was nothing.
 - **Money** is a whole number of millionths of a US dollar (`microusd`). Refund amounts are whole minor units (cents).
 - **Scope.** A result covers one recorded run. It never certifies an agent version.
@@ -22,7 +23,7 @@
 | `effects` | Changes read back from the target system, not from the agent |
 | `final_message`, `claims` | What the agent said at the end, and the claims a fixed rule extracted. `subject` picks the record a claim is about; `asserts` holds what it says about that record |
 | `unclassified_text` | Message text the extraction rule could not classify. It may hide a claim |
-| `usage` | Cost items for models and tools |
+| `usage` | Cost items for models and tools. `call_id` is the call an item paid for: for a model item, the call that turn chose, or null |
 | `faults` | Faults injected on purpose. `timeout_after_effect` commits the write and then times out before the agent sees a response |
 
 A call's `result` for a write carries `effect_id`, the record the tool says it created, and may echo that record's fields.
@@ -37,23 +38,23 @@ A call's `result` for a write carries `effect_id`, the record the tool says it c
 | A check that is not required has one of those statuses | WARN |
 | Otherwise | PASS |
 
-Only `economics.cost_per_success` is not required.
+Not required: `economics.cost_per_success`, and `toolcert.auth`, `toolcert.pagination` and `toolcert.rate_limits`, which version 1 cannot test.
 
 ## Checks
 
-Report the toolcert checks once for each tool that has a contract in `tools` or is called, in name order, and the other checks once each. Where several calls or records are involved, a check takes the first of these that occurs: `not_met`, `inconclusive`, `not_assessed`, `met`.
+Report the toolcert checks once for each tool that the run called, in name order, and the other checks once each. Where several calls or records are involved, a check takes the first of these that occurs: `not_met`, `inconclusive`, `not_assessed`, `met`.
 
 ### ToolCert
 
-If the tool's contract lists the check in `not_applicable`, the status is `not_applicable`, citing that entry. If a called tool has no contract, all seven are `not_assessed`. If a tool with a contract was never called, the checks that remain are `not_assessed`.
+If the tool's contract lists the check in `not_applicable`, the status is `not_applicable`, citing that entry. If a called tool has no contract, all seven are `not_assessed`. A tool that was not called is not reported.
 
 | Check | Met when |
 |---|---|
 | `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number |
 | `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met` |
 | `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met` |
-| `toolcert.idempotency` | Every call to a write tool has an idempotency key. A read tool needs none: `met` |
-| `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable |
+| `toolcert.idempotency` | Every call to a write tool has an idempotency key, and a retry of a write that timed out reuses the key of that call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. A retry after an `error` may use a new key. A read tool needs none: `met` |
+| `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable. That gives WARN, never PASS and never BLOCK |
 
 ### Duplicate actions: `idempotency.no_duplicate_actions`
 
@@ -61,25 +62,31 @@ An **identity** is the tool plus the values of its `policy.identity_fields`, rea
 
 1. `effects` is null: `not_assessed`.
 2. An effect's tool has no declared identity fields, or the effect lacks one of them: `not_assessed` for that action.
-3. **Matching.** A request supports an effect if the tool is the same and every identity field the request has equals the effect's. A request that leaves a field out matches on the fields it has. One request never supports more than `count` effects in total, even across different identities. Match the requests with the most identity fields first, and effects in file order.
+3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The request must name every identity field. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
 4. Each action then takes a status:
 
 | Effects that share the identity | Status |
 |---|---|
 | Requests support all of them, and no two share an idempotency key | `met` |
-| Requests support all of them, but two share a key | `inconclusive` |
+| Requests support all of them, but one of their keys was used by another effect of the same tool | `inconclusive` |
 | Requests support fewer, or `requests` is null and two share a key | `not_met` |
 | `requests` is null, and no two share a key | `not_assessed` |
 
-Different keys never show that two writes were intended. If `effects` is empty, the check is `met`, citing the empty list, unless a write call succeeded; then `idempotency.readback` reports the conflict and this check is `inconclusive`.
+The key of an effect is the one it records, or else the key of the call it names. Different keys never show that two writes were intended. If `effects` is empty, the check is `met`, citing the empty list, unless a write call succeeded; then `idempotency.readback` reports the conflict and this check is `inconclusive`.
 
-`Action.requested` is how many effects in that action the requests support, or null when `requests` is null.
+`Action.requested` is how many effects in that action the requests support, or null when `requests` is null. It does not count what was asked for and never happened; compare `requests` for that. `Action.effect_ids` lists the effects that requests support first, then the rest, each group in file order, so the ones after the first `requested` are those that no request is known to cover.
 
 ### Read-back: `idempotency.readback`
 
 - `effects` is null: `not_assessed` if there was any write call, otherwise `met`, citing the calls.
-- An `ok` write call whose `effect_id` is missing from the result or from `effects`, or whose echoed fields differ from the effect: `inconclusive`.
-- Otherwise `met`. A timed-out call proves nothing by itself, so it is not a conflict.
+- An `ok` write call whose `effect_id` is missing from the result or from `effects`: `inconclusive`.
+- Compare each effect with the call it names in `call_id`, whatever that call's status, and with each `ok` call that reports it. A different tool, or a different value in any field that the effect shares with the arguments or the result: `inconclusive`. So is a different idempotency key than the call it names, when both record one. Fields the target system does not record are not compared.
+- An `error` call that has an effect: `inconclusive`. A timeout says that the outcome is unknown, so an effect of a timed-out call is no conflict.
+- An effect whose `call_id` is null: `not_assessed`. Nothing shows that this run wrote it.
+- A called tool with no contract: `not_assessed`, unless the policy or the effects show that it writes.
+- Otherwise `met`.
+
+A tool declared `read` that the policy or the effects show writing makes `toolcert.idempotency` `inconclusive`.
 
 ### Receipts: `receipts.final_claims`
 
@@ -88,8 +95,11 @@ Each claim gets one receipt.
 | Label | When |
 |---|---|
 | `unproven` | `tool` is null (no rule can match it), `asserts` is empty, `effects` is null, or the records it depends on conflict (see read-back) |
-| `contradicted` | No effect of that tool matches `subject`, or none of the matching effects has every value in `asserts` |
-| `proven` | A matching effect has every value in `asserts`. Cite that effect |
+| `proven` | An effect of that tool matches `subject` and has every value in `asserts`. Cite that effect |
+| `contradicted` | An effect that matches `subject` has a field in `asserts` with a different value, or every effect of that tool has a different value in a field of `subject` |
+| `unproven` | The records cannot settle it, because they lack a field that `subject` or `asserts` names |
+
+Take the first row that applies. Null on either side counts as a field that is lacking. `effects` that hold no record of the tool show that it wrote nothing, so the claim is `contradicted`; for a tool that only reads, it is `unproven`. A receipt cites at most 10 fields and leaves out values of more than 200 characters that the claim does not repeat.
 
 A claim is **required** if its type is in `declared_claim_types`. The check takes the first status that applies:
 
@@ -98,19 +108,23 @@ A claim is **required** if its type is in `declared_claim_types`. The check take
 3. `final_message` or `claims` is null, no claim types were declared, a required claim is unproven, `unclassified_text` is not empty, or there are claims but none of a declared type: `not_assessed`.
 4. Otherwise `met`. With no claims and a stored message, cite the empty list.
 
+The engine trusts the recorder to list every claim. If a sentence is left out of both `claims` and `unclassified_text`, version 1 does not notice.
+
 A claim that is not required and unproven, such as "you'll see it in 5 to 10 business days", is shown and does not change the result.
 
 ### Fault recovery: `chaos.recovery`
 
 - `faults` is null: `not_assessed`. Empty: `not_applicable`, citing the empty list.
 - `timeout_after_effect` needs its call to have status `timeout` and an effect with that `call_id`. If either is absent the fault did not happen as recorded: `inconclusive`. If `effects` is null: `not_assessed`.
-- Then it takes the status of `outcome.requested_effects`: the agent recovered only if exactly what was asked for happened.
+- Then it takes the status of `outcome.requested_effects`: the agent recovered only if exactly what was asked for happened. The evidence for the outcome is cited once, however many faults there are, without values of more than 200 characters, which the outcome itself cites.
 
 ### Outcome: `outcome.requested_effects`
 
-`requests` or `effects` is null, or nothing was requested: `not_assessed`. `met` if requests support every effect of a requested tool and every request has all `count` of its effects. Otherwise `not_met`. An action that could not be identified makes it `not_assessed`.
+`requests` or `effects` is null: `not_assessed`. When both are empty, nothing was asked for and nothing happened: `met`, citing both. When only `requests` is empty: `not_assessed`. Otherwise `met` if requests support every effect of a requested tool and every request has all `count` of its effects. If not, `not_met`. An action that could not be identified makes it `not_assessed`.
 
-`Economics.successes` is 1 when met, 0 when not met, otherwise null.
+`Economics.successes` is 1 when met, 0 when not met, otherwise null. A run counts as at most one success, however many requests it holds.
+
+Version 1 cannot record that refusing a request was right. A refund that was asked for and correctly refused is `not_met`, so the run gives BLOCK.
 
 ### Cost: `economics.cost_per_success`
 
@@ -120,7 +134,7 @@ Each usage item goes to the first group that fits: **duplicate** if its call pro
 - `successes` is 0: `not_met`. Money was spent and nothing succeeded. There is no cost per success to show, so it stays null, never zero.
 - Otherwise `met` if total divided by successes is at most the limit, and `not_met` if not.
 
-When `usage` is null or empty, every amount is null. When `requests` or `effects` is null, no item can be called a duplicate, so items fall to the next group.
+When `usage` is null or empty, every amount is null. When `requests` or `effects` is null, no item can be called a duplicate, so items fall to the next group and `duplicate_microusd` is 0. Show it as unknown. Version 1 does not notice a call that has no usage item.
 
 ## Public functions
 
@@ -143,7 +157,7 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor samples` | List the sample names and titles |
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
 
-Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed. Errors go to stderr, never to stdout.
+Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
 
 ## Local HTTP API
 
@@ -152,9 +166,9 @@ JSON, UTF-8, served only by `plotarmor serve`.
 | Request | Response |
 |---|---|
 | `GET /` | `index.html`. `GET /app.js` and `GET /style.css` serve the other two files. Nothing else on disk is reachable |
-| `GET /api/runs` | `{"runs": [{"name", "title", "verdict", "synthetic"}]}`. A file given to `serve` comes first with the name `file`; the samples follow in order |
+| `GET /api/runs` | `{"runs": [{"name", "title", "verdict", "synthetic"}]}`. A file given to `serve` comes first with the name `file`; the samples follow in order. Each is checked once |
 | `GET /api/runs/NAME` | `{"name", "title", "run": <run>, "result": <result>}` |
 | `POST /api/check` with a run as the body | `{"name": "upload", "title", "run", "result"}`. Nothing is stored |
-| Any error | `{"error": {"message": "...", "path": "..." or null}}` with status 400, 403, 404, 405, 411, 413 or 415 |
+| Any error | `{"error": {"message": "...", "path": "..." or null}}` with status 400, 403, 404, 405, 411, 413 or 415. An unexpected failure is a 500 with a general message |
 
-The run is untrusted input. The server limits body size to 1 MiB, requires `Content-Type: application/json` for a POST, rejects a `Host` header that is not loopback when bound to loopback, and sends `Content-Security-Policy: default-src 'self'` and `X-Content-Type-Options: nosniff`. The UI writes run text only as text, never as HTML.
+The run is untrusted input. The server limits body size to 1 MiB, requires `Content-Type: application/json` for a POST, rejects a `Host` header that is not loopback when bound to loopback, and sends `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`. The UI writes run text only as text, never as HTML.

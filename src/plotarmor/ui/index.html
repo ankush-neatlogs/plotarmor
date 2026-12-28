@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>PlotArmor</title>
+  <!-- There is no icon. This only stops a request for /favicon.ico, which would log a 404. -->
+  <link rel="icon" href="/style.css">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#report">Skip to the report</a>
+
+  <header class="bar">
+    <p class="wordmark">PlotArmor</p>
+    <div class="open-file">
+      <input type="file" id="file" class="hidden-input" accept=".json,application/json">
+      <label for="file" class="button">Open a run file</label>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav id="runs" aria-label="Runs">
+      <button type="button" id="runs-toggle" class="button" aria-expanded="false" aria-controls="runs-list">Choose a run</button>
+      <ul id="runs-list"></ul>
+    </nav>
+
+    <div class="content">
+      <p id="progress" role="status"></p>
+      <div id="problem" role="alert"></div>
+      <main id="report" tabindex="-1" aria-busy="true">
+        <p class="quiet">Loading runs.</p>
+        <noscript><p>This page needs JavaScript. You can also run <code>plotarmor check FILE</code> in a terminal.</p></noscript>
+      </main>
+    </div>
+  </div>
+
+  <p id="announce" class="visually-hidden" role="status"></p>
+</body>
+</html>
