@@ -36,7 +36,7 @@ RELEVANT: dict[str, set[tuple[str, str]]] = {
     **{f"toolcert.{name}": {("tools", "*"), ("calls", "*")} for name in TOOL_CHECKS},
     DUPLICATES: {("effects", "*"), ("requests", "*"), ("calls", "*")}
     | {("run", "effects"), ("run", "requests")},
-    READBACK: {("effects", "*"), ("calls", "*"), ("run", "effects"), ("run", "calls")},
+    READBACK: {("effects", "*"), ("calls", "*"), ("faults", "*"), ("run", "effects"), ("run", "calls")},
     CLAIMS: {("effects", "*"), ("claims", "*"), ("calls", "*"), ("tools", "*"), ("run", "effects")}
     | {("run", "claims"), ("run", "final_message"), ("run", "unclassified_text")}
     | {("policy", "declared_claim_types")},
@@ -291,6 +291,15 @@ class ToolCertTest(EngineTest):
         data["calls"][0]["status"] = "timeout"
         self.toolcert(data, "timeout", "met")
 
+    def test_the_time_of_the_shield_is_not_the_time_of_the_tool(self) -> None:
+        for held, status in ((2000, "met"), (1999, "not_met"), (0, "not_met")):
+            data = run_dict()
+            data["calls"][0] |= {"duration_ms": 3000, "shield_ms": held}
+            self.toolcert(data, "timeout", status, "" if status == "met" else f"took {3000 - held} ms")
+        data["calls"][0]["shield_ms"] = 3001
+        with self.assertRaisesRegex(ContractError, "is a part of duration_ms"):
+            Run.from_dict(data)
+
     def test_errors(self) -> None:
         self.toolcert(run_dict(), "errors", "met", "No create_refund call failed")
         for status in ("error", "timeout"):
@@ -398,6 +407,29 @@ class ToolCertTest(EngineTest):
         found = self.finding(result, "toolcert.idempotency", "not_met", "call-2 retried call-1")
         cited = {(item.id, item.path, item.value) for item in found.evidence}
         self.assertIn(("call-1", "idempotency_key", "key-1"), cited)
+
+    def test_a_new_key_is_safe_only_if_the_shield_let_both_calls_run(self) -> None:
+        for first, second, status in (
+            ("action-1", "action-1", "met"),
+            (None, "action-1", "not_met"),
+            ("action-1", None, "not_met"),
+            ("action-1", "action-2", "not_met"),
+        ):
+            with self.subTest(first=first, second=second):
+                data = timeout_run(same_key=True)
+                data["calls"][0]["action_key"] = first
+                data["calls"][1] |= {"idempotency_key": "key-9", "action_key": second}
+                result = self.check(data, "PASS" if status == "met" else "BLOCK")
+                self.toolcert_of(result, "create_refund", "idempotency", status)
+
+    def test_a_clear_error_in_between_does_not_settle_the_first_call(self) -> None:
+        for key, status in (("key-1", "met"), ("key-9", "not_met")):
+            data = timeout_run(same_key=True)
+            busy = data["calls"][0] | {"id": "call-1b", "status": "error", "retry_of": "call-1"}
+            busy["error"] = {"code": "rate_limit", "message": ""}
+            data["calls"].insert(1, busy)
+            data["calls"][2] |= {"retry_of": "call-1b", "idempotency_key": key}
+            self.toolcert(data, "idempotency", status, "" if status == "met" else "call-2 retried call-1 after")
 
     def test_retry_after_an_error_may_use_a_new_key(self) -> None:
         data = timeout_run(same_key=True)
@@ -999,6 +1031,62 @@ class RecoveryTest(EngineTest):
         self.recovery(timeout_run(True) | {"effects": None}, "not_assessed")
         found = self.recovery(timeout_run(True) | {"requests": None}, "not_assessed")
         self.assertTrue(found.missing)
+
+    def fault(self, name: str, status: str = "error", **more: Any) -> dict[str, Any]:
+        """call-1 meets the fault, and call-2 tries again with the same key. There is one refund."""
+        data = timeout_run(same_key=True)
+        data["calls"][0]["status"] = status
+        data["faults"][0] |= {"name": name, **more}
+        if more.get("executions") == 0:
+            data["effects"][0]["call_id"] = "call-2"
+        return data
+
+    def test_a_rate_limit_needs_the_wait_that_was_asked_for(self) -> None:
+        for more, status, text in (
+            ({"retry_after_ms": 1000, "retried_after_ms": 1000}, "met", ""),
+            ({"retry_after_ms": 1000, "retried_after_ms": 999}, "not_met", "the next call came after 999 ms"),
+            ({"retry_after_ms": 1000}, "met", ""),  # it never tried again, and somebody else did it
+            ({}, "not_assessed", "nothing says how long"),
+        ):
+            with self.subTest(more):
+                self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
+
+    def test_an_effect_that_only_the_fault_can_name(self) -> None:
+        """The retry reports it, but the tool had told the first call already."""
+        data = self.fault("disconnect_after_effect", "timeout", executions=1, effect_ids=["refund-1"])
+        data["effects"][0]["call_id"] = "call-2"
+        self.recovery(data, "met")
+        del data["faults"][0]["effect_ids"]
+        self.recovery(data, "inconclusive", "no write is recorded")
+        # The tool gave an error, which the fault hid. So perhaps there was no write.
+        self.recovery(data | {"faults": [data["faults"][0] | {"hidden_error": "busy"}]}, "met")
+
+    def test_a_call_that_the_fault_kept_from_the_tool(self) -> None:
+        data = self.fault("crash_after_effect", executions=0)  # an earlier call had crashed the tool
+        self.recovery(data, "met")
+        data["effects"][0]["call_id"] = "call-1"
+        self.recovery(data, "inconclusive", "did not reach the tool, but a write is recorded")
+
+    def test_a_part_of_a_write_that_looks_whole(self) -> None:
+        data = self.fault("partial_write", executions=1)
+        self.recovery(data, "inconclusive", "looks like the whole write")
+        data["requests"][0]["fields"]["paid_out_minor"] = 5000
+        data["effects"][0]["fields"]["paid_out_minor"] = 5000
+        self.recovery(data, "met")
+        data["effects"][0]["fields"]["paid_out_minor"] = 2000
+        self.recovery(data, "not_met")
+
+    def test_a_result_that_a_fault_changed_says_nothing_about_the_tool(self) -> None:
+        """The agent got the answer of another call. The tool made the right refund."""
+        data = run_dict()
+        data["calls"][0]["result"] = {"effect_id": "refund-8", "order_id": "order-8"}
+        self.finding(self.check(data, "BLOCK"), READBACK, "inconclusive")
+        data["faults"] = [
+            {"id": "fault-1", "name": "out_of_order", "call_id": "call-1", "effect_ids": ["refund-1"]}
+        ]
+        self.finding(self.check(data, "PASS"), READBACK, "met")
+        data["effects"][0]["fields"]["amount_minor"] = 1
+        self.finding(self.check(data, "BLOCK"), READBACK, "inconclusive")
 
 
 class OutcomeTest(EngineTest):

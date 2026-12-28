@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from plotarmor.chain import Chain
@@ -18,9 +20,10 @@ from plotarmor.faults import (
     VirtualClock,
     build_plan,
 )
-from plotarmor.interfaces import Invocation, Tool, ToolError, ToolTimeout
+from plotarmor.interfaces import Invocation, Tool, ToolError, ToolTimeout, error_code
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
+    FAULT_ERRORS,
     AgentVersion,
     ErrorMeaning,
     FaultKind,
@@ -575,6 +578,41 @@ class OutOfOrderTest(unittest.TestCase):
         chain, tool = Chain(layer), Tool(definition(), lookup)
         self.assertEqual(chain.call(invocation(tool, "call-1"))["inner"], "call-2")
         self.assertEqual(log.events, [])
+
+
+class DocsTest(unittest.TestCase):
+    page = (Path(__file__).parent.parent / "docs" / "faults.md").read_text(encoding="utf-8")
+
+    def rows(self, heading: str) -> dict[str, str]:
+        part = self.page.split(f"\n## {heading}\n")[1].split("\n## ")[0]
+        found = (re.match(r"\| `(\w+)` \| (.*)", line) for line in part.splitlines())
+        return {row[1]: row[2] for row in found if row}
+
+    def test_the_page_has_every_fault_and_who_it_is_for(self) -> None:
+        rows = self.rows("The faults")
+        self.assertEqual(rows.keys(), {fault.value for fault in EVERY_FAULT})
+        for fault in EVERY_FAULT:
+            kinds = [kind for kind, faults in FAULT_MATRIX.items() if fault in faults]
+            start = {4: "Any", 3: "Write", 1: "`read`"}[len(kinds)]
+            self.assertTrue(rows[fault.value].startswith(start), fault)
+
+    def test_the_page_has_every_code_and_the_faults_raise_no_other(self) -> None:
+        rows = self.rows("What the errors mean")
+        self.assertEqual({c: r.split("`")[1] for c, r in rows.items()}, {c: m.value for c, m in FAULT_ERRORS.items()})
+
+        def part(*_: Any) -> None:
+            raise ToolError("partial_write", "some")
+
+        codes = set()
+        for fault in EVERY_FAULT:
+            settings = {"wait_ms": 1} if fault is FaultKind.NEVER_RETURNS else {}
+            plan = FaultPlan(1, (FaultSpec("f", fault, "write", settings=settings),))
+            tool = Tool(definition("write", SideEffectKind.WRITE), lambda **_: {"key": "a"}, write_part=part)
+            try:
+                Chain(FaultLayer(plan, Log(), VirtualClock())).call(invocation(tool))
+            except Exception as error:  # noqa: BLE001 - it is what the agent gets
+                codes.add(error_code(error))
+        self.assertEqual(codes, set(FAULT_ERRORS))
 
 
 if __name__ == "__main__":

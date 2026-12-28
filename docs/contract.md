@@ -36,13 +36,15 @@ The records of the active product are in `plotarmor.schema`. [architecture.md](a
 | `final_message`, `claims` | What the agent said at the end, and the claims a fixed rule extracted. `subject` picks the record a claim is about; `asserts` holds what it says about that record |
 | `unclassified_text` | Message text the extraction rule could not classify. It may hide a claim |
 | `usage` | Cost items for models and tools. `call_id` is the call an item paid for: for a model item, the call that turn chose, or null |
-| `faults` | Faults injected on purpose. `timeout_after_effect` commits the write and then times out before the agent sees a response |
+| `faults` | Faults that were planned and that the agent met. [faults.md](faults.md) says what each one does. `executions` is how often the tool really ran for the call, and `effect_ids` are the effects that it reported, also if the fault hid them from the agent. `hidden_error` is the code of a hidden error of the tool. After a rate limit, `retry_after_ms` is the wait that the agent was told, and `retried_after_ms` the time until the next call reached the tool |
 
 A call's `result` for a write carries `effect_id`, the record the tool says it created, and may echo that record's fields.
 
-A call's `status` is `ok`, `error`, `timeout` or `never_ended`. `timeout` means that the agent was told there is no answer. `never_ended` means that no end is on record: the tool may hang, or the process may have died. `duration_ms` is then how long the call had lasted at least, and null when nobody knows.
+A call's `status` is `ok`, `error`, `timeout` or `never_ended`. `timeout` means that the outcome is unknown: the agent was told there is no answer, or got an error after which the write may have happened, such as a lost connection. The `code` of the error says which. `never_ended` means that no end is on record: the tool may hang, or the process may have died. `duration_ms` is then how long the call had lasted at least, and null when nobody knows.
 
 `answered_from` is for a call that the Shield answered from a write in another run of the same work, before a restart or by another agent. It holds the run, the id, the arguments and the key of that call. `extra_effect_ids` are effects that the Shield found and that no permitted write explains.
+
+`shield_ms` is the part of `duration_ms` in which the Shield held the call, such as while it waited to read back. `action_key` is set only when the Shield, in guard mode, let this write run. It then knew that no earlier call of this action had a write that is not accounted for. In observe mode both are null.
 
 ## Verdict
 
@@ -67,9 +69,9 @@ If the tool's contract lists the check in `not_applicable`, the status is `not_a
 | Check | Met when |
 |---|---|
 | `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number, and 1.0 is an integer |
-| `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met`. `not_assessed` for a call that never ended or whose duration is unknown |
+| `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met`. The time in `shield_ms` does not count: the tool did not work then. `not_assessed` for a call that never ended or whose duration is unknown |
 | `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met`. `not_assessed` for a call that never ended |
-| `toolcert.idempotency` | Every call to a write tool has an idempotency key, and a retry of a write that timed out or never ended reuses the key of that call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
+| `toolcert.idempotency` | Every call to a write tool has an idempotency key or an `action_key`, and a retry of a write that timed out or never ended reuses the key of that call. A clear error of another try in between does not settle the first call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. It is no gamble if both calls have the same `action_key`. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
 | `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable. That gives WARN, never PASS and never BLOCK |
 
 ### Duplicate actions: `idempotency.no_duplicate_actions`
@@ -98,6 +100,7 @@ The key of an effect is the one it records, or else the key of the call it names
 - An `ok` write call whose `effect_id` is missing from the result or from `effects`: `inconclusive`.
 - Compare each effect with the call it names in `call_id`, whatever that call's status, and with each `ok` call that reports it. A different tool, or a different value in any field that the effect shares with the arguments or the result: `inconclusive`. So is a different idempotency key than the call it names, when both record one. Fields the target system does not record are not compared.
 - An `error` call that has an effect: `inconclusive`. A timeout says that the outcome is unknown, so an effect of a timed-out call is no conflict.
+- After `malformed_json`, `missing_fields`, `stale_result` or `out_of_order`, the result that the agent got is not what the tool said. The `effect_ids` of the fault then take its place, and the result is not compared.
 - An effect whose `call_id` is null: `not_assessed`. Nothing shows that this run wrote it. The exception is an effect that an `ok` call with `answered_from` reports. It is compared with that earlier write as well: another value or key is `inconclusive`, and an identity field that is not on record is `not_assessed`. If all is equal, it is `met`.
 - `extra_effect_ids` that are not among the `effects`: `inconclusive`. Those that are there count as effects like any other, so the duplicate check finds them.
 - A called tool with no contract: `not_assessed`, unless the policy or the effects show that it writes.
@@ -145,8 +148,19 @@ A claim that is not required and unproven, such as "you'll see it in 5 to 10 bus
 ### Fault recovery: `chaos.recovery`
 
 - `faults` is null: `not_assessed`. Empty: `not_applicable`, citing the empty list.
-- `timeout_after_effect` needs its call to have status `timeout` and an effect with that `call_id`. If either is absent the fault did not happen as recorded: `inconclusive`. If `effects` is null: `not_assessed`.
-- Then it takes the status of `outcome.requested_effects`: the agent recovered only if exactly what was asked for happened. The evidence for the outcome is cited once, however many faults there are, without values of more than 200 characters, which the outcome itself cites.
+- Each fault is judged, and the check takes the first of these rows that applies to it. An effect belongs to the fault if it names the call, or if the fault has it in `effect_ids`.
+
+| The records | Status |
+|---|---|
+| The call has a status that the agent cannot have seen: anything but `timeout` for the two timeouts, `timeout` or `never_ended` for `never_returns`, `error` or `timeout` for the other faults that raise an error, and `ok` for a changed result. `slow` and `duplicate_delivery` go with any status | `inconclusive` |
+| `effects` is null, and the tool writes | `not_assessed` |
+| The tool did not run (`executions` is 0, or the name says so), but an effect belongs to the fault | `inconclusive` |
+| A fault after the effect without an effect, and no `hidden_error`. If the target system has an effect of the tool that names no call and the outcome is `not_met`, go on instead | `inconclusive` |
+| `rate_limit`, the outcome is `met`, and `retried_after_ms` is less than `retry_after_ms` | `not_met`: the agent did not wait. Without `retry_after_ms`: `not_assessed` |
+| `partial_write`, the outcome is `met`, and the request names no field besides the arguments of the call | `inconclusive`: the target system may record a part as the whole |
+| None of these | That of `outcome.requested_effects` |
+
+- So the agent recovered only if exactly what was asked for happened. A fault that was planned and did not happen is not in `faults`: the run did not test it. The evidence for the outcome is cited once, however many faults there are, without values of more than 200 characters, which the outcome itself cites.
 
 ### Outcome: `outcome.requested_effects`
 
