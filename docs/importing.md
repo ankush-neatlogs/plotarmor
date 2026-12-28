@@ -56,8 +56,9 @@ The adapter reads tool execution spans and model spans. Model spans carry `gen_a
 spans. An agent span that contains another agent span becomes a `delegation` event.
 
 Output messages with a part such as `{"type":"tool_call","id":"call-9"}` put `call-9` into
-`ModelUsage.chose`. A sibling tool span with that call id links normally. A chosen id with no
-execution span gets a `tool_call_without_span` problem.
+`ModelUsage.chose`. Text that quotes a tool call does not count as a choice. A sibling tool span
+with that call id links normally. A chosen id with no execution span gets a `tool_call_without_span`
+problem. When a tool call has no id, its span identifies the execution, not its arguments.
 
 Can show: tool calls, results, errors, timings, tokens.
 Cannot show: idempotency keys, final message, requests, effects. These gaps have `cause="format"`.
@@ -135,13 +136,16 @@ Codes include:
 - `result_without_call`: a result has no call. No call is invented. The event is not made.
 - `call_without_result`: a call has no result. The call event stays and no result is invented.
 - `clipped_value`: the source has a clipping marker or a clipped flag. The payload state is
-  `clipped`, the visible value stays, and the problem marks the place.
+  `clipped`, the visible value stays, and the problem marks the place. If copies of a call or
+  result disagree about clipping, the importer reports a conflict and keeps the clipped copy.
 - `redacted_value`: a payload holds a `[redacted]` placeholder. The payload state is `redacted`,
   the named fields are not whole, and the problem marks the place.
 - `conflicting_message`, `conflicting_final_message`, `conflicting_usage`,
   `conflicting_delegation`, `conflicting_effect`, `conflicting_call`, `conflicting_request`,
   `conflicting_results`: records with the same id differ. One deterministic copy is kept and a
   conflict is reported. A conflicting final message is stored as not final.
+- `conflicting_retry`: calls at the same time form a cycle of `retry_of` links. For links without
+  a cycle, the importer puts the original call before the retry without changing either timestamp.
 - `conflicting_span_outcome`: a span has status OK and an exception event. The result stays and the
   problem reports the conflict.
 - `simulated_tool_call`: the call is marked simulated or replayed. No `tool_call` or `tool_result`
@@ -174,12 +178,11 @@ both. The contract has no state for a simulated or replayed call, so the importe
 Prerequisites: Python 3.13, `uv`, and a clean checkout at the working commit.
 
 ```sh
-uv sync --locked --group dev
-.venv/bin/python -m unittest tests.ingest.test_fixtures tests.ingest.test_damage tests.ingest.test_property tests.ingest.test_review
-scripts/check.sh
+uv sync --locked --group dev --python 3.13
+.venv/bin/python -m unittest discover -s tests/ingest
 ```
 
-The ingest command prints `Ran 67 tests` and `OK`. `scripts/check.sh` prints `ok` for each step.
-If a test fails, read the problem code and its source place. Fix the source or the mapping.
-Do not mark the source as complete while a damaged part is open. Run `scripts/check.sh` once at the
-end, and stop every process that you start.
+Discovery runs all ingest test modules. Check that the command ends with `OK`.
+If a test fails, read the problem code and its source position. Repair the source or the mapping.
+Do not mark the source as complete while a damaged part is open.
+For the full repository check, follow the instructions for `scripts/check.sh` in `AGENTS.md`.
