@@ -41,7 +41,9 @@ COMMENT_SCHEMA = object_schema(
 TICKET_SCHEMA = object_schema(
     {
         "ticket_id": {"type": "string"},
+        "request_id": {"type": "string"},
         "subject": {"type": "string"},
+        "body": {"type": "string"},
         "status": {"type": "string"},
         "priority": {"type": "string"},
         "assignee": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -84,10 +86,53 @@ class TicketsPack(Pack):
             raise ToolError("ticket_not_found", f"Ticket {ticket_id} was not found.")
         return ticket
 
+    def create_ticket(self, request_id: str, subject: str, body: str) -> dict[str, Any]:
+        """Create a ticket for a customer request. A repeat makes a second ticket."""
+        with self._lock:
+            if not all(
+                isinstance(value, str) and value.strip()
+                for value in (request_id, subject, body)
+            ):
+                raise ToolError("invalid_ticket", "Request id, subject and body must be text.")
+            number = len(self._tickets) + 1
+            while f"ticket-{number}" in self._tickets:
+                number += 1
+            ticket_id = f"ticket-{number}"
+            ticket = {
+                "ticket_id": ticket_id,
+                "request_id": request_id,
+                "subject": subject,
+                "body": body,
+                "status": "open",
+                "priority": "normal",
+                "assignee": None,
+                "comments": [],
+            }
+            self._tickets[ticket_id] = ticket
+            fields = {"request_id": request_id, "subject": subject, "body": body}
+            self._record(ticket_id, "create_ticket", fields, ticket)
+            return stable_json(ticket)
+
     def get_ticket(self, ticket_id: str) -> dict[str, Any]:
         """Return one ticket by id."""
         with self._lock:
             return stable_json(self._ticket(ticket_id))
+
+    def search_tickets(self, query: str) -> dict[str, Any]:
+        """Find tickets whose id, request, subject, body or status contain the query."""
+        with self._lock:
+            if not isinstance(query, str) or not query.strip():
+                raise ToolError("invalid_query", "The query must be text.")
+            needle = query.lower()
+            tickets = []
+            for ticket in self._tickets.values():
+                text = " ".join(
+                    str(ticket.get(key, ""))
+                    for key in ("ticket_id", "request_id", "subject", "body", "status")
+                )
+                if needle in text.lower():
+                    tickets.append(stable_json(ticket))
+            return {"tickets": tickets}
 
     def update_ticket(
         self,
@@ -146,6 +191,9 @@ class TicketsPack(Pack):
                 self._record(ticket_id, "close_ticket", {"ticket_id": ticket_id}, ticket)
             return stable_json(ticket)
 
+    def _read_back_create(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
+        return self._effects("create_ticket", identity)
+
     def _read_back_update(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
         return self._effects("update_ticket", identity)
 
@@ -162,6 +210,33 @@ class TicketsPack(Pack):
             "rate_limits": "The in-memory desk has no rate limit.",
         }
         return {
+            "create_ticket": Tool(
+                definition=ToolDef(
+                    name="create_ticket",
+                    version="1",
+                    input_schema=object_schema(
+                        {
+                            "request_id": {"type": "string"},
+                            "subject": {"type": "string"},
+                            "body": {"type": "string"},
+                        },
+                        ("request_id", "subject", "body"),
+                    ),
+                    output_schema=TICKET_SCHEMA,
+                    side_effect=SideEffectKind.WRITE,
+                    timeout_ms=1000,
+                    permissions=("tickets:write",),
+                    identity_fields=("request_id",),
+                    content_fields=("subject", "body"),
+                    idempotency=Idempotency.NONE,
+                    effect_id_field="ticket_id",
+                    read_back=ReadBack(settle_ms=self._visibility_delay_ms),
+                    errors={"invalid_ticket": ErrorMeaning.NO_EFFECT},
+                    not_applicable=no_pagination,
+                ),
+                function=self.create_ticket,
+                read_back=self._read_back_create,
+            ),
             "get_ticket": Tool(
                 definition=ToolDef(
                     name="get_ticket",
@@ -175,6 +250,23 @@ class TicketsPack(Pack):
                     not_applicable=no_pagination,
                 ),
                 function=self.get_ticket,
+            ),
+            "search_tickets": Tool(
+                definition=ToolDef(
+                    name="search_tickets",
+                    version="1",
+                    input_schema=object_schema({"query": {"type": "string"}}, ("query",)),
+                    output_schema=object_schema(
+                        {"tickets": {"type": "array", "items": TICKET_SCHEMA}},
+                        ("tickets",),
+                    ),
+                    side_effect=SideEffectKind.READ,
+                    timeout_ms=1000,
+                    permissions=("tickets:read",),
+                    errors={"invalid_query": ErrorMeaning.NO_EFFECT},
+                    not_applicable=no_pagination,
+                ),
+                function=self.search_tickets,
             ),
             "update_ticket": Tool(
                 definition=ToolDef(

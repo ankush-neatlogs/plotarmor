@@ -80,6 +80,42 @@ class TicketsPackTests(unittest.TestCase):
         pack.close_ticket("ticket-1")
         self.assertEqual(pack.get_ticket("ticket-2")["status"], "open")
 
+    def test_create_ticket_twice_for_one_request_and_search(self) -> None:
+        pack = TicketsPack()
+        first = pack.create_ticket("request-42", "Refund request", "Please refund order-100.")
+        second = pack.create_ticket("request-42", "Refund request", "Please refund order-100.")
+        self.assertEqual(first["ticket_id"], "ticket-1")
+        self.assertEqual(second["ticket_id"], "ticket-2")
+        snapshot = pack.snapshot()
+        self.assertEqual(snapshot["tickets"]["ticket-1"]["request_id"], "request-42")
+        self.assertEqual(snapshot["tickets"]["ticket-2"]["request_id"], "request-42")
+        found = pack.search_tickets("order-100")
+        self.assertEqual([item["ticket_id"] for item in found["tickets"]], ["ticket-1", "ticket-2"])
+        self.assertEqual(pack.search_tickets("missing")["tickets"], [])
+
+    def test_create_ticket_errors_and_read_back(self) -> None:
+        pack = TicketsPack(visibility_delay_ms=10)
+        for call, code in [
+            (lambda: pack.create_ticket("", "s", "b"), "invalid_ticket"),
+            (lambda: pack.create_ticket("r", "", "b"), "invalid_ticket"),
+            (lambda: pack.create_ticket("r", "s", " "), "invalid_ticket"),
+            (lambda: pack.search_tickets(" "), "invalid_query"),
+        ]:
+            with self.subTest(code=code):
+                with self.assertRaises(ToolError) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, code)
+        self.assertEqual(pack.ledger, [])
+        created = pack.create_ticket("request-42", "Refund request", "Body")
+        tool = pack.tools()["create_ticket"]
+        assert tool.read_back is not None
+        self.assertEqual(tool.read_back({"request_id": "request-42"}), ())
+        pack.advance(10)
+        effects = tool.read_back({"request_id": "request-42"})
+        self.assertEqual(len(effects), 1)
+        self.assertEqual(effects[0].result, created)
+        self.assertEqual(effects[0].effect_id, "ticket-1")
+
     def test_read_back_matches_ledger_after_visibility(self) -> None:
         pack = TicketsPack(state(), visibility_delay_ms=10)
         updated = pack.update_ticket("ticket-1", priority="high")

@@ -76,7 +76,13 @@ EXAMPLES = {
     ("payments", "charge_order"): (PaymentsPack(PAYMENTS_STATE), ("order-100", 500, "USD"), {}),
     ("email", "send_email"): (EmailPack(), (["a@example.test"], "Hi", "Body"), {}),
     ("email", "list_sent"): (EmailPack(), (), {}),
+    ("tickets", "create_ticket"): (
+        TicketsPack(TICKETS_STATE),
+        ("request-42", "Refund request", "Body"),
+        {},
+    ),
     ("tickets", "get_ticket"): (TicketsPack(TICKETS_STATE), ("ticket-1",), {}),
+    ("tickets", "search_tickets"): (TicketsPack(TICKETS_STATE), ("Refund",), {}),
     ("tickets", "update_ticket"): (
         TicketsPack(TICKETS_STATE),
         ("ticket-1",),
