@@ -41,6 +41,11 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "allowed_same": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
     "schema_version": {
       "enum": [
         "plotarmor.action/v1"
