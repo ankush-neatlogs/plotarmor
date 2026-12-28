@@ -1,0 +1,362 @@
+"""Reads back what a run did to the target system, and finds the call behind each effect."""
+
+from __future__ import annotations
+
+import inspect
+import time
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
+from typing import Any
+
+from plotarmor.contract import Effect
+from plotarmor.interfaces import Do, Flow, FoundEffect, Sleep, Tool
+from plotarmor.runtime.payloads import payload
+from plotarmor.schema import (
+    ContractError,
+    Decision,
+    Delegation,
+    EffectsRead,
+    ErrorMeaning,
+    Event,
+    ExternalAction,
+    NoIdentity,
+    ResultStatus,
+    RunContext,
+    RunEnded,
+    RunStarted,
+    ShieldDecision,
+    ToolCall,
+    ToolDef,
+    ToolResult,
+)
+from plotarmor.schema.base import copy_json
+
+
+class Calls:
+    """The calls of a run and of its sub-agents, with everything that is on record about each.
+
+    `events` may come from several runs of one delegation chain. `root` is the first of these runs.
+    """
+
+    def __init__(self, events: Iterable[Event]) -> None:
+        runs = _by_run(events)
+        starts = {run_id: _start(mine) for run_id, mine in runs.items()}
+        roots = [i for i, start in starts.items() if start.context.parent_run_id not in runs]
+        if len(roots) != 1:
+            raise ContractError("events", "must be from one run and its sub-agents")
+        self.root = runs[roots[0]]
+        self.context = starts[roots[0]].context
+        self.events = _in_order(runs.values())
+        self.complete = _is_complete(runs, self.context)
+        self.tools: dict[str, ToolDef] = {}
+        for tool in (tool for start in starts.values() for tool in start.tools):
+            if self.tools.setdefault(tool.name, tool) != tool:
+                raise ContractError("events", f"have two definitions of {tool.name}")
+        self.made: dict[str, ToolCall] = {}
+        self._results: dict[str, ToolResult] = {}
+        self.decisions: dict[str, ShieldDecision] = {}
+        self._started: dict[str, tuple[int, Event]] = {}
+        self._ended: dict[str, tuple[int, Event]] = {}
+        self._actions: dict[str, ExternalAction | None] = {}
+        for i, event in enumerate(self.events):
+            body = event.body
+            if isinstance(body, ToolCall):
+                self.made[body.call_id] = body
+                self._started[body.call_id] = (i, event)
+                self._actions[body.call_id] = self._action(body, starts[event.run_id].context)
+            elif isinstance(body, ToolResult):
+                self._results[body.call_id] = body
+                self._ended[body.call_id] = (i, event)
+            elif isinstance(body, ShieldDecision):
+                self.decisions[body.call_id] = body
+
+    def started_ms(self, call_id: str) -> int:
+        return self._started[call_id][1].at_ms
+
+    def ended_ms(self, call_id: str) -> int | None:
+        return self._ended[call_id][1].at_ms if call_id in self._ended else None
+
+    def called_after(self, tool: str, event: Event) -> bool:
+        """The run called the tool after this event, or a sub-agent did."""
+        starts = [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]
+        return any(
+            start.seq > event.seq if start.run_id == event.run_id else start.at_ms > event.at_ms
+            for start in starts
+        )
+
+    def overlap(self, earlier: str, later: str) -> bool:
+        """The later call began before the earlier one had ended."""
+        return earlier in self._ended and self._ended[earlier][0] > self._started[later][0]
+
+    def action(self, call_id: str) -> ExternalAction | None:
+        """What the call wanted to write, if its arguments are on record and say so."""
+        return self._actions[call_id]
+
+    def result(self, call_id: str) -> ToolResult | None:
+        return self._results.get(call_id)
+
+    def maker(self, call_id: str) -> str:
+        """The call that made the write which this call reports. After a replay it is another one."""
+        decision = self.decisions.get(call_id)
+        if decision is not None and decision.enforced and decision.decision is Decision.REPLAY:
+            return decision.ran_as or ""
+        return call_id
+
+    def may_have_written(self, call_id: str) -> bool:
+        """It reached the tool, or may have, and did not say what it wrote."""
+        result, decision = self.result(call_id), self.decisions.get(call_id)
+        if decision is not None and decision.enforced and decision.decision is not Decision.RUN:
+            return False
+        if result is None:
+            return True
+        if result.status is ResultStatus.REFUSED:
+            return False
+        if result.status is ResultStatus.OK:
+            return result.effect_id is None
+        tool = self.tools.get(self.made[call_id].tool)
+        code = result.error.code if result.error else ""
+        return tool is None or tool.errors.get(code) is not ErrorMeaning.NO_EFFECT
+
+    def _action(self, call: ToolCall, context: RunContext) -> ExternalAction | None:
+        tool = self.tools.get(call.tool)
+        arguments = call.arguments.value
+        if tool is None or not isinstance(arguments, dict):
+            return None
+        needed = {*tool.identity_fields, *tool.content_fields}
+        if any(path.partition(".")[0] in needed for path in call.arguments.removed):
+            return None
+        try:
+            return ExternalAction.of(context, tool, arguments)
+        except NoIdentity:
+            return None
+
+
+def _by_run(events: Iterable[Event]) -> dict[str, list[Event]]:
+    runs: dict[str, list[Event]] = {}
+    scopes = set()
+    for event in events:
+        runs.setdefault(event.run_id, []).append(event)
+        scopes.add((event.org_id, event.project_id))
+    if len(scopes) > 1:
+        raise ContractError("events", "are from more than one project")
+    for run_id, mine in runs.items():
+        mine.sort(key=lambda event: event.seq)
+        if len({event.seq for event in mine}) != len(mine):
+            raise ContractError("events", f"of {run_id} have two with the same number")
+    return runs
+
+
+def _start(events: list[Event]) -> RunStarted:
+    if not isinstance(events[0].body, RunStarted):
+        raise ContractError("events", f"do not have the start of {events[0].run_id}")
+    return events[0].body
+
+
+def _in_order(runs: Iterable[list[Event]]) -> list[Event]:
+    """By time, but never against the numbers of a run: a clock can be set back."""
+    timed = []
+    for i, events in enumerate(runs):
+        latest = 0
+        for event in events:
+            latest = max(latest, event.at_ms)
+            timed.append(((latest, i, event.seq), event))
+    return [event for _, event in sorted(timed, key=lambda pair: pair[0])]
+
+
+def _is_complete(runs: dict[str, list[Event]], first: RunContext) -> bool:
+    """Every event of the whole work is here. A sub-agent alone shows only a part of the work, and
+    what was asked for is about all of it."""
+    if first.parent_run_id is not None:
+        return False
+    for events in runs.values():
+        ends = [event.body for event in events if isinstance(event.body, RunEnded)]
+        if events[-1].seq != len(events) or not ends or any(end.lost_events for end in ends):
+            return False
+    named = {
+        event.body.child_run_id for mine in runs.values() for event in mine if isinstance(event.body, Delegation)
+    }
+    return named <= runs.keys()
+
+
+def reading(events: Iterable[Event], tools: Mapping[str, Tool]) -> Flow:
+    """Read back every write tool that the run called, and return an EffectsRead.
+
+    A tool is left out when it cannot be read, or when an effect may be older than this work: that
+    is missing evidence, not "no effects". Yields the steps, so that one text serves sync and async.
+    """
+    calls = Calls(events)
+    names: list[str] = []
+    effects: list[Effect] = []
+    for name in dict.fromkeys(call.tool for call in calls.made.values()):
+        tool = tools.get(name)
+        if tool is None or tool.read_back is None or name not in calls.tools:
+            continue
+        identities = _identities(calls, tool.definition)
+        if identities is None:
+            continue
+        yield Sleep(max(0.0, _settled_at(calls, tool.definition) / 1000 - time.time()))
+        found: dict[str, Effect] = {}
+        try:
+            for identity in identities:
+                for effect in (yield Do(tool.read_back, (identity,))):
+                    found[effect.effect_id] = _effect(tool.definition, effect)
+        except Exception:  # noqa: BLE001 - it cannot tell, so nobody knows
+            continue
+        known = _attribute(calls, name, found.values(), None)
+        if known is not None:
+            names.append(name)
+            effects += [_without_secrets(tool.definition, effect) for effect in known]
+    return EffectsRead(tuple(names), tuple(effects))
+
+
+def attributed(events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
+    """The same for effects that all happened during this run, such as those of a sandbox."""
+    calls, names, out = Calls(events), tuple(tools), []
+    given = list(effects)
+    for name in names:
+        known = _attribute(calls, name, [e for e in given if e.tool == name], frozenset()) or []
+        tool = calls.tools.get(name)
+        out += known if tool is None else [_without_secrets(tool, effect) for effect in known]
+    return EffectsRead(names, tuple(out))
+
+
+def drive(flow: Flow) -> Any:
+    value, error = None, None
+    while True:
+        try:
+            step = flow.send(value) if error is None else flow.throw(error)
+        except StopIteration as done:
+            return done.value
+        value, error = None, None
+        if isinstance(step, Sleep):
+            time.sleep(step.seconds)
+            continue
+        assert isinstance(step, Do)
+        try:
+            value = step.function(*step.args)
+            if inspect.iscoroutine(value):
+                value.close()
+                raise TypeError("this read_back is async: use aread_effects()")
+        except Exception as exc:  # noqa: BLE001 - the flow decides
+            error = exc
+
+
+async def adrive(flow: Flow) -> Any:
+    import asyncio
+
+    value, error = None, None
+    while True:
+        try:
+            step = flow.send(value) if error is None else flow.throw(error)
+        except StopIteration as done:
+            return done.value
+        value, error = None, None
+        if isinstance(step, Sleep):
+            await asyncio.sleep(step.seconds)
+            continue
+        assert isinstance(step, Do)
+        try:
+            value = step.function(*step.args)
+            if inspect.isawaitable(value):
+                value = await value
+        except Exception as exc:  # noqa: BLE001 - the flow decides
+            error = exc
+
+
+def _identities(calls: Calls, tool: ToolDef) -> list[dict[str, Any]] | None:
+    """Everything that the run tried to act on or was asked to. None if a part is not on record."""
+    found: dict[str, dict[str, Any]] = {}
+    for call_id, call in calls.made.items():
+        if call.tool == tool.name:
+            action = calls.action(call_id)
+            if action is None:
+                return None
+            found[action.key] = {name: call.arguments.value[name] for name in tool.identity_fields}
+    for request in calls.context.requests or ():
+        if request.tool == tool.name:
+            try:
+                action = ExternalAction.of(calls.context, tool, request.fields)
+            except NoIdentity:
+                continue
+            found.setdefault(action.key, {name: request.fields[name] for name in tool.identity_fields})
+    return list(found.values())
+
+
+def _settled_at(calls: Calls, tool: ToolDef) -> int:
+    """From then on, a write that cannot be found did not happen."""
+    settle_ms = tool.read_back.settle_ms if tool.read_back else 0
+    latest = 0
+    for call_id, call in calls.made.items():
+        if call.tool == tool.name:
+            ended = calls.ended_ms(call_id)
+            latest = max(latest, ended or calls.started_ms(call_id) + (tool.timeout_ms or 0))
+    return latest + settle_ms
+
+
+def _effect(tool: ToolDef, found: FoundEffect) -> Effect:
+    fields = copy_json(dict(found.fields))
+    key = fields.pop(tool.key_argument, None) if tool.key_argument else None
+    return Effect(found.effect_id, tool.name, None, key if isinstance(key, str) and key.strip() else None, fields)
+
+
+def _without_secrets(tool: ToolDef, effect: Effect) -> Effect:
+    fields = payload(effect.fields, tool.redact).value
+    key = None if tool.key_argument in tool.redact else effect.idempotency_key
+    return replace(effect, fields=fields or {}, idempotency_key=key)
+
+
+def _attribute(
+    calls: Calls, tool: str, effects: Iterable[Effect], before: frozenset[str] | None
+) -> list[Effect] | None:
+    """Name the call behind each effect, by the strongest evidence there is:
+
+    1. a call reported it; 2. it has the key that a call sent; 3. it is new since the write was
+    claimed, and only one call can have made it. `before` holds effects that are older than the run.
+    None means to take what the Shield saw. None is returned if an effect may be older than the run.
+    """
+    mine = [call_id for call_id, call in calls.made.items() if call.tool == tool]
+    reported: dict[str, str] = {}
+    keys: dict[str, str] = {}
+    for call_id in mine:
+        result, key = calls.result(call_id), calls.made[call_id].idempotency_key
+        if result is not None and result.effect_id is not None:
+            reported.setdefault(result.effect_id, calls.maker(call_id))
+        if key is not None and calls.maker(call_id) == call_id:
+            keys.setdefault(key, call_id)
+    definition = calls.tools.get(tool)
+    out = []
+    for effect in effects:
+        call_id = effect.call_id or reported.get(effect.id) or keys.get(effect.idempotency_key or "")
+        if not call_id and effect.id not in reported:
+            action = _action_of(calls, definition, effect)
+            older = before if before is not None else _seen_before(calls, mine, action)
+            if older is None:
+                return None
+            if effect.id in older:
+                continue
+            likely = [c for c in mine if calls.may_have_written(c) and _same(calls.action(c), action)]
+            call_id = likely[0] if len(likely) == 1 else None
+        out.append(replace(effect, call_id=call_id if call_id in calls.made else None))
+    return out
+
+
+def _action_of(calls: Calls, tool: ToolDef | None, effect: Effect) -> ExternalAction | None:
+    try:
+        return None if tool is None else ExternalAction.of(calls.context, tool, effect.fields)
+    except NoIdentity:
+        return None
+
+
+def _same(a: ExternalAction | None, b: ExternalAction | None) -> bool:
+    return a is not None and b is not None and (a.key, a.content) == (b.key, b.content)
+
+
+def _seen_before(calls: Calls, mine: list[str], action: ExternalAction | None) -> frozenset[str] | None:
+    """The effects that the Shield found before the first write of this action in the run."""
+    for call_id in mine:
+        decision = calls.decisions.get(call_id)
+        if action is not None and decision is not None and decision.action_key == action.key:
+            if decision.decision is Decision.RUN and decision.found_effect_ids is not None:
+                return frozenset(decision.found_effect_ids)
+            return None
+    return None

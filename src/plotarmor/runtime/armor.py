@@ -14,17 +14,20 @@ from dataclasses import dataclass
 from typing import Any, Self, TypeVar, Unpack, overload
 
 from plotarmor.chain import Chain
+from plotarmor.contract import Effect
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Layer, Tool
+from plotarmor.runtime.effects import adrive, attributed, drive, reading
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import PatientActions, Patience
 from plotarmor.runtime.payloads import payload
-from plotarmor.runtime.store import SqliteEventStore, read_run
+from plotarmor.runtime.store import SqliteEventStore, read_work
 from plotarmor.runtime.tools import Binder, Declared, check_function, describe
 from plotarmor.schema import (
     AgentVersion,
     Body,
     Delegation,
+    EffectsRead,
     Event,
     FaultPlan,
     Message,
@@ -273,8 +276,8 @@ class Armor:
         return Run(self, context, {**inherited, **self._tools}, actions, faults, parent)
 
     def read(self, run_id: str) -> list[Event]:
-        """The stored events of a run."""
-        return list(read_run(self.events, self._context.org_id, self._context.project_id, run_id))
+        """The stored events of a run and of its sub-agents."""
+        return list(read_work(self.events, self._context.org_id, self._context.project_id, run_id))
 
     def _new_context(
         self,
@@ -348,6 +351,7 @@ class Run:
         self._tools = tools
         self._actions = actions
         self._pid = os.getpid()
+        self._events_store = armor.events
         self._log = StoredRunLog(
             armor.events, armor._patience, context, tuple(tool.definition for tool in tools.values())
         )
@@ -443,6 +447,33 @@ class Run:
             yield
         finally:
             _reset(_about, token)
+
+    # --- What happened in the target system ---------------------------------------------------------
+
+    def read_effects(self) -> EffectsRead:
+        """Read back what this run and its sub-agents wrote, and record it.
+
+        Call it after the last tool call, also after the end of the run. It waits until each write
+        must be visible (`settle_ms`, and `timeout_ms` for a call that never ended). A tool that
+        cannot be read back is left out.
+        """
+        return self._read(drive(reading(self._events(), self._tools)))
+
+    async def aread_effects(self) -> EffectsRead:
+        """The same for tools with an async `read_back`."""
+        return self._read(await adrive(reading(self._events(), self._tools)))
+
+    def record_effects(self, tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
+        """Record effects that someone else read: all that `tools` had since the run started."""
+        return self._read(attributed(self._events(), tools, effects))
+
+    def _read(self, body: EffectsRead) -> EffectsRead:
+        self._log.record(body)
+        return body
+
+    def _events(self) -> list[Event]:
+        c = self.context
+        return list(read_work(self._events_store, c.org_id, c.project_id, c.run_id))
 
     # --- Threads and sub-agents -------------------------------------------------------------------
 

@@ -13,7 +13,7 @@ from typing import Literal
 
 from plotarmor.contract import canonical_json
 from plotarmor.interfaces import EventStore
-from plotarmor.schema import ContractError, Event
+from plotarmor.schema import ContractError, Delegation, Event
 
 PAGE = 1_000
 _TABLE = """
@@ -109,3 +109,14 @@ def read_run(store: EventStore, org_id: str, project_id: str, run_id: str) -> It
     while page := store.read(org_id, project_id, run_id, seq):
         yield from page
         seq = page[-1].seq
+
+
+def read_work(store: EventStore, org_id: str, project_id: str, run_id: str) -> Iterator[Event]:
+    """All events of a run and of the sub-agents that it started."""
+    waiting, seen = [run_id], {run_id}
+    while waiting:
+        for event in read_run(store, org_id, project_id, waiting.pop(0)):
+            yield event
+            if isinstance(event.body, Delegation) and event.body.child_run_id not in seen:
+                seen.add(event.body.child_run_id)
+                waiting.append(event.body.child_run_id)
