@@ -166,12 +166,15 @@ function Faults({ report }: { report: Report }) {
 
 const FaultTable = ({ tools, rows, label }: { tools: readonly string[]; rows: readonly FaultRow[]; label: string }) => (
   <div className="wide" tabIndex={0} role="group" aria-label={label}>
-    <table className="faults">
-      <thead><tr><th scope="col">{label}</th>{tools.map((tool) => <th key={tool} scope="col"><span className="value"><Text>{tool}</Text></span></th>)}</tr></thead>
-      <tbody>{rows.map((row) => (
-        <tr key={row.fault}>
-          <th scope="row">{faultName(row.fault)} <span className="quiet"><Text>{row.fault.replaceAll("_", " ")}</Text></span></th>
-          {row.cells.map((cell, index) => <td key={tools[index]} data-kind={kindOf(cell)}><FaultCell cell={cell} /></td>)}
+    {/* On a narrow screen each row becomes a list of tools, so the roles are said out loud. */}
+    <table className="faults" role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{label}</th>{tools.map((tool) => <th key={tool} scope="col" role="columnheader"><span className="value"><Text>{tool}</Text></span></th>)}</tr></thead>
+      <tbody role="rowgroup">{rows.map((row) => (
+        <tr key={row.fault} role="row">
+          <th scope="row" role="rowheader">{faultName(row.fault)} <span className="quiet"><Text>{row.fault.replaceAll("_", " ")}</Text></span></th>
+          {row.cells.map((cell, index) => (
+            <td key={tools[index]} role="cell" data-kind={kindOf(cell)}><span className="tool-name value" aria-hidden="true"><Text>{tools[index]!}</Text></span><FaultCell cell={cell} /></td>
+          ))}
         </tr>
       ))}</tbody>
     </table>

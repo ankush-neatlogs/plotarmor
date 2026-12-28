@@ -26,11 +26,12 @@ export function RunPage() {
 function RunView({ passport }: { passport: Passport }) {
   const { run_id: runId, final } = passport;
   const events = useQuery(queries.events(runId, !final));
-  const result = useQuery({ ...queries.result(runId), enabled: final });
+  const checked = final && passport.result_sha256 !== null;
+  const result = useQuery({ ...queries.result(runId), enabled: checked });
   const receipts = useQuery({ ...queries.receipts(runId), enabled: final });
   const view = useMemo(() => events.data && readRun(events.data.events, events.data.more), [events.data]);
   const context = view?.start?.body.context;
-  const settled = view && (!final || !result.isPending);
+  const settled = view && (!checked || !result.isPending);
   const test = useMemo(() => view && readToolTest(view.events), [view]);
   const first = !settled ? null : test
     ? { text: `PlotArmor called ${test.tool} ${times(test.calls)} to test it.`, more: "What this proves is in the result that this test belongs to." }
@@ -74,7 +75,7 @@ function RunView({ passport }: { passport: Passport }) {
       {final && !test && (
         <section className="section" aria-labelledby="checks">
           <h2 id="checks">Checks</h2>
-          <Async query={result} what="the checks">{(data) => <Findings result={data} />}</Async>
+          {checked ? <Async query={result} what="the checks">{(data) => <Findings result={data} />}</Async> : <Missing>No rule has checked this run.</Missing>}
         </section>
       )}
 
@@ -87,6 +88,7 @@ function RunView({ passport }: { passport: Passport }) {
 function Verdict({ passport, result, failed }: { passport: Passport; result: RunResult | undefined; failed: boolean }) {
   if (!passport.final) return <MarkView mark={{ text: "Not finished", icon: "clock", tone: "missing" }} />;
   if (result) return <MarkView mark={look(VERDICT, result.verdict)} />;
+  if (passport.result_sha256 === null) return <MarkView mark={{ text: "No result", icon: "missing", tone: "missing" }} />;
   return failed ? <MarkView mark={{ text: "Could not be read", icon: "missing", tone: "missing" }} /> : <>Reading</>;
 }
 

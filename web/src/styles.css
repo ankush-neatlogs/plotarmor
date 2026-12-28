@@ -464,7 +464,15 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 .part thead th, .probes thead th { color: var(--quiet); }
 .part tbody tr, .probes tbody tr { border-top: 1px solid var(--line); }
 .part tbody th, .probes tbody th { font-weight: 650; }
-.faults { min-width: 34rem; }
+.tool-name { display: none; }
+@media (max-width: 40rem) {
+  .faults, .faults tbody, .faults tr, .faults th, .faults td { display: block; }
+  .faults thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .faults tbody th { padding-bottom: 0.2rem; }
+  .faults tbody td { width: auto; padding-block: 0.3rem; border-left: 0; }
+  .faults tbody td:last-child { padding-bottom: 0.7rem; }
+  .tool-name { display: block; color: var(--quiet); }
+}
 .probes { min-width: 46rem; }
 .probes th { width: 32%; }
 .probes td.seqs { white-space: nowrap; }

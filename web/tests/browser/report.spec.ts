@@ -86,12 +86,21 @@ test("a fault that made a refund happen twice leads to both refunds", async ({ p
   await region(page, "The six areas").getByRole("link", { name: "Faults" }).click();
   await expect(region(page, "Faults")).toBeInViewport();
   const row = region(page, "Faults").getByRole("row", { name: /Reply lost after the write/ });
-  await expect(row.getByRole("cell").first()).toHaveText("Does not fit this tool");
+  await expect(row.getByRole("cell").first()).toContainText("Does not fit this tool");
   await row.getByRole("link", { name: "Did not: 2 writes" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("happened twice. It was asked for once.");
   await expect(page.getByText("PlotArmor only watched this run. It was not set to stop anything.")).toBeVisible();
   await expect(page.getByText("Written, and nobody asked for it")).toBeVisible();
   await expect(page.getByText("No decision is on record.")).toHaveCount(0);
+});
+
+test("a narrow screen shows the result for each tool without scrolling sideways", async ({ page, observe }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto(observe.result);
+  const failed = region(page, "Faults").getByRole("link", { name: "Did not: 2 writes" });
+  await expect(failed).toHaveCount(4);
+  for (const box of await Promise.all((await failed.all()).map((link) => link.boundingBox()))) expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+  await expect(failed.first().locator("xpath=ancestor::td")).toContainText("create_refund");
 });
 
 test("the numbers of the page are those of the records", async ({ page, observe }) => {
