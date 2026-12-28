@@ -2,7 +2,8 @@
 
     .venv/bin/python -m tests.signing_vectors
 
-The keys are made from known numbers. They sign nothing but these tests.
+Write it again only when a case is added: an old signed certificate must stay readable, so the tests check
+the stored file and do not make it again. The keys are made from known numbers. They sign nothing but these tests.
 """
 
 from __future__ import annotations
@@ -23,6 +24,17 @@ NOW = START + 2 * DAY
 
 def flipped(text: str, at: int = 10) -> str:
     return text[:at] + ("B" if text[at] == "A" else "A") + text[at + 1 :]
+
+
+def state_of(case: dict[str, Any], files: dict[str, Any]) -> str:
+    """What a reader must answer for one case of the file."""
+    given = case["revocations"]
+    return c.verify(
+        {**files[case["signed"]], **case["set"]},
+        c.KeyList.from_dict(case["keys"] or files["keys"]),
+        case["now_ms"],
+        None if given is None else c.Revocations.from_dict(given),
+    ).state.value
 
 
 def vectors() -> dict[str, Any]:
@@ -57,19 +69,14 @@ def vectors() -> dict[str, Any]:
         ("the first millisecond after it", {"now_ms": good.expires_at_ms}),
         ("dated in the future", {"now_ms": good.issued_at_ms - 5 * 60 * 1000 - 1}),
     ]  # fmt: skip
+    files = {"certificate": signed.to_dict(), "baseline": baseline.to_dict(), "keys": keys.to_dict()}
     out = []
     for why, change in cases:
-        base = baseline if change.get("signed") == "baseline" else signed
         now = change.get("now_ms", NOW)
         given = change.get("revocations", {**asked, "at_ms": now})
-        answer = c.verify(
-            {**base.to_dict(), **change.get("set", {})},
-            c.KeyList.from_dict(change.get("keys", keys.to_dict())),
-            now,
-            None if given is None else c.Revocations.from_dict(given),
-        )
         case = {"why": why, "signed": change.get("signed", "certificate"), "set": change.get("set", {}), "now_ms": now,
-                "keys": change.get("keys"), "revocations": given, "state": answer.state.value}  # fmt: skip
+                "keys": change.get("keys"), "revocations": given}  # fmt: skip
+        case["state"] = state_of(case, files)
         out.append(case)
     return {
         "about": "Take `signed` from `certificate` or `baseline`, put in the fields of `set`, and verify it with "
