@@ -54,6 +54,19 @@ class SearchPackTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, code)
         self.assertEqual(self.pack.ledger, [])
 
+    def test_stale_and_missing_results_can_be_scheduled_from_starting_state(self) -> None:
+        state_data = state()
+        state_data["stale"] = [
+            {"query": "refund", "item_id": "doc-1", "replacement": {"title": "Stale title"}}
+        ]
+        state_data["missing"] = [{"query": "refund", "item_id": "doc-2"}]
+        pack = SearchPack(state_data)
+        page = pack.search("refund", limit=10)
+        self.assertEqual([item["id"] for item in page["items"]], ["doc-1", "doc-3", "doc-4", "doc-5"])
+        self.assertEqual(page["items"][0]["title"], "Stale title")
+        self.assertEqual(pack.snapshot()["stale"], state_data["stale"])
+        self.assertEqual(pack.snapshot()["missing"], state_data["missing"])
+
     def test_stale_and_missing_results_can_be_scheduled(self) -> None:
         self.pack.schedule_stale("refund", "doc-1", {"title": "Old refund policy"})
         self.pack.schedule_missing("refund", "doc-2")
