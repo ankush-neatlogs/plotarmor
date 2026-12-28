@@ -3,6 +3,9 @@
     "refund-normal@1",
     "refund-timeout-after-write@1",
     "refund-twice-wanted@1",
-    "refund-twice-wanted-timeout@1"
+    "refund-twice-wanted-timeout@1",
+    "scn-001@1",
+    "scn-008@1",
+    "scn-011@1"
   ]
 }
