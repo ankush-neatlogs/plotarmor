@@ -151,7 +151,7 @@ class MemoryActionStore:
                     continue
                 if confirmed_by is ConfirmedBy.READ_BACK:
                     return False
-                if other.confirmed_by is ConfirmedBy.RESPONSE:
+                if other.confirmed_by is ConfirmedBy.RESPONSE or other.finished_at_ms < record.attempt.at_ms:
                     ended = replace(ended, effect_id=None)
                 else:
                     nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
@@ -373,6 +373,18 @@ class ActionStoreConformance:
         guessed = self.slots(ours)[0]
         self.assertEqual((guessed.state, guessed.effect_id, guessed.result), (UNCERTAIN, None, None))
         self.assertIs(self.claim(ours).outcome, RESOLVE)
+
+    def test_the_answer_takes_no_effect_from_a_slot_that_was_finished_before(self: Any) -> None:
+        """Nobody can have taken our effect for theirs before we made it. So the system uses its ids again."""
+        ours, theirs = action(), action(work_id="task:2")
+        read = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.READ_BACK}
+        self.assertTrue(self.store.finish(self.claim(ours).record, DONE, NOW, **read))
+        self.pass_time(self.SHORT)
+        second = self.claim(theirs).record
+        said = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.RESPONSE}
+        self.assertTrue(self.store.finish(second, DONE, NOW, **said))
+        self.assertEqual((self.slots(ours)[0].state, self.slots(ours)[0].effect_id), (DONE, "refund-1"))
+        self.assertEqual((self.slots(theirs)[0].state, self.slots(theirs)[0].effect_id), (DONE, None))
 
     def test_two_answers_with_one_effect_are_one_effect(self: Any) -> None:
         ours, theirs, (first, second) = self.two_works()

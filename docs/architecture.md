@@ -139,6 +139,7 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 - When a write is found and another equal one of this action is still in doubt, the Shield goes on to that one before it answers. If it was lost, this call makes it.
 - "Start again" means a new read and then a new `claim`. A read that is newer than the claim can show the effect of a slot that the claim does not know. A read that is older than another slot's `read_back` finish is too old for the same reason.
 - One effect never belongs to two slots. `finish` checks this in the same atomic step. If the answer of a tool names an effect that a read-back gave to another slot, the answer wins and the other slot is uncertain again. A tool without an `effect_id_field` cannot do that, so for such a tool the last row applies as long as a rival is `claimed`.
+- **A system may start its ids again**, such as a fake one in memory after a restart. If an effect was not there at our first read, but another slot has its id and had ended before that read, the effect is a new one with an old id, and may be ours: refuse as uncertain. Real payment systems do not do this. In one rare case it refuses for no reason: the claim took over 1 second to reach the store, the process died right then, and an equal write of another ticket ended in that second.
 - If effects are left that no slot explains, for example because a proxy below the Shield delivered one call twice, the Shield cannot undo them. The slot is finished with `extra_effect_ids`, and the decision says so.
 
 ### How a write ends

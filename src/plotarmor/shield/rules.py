@@ -123,7 +123,8 @@ def give_effect(ended: ActionRecord, others: Iterable[ActionRecord]) -> tuple[Ac
         return (ended,)
     if ended.confirmed_by is ConfirmedBy.READ_BACK:
         return ()
-    if holder.confirmed_by is ConfirmedBy.RESPONSE:
+    if holder.confirmed_by is ConfirmedBy.RESPONSE or (holder.finished_at_ms or 0) < ended.attempt.at_ms:
+        # It had this effect before we wrote, so a system that uses its ids again has made ours.
         return (replace(ended, effect_id=None),)
     # The tool itself says whose effect it is. The read-back had to guess between equal ones.
     guessed = replace(
@@ -266,6 +267,12 @@ def meaning(
         by_read_back = other.confirmed_by is ConfirmedBy.READ_BACK and other.effect_id in ids
         if by_read_back and (other.finished_at_ms or 0) >= read_at_ms:
             return Reading(Meaning.TOO_EARLY, settled_at_ms=other.finished_at_ms or 0)
+    for other in claim.others:
+        # This effect was not there before our attempt, although the write that has its id had long ended.
+        # So the system has started its ids again, and the effect is new. It can be ours.
+        is_new = known is not None and other.effect_id in ids and other.effect_id not in known
+        if is_new and (other.finished_at_ms or 0) + _settle_ms(tool) <= mine.attempt.at_ms:
+            return Reading(Meaning.UNKNOWN)
     explained = {other.effect_id for other in claim.others} | set(known or ())
     left = [effect for effect in found if effect.effect_id not in explained]
     if left and known is None:

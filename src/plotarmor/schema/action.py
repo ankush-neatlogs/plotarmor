@@ -132,9 +132,9 @@ class Attempt(Record):
     """One try to make the write.
 
     `known_effect_ids` holds the effects with this identity that were there before it, or None if
-    they could not be read. Without them, an old effect could be taken for this one. `settles_at_ms`:
-    from then on, an effect that cannot be found did not happen. The write must start early enough for
-    that to be true.
+    they could not be read. Without them, an old effect could be taken for this one. `at_ms` is not later
+    than the start of that read-back, if the write was started. `settles_at_ms`: from then on, an effect
+    that cannot be found did not happen. The write must start early enough for that to be true.
 
     In a record both times are by the clock of the store. They are for comparing, not for showing.
     """

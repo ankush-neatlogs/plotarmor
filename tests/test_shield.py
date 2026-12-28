@@ -534,6 +534,18 @@ class ReadBackTest(ShieldCase):
         self.world.call("call-2", "ticket-2")
         self.assertEqual(self.world.call("call-3")["refund_id"], "refund-2")
 
+    def test_a_system_that_starts_its_ids_again(self) -> None:
+        """A fake system was restarted while the claims stayed. Its new refund-1 is not the old one, which
+        was finished long before and was not there when we looked."""
+        self.world.call()
+        self.world.ledger.clear()
+        self.world.now = 100
+        self.world.behavior = times_out
+        self.fails("call-2", "ticket-2")
+        message = self.refused(UNCERTAIN, "call-3", "ticket-2")
+        self.assertIn("Nobody knows yet", message)
+        self.assertEqual(len(self.world.ledger), 1)
+
     def test_a_field_that_the_call_left_out_may_have_any_value(self) -> None:
         self.world.behavior = times_out
         self.fails(currency=None)

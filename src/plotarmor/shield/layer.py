@@ -109,7 +109,7 @@ class Shield:
         pause = FIRST_PAUSE
         answer: _Verdict | None = None  # to a repeat, when nothing is left to be made
         while True:
-            read_at = job.now()
+            read_at = job.read_at = job.now()
             found = yield from _read_back(job)
             attempt = job.attempt(found)
             claim = self._store.claim(job.action, attempt, job.now())
@@ -197,6 +197,7 @@ class Shield:
 
     def _look(self, job: _Job) -> _Verdict:
         """Observe mode: the same decision, as far as it can be made without a read and without waiting."""
+        job.read_at = job.now()
         claim = self._store.claim(job.action, job.attempt(None), job.now())
         if claim.outcome is ClaimOutcome.RUN:
             return _run(claim, None)
@@ -332,6 +333,7 @@ class _Job:
     guard: bool
     clock: Callable[[], float]
     claimed: Attempt = field(init=False)  # the last attempt that the store was asked for, by our clock
+    read_at: int = 0  # when the last read-back started
     earlier: ActionRecord | None = None  # an attempt that may have made this write already
 
     def now(self) -> int:
@@ -346,7 +348,9 @@ class _Job:
         self.claimed = Attempt(
             run_id=self.call.context.run_id,
             call_id=self.call.call_id,
-            at_ms=now,
+            # The store takes this for a time before its own now, but the claim can take a while to get
+            # there: up to `start_ms`, or it is made again. So this is never later than the read.
+            at_ms=max(0, self.read_at - start_ms),
             settles_at_ms=rules.settles_at(self.tool, now, start_ms),
             known_effect_ids=known,
         )

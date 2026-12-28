@@ -47,7 +47,7 @@ from plotarmor.schema import (
     SideEffectKind,
     ToolDef,
 )
-from plotarmor.shield import Shield
+from plotarmor.shield import Shield, rules
 from tests.action_store import MemoryActionStore
 
 TIMEOUT_MS, SETTLE_MS = 1_000, 200
@@ -150,6 +150,7 @@ class World:
         self.problems: list[str] = []
         self.answers: list[tuple[str, dict[str, Any]]] = []
         self.read_failed = self.store_failed = False
+        self.late_claims: set[str] = set()  # calls whose claim took long to reach the store
         self.trouble = True  # False in the last phase, when nothing goes wrong any more
         self.trace: list[str] = []
         self.decisions: list[str] = []
@@ -208,7 +209,10 @@ class World:
         self.crashes += 1
 
     def call_store(self, process: Process, name: str, *args: Any, **more: Any) -> Any:
+        called = self.now
         self.step(process)
+        if name == "claim" and self.now - called > rules.START_MS:
+            self.late_claims.add(args[1].call_id)
         if self.kind.store_fails and self.chance(0.08):
             self.store_failed = True
             if self.chance(0.4):
@@ -382,6 +386,9 @@ class World:
         if body.decision is Decision.REFUSE_UNCERTAIN:
             partial = any(e.amount % 10 and e.lands_at <= self.now for e in self.effects)
             excuse = not self.kind.read_back or not self.kind.named or self.read_failed or partial
+            # If the process died after such a claim, it is not known when it had looked, and an effect
+            # of another ticket from that time can look like one with an id that is used again.
+            excuse = excuse or body.ran_as in self.late_claims
         elif body.decision is Decision.REFUSE_CONFLICT:
             excuse = self.kind.other_amounts
         elif body.decision is Decision.REFUSE_DONE:

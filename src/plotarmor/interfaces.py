@@ -236,8 +236,8 @@ class ActionStore(Protocol):
 
         - confirmed by read-back, this one is not finished: False;
         - confirmed by the tool's own answer, it takes the effect from a slot that has it by read-back,
-          and that slot is `uncertain` again. If the other slot has it by an answer too, the write had
-          no effect of its own, and this slot is done without an `effect_id`.
+          and that slot is `uncertain` again. If the other slot has it by an answer too, or had it before
+          `attempt.at_ms` of this one, this slot is done without an `effect_id`.
         """
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:
