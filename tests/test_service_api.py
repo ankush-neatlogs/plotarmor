@@ -254,6 +254,20 @@ class RunTest(ServiceCase):
         self.assertEqual(self.call("GET", "/v1/action-receipts?run_id=run-none", key)[1]["records"], [])
         self.assertEqual(self.call("GET", f"/v1/runs/{run}/receipts", key), (200, {"records": [], "next_cursor": None}))
 
+    def test_a_list_can_close_a_run_behind_a_full_page_of_active_runs(self) -> None:
+        from tests.certificate_support import context, ended, events
+
+        key = self.key()
+        for i in range(21):
+            run_id = f"run-{i}"
+            start = context(run_id, org_id="org-1", project_id="project-1")
+            batch = events(start, ended(), at=int(time.time() * 1000))
+            body = {"events": [e.to_dict() for e in (batch if i == 0 else batch[:1])]}
+            self.assertEqual(self.call("POST", f"/v1/runs/{run_id}/events", key, body)[0], 200)
+        with later():
+            status, page = self.call("GET", "/v1/passports?final=true&limit=1", key)
+        self.assertEqual((status, [p["run_id"] for p in page["records"]]), (200, ["run-0"]))
+
     def test_passports_are_listed_by_agent_version_plane_and_state(self) -> None:
         key = self.key()
         first = self.refund_run(agent="refund-agent", version="1", plane="build", task="t-1")

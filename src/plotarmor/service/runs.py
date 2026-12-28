@@ -22,7 +22,7 @@ from plotarmor.storage import Database, PostgresEventStore, PostgresRecordStore
 
 logger = logging.getLogger("plotarmor.service")
 
-SETTLED_AT_ONCE = 20  # open passports that one request for the list looks at
+OPEN_PAGE_SIZE = 20
 
 
 def opened(records: PostgresRecordStore, batch: Sequence[Event]) -> None:
@@ -88,16 +88,25 @@ def _branch(work: Sequence[Event], run_id: str) -> Sequence[Event]:
 
 
 def settle_open(
-    database: Database, events: PostgresEventStore, records: PostgresRecordStore, org_id: str, project_id: str
+    database: Database,
+    events: PostgresEventStore,
+    records: PostgresRecordStore,
+    org_id: str,
+    project_id: str,
+    cursor: str | None = None,
 ) -> None:
-    """Look at the newest open passports of the project, and make final those whose runs are over."""
-    page = records.list(org_id, project_id, Passport, where={"final": "false"}, limit=SETTLED_AT_ONCE)
-    for found in page.records:
-        try:
-            settle(database, events, records, org_id, project_id, found.run_id)
-        except ContractError as exc:
-            # One run with a record that cannot be read must not hide the list of all the others.
-            logger.warning("the passport of a run cannot be made final: %s", exc.path)
+    """Walk open passports before the list cursor. Closing a passport never moves its position."""
+    while True:
+        page = records.list(org_id, project_id, Passport, where={"final": "false"}, cursor=cursor, limit=OPEN_PAGE_SIZE)
+        for found in page.records:
+            try:
+                settle(database, events, records, org_id, project_id, found.run_id)
+            except ContractError as exc:
+                # One run with a record that cannot be read must not hide the list of all the others.
+                logger.warning("the passport of a run cannot be made final: %s", exc.path)
+        cursor = page.next_cursor
+        if cursor is None:
+            return
 
 
 def result_of(

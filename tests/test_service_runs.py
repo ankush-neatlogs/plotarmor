@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from plotarmor import passport
 from plotarmor.contract import RunResult, Status
+from plotarmor.interfaces import Page
 from plotarmor.runtime import to_run
 from plotarmor.schema import (
     ActionReceipt,
@@ -120,6 +121,20 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(self.records.get(ORG, PROJECT, ActionReceipt, receipt.receipt_id), receipt)
         self.records.get(ORG, PROJECT, RunResult, "run-1").verify_against(to_run(self.work))
         self.assertEqual(self.settle(), found)
+
+    def test_active_runs_on_the_first_page_do_not_hide_an_older_completed_run(self) -> None:
+        active = [events(context(f"active-{i}")) for i in range(20)]
+        source = SnapshotEvents(*active, self.work)
+        first = Page(tuple(passport.open_passport(run[0]) for run in active), "older")
+        last = Page((self.open,), None)
+
+        def page(*args: Any, cursor: str | None = None, **kwargs: Any) -> Page:
+            return first if cursor is None else last
+
+        with patch.object(self.records, "list", page), patch.object(runs, "_now_ms", return_value=START + 120_000):
+            runs.settle_open(None, source, self.records, ORG, PROJECT)
+        self.assertTrue(self.records.get(ORG, PROJECT, Passport, "run-1").final)
+        self.assertFalse(self.records.get(ORG, PROJECT, Passport, "active-0").final)
 
     def test_a_child_result_does_not_name_the_parent_or_a_sibling(self) -> None:
         parent = events(context(), Delegation("child", "agent"), Delegation("other", "agent"), ended())

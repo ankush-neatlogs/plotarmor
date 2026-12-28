@@ -359,6 +359,8 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
     def listed(kind: Any, who: Principal, request: Request, limit: int, cursor: str | None) -> dict[str, Any]:
         """A page of records, newest first. Every other parameter is a field and the value it must have."""
         limit, cursor = page_of(limit, cursor)
+        if kind is Passport:
+            runs.settle_open(database, events, records, who.org_id, who.project_id, cursor)
         where = {name: value for name, value in request.query_params.items() if name not in ("limit", "cursor")}
         page = records.list(who.org_id, who.project_id, kind, where=where, cursor=cursor, limit=limit)
         return {"records": [record.to_dict() for record in page.records], "next_cursor": page.next_cursor}
@@ -375,7 +377,6 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
 
     @app.get("/v1/passports")
     def passports(who: Read, request: Request, limit: int = 50, cursor: str | None = None) -> dict[str, Any]:
-        runs.settle_open(database, events, records, who.org_id, who.project_id)
         return listed(Passport, who, request, limit, cursor)
 
     @app.get("/v1/action-receipts")
