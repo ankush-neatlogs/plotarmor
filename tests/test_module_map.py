@@ -14,7 +14,17 @@ from pathlib import Path
 
 SOURCE = Path(__file__).parent.parent / "src" / "plotarmor"
 BASE = {"canonical", "contract", "schema", "interfaces"}
-REFEREE = {"canonical", "contract", "_common", "_actions", "_toolcert", "engine", "fixtures", "server"}
+REFEREE = {
+    "canonical",
+    "contract",
+    "_common",
+    "_actions",
+    "_claims",
+    "_toolcert",
+    "engine",
+    "fixtures",
+    "server",
+}
 ENGINE = BASE | {"engine"}
 
 MAY_IMPORT: dict[str, set[str]] = {
@@ -25,7 +35,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "interfaces": {"canonical", "contract", "schema"},
     "chain": BASE,
     # The referee, with the temporary page and samples.
-    "_common": REFEREE, "_actions": REFEREE, "_toolcert": REFEREE, "engine": REFEREE,
+    "_common": REFEREE, "_actions": REFEREE, "_claims": REFEREE, "_toolcert": REFEREE, "engine": REFEREE,
     "fixtures": REFEREE, "server": REFEREE,
     # On the way to a tool.
     "shield": BASE,

@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from plotarmor.contract import Claim, ContractError, Label, Match, Request, added
+from plotarmor.contract import Claim, ContractError, Label, Match, Request, added, check_claim
 from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName
 from plotarmor.schema.events import ErrorInfo, ModelUsage
 from plotarmor.schema.evidence import Quote
@@ -242,6 +242,7 @@ class ProposedClaim(Record):
     def validate(self) -> None:
         if self.claim.text != self.quote.text:
             raise ContractError("claim.text", "must be the quoted text")
+        check_claim(self.claim, "claim")
 
 
 @dataclass(frozen=True, slots=True)
