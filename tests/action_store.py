@@ -101,7 +101,8 @@ class MemoryActionStore:
                 for row in slots if place[:2] == (record.org_id, record.project_id) else ():
                     total = row.attempt.total
                     on_it = total.key in (ours.key, "") if total else row.tool == record.tool
-                    if on_it and row.attempt.settles_at_ms >= ours.at_ms and row not in rows:
+                    since = ours.at_ms - ours.settle_ms
+                    if on_it and row.attempt.settles_at_ms >= since and row not in rows:
                         rows.append(row)
         rows.sort(key=lambda row: (row.action_key, row.slot))
         return [row for row in rows if (row.action_key, row.slot) != (record.action_key, record.slot)]
@@ -502,8 +503,8 @@ class ActionStoreConformance:
             total = None if key is None else self.total(key)
             return self.claim(action(order, **changes), attempt(lasts=lasts, total=total)).record
 
-        write("order-0", "balance", lasts=0)  # over before our total was read
-        self.pass_time(5)
+        write("order-0", "balance", lasts=0)  # over long enough before our total was read
+        self.pass_time(205)
         write("order-1", "balance")
         same = [write("order-2", "balance"), write("order-3", ""), write("order-4", "balance", tool="charge")]
         same.append(write("order-7", None))  # the same tool, before its owner declared a total
@@ -518,7 +519,7 @@ class ActionStoreConformance:
 
     def test_a_slot_that_was_over_in_the_same_millisecond_counts(self: Any) -> None:
         theirs = self.claim(action("order-2"), attempt(lasts=0, total=self.total())).record
-        over = theirs.attempt.settles_at_ms
+        over = theirs.attempt.settles_at_ms + 200  # and our reading can be so far behind
         for order, at_ms, others in (("order-3", over, (theirs,)), ("order-4", over + 1, ())):
             self.claim(action(order), attempt(lasts=0, total=self.total(at_ms=at_ms)))
             claim = self.claim(action(order), attempt("call-2", lasts=0))

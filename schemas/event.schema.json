@@ -1401,6 +1401,9 @@
           "enum": [
             "tool_result"
           ]
+        },
+        "effect_hidden": {
+          "type": "boolean"
         }
       },
       "required": [

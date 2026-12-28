@@ -89,13 +89,10 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
 
 def _says_so(tool: ToolDef, result: ToolResult) -> bool:
     """As the Shield sees it: an answer without the id that the tool promises proves no write, and neither
-    does one that only accepts a job. If the owner keeps the id out of the record, the record still says that
-    it was there."""
-    if tool.job is not None:
+    does one that only accepts a job."""
+    if tool.job is not None or result.status is not ResultStatus.OK:
         return False
-    hidden = result.result is not None and tool.effect_id_field in result.result.removed
-    named = tool.effect_id_field is None or result.effect_id is not None or hidden
-    return result.status is ResultStatus.OK and named
+    return tool.effect_id_field is None or result.effect_id is not None or result.effect_hidden
 
 
 def _cite(event: Event, path: str) -> EvidenceRef:

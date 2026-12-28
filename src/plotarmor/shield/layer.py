@@ -144,7 +144,7 @@ class Shield:
             total_is_about_it = asked.record.slot == claim.record.slot
             claim = asked
             if claim.outcome is ClaimOutcome.CONFLICT:
-                return _conflict(claim, found, self._look_up(job, claim, found, total, read_at))
+                return self._conflict(job, claim, found, total, read_at)
             if claim.outcome is ClaimOutcome.REPLAY:
                 return answer or _replay(claim, found)
             running = claim.record.state is ActionState.CLAIMED
@@ -245,17 +245,17 @@ class Shield:
             return None
         return rules.after_asking(job.action, claim, asked) if asked else claim
 
-    def _look_up(
+    def _conflict(
         self,
         job: _Job,
         claim: Claim,
         found: tuple[FoundEffect, ...] | None,
         total: TotalRead | None,
         read_at: int,
-    ) -> tuple[ActionRecord, ...]:
-        """The slots of this action, with what this one read says about those that were in doubt. An agent
-        that is refused must be told what has happened, but it does not wait for that."""
-        slots = [claim.record, *claim.others]
+    ) -> _Verdict:
+        """With what this one read says about the slots of this action that were in doubt. An agent that is
+        refused must be told what has happened, but it does not wait for that."""
+        slots, moved = [claim.record, *claim.others], None
         for i, slot in enumerate(slots):
             if job.tool.total is not None and slot is not claim.record:
                 continue  # `claim.others` has what moved the total since the attempt of `claim.record`
@@ -265,8 +265,8 @@ class Shield:
             about = replace(claim, record=slot, others=(*slots[:i], *slots[i + 1 :]))
             reading = _meaning(job, about, found, total, read_at)
             if reading.meaning is Meaning.HAPPENED and self._confirm(job, slot, reading) is not False:
-                slots[i] = _done(slot, reading, read_at - 1)
-        return _of_this_action(claim, slots)
+                slots[i], moved = _done(slot, reading, read_at - 1), reading.moved
+        return _conflict(claim, found, _of_this_action(claim, slots), moved)
 
     def _confirm(self, job: _Job, record: ActionRecord, reading: rules.Reading) -> bool | None:
         """False if the slot has moved on or the effect has another slot. None if the store fails: the
@@ -297,7 +297,7 @@ class Shield:
         if claim.outcome is ClaimOutcome.REPLAY:
             return _replay(claim, None)
         if claim.outcome is ClaimOutcome.CONFLICT:
-            return _conflict(claim, None, ())
+            return _conflict(claim, None)
         if claim.outcome is ClaimOutcome.WAIT:
             return _uncertain(claim, None, "it is still running, and observe mode does not wait")
         return _uncertain(claim, None, "observe mode does not read back")
@@ -614,9 +614,13 @@ def _without_result(verdict: _Verdict) -> _Verdict:
     return replace(verdict, decision=Decision.REPLAY, result=copy_json(answer.value))
 
 
-def _conflict(claim: Claim, found: _Found, slots: tuple[ActionRecord, ...]) -> _Verdict:
+def _conflict(
+    claim: Claim, found: _Found, slots: tuple[ActionRecord, ...] = (), moved: TotalMoved | None = None
+) -> _Verdict:
     reason = f"{_by(claim.record)} used this action with other content."
-    return _Verdict(Decision.REFUSE_CONFLICT, reason, claim.record, found, slots=slots)
+    if moved is not None:
+        reason += f" It made its write{_as_shown(moved)}."
+    return _Verdict(Decision.REFUSE_CONFLICT, reason, claim.record, found, slots=slots, moved=moved)
 
 
 def _uncertain(claim: Claim, found: _Found, why: str, **more: Any) -> _Verdict:

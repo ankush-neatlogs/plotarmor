@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, NamedTuple, Protocol, TypeVar
 
@@ -56,7 +57,7 @@ class FoundTotal:
     """The number that `ToolDef.total` names. `of` says whose it is, such as the customer, and is blank if
     there is only one. Two tools that move the same number must give it the same `field` and `of`."""
 
-    value: float
+    value: float | Decimal
     of: str = ""
 
 

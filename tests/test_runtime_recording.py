@@ -436,6 +436,18 @@ class RedactionTest(RuntimeCase):
         self.assertEqual(messages, ["[redacted]", "cannot use [redacted]", "[redacted]"])
         self.assertEqual({call.arguments.state for call in self.bodies("tool_call")}, {PayloadState.PARTIAL})
 
+    def test_says_that_an_answer_named_its_effect_without_the_id(self) -> None:
+        """Only then can a receipt take the answer for a proof."""
+        tool = self.armor.tool(lambda ref: {"ref": ref}, name="pay", redact=("ref",), effect_id_field="ref")
+        open_ = self.armor.tool(lambda ref: {"ref": ref}, name="ask", effect_id_field="ref")
+        with self.armor.run():
+            for ref in ("P-1", 7, None, " ", True, ["P-1"]):
+                tool(ref)
+            open_("P-1")
+        results = self.bodies("tool_result")
+        self.assertEqual([r.effect_hidden for r in results], [True, True, False, False, False, False, False])
+        self.assertEqual([r.effect_id for r in results], [None] * 6 + ["P-1"])
+
     def test_one_value_without_a_json_form_does_not_cost_the_rest(self) -> None:
         big = 2**60 + 1  # as many databases make ids
         echo = self.armor.tool(lambda **sent: sent, name="echo", redact=("pin",), effect_id_field="id")

@@ -235,7 +235,8 @@ class ErrorInfo(Record):
 @dataclass(frozen=True, slots=True)
 class ToolResult(Record):
     """What the agent received. With an injected fault or the Shield, the tool may have done
-    something else: `fault_applied` and `shield_decision` say what."""
+    something else: `fault_applied` and `shield_decision` say what. `effect_hidden`: the answer named its
+    effect, and the owner keeps the id out of the record."""
 
     call_id: str
     status: ResultStatus
@@ -244,8 +245,11 @@ class ToolResult(Record):
     error: ErrorInfo | None = None
     effect_id: str | None = None
     kind: Literal["tool_result"] = "tool_result"
+    effect_hidden: bool = added(False)
 
     def validate(self) -> None:
+        if self.effect_hidden and self.effect_id is not None:
+            raise ContractError("effect_hidden", "is for an answer whose effect_id is not here")
         if (self.status is ResultStatus.OK) != (self.result is not None):
             raise ContractError("result", "is for an ok call, and only for it")
         if (self.status is ResultStatus.OK) == (self.error is not None):

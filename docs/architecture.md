@@ -146,23 +146,27 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 
 If the system lists no records, `ToolDef.total` names a number that the write moves, and the Shield reads it where it would call `read_back`. The claim keeps the number, whose it is (`of`), how far this write moves it, and the time of the store just before the reading started.
 
-**A total decides only if no other write can have moved it** from that time until now. Another slot can, unless it is `failed`, or all of its effect was there before: it was past its settle time, or its tool had answered and `settle_ms` of that tool had passed. The same millisecond counts as not before. The first row that applies wins:
+Two readings are compared: the one before the attempt, and the one of the call that has to decide. The second counts only if it began after the attempt had ended: after its answer or its error, or after its settle time if nothing came. A reading that was slow can be older than the write that it is held against, and then the Shield reads again.
+
+**A total decides only if no other write can be in one of the two numbers and not in the other.** Another slot can, unless it is `failed`, or all that it did was in the first number: from its answer, or else its settle time, until the first reading began, more than `settle_ms` had passed. That is the longer one of both tools, because the reading can be so far behind, or the write takes so long to show. The same millisecond counts as not passed. The first row that applies wins:
 
 | The case | Meaning |
 |---|---|
-| One of the two readings failed, was no finite number, or was of another `of`; or the write moves the number by nothing | Unknown: refuse as uncertain. Another reading never stands in for it |
-| Another write can have moved it | Unknown, and the text says so. It does not matter what the numbers are: a step does not say whose it is, and two can cancel each other |
+| One of the two readings failed, was no number that JSON can hold exactly, or was of another `of`; or the write moves the number by nothing | Unknown: refuse as uncertain. Another reading never stands in for it |
+| Another write can be in only one of the numbers | Unknown, and the text says so. It does not matter what the numbers are: a step does not say whose it is, and two can cancel each other |
+| The second reading began before our attempt had ended | Too early to say |
 | It moved by exactly our step | It happened: `finish(DONE, total)`. There is no result, so a repeat is refused as done |
+| It moved in another way | Unknown |
 | It did not move, and was read after our settle time | It did not happen: `retry`, then make the write |
 | It did not move, and was read earlier | Too early to say |
-| It moved in another way | Unknown |
 
-Why this is right, if the owner's declaration is: what other writes did is in both numbers alike, also if one comes from a copy that is behind by up to `settle_ms`. So the only difference can be ours. That is why our step counts as soon as it is seen, and its absence only after the settle time.
+Why this is right, if the owner's declaration is: both numbers hold all that others did before, and nothing that they did since. So the difference is what our write did. That is why our step counts as soon as a second reading shows it, and its absence only after our settle time.
 
-- `Claim.others` has every slot of the project whose settle time is not before the first reading, with the same number, with a number that could not be read, or of the same tool without a total. A slot from a file of version 1 counts with every number.
+- The owner's declaration is that nobody whom the store does not know moves the number from `settle_ms` before the first reading until the matter is decided, that `settle_ms` is long enough, and that `of` is right.
+- Numbers are compared exactly, as the decimals that are written there. A system that adds in binary fractions gives 0.30000000000000004 for 0.1 and 0.2, and that is no step of 0.2.
+- `Claim.others` has every slot of the project that was not over `settle_ms` before the first reading, with the same number, with a number that could not be read, or of the same tool without a total. A slot from a file of version 1 counts with every number.
 - `Claim.others` is about the attempt of `Claim.record`. So a conflict says nothing about an earlier slot than that one.
 - With many parallel writes on one number, most doubts stay doubts. That is the price of a rule that can be shown to be right.
-- Equal means equal but for the rounding of binary fractions.
 - **It proves less than a record.** `confirmed_by: total` says so, the decision holds the number before and after, and an action receipt stays `uncertain`. Somebody whom PlotArmor does not know can move the number too: [shield.md](shield.md#when-only-a-number-can-be-read) says what that can cause.
 
 ### Asking about a job (IDEM-020)
@@ -252,7 +256,7 @@ In observe mode no failure of PlotArmor reaches the agent. A refusal is a `Write
 
 ### What the Shield does not do
 
-- An equal effect that a person or another system made after the read before a write is taken for ours when that write is resolved. The customer then has one refund, which is the safe side. The same holds for a write by another tool, and for one that the Shield let through without a slot.
+- An equal effect that a person or another system made after the read before a write, or up to `settle_ms` before it, is taken for ours when that write is resolved. The customer then has one refund, which is the safe side. The same holds for a write by another tool, and for one that the Shield let through without a slot.
 - The number of requests comes from the owner, not from the agent. If it is another one after a restart, the new one counts.
 - A write without a full identity is not stopped. Guard mode stops repeats, and this one cannot be recognized as one. It is recorded as `unprotected`.
 - `read_back` gets the identity in its normal form: text without spaces around it, 50 for 50.0. If the target system keeps `"order-1 "` as another order than `"order-1"`, the read-back must look for both.

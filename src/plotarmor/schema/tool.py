@@ -65,7 +65,10 @@ class Total(Record):
     This is weaker than `read_back`: a number does not say who moved it. `field` is its name, such as
     `balance`. One write moves it by `step`, or by `step` times the argument `step_field`: a refund of 40
     with `step=-1` and `step_field="amount"` takes 40 off. `settle_ms` is how long after the end of a
-    write the number may still be the old one.
+    write the number may still be the old one. With `other_writers="none"` you promise that nobody whom
+    PlotArmor does not know moves the number from `settle_ms` before our first reading until the matter is
+    decided. Numbers are compared exactly, so a system that counts money in binary fractions must be read in
+    its smallest unit, as a whole number.
     """
 
     field: str

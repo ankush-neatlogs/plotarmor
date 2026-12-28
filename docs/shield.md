@@ -46,11 +46,13 @@ It is also refused if another write that PlotArmor knows of was under way on the
 
 `settle_ms` is how long after the end of a write a reading may still give the old number. If readings can come from a copy that is behind, it must cover that too. Another write counts as under way until this time has passed after its answer.
 
+Numbers are compared exactly. If the system counts money in binary fractions, 0.1 and 0.2 make 0.30000000000000004, and then nobody knows. So give the smallest unit as a whole number: `FoundTotal(round(balance * 100), ...)` with `step=100`, if the argument `amount` is in dollars. A `Decimal` is fine as it is.
+
 **This is weaker than a record, because a number does not say who moved it.** `other_writers` makes you say so:
 
 | You say | It means |
 |---|---|
-| `"none"` | While it is not known whether a write of ours happened, nobody else moves this number |
+| `"none"` | You promise that nobody whom PlotArmor does not know moves this number, from `settle_ms` before our first reading until it is known what became of the write |
 | `"accepted"` | Somebody may, and you accept both mistakes that this can cause |
 
 What somebody else can cause who moves the number by the same step in that time:

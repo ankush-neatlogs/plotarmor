@@ -234,8 +234,9 @@ class SqliteActionStore:
         others = {_place(other): other for other in self._read(connection, _TARGET, (*scope, target_key))}
         if (total := record.attempt.total) is not None and total.key:
             since = "org_id = ? AND project_id = ? AND settles_at_ms >= ?"
-            on_it = self._read(connection, f"{since} AND total_key IN (?, '')", (*scope, total.at_ms, total.key))
-            silent = self._read(connection, f"{since} AND total_key IS NULL", (*scope, total.at_ms))
+            scope_since = (*scope, total.at_ms - total.settle_ms)
+            on_it = self._read(connection, f"{since} AND total_key IN (?, '')", (*scope_since, total.key))
+            silent = self._read(connection, f"{since} AND total_key IS NULL", scope_since)
             on_it += tuple(other for other in silent if other.tool == record.tool)
             others |= {_place(other): other for other in on_it}
         others.pop(_place(record), None)

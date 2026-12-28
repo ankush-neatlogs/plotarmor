@@ -58,12 +58,11 @@ from plotarmor.shield import Shield, rules
 from tests.action_store import MemoryActionStore
 
 TIMEOUT_MS, SETTLE_MS, JOB_MS = 1_000, 200, 8_000
-TAKES_BACK_SETTLE_MS = 2_500  # of the second tool that moves the same total, in the other direction
-REFUND, TAKE_BACK = "create_refund", "take_back"
+REFUND, TAKE_BACK = "create_refund", "take_back"  # the second moves the same total in the other direction
 FIELDS = {"order_id": {"type": "string"}, "amount_minor": {"type": "integer"}, "note": {"type": "string"}}
 
 
-def refund_tool(*, read_back: bool = True, **changes: Any) -> ToolDef:
+def refund_tool(*, read_back: bool = True, settle_ms: int = SETTLE_MS, **changes: Any) -> ToolDef:
     settings: dict[str, Any] = {
         "name": REFUND,
         "version": "1",
@@ -73,7 +72,7 @@ def refund_tool(*, read_back: bool = True, **changes: Any) -> ToolDef:
         "identity_fields": ("order_id",),
         "content_fields": ("amount_minor",),
         "effect_id_field": "refund_id",
-        "read_back": ReadBack(SETTLE_MS) if read_back else None,
+        "read_back": ReadBack(settle_ms) if read_back else None,
         "errors": {"card_expired": ErrorMeaning.NO_EFFECT},
     }
     return ToolDef(**(settings | changes))
@@ -155,9 +154,13 @@ class Kind:
     status_forgets: bool = False  # sometimes the system does not find a job, although there is one
     wait_ms: int | None = None
     mixed: bool = False  # some tickets take back from the same total what others refund
+    settle_ms: int = SETTLE_MS
+    back_settle_ms: int = 2_500  # of the tool that takes back
     behind: bool = False  # each read may come from another copy, and one can be behind the last one
     coarse: bool = False  # much happens in the same millisecond
-    odd_numbers: bool = False  # a total is sometimes no number, or that of somebody else
+    odd_numbers: bool = False  # a total is sometimes no number, or one that cannot be kept
+    slow_reads: bool = False  # many reads take as long as several writes, and show the start or the end of it
+    total_of: float = 7.5  # before the first write. A large one can hide a small difference
 
     @property
     def can_always_tell(self) -> bool:
@@ -201,11 +204,14 @@ class World:
         self.decisions: list[str] = []
         self.crashes = 0
         self.tools = {}
-        for name, step, settle_ms in ((REFUND, 1, SETTLE_MS), (TAKE_BACK, -1, TAKES_BACK_SETTLE_MS)):
+        self.settle_ms = {REFUND: kind.settle_ms, TAKE_BACK: kind.back_settle_ms}
+        for name, step in ((REFUND, 1), (TAKE_BACK, -1)):
+            settle_ms = self.settle_ms[name]
             total = Total("refunded", settle_ms, OtherWriters.NONE, step, "amount_minor")
             self.tools[name] = refund_tool(
                 name=name,
                 read_back=kind.read_back and not kind.total,
+                settle_ms=settle_ms,
                 total=total if kind.total else None,
                 effect_id_field="refund_id" if kind.named and not kind.job else None,
                 output_schema={"type": "object", "required": ["job_id" if kind.job else "refund_id"]},
@@ -284,7 +290,6 @@ class World:
         """Start the tool. What will happen is drawn now, and happens later."""
         rng, start, turn = self.rng, self.now, caller.turn
         lands = self.between(start, start + (30 if self.chance(0.4) else TIMEOUT_MS))
-        settle_ms = TAKES_BACK_SETTLE_MS if caller.tool == TAKE_BACK else SETTLE_MS
         effect = Effect(
             f"refund-{next(self.numbers)}",
             caller.work,
@@ -292,7 +297,7 @@ class World:
             caller.order,
             caller.amount,
             lands,
-            self.between(lands, lands + settle_ms),
+            self.between(lands, lands + self.settle_ms[caller.tool]),
         )
         what = (
             rng.choice(("ok", "ok", "late", "lost", "strange", "no_effect", "silent"))
@@ -344,33 +349,40 @@ class World:
         """The effects that are visible at one moment between the start and the end of the read."""
         turn = caller.turn
         fails = self.kind.reads_fail and self.chance(0.2)
+        slow = self.kind.slow_reads and self.chance(0.4)
+
+        def takes() -> float:
+            return self.some_ms() + (self.between(0, 4_000) if slow and self.rng.random() < 0.7 else 0)
 
         def look() -> None:
             if fails:
                 self.read_failed = True
-                self.resume(caller, turn, self.now + self.some_ms(), error=OSError("no connection"))
+                self.resume(caller, turn, self.now + takes(), error=OSError("no connection"))
             else:
-                self.resume(caller, turn, self.now + self.some_ms(), function(*args))
+                self.resume(caller, turn, self.now + takes(), function(*args))
 
-        self.at(self.now + self.some_ms(), look)
+        self.at(self.now + takes(), look)
 
-    def shows(self, effect: Effect) -> bool:
+    def shows(self, effect: Effect, tool: str) -> bool:
+        """Whether a reading by this tool has the effect. If copies can be behind, each reading may differ."""
         since = effect.visible_at
-        return (self.between(effect.lands_at, since) if self.kind.behind else since) <= self.now
+        if self.kind.behind:
+            since = self.between(effect.lands_at, max(since, effect.lands_at + self.settle_ms[tool]))
+        return since < self.now or (since == self.now and self.rng.random() < 0.5)
 
     def read_back(self, tool: str, identity: Any) -> list[FoundEffect]:
         return [
             FoundEffect(e.effect_id, {"order_id": e.order, "amount_minor": e.amount}, e.result())
             for e in self.effects
-            if (e.tool, e.order) == (tool, identity["order_id"]) and self.shows(e)
+            if (e.tool, e.order) == (tool, identity["order_id"]) and self.shows(e, tool)
         ]
 
-    def read_total(self, _: Any) -> FoundTotal:
+    def read_total(self, tool: str) -> FoundTotal:
         if self.kind.odd_numbers and self.chance(0.2):
             self.read_failed = True
-            return self.rng.choice((FoundTotal(float("nan")), FoundTotal("7.5"), FoundTotal(7.5, of="B")))  # type: ignore[arg-type]
-        moved = sum(e.amount * (-1 if e.tool == TAKE_BACK else 1) for e in self.effects if self.shows(e))
-        return FoundTotal(7.5 + moved)
+            return FoundTotal(self.rng.choice((float("nan"), "7.5", 2**60 + 1)))  # type: ignore[arg-type]
+        moved = sum(e.amount * (-1 if e.tool == TAKE_BACK else 1) for e in self.effects if self.shows(e, tool))
+        return FoundTotal(self.kind.total_of + moved)
 
     # --- Callers ---
 
@@ -421,7 +433,7 @@ class World:
             definition,
             lambda **_: None,
             (lambda identity: self.read_back(caller.tool, identity)) if definition.read_back else None,
-            read_total=self.read_total if self.kind.total else None,
+            read_total=(lambda _: self.read_total(caller.tool)) if self.kind.total else None,
             job_status=self.job_status if self.kind.job and self.kind.status else None,
         )
         invocation = Invocation(self.context(caller), tool, caller.call_id, arguments, lambda: None)
@@ -539,7 +551,9 @@ class World:
         done = [slot.effect_id for slot in slots if slot.state is ActionState.DONE]
         named = [effect_id for effect_id in done if effect_id is not None]
         made = {e.effect_id for e in effects}
-        if len(done) > len(made) or len(set(named)) != len(named) or not set(named) <= made:
+        # A write that was made in part is not done, and a total shows that its step is another one.
+        whole = [e for e in effects if e.amount % 10 == 0 or not self.kind.total or self.kind.job]
+        if len(done) > len(whole) or len(set(named)) != len(named) or not set(named) <= made:
             self.problems.append(f"the store counts {done} as done")
 
 
@@ -669,4 +683,8 @@ def random_kind(rng: random.Random) -> Kind:
         behind=rng.random() < 0.3,
         coarse=rng.random() < 0.3,
         odd_numbers=rng.random() < 0.1,
+        slow_reads=rng.random() < 0.3,
+        total_of=rng.choice((7.5, 2e12)),
+        settle_ms=rng.choice((0, SETTLE_MS)),
+        back_settle_ms=rng.choice((0, 2_500)),
     )

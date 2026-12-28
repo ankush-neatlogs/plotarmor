@@ -249,7 +249,8 @@ class FinalizeTest(unittest.TestCase):
         for said, state in (
             (answer(), s.ActionState.DONE),
             (replace(answer(), effect_id=None), s.ActionState.UNCERTAIN),
-            (replace(answer(), effect_id=None, result=hidden), s.ActionState.DONE),
+            (replace(answer(), effect_id=None, result=hidden), s.ActionState.UNCERTAIN),
+            (replace(answer(), effect_id=None, result=hidden, effect_hidden=True), s.ActionState.DONE),
         ):
             [receipt] = p.action_receipts(events(context(), names, USAGE, call(), run_it, said, final(), ended()))
             self.assertIs(receipt.state, state)

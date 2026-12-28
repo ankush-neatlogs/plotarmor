@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -67,7 +68,7 @@ class Phones(World):
     def __init__(self) -> None:
         super().__init__()
         self.tool = TOP_UP
-        self.credit: dict[str, float] = {"P-1": 20.0, "P-2": 5.0}
+        self.credit: dict[str, Any] = {"P-1": 20.0, "P-2": 5.0}
         self.moves: list[tuple[str, float, float]] = []  # phone, amount, and from when on a read shows it
         self.answers: list[str] = []  # "lost": no write, no answer. "late": a write, and no answer
         self.takes, self.shown_after = 0.01, 0.0
@@ -122,8 +123,9 @@ class TotalTest(unittest.TestCase):
         with self.assertRaises(ToolTimeout):
             self.world.call(*args, **arguments)
 
-    def refused(self, decision: Decision, *args: Any, **arguments: Any) -> str:
-        calls = self.world.calls
+    def refused(self, decision: Decision, *args: Any, meanwhile: int = 0, **arguments: Any) -> str:
+        """`meanwhile` is how many writes others make during the call."""
+        calls = self.world.calls + meanwhile
         with self.assertRaises(WriteRefused) as caught:
             self.world.call(*args, **arguments)
         self.assertEqual((caught.exception.code, self.world.calls), (decision.value, calls))
@@ -288,6 +290,69 @@ class TotalTest(unittest.TestCase):
             self.other(CHARGE, "call-3")
         self.assertEqual(caught.exception.code, UNCERTAIN.value)
 
+    def test_a_first_reading_that_takes_long(self) -> None:
+        """While it is under way, another call of the same task reads, writes and gets lost, and a charge is
+        made. The old number then looks as if the lost one had happened."""
+        read_total = self.world.read_total
+
+        def slow(identity: Any) -> FoundTotal:
+            old = read_total(identity)
+            self.world.read_total = read_total  # type: ignore[method-assign]
+            self.other(CHARGE, "call-2", "ticket-2")
+            self.world.answers = ["lost"]
+            self.fails("call-3")
+            return old
+
+        self.world.read_total = slow  # type: ignore[method-assign]
+        self.refused(UNCERTAIN, "call-1", meanwhile=2)
+        self.assertEqual(self.world.shows(), 10)
+
+    def test_a_second_reading_counts_only_if_it_began_after_the_write_had_ended(self) -> None:
+        """Nobody else is there. The slow reading is older than the write that it is held against."""
+        read_total = self.world.read_total
+
+        def slow(identity: Any) -> FoundTotal:
+            old = read_total(identity)
+            self.world.read_total = read_total  # type: ignore[method-assign]
+            self.world.answers = ["late"]
+            self.fails("call-2")
+            return old
+
+        self.world.read_total = slow  # type: ignore[method-assign]
+        self.refused(DONE, "call-1", meanwhile=1)
+        self.assertEqual(self.world.shows(), 30)
+        self.assertGreater(self.world.reads, 2)  # it was read once more
+
+    def test_a_write_during_the_second_reading(self) -> None:
+        self.world.answers = ["late"]
+        self.fails()
+        self.world.now = 100
+        read_total = self.world.read_total
+
+        def slow(identity: Any) -> FoundTotal:
+            self.world.read_total = read_total  # type: ignore[method-assign]
+            self.other(CHARGE, "call-2", "ticket-2")
+            return read_total(identity)
+
+        self.world.read_total = slow  # type: ignore[method-assign]
+        self.refused(UNCERTAIN, "call-3", meanwhile=1)
+
+    def test_a_first_reading_that_is_behind(self) -> None:
+        """The charge was over before our first reading, which still shows the number from before it. Its own
+        tool says that it shows at once, and ours that a reading can be 200 milliseconds behind."""
+        at_once = replace(CHARGE, total=replace(CHARGE.total, settle_ms=0))
+        for pause, code in ((0.1, UNCERTAIN), (0.3, DONE)):
+            self.setUp()
+            self.other(at_once, "call-1", "ticket-2")
+            self.world.now += pause
+            self.world.read_as_of = self.world.now - 0.2
+            self.world.answers = ["late"]
+            self.fails("call-2")
+            self.world.read_as_of = None
+            self.world.now = 10
+            self.refused(code, "call-3")
+            self.assertEqual(self.world.calls, 2)
+
     def test_two_wanted_top_ups(self) -> None:
         """Never more than two. What gets lost while two are in doubt is not made, and said."""
         self.world.requests = (Request("r", "ticket", "top_up", {"phone": "P-1"}, 2),)
@@ -313,9 +378,14 @@ class TotalTest(unittest.TestCase):
     def test_another_amount_is_refused_with_what_the_number_shows(self) -> None:
         self.world.answers = ["late"]
         self.fails()
+        self.world.now += 0.01
         message = self.refused(CONFLICT, "call-2", amount=5)
         self.assertIn("is already done", message)
+        self.assertIn("credit went from 20 to 30, which shows it.", message)
         self.assertIs(self.world.slots()[0].state, ActionState.DONE)
+        self.assertEqual(self.world.last.total, TotalMoved("credit", 20, 30, 10))  # what the slot rests on
+        self.refused(CONFLICT, "call-3", amount=5)
+        self.assertIsNone(self.world.last.total)
 
     def test_a_conflict_says_nothing_about_an_earlier_write(self) -> None:
         """The first top-up got lost. What is known about the third one does not cover the time of it."""
@@ -373,14 +443,43 @@ class TotalTest(unittest.TestCase):
         self.fails()
         self.assertIn("credit went from 1000000.25 to 1000010.25", self.refused(DONE, "call-2"))
 
-    def test_money_in_binary_fractions(self) -> None:
-        self.world.credit["P-1"], self.world.answers = 0.1, ["late"]
-        self.fails(amount=0.2)
-        self.assertNotEqual(self.world.shows(), 0.3)  # 0.30000000000000004
-        self.refused(DONE, "call-2", amount=0.2)
+    def test_a_step_is_exact_or_it_is_none(self) -> None:
+        for credit, amount, moved, code in (
+            (400_000_000.0, 1, 0.75, UNCERTAIN),
+            (400_000_000.0, 1, 1, DONE),
+            (5_000_000, 0.01, 0.01, DONE),
+            (5_000_000, 0.01, 0.02, UNCERTAIN),
+            (2**53 - 11, 10, 10, DONE),
+            (2**53, 10, 10, UNCERTAIN),  # JSON cannot keep such a number exactly
+            (0.1, 0.2, 0.2, UNCERTAIN),  # the system says 0.30000000000000004
+            (Decimal("0.10"), 0.2, Decimal("0.20"), DONE),
+            (Decimal("0.1"), 0.2, Decimal("0.2000000000000000000001"), UNCERTAIN),
+        ):
+            with self.subTest(credit=credit, moved=moved):
+                self.setUp()
+                self.world.credit["P-1"] = credit
+                with mock.patch.object(self.world, "move", side_effect=ToolTimeout("no response")):
+                    self.fails(amount=amount)
+                self.world.credit["P-1"] += moved
+                self.world.now = 100
+                self.refused(code, "call-2", amount=amount)
+
+    def test_the_smallest_unit_as_a_whole_number(self) -> None:
+        """What docs/shield.md says to an owner whose system counts in binary fractions."""
+        self.world.tool = replace(TOP_UP, total=replace(TOP_UP.total, step=100))
+        cents = mock.patch.object(
+            self.world, "read_total", lambda _: FoundTotal(round(self.world.shows("P-1", self.world.now) * 100))
+        )
+        self.world.credit["P-1"] = 0.1
+        lost_answer = mock.patch.object(self.world, "move", side_effect=ToolTimeout("no response"))
+        with cents, lost_answer:
+            self.fails(amount=0.2)
+            self.world.moves.append(("P-1", 0.2, self.world.now))
+            self.refused(DONE, "call-2", amount=0.2)
+        self.assertEqual(self.world.last.total, TotalMoved("credit", 10, 30, 20))
 
     def test_a_write_that_does_not_move_the_number(self) -> None:
-        for amount in (0, "ten", 1e-12):
+        for amount in (0, "ten", True):
             self.setUp()
             with mock.patch.object(self.world, "move", side_effect=ToolTimeout("no response")):
                 self.fails(amount=amount)
@@ -432,7 +531,7 @@ class TotalMeaningTest(unittest.TestCase):
 
     def slot(self, work: str, state: ActionState, claimed: int, over: int, **more: Any) -> ActionRecord:
         value, key = more.get("value", 0.0), more.get("key", "k")
-        total = TotalRead(key, value if key else None, 1.0, claimed - 10, 200)
+        total = TotalRead(key, value if key else None, 1.0, claimed - 10, more.get("settle", 200))
         attempt = Attempt("r", "c", claimed - 10, over, None, None if more.get("old") else total)
         action = ExternalAction("o", "p", work, "top_up", {"phone": "P-1"}, {})
         done = {"confirmed_by": ConfirmedBy.RESPONSE} if state is ActionState.DONE else {}
@@ -441,14 +540,21 @@ class TotalMeaningTest(unittest.TestCase):
             "o", "p", action.key, 1, 1, state, "top_up", action.content_sha256, attempt, finished_at_ms=finished, **done
         )  # fmt: skip
 
-    def says(self, value: float | None, *others: ActionRecord, at: int = 9_000, key: str = "k") -> Meaning:
+    def says(
+        self, value: float | None, *others: ActionRecord, at: int = 9_000, key: str = "k", mine: ActionRecord | None = None
+    ) -> Meaning:  # fmt: skip
         now = TotalRead("" if value is None else key, value, 1.0, at, 200)
-        mine = self.slot("mine", ActionState.UNCERTAIN, 1_000, 2_000)
+        mine = mine or self.slot("mine", ActionState.UNCERTAIN, 1_000, 2_000, finished=1_400)
         return rules.total_meaning(TOP_UP, Claim(ClaimOutcome.RESOLVE, mine, at + 50, others), now).meaning
 
     def test_alone(self) -> None:
         self.assertEqual(self.says(1), Meaning.HAPPENED)
-        self.assertEqual(self.says(1, at=1_500), Meaning.HAPPENED)  # nobody else can have moved it
+        self.assertEqual(self.says(1, at=1_401), Meaning.HAPPENED)  # nobody else can have moved it
+        for value in (0, 1, 2):
+            self.assertEqual(self.says(value, at=1_400), Meaning.TOO_EARLY)  # our call had not ended yet
+        dead = self.slot("mine", ActionState.CLAIMED, 1_000, 2_000)
+        self.assertEqual(self.says(1, at=2_000, mine=dead), Meaning.TOO_EARLY)
+        self.assertEqual(self.says(1, at=2_001, mine=dead), Meaning.HAPPENED)
         self.assertEqual(self.says(0), Meaning.DID_NOT_HAPPEN)
         self.assertEqual(self.says(0, at=2_001), Meaning.DID_NOT_HAPPEN)
         self.assertEqual(self.says(0, at=2_000), Meaning.TOO_EARLY)
@@ -458,23 +564,27 @@ class TotalMeaningTest(unittest.TestCase):
         self.assertEqual(self.says(1, key="other"), Meaning.UNKNOWN)
 
     def test_any_write_in_the_same_time_makes_it_unknown(self) -> None:
-        """Also if it only touches that time with its last millisecond."""
+        """Also if it only touches that time with its last millisecond. A reading can be 200 behind, so the
+        time begins at 790."""
         done, open_, running = ActionState.DONE, ActionState.UNCERTAIN, ActionState.CLAIMED
         for other, matters in (
-            (self.slot("b", open_, 100, 989), False),
-            (self.slot("b", open_, 100, 990), True),
-            (self.slot("b", running, 100, 989), False),
-            (self.slot("b", running, 100, 990), True),
-            # The answer came at 789 or 790, and the number shows it 200 later at the latest.
+            (self.slot("b", open_, 100, 789), False),
+            (self.slot("b", open_, 100, 790), True),
+            (self.slot("b", running, 100, 789), False),
+            (self.slot("b", running, 100, 790), True),
+            # For a write that has ended with an answer, that counts.
             (self.slot("b", done, 100, 4_000, finished=789), False),
             (self.slot("b", done, 100, 4_000, finished=790), True),
-            (self.slot("b", done, 100, 989, finished=980), False),
+            (self.slot("b", done, 100, 789, finished=780), False),
+            # Unless its own tool can be even further behind.
+            (self.slot("b", done, 100, 4_000, finished=690, settle=300), True),
+            (self.slot("b", done, 100, 4_000, finished=689, settle=300), False),
             (self.slot("b", open_, 9_050, 9_900), True),
             (self.slot("b", ActionState.FAILED, 1_500, 4_000), False),
             (self.slot("b", open_, 1_500, 4_000, key=""), True),
             # From a file or a declaration that knew no totals: nobody knows when its effect shows.
-            (self.slot("b", done, 100, 990, finished=200, old=True), True),
-            (self.slot("b", done, 100, 989, finished=200, old=True), False),
+            (self.slot("b", done, 100, 790, finished=200, old=True), True),
+            (self.slot("b", done, 100, 789, finished=200, old=True), False),
         ):
             with self.subTest(other):
                 for value, alone in ((1, Meaning.HAPPENED), (0, Meaning.DID_NOT_HAPPEN)):

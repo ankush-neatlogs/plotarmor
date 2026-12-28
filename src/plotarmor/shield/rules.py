@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from enum import StrEnum
 from itertools import chain, combinations, islice
 from typing import Any
 
+from plotarmor.canonical import MAX_INT
 from plotarmor.contract import ContractError
 from plotarmor.interfaces import FoundEffect, FoundTotal, JobState, JobStatus, error_code
 from plotarmor.schema import (
@@ -404,19 +406,32 @@ def total_read(action: ExternalAction, tool: ToolDef, answer: FoundTotal | None,
     is the time of the store just before the reading started."""
     if tool.total is None:
         return None
-    given = {**action.identity, **action.content}.get(tool.total.step_field or "", 1)
-    step = tool.total.step * given if _is_number(given) else None
+    given = _exact({**action.identity, **action.content}.get(tool.total.step_field or "", 1))
+    factor = _exact(tool.total.step)
+    step = None if given is None or factor is None else _exact(factor * given)
+    settle_ms = tool.total.settle_ms
     if answer is None:
-        return TotalRead("", None, step, at_ms, tool.total.settle_ms)
-    if not _is_number(answer.value):
-        raise TypeError("read_total must return a FoundTotal with a number")
+        return TotalRead("", None, _kept(step), at_ms, settle_ms)
+    value = _exact(answer.value)
+    if value is None:
+        raise TypeError("read_total must return a FoundTotal with a number that JSON can hold exactly")
     which = [TOTAL_SCHEMA, action.org_id, action.project_id, tool.total.field, normal(answer.of)]
-    return TotalRead(sha256_of(which), answer.value, step, at_ms, tool.total.settle_ms)
+    return TotalRead(sha256_of(which), _kept(value), _kept(step), at_ms, settle_ms)
 
 
-def _is_number(value: Any) -> bool:
-    # The comparison is false for a NaN and an infinity too, and works for an integer of any length.
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 1e300
+def _exact(value: Any) -> Decimal | None:
+    """The number that is written there: 0.1 is a tenth, and not the binary fraction next to it. None if it is
+    no number, or if a record cannot keep it as it is."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    if not -MAX_INT <= value <= MAX_INT:  # also NaN and Infinity
+        return None
+    number = value if isinstance(value, Decimal) else Decimal(repr(value))
+    return number if Decimal(repr(float(number))) == number else None
+
+
+def _kept(number: Decimal | None) -> float | None:
+    return None if number is None else float(number)
 
 
 OVERLAPS = Reading(Meaning.UNKNOWN, why="another write moved it at the same time, or may have")
@@ -425,9 +440,9 @@ OVERLAPS = Reading(Meaning.UNKNOWN, why="another write moved it at the same time
 def total_meaning(tool: ToolDef, claim: Claim, now: TotalRead | None) -> Reading:
     """What the total says about the attempt in `claim.record`. `now` was read before the claim was made.
 
-    It says something only if ours was the one write that can have moved it from just before our first
-    reading until now. Then every reading in that time shows the number with our step or without it, also
-    one from a copy that is behind. If any other write touches that time, it says nothing, whatever the
+    It says something only if ours was the one write that can have moved it between the two readings. Then
+    both show what all others did, and the difference is what ours did. So any other write that the first
+    reading may have missed, or that came before the second one had ended, makes it say nothing, whatever the
     numbers are: a step does not say whose it is, and two can cancel each other.
     """
     mine, first = claim.record, claim.record.attempt.total
@@ -435,29 +450,31 @@ def total_meaning(tool: ToolDef, claim: Claim, now: TotalRead | None) -> Reading
         return Reading(Meaning.UNKNOWN)
     if now is None or now.value is None or now.key != first.key:
         return Reading(Meaning.UNKNOWN)
-    if any(o.state is not ActionState.FAILED and _shown_at(o) >= first.at_ms for o in claim.others):
+    if any(o.state is not ActionState.FAILED and _shown_at(o, first) >= first.at_ms for o in claim.others):
         return OVERLAPS
-    # Money is often counted in binary fractions, so equal means equal but for their rounding.
-    rounding = 1e-9 * max(1.0, abs(first.value), abs(now.value), abs(first.step))
-    change = now.value - first.value
+    ended_ms = mine.attempt.settles_at_ms if mine.finished_at_ms is None else mine.finished_at_ms
+    if now.at_ms <= ended_ms:  # this reading can be older than the first one, or than our write
+        return Reading(Meaning.TOO_EARLY, settled_at_ms=ended_ms + 1)
+    change = Decimal(repr(now.value)) - Decimal(repr(first.value))
     moved = TotalMoved(tool.total.field, first.value, now.value, first.step)
-    if abs(first.step) <= 2 * rounding:
-        return Reading(Meaning.UNKNOWN)
-    if abs(change - first.step) <= rounding:
+    if change == Decimal(repr(first.step)):
         return Reading(Meaning.HAPPENED, moved=moved)
-    if abs(change) > rounding:
+    if change != 0:
         return Reading(Meaning.UNKNOWN, why="it moved by something else")
     if now.at_ms <= mine.attempt.settles_at_ms:
         return Reading(Meaning.TOO_EARLY, settled_at_ms=mine.attempt.settles_at_ms + 1)
     return Reading(Meaning.DID_NOT_HAPPEN, moved=moved)
 
 
-def _shown_at(slot: ActionRecord) -> int:
-    """After this time, every reading of a total shows what the write did, if it did anything."""
-    total = slot.attempt.total
-    if slot.state is ActionState.DONE and slot.finished_at_ms is not None and total is not None:
-        return min(slot.finished_at_ms + total.settle_ms, slot.attempt.settles_at_ms)
-    return slot.attempt.settles_at_ms
+def _shown_at(slot: ActionRecord, first: TotalRead) -> int:
+    """From then on, a reading like `first` shows what this write did, if it did anything. It can be as far
+    behind as its own tool says, or that of the write."""
+    total, over_ms = slot.attempt.total, slot.attempt.settles_at_ms
+    if total is None:  # nobody knows how long that one takes to show
+        return over_ms + first.settle_ms
+    if slot.state is ActionState.DONE and slot.finished_at_ms is not None:
+        over_ms = min(over_ms, slot.finished_at_ms)
+    return over_ms + max(first.settle_ms, total.settle_ms)
 
 
 # --- How a write ends --------------------------------------------------------------------------

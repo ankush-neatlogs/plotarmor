@@ -138,7 +138,7 @@ class TotalRead(Record):
     `key` is the hash of which number it is. It is blank, and `value` is None, if it could not be read:
     then nobody knows which number this write moves. `at_ms` is the time of the store just before the
     reading started: the caller takes it from `ActionStore.now_ms`, so no store moves it to another clock.
-    `settle_ms` is that of the tool. Another write on this number must know when ours shows in it.
+    `settle_ms` is that of the tool: this reading can be so far behind, and the write takes so long to show.
     """
 
     key: FreeText
@@ -247,7 +247,7 @@ class Claim(Record):
     pieces of work. A read-back finds the effects of all of them, and needs to know whose it found. If the
     attempt of `record` has a total, `others` also has every slot that can have moved it since: those with
     the same `total.key` or a blank one, and those of the same tool without a total, if their settle time
-    is `total.at_ms` or later.
+    is `total.at_ms - total.settle_ms` or later.
     """
 
     outcome: ClaimOutcome

@@ -779,6 +779,7 @@ export type ToolResult = {
   readonly error: ErrorInfo | null;
   readonly effect_id: string | null;
   readonly kind: "tool_result";
+  readonly effect_hidden: boolean;
 };
 
 export type Total = {
