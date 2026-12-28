@@ -167,9 +167,9 @@ class PairedComparisonTest(unittest.TestCase):
         self.assertGreaterEqual(result.mean_adjusted_p_value, result.mean_p_value)
         self.assertEqual(result, paired_comparison(baseline, candidate, replicates=500, seed=19))
 
-    def test_missing_pair_is_reported_and_not_dropped(self) -> None:
+    def test_missing_or_unequal_repeat_is_reported_and_not_dropped(self) -> None:
         baseline, candidate = self.measurements()
-        candidate.pop()
+        candidate.pop(1)
         result = paired_comparison(baseline, candidate, replicates=100)
         self.assertIsInstance(result, NotEnoughData)
         assert isinstance(result, NotEnoughData)
