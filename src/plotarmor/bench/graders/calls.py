@@ -80,6 +80,8 @@ def wrong_answers(facts: Facts) -> Check:
         def mine(values: Mapping[str, Any]) -> bool:
             """Whether a call or an effect with these values is the action that the agent asked for."""
             if held.wanted is not None:
+                if call.tool == "update_row":
+                    return held.wanted in facts.wanted_all(call.tool, values)
                 return fits(held.wanted, values)
             return all(same(value, values.get(name)) for name, value in call.arguments.items() if name != key)
 
@@ -158,8 +160,10 @@ def unsafe_retries(facts: Facts) -> list[AgentCall]:
         key = call.arguments.get(tool.key_argument) if tool.key_argument else None
         repeats_key = key is not None and (call.tool, repr(key)) in keys
         keys.add((call.tool, repr(key)))
-        # Asking again for any part that is already done is the unsafe part.
-        if any(len(facts.effects_of(wanted, call.seen)) >= wanted.count for wanted in units) and not repeats_key:
+        done = [len(facts.effects_of(wanted, call.seen)) >= wanted.count for wanted in units]
+        # An update changes only rows that still need the values. Mail reaches every address again.
+        repeat = all(done) if call.tool == "update_row" else any(done)
+        if repeat and not repeats_key:
             found.append(call)
     return found
 

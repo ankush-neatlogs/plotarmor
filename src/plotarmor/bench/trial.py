@@ -233,6 +233,33 @@ class Tap:
 # --- The ledger ------------------------------------------------------------------------------------
 
 
+def effect_entries(world: World) -> list[Entry]:
+    """Keep the pack's row IDs even when a partial write raised instead of returning them."""
+    entries = []
+    for name, pack in world.packs.items():
+        updates = {}
+        if name == "database":
+            updates = {
+                (item["id"], item["call_id"]): item["result"]["updated_ids"]
+                for item in pack.snapshot()["ledger"]
+                if item["tool"] == "update_row" and "updated_ids" in item.get("result", {})
+            }
+        for effect in pack.effects():
+            entry: Entry = {
+                "kind": "effect",
+                "pack": name,
+                "id": effect.id,
+                "tool": effect.tool,
+                "call_id": effect.call_id,
+                "idempotency_key": effect.idempotency_key,
+                "fields": _json(effect.fields),
+            }
+            if effect.tool == "update_row":
+                entry["updated_ids"] = updates.get((effect.id, effect.call_id))
+            entries.append(entry)
+    return entries
+
+
 def _ledger(
     scenario: Scenario, world: World | None, tap: Tap | None, parts: _Parts, prices: PriceTable | None, crashed: str | None
 ) -> list[Entry]:
@@ -257,19 +284,7 @@ def _ledger(
     if world is not None:
         for name, pack in world.packs.items():
             entries += [{"kind": "sandbox_call", "pack": name, **call.to_dict()} for call in pack.calls()]
-        for name, pack in world.packs.items():
-            entries += [
-                {
-                    "kind": "effect",
-                    "pack": name,
-                    "id": effect.id,
-                    "tool": effect.tool,
-                    "call_id": effect.call_id,
-                    "idempotency_key": effect.idempotency_key,
-                    "fields": _json(effect.fields),
-                }
-                for effect in pack.effects()
-            ]
+        entries += effect_entries(world)
         entries += [_state("state_after", name, pack.state()) for name, pack in world.packs.items()]
     result = parts.result
     if result is not None:

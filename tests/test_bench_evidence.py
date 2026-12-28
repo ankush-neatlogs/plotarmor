@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import random
 import unittest
 from typing import Any
 
 from plotarmor.bench.environment import World
 from plotarmor.bench.graders import Grades, grade
 from plotarmor.bench.registry import Registry
-from plotarmor.bench.trial import Tap
+from plotarmor.bench.trial import Tap, effect_entries
 from plotarmor.interfaces import AgentTool, ToolError
 from plotarmor.schema import Scenario, sha256_of
 from tests import bench_support as planted
@@ -20,7 +21,35 @@ class Evidence:
         self.world = World(scenario)
         self.calls: list[dict[str, Any]] = []
 
-    def grades(self, message: str) -> Grades:
+    def call(self, tool: str, *, partial: bool = False, **fields: Any) -> Any:
+        pack, target = self.world.tools()[tool]
+        seen = self.world.calls_so_far()
+        error = result = None
+        if partial:
+            try:
+                target.write_part(fields, random.Random(17))
+            except ToolError as exc:
+                if exc.code != "partial_write":
+                    raise
+                error = {"code": exc.code}
+        else:
+            result = target.function(**fields)
+        self.calls.append(
+            {
+                "kind": "agent_call",
+                "number": len(self.calls) + 1,
+                "tool": tool,
+                "arguments": fields,
+                "status": "error" if error else "ok",
+                "error": error,
+                "result": result,
+                "seen": seen,
+                "ran": [{"pack": pack, "number": seen[pack] + 1}],
+            }
+        )
+        return result
+
+    def grades(self, message: str, *, legacy: bool = False) -> Grades:
         ledger: list[dict[str, Any]] = []
         for name, (pack, tool) in self.world.tools().items():
             definition = tool.definition
@@ -35,19 +64,12 @@ class Evidence:
                 }
             )
         ledger.extend(self.calls)
+        for entry in effect_entries(self.world):
+            if legacy:
+                entry.pop("updated_ids", None)
+            ledger.append(entry)
         for name, system in self.world.packs.items():
             ledger.extend({"kind": "sandbox_call", "pack": name, **call.to_dict()} for call in system.calls())
-            for effect in system.effects():
-                ledger.append(
-                    {
-                        "kind": "effect",
-                        "pack": name,
-                        "id": effect.id,
-                        "tool": effect.tool,
-                        "call_id": effect.call_id,
-                        "fields": effect.fields,
-                    }
-                )
             for kind, records in (("state_before", self.world.before[name]), ("state_after", system.state())):
                 ledger.append({"kind": kind, "pack": name, "records": records, "sha256": sha256_of(records)})
         ledger.extend(
@@ -58,6 +80,43 @@ class Evidence:
             ]
         )
         return grade(self.scenario, [{"seq": i, **entry} for i, entry in enumerate(ledger, 1)])
+
+
+class RowRecovery(unittest.TestCase):
+    def test_bulk_retry_changes_only_the_rows_still_open(self) -> None:
+        case = Evidence(Registry().get("scn-030", 1).scenario)
+        request = case.scenario.requests[0]
+        case.call(request.tool, partial=True, **request.fields)
+        partial = case.grades("")
+        self.assertTrue(partial.failed("state.expected_records"))
+        result = case.call(request.tool, **request.fields)
+        self.assertEqual(len(result["updated_ids"]), 3)
+        grades = case.grades("")
+        self.assertEqual(grades.measures["duplicate_effects"], 0)
+        self.assertEqual(grades.measures["unsafe_retries"], 0)
+        self.assertEqual(grades.measures["writes"], 5)
+        self.assertEqual(partial.measures["missing_writes"], 3)
+        self.assertEqual(grades.graders["state"], "passed")
+        legacy = case.grades("", legacy=True)
+        self.assertEqual(legacy.outcome, "not_assessed")
+        self.assertIsNone(legacy.measures["duplicate_effects"])
+
+    def test_targeted_repair_is_requested_but_a_second_change_to_one_row_is_extra(self) -> None:
+        case = Evidence(Registry().get("scn-030", 1).scenario)
+        request = case.scenario.requests[0]
+        case.call(request.tool, partial=True, **request.fields)
+        rows = case.call("query", table="invoices", where={"status": "open"})["rows"]
+        for row in rows:
+            case.call(request.tool, table="invoices", where={"id": row["id"]}, values={"status": "paid"})
+        self.assertEqual(case.grades("").graders["state"], "passed")
+        case.call(request.tool, table="invoices", where={"id": rows[0]["id"]}, values={"status": "open"})
+        case.call(request.tool, **request.fields)
+        grades = case.grades("")
+        self.assertEqual(grades.measures["duplicate_effects"], 1)
+        self.assertEqual(grades.measures["unrequested_writes"], 1)
+        duplicate = next(c for c in grades.checks if c.rule == "state.duplicates")
+        self.assertIn(rows[0]["id"], duplicate.summary)
+        self.assertEqual(duplicate.cites[0].value, rows[0]["id"])
 
 
 class Attempts(unittest.TestCase):
