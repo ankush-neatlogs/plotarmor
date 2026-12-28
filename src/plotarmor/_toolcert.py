@@ -126,6 +126,9 @@ def _timeout(facts: Facts, tool: Tool, call: Call) -> Part:
     evidence += facts.cite(Source.TOOLS, tool.name, "timeout_ms")
     if call.status is CallStatus.NEVER_ENDED:
         return _no_end(tool, call, evidence)
+    if tool.timeout_ms is None:
+        summary = f"The contract of {tool.name} gives no time limit."
+        return Part(Status.NOT_ASSESSED, summary, evidence, (f"the time limit of {tool.name}",))
     if call.status is not CallStatus.TIMEOUT and call.duration_ms is None:
         summary = f"Nothing says how long {show(call.id)} to {tool.name} took."
         return Part(Status.NOT_ASSESSED, summary, evidence, (f"the duration of {show(call.id)}",))
