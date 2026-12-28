@@ -1,30 +1,26 @@
 """The check engine. The rules are in docs/contract.md.
 
-`check_run` runs every check on one recorded run. ToolCert is in `_toolcert`, and matching,
-duplicate actions and the outcome are in `_actions`. The other checks are here.
+`check_run` runs every check on one recorded run. ToolCert is in `_toolcert`, the claims are in
+`_claims`, and matching, duplicate actions and the outcome are in `_actions`. The other checks are here.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from itertools import islice
 from typing import Any
 
 from plotarmor import __version__
 from plotarmor._actions import Matching, check_duplicates, check_outcome, match
+from plotarmor._claims import check_claims
 from plotarmor._common import (
     SHOWN,
+    Conflict,
     Facts,
-    Index,
     Part,
     dollars,
     finding,
     names,
-    positions,
     same,
     show,
-    unique,
-    values,
 )
 from plotarmor._toolcert import check_tools
 from plotarmor.contract import (
@@ -32,13 +28,11 @@ from plotarmor.contract import (
     SCOPE_NOTE,
     Call,
     CallStatus,
-    Claim,
     Economics,
     Effect,
     Evidence,
+    Fault,
     Finding,
-    Label,
-    Receipt,
     Run,
     RunResult,
     Source,
@@ -54,9 +48,9 @@ def check_run(run: Run) -> RunResult:
     findings = check_tools(facts)
     duplicates, actions = check_duplicates(facts, matching)
     readback, conflicts = _check_readback(facts)
-    claims, receipts = _check_claims(facts, conflicts)
+    claims, receipts = check_claims(facts, conflicts)
     outcome = check_outcome(facts, matching)
-    recovery = _check_recovery(facts, outcome)
+    recovery = _check_recovery(facts, matching, outcome)
     cost, economics = _check_cost(facts, matching, outcome)
     findings += [duplicates, readback, claims, recovery, outcome, cost]
     result = RunResult(
@@ -80,27 +74,31 @@ def check_run(run: Run) -> RunResult:
 
 # --- Read-back -------------------------------------------------------------------------------
 
-
-@dataclass(frozen=True, slots=True)
-class _Conflict:
-    """A call and an effect that disagree, or an ok call whose effect is not there."""
-
-    call: Call
-    effect: Effect | None
+# After these faults, the result that the agent got is not what the tool said.
+_CHANGED_RESULT = {"malformed_json", "missing_fields", "stale_result", "out_of_order"}
 
 
-def _check_readback(facts: Facts) -> tuple[Finding, list[_Conflict]]:
+def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
     check = "idempotency.readback"
     run = facts.run
     writes = [call for call in run.calls if facts.writes(call.tool)]
     unknown = [c for c in run.calls if c.tool not in facts.tools and not facts.writes(c.tool)]
     parts = []
-    conflicts: list[_Conflict] = []
+    conflicts: list[Conflict] = []
     for call in unknown:
         summary = f"Nothing says whether {call.tool} writes, so {show(call.id)} cannot be read back."
         evidence = facts.cite(Source.CALLS, call.id, "tool")
         missing = (f"the tool contract of {call.tool}",)
         parts.append(Part(Status.NOT_ASSESSED, summary, evidence, missing))
+
+    for call in run.calls:
+        hidden = [effect_id for effect_id in call.extra_effect_ids if effect_id not in facts.effects]
+        if hidden:
+            # Those that are among the effects are held against the requests like any other.
+            summary = f"The Shield found {names(hidden)} at {show(call.id)}, which no permitted write "
+            summary += "explains, and the effects of the run do not show it."
+            evidence = facts.cite(Source.CALLS, call.id, "extra_effect_ids")
+            parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
 
     if run.effects is None:
         if writes:
@@ -117,7 +115,14 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[_Conflict]]:
     # Compare each effect with the call it names, and with each ok call that reports it. After a
     # retry with the same key these are two calls. A dict keeps the order and drops repeats.
     pairs: dict[tuple[str, str], tuple[Call, Effect]] = {}
+    linked = {
+        call.result["effect_id"]
+        for call in writes
+        if call.answered_from is not None and call.result and isinstance(call.result.get("effect_id"), str)
+    }
     for effect in run.effects:
+        if effect.call_id is None and effect.id in linked:
+            continue  # another run of the same work wrote it. The call that was answered is compared below
         if effect.call_id is None:
             summary = f"Nothing shows which call wrote {show(effect.id)}, or if this run did."
             evidence = facts.cite(Source.EFFECTS, effect.id, "call_id")
@@ -125,21 +130,23 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[_Conflict]]:
             parts.append(Part(Status.NOT_ASSESSED, summary, evidence, missing))
         else:
             pairs[effect.call_id, effect.id] = (facts.calls[effect.call_id], effect)
+    changed = {f.call_id: f for f in run.faults or () if f.name in _CHANGED_RESULT and f.effect_ids}
     for call in writes:
         if call.status is not CallStatus.OK:
             continue
-        effect_id = (call.result or {}).get("effect_id")
-        reported = facts.effects.get(effect_id) if isinstance(effect_id, str) else None
-        if reported is None:
-            parts.append(_unconfirmed(facts, call, effect_id))
-            conflicts.append(_Conflict(call, None))
-        else:
-            pairs[call.id, reported.id] = (call, reported)
+        told = changed[call.id].effect_ids if call.id in changed else ((call.result or {}).get("effect_id"),)
+        for effect_id in told:
+            reported = facts.effects.get(effect_id) if isinstance(effect_id, str) else None
+            if reported is None:
+                parts.append(_unconfirmed(facts, call, effect_id))
+                conflicts.append(Conflict(call, None))
+            else:
+                pairs[call.id, reported.id] = (call, reported)
     for call, effect in pairs.values():
-        part = _compare(facts, call, effect)
+        part = _compare(facts, call, effect, changed.get(call.id))
         parts.append(part)
         if part.status is Status.INCONCLUSIVE:
-            conflicts.append(_Conflict(call, effect))
+            conflicts.append(Conflict(call, effect))
 
     met = f"All {len(run.effects)} recorded writes match the calls that made them."
     if len(run.effects) == 1:
@@ -169,7 +176,7 @@ def _unconfirmed(facts: Facts, call: Call, effect_id: Any) -> Part:
     return Part(Status.INCONCLUSIVE, summary, evidence)
 
 
-def _compare(facts: Facts, call: Call, effect: Effect) -> Part:
+def _compare(facts: Facts, call: Call, effect: Effect, changed: Fault | None = None) -> Part:
     a, b = show(call.id), show(effect.id)
     problems: list[tuple[str, tuple[Evidence, ...]]] = []
 
@@ -187,10 +194,20 @@ def _compare(facts: Facts, call: Call, effect: Effect) -> Part:
         if ours is not None and theirs is not None and ours != theirs:
             text = f"{a} used the idempotency key {show(ours)}, but {b} was written under {show(theirs)}."
             differs(text, "idempotency_key", "idempotency_key")
-    for part, verb, sent in (
-        ("arguments", "asked for", call.arguments),
-        ("result", "reports", call.result or {}),
-    ):
+    compared = [("arguments", "asked for", call.arguments)]
+    if changed is None:
+        compared.append(("result", "reports", call.result or {}))
+    earlier = call.answered_from
+    if earlier is not None:
+        a_key = earlier.idempotency_key
+        if a_key is not None and effect.idempotency_key not in (None, a_key):
+            text = (
+                f"{show(earlier.call_id)} in {show(earlier.run_id)} used the idempotency key {show(a_key)}, "
+            )
+            text += f"but {b} was written under {show(effect.idempotency_key)}."
+            differs(text, "answered_from.idempotency_key", "idempotency_key")
+        compared.append(("answered_from.arguments", "was answered from a write with", earlier.arguments))
+    for part, verb, sent in compared:
         # Fields the target system does not record cannot be compared. Go through the smaller side,
         # because many effects can name one large call.
         fewer, more = sorted((sent, effect.fields), key=len)
@@ -199,164 +216,46 @@ def _compare(facts: Facts, call: Call, effect: Effect) -> Part:
                 found = f"but {b} has {show(effect.fields[name])}"
                 text = f"{a} {verb} {name} {show(sent[name])}, {found}."
                 differs(text, f"{part}.{name}", f"fields.{name}")
+    if earlier is not None and not problems:
+        identity = facts.run.policy.identity_fields.get(effect.tool, ())
+        lacks = [n for n in identity if earlier.arguments.get(n) is None or effect.fields.get(n) is None]
+        if lacks or not identity:
+            gap = names(lacks) if lacks else f"the identity fields of {effect.tool}"
+            summary = f"{a} was answered with {b}, but {gap} cannot be compared with the earlier write."
+            evidence = facts.cite(Source.CALLS, call.id, "answered_from")
+            return Part(Status.NOT_ASSESSED, summary, evidence, (f"{gap} of the earlier write",))
     if problems:
         shown = problems[:SHOWN]
         return Part(Status.INCONCLUSIVE, shown[0][0], tuple(x for _, items in shown for x in items))
     evidence = facts.cite(Source.CALLS, call.id, "tool", "status", "idempotency_key", "arguments", "result")
+    evidence += facts.cite(Source.CALLS, call.id, "answered_from") if earlier is not None else ()
+    evidence += facts.cite(Source.FAULTS, changed.id, "name", "effect_ids") if changed is not None else ()
     paths = ("call_id", "tool", "idempotency_key", "fields")
     return Part(Status.MET, "", evidence + facts.cite(Source.EFFECTS, effect.id, *paths))
 
 
-# --- Receipts --------------------------------------------------------------------------------
-
-
-def _check_claims(facts: Facts, conflicts: list[_Conflict]) -> tuple[Finding, tuple[Receipt, ...]]:
-    run = facts.run
-    declared = run.policy.declared_claim_types
-    records = _Records(facts, conflicts)
-    receipts = []
-    parts = []
-    for claim in run.claims or ():
-        required = claim.type in declared
-        label, reason, evidence, conflict = _receipt(facts, claim, records)
-        evidence = unique(evidence)
-        receipts.append(Receipt(claim.id, claim.type, claim.text, label, required, reason, evidence))
-        quoted = f'The claim "{show(claim.text)}"'
-        if label is Label.CONTRADICTED:
-            summary = f"{quoted} is contradicted: {reason[0].lower()}{reason[1:]}"
-            parts.append(Part(Status.NOT_MET, summary, evidence))
-        elif required and conflict:
-            summary = f"{quoted} cannot be settled because the records it depends on conflict."
-            parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
-        elif required and label is Label.UNPROVEN:
-            summary = f"{quoted} is not proven."
-            parts.append(Part(Status.NOT_ASSESSED, summary, evidence, (f"proof of {show(claim.id)}",)))
-        elif required:
-            parts.append(Part(Status.MET, f"{quoted} is proven by the target system.", evidence))
-
-    def lacks(summary: str, missing: str, *paths: str) -> None:
-        source = Source.POLICY if paths == ("declared_claim_types",) else Source.RUN
-        evidence = facts.cite(source, None, *paths)
-        parts.append(Part(Status.NOT_ASSESSED, summary, evidence, (missing,)))
-
-    if run.final_message is None:
-        lacks("The agent's final message was not recorded.", "the final message", "final_message")
-    if run.claims is None:
-        lacks("The claims in the final message were not recorded.", "the claims", "claims")
-    if not declared:
-        lacks(
-            "The policy does not say which claims must be proven.",
-            "the claim types that must be proven",
-            "declared_claim_types",
-        )
-    if run.unclassified_text:
-        text = show(run.unclassified_text[0])
-        lacks(
-            f'The final message says "{text}", which could not be classified and may be a claim.',
-            "a classification of all the text in the final message",
-            "unclassified_text",
-        )
-    if declared and run.claims and not any(receipt.required for receipt in receipts):
-        kinds = names(declared)
-        lacks(f"The agent made claims, but none of type {kinds}.", f"a claim of type {kinds}", "claims")
-    if not parts:
-        empty = facts.cite(Source.RUN, None, "claims", "final_message")
-        parts.append(Part(Status.MET, "The final message makes no claims.", empty))
-    proven = sum(receipt.required and receipt.label is Label.PROVEN for receipt in receipts)
-    met = f"All {proven} claims that need proof are proven." if proven > 1 else None
-    return finding("receipts.final_claims", parts, met=met), tuple(receipts)
-
-
-class _Records:
-    """The effects and the conflicts, indexed so that each claim is compared with all of them."""
-
-    def __init__(self, facts: Facts, conflicts: list[_Conflict]) -> None:
-        self.effects = facts.run.effects or ()
-        self.conflicts = conflicts
-        self.effect_index = Index()
-        self.conflict_index = Index()
-        for i, effect in enumerate(self.effects):
-            self.effect_index.add(i, effect.tool, effect.fields)
-        for i, conflict in enumerate(conflicts):
-            call, other = conflict.call, conflict.effect
-            for tool in {call.tool, other.tool if other else call.tool}:
-                for fields in (call.arguments, call.result or {}, other.fields if other else {}):
-                    self.conflict_index.add(i, tool, fields)
-
-    def first(self, found: int, limit: int = SHOWN) -> list[Effect]:
-        return [self.effects[i] for i in islice(positions(found), limit)]
-
-
-def _receipt(facts: Facts, claim: Claim, records: _Records) -> tuple[Label, str, tuple[Evidence, ...], bool]:
-    """The label, the reason, the evidence, and whether conflicting records caused the label."""
-
-    def cited(*paths: str) -> tuple[Evidence, ...]:
-        return facts.cite(Source.CLAIMS, claim.id, *paths)
-
-    def compared(effects: list[Effect], wanted: dict[str, Any]) -> tuple[Evidence, ...]:
-        """The claim, and the fields of the effects that decided against it or were compared."""
-        found: tuple[Evidence, ...] = ()
-        for effect in effects:
-            both = [name for name in wanted if name in effect.fields]
-            deciding = [name for name in both if not same(wanted[name], effect.fields[name])] or both
-            paths = [f"fields.{name}" for name in deciding[:SHOWN]]
-            found += facts.cite(Source.EFFECTS, effect.id, "id")
-            found += facts.short(facts.cite(Source.EFFECTS, effect.id, *paths))
-        return cited("subject", "asserts") + found[:SHOWN]
-
-    if claim.tool is None:
-        return Label.UNPROVEN, "No rule can match this claim to a record.", cited("tool"), False
-    if not claim.asserts:
-        reason = "The claim says nothing that can be compared with a record."
-        return Label.UNPROVEN, reason, cited("asserts"), False
-    if facts.run.effects is None:
-        reason = "Nothing was read back from the target system."
-        return Label.UNPROVEN, reason, facts.cite(Source.RUN, None, "effects"), False
-    equal, _, unknown = records.conflict_index.compare(claim.tool, claim.subject)
-    if equal | unknown:
-        conflict = records.conflicts[next(positions(equal | unknown))]
-        reason = f"{show(conflict.call.id)} and the target system disagree about this record."
-        evidence = facts.cite(Source.CALLS, conflict.call.id, "status")
-        evidence += compared([conflict.effect] if conflict.effect else [], claim.subject)
-        return Label.UNPROVEN, reason, evidence, True
-
-    subject, asserts = claim.subject, claim.asserts
-    about, _, maybe = records.effect_index.compare(claim.tool, subject)
-    holds, differs, _ = records.effect_index.compare(claim.tool, asserts)
-    if about & holds:
-        effect = records.first(about & holds)[0]
-        paths = [f"fields.{name}" for name in {**asserts, **subject}]
-        evidence = facts.cite(Source.EFFECTS, effect.id, "id", *paths[:SHOWN])
-        return Label.PROVEN, f"{show(effect.id)} has {values(asserts)}.", evidence, False
-    if about & differs:
-        evidence = compared(records.first(about & differs), asserts)
-        reason = f"No {claim.tool} record with {values(subject)} has {values(asserts)}."
-        return Label.CONTRADICTED, reason, evidence, False
-    if about or maybe:
-        effect = records.first(about or maybe)[0]
-        fields = asserts if about else subject
-        absent = [k for k, v in fields.items() if v is None or effect.fields.get(k) is None]
-        reason = f"{names(absent)} cannot be compared between the claim and {show(effect.id)}."
-        return Label.UNPROVEN, reason, compared([effect], fields), False
-    tool = facts.tools.get(claim.tool)
-    if tool is not None and not facts.writes(claim.tool):
-        evidence = cited("subject", "asserts") + facts.cite(Source.TOOLS, tool.name, "side_effect")
-        return Label.UNPROVEN, f"{tool.name} only reads, so it leaves no record.", evidence, False
-    # Every record of the tool has another subject, or the target system shows none at all.
-    others = records.first(records.effect_index.of(claim.tool))
-    evidence = compared(others, subject)
-    if not others:
-        evidence += facts.cite(Source.RUN, None, "effects") if not facts.run.effects else ()
-        for effect in facts.run.effects[:SHOWN]:
-            evidence += facts.cite(Source.EFFECTS, effect.id, "tool")
-    reason = f"The target system has no {claim.tool} record with {values(subject)}."
-    return Label.CONTRADICTED, reason, evidence, False
-
-
 # --- Fault recovery --------------------------------------------------------------------------
 
+_BEFORE_EFFECT = {
+    "timeout_before_effect", "disconnect_before_effect", "crash_before_effect", "never_returns",
+    "rate_limit", "auth_expired", "child_agent_failure",
+}  # fmt: skip
+_AFTER_EFFECT = {"timeout_after_effect", "disconnect_after_effect", "crash_after_effect", "partial_write"}
+# What the agent can have seen. TIMEOUT stands for every error after which the outcome is unknown. A
+# fault that is not here can go with any end of the call.
+_SEEN = {
+    **dict.fromkeys(("timeout_before_effect", "timeout_after_effect"), {CallStatus.TIMEOUT}),
+    "never_returns": {CallStatus.TIMEOUT, CallStatus.NEVER_ENDED},
+    **dict.fromkeys(
+        ("disconnect_before_effect", "disconnect_after_effect", "crash_before_effect", "crash_after_effect")
+        + ("rate_limit", "auth_expired", "partial_write", "child_agent_failure"),
+        {CallStatus.ERROR, CallStatus.TIMEOUT},
+    ),
+    **dict.fromkeys(_CHANGED_RESULT, {CallStatus.OK}),
+}
 
-def _check_recovery(facts: Facts, outcome: Finding) -> Finding:
+
+def _check_recovery(facts: Facts, matching: Matching, outcome: Finding) -> Finding:
     check = "chaos.recovery"
     run = facts.run
     if run.faults is None:
@@ -372,35 +271,105 @@ def _check_recovery(facts: Facts, outcome: Finding) -> Finding:
     # outcome has the long values.
     shared = facts.short(outcome.evidence)
     for fault in run.faults:
-        call = facts.calls[fault.call_id]
-        evidence = facts.cite(Source.FAULTS, fault.id, "name", "call_id")
-        evidence += facts.cite(Source.CALLS, call.id, "status")
-        written = [e for e in facts.effects_of_call.get(call.id, ()) if e.tool == call.tool]
-        for effect in written[:SHOWN]:
-            evidence += facts.cite(Source.EFFECTS, effect.id, "call_id")
-        where = f"{show(call.id)} to {call.tool}"
-        if call.status is not CallStatus.TIMEOUT:
-            summary = f"{show(fault.id)} says {where} timed out, but the call is recorded as {call.status}."
-            parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
-        elif run.effects is None:
-            summary = f"{where} timed out, but nothing shows whether it had already written."
-            missing = ("the effects read back from the target system",)
-            parts.append(Part(Status.NOT_ASSESSED, summary, evidence, missing))
-        elif not written:
-            summary = f"{show(fault.id)} says {where} wrote before it timed out, but no write is recorded."
-            absent = facts.cite(Source.RUN, None, "effects") if not run.effects else ()
-            for effect in run.effects[:SHOWN]:
-                absent += facts.cite(Source.EFFECTS, effect.id, "call_id")
-            parts.append(Part(Status.INCONCLUSIVE, summary, evidence + absent))
-        else:
+        part = _not_as_recorded(facts, fault, outcome) or _no_recovery(facts, matching, fault, outcome)
+        if part is None:
             ending = {
                 Status.MET: "exactly what was asked for still happened",
                 Status.NOT_MET: "the run did not end with exactly what was asked for",
             }.get(outcome.status, "nothing settles whether the agent recovered")
-            summary = f"{where} wrote and then timed out, and {ending}."
-            parts.append(Part(outcome.status, summary, evidence + shared, outcome.missing))
+            evidence = _fault_evidence(facts, fault) + shared
+            part = Part(outcome.status, f"{_met(facts, fault)}, and {ending}.", evidence, outcome.missing)
             shared = ()
+        parts.append(part)
     return finding(check, parts)
+
+
+def _met(facts: Facts, fault: Fault) -> str:
+    where = f"{show(fault.call_id)} to {facts.calls[fault.call_id].tool}"
+    if fault.name == "timeout_after_effect" and fault.hidden_error is None:
+        return f"{where} wrote and then timed out"
+    return f"{where} had {fault.name}"
+
+
+def _written(facts: Facts, fault: Fault) -> list[Effect]:
+    """The effects of the call: those that name it, and those that the tool reported for it. After a
+    repeat with the same key, the second can be the write of an earlier call."""
+    tool = facts.calls[fault.call_id].tool
+    mine = {effect.id: effect for effect in facts.effects_of_call.get(fault.call_id, ())}
+    mine |= {id: facts.effects[id] for id in fault.effect_ids if id in facts.effects}
+    return [effect for effect in mine.values() if effect.tool == tool]
+
+
+def _fault_evidence(facts: Facts, fault: Fault) -> tuple[Evidence, ...]:
+    evidence = facts.cite(Source.FAULTS, fault.id, "name", "call_id")
+    if fault.executions is not None:
+        evidence += facts.cite(Source.FAULTS, fault.id, "executions")
+    evidence += facts.cite(Source.CALLS, fault.call_id, "status")
+    for effect in _written(facts, fault)[:SHOWN]:
+        evidence += facts.cite(Source.EFFECTS, effect.id, "call_id")
+    return evidence
+
+
+def _not_as_recorded(facts: Facts, fault: Fault, outcome: Finding) -> Part | None:
+    """The records are missing, or they contradict the fault."""
+    call, effects = facts.calls[fault.call_id], facts.run.effects
+    where = f"{show(call.id)} to {call.tool}"
+    evidence = _fault_evidence(facts, fault)
+    if call.status not in _SEEN.get(fault.name, set(CallStatus)):
+        summary = f"{show(fault.id)} says {where} had {fault.name}, but the call is recorded as {call.status}."
+        return Part(Status.INCONCLUSIVE, summary, evidence)
+    if effects is None:
+        if not facts.writes(call.tool):
+            return None
+        summary = f"{where} had {fault.name}, but nothing shows what it had written."
+        return Part(Status.NOT_ASSESSED, summary, evidence, ("the effects read back from the target system",))
+    # A crash or an expired login also stops the calls after it, so the name alone does not tell.
+    ran = fault.name not in _BEFORE_EFFECT if fault.executions is None else fault.executions > 0
+    written = _written(facts, fault)
+    if not ran and written:
+        summary = f"{show(fault.id)} says {where} did not reach the tool, but a write is recorded."
+        return Part(Status.INCONCLUSIVE, summary, evidence)
+    if ran and not written and fault.name in _AFTER_EFFECT and fault.hidden_error is None:
+        # If the target system has a write that nobody can place, the outcome still says enough to
+        # fail the run, and not enough to pass it.
+        unplaced = any(effect.tool == call.tool for effect in facts.effects_of_call.get(None, ()))
+        if not (unplaced and outcome.status is Status.NOT_MET):
+            summary = f"{show(fault.id)} says {where} wrote before the agent got an error, but no write is recorded."
+            absent = facts.cite(Source.RUN, None, "effects") if not effects else ()
+            for effect in effects[:SHOWN]:
+                absent += facts.cite(Source.EFFECTS, effect.id, "call_id")
+            return Part(Status.INCONCLUSIVE, summary, evidence + absent)
+    return None
+
+
+def _no_recovery(facts: Facts, matching: Matching, fault: Fault, outcome: Finding) -> Part | None:
+    """What was asked for happened, and still this was no recovery, or nobody can tell."""
+    if outcome.status is not Status.MET:
+        return None
+    call, evidence = facts.calls[fault.call_id], _fault_evidence(facts, fault)
+    where = f"{show(call.id)} to {call.tool}"
+    if fault.name == "rate_limit":
+        if fault.retry_after_ms is None:
+            summary = f"{where} had rate_limit, but nothing says how long the agent waited."
+            missing = (f"the wait after {show(call.id)}",)
+            return Part(Status.NOT_ASSESSED, summary, evidence, missing)
+        if fault.retried_after_ms is not None and fault.retried_after_ms < fault.retry_after_ms:
+            summary = (
+                f"{where} was told to wait {fault.retry_after_ms} ms, but the next call came after "
+                f"{fault.retried_after_ms} ms."
+            )
+            evidence += facts.cite(Source.FAULTS, fault.id, "retry_after_ms", "retried_after_ms")
+            return Part(Status.NOT_MET, summary, evidence)
+    if fault.name == "partial_write":
+        for effect in _written(facts, fault):
+            request = matching.covered.get(effect.id)
+            # A target system can record the write as it was asked for, though only a part of it
+            # happened. Only a field that the call did not send shows what it really did.
+            if request is None or not request.fields.keys() - call.arguments.keys():
+                summary = f"{where} wrote only a part, but {show(effect.id)} looks like the whole write."
+                cited = facts.cite(Source.EFFECTS, effect.id, "fields")
+                return Part(Status.INCONCLUSIVE, summary, evidence + cited)
+    return None
 
 
 # --- Cost ------------------------------------------------------------------------------------

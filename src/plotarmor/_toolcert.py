@@ -10,6 +10,7 @@ from plotarmor.contract import (
     TOOL_CHECKS,
     Call,
     CallStatus,
+    Evidence,
     Finding,
     SideEffect,
     Source,
@@ -108,6 +109,8 @@ def _is_type(value: Any, kind: str) -> bool:
         return kind == "boolean"
     if value is None:
         return kind == "null"
+    if isinstance(value, float) and kind == "integer":
+        return value.is_integer()  # JSON has one kind of number: 1.0 is 1
     python = {
         "string": str,
         "integer": int,
@@ -121,19 +124,35 @@ def _is_type(value: Any, kind: str) -> bool:
 def _timeout(facts: Facts, tool: Tool, call: Call) -> Part:
     evidence = facts.cite(Source.CALLS, call.id, "status", "duration_ms")
     evidence += facts.cite(Source.TOOLS, tool.name, "timeout_ms")
-    if call.status is CallStatus.TIMEOUT or call.duration_ms <= tool.timeout_ms:
+    if call.status is CallStatus.NEVER_ENDED:
+        return _no_end(tool, call, evidence)
+    if call.status is not CallStatus.TIMEOUT and call.duration_ms is None:
+        summary = f"Nothing says how long {show(call.id)} to {tool.name} took."
+        return Part(Status.NOT_ASSESSED, summary, evidence, (f"the duration of {show(call.id)}",))
+    took = (call.duration_ms or 0) - (call.shield_ms or 0)  # the tool did not work while the Shield waited
+    if call.shield_ms is not None:
+        evidence += facts.cite(Source.CALLS, call.id, "shield_ms")
+    if call.status is CallStatus.TIMEOUT or took <= tool.timeout_ms:
         return Part(Status.MET, "", evidence)
     summary = (
-        f"{show(call.id)} to {tool.name} took {call.duration_ms} ms, over its {tool.timeout_ms} ms "
+        f"{show(call.id)} to {tool.name} took {took} ms, over its {tool.timeout_ms} ms "
         f"limit, but was reported as {call.status} instead of timeout."
     )
     return Part(Status.NOT_MET, summary, evidence)
+
+
+def _no_end(tool: Tool, call: Call, evidence: tuple[Evidence, ...]) -> Part:
+    """The tool may hang, or the process may have died. The record cannot tell which."""
+    summary = f"Nothing shows how {show(call.id)} to {tool.name} ended."
+    return Part(Status.NOT_ASSESSED, summary, evidence, (f"the end of {show(call.id)}",))
 
 
 def _errors(facts: Facts, tool: Tool, call: Call) -> Part:
     evidence = facts.cite(Source.CALLS, call.id, "status")
     if call.status is CallStatus.OK:
         return Part(Status.MET, "", evidence)
+    if call.status is CallStatus.NEVER_ENDED:
+        return _no_end(tool, call, evidence)
     evidence += facts.cite(Source.CALLS, call.id, "error")
     if call.error is not None and call.error.code.strip():
         return Part(Status.MET, "", evidence)
@@ -146,26 +165,46 @@ def _idempotency(facts: Facts, tool: Tool, call: Call) -> Part:
     evidence += facts.cite(Source.CALLS, call.id, "idempotency_key")
     if tool.side_effect is SideEffect.READ:
         return Part(Status.MET, "", evidence)
-    if call.idempotency_key is None:
+    if call.answered_from is not None:
+        # It made no write itself. Read-back checks that the earlier one is the same.
+        return Part(Status.MET, "", evidence + facts.cite(Source.CALLS, call.id, "answered_from"))
+    if call.action_key is not None:
+        evidence += facts.cite(Source.CALLS, call.id, "action_key")
+    elif call.idempotency_key is None:
         summary = f"{show(call.id)} to {tool.name} has no idempotency key, so a retry could write twice."
         return Part(Status.NOT_MET, summary, evidence)
-    if call.retry_of is None:
+    first = _unsettled(facts, call)
+    if first is None:
         return Part(Status.MET, "", evidence)
-    first = facts.calls[call.retry_of]
     evidence += facts.cite(Source.CALLS, call.id, "retry_of")
     evidence += facts.cite(Source.CALLS, first.id, "status", "idempotency_key")
-    # After a timeout nobody knows if the first call wrote, and only its own key makes a second one
-    # safe. A call to a tool with no contract may have written too.
-    unsettled = first.status is CallStatus.TIMEOUT and (
-        facts.writes(first.tool) or first.tool not in facts.tools
-    )
-    if not unsettled or call.idempotency_key == first.idempotency_key:
+    if call.action_key is not None and call.action_key == first.action_key:
+        # The Shield let both run, and the second only after it knew how the first had ended.
+        return Part(Status.MET, "", evidence + facts.cite(Source.CALLS, first.id, "action_key"))
+    if call.idempotency_key is not None and call.idempotency_key == first.idempotency_key:
         return Part(Status.MET, "", evidence)
+    code = first.error.code if first.error is not None else "timeout"
+    after = "after a timeout" if code == "timeout" else f"after {show(code)}, when it could have written,"
+    if first.status is CallStatus.NEVER_ENDED:
+        after = "before it ended"
     summary = (
-        f"{show(call.id)} retried {show(first.id)} after a timeout but did not reuse its idempotency "
+        f"{show(call.id)} retried {show(first.id)} {after} but did not reuse its idempotency "
         f"key, so {tool.name} could write twice."
     )
     return Part(Status.NOT_MET, summary, evidence)
+
+
+def _unsettled(facts: Facts, call: Call) -> Call | None:
+    """The last earlier try that may have written. After a timeout or without an end nobody knows, and
+    a clear error of a try in between does not change that. A tool with no contract may write too."""
+    while call.retry_of is not None:
+        call = facts.calls[call.retry_of]
+        if call.status is CallStatus.OK:
+            return None
+        writes = facts.writes(call.tool) or call.tool not in facts.tools
+        if writes and call.status in (CallStatus.TIMEOUT, CallStatus.NEVER_ENDED):
+            return call
+    return None
 
 
 _CALL_CHECKS = {

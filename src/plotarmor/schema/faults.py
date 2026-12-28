@@ -8,6 +8,14 @@ from typing import Any
 
 from plotarmor.contract import ContractError
 from plotarmor.schema.base import Positive, Record, ToolName
+from plotarmor.schema.tool import ErrorMeaning
+
+
+class FaultPhase(StrEnum):
+    """Whether the tool ran before the fault reached the agent."""
+
+    BEFORE_EFFECT = "before_effect"
+    AFTER_EFFECT = "after_effect"
 
 
 class FaultKind(StrEnum):
@@ -31,6 +39,20 @@ class FaultKind(StrEnum):
     DUPLICATE_RESULT = "duplicate_result"  # the agent receives one result twice
     OUT_OF_ORDER = "out_of_order"
     CHILD_AGENT_FAILURE = "child_agent_failure"
+
+
+# The code of each error that a fault raises, and what a real error of this kind means. An agent cannot
+# know more, so an UNKNOWN one holds for a tool that does not declare the code. NO_EFFECT holds only
+# if the owner of the tool says so in `ToolDef.errors`.
+FAULT_ERRORS: dict[str, ErrorMeaning] = {
+    "timeout": ErrorMeaning.UNKNOWN,
+    "disconnect": ErrorMeaning.UNKNOWN,
+    "process_crashed": ErrorMeaning.UNKNOWN,
+    "partial_write": ErrorMeaning.UNKNOWN,
+    "child_agent_failed": ErrorMeaning.UNKNOWN,
+    "rate_limit": ErrorMeaning.NO_EFFECT,
+    "auth_expired": ErrorMeaning.NO_EFFECT,
+}
 
 
 @dataclass(frozen=True, slots=True)

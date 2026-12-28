@@ -1,0 +1,154 @@
+# Using the Shield (IDEM-004, IDEM-007)
+
+The Shield keeps a repeated call from having a second effect: one refund, however often the agent tries. It stores a claim before each write, and after a timeout it looks in the target system before anything is written again. [Architecture, section 4](architecture.md#4-the-shield-idem-001-002-009-010) has the exact rules. This page says how to set it up and what to do when it refuses.
+
+Owner: the Shield lane.
+
+## What you need
+
+- Python 3.11 or later, and PlotArmor installed from a checkout: `uv venv --python 3.13 .venv && uv pip install -e .`
+- A folder on a local disk for the action store. All processes of one machine that do the same work must use the same file. Do not put it on a network file system.
+- For each write tool, the answers to these questions:
+
+| Declare | Question | If you leave it out |
+|---|---|---|
+| `identity_fields` | Which arguments say what is acted on? For a refund, the order | The write is not protected |
+| `content_fields` | Which arguments must stay the same in a repeat? The amount | A retry with another amount gets the first result |
+| `timeout_ms` | What is the longest time that one call can still be writing, also after the agent gave up? | The tool cannot be protected. **If it is too short, a write can happen twice** |
+| `effect_id_field` | Which field of the result names the new record? | If the same thing was written before, PlotArmor often cannot tell after a timeout, and a person decides |
+| `read_back` and `settle_ms` | How are all effects with this identity listed, and how long after a write can one still be missing from that list? | After a timeout or a crash the write is never repeated: a person decides |
+| `errors` | Which error codes guarantee that nothing was written? | Such an error counts as unknown |
+| `redact` | Which result fields must never be stored? | They are stored. With them, a repeat is refused as done instead of answered |
+
+`read_back` must read the target system itself, with the same access as the write, and raise if it cannot. An empty list means "it did not happen", and the refund is then made. With access to other tenants' data, their refund could be taken for this one.
+
+A tool that only sets a state, such as a status or the content of a file, needs none of this. Declare `idempotency: natural`, and every call goes through. Do not declare it for a tool that adds something or sends something.
+
+## Try it
+
+The tool below makes the refund and then times out. The agent tries again. Save this as `try_shield.py`:
+
+```python
+from plotarmor.chain import Chain
+from plotarmor.interfaces import FoundEffect, Invocation, Next, Tool, ToolTimeout, WriteRefused
+from plotarmor.schema import AgentVersion, Mode, Plane, ReadBack, RunContext, SideEffectKind, ToolDef
+from plotarmor.shield import Shield, SqliteActionStore
+
+refunds = []
+
+
+def create_refund(order_id, amount_minor):
+    refunds.append({"refund_id": "refund-1", "order_id": order_id, "amount_minor": amount_minor})
+    raise ToolTimeout("no response within 1000 ms")
+
+
+def find_refunds(identity):
+    return [FoundEffect(r["refund_id"], r, r) for r in refunds if r["order_id"] == identity["order_id"]]
+
+
+tool = Tool(
+    ToolDef(
+        name="create_refund",
+        version="1",
+        input_schema={"type": "object", "properties": {"order_id": {}, "amount_minor": {}}},
+        side_effect=SideEffectKind.IRREVERSIBLE,
+        timeout_ms=1000,
+        identity_fields=("order_id",),
+        content_fields=("amount_minor",),
+        effect_id_field="refund_id",
+        read_back=ReadBack(settle_ms=200),
+    ),
+    create_refund,
+    find_refunds,
+)
+agent = AgentVersion("refund-agent", "1")
+context = RunContext("org-demo", "project-demo", "run-1", agent, Plane.BUILD, Mode.GUARD, task_id="ticket-1")
+
+
+class Printer:
+    """Stands in for the recorder and its log."""
+
+    def handle(self, call):
+        return (yield Next(call))
+
+    def record(self, body):
+        print("  decision:", body.decision)
+        return True
+
+
+store = SqliteActionStore("actions.db")
+chain = Chain(Printer(), Shield(store, Printer()))
+for call_id, amount in (("call-1", 5000), ("call-2", 5000), ("call-3", 4000)):
+    arguments = {"order_id": "order-1", "amount_minor": amount}
+    print(call_id, "refunds", amount)
+    try:
+        call = Invocation(context, tool, call_id, arguments, lambda: create_refund(**arguments))
+        print("  the agent gets", chain.call(call))
+    except (ToolTimeout, WriteRefused) as error:
+        print(f"  the agent gets {error.code}: {error}")
+print(len(refunds), "refund")
+store.close()
+```
+
+```sh
+.venv/bin/python try_shield.py
+```
+
+It prints:
+
+```text
+call-1 refunds 5000
+  decision: run
+  the agent gets timeout: no response within 1000 ms
+call-2 refunds 5000
+  decision: replay
+  the agent gets {'refund_id': 'refund-1', 'order_id': 'order-1', 'amount_minor': 5000}
+call-3 refunds 4000
+  decision: refuse_conflict
+  the agent gets refuse_conflict: create_refund did not run. This task already used it for the same order_id, with another amount_minor. Do not try again with other values. If both are needed, ask a person.
+1 refund
+```
+
+Run it a second time, and the first two calls are answered at once and the last line is `0 refund`: `actions.db` still knows the refund. Delete the file to start again. In production, never delete it: with it goes the memory of every write.
+
+## When the Shield refuses
+
+| Code | What is known | What a person does |
+|---|---|---|
+| `refuse_conflict` | The task already used this action with other content | Decide which amount is right. If both are, put both in the requests of the run |
+| `refuse_uncertain` | An earlier call may have written, and nothing can tell | Look in the target system. If the write is missing, make it there by hand. The Shield does not, as long as nothing can tell |
+| `refuse_done` | It was done, and the result is not stored | Nothing. The message names the effect |
+| `shield_failed` | PlotArmor could not use its store | Fix the store, then start the task again |
+
+## When the store fails
+
+The log `plotarmor.shield` and the exception `ActionStoreError` say what happened.
+
+| Message | What to do |
+|---|---|
+| `stayed locked for 5 seconds` | Another process holds the file, such as a backup or an open database tool. Close it. `SqliteActionStore(path, busy_seconds=...)` waits longer |
+| `the disk ... is full` | Make room. No claim was half stored |
+| `is damaged` | Stop the agents and restore the file from a backup. Writes that were made since the backup are unknown to it: check them by hand |
+| `was replaced while it was in use`, `is gone` | Put the same file back, or stop all agents before you start with a new one |
+| `is not an action store`, `has schema version` | The path belongs to something else, or to another version of PlotArmor |
+
+Stop the agents before you copy or move the file, or copy it with `sqlite3 actions.db ".backup copy.db"`.
+
+## Counting decisions
+
+`shield_metrics(events)` counts the decisions by tenant, tool and kind from the recorded events. If `lost_events` or `open_runs` is not 0, the counts can be too low.
+
+## Checking it
+
+```sh
+.venv/bin/python -m unittest discover -s tests -p "test_shield*.py"     # about 30 seconds, ends with OK
+```
+
+This runs 5,000 random scenarios and kills real processes at every step. Two commands do more of the same. They are heavy, so run them alone:
+
+```sh
+.venv/bin/python -m tests.test_shield_model 5000 50000                   # other scenarios, on 4 cores
+.venv/bin/python -m tests.test_shield_crash 100                          # more processes killed at random moments
+```
+
+A new `ActionStore` must pass `ActionStoreConformance` in [tests/action_store.py](../tests/action_store.py).

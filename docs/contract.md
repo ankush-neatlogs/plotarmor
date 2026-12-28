@@ -7,7 +7,8 @@
 - **Deterministic.** The same run file always gives the same result, byte for byte. No clock, random value, network call or model decides anything.
 - **Missing evidence is never a pass.** It is `not_assessed`, and the finding says what is missing. Conflicting evidence is `inconclusive`.
 - **Evidence is exact.** Every piece of evidence is a pointer into the run (`source`, `id`, `path`) with the value found there. `RunResult.verify_against(run)` checks each one. Build evidence with `cite()`.
-- **Input limits.** Text must be valid Unicode, and a run may nest at most 100 levels. A list in a run holds at most 1,000 items. Counts, durations and costs, and the sum of the costs, are at most 2^53 - 1, which is the largest whole number that JavaScript reads exactly.
+- **One text form.** Values are compared and hashed in the form of RFC 8785, so 1.0 and 1 are the same number. A whole number that a 64-bit float cannot hold exactly is refused.
+- **Input limits.** Text must be valid Unicode, and a run may nest at most 100 levels. Each list of records in a run, such as `calls`, holds at most 1,000 items. Counts, durations and costs, and the sum of the costs, are at most 2^53 - 1, which is the largest whole number that JavaScript reads exactly.
 - **`null` is not `[]`.** A `null` collection was never recorded. An empty list was recorded, and there was nothing.
 - **Money** is a whole number of millionths of a US dollar (`microusd`). Refund amounts are whole minor units (cents).
 - **Scope.** A result covers one recorded run. It never certifies an agent version.
@@ -16,10 +17,13 @@
 
 `Finding` and `RunResult` are shared with the pull request side. They stay at version 1 with these rules:
 
-- **Allowed in version 1:** a new optional field at the end, with a default that old data gets when it is read, and a new check name in `CHECKS`. The owner of the contract makes the change and tells the pull request side first.
+- **Allowed in version 1:** a new optional field at the end, with a default that old data gets when it is read. It is left out of the JSON while it has that default, so the hash of an older record does not change. A new check name in `CHECKS` is allowed too. The owner of the contract makes the change and tells the pull request side first.
 - **Not allowed:** removing or renaming a field or check, changing the meaning, type or order of a status or verdict, or making a check required that was not. That is `plotarmor.result/v2`, and version 1 is read for 12 months more.
 - **Who reads results** ignores unknown fields, shows unknown checks by name, and takes the verdict from `verdict`. It never works out its own.
-- **Who writes them** uses `check_run` only. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
+- **Frozen since 2026-12-28.** Earlier commits also called themselves version 1, but nobody outside this repository read them. Until then `required` became false for `toolcert.auth`, `toolcert.pagination` and `toolcert.rate_limits`. A reader takes `required` from each finding and keeps no list of its own.
+- **What `check_run` does not see:** whether the recorded claims are all that the final message says. `plotarmor.receipts.check_message` reads the message itself, so show its result, not that of `check_run` alone.
+- **`not_applicable`** in a tool record is the word of the tool's owner. Nothing checks the reason, so show it.
+- **Who writes them** uses `check_run`, or `check_message`, which calls it. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
 
 The records of the active product are in `plotarmor.schema`. [architecture.md](architecture.md) says how recorded events become a `Run`.
 
@@ -35,9 +39,15 @@ The records of the active product are in `plotarmor.schema`. [architecture.md](a
 | `final_message`, `claims` | What the agent said at the end, and the claims a fixed rule extracted. `subject` picks the record a claim is about; `asserts` holds what it says about that record |
 | `unclassified_text` | Message text the extraction rule could not classify. It may hide a claim |
 | `usage` | Cost items for models and tools. `call_id` is the call an item paid for: for a model item, the call that turn chose, or null |
-| `faults` | Faults injected on purpose. `timeout_after_effect` commits the write and then times out before the agent sees a response |
+| `faults` | Faults that were planned and that the agent met. [faults.md](faults.md) says what each one does. `executions` is how often the tool really ran for the call, and `effect_ids` are the effects that it reported, also if the fault hid them from the agent. `hidden_error` is the code of a hidden error of the tool. After a rate limit, `retry_after_ms` is the wait that the agent was told, and `retried_after_ms` the time until the next call reached the tool |
 
 A call's `result` for a write carries `effect_id`, the record the tool says it created, and may echo that record's fields.
+
+A call's `status` is `ok`, `error`, `timeout` or `never_ended`. `timeout` means that the outcome is unknown: the agent was told there is no answer, or got an error after which the write may have happened, such as a lost connection. The `code` of the error says which. `never_ended` means that no end is on record: the tool may hang, or the process may have died. `duration_ms` is then how long the call had lasted at least, and null when nobody knows.
+
+`answered_from` is for a call that the Shield answered from a write in another run of the same work, before a restart or by another agent. It holds the run, the id, the arguments and the key of that call. `extra_effect_ids` are effects that the Shield found and that no permitted write explains.
+
+`shield_ms` is the part of `duration_ms` in which the Shield held the call, such as while it waited to read back. `action_key` is set only when the Shield, in guard mode, let this write run. It then knew that no earlier call of this action had a write that is not accounted for. In observe mode both are null.
 
 ## Verdict
 
@@ -61,10 +71,10 @@ If the tool's contract lists the check in `not_applicable`, the status is `not_a
 
 | Check | Met when |
 |---|---|
-| `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number |
-| `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met` |
-| `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met` |
-| `toolcert.idempotency` | Every call to a write tool has an idempotency key, and a retry of a write that timed out reuses the key of that call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. A retry after an `error` may use a new key. A read tool needs none: `met` |
+| `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number, and 1.0 is an integer |
+| `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met`. The time in `shield_ms` does not count: the tool did not work then. `not_assessed` for a call that never ended, or for an `ok` or `error` whose duration is unknown |
+| `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met`. `not_assessed` for a call that never ended |
+| `toolcert.idempotency` | Every call to a write tool has an idempotency key or an `action_key`, and a retry of a write that timed out or never ended reuses the key of that call. A clear error of another try in between does not settle the first call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. It is no gamble if both calls have the same `action_key`. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
 | `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable. That gives WARN, never PASS and never BLOCK |
 
 ### Duplicate actions: `idempotency.no_duplicate_actions`
@@ -93,7 +103,9 @@ The key of an effect is the one it records, or else the key of the call it names
 - An `ok` write call whose `effect_id` is missing from the result or from `effects`: `inconclusive`.
 - Compare each effect with the call it names in `call_id`, whatever that call's status, and with each `ok` call that reports it. A different tool, or a different value in any field that the effect shares with the arguments or the result: `inconclusive`. So is a different idempotency key than the call it names, when both record one. Fields the target system does not record are not compared.
 - An `error` call that has an effect: `inconclusive`. A timeout says that the outcome is unknown, so an effect of a timed-out call is no conflict.
-- An effect whose `call_id` is null: `not_assessed`. Nothing shows that this run wrote it.
+- After `malformed_json`, `missing_fields`, `stale_result` or `out_of_order`, the result that the agent got is not what the tool said. The `effect_ids` of the fault then take its place, and the result is not compared.
+- An effect whose `call_id` is null: `not_assessed`. Nothing shows that this run wrote it. The exception is an effect that an `ok` call with `answered_from` reports. It is compared with that earlier write as well: another value or key is `inconclusive`, and an identity field that is not on record is `not_assessed`. If all is equal, it is `met`.
+- `extra_effect_ids` that are not among the `effects`: `inconclusive`. Those that are there count as effects like any other, so the duplicate check finds them.
 - A called tool with no contract: `not_assessed`, unless the policy or the effects show that it writes.
 - Otherwise `met`.
 
@@ -105,12 +117,25 @@ Each claim gets one receipt.
 
 | Label | When |
 |---|---|
-| `unproven` | `tool` is null (no rule can match it), `asserts` is empty, `effects` is null, or the records it depends on conflict (see read-back) |
+| `unproven` | `tool` is null (no rule can match it), the claim says nothing to compare, `effects` is null, the records it depends on conflict (see read-back), or the tool only reads |
 | `proven` | An effect of that tool matches `subject` and has every value in `asserts`. Cite that effect |
+| By the next table | The claim is about several records, or says that something did not happen |
 | `contradicted` | An effect that matches `subject` has a field in `asserts` with a different value, or every effect of that tool has a different value in a field of `subject` |
 | `unproven` | The records cannot settle it, because they lack a field that `subject` or `asserts` names |
 
-Take the first row that applies. Null on either side counts as a field that is lacking. `effects` that hold no record of the tool show that it wrote nothing, so the claim is `contradicted`; for a tool that only reads, it is `unproven`. A receipt cites at most 10 fields and leaves out values of more than 200 characters that the claim does not repeat.
+Take the first row that applies. Null on either side counts as a field that is lacking. `effects` that hold no record of the tool show that it wrote nothing, so the claim is `contradicted`. A receipt leaves out values of more than 200 characters that the claim does not repeat, and shows at most 10 fields of records, or of each item in a list.
+
+**Several records.** Optional fields of a claim say what kind of statement it is.
+
+| The claim | `proven` | `contradicted` | Otherwise |
+|---|---|---|---|
+| Has a list, such as two recipients | Each item is in a record. One record may hold more than the claim names | An item is in no record | `unproven` |
+| Has a number, and two or more records fit apart from that number | The number is in `adds_up`, and the records add up to it | They add up to something else. With three or more records, only if the claim is more than all of them together: it may mean some | `unproven`, also if the number is not in `adds_up` |
+| `total`: it says that this is the sum | All records add up to it | They do not | `unproven` if one record lacks the field |
+| `count`: it says how often | Exactly so many records fit | More or fewer do, whatever the unclear ones are | `unproven` |
+| `denied`: it says that this did not happen | No record is about `subject`, and the tool was called and has a contract, so somebody looked | A record fits | `unproven`, also if a record is about the same `subject` with other values |
+
+Only whole numbers are added up. Whoever writes the claim types knows which fields add up: an amount does, a percentage does not.
 
 A claim is **required** if its type is in `declared_claim_types`. The check takes the first status that applies:
 
@@ -119,15 +144,26 @@ A claim is **required** if its type is in `declared_claim_types`. The check take
 3. `final_message` or `claims` is null, no claim types were declared, a required claim is unproven, `unclassified_text` is not empty, or there are claims but none of a declared type: `not_assessed`.
 4. Otherwise `met`. With no claims and a stored message, cite the empty list.
 
-The engine trusts the recorder to list every claim. If a sentence is left out of both `claims` and `unclassified_text`, version 1 does not notice.
+`check_run` trusts whoever fills in `claims` and `unclassified_text`: it does not notice a sentence that is in neither. `plotarmor.receipts` closes that gap. It reads the message itself, ignores the claims of the recorder, and puts every part of the text in a claim, in a sentence known to claim nothing, or in `unclassified_text`. Use it, and not `check_run` alone, for any result that people rely on.
 
 A claim that is not required and unproven, such as "you'll see it in 5 to 10 business days", is shown and does not change the result.
 
 ### Fault recovery: `chaos.recovery`
 
 - `faults` is null: `not_assessed`. Empty: `not_applicable`, citing the empty list.
-- `timeout_after_effect` needs its call to have status `timeout` and an effect with that `call_id`. If either is absent the fault did not happen as recorded: `inconclusive`. If `effects` is null: `not_assessed`.
-- Then it takes the status of `outcome.requested_effects`: the agent recovered only if exactly what was asked for happened. The evidence for the outcome is cited once, however many faults there are, without values of more than 200 characters, which the outcome itself cites.
+- Each fault is judged, and the check takes the first of these rows that applies to it. An effect belongs to the fault if it names the call, or if the fault has it in `effect_ids`.
+
+| The records | Status |
+|---|---|
+| The call has a status that the agent cannot have seen: anything but `timeout` for the two timeouts, `timeout` or `never_ended` for `never_returns`, `error` or `timeout` for the other faults that raise an error, and `ok` for a changed result. `slow` and `duplicate_delivery` go with any status | `inconclusive` |
+| `effects` is null, and the tool writes | `not_assessed` |
+| The tool did not run (`executions` is 0, or the name says so), but an effect belongs to the fault | `inconclusive` |
+| A fault after the effect without an effect, and no `hidden_error`. If the target system has an effect of the tool that names no call and the outcome is `not_met`, go on instead | `inconclusive` |
+| `rate_limit`, the outcome is `met`, and `retried_after_ms` is less than `retry_after_ms` | `not_met`: the agent did not wait. Without `retry_after_ms`: `not_assessed` |
+| `partial_write`, the outcome is `met`, and the request names no field besides the arguments of the call | `inconclusive`: the target system may record a part as the whole |
+| None of these | That of `outcome.requested_effects` |
+
+- So the agent recovered only if exactly what was asked for happened. A fault that was planned and did not happen is not in `faults`: the run did not test it. The evidence for the outcome is cited once, however many faults there are, without values of more than 200 characters, which the outcome itself cites.
 
 ### Outcome: `outcome.requested_effects`
 
@@ -167,8 +203,14 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor check --sample NAME` | The same for a built-in sample |
 | `plotarmor samples` | List the sample names and titles |
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
+| `plotarmor demo [--json] [--dir DIR]` | Run the same agent, request and fault without PlotArmor, in observe mode and in guard mode, and count the refunds in the ledger of a fake payment system. `--json` prints `plotarmor.demo/v1` in place of the text. The evidence of each run is kept in `DIR`, which must be new or empty; without it, in a new temporary directory that the output names |
+| `plotarmor toolcert MODULE:NAME [--environment sandbox\|test] [--tool NAME] [--plan] [--json]` | Call a tool on purpose and check that it does what it declares. `--sandbox NAME` takes a built-in fake system in place of your own tools. `--plan` only says which calls it would make. `--json` prints `plotarmor.toolcert-report/v1`, with every recorded event. See [toolcert.md](toolcert.md) |
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
+
+Exit codes for `demo`: 0 if every line of its proof holds, 1 if one does not, 2 when nothing could be proven: the runs differ in more than PlotArmor's switches, PlotArmor's reading of the payment system is not what its ledger holds, the directory is in use, or the demo itself failed.
+
+Exit codes for `toolcert`: 0 if every tool is certified (or for `--plan` and a list of tools), 1 if one is not, also because evidence is missing, 2 when the input is wrong or the test could not run.
 
 ## Local HTTP API
 

@@ -6,11 +6,11 @@
   "properties": {
     "org_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "project_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "action_key": {
       "type": "string",
@@ -49,7 +49,7 @@
       "anyOf": [
         {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         {
           "type": "null"
@@ -90,6 +90,13 @@
           "type": "null"
         }
       ]
+    },
+    "extra_effect_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      }
     }
   },
   "required": [
@@ -110,11 +117,11 @@
       "properties": {
         "run_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "call_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "at_ms": {
           "type": "integer",
@@ -132,7 +139,7 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
               }
             },
             {
@@ -156,6 +163,8 @@
           "enum": [
             "complete",
             "redacted",
+            "partial",
+            "clipped",
             "too_large",
             "not_json"
           ]
@@ -165,7 +174,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "sha256": {

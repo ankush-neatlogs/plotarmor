@@ -7,11 +7,13 @@ check that depends on the schema is then `not_assessed`.
 from __future__ import annotations
 
 import re
+from functools import cache
 from typing import Any
 
 _NOTES = {"$schema", "$id", "$defs", "title", "description", "default", "examples", "format", "deprecated"}
 _RULES = {
-    "$ref", "type", "enum", "const", "anyOf", "properties", "required", "additionalProperties", "items",
+    "$ref", "type", "enum", "const", "anyOf", "properties", "propertyNames", "required",
+    "additionalProperties", "items",
     "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "pattern",
 }  # fmt: skip
 _SIZES = {
@@ -35,11 +37,13 @@ def unsupported(schema: Any) -> tuple[str, ...]:
         for key in ("properties", "$defs"):
             for child in node.get(key, {}).values():
                 visit(child)
-        for key in ("items", "additionalProperties"):
+        for key in ("items", "additionalProperties", "propertyNames"):
             if key in node:
                 visit(node[key])
         for child in node.get("anyOf", ()):
             visit(child)
+        if "pattern" in node and _python_pattern(node["pattern"]) is None:
+            found.add("pattern in a form that Python does not know")
 
     visit(schema)
     return tuple(sorted(found))
@@ -83,8 +87,10 @@ def _problems(schema: Any, value: Any, where: str, root: Any) -> list[str]:
     for key, (kind, sign) in _SIZES.items():
         if key in schema and isinstance(value, kind) and len(value) * sign < schema[key] * sign:
             out.append(f"{where} breaks {key} {schema[key]}")
-    if "pattern" in schema and isinstance(value, str) and not re.search(schema["pattern"], value):
-        out.append(f"{where} does not match the pattern")
+    if "pattern" in schema and isinstance(value, str):
+        pattern = _python_pattern(schema["pattern"])
+        if pattern is not None and not pattern.search(value):
+            out.append(f"{where} does not match the pattern")
     return out
 
 
@@ -92,6 +98,8 @@ def _object(schema: Any, value: dict[str, Any], where: str, root: Any) -> list[s
     known = schema.get("properties", {})
     out = [f"{where}.{name} is missing" for name in schema.get("required", ()) if name not in value]
     for name, item in value.items():
+        if "propertyNames" in schema:
+            out += _problems(schema["propertyNames"], name, f"the name of {where}.{name}", root)
         rule = known.get(name, schema.get("additionalProperties", True))
         if rule is False:
             out.append(f"{where}.{name} is not a known field")
@@ -113,3 +121,25 @@ def _is(kind: str, value: Any) -> bool:
 
 def _same(a: Any, b: Any) -> bool:
     return a == b and isinstance(a, bool) == isinstance(b, bool)
+
+
+@cache
+def _python_pattern(pattern: str) -> re.Pattern[str] | None:
+    """A JavaScript pattern for Python, where `$` also fits before a last line break, and `\\d` and
+    `\\w` also fit other scripts. None if Python cannot read it."""
+    out, in_class = [], False
+    for part in re.findall(r"\\.|.", pattern, re.DOTALL):
+        if part == "$" and not in_class:
+            part = r"\Z"
+        elif part in (r"\d", r"\w"):
+            inside = "0-9" if part == r"\d" else "A-Za-z0-9_"
+            part = inside if in_class else f"[{inside}]"
+        elif part in (r"\D", r"\W") and not in_class:
+            part = "[^0-9]" if part == r"\D" else "[^A-Za-z0-9_]"
+        elif part in "[]":
+            in_class = part == "["
+        out.append(part)
+    try:
+        return re.compile("".join(out))
+    except (re.error, OverflowError):
+        return None

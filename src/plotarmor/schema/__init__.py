@@ -19,6 +19,7 @@ from plotarmor.schema.events import (
     Body,
     Decision,
     Delegation,
+    EffectsBefore,
     EffectsRead,
     ErrorInfo,
     Event,
@@ -33,11 +34,13 @@ from plotarmor.schema.events import (
     RunOutcome,
     RunStarted,
     ShieldDecision,
+    SourceRef,
+    ToolAdded,
     ToolCall,
     ToolResult,
 )
 from plotarmor.schema.evidence import Check, EvidenceRef, Quote, RecordType, combine
-from plotarmor.schema.faults import FaultKind, FaultPlan, FaultSpec
+from plotarmor.schema.faults import FAULT_ERRORS, FaultKind, FaultPhase, FaultPlan, FaultSpec
 from plotarmor.schema.inputs import (
     AgentResult,
     ClaimType,
@@ -54,6 +57,7 @@ from plotarmor.schema.inputs import (
     SandboxCall,
     Scenario,
     Subject,
+    price_at,
 )
 from plotarmor.schema.results import (
     ActionReceipt,
@@ -88,6 +92,7 @@ from plotarmor.schema.tool import (
 )
 
 __all__ = [
+    "FAULT_ERRORS",
     "ActionReceipt",
     "ActionRecord",
     "ActionState",
@@ -111,6 +116,7 @@ __all__ = [
     "Decision",
     "Delegation",
     "DriftReport",
+    "EffectsBefore",
     "EffectsRead",
     "ErrorInfo",
     "ErrorMeaning",
@@ -121,6 +127,7 @@ __all__ = [
     "ExternalAction",
     "FaultApplied",
     "FaultKind",
+    "FaultPhase",
     "FaultPlan",
     "FaultSpec",
     "ForbiddenCall",
@@ -157,6 +164,8 @@ __all__ = [
     "RunOutcome",
     "RunStarted",
     "SandboxCall",
+    "SourceRef",
+    "ToolAdded",
     "Scenario",
     "SectionName",
     "SectionState",
@@ -172,4 +181,5 @@ __all__ = [
     "combine",
     "decide",
     "sha256_of",
+    "price_at",
 ]

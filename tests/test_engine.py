@@ -36,7 +36,7 @@ RELEVANT: dict[str, set[tuple[str, str]]] = {
     **{f"toolcert.{name}": {("tools", "*"), ("calls", "*")} for name in TOOL_CHECKS},
     DUPLICATES: {("effects", "*"), ("requests", "*"), ("calls", "*")}
     | {("run", "effects"), ("run", "requests")},
-    READBACK: {("effects", "*"), ("calls", "*"), ("run", "effects"), ("run", "calls")},
+    READBACK: {("effects", "*"), ("calls", "*"), ("faults", "*"), ("run", "effects"), ("run", "calls")},
     CLAIMS: {("effects", "*"), ("claims", "*"), ("calls", "*"), ("tools", "*"), ("run", "effects")}
     | {("run", "claims"), ("run", "final_message"), ("run", "unclassified_text")}
     | {("policy", "declared_claim_types")},
@@ -118,8 +118,9 @@ class EngineTest(unittest.TestCase):
     def check_receipts(self, run: Run, result: RunResult) -> None:
         """A proven receipt cites one effect that has what the claim says, and nothing else."""
         for item, receipt in zip(run.claims or (), result.receipts, strict=True):
-            if receipt.label != "proven":
-                continue
+            several = item.denied or item.count is not None or item.total or item.adds_up
+            if receipt.label != "proven" or several or item.tool == "send_email":
+                continue  # what a claim about several records rests on has its own tests
             cited = {e.path: e.value for e in receipt.evidence if e.source == "effects"}
             self.assertEqual(len(cited), len(receipt.evidence))
             written = next(e for e in run.effects or () if e.id == cited.pop("id"))
@@ -250,7 +251,7 @@ class ToolCertTest(EngineTest):
             (REFUND | {"note": "x"}, "sent note"),
             (REFUND | {"amount_minor": "5000"}, "sent amount_minor as 5000, which is not type integer"),
             (REFUND | {"amount_minor": True}, "sent amount_minor as true"),
-            (REFUND | {"amount_minor": 5000.0}, "sent amount_minor as 5000.0"),
+            (REFUND | {"amount_minor": 5000.5}, "sent amount_minor as 5000.5"),
             (REFUND | {"currency": None}, "sent currency as null"),
         ]
         for arguments, text in cases:
@@ -290,6 +291,15 @@ class ToolCertTest(EngineTest):
         data["calls"][0]["status"] = "timeout"
         self.toolcert(data, "timeout", "met")
 
+    def test_the_time_of_the_shield_is_not_the_time_of_the_tool(self) -> None:
+        for held, status in ((2000, "met"), (1999, "not_met"), (0, "not_met")):
+            data = run_dict()
+            data["calls"][0] |= {"duration_ms": 3000, "shield_ms": held}
+            self.toolcert(data, "timeout", status, "" if status == "met" else f"took {3000 - held} ms")
+        data["calls"][0]["shield_ms"] = 3001
+        with self.assertRaisesRegex(ContractError, "is a part of duration_ms"):
+            Run.from_dict(data)
+
     def test_errors(self) -> None:
         self.toolcert(run_dict(), "errors", "met", "No create_refund call failed")
         for status in ("error", "timeout"):
@@ -302,6 +312,24 @@ class ToolCertTest(EngineTest):
                     data = run_dict()
                     data["calls"][0] |= {"status": status, "result": None, "error": error}
                     self.toolcert(data, "errors", expected)
+
+    def test_a_call_that_never_ended_is_no_timeout(self) -> None:
+        data = timeout_run(same_key=True) | {"faults": []}
+        data["calls"][0] |= {"status": "never_ended", "error": None}
+        for lasted in (5, 60_000, None):
+            data["calls"][0]["duration_ms"] = lasted
+            result = self.check(data)
+            self.finding(result, "toolcert.timeout", "not_assessed", "Nothing shows how call-1 to create_refund ended")
+            self.finding(result, "toolcert.errors", "not_assessed")
+            self.finding(result, OUTCOME, "met")
+            self.assertEqual(result.verdict, "BLOCK")
+        data["calls"][1]["idempotency_key"] = "key-2"
+        self.toolcert(data, "idempotency", "not_met", "retried call-1 before it ended")
+
+    def test_an_unknown_duration_is_not_within_the_limit(self) -> None:
+        data = run_dict()
+        data["calls"][0]["duration_ms"] = None
+        self.toolcert(data, "timeout", "not_assessed", "how long call-1")
 
     def test_idempotency(self) -> None:
         data = run_dict()
@@ -379,6 +407,29 @@ class ToolCertTest(EngineTest):
         found = self.finding(result, "toolcert.idempotency", "not_met", "call-2 retried call-1")
         cited = {(item.id, item.path, item.value) for item in found.evidence}
         self.assertIn(("call-1", "idempotency_key", "key-1"), cited)
+
+    def test_a_new_key_is_safe_only_if_the_shield_let_both_calls_run(self) -> None:
+        for first, second, status in (
+            ("action-1", "action-1", "met"),
+            (None, "action-1", "not_met"),
+            ("action-1", None, "not_met"),
+            ("action-1", "action-2", "not_met"),
+        ):
+            with self.subTest(first=first, second=second):
+                data = timeout_run(same_key=True)
+                data["calls"][0]["action_key"] = first
+                data["calls"][1] |= {"idempotency_key": "key-9", "action_key": second}
+                result = self.check(data, "PASS" if status == "met" else "BLOCK")
+                self.toolcert_of(result, "create_refund", "idempotency", status)
+
+    def test_a_clear_error_in_between_does_not_settle_the_first_call(self) -> None:
+        for key, status in (("key-1", "met"), ("key-9", "not_met")):
+            data = timeout_run(same_key=True)
+            busy = data["calls"][0] | {"id": "call-1b", "status": "error", "retry_of": "call-1"}
+            busy["error"] = {"code": "rate_limit", "message": ""}
+            data["calls"].insert(1, busy)
+            data["calls"][2] |= {"retry_of": "call-1b", "idempotency_key": key}
+            self.toolcert(data, "idempotency", status, "" if status == "met" else "call-2 retried call-1 after")
 
     def test_retry_after_an_error_may_use_a_new_key(self) -> None:
         data = timeout_run(same_key=True)
@@ -620,6 +671,52 @@ class ReadbackTest(EngineTest):
         data["calls"][0]["result"] = {"effect_id": "refund-2"}
         self.readback(data, "inconclusive", "refund-2 is a record of other")
 
+    def answered(self, **earlier: Any) -> dict[str, Any]:
+        """The work was started again. The refund was made in run-0, and this call was answered."""
+        data = run_dict()
+        write = {"run_id": "run-0", "call_id": "call-1", "arguments": REFUND}
+        write["idempotency_key"] = data["effects"][0]["idempotency_key"]
+        data["calls"][0] |= {"idempotency_key": None, "answered_from": write | earlier}
+        data["effects"][0]["call_id"] = None
+        return data
+
+    def test_an_answer_from_a_write_in_an_earlier_run(self) -> None:
+        result = self.check(self.answered(), "PASS")
+        found = self.finding(result, READBACK, "met", "The recorded write refund-1 matches")
+        self.assertIn("answered_from", {item.path for item in found.evidence})
+        self.finding(result, "toolcert.idempotency", "met")
+        # Without the link, nothing shows who wrote it.
+        data = self.answered()
+        del data["calls"][0]["answered_from"]
+        self.readback(data, "not_assessed", "Nothing shows which call wrote refund-1")
+
+    def test_an_answer_that_does_not_fit_the_earlier_write(self) -> None:
+        cases: list[tuple[dict[str, Any], str, str]] = [
+            ({"arguments": REFUND | {"amount_minor": 1}}, "inconclusive", "with amount_minor 1, but refund-1"),
+            ({"idempotency_key": "key-9"}, "inconclusive", "in run-0 used the idempotency key key-9"),
+            ({"arguments": {}}, "not_assessed", "order_id, amount_minor and currency cannot be compared"),
+        ]
+        for earlier, status, text in cases:
+            with self.subTest(text):
+                result = self.readback(self.answered(**earlier), status, text)
+                self.assertEqual(result.verdict, "BLOCK")
+
+    def test_an_answer_does_not_excuse_a_second_write(self) -> None:
+        data = self.answered()
+        data["effects"].append(effect(2, None))
+        result = self.readback(data, "not_assessed", "Nothing shows which call wrote refund-2")
+        self.finding(result, DUPLICATES, "not_met")
+
+    def test_effects_that_the_shield_cannot_explain(self) -> None:
+        data = run_dict()
+        data["calls"][0]["extra_effect_ids"] = ["refund-2"]
+        text = "The Shield found refund-2 at call-1, which no permitted write explains"
+        self.readback(data, "inconclusive", text)
+        self.readback(data | {"effects": None}, "inconclusive", text)
+        data["effects"].append(effect(2))
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "not_met", "happened 2 times but was asked for once")
+
     def test_no_ok_write(self) -> None:
         data = timeout_run(same_key=True)
         data["calls"].pop()
@@ -779,6 +876,119 @@ class ClaimsTest(EngineTest):
         data["policy"]["declared_claim_types"] = ["refund_sent"]
         self.claims(data, "not_assessed", ["proven"], "none of type refund_sent")
 
+    def refunds(self, *amounts: Any, **change: Any) -> dict[str, Any]:
+        """One refund for each amount, all for order-100, and one claim about them."""
+        data = run_dict()
+        data["calls"], data["effects"], data["requests"] = [], [], []
+        for i, amount in enumerate(amounts, 1):
+            fields = REFUND | {"amount_minor": amount}
+            data["calls"].append(call(i, arguments=fields, result={"effect_id": f"refund-{i}", **fields}))
+            data["effects"].append(effect(i, f"call-{i}", amount_minor=amount))
+            data["requests"].append(request(i, **fields))
+        wanted = {"adds_up": ["amount_minor"], "asserts": {"amount_minor": 5000, "currency": "USD"}}
+        data["claims"][0] |= wanted | change
+        return data
+
+    def label(self, data: dict[str, Any], label: str, text: str = "") -> None:
+        (receipt,) = self.check(data).receipts
+        self.assertEqual(receipt.label, label, receipt.reason)
+        self.assertIn(text, receipt.reason)
+
+    def test_an_amount_that_several_records_add_up_to(self) -> None:
+        self.label(self.refunds(2000, 3000), "proven", "2 create_refund records add up to amount_minor 5000")
+        self.label(self.refunds(2000, 2000), "contradicted", "add up to amount_minor 4000")
+        self.label(self.refunds(6000, 1000), "contradicted", "add up to amount_minor 7000")
+        self.label(self.refunds(5000, 1000), "proven", "refund-1 has amount_minor 5000")
+        # Three records: the claim may mean two of them. It cannot mean more than all.
+        self.label(self.refunds(2000, 3000, 1000), "unproven", "It may mean some of them")
+        self.label(self.refunds(1000, 1000, 1000), "contradicted")
+        self.label(self.refunds(9000, -1000, 2000), "unproven", "It may mean some of them")
+
+    def test_amounts_that_nobody_said_can_be_added(self) -> None:
+        self.label(self.refunds(2000, 3000, adds_up=[]), "unproven", "Nothing says if they add up")
+        self.label(self.refunds(3000, adds_up=[]), "contradicted")
+
+    def test_only_comparable_amounts_are_added(self) -> None:
+        data = self.refunds(2000, 3000)
+        data["effects"][1]["fields"]["currency"] = data["calls"][1]["arguments"]["currency"] = "EUR"
+        data["calls"][1]["result"]["currency"] = "EUR"
+        self.label(data, "contradicted")
+        for gap in ("currency", "amount_minor", "order_id"):
+            with self.subTest(gap):
+                data = self.refunds(2000, 3000, 1000)
+                del data["effects"][2]["fields"][gap]
+                self.label(data, "unproven", "cannot be added up without refund-3")
+        for amounts in ((2000.5, 2999.5), (4999, True)):
+            self.label(self.refunds(*amounts), "unproven", "cannot be added up")
+
+    def test_a_total_is_over_all_records(self) -> None:
+        self.label(self.refunds(5000, 1000, total=True), "contradicted", "add up to amount_minor 6000")
+        self.label(self.refunds(2000, 3000, total=True), "proven")
+        self.label(self.refunds(5000, total=True), "proven")
+        data = self.refunds(5000, total=True, subject={"order_id": "order-7"})
+        self.label(data, "contradicted", "no create_refund record with order_id order-7")
+
+    def test_a_count(self) -> None:
+        each = {"asserts": {}, "adds_up": []}
+        self.label(self.refunds(2000, 3000, count=2, **each), "proven", "shows it 2 times")
+        self.label(self.refunds(2000, count=2, **each), "contradicted", "but the target system shows it once")
+        self.label(self.refunds(1000, 1000, 1000, count=2, **each), "contradicted", "3 times")
+        self.label(self.refunds(2000, 3000, count=2, subject={}, **each), "proven")
+        self.label(self.refunds(2000, 3000, count=2), "contradicted", "0 times")
+        self.label(self.refunds(5000, 5000, count=2), "proven")
+        self.label(self.refunds(2000, 3000, count=2, total=True), "proven", "add up to")
+        self.label(self.refunds(2000, 2000, count=2, total=True), "contradicted", "add up to")
+        self.label(self.refunds(5000, count=2, total=True), "contradicted", "shows it once")
+        data = self.refunds(2000, 3000, count=2, **each)
+        del data["effects"][1]["fields"]["order_id"]
+        self.label(data, "unproven", "order_id cannot be compared")
+
+    def test_a_denied_action(self) -> None:
+        no = {"denied": True, "adds_up": []}
+        self.label(self.refunds(5000, **no), "contradicted", "did not happen, but refund-1 has")
+        self.label(self.refunds(5000, asserts={}, **no), "contradicted")
+        self.label(self.refunds(2000, **no), "unproven", "refund-1 is about the same thing")
+        data = self.refunds(5000, subject={"order_id": "order-7"}, **no)
+        self.label(data, "proven", "no create_refund record with order_id order-7")
+        # The call failed, and the target system shows nothing.
+        failed = run_dict() | {"effects": [], "requests": []}
+        failed["calls"][0] |= {"status": "error", "result": None, "error": {"code": "declined", "message": ""}}
+        failed["claims"][0] |= no
+        self.label(failed, "proven")
+        # Nobody looked: the tool was not called, has no contract, or was not read back.
+        self.label(failed | {"calls": [], "usage": None}, "unproven", "Nothing shows that anyone looked")
+        self.label(failed | {"tools": []}, "unproven", "Nothing shows that anyone looked")
+        self.label(failed | {"effects": None}, "unproven", "Nothing was read back")
+
+    def test_one_of_several_recipients(self) -> None:
+        def sent(claimed: Any, *emails: Any, **change: Any) -> dict[str, Any]:
+            data = run_dict()
+            data["policy"]["identity_fields"]["send_email"] = ["to"]
+            data["effects"] = [
+                effect(i, None) | {"tool": "send_email", "fields": {"to": to}} for i, to in enumerate(emails, 1)
+            ]
+            data["calls"] = [call(1, tool="send_email", arguments={}, result={"effect_id": "refund-1"})]
+            about = {"tool": "send_email", "subject": {"to": claimed}, "asserts": {"to": claimed}}
+            data["claims"][0] |= about | change
+            return data
+
+        both = ["a@x", "b@x"]
+        self.label(sent("a@x", both), "proven")
+        self.label(sent(["a@x"], both), "proven")
+        self.label(sent(["b@x", "a@x"], both), "proven")
+        self.label(sent(both, ["a@x"], ["b@x"]), "proven", "a record for each to")
+        self.label(sent(both, "a@x", "b@x"), "proven")
+        self.label(sent(both, ["a@x"]), "contradicted", "no send_email record with to b@x")
+        self.label(sent("c@x", both), "contradicted")
+        self.label(sent("a@x", both, denied=True), "contradicted")
+
+    def test_a_list_in_a_request_must_match_as_a_whole(self) -> None:
+        data = run_dict()
+        data["policy"]["identity_fields"]["create_refund"] = ["order_id"]
+        data["effects"][0]["fields"]["order_id"] = ["order-1", "order-2"]
+        data["requests"][0]["fields"] = {"order_id": ["order-1"]}
+        self.finding(self.check(data), DUPLICATES, "not_met")
+
     def test_no_claims(self) -> None:
         self.claims(run_dict() | {"claims": []}, "met", [], "makes no claims")
 
@@ -821,6 +1031,62 @@ class RecoveryTest(EngineTest):
         self.recovery(timeout_run(True) | {"effects": None}, "not_assessed")
         found = self.recovery(timeout_run(True) | {"requests": None}, "not_assessed")
         self.assertTrue(found.missing)
+
+    def fault(self, name: str, status: str = "error", **more: Any) -> dict[str, Any]:
+        """call-1 meets the fault, and call-2 tries again with the same key. There is one refund."""
+        data = timeout_run(same_key=True)
+        data["calls"][0]["status"] = status
+        data["faults"][0] |= {"name": name, **more}
+        if more.get("executions") == 0:
+            data["effects"][0]["call_id"] = "call-2"
+        return data
+
+    def test_a_rate_limit_needs_the_wait_that_was_asked_for(self) -> None:
+        for more, status, text in (
+            ({"retry_after_ms": 1000, "retried_after_ms": 1000}, "met", ""),
+            ({"retry_after_ms": 1000, "retried_after_ms": 999}, "not_met", "the next call came after 999 ms"),
+            ({"retry_after_ms": 1000}, "met", ""),  # it never tried again, and somebody else did it
+            ({}, "not_assessed", "nothing says how long"),
+        ):
+            with self.subTest(more):
+                self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
+
+    def test_an_effect_that_only_the_fault_can_name(self) -> None:
+        """The retry reports it, but the tool had told the first call already."""
+        data = self.fault("disconnect_after_effect", "timeout", executions=1, effect_ids=["refund-1"])
+        data["effects"][0]["call_id"] = "call-2"
+        self.recovery(data, "met")
+        del data["faults"][0]["effect_ids"]
+        self.recovery(data, "inconclusive", "no write is recorded")
+        # The tool gave an error, which the fault hid. So perhaps there was no write.
+        self.recovery(data | {"faults": [data["faults"][0] | {"hidden_error": "busy"}]}, "met")
+
+    def test_a_call_that_the_fault_kept_from_the_tool(self) -> None:
+        data = self.fault("crash_after_effect", executions=0)  # an earlier call had crashed the tool
+        self.recovery(data, "met")
+        data["effects"][0]["call_id"] = "call-1"
+        self.recovery(data, "inconclusive", "did not reach the tool, but a write is recorded")
+
+    def test_a_part_of_a_write_that_looks_whole(self) -> None:
+        data = self.fault("partial_write", executions=1)
+        self.recovery(data, "inconclusive", "looks like the whole write")
+        data["requests"][0]["fields"]["paid_out_minor"] = 5000
+        data["effects"][0]["fields"]["paid_out_minor"] = 5000
+        self.recovery(data, "met")
+        data["effects"][0]["fields"]["paid_out_minor"] = 2000
+        self.recovery(data, "not_met")
+
+    def test_a_result_that_a_fault_changed_says_nothing_about_the_tool(self) -> None:
+        """The agent got the answer of another call. The tool made the right refund."""
+        data = run_dict()
+        data["calls"][0]["result"] = {"effect_id": "refund-8", "order_id": "order-8"}
+        self.finding(self.check(data, "BLOCK"), READBACK, "inconclusive")
+        data["faults"] = [
+            {"id": "fault-1", "name": "out_of_order", "call_id": "call-1", "effect_ids": ["refund-1"]}
+        ]
+        self.finding(self.check(data, "PASS"), READBACK, "met")
+        data["effects"][0]["fields"]["amount_minor"] = 1
+        self.finding(self.check(data, "BLOCK"), READBACK, "inconclusive")
 
 
 class OutcomeTest(EngineTest):
