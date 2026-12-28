@@ -1,0 +1,1025 @@
+"""Shared normalization: raw records become ordered PlotArmor events with stable ids."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from typing import Any
+
+from plotarmor.contract import ContractError, Effect, MAX_INT, Request, canonical_json, loads
+from plotarmor.schema import (
+    Body,
+    Delegation,
+    EffectsRead,
+    ErrorInfo,
+    Event,
+    Message,
+    ModelUsage,
+    Payload,
+    ResultStatus,
+    Role,
+    RunContext,
+    RunStarted,
+    SideEffectKind,
+    ToolCall,
+    ToolDef,
+    ToolResult,
+)
+from plotarmor.schema.base import copy_json
+
+from .source import sha256_text
+from .types import (
+    Capability,
+    CapabilityReport,
+    ImportContext,
+    ImportResult,
+    Place,
+    Problem,
+    SourceRef,
+    make_capability_report,
+)
+
+_CLIP_MARKERS = (
+    "[truncated]",
+    "[clipped]",
+    "<truncated>",
+    "<clipped>",
+    "(truncated)",
+    "(clipped)",
+    "…(truncated)",
+    "…(clipped)",
+    "… [truncated]",
+    "… [clipped]",
+    "... [truncated]",
+    "... [clipped]",
+    "__truncated__",
+    "__clipped__",
+)
+
+
+@dataclass(slots=True)
+class RawCall:
+    key: str
+    call_id: str | None
+    tool: Any
+    tool_version: Any = None
+    arguments: Any = None
+    arguments_present: bool = True
+    idempotency_key: Any = None
+    model_call_id: Any = None
+    retry_of: Any = None
+    at_ms: int | None = None
+    ref: SourceRef | None = None
+
+
+@dataclass(slots=True)
+class RawResult:
+    call_key: str | None
+    call_id: Any
+    status: ResultStatus
+    result: Any = None
+    result_present: bool = False
+    error_code: Any = None
+    error_message: Any = None
+    duration_ms: int | None = None
+    at_ms: int | None = None
+    ref: SourceRef | None = None
+
+
+@dataclass(slots=True)
+class RawMessage:
+    message_id: str | None
+    role: Any
+    content: Any
+    content_present: bool
+    final: bool = False
+    at_ms: int | None = None
+    ref: SourceRef | None = None
+
+
+@dataclass(slots=True)
+class RawUsage:
+    usage_id: str | None
+    model: Any
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    cost_microusd: int | None = None
+    chose: tuple[str, ...] = ()
+    child_call_keys: tuple[str, ...] = ()
+    at_ms: int | None = None
+    ref: SourceRef | None = None
+
+
+@dataclass(slots=True)
+class RawDelegation:
+    child_run_id: str | None
+    child_agent: Any
+    call_id: str | None = None
+    parent_call_key: str | None = None
+    at_ms: int | None = None
+    ref: SourceRef | None = None
+
+
+@dataclass(slots=True)
+class RawEffects:
+    tools: tuple[str, ...]
+    effects: tuple[Effect, ...]
+    at_ms: int | None = None
+    ref: SourceRef | None = None
+
+
+@dataclass(slots=True)
+class RawRequests:
+    requests: tuple[Request, ...]
+    ref: SourceRef | None = None
+
+
+@dataclass(slots=True)
+class Collector:
+    source_name: str
+    whole_ref: SourceRef
+    calls: list[RawCall] = field(default_factory=list)
+    results: list[RawResult] = field(default_factory=list)
+    messages: list[RawMessage] = field(default_factory=list)
+    usages: list[RawUsage] = field(default_factory=list)
+    delegations: list[RawDelegation] = field(default_factory=list)
+    effects: list[RawEffects] = field(default_factory=list)
+    requests: list[RawRequests] = field(default_factory=list)
+    requests_seen: bool = False
+    problems: list[Problem] = field(default_factory=list)
+    supported: set[Capability] = field(default_factory=set)
+    present: set[Capability] = field(default_factory=set)
+
+    def problem(self, code: str, message: str, ref: SourceRef | None) -> None:
+        self.problems.append(Problem(code, message, ref or self.whole_ref))
+
+
+def content_signature(value: Any) -> str:
+    try:
+        return canonical_json(value)
+    except (TypeError, ValueError, RecursionError):
+        return repr(value)
+
+
+def contains_clipped_marker(value: Any, seen: int = 0) -> bool:
+    if isinstance(value, str):
+        lower = value.lower()
+        return any(marker in lower for marker in _CLIP_MARKERS)
+    if isinstance(value, dict):
+        return any(
+            contains_clipped_marker(key, seen) or contains_clipped_marker(item, seen)
+            for key, item in list(value.items())[:200]
+        )
+    if isinstance(value, (list, tuple)):
+        return any(contains_clipped_marker(item, seen) for item in list(value)[:200])
+    return False
+
+
+def normalize_tool_name(raw: Any) -> tuple[str | None, bool]:
+    if not isinstance(raw, str) or not raw.strip():
+        return None, False
+    stripped = raw.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", stripped):
+        return stripped, stripped != raw
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", stripped)[:128]
+    if not safe:
+        return None, False
+    return safe, True
+
+
+def parse_int(value: Any, minimum: int = 0) -> tuple[int | None, str | None]:
+    if isinstance(value, bool):
+        return None, "must be a whole number"
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
+        try:
+            number = int(value.strip())
+        except ValueError:
+            return None, "must be a whole number"
+    else:
+        return None, "must be a whole number"
+    if number < minimum or number > MAX_INT:
+        return None, f"must be from {minimum} to {MAX_INT}"
+    return number, None
+
+
+def parse_timestamp_ms(value: Any) -> tuple[int | None, str | None]:
+    if isinstance(value, bool):
+        return None, "timestamp must be milliseconds or ISO-8601 text"
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            return None, "timestamp must be a finite number"
+        number = math.floor(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None, "timestamp is blank"
+        if re.fullmatch(r"[+-]?\d+", text):
+            try:
+                number = int(text)
+            except ValueError:
+                return None, "timestamp must be milliseconds or ISO-8601 text"
+        else:
+            iso = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+            try:
+                moment = datetime.fromisoformat(iso)
+            except ValueError:
+                return None, "timestamp must be milliseconds or ISO-8601 text"
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            try:
+                number = math.floor(moment.timestamp() * 1000)
+            except (OverflowError, OSError, ValueError):
+                return None, "timestamp is out of range"
+    else:
+        return None, "timestamp must be milliseconds or ISO-8601 text"
+    if number < 0 or number > MAX_INT:
+        return None, f"timestamp must be from 0 to {MAX_INT} milliseconds"
+    return number, None
+
+
+def parse_otlp_ns(value: Any) -> tuple[int | None, str | None]:
+    if isinstance(value, bool):
+        return None, "time must be nanoseconds since 1970"
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"\d+", value.strip()):
+        number = int(value.strip())
+    else:
+        return None, "time must be nanoseconds since 1970"
+    if number < 0:
+        return None, "time must not be negative"
+    return number, None
+
+
+def ns_to_ms(nanoseconds: int) -> int | None:
+    milliseconds = nanoseconds // 1_000_000
+    if milliseconds < 0 or milliseconds > MAX_INT:
+        return None
+    return milliseconds
+
+
+def parse_request(value: Any) -> Request:
+    if not isinstance(value, dict):
+        raise ValueError("request must be an object")
+    for key in ("id", "source", "tool", "fields", "count"):
+        if key not in value:
+            raise ValueError(f"request is missing {key}")
+    request_id, source, tool = value["id"], value["source"], value["tool"]
+    if not all(isinstance(item, str) and item.strip() for item in (request_id, source, tool)):
+        raise ValueError("request id, source and tool must be non-empty strings")
+    fields = value["fields"]
+    if not isinstance(fields, dict):
+        raise ValueError("request fields must be an object")
+    try:
+        fields = copy_json(fields)
+    except ContractError as exc:
+        raise ValueError(f"request fields are not JSON: {exc.message}") from None
+    count, error = parse_int(value["count"], minimum=1)
+    if error or count is None:
+        raise ValueError(f"request count {error or 'is invalid'}")
+    return Request(request_id, source, tool, fields, count)
+
+
+def parse_effect(value: Any) -> Effect:
+    if not isinstance(value, dict):
+        raise ValueError("effect must be an object")
+    for key in ("id", "tool", "fields"):
+        if key not in value:
+            raise ValueError(f"effect is missing {key}")
+    effect_id, tool = value["id"], value["tool"]
+    if not all(isinstance(item, str) and item.strip() for item in (effect_id, tool)):
+        raise ValueError("effect id and tool must be non-empty strings")
+    call_id = value.get("call_id")
+    if call_id is not None and (not isinstance(call_id, str) or not call_id.strip()):
+        raise ValueError("effect call_id must be a non-empty string or null")
+    idempotency_key = value.get("idempotency_key")
+    if idempotency_key is not None and (
+        not isinstance(idempotency_key, str) or not idempotency_key.strip()
+    ):
+        raise ValueError("effect idempotency_key must be a non-empty string or null")
+    fields = value["fields"]
+    if not isinstance(fields, dict):
+        raise ValueError("effect fields must be an object")
+    try:
+        fields = copy_json(fields)
+    except ContractError as exc:
+        raise ValueError(f"effect fields are not JSON: {exc.message}") from None
+    return Effect(effect_id, tool, call_id, idempotency_key, fields)
+
+
+def maybe_embedded_json(value: Any, field_name: str, ref: SourceRef, col: Collector) -> Any:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                return loads(value)
+            except ContractError as exc:
+                col.problem(
+                    "invalid_embedded_json",
+                    f"embedded JSON in {field_name} is not valid JSON: {exc.message.removeprefix('not valid JSON: ')}",
+                    ref.with_path(field_name),
+                )
+    return value
+
+
+def payload(value: Any) -> Payload:
+    return Payload.of(value)
+
+
+def _call_signature(raw: RawCall) -> str:
+    return content_signature(
+        {
+            "tool": raw.tool,
+            "tool_version": raw.tool_version,
+            "arguments": raw.arguments if raw.arguments_present else "<missing>",
+            "arguments_present": raw.arguments_present,
+            "idempotency_key": raw.idempotency_key,
+            "model_call_id": raw.model_call_id,
+            "retry_of": raw.retry_of,
+        }
+    )
+
+
+def _result_signature(raw: RawResult) -> str:
+    return content_signature(
+        {
+            "status": raw.status.value,
+            "result": raw.result if raw.result_present else "<missing>",
+            "result_present": raw.result_present,
+            "error_code": raw.error_code,
+            "error_message": raw.error_message,
+            "duration_ms": raw.duration_ms,
+        }
+    )
+
+
+@dataclass(slots=True)
+class _AcceptedCall:
+    key: str
+    raw: RawCall
+    signature: str
+    resolved_id: str
+    body: ToolCall
+
+
+def _time_of(at_ms: int | None, ref: SourceRef, col: Collector, fallback: int | None = None) -> int:
+    if at_ms is None:
+        if fallback is not None:
+            col.problem("missing_timestamp", "timestamp is missing; using the paired call time", ref)
+            return fallback
+        col.problem("missing_timestamp", "timestamp is missing; at_ms is 0", ref)
+        return 0
+    if isinstance(at_ms, bool) or not isinstance(at_ms, int) or at_ms < 0 or at_ms > MAX_INT:
+        col.problem("invalid_timestamp", "timestamp is out of range; at_ms is 0", ref)
+        return 0
+    return at_ms
+
+
+def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _AcceptedCall]]:
+    by_key: dict[str, list[RawCall]] = {}
+    for raw in col.calls:
+        by_key.setdefault(raw.key, []).append(raw)
+
+    unique_calls: list[RawCall] = []
+    for key in sorted(by_key):
+        groups: dict[str, list[RawCall]] = {}
+        for raw in by_key[key]:
+            if not isinstance(raw.ref, SourceRef):
+                raise ValueError("ingest adapter produced a call without a source reference")
+            groups.setdefault(_call_signature(raw), []).append(raw)
+        for signature in sorted(groups):
+            group = groups[signature]
+            unique_calls.append(group[0])
+            for extra in group[1:]:
+                col.problem(
+                    "duplicate_call",
+                    "duplicate tool call record with the same content; one call kept",
+                    extra.ref,
+                )
+
+    prepared: list[tuple[RawCall, str, str | None]] = []
+    for raw in unique_calls:
+        signature = _call_signature(raw)
+        tool, changed = normalize_tool_name(raw.tool)
+        if tool is None:
+            col.problem("missing_tool_name", "tool call has no valid tool name; call not imported", raw.ref)
+            continue
+        if changed:
+            col.problem(
+                "tool_name_normalized",
+                f"tool name {raw.tool!r} is not valid; stored as {tool!r}",
+                raw.ref.with_path("tool"),
+            )
+        if not raw.arguments_present:
+            col.problem("missing_arguments", "tool call has no arguments; call not imported", raw.ref)
+            continue
+        base_id = raw.call_id
+        if not isinstance(base_id, str) or not base_id.strip():
+            base_id = "call-" + sha256_text(signature)[:16]
+            col.problem(
+                "missing_tool_call_id",
+                f"tool call has no id; assigned deterministic id {base_id}",
+                raw.ref,
+            )
+        prepared.append((raw, signature, base_id))
+
+    by_base: dict[str, list[tuple[RawCall, str, str]]] = {}
+    for raw, signature, base_id in prepared:
+        assert base_id is not None
+        by_base.setdefault(base_id, []).append((raw, signature, base_id))
+
+    accepted: list[_AcceptedCall] = []
+    for base_id in sorted(by_base):
+        entries = sorted(
+            by_base[base_id],
+            key=lambda item: (item[1], item[0].key),
+        )
+        for index, (raw, signature, base) in enumerate(entries):
+            resolved_id = base if index == 0 else f"{base}#{index + 1}"
+            if index:
+                col.problem(
+                    "duplicate_call_id",
+                    f"tool call id {base!r} is used by different content; stored as {resolved_id!r}",
+                    raw.ref,
+                )
+            tool, _ = normalize_tool_name(raw.tool)
+            assert tool is not None
+            idempotency = (
+                raw.idempotency_key
+                if isinstance(raw.idempotency_key, str) and raw.idempotency_key.strip()
+                else None
+            )
+            model_call_id = (
+                raw.model_call_id
+                if isinstance(raw.model_call_id, str) and raw.model_call_id.strip()
+                else None
+            )
+            retry_of = (
+                raw.retry_of if isinstance(raw.retry_of, str) and raw.retry_of.strip() else None
+            )
+            tool_version = (
+                raw.tool_version
+                if isinstance(raw.tool_version, str) and raw.tool_version.strip()
+                else "unknown"
+            )
+            try:
+                body = ToolCall(
+                    resolved_id,
+                    tool,  # type: ignore[arg-type]
+                    tool_version,
+                    payload(raw.arguments),
+                    idempotency_key=idempotency,
+                    model_call_id=model_call_id,
+                    retry_of=retry_of,
+                )
+            except ContractError as exc:
+                col.problem(
+                    "invalid_tool_call",
+                    f"tool call cannot be built: {exc.message}",
+                    raw.ref,
+                )
+                continue
+            accepted.append(_AcceptedCall(raw.key, raw, signature, resolved_id, body))
+
+    by_key_accepted: dict[str, list[_AcceptedCall]] = {}
+    for entry in accepted:
+        by_key_accepted.setdefault(entry.key, []).append(entry)
+    chosen_by_key: dict[str, _AcceptedCall] = {}
+    for key, entries in by_key_accepted.items():
+        chosen_by_key[key] = sorted(entries, key=lambda item: item.signature)[0]
+    return accepted, chosen_by_key
+
+
+def _build_drafts(
+    col: Collector,
+    context: ImportContext,
+) -> tuple[list[tuple[int, int, str, SourceRef, Body]], tuple[Request, ...] | None, bool, set[Capability]]:
+    accepted, chosen_by_key = _resolve_calls(col)
+    accepted_by_key = chosen_by_key
+
+    drafts: list[tuple[int, int, str, SourceRef, Body]] = []
+    result_call_ids: set[str] = set()
+    call_times: dict[str, int] = {}
+    present: set[Capability] = set(col.present)
+
+    for entry in accepted:
+        assert entry.raw.ref is not None
+        present.add(Capability.TOOL_CALLS)
+        if entry.body.idempotency_key is not None:
+            present.add(Capability.IDEMPOTENCY_KEYS)
+        at_ms = _time_of(entry.raw.at_ms, entry.raw.ref, col)
+        call_times[entry.resolved_id] = at_ms
+        drafts.append(
+            (at_ms, 30, entry.resolved_id, entry.raw.ref, entry.body)
+        )
+
+    results_by_key: dict[str, list[RawResult]] = {}
+    for raw in col.results:
+        if raw.ref is None:
+            raise ValueError("ingest adapter produced a result without a source reference")
+        if raw.call_key is None or raw.call_key not in accepted_by_key:
+            col.problem(
+                "result_without_call",
+                "tool result has no matching tool call; no call was invented",
+                raw.ref,
+            )
+            continue
+        results_by_key.setdefault(raw.call_key, []).append(raw)
+
+    for call_key in sorted(results_by_key):
+        call_entry = accepted_by_key[call_key]
+        assert call_entry.raw.ref is not None
+        candidates: list[RawResult] = []
+        for raw in results_by_key[call_key]:
+            assert raw.ref is not None
+            if raw.status is ResultStatus.OK and not raw.result_present:
+                col.problem(
+                    "missing_result",
+                    "tool result is ok but has no result value; result not imported",
+                    raw.ref,
+                )
+                continue
+            candidates.append(raw)
+        groups: dict[str, list[RawResult]] = {}
+        for raw in candidates:
+            groups.setdefault(_result_signature(raw), []).append(raw)
+        kept: list[RawResult] = []
+        for signature in sorted(groups):
+            group = groups[signature]
+            kept.append(group[0])
+            for extra in group[1:]:
+                col.problem(
+                    "duplicate_result",
+                    "duplicate tool result with the same content; one kept",
+                    extra.ref,
+                )
+        kept.sort(key=lambda item: (0 if item.at_ms is None else item.at_ms, _result_signature(item)))
+        for extra in kept[1:]:
+            col.problem(
+                "conflicting_results",
+                "tool call has more than one result; kept the earliest deterministic result",
+                extra.ref,
+            )
+        if not kept:
+            continue
+        raw = kept[0]
+        assert raw.ref is not None
+        call_time = call_times[call_entry.resolved_id]
+        result_time = _time_of(raw.at_ms, raw.ref, col, fallback=call_time)
+        if result_time < call_time:
+            col.problem(
+                "clock_backwards",
+                "tool result time is before its call time; ordered after the call",
+                raw.ref,
+            )
+            result_time = call_time
+        duration_known = raw.duration_ms is not None
+        duration = raw.duration_ms if raw.duration_ms is not None else 0
+        if not duration_known:
+            col.problem(
+                "missing_duration",
+                "tool result duration is missing or invalid; duration_ms is 0",
+                raw.ref,
+            )
+        try:
+            if raw.status is ResultStatus.OK:
+                body: Body = ToolResult(
+                    call_entry.resolved_id,
+                    raw.status,
+                    duration,
+                    result=payload(raw.result),
+                )
+            else:
+                error_code = raw.error_code if isinstance(raw.error_code, str) else ""
+                error_message = raw.error_message if isinstance(raw.error_message, str) else ""
+                body = ToolResult(
+                    call_entry.resolved_id,
+                    raw.status,
+                    duration,
+                    error=ErrorInfo(error_code, error_message),
+                )
+        except ContractError as exc:
+            col.problem(
+                "invalid_tool_result",
+                f"tool result cannot be built: {exc.message}",
+                raw.ref,
+            )
+            continue
+        present.add(Capability.RESULTS)
+        if duration_known:
+            present.add(Capability.TIMINGS)
+        if raw.status is not ResultStatus.OK:
+            present.add(Capability.ERRORS)
+        result_call_ids.add(call_entry.resolved_id)
+        drafts.append((result_time, 50, call_entry.resolved_id, raw.ref, body))
+
+    for entry in accepted:
+        if entry.resolved_id not in result_call_ids:
+            assert entry.raw.ref is not None
+            col.problem(
+                "call_without_result",
+                "tool call has no tool result; no result was invented",
+                entry.raw.ref,
+            )
+
+    _build_messages(col, drafts, present)
+    _build_usages(col, drafts, present, chosen_by_key)
+    _build_delegations(col, context, drafts, chosen_by_key)
+
+    for raw in col.effects:
+        if raw.ref is None:
+            raise ValueError("ingest adapter produced effects without a source reference")
+        if not raw.tools or not raw.effects:
+            col.problem("missing_effects", "effects record has no tools or effects; not imported", raw.ref)
+            continue
+        at_ms = _time_of(raw.at_ms, raw.ref, col)
+        tools = tuple(sorted(set(raw.tools)))
+        effects = tuple(effect for effect in raw.effects if effect.tool in tools)
+        if not effects:
+            col.problem("missing_effects", "effects record has no valid effects; not imported", raw.ref)
+            continue
+        try:
+            body = EffectsRead(tools, effects)  # type: ignore[arg-type]
+        except ContractError as exc:
+            col.problem("invalid_effects", f"effects record cannot be built: {exc.message}", raw.ref)
+            continue
+        signature = content_signature(
+            {
+                "tools": tools,
+                "effects": [
+                    {
+                        "id": effect.id,
+                        "tool": effect.tool,
+                        "call_id": effect.call_id,
+                        "idempotency_key": effect.idempotency_key,
+                        "fields": effect.fields,
+                    }
+                    for effect in effects
+                ],
+                "at": at_ms,
+            }
+        )
+        key = "effects:" + sha256_text(signature)[:16]
+        if any(d[2] == key and isinstance(d[4], EffectsRead) for d in drafts):
+            col.problem("duplicate_record", "duplicate effects record; one kept", raw.ref)
+            continue
+        present.add(Capability.EFFECTS)
+        drafts.append((at_ms, 70, key, raw.ref, body))
+
+    requests, requests_changed, requests_present = _resolve_requests(col, context)
+    if requests_present:
+        present.add(Capability.REQUESTS)
+    return drafts, requests, requests_changed, present
+
+
+def _build_messages(
+    col: Collector,
+    drafts: list[tuple[int, int, str, SourceRef, Body]],
+    present: set[Capability],
+) -> None:
+    seen: dict[tuple[str, str], RawMessage] = {}
+    for raw in col.messages:
+        assert raw.ref is not None
+        if not raw.content_present:
+            col.problem("missing_message_content", "message has no content; not imported", raw.ref)
+            continue
+        try:
+            role = raw.role if isinstance(raw.role, Role) else Role(str(raw.role))
+        except ValueError:
+            col.problem(
+                "invalid_role",
+                f"message role {raw.role!r} is not user, system or agent; not imported",
+                raw.ref,
+            )
+            continue
+        final = bool(raw.final)
+        if final and role is not Role.AGENT:
+            col.problem("final_not_agent", "only an agent message can be final; stored as not final", raw.ref)
+            final = False
+        at_ms = _time_of(raw.at_ms, raw.ref, col)
+        message_id = (
+            raw.message_id
+            if isinstance(raw.message_id, str) and raw.message_id.strip()
+            else "msg-" + sha256_text(content_signature({"role": role.value, "content": raw.content, "final": final, "at": at_ms}))[:16]
+        )
+        signature = content_signature(
+            {"role": role.value, "content": raw.content, "final": final, "at": at_ms}
+        )
+        dedupe_key = (message_id, signature)
+        if dedupe_key in seen:
+            col.problem("duplicate_record", "duplicate message record; one kept", raw.ref)
+            continue
+        seen[dedupe_key] = raw
+        try:
+            body = Message(message_id, role, payload(raw.content), final)
+        except ContractError as exc:
+            col.problem("invalid_message", f"message cannot be built: {exc.message}", raw.ref)
+            continue
+        if final:
+            present.add(Capability.FINAL_MESSAGE)
+        priority = 10 if role in (Role.USER, Role.SYSTEM) else (65 if final else 25)
+        drafts.append((at_ms, priority, message_id, raw.ref, body))
+
+
+def _build_usages(
+    col: Collector,
+    drafts: list[tuple[int, int, str, SourceRef, Body]],
+    present: set[Capability],
+    chosen_by_key: dict[str, _AcceptedCall],
+) -> None:
+    seen: set[tuple[str, str]] = set()
+    for raw in col.usages:
+        assert raw.ref is not None
+        at_ms = _time_of(raw.at_ms, raw.ref, col)
+        model = raw.model if isinstance(raw.model, str) and raw.model.strip() else None
+        if model is None:
+            col.problem("missing_model", "model turn has no model name; stored as 'unknown'", raw.ref)
+            model = "unknown"
+        chosen_ids: list[str] = []
+        for key in raw.child_call_keys:
+            entry = chosen_by_key.get(key)
+            if entry is not None and entry.body.model_call_id is not None:
+                chosen_ids.append(entry.body.model_call_id)
+        for call_id in raw.chose:
+            if isinstance(call_id, str) and call_id.strip():
+                chosen_ids.append(call_id)
+        chosen_ids = list(dict.fromkeys(chosen_ids))
+        signature = content_signature(
+            {
+                "model": model,
+                "input": raw.input_tokens,
+                "output": raw.output_tokens,
+                "cached": raw.cached_input_tokens,
+                "cost": raw.cost_microusd,
+                "chose": chosen_ids,
+                "at": at_ms,
+            }
+        )
+        usage_id = (
+            raw.usage_id
+            if isinstance(raw.usage_id, str) and raw.usage_id.strip()
+            else "usage-" + sha256_text(signature)[:16]
+        )
+        dedupe_key = (usage_id, signature)
+        if dedupe_key in seen:
+            col.problem("duplicate_record", "duplicate model usage record; one kept", raw.ref)
+            continue
+        seen.add(dedupe_key)
+        try:
+            body = ModelUsage(
+                usage_id,
+                model,
+                input_tokens=raw.input_tokens,
+                output_tokens=raw.output_tokens,
+                cached_input_tokens=raw.cached_input_tokens,
+                cost_microusd=raw.cost_microusd,
+                chose=tuple(chosen_ids),
+            )
+        except ContractError as exc:
+            col.problem("invalid_model_usage", f"model usage cannot be built: {exc.message}", raw.ref)
+            continue
+        if any(
+            value is not None
+            for value in (raw.input_tokens, raw.output_tokens, raw.cached_input_tokens)
+        ):
+            present.add(Capability.TOKENS)
+        drafts.append((at_ms, 20, usage_id, raw.ref, body))
+
+
+def _build_delegations(
+    col: Collector,
+    context: ImportContext,
+    drafts: list[tuple[int, int, str, SourceRef, Body]],
+    chosen_by_key: dict[str, _AcceptedCall],
+) -> None:
+    seen: set[tuple[str, str]] = set()
+    for raw in col.delegations:
+        assert raw.ref is not None
+        if not isinstance(raw.child_agent, str) or not raw.child_agent.strip():
+            col.problem("missing_agent_name", "agent span has no agent name; delegation not imported", raw.ref)
+            continue
+        at_ms = _time_of(raw.at_ms, raw.ref, col)
+        call_id = raw.call_id if isinstance(raw.call_id, str) and raw.call_id.strip() else None
+        if call_id is None and raw.parent_call_key is not None:
+            parent = chosen_by_key.get(raw.parent_call_key)
+            if parent is not None:
+                call_id = parent.resolved_id
+        signature = content_signature(
+            {"agent": raw.child_agent, "call_id": call_id, "at": at_ms, "source": raw.child_run_id}
+        )
+        child_run_id = (
+            raw.child_run_id
+            if isinstance(raw.child_run_id, str) and raw.child_run_id.strip()
+            else f"{context.run.run_id}:agent:{sha256_text(signature)[:16]}"
+        )
+        dedupe_key = (child_run_id, signature)
+        if dedupe_key in seen:
+            col.problem("duplicate_record", "duplicate delegation record; one kept", raw.ref)
+            continue
+        seen.add(dedupe_key)
+        try:
+            body = Delegation(child_run_id, raw.child_agent, call_id)
+        except ContractError as exc:
+            col.problem("invalid_delegation", f"delegation cannot be built: {exc.message}", raw.ref)
+            continue
+        drafts.append((at_ms, 40, child_run_id, raw.ref, body))
+
+
+def _resolve_requests(
+    col: Collector, context: ImportContext
+) -> tuple[tuple[Request, ...] | None, bool, bool]:
+    if not col.requests_seen and not col.requests:
+        return context.run.requests, False, False
+    items: dict[str, list[tuple[str, Request, SourceRef]]] = {}
+    for record in col.requests:
+        assert record.ref is not None
+        for request in record.requests:
+            signature = content_signature(
+                {
+                    "source": request.source,
+                    "tool": request.tool,
+                    "fields": request.fields,
+                    "count": request.count,
+                }
+            )
+            items.setdefault(request.id, []).append((signature, request, record.ref))
+    merged: list[Request] = []
+    for request_id in sorted(items):
+        candidates = sorted(items[request_id], key=lambda item: (item[0], item[2].position.path))
+        signature, request, _ = candidates[0]
+        for extra_signature, _, extra_ref in candidates[1:]:
+            if extra_signature == signature:
+                col.problem("duplicate_record", f"duplicate request {request_id!r}; one kept", extra_ref)
+            else:
+                col.problem(
+                    "conflicting_request",
+                    f"request {request_id!r} appears with different content; kept deterministic first",
+                    extra_ref,
+                )
+        merged.append(request)
+    source_requests = tuple(merged)
+    existing = context.run.requests
+    if existing is None:
+        return source_requests, True, True
+    existing_tuple = tuple(existing)
+    def _requests_signature(items: tuple[Request, ...]) -> str:
+        return content_signature(
+            [
+                [request.id, request.source, request.tool, request.fields, request.count]
+                for request in sorted(items, key=lambda item: item.id)
+            ]
+        )
+    if _requests_signature(existing_tuple) != _requests_signature(source_requests):
+        col.problem(
+            "requests_conflict",
+            "source requests differ from the run context; the run context is kept",
+            col.requests[0].ref if col.requests else col.whole_ref,
+        )
+        return existing_tuple, False, True
+    return existing_tuple, False, True
+
+
+def build(
+    col: Collector,
+    context: ImportContext,
+    format_name: Any,
+    reason: str,
+) -> ImportResult:
+    drafts, requests, requests_changed, present = _build_drafts(col, context)
+    run_context = context.run
+    if requests_changed:
+        try:
+            run_context = replace(context.run, requests=requests)
+        except ContractError as exc:
+            col.problem(
+                "invalid_requests",
+                f"source requests cannot be used in the run context: {exc.message}",
+                col.whole_ref,
+            )
+            run_context = context.run
+
+    if not drafts and not col.requests_seen:
+        if not col.problems:
+            col.problem("no_events", "source has no importable events", col.whole_ref)
+        report = make_capability_report(format_name, col.supported, col.present)
+        problems = _sorted_problems(col.problems)
+        return ImportResult(format_name, reason, (), (), problems, report)
+
+    # Validate all bodies passed through the schema already. Build the run start event first.
+    tool_defs: dict[str, ToolDef] = {}
+    for _, _, _, _, body in drafts:
+        if isinstance(body, ToolCall) and body.tool not in tool_defs:
+            tool_defs[body.tool] = ToolDef(
+                name=body.tool,
+                version="unknown",
+                input_schema={"type": "object"},
+                side_effect=SideEffectKind.UNKNOWN,
+            )
+    tools = tuple(tool_defs[name] for name in sorted(tool_defs))
+    run_at = min((draft[0] for draft in drafts), default=0)
+    drafts.sort(key=lambda item: (item[0], item[1], item[2], item[4].digest()))
+    events: list[Event] = []
+    refs: list[SourceRef] = []
+    try:
+        start_body = RunStarted(run_context, tools)
+        start_event = Event(
+            run_context.org_id,
+            run_context.project_id,
+            run_context.run_id,
+            1,
+            run_at,
+            start_body,
+        )
+    except ContractError as exc:
+        col.problem("invalid_run_started", f"run cannot be started: {exc.message}", col.whole_ref)
+        report = make_capability_report(format_name, col.supported, set())
+        return ImportResult(format_name, reason, (), (), _sorted_problems(col.problems), report)
+    events.append(start_event)
+    refs.append(col.whole_ref)
+    for at_ms, _, _, ref, body in drafts:
+        try:
+            event = Event(
+                run_context.org_id,
+                run_context.project_id,
+                run_context.run_id,
+                len(events) + 1,
+                at_ms,
+                body,
+            )
+        except ContractError as exc:
+            col.problem("invalid_event", f"event cannot be built: {exc.message}", ref)
+            continue
+        events.append(event)
+        refs.append(ref)
+
+    # Renumber if an event was skipped. A one-by-one recheck keeps seq dense.
+    if any(event.seq != index for index, event in enumerate(events, start=1)):
+        rebuilt: list[Event] = []
+        for index, event in enumerate(events, start=1):
+            rebuilt.append(
+                Event(
+                    event.org_id,
+                    event.project_id,
+                    event.run_id,
+                    index,
+                    event.at_ms,
+                    event.body,
+                )
+            )
+        events = rebuilt
+
+    for event in events:
+        body = event.body
+        if isinstance(body, ToolCall):
+            present.add(Capability.TOOL_CALLS)
+            if body.idempotency_key is not None:
+                present.add(Capability.IDEMPOTENCY_KEYS)
+        elif isinstance(body, ToolResult):
+            present.add(Capability.RESULTS)
+            if body.status is not ResultStatus.OK:
+                present.add(Capability.ERRORS)
+        elif isinstance(body, ModelUsage):
+            if any(
+                value is not None
+                for value in (body.input_tokens, body.output_tokens, body.cached_input_tokens)
+            ):
+                present.add(Capability.TOKENS)
+        elif isinstance(body, Message) and body.final:
+            present.add(Capability.FINAL_MESSAGE)
+        elif isinstance(body, EffectsRead):
+            present.add(Capability.EFFECTS)
+    if col.requests_seen:
+        present.add(Capability.REQUESTS)
+
+    report: CapabilityReport = make_capability_report(format_name, col.supported, present)
+    return ImportResult(
+        format_name,
+        reason,
+        tuple(events),
+        tuple(refs),
+        _sorted_problems(col.problems),
+        report,
+    )
+
+
+def _sorted_problems(problems: list[Problem]) -> tuple[Problem, ...]:
+    return tuple(
+        sorted(
+            problems,
+            key=lambda item: (
+                item.ref.position.line if item.ref.position.line is not None else 0,
+                item.ref.position.column if item.ref.position.column is not None else 0,
+                item.ref.position.path,
+                item.code,
+                item.message,
+            ),
+        )
+    )
