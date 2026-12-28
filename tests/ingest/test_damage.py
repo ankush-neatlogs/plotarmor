@@ -717,6 +717,31 @@ class PayloadAndCapabilityTest(unittest.TestCase):
         self.assertEqual(effects.effects[0].id, "effect-1")
         self.assertTrue(result.capabilities.has(Capability.EFFECTS))
 
+    def test_explicit_empty_effects_are_evidence_for_the_named_tools(self) -> None:
+        mapping = {key: key for key in ("kind", "tools", "effects", "clipped", "timestamp")}
+        record = dict(timestamp=1, kind="effects_read", tools=["refund"])
+        for paths in (None, mapping):
+            with self.subTest(mapping=paths):
+                ctx = context("effects", paths)
+                result = read(log_line(**record, effects=[]), ctx)
+                self.assertEqual(result.problems, ())
+                self.assertEqual(kinds(result), ["run_started", "effects_read"])
+                self.assertEqual(result.events[1].body, EffectsRead(("refund",), ()))
+                self.assertTrue(result.capabilities.has(Capability.EFFECTS))
+                self.assertNotIn(Capability.EFFECTS, [gap.capability for gap in result.capabilities.gaps])
+                for invalid in (
+                    {},
+                    {"effects": None},
+                    {"effects": [{}]},
+                    {"effects": [{"id": "e1", "tool": "other", "fields": {}}]},
+                    {"effects": [], "clipped": True},
+                    {"effects": [], "tools": []},
+                ):
+                    damaged = read(json.dumps({**record, **invalid}), ctx)
+                    self.assertNotIn("effects_read", kinds(damaged))
+                    self.assertFalse(damaged.capabilities.has(Capability.EFFECTS))
+                    self.assertTrue(damaged.problems)
+
     def test_custom_mapping_derives_supported_capabilities(self) -> None:
         mapping = {
             "type": "kind",

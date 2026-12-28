@@ -87,7 +87,9 @@ out of the real events. A zero token count or cost means unknown and stays `null
 ```
 
 Can show: all nine capability kinds. The source must contain the evidence for `present` to include
-it. A missing kind of evidence has `cause="run"`.
+it. A missing kind of evidence has `cause="run"`. For both logs and custom records, an
+`effects_read` record with `tools=["refund"]` and `effects=[]` reports zero effects for `refund`.
+A missing list, a clipped empty list or a list with only invalid items does not show zero effects.
 
 ### Custom mapped JSON
 

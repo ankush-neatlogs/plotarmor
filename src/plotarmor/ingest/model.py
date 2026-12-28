@@ -1004,8 +1004,8 @@ def _build_drafts(
     for effect_raw in col.effects:
         if effect_raw.ref is None:
             raise ValueError("ingest adapter produced effects without a source reference")
-        if not effect_raw.tools or not effect_raw.effects:
-            col.problem("missing_effects", "effects record has no tools or effects; not imported", effect_raw.ref)
+        if not effect_raw.tools:
+            col.problem("missing_effects", "effects record names no valid tools; not imported", effect_raw.ref)
             continue
         at_ms = _time_of(effect_raw.at_ms, effect_raw.ref, col)
         tools = tuple(sorted(set(effect_raw.tools)))
@@ -1052,7 +1052,7 @@ def _build_drafts(
                 kept_effect = unique_effects[0]
             resolved_effects.append(kept_effect)
         effects = tuple(resolved_effects)
-        if not effects:
+        if effect_raw.effects and not effects:
             col.problem("missing_effects", "effects record has no valid effects; not imported", effect_raw.ref)
             continue
         try:

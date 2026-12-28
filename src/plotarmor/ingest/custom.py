@@ -689,7 +689,7 @@ def read_custom(source: SourceText, context: ImportContext, paths: dict[str, str
             else:
                 valid_lists = False
                 col.problem("missing_effects", "effects record needs an effects list", _field_ref(ref, paths, "effects"))
-            if valid_lists:
+            if valid_lists and (effects or (parsed_effects == [] and not record_clipped)):
                 col.effects.append(RawEffects(tuple(tools), tuple(effects), at_ms, ref))
             continue
 

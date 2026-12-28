@@ -559,7 +559,7 @@ def read_logs(source: SourceText, context: ImportContext) -> Collector:
                     effects.append(effect)
             else:
                 col.problem("missing_effects", "effects record needs an effects list", ref.with_path(effects_key or "effects"))
-            if len(tools) > 0 or len(effects) > 0:
+            if effects or (parsed_effects == [] and not record_clipped):
                 col.effects.append(RawEffects(tuple(tools), tuple(effects), at_ms, ref))
             continue
 
