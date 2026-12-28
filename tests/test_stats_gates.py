@@ -80,7 +80,7 @@ class GateTest(unittest.TestCase):
         )
         self.assertEqual(
             gate(difference(-0.01, 0.2), 0, "higher_is_better", must_improve=True).reason,
-            "The 95% interval -0.01 to 0.2 has values on both sides of 0. More scenarios would narrow it.",
+            "The 95% interval -0.01 to 0.2 is partly above 0 and partly not. More scenarios would narrow it.",
         )
 
     def test_a_comparison_can_be_given_as_it_is(self) -> None:

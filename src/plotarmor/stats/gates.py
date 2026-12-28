@@ -90,7 +90,7 @@ def gate(
         verdict, reason = Verdict.NOT_MET, f"No value in the {shown} is {need} {limit:.4g}."
     else:
         verdict = Verdict.CANNOT_TELL
-        reason = f"The {shown} has values on both sides of {limit:.4g}. More scenarios would narrow it."
+        reason = f"The {shown} is partly {need} {limit:.4g} and partly not. More scenarios would narrow it."
     return GateResult(verdict, direction, margin, must_improve, limit, reason)
 
 

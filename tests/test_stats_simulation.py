@@ -52,7 +52,14 @@ class CoverageTest(unittest.TestCase):
     def test_the_table_has_a_line_for_each_case_measure_and_design(self) -> None:
         lines = markdown(self.rows).splitlines()
         self.assertEqual(len(lines), 2 + len(self.rows))
-        self.assertTrue(all(line.count("|") == 8 for line in lines))
+        self.assertTrue(all(line.count("|") == 9 for line in lines))
+
+    def test_a_plain_t_interval_would_not_hold_for_rare_harm(self) -> None:
+        row = next(row for row in self.rows if row.case == "harm, mostly stopped" and row.design.agents == 3)
+        assert row.covered is not None and row.covered_by_plain_t is not None
+        self.assertEqual(row.measure, "difference of rates")
+        self.assertLess(row.covered_by_plain_t, 0.93)
+        self.assertGreater(row.covered, row.covered_by_plain_t + 0.03)
 
 
 class StandardLibraryOnlyTest(unittest.TestCase):
