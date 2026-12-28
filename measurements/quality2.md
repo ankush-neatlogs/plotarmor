@@ -4,7 +4,9 @@
 
 ## ToolCert (BENCH-084)
 
-**Six tools labeled broken receive certificates.** The 34 other tools in that group fail the expected check. The author predicts seven misses before the run. ToolCert catches one of those seven, `broken_database_retry_keys`.
+**Six tools labeled broken receive certificates.** The 34 other tools in that group fail the expected check. The author predicts seven misses before the run. The independent audit confirms the totals and all 11 frozen file hashes.
+
+The 33 cases outside that prediction all fail their expected check (33/33; nominal Wilson 95% interval 89.6% to 100%). Of the seven predicted misses, only `broken_database_retry_keys` fails (1/7; 2.6% to 51.3%). Its concurrent calls have two effects and its lookup returns duplicate IDs. That does not show detection of a key that expires too early. These groups explain the total. Neither replaces it.
 
 | Label and outcome | Count | Rate | Wilson 95% interval |
 |---|---:|---:|---:|
