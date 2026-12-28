@@ -7,7 +7,7 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from plotarmor.contract import MAX_DEPTH, MAX_INT, MAX_RECORDS, ContractError, Effect, Request, canonical_json, loads
 from plotarmor.schema import (
@@ -140,6 +140,16 @@ class RawRequests:
     ref: Ref | None = None
 
 
+def record_trace_ids(record: dict[str, Any]) -> set[str]:
+    return {
+        value for key in ("trace_id", "traceId")
+        if isinstance(value := record.get(key), str) and value.strip()
+    }
+
+
+_Record = TypeVar("_Record")
+
+
 @dataclass(slots=True)
 class Collector:
     source_name: str
@@ -159,6 +169,35 @@ class Collector:
 
     def problem(self, code: str, message: str, ref: Ref | None) -> None:
         self.problems.append(Problem(code, message, ref or self.whole_ref))
+
+    def select_trace(
+        self,
+        records: list[tuple[str | None, Ref, _Record]],
+        requested: str | None,
+        *,
+        require_id: bool = False,
+    ) -> list[tuple[Ref, _Record]]:
+        ids = sorted({trace for trace, _, _ in records if trace is not None})
+        if ids or require_id or requested is not None:
+            for trace, ref, _ in records:
+                if trace is None:
+                    self.problem("missing_trace_id", "record has no trace id; it is not assigned to a trace", ref)
+        if requested is not None and requested not in ids:
+            self.problem(
+                "trace_not_found",
+                f"trace id {requested!r} is not in the source; trace ids: {', '.join(ids) or 'none'}",
+                self.whole_ref,
+            )
+            return []
+        if requested is None and len(ids) > 1:
+            self.problem(
+                "multiple_traces",
+                f"source has more than one trace id: {', '.join(ids)}; set context.trace_id to choose one",
+                self.whole_ref,
+            )
+            return []
+        selected = requested or (ids[0] if ids else None)
+        return [(ref, record) for trace, ref, record in records if trace == selected]
 
     def simulated(self, key: str | None, ref: Ref | None) -> None:
         if key is not None and key in self.simulated_keys:

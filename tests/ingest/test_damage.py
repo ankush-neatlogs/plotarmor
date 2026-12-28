@@ -197,6 +197,51 @@ class DetectionAndMappingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             read(b"not json", ImportContext(RUN_CONTEXT, "x.json", mapping={"x": "bad"}))
 
+    def test_log_and_custom_records_cannot_join_calls_across_traces(self) -> None:
+        call = dict(kind="tool_call", call_id="c", tool="refund", arguments={})
+        reply = dict(kind="tool_result", call_id="c", result={"ok": True})
+        mapping = {key: key for key in ("kind", "tool", "call_id", "arguments", "result")}
+        rows = [dict(call, trace_id="A"), dict(reply, trace_id="B"), reply]
+        nested = [dict(call, meta={"trace": "A"}), dict(reply, meta={"trace": "B"}), reply]
+        wrapped = [log_line(traceId="A", body=json.dumps(call)), log_line(traceId="B", body=json.dumps(reply))]
+        for name, source, paths in (
+            ("logs", [json.dumps(row) for row in rows], None),
+            ("wrapped", [*wrapped, json.dumps(reply)], None),
+            ("custom", json.dumps(rows), mapping),
+            ("mapped", json.dumps(nested), {**mapping, "meta.trace": "trace_id"}),
+        ):
+            with self.subTest(name=name):
+                mixed = read(source, context(name, paths))
+                self.assertEqual(mixed.events, ())
+                self.assertIn("multiple_traces", codes(mixed))
+                selected = read(source, ImportContext(RUN_CONTEXT, name, paths, trace_id="A"))
+                self.assertEqual(kinds(selected), ["run_started", "tool_call"])
+                self.assertIn("missing_trace_id", codes(selected))
+                self.assertIn("call_without_result", codes(selected))
+                missing = read(source, ImportContext(RUN_CONTEXT, name, paths, trace_id="C"))
+                self.assertEqual(missing.events, ())
+                self.assertIn("trace_not_found", codes(missing))
+
+    def test_conflicting_trace_labels_do_not_supply_a_result(self) -> None:
+        call = log_line(trace_id="A", kind="tool_call", call_id="c", tool="refund", arguments={})
+        reply = dict(trace_id="A", kind="tool_result", call_id="c", result={})
+        for line in (log_line(traceId="B", **reply), log_line(trace_id="B", body=json.dumps(reply))):
+            result = read([call, line], ImportContext(RUN_CONTEXT, trace_id="A"))
+            self.assertIn("conflicting_trace_id", codes(result))
+            self.assertNotIn("tool_result", kinds(result))
+
+    def test_log_trace_selection_precedes_simulation_and_clock_checks(self) -> None:
+        call = dict(kind="tool_call", call_id="c", tool="refund", arguments={})
+        source = [
+            log_line(trace_id="A", ts=0, **call),
+            log_line(trace_id="B", ts=9, simulated=True, **call),
+            log_line(trace_id="A", ts=1, kind="tool_result", call_id="c", result={}, duration_ms=1),
+        ]
+        result = read(source, ImportContext(RUN_CONTEXT, trace_id="A"))
+        self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
+        self.assertEqual(result.problems, ())
+        self.assertEqual(result.events[-1].source_ref.position, "line 3")
+
     def test_custom_mapping_reads_nested_paths(self) -> None:
         mapping = {
             "payload.kind": "kind",

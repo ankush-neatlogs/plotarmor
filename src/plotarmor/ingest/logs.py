@@ -28,9 +28,10 @@ from .model import (
     parse_metric,
     parse_request,
     parse_timestamp_ms,
+    record_trace_ids,
 )
 from .source import SourceLine, SourceText, sha256_text
-from .types import ALL_CAPABILITIES, Place, Ref
+from .types import ALL_CAPABILITIES, ImportContext, Place, Ref
 
 _KIND_KEYS = ("kind", "type", "event", "event_type")
 _TOOL_CALL_KINDS = {"tool_call", "tool_call_started", "tool_start"}
@@ -107,7 +108,6 @@ def _record_ref(line: SourceLine, source_name: str) -> Ref:
 
 def _timestamp(
     record: dict[str, Any],
-    line: SourceLine,
     ref: Ref,
     col: Collector,
     timeline: list[tuple[int, int]],
@@ -131,7 +131,8 @@ def _timestamp(
                 f"timestamp {milliseconds} is before line {previous_line} timestamp {previous_ms}",
                 ref,
             )
-    timeline.append((milliseconds, line.number))
+    assert ref.position.line is not None
+    timeline.append((milliseconds, ref.position.line))
     return milliseconds
 
 
@@ -161,11 +162,10 @@ def _parse_clipped_flag(record: dict[str, Any], ref: Ref, col: Collector) -> boo
     return False
 
 
-def read_logs(source: SourceText, context: Any) -> Collector:
-    del context
+def read_logs(source: SourceText, context: ImportContext) -> Collector:
     col = Collector(source.source_name, source.ref)
     col.supported = set(ALL_CAPABILITIES)
-    timeline: list[tuple[int, int]] = []
+    records: list[tuple[str | None, Ref, dict[str, Any]]] = []
 
     for line in source.lines:
         if not line.text.strip():
@@ -217,12 +217,20 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                     break
         if skip_line:
             continue
+        traces = record_trace_ids(record) | record_trace_ids(parsed)
+        if len(traces) > 1:
+            col.problem("conflicting_trace_id", "log record has conflicting trace ids; not imported", ref)
+            continue
+        records.append((next(iter(traces), None), ref, record))
+
+    timeline: list[tuple[int, int]] = []
+    for ref, record in col.select_trace(records, context.trace_id):
         kind_key, kind = _kind_text(record)
         if kind is None:
             col.problem("missing_kind", "log record has no kind or type field; not imported", ref)
             continue
         record_clipped = _parse_clipped_flag(record, ref, col)
-        at_ms = _timestamp(record, line, ref, col, timeline)
+        at_ms = _timestamp(record, ref, col, timeline)
 
         if kind in _TOOL_CALL_KINDS:
             call_id_key, call_id_raw = _get(record, "call_id", "tool_call_id", "toolCallId")

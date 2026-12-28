@@ -28,7 +28,9 @@ result = read(source_bytes_or_lines, ImportContext(run=run_context, source_name=
 The mapping for the custom format is `context.mapping`. `validate_mapping` checks it before use and
 raises `ValueError` for a missing `kind`, an unknown target, a bad path or a duplicate target.
 `context.trace_id` names the one trace to import. Without it, a source with more than one trace id
-is refused with `multiple_traces` and the list of ids.
+is refused with `multiple_traces` and the list of ids. JSON Lines and custom records accept
+`trace_id` or `traceId`. If the source names a trace, the importer excludes records without a trace
+id. Logs and custom records without any trace ids still import when you do not select a trace.
 
 ## Formats
 
@@ -93,7 +95,7 @@ The user maps source paths to PlotArmor fields. A path is a dotted field path wi
 indexes. The source is one object or an array of objects. Detection chooses `custom` when the
 context supplies a mapping.
 
-Mapping targets include `kind`, `timestamp`, `tool`, `arguments`, `call_id`, `result`, `status`,
+Mapping targets include `kind`, `trace_id`, `timestamp`, `tool`, `arguments`, `call_id`, `result`, `status`,
 `error_code`, `error_message`, `duration_ms`, `idempotency_key`, `model_call_id`, `model`,
 `input_tokens`, `output_tokens`, `cached_input_tokens`, `cost_microusd`, `chose`, `message`,
 `message_id`, `role`, `final`, `child_run_id`, `child_agent`, `requests`, `tools`, `effects`,
@@ -124,7 +126,9 @@ Codes include:
 - `too_deep`: a JSON value or document is nested more than 100 levels. The importer bounds the walk
   and keeps the rest. The affected payload is `not_json` or source refs use the whole source.
 - `multiple_traces`, `trace_not_found`, `missing_trace_id`: a source holds several trace ids and
-  the caller names none, the named id is absent, or a span has no trace id. Spans are not mixed.
+  the caller names none, the named id is absent, or a record has no trace id.
+- `conflicting_trace_id`: the record and its wrapper or mapped field name different traces. The
+  importer excludes that record.
 - `tool_call_without_span`: a model turn asks for a tool call id with no execution span.
 - `result_without_call`: a result has no call. No call is invented. The event is not made.
 - `call_without_result`: a call has no result. The call event stays and no result is invented.

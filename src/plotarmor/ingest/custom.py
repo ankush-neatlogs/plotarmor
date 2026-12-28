@@ -30,13 +30,15 @@ from .model import (
     parse_metric,
     parse_request,
     parse_timestamp_ms,
+    record_trace_ids,
 )
 from .source import JsonDepthError, SourceText, json_spans, raw_ref, sha256_text
-from .types import Capability, Place, Ref
+from .types import Capability, ImportContext, Place, Ref
 
 CUSTOM_TARGETS = frozenset(
     {
         "kind",
+        "trace_id",
         "timestamp",
         "tool",
         "tool_version",
@@ -208,8 +210,7 @@ def _supported_capabilities(targets: set[str]) -> set[Capability]:
     return supported
 
 
-def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Collector:
-    del context
+def read_custom(source: SourceText, context: ImportContext, paths: dict[str, str]) -> Collector:
     col = Collector(source.source_name, source.ref)
     col.supported = _supported_capabilities(set(paths))
     try:
@@ -233,22 +234,30 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
     except JsonDepthError as exc:
         spans = {}
         col.problem("too_deep", f"{exc}; source references use the whole source", source.ref)
-    if isinstance(document, list):
-        records: list[tuple[Any, str, Ref]] = []
-        for index, item in enumerate(document):
-            path = f"$[{index}]"
-            records.append((item, path, raw_ref(source.text, spans, path, source)))
-    elif isinstance(document, dict):
-        records = [(document, "$", raw_ref(source.text, spans, "$", source))]
-    else:
+    if not isinstance(document, (list, dict)):
         col.problem("malformed_custom", "custom JSON must be an object or an array of objects", source.ref)
         return col
 
-    timeline: list[tuple[int, str]] = []
-    for record, record_path, ref in records:
-        if not isinstance(record, dict):
+    records: list[tuple[str | None, Ref, dict[str, Any]]] = []
+    for index, item in enumerate(document if isinstance(document, list) else [document]):
+        path = f"$[{index}]" if isinstance(document, list) else "$"
+        ref = raw_ref(source.text, spans, path, source)
+        if not isinstance(item, dict):
             col.problem("malformed_record", "custom record must be a JSON object", ref)
             continue
+        traces = record_trace_ids(item)
+        if "trace_id" in paths:
+            mapped = _nonempty_str(_lookup(item, paths["trace_id"]))
+            if mapped is not None:
+                traces.add(mapped)
+        if len(traces) > 1:
+            col.problem("conflicting_trace_id", "custom record has conflicting trace ids; not imported", ref)
+            continue
+        records.append((next(iter(traces), None), ref, item))
+
+    timeline: list[tuple[int, str]] = []
+    for ref, record in col.select_trace(records, context.trace_id):
+        record_path = ref.position.path
 
         def get(target: str) -> Any:
             path = paths.get(target)

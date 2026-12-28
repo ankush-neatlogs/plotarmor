@@ -716,37 +716,10 @@ def read_otel(source: SourceText, context: Any) -> Collector:
                     "span id appears with different content; kept deterministic first",
                     extra.ref,
                 )
-    entries = kept
-
-    missing_trace = [entry for entry in entries if entry.trace_id is None]
-    for entry in missing_trace:
-        col.problem(
-            "missing_trace_id",
-            "span has no traceId; it is not assigned to a trace",
-            entry.ref,
-        )
-    trace_ids = sorted({entry.trace_id for entry in entries if entry.trace_id is not None})
-    requested_trace = context.trace_id
-    if requested_trace is not None:
-        if requested_trace not in trace_ids:
-            col.problem(
-                "trace_not_found",
-                f"trace id {requested_trace!r} is not in the source; trace ids: {', '.join(trace_ids) or 'none'}",
-                source.ref,
-            )
-            return col
-        entries = [entry for entry in entries if entry.trace_id == requested_trace]
-    elif len(trace_ids) > 1:
-        col.problem(
-            "multiple_traces",
-            "source has more than one trace id: "
-            + ", ".join(trace_ids)
-            + "; set context.trace_id to choose one",
-            source.ref,
-        )
-        return col
-    elif trace_ids:
-        entries = [entry for entry in entries if entry.trace_id is not None]
+    selected = col.select_trace(
+        [(entry.trace_id, entry.ref, entry) for entry in kept], context.trace_id, require_id=True
+    )
+    entries = [entry for _, entry in selected]
 
     for entry in entries:
         entry.attrs = _attributes(entry.span.get("attributes"), entry.ref, col)
