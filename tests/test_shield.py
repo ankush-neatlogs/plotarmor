@@ -418,8 +418,44 @@ class MessageTest(ShieldCase):
         self.world.behavior = twice
         self.fails()
         message = self.refused(CONFLICT, "call-2", amount_minor=1)
-        self.assertIn("There is also refund-2, which nobody asked for", message)
+        self.assertIn("For order_id order-1 the target system also shows refund-2, which no finished write", message)
         self.assertNotIn("Nothing else was sent", message)
+
+    def test_never_says_that_nothing_else_was_sent_when_something_is_there(self) -> None:
+        """The first answer came, and named only one of two refunds. Later another ticket made a third."""
+        self.world.behavior = lambda refund: (self.world.write(refund), refund)[1]
+        self.world.call()
+        message = self.refused(CONFLICT, "call-2", amount_minor=1)
+        self.assertIn("already done: refund-1 with amount_minor 5000", message)
+        self.assertIn("the target system also shows refund-2, which no finished write of this task explains", message)
+        self.assertNotIn("Nothing else", message)
+
+        self.world.behavior = lambda refund: refund
+        self.world.call("call-3", "ticket-2")
+        self.assertIn("also shows refund-2 and refund-3, which", self.refused(CONFLICT, "call-4", amount_minor=1))
+
+    def test_does_not_promise_what_it_could_not_look_up(self) -> None:
+        self.world.call()
+        self.world.unreadable = True
+        message = self.refused(CONFLICT, "call-2", amount_minor=1)
+        self.assertNotIn("Nothing else was sent", message)
+        self.assertIn("could not look", message)
+
+        self.world = World()
+        self.lost_write()
+        self.world.unreadable = True
+        message = self.refused(CONFLICT, "call-2", amount_minor=1)
+        self.assertNotIn("Call it again", message)
+        self.assertIn("Ask a person", message)
+
+    def test_a_tool_that_names_no_effect(self) -> None:
+        self.world.tool = replace(REFUND, effect_id_field=None)
+        self.world.call()
+        message = self.refused(CONFLICT, "call-2", amount_minor=1)
+        self.assertIn("already done: one write with amount_minor 5000 and currency USD. Nothing else was sent.", message)
+        self.world.write({"order_id": "order-1", "amount_minor": 5_000})
+        message = self.refused(CONFLICT, "call-3", amount_minor=1)
+        self.assertIn("also shows 2 records, and this task has a finished write for only 1 of them", message)
 
     def test_hides_what_the_owner_hides_and_what_looks_like_a_secret(self) -> None:
         schema = {"type": "object", "properties": {name: {} for name in ("order_id", "amount_minor", "api_token")}}
@@ -545,6 +581,17 @@ class ReadBackTest(ShieldCase):
         message = self.refused(UNCERTAIN, "call-3", "ticket-2")
         self.assertIn("Nobody knows yet", message)
         self.assertEqual(len(self.world.ledger), 1)
+
+    def test_many_fields_that_the_call_left_out(self) -> None:
+        """Nine content fields, and the call sends one of them."""
+        names = ["amount_minor", *(f"option_{i}" for i in range(8))]
+        schema = {"type": "object", "properties": dict.fromkeys(["order_id", *names], {})}
+        self.world.tool = replace(REFUND, input_schema=schema, content_fields=tuple(names))
+        self.world.behavior = times_out
+        self.fails()
+        self.world.ledger[0].update(dict.fromkeys(names[1:], "chosen by the tool"))
+        self.assertEqual(self.world.call("call-2")["refund_id"], "refund-1")
+        self.assertEqual(self.world.calls, 1)
 
     def test_a_field_that_the_call_left_out_may_have_any_value(self) -> None:
         self.world.behavior = times_out

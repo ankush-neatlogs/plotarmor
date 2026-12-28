@@ -218,11 +218,14 @@ def _values(effect: FoundEffect, names: Iterable[str]) -> dict[str, Any] | None:
 
 def _has_content(action: ExternalAction, effect: FoundEffect, content_sha256: str) -> bool:
     """Whether a write with this content can have made the effect. A content field that the call left
-    out was chosen by the tool, so it may have any value, but it must be there. Of an earlier call only
-    the hash is known, so this tries which fields it may have left out."""
+    out was chosen by the tool, so it may have any value, but it must be there."""
     values = _values(effect, action.content)
     if values is None:
         return False
+    if content_sha256 == action.content_sha256:
+        given = {name: value for name, value in action.content.items() if value is not None}
+        return sha256_of({name: values[name] for name in given}) == sha256_of(given)
+    # Of an earlier call with other content only the hash is known. Try which fields it may have left out.
     left_out = chain.from_iterable(combinations(values, count) for count in range(len(values) + 1))
     return any(
         sha256_of(values | dict.fromkeys(names)) == content_sha256 for names in islice(left_out, 256)

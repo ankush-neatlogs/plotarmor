@@ -22,6 +22,7 @@ from plotarmor.schema.action import normal
 # of this call, and the recorder could not find it in the text.
 _PRIVATE = re.compile("pass|secret|token|key|auth|credential|cookie", re.IGNORECASE)
 _LONGEST = 60  # characters of a value. A longer one, such as the body of an email, does not help here
+_MOST = 5  # records that are named one by one
 
 
 _Earlier = tuple[ActionRecord, Mapping[str, Any]]  # a slot, and what is known of its content
@@ -37,14 +38,11 @@ def refusal(
     """`slots` are those of this action, as far as they are known now."""
     live = [slot for slot in slots if slot.state is not ActionState.FAILED]
     earlier = [(slot, _content(action, slot, found)) for slot in live]
-    in_doubt = any(slot.state is not ActionState.DONE for slot in live)
     thing = _identity(action, tool)
-    return " ".join(
-        [
-            *_known(f"{tool.name} for {thing}", tool, earlier, in_doubt),
-            *_why(decision, action, tool, thing, earlier, in_doubt),
-        ]
-    )
+    known = _known(f"{tool.name} for {thing}", tool, earlier)
+    if any(slot.state is ActionState.DONE for slot in live):
+        known += _rest(action, tool, thing, earlier, found)
+    return " ".join([*known, *_why(decision, action, tool, thing, earlier, found is not None)])
 
 
 def write_name(slot: ActionRecord) -> str:
@@ -62,7 +60,7 @@ def not_checked(action: ExternalAction | None, tool: ToolDef) -> str:
     )
 
 
-def _known(what: str, tool: ToolDef, earlier: list[_Earlier], in_doubt: bool) -> list[str]:
+def _known(what: str, tool: ToolDef, earlier: list[_Earlier]) -> list[str]:
     done = [(slot, content) for slot, content in earlier if slot.state is ActionState.DONE]
     if not done:
         with_ = _with(tool, earlier[-1][1]) if earlier else ""
@@ -71,13 +69,37 @@ def _known(what: str, tool: ToolDef, earlier: list[_Earlier], in_doubt: bool) ->
             "Do not tell anyone that it was done or that it was not, before that is known."
         ]
     made = [f"{_effect(tool, slot)}{_with(tool, content)}" for slot, content in done]
-    out = [f"{what} is already done: {', and '.join(made)}."]
-    extra = [effect_id for slot, _ in done for effect_id in slot.extra_effect_ids]
-    if extra and _shows(tool, tool.effect_id_field):
-        out.append(f"There is also {' and '.join(extra)}, which nobody asked for: tell a person.")
-    if in_doubt:
+    return [f"{what} is already done: {', and '.join(made)}."]
+
+
+def _rest(
+    action: ExternalAction,
+    tool: ToolDef,
+    thing: str,
+    earlier: list[_Earlier],
+    found: Sequence[FoundEffect] | None,
+) -> list[str]:
+    """What there is beside the finished writes of this action. "Nothing else" may stand here only if the
+    target system has just said so: a proxy may have delivered one call twice."""
+    done = [slot for slot, _ in earlier if slot.state is ActionState.DONE]
+    named = {slot.effect_id for slot in done}
+    there = [effect.effect_id for effect in found or ()] + [id for slot in done for id in slot.extra_effect_ids]
+    others = [effect_id for effect_id in dict.fromkeys(there) if effect_id not in named]
+    nameless = sum(slot.effect_id is None for slot in done)
+    out = []
+    if len(others) > nameless:
+        shown = _shows(tool, tool.effect_id_field) and len(others) <= _MOST
+        listed = " and ".join(others) if shown else f"{len(others)} {'more ' if named - {None} else ''}records"
+        if nameless:
+            whose = f"and this task has a finished write for only {nameless} of them"
+        else:
+            whose = "which no finished write of this task explains"
+        out.append(f"For {thing} the target system also shows {listed}, {whose}. Say that too, and ask a person.")
+    if len(done) < len(earlier):
         out.append("An earlier call may have done it once more, and nobody knows yet. Say that, and no more.")
-    elif not extra:
+    elif found is None:
+        out.append("PlotArmor knows of nothing else that this task has sent, but could not look.")
+    elif not out:
         out.append("Nothing else was sent. Say exactly that to whoever asked for it.")
     return out
 
@@ -88,8 +110,9 @@ def _why(
     tool: ToolDef,
     thing: str,
     earlier: list[_Earlier],
-    in_doubt: bool,
+    can_look: bool,
 ) -> list[str]:
+    in_doubt = any(slot.state is not ActionState.DONE for slot, _ in earlier)
     if decision is Decision.REFUSE_CONFLICT:
         differs = [
             name
@@ -97,10 +120,10 @@ def _why(
             if any(name in content and normal(content[name]) != value for _, content in earlier)
         ]
         out = [f"This call did not run, because it has another {' and '.join(differs) or _or(action.content)}."]
-        if in_doubt and tool.read_back is not None:
+        if in_doubt and can_look:
             out.append(
                 "Do not try other values. Call it again with the same values as the first time: then PlotArmor "
-                "finds out what happened, and nothing is done twice."
+                "looks once more, and does it if it was not done. Nothing is done twice."
             )
         elif in_doubt:
             out += ["Do not try again with other values.", _ask(thing, earlier)]
