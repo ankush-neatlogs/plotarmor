@@ -11,7 +11,7 @@ from plotarmor.receipts.values import Field, FieldKind
 from plotarmor.schema import ClaimType, Record, sha256_of
 
 # Changes whenever the same message could be read in another way.
-READER = "rules/2"
+READER = "rules/3"
 
 
 @dataclass(frozen=True, slots=True)

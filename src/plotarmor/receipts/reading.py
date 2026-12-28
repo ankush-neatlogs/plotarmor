@@ -20,6 +20,7 @@ from plotarmor.receipts.values import Found, find
 from plotarmor.schema import Quote, Record
 from plotarmor.schema.base import FreeText
 
+UNREAD_HEADING = "It follows a heading that no rule can read."
 MAX_RECORDS = 1_000  # the referee takes no more claims or texts in one run
 MAX_SENTENCE = 600  # characters. Nobody claims something in a longer one
 
@@ -226,9 +227,7 @@ _HAVE = "(?:have|has|had)"
 _BE = "(?:is|are|was|were|(?:have|has) been)"
 # What happened before the run is not in its records, so only "I did not" is held against them. "It
 # was not refunded" may be why the agent refunded it.
-_I_DID_NOT = (
-    "(?:(?:(?:have|could|did) not|was unable to|were unable to|never|have never)(?: yet)?(?: been able to)?)"
-)
+_I_DID_NOT = "(?:(?:(?:have|could|did) not|was unable to|were unable to|never|have never)(?: yet)?(?: been able to)?)"
 _NOT = (
     "(?:(?:have|has|could|can|did|do|does|was|were|is|are|will) not(?: yet)?(?: been)?(?: able to)?"
     "|(?:was|am|were|are) (?:still )?unable to|never|have never)"
@@ -425,15 +424,13 @@ def read_message(message: str, rules: Sequence[ClaimRule]) -> Reading:
         if listed is not None:
             item = _item(message, start, end, listed[1])
             if item is not None:
-                parts[listed[0]] = _part(
-                    message, _Piece(*_span(parts[listed[0]]), None, "a list heading"), by
-                )
+                parts[listed[0]] = _part(message, _Piece(*_span(parts[listed[0]]), None, "a list heading"), by)
                 parts.append(_part(message, item, by))
                 continue
             listed = None
         pieces = None if doubted else _pieces(message, start, end, compiled)
         if pieces is None:
-            why = "It follows a heading that no rule can read." if doubted else _why(text)
+            why = UNREAD_HEADING if doubted else _why(text)
             parts.append(unread(message, start, end, why, by))
             # The next line may belong to an unread one that ends without a full stop.
             doubted = doubted or heads or not text.rstrip().rstrip('*_`)"”').endswith((".", "!", "?"))
@@ -523,9 +520,7 @@ def _clause(message: str, start: int, end: int, rules: Sequence[_Compiled]) -> _
     form = read[0][1]
     if any(item[1] is not form for item in read):
         return None
-    alone = read[0][3].partition(" ")[0] in ("i", "we", "you", "your", "the", "a", "an") or (
-        read[0][3].startswith("<")
-    )
+    alone = read[0][3].partition(" ")[0] in ("i", "we", "you", "your", "the", "a", "an") or (read[0][3].startswith("<"))
     claims = tuple(claim for item in read for claim in item[2])
     why = {
         _Form.DONE: "a statement that something was done",
@@ -577,9 +572,7 @@ def _item(message: str, start: int, end: int, compiled: _Compiled) -> _Piece | N
     found = find(text, compiled.rule.fields)
     if not compiled.forms[_Form.ITEM].fullmatch(_normal(text, found)):
         return None
-    return _Piece(
-        start, end, _Form.DONE, "an item of a list of what was done", claims_of(compiled.rule, found)
-    )
+    return _Piece(start, end, _Form.DONE, "an item of a list of what was done", claims_of(compiled.rule, found))
 
 
 def _counted(rule: ClaimRule, found: Sequence[Found], normal: str) -> Claim | None:
@@ -587,9 +580,7 @@ def _counted(rule: ClaimRule, found: Sequence[Found], normal: str) -> Claim | No
     if len({item.field for item in found}) < len(found):
         return None  # "$50 in total for order-7 and order-8"
     claim = claims_of(rule, found)[0]
-    often = re.search(
-        rf"\b(?:({'|'.join(_TIMES)})|({'|'.join(_HOW_MANY)}) (?:separate )?{_any(rule.plurals)})", normal
-    )
+    often = re.search(rf"\b(?:({'|'.join(_TIMES)})|({'|'.join(_HOW_MANY)}) (?:separate )?{_any(rule.plurals)})", normal)
     if often is None:
         return replace(claim, total=True) if claim.adds_up else None
     if claim.tool is None and (rule.claim.tool is None or found or not often[2]):
@@ -653,9 +644,7 @@ def to_claim(rule: ClaimRule, values: dict[str, Any], *, complete: bool | None =
     kind = rule.claim
     subject = {name: values[name] for name in kind.subject_fields if values.get(name) is not None}
     asserts = {name: values[name] for name in kind.assert_fields if name in values}
-    unknown: dict[str, Any] = {
-        name: None for name in kind.subject_fields if name in values and name not in subject
-    }
+    unknown: dict[str, Any] = {name: None for name in kind.subject_fields if name in values and name not in subject}
     if rule.high_risk if complete is None else complete:
         unknown |= {name: None for name in rule.names if name not in values}
     stated = {name: value for name, value in asserts.items() if value is not None}
@@ -663,9 +652,7 @@ def to_claim(rule: ClaimRule, values: dict[str, Any], *, complete: bool | None =
     subject = subject or {name: value for name, value in stated.items() if name not in adds_up} or stated
     if kind.tool is None or not subject:
         return Claim("claim", kind.type, "text", None, {}, {})
-    return Claim(
-        "claim", kind.type, "text", kind.tool, subject, {**(asserts or subject), **unknown}, adds_up=adds_up
-    )
+    return Claim("claim", kind.type, "text", kind.tool, subject, {**(asserts or subject), **unknown}, adds_up=adds_up)
 
 
 # --- Why nobody could read it --------------------------------------------------------------------------

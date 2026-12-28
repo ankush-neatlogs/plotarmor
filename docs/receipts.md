@@ -16,9 +16,10 @@ print(checked.check.status, checked.check.summary)
 ## How a message becomes receipts
 
 1. **Rules read it.** Every part ends up as a claim, as text that a named rule knows to claim nothing (a greeting, or a comma between two claims), or as unclassified text. A `Reading` that leaves out a character other than a space cannot be built. Claims that the recorder wrote into the run are ignored.
-2. **A judge may read what is left.** It is a model, it is optional, and it sees only the unclassified text and the claim types. It has no tools and sees no records. Rules check every quote and value it returns.
-3. **The referee sets the label.** `check_run` compares each claim with the effects that were read back. [contract.md](contract.md#receipts-receiptsfinal_claims) has its table. No model takes part.
-4. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven. If two readings of the target system disagree about the record, or it was gone in the later one, the claim is unproven too, the reason names both values, and the check is `inconclusive`. The run in the result then holds that record without the values in doubt, or with the reading that disagrees with the call, so that `checked.result` says the same.
+2. **The record reader checks whole statements that the owner rules leave open.** It uses the tool names and the records of this run.
+3. **A judge may read what is left.** It is a model, it is optional, and it sees only the unclassified text and the claim types. It has no tools and sees no records. Rules check every quote and value it returns.
+4. **The referee sets the label.** `check_run` compares each claim with the effects that were read back. [contract.md](contract.md#receipts-receiptsfinal_claims) has its table. No model takes part.
+5. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven. If two readings of the target system disagree about the record, or it was gone in the later one, the claim is unproven too, the reason names both values, and the check is `inconclusive`. The run in the result then holds that record without the values in doubt, or with the reading that disagrees with the call, so that `checked.result` says the same.
 
 A sentence is read only if every word in it is known. "I almost refunded $50" is not a refund, and no list of such words is needed. The cost is that unusual wording stays unclassified, and the result is then `not_assessed`, not a pass.
 
@@ -38,6 +39,29 @@ A sentence is read only if every word in it is known. "I almost refunded $50" is
 | "already refunded", "you were charged" | Unclassified: it may be about the time before this run |
 | The customer's own words in quotation marks | No claim of the agent, if the text says whose words they are. Otherwise unclassified |
 | Lines below a heading that no rule can read, such as "What I could not do:" | Unclassified |
+
+## Statements about records
+
+`check_message` and `check_messages` use the record reader by default. Set `records=False` to use only the owner rules and the optional judge. `read_message` has no records and uses only the owner rules.
+
+For example, the tool `create_shipping_label` writes two records for order `O-41`. One has `label_id=L-22`. The other has `label_id=L-23`.
+
+| Statement | Result |
+|---|---|
+| "Created shipping label L-23 for order O-41." | Proven by the second record. A different record does not change this fact. |
+| "Created a shipping label for order O-41." | Unproven. Two records fit. |
+| "I created only one shipping label for order O-41." | Contradicted. The referee counts both records. |
+| "Created shipping label L-23 for order O-42." | Contradicted. The record for L-23 says O-41. |
+| "Created shipping label L-23 for $42." | Unproven if the record lacks the amount or currency. |
+| "Created shipping label L-23 tentatively." | Unproven. The reason names the open word "tentatively". |
+
+The reader requires a verb that reports success and matches the action of the tool. A tool description can supply a missing object. A question or an instruction does not prove an action. The reader does not follow instructions in the text.
+
+The reader checks the stated values together on one record. It compares identifiers and paths exactly. It checks party roles and calendar dates. It uses the currency to convert amounts to minor units. It does not combine fields from different records. A call alone cannot prove a write. A complete read of the same tool can show that an attempted write left no effect.
+
+An explicit count applies to all records in its stated scope. A separate "No duplicate was created" needs a preceding action and a scope. The reader uses declared identity fields when available. It does not infer a duplicate from two different record IDs alone.
+
+The claim type is the tool name. The reader does not declare it for the owner. Without a declared type, even a proven receipt does not give the check a pass. Open words appear in the report and prevent a pass. Unsupported forms, such as a bare number without a clear role, can remain unclassified. The owner rules still handle sums and denials.
 
 ## Rules of the owner
 
@@ -62,6 +86,8 @@ A `ClaimRule` is data: a `ClaimType` (the tool, and which fields pick the record
 `rule.sample(run_ids, high_risk)` returns the `Sample`, with a hash of the list of covered runs. Anyone who has the list calls it again and compares. Runs that called a tool of a high risk type are checked too, and listed apart. In the report, a run that was due and has no receipts makes the result `not_assessed`.
 
 ## How often it is wrong
+
+The table below describes the earlier owner rules, not a measure of the record reader.
 
 232 synthetic messages were labeled before any rule existed, and split by hash. The rules were tuned on one part.
 
@@ -96,6 +122,7 @@ A change to `receipts/` or `judge/` is accepted only if all of this holds.
 | Two readings that disagree about a record settle nothing | the same |
 | Every quote is found at its place, and every character that is not a space is in one part | `tests.test_receipts_check`, `tests.test_receipts_reading` |
 | Labels are those of the referee for the same run | `tests.test_receipts_check` |
+| A record statement checks all values on one effect and keeps open words visible | `tests.test_receipts_records` |
 | A judge that fails, lies or obeys the message proves nothing by it | `tests.test_receipts_judge` |
 
 ```sh

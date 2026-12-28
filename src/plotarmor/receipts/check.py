@@ -11,13 +11,25 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from plotarmor import __version__
-from plotarmor.contract import Claim, ContractError, Evidence, Label, Receipt, Run, RunResult, Source, Status
+from plotarmor.contract import (
+    Claim,
+    ContractError,
+    Effect,
+    Evidence,
+    Label,
+    Receipt,
+    Run,
+    RunResult,
+    Source,
+    Status,
+)
 from plotarmor.engine import check_run
 from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget
 from plotarmor.receipts.judged import JudgeRecord, JudgeState, ask_judge
-from plotarmor.receipts.reading import Reading, read_message
+from plotarmor.receipts.reading import Part, Reading, read_message
 from plotarmor.receipts.readings import Clash, find_clashes
+from plotarmor.receipts.records import READER, is_open, read_by_records
 from plotarmor.receipts.rules import ClaimRule
 from plotarmor.schema import (
     Check,
@@ -62,11 +74,13 @@ def check_message(
     rules: Sequence[ClaimRule],
     judge: Judge | None = None,
     budget: Budget = Budget(),  # noqa: B008 - it is frozen
+    *,
+    records: bool = True,
 ) -> MessageCheck:
     """`run` is `to_run(events)`. Claims and unclassified text that it already holds are replaced.
 
-    A type is required if `run.policy` declares it or its rule says high risk. A record that was read
-    back twice with different values settles nothing.
+    Unless records is False, the record reader tries whole statements the owner rules left open.
+    A record that was read back twice with different values settles nothing.
     """
     events = list(events)
     run, clashes = find_clashes(run, events)
@@ -75,18 +89,16 @@ def check_message(
     if log.message_id is None or run.final_message is None:
         run = replace(run, final_message=None, claims=None, unclassified_text=())
         result = check_run(run)
-        return MessageCheck(
-            run, result, None, JudgeRecord(JudgeState.NOT_NEEDED), (), _check(result, (), log)
-        )
-    reading, asked = ask_judge(read_message(run.final_message, rules), rules, judge, budget)
+        return MessageCheck(run, result, None, JudgeRecord(JudgeState.NOT_NEEDED), (), _check(result, (), log))
+    reading = read_message(run.final_message, rules)
+    if records and reading.unclassified:
+        reading = read_by_records(reading, run, rules, _descriptions(run, events), log.complete_tools(), log.disputed)
+    reading, asked = ask_judge(reading, rules, judge, budget)
     run = with_claims(run, reading)
     result = check_run(run)
     read_by = {claim.id: part for part in reading.parts for claim in part.claims}
     claims = {claim.id: claim for claim in run.claims or ()}
-    receipts = tuple(
-        log.receipt(claims[r.claim_id], r, read_by[r.claim_id].quote, read_by[r.claim_id].read_by)
-        for r in result.receipts
-    )
+    receipts = tuple(log.receipt(claims[r.claim_id], r, read_by[r.claim_id]) for r in result.receipts)
     return MessageCheck(run, result, reading, asked, receipts, _check(result, receipts, log))
 
 
@@ -94,8 +106,22 @@ def with_claims(run: Run, reading: Reading) -> Run:
     """The run with what was read in its message, for `check_run`."""
     if run.final_message != reading.message:
         raise ContractError("reading.message", "is not the final message of the run")
-    texts = tuple(part.quote.text for part in reading.unclassified)
+    texts = tuple(part.quote.text for part in reading.parts if is_open(part))
     return Run.from_dict(replace(run, claims=reading.claims, unclassified_text=texts).to_dict())
+
+
+def _descriptions(run: Run, events: Iterable[Event]) -> dict[str, str]:
+    """What each tool of the run says that it does, where its schema holds a description."""
+    found: dict[str, str] = {}
+    for event in events:
+        body = event.body
+        if event.run_id != run.run_id or not isinstance(body, (RunStarted, ToolAdded)):
+            continue
+        for tool in body.tools if isinstance(body, RunStarted) else (body.tool,):
+            text = tool.input_schema.get("description")
+            if isinstance(text, str):
+                found[tool.name] = text
+    return found
 
 
 def _required(run: Run, rules: Sequence[ClaimRule]) -> tuple[str, ...]:
@@ -113,6 +139,7 @@ class _Log:
         self._run, self._clashes = run, clashes
         self._events: dict[tuple[str, int], tuple[Event, dict[str, Any]]] = {}
         self._effects: dict[str, tuple[Event, int]] = {}
+        self.disputed: list[Effect] = []
         self._reads: dict[str, Event] = {}  # for each tool, the last event that read it back
         self._calls: dict[str, Event] = {}
         self._results: dict[str, Event] = {}
@@ -129,6 +156,8 @@ class _Log:
             if isinstance(body, EffectsRead) and own:
                 self._reads |= dict.fromkeys(body.tools, event)
                 for i, effect in enumerate(body.effects):
+                    if effect.id in clashes and clashes[effect.id].tool == effect.tool:
+                        self.disputed.append(effect)
                     same = known.get(effect.id)
                     if same is not None and same.tool == effect.tool and _holds(effect.fields, same.fields):
                         self._effects[effect.id] = (event, i)
@@ -142,10 +171,26 @@ class _Log:
                 self._tools[body.tool.name] = (event, "body.tool")
             elif isinstance(body, Message) and own and body.final:
                 # What the run holds must be what was recorded, and all of it.
-                whole = (
-                    body.content.state is PayloadState.COMPLETE and body.content.value == run.final_message
-                )
+                whole = body.content.state is PayloadState.COMPLETE and body.content.value == run.final_message
                 self._message, self.message_id = (event, body.message_id) if whole else (None, None)
+
+    def complete_tools(self) -> set[str]:
+        """Uniqueness and counts need all effects of this tool, not just one record that fits."""
+        expected: dict[str, set[str]] = {}
+        for effect in self._run.effects or ():
+            expected.setdefault(effect.tool, set()).add(effect.id)
+        disputed: dict[str, set[str]] = {}
+        for record in self.disputed:
+            disputed.setdefault(record.tool, set()).add(record.id)
+        complete = set()
+        for tool, event in self._reads.items():
+            body = event.body
+            if isinstance(body, EffectsRead):
+                stored = {e.id for e in body.effects if e.tool == tool}
+                stable = stored - disputed.get(tool, set())
+                if stable == expected.get(tool, set()) - disputed.get(tool, set()) and stable <= self._effects.keys():
+                    complete.add(tool)
+        return complete
 
     def _ref(self, event: Event | None, path: str, quote: Quote | None = None) -> EvidenceRef | None:
         if event is None:
@@ -154,9 +199,7 @@ class _Log:
         if key not in self._events:
             self._events[key] = (event, event.to_dict())
         try:
-            return EvidenceRef.to(
-                event.run_id, RecordType.EVENT, str(event.seq), self._events[key][1], path, quote
-            )
+            return EvidenceRef.to(event.run_id, RecordType.EVENT, str(event.seq), self._events[key][1], path, quote)
         except ContractError:
             return None  # it was not stored, or its name cannot be written as a path
 
@@ -191,8 +234,14 @@ class _Log:
                 return clash
         return None
 
-    def receipt(self, claim: Claim, receipt: Receipt, quote: Quote, read_by: str) -> ClaimReceipt:
+    def receipt(self, claim: Claim, receipt: Receipt, part: Part) -> ClaimReceipt:
+        quote, read_by = part.quote, part.read_by
         found = [self.find(item, claim.tool) for item in receipt.evidence]
+        if read_by == READER and claim.tool is not None:
+            # Even with records of other tools, a count or an absence rests on this tool's read.
+            if claim.count is not None or not any(e.tool == claim.tool for e in self._run.effects or ()):
+                event = self._reads.get(claim.tool)
+                found = [self._ref(event, "body.tools"), self._ref(event, "body.effects")]
         clash = self._clash(claim, receipt) if receipt.label is Label.UNPROVEN else None
         if clash is not None:
             self.in_doubt.add(claim.id)
@@ -200,6 +249,8 @@ class _Log:
         records = list(dict.fromkeys(_key(ref) for ref in found if ref is not None))
         by_key = {_key(ref): ref for ref in found if ref is not None}
         label, reason = receipt.label, clash.text if clash is not None else receipt.reason
+        if label is Label.UNPROVEN and is_open(part):
+            reason = part.why
         source = self.quoted(quote)
         if label is not Label.UNPROVEN and (not records or source is None):
             # The run says so, but nothing that was stored shows it.

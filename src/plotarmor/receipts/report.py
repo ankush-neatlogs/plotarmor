@@ -12,6 +12,7 @@ from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget, JudgeFailed
 from plotarmor.receipts.check import MessageCheck, check_message
 from plotarmor.receipts.judged import JudgeState
+from plotarmor.receipts.records import is_open
 from plotarmor.receipts.rules import READER, ClaimRule
 from plotarmor.schema import (
     Check,
@@ -59,7 +60,8 @@ def report(
             OpenText(item.run.run_id, part.quote, part.why)
             for item in items
             if item.reading is not None
-            for part in item.reading.unclassified
+            for part in item.reading.parts
+            if is_open(part)
         ),
         costs,
         sum(known) if len(known) == len(costs) else None,
@@ -90,11 +92,12 @@ def check_messages(
     budget: Budget = Budget(),  # noqa: B008 - it is frozen
     *,
     max_microusd: int = 0,
+    records: bool = True,
 ) -> list[MessageCheck]:
     """Check many runs with one budget for the judge, one after the other. When what is left does not
     cover one more text, the rest stays unclassified. The same text is asked about once."""
     shared = None if judge is None else _Shared(judge, max_microusd)
-    return [check_message(run, events, rules, shared, budget) for run, events in runs]
+    return [check_message(run, events, rules, shared, budget, records=records) for run, events in runs]
 
 
 class _Shared:
@@ -105,9 +108,7 @@ class _Shared:
     def split(self, request: JudgeInput) -> JudgeOutput:
         key = request.digest()
         if (known := self._known.get(key)) is not None:
-            free = replace(
-                known.usage, input_tokens=0, output_tokens=0, cached_input_tokens=0, cost_microusd=0
-            )
+            free = replace(known.usage, input_tokens=0, output_tokens=0, cached_input_tokens=0, cost_microusd=0)
             return replace(known, usage=free)
         if request.max_microusd > self._left:
             raise JudgeFailed("budget", "The budget of the batch is used up.")

@@ -1,6 +1,6 @@
 """The judge: what it is asked, what is taken over from its answer, and what happens when it fails.
 
-The model is always scripted. Nothing here calls a real one.
+The model is always scripted. Nothing here calls a real one. These tests use the default readers.
 """
 
 from __future__ import annotations
@@ -26,9 +26,7 @@ from plotarmor.receipts import (
 from plotarmor.schema import JudgeCost, JudgeInput, JudgeOutput, ModelPrice, PriceTable
 from tests.receipts_support import R50, recorded, refund
 
-PRICES = PriceTable(
-    "test", {"small": ModelPrice(1_000_000, 2_000_000), "large": ModelPrice(5_000_000, 9_000_000)}
-)
+PRICES = PriceTable("test", {"small": ModelPrice(1_000_000, 2_000_000), "large": ModelPrice(5_000_000, 9_000_000)})
 BUDGET = Budget(max_output_tokens=100, max_microusd=50_000, timeout_ms=5_000)
 ODD = "I went and popped $50.00 back your way for order-1042."
 WHOLE = {
@@ -66,9 +64,7 @@ class Scripted:
         return Response(answer if isinstance(answer, str) else json.dumps({"claims": answer}))
 
 
-def judge_of(
-    *answers: Any, models: tuple[str, ...] = ("small",), limit: int = 100
-) -> tuple[ModelJudge, Scripted]:
+def judge_of(*answers: Any, models: tuple[str, ...] = ("small",), limit: int = 100) -> tuple[ModelJudge, Scripted]:
     client = Scripted(*answers)
     return ModelJudge([JudgeModel(name, client, limit) for name in models], PRICES), client
 
@@ -104,6 +100,15 @@ class JudgeTest(unittest.TestCase):
         ]:
             with self.subTest(records):
                 self.assertEqual(state(check(ODD, judge_of([WHOLE])[0], records)), ([label], 0))
+
+    def test_the_owner_can_use_the_judge_without_record_rules(self) -> None:
+        text = "Created invoice INV-71."
+        row = {"tool": "create_invoice", "fields": {"invoice_id": "INV-71"}}
+        judge, client = judge_of([])
+        runs = [recorded(text, [row])]
+        (checked,) = check_messages(runs, DEFAULT_RULES, judge, BUDGET, records=False, max_microusd=100_000)
+        self.assertEqual(len(client.requests), 1)
+        self.assertEqual(state(checked), ([], 1))
 
     def test_it_is_not_asked_when_rules_read_everything(self) -> None:
         judge, client = judge_of()
@@ -223,7 +228,8 @@ class FailureTest(unittest.TestCase):
 
     def test_budget(self) -> None:
         judge, client = judge_of([WHOLE])
-        poor = check_message(*recorded(ODD, [R50]), DEFAULT_RULES, judge, replace(BUDGET, max_microusd=500))
+        budget = replace(BUDGET, max_microusd=500)
+        poor = check_message(*recorded(ODD, [R50]), DEFAULT_RULES, judge, budget)
         self.assertIn("budget", poor.judge.why)
         self.assertEqual(client.requests, [])
         self.failed(judge_of([WHOLE], limit=101)[0], "budget")
@@ -242,9 +248,7 @@ class FailureTest(unittest.TestCase):
 
         judge = ModelJudge([JudgeModel("small", Hangs(), 100)] * 2, PRICES)
         try:
-            checked = check_message(
-                *recorded(ODD, [R50]), DEFAULT_RULES, judge, replace(BUDGET, timeout_ms=50)
-            )
+            checked = check_message(*recorded(ODD, [R50]), DEFAULT_RULES, judge, replace(BUDGET, timeout_ms=50))
         finally:
             release.set()
         self.assertIn("timeout", checked.judge.why)
@@ -267,9 +271,7 @@ class FailureTest(unittest.TestCase):
         good, _ = judge_of([WHOLE], [WHOLE])
         self.failed(Other(crash), "RuntimeError")
         self.failed(Other(lambda request: None), "failed")
-        self.failed(
-            Other(lambda request: replace(good.split(request), input_sha256="0" * 64)), "another text"
-        )
+        self.failed(Other(lambda request: replace(good.split(request), input_sha256="0" * 64)), "another text")
 
 
 class BatchTest(unittest.TestCase):
