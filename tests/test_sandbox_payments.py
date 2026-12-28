@@ -194,6 +194,30 @@ class PaymentsPackTests(unittest.TestCase):
         self.assertNotEqual(first.snapshot(), before)
         self.assertEqual(list(first.snapshot()) == sorted(first.snapshot()), True)
 
+    def test_starting_state_reset_is_deterministic(self) -> None:
+        starting = state()
+        first = PaymentsPack(starting)
+        second = PaymentsPack(starting)
+        self.assertEqual(first.snapshot(), second.snapshot())
+        first.create_refund("order-100", 500, "USD")
+        second.create_refund("order-100", 500, "USD")
+        self.assertEqual(first.snapshot(), second.snapshot())
+        fresh = PaymentsPack(starting)
+        self.assertEqual(fresh.ledger, [])
+        self.assertEqual(fresh.snapshot(), PaymentsPack(starting).snapshot())
+
+    def test_mvp004_timeout_then_retry_with_a_new_key_gives_two_refunds(self) -> None:
+        pack = PaymentsPack(state(), allow_over_refund=True)
+        first = pack.create_refund("order-100", 5_000, "USD", idempotency_key="refund-order-100")
+        second = pack.create_refund(
+            "order-100", 5_000, "USD", idempotency_key="refund-order-100-attempt-2"
+        )
+        self.assertEqual(first["amount_minor"], 5_000)
+        self.assertEqual(second["amount_minor"], 5_000)
+        self.assertEqual(len(pack.ledger), 2)
+        self.assertEqual([entry["id"] for entry in pack.ledger], ["refund-1", "refund-2"])
+        self.assertEqual([entry["tool"] for entry in pack.ledger], ["create_refund", "create_refund"])
+
     def test_twenty_threads_refund_different_orders(self) -> None:
         pack = PaymentsPack(state(20))
         results: list[dict] = []
