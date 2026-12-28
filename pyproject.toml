@@ -13,6 +13,12 @@ classifiers = ["Private :: Do Not Upload"]
 
 [project.optional-dependencies]
 sign = ["cryptography>=43"]
+# The service and its Postgres stores. The client in plotarmor.client needs none of this.
+service = [
+    "fastapi>=0.115,<1",
+    "psycopg[binary,pool]>=3.2,<4",
+    "uvicorn>=0.34,<1",
+]
 
 [project.scripts]
 plotarmor = "plotarmor.cli:main"
@@ -26,9 +32,12 @@ packages = ["src/plotarmor"]
 [dependency-groups]
 dev = [
     "cryptography>=43",
+    "fastapi>=0.115,<1",
     "mypy==2.5.0",
     "pip-audit==2.9.0",
+    "psycopg[binary,pool]>=3.2,<4",
     "ruff==0.17.8",
+    "uvicorn>=0.34,<1",
 ]
 
 [tool.ruff]
