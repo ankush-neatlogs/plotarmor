@@ -92,7 +92,7 @@ def _validate_strings(value: Any) -> None:
 
 def _lines(path: Path) -> list[str]:
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError) as exc:
         raise _Invalid(str(exc)) from None
     if text and not text.endswith("\n"):

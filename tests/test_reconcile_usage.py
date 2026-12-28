@@ -327,6 +327,67 @@ class ReconcileUsageTest(unittest.TestCase):
         self.assertIn("invalid_ledger_record", self.codes(report))
         self.assertEqual(report["counts"]["matched"], 0)
 
+    def test_raw_carriage_return_does_not_split_records(self) -> None:
+        ledger_text = "".join(
+            json.dumps(row, separators=(",", ":")) + "\n" for row in (reserve(), settle())
+        )
+        with self.subTest("ledger raw CR separator"):
+            broken = ledger_text.replace("\n", "\r", 1)
+            code, report, _ = self.run_tool(broken, [usage()])
+            self.assertEqual(code, 1)
+            self.assertIn("invalid_ledger_record", self.codes(report))
+            self.assertEqual(report["counts"]["matched"], 0)
+
+        ledger = [reserve("r1"), settle("r1"), reserve("r2"), settle("r2")]
+        provider = [usage("response-1", "r1"), usage("response-2", "r2")]
+        provider_text = "".join(
+            json.dumps(row, separators=(",", ":")) + "\n" for row in provider
+        )
+        with self.subTest("usage raw CR separator"):
+            broken = provider_text.replace("\n", "\r", 1)
+            code, report, _ = self.run_tool(ledger, broken)
+            self.assertEqual(code, 1)
+            self.assertIn("invalid_provider_record", self.codes(report))
+            self.assertEqual(report["counts"]["matched"], 0)
+
+    def test_bare_trailing_carriage_return_is_not_a_newline(self) -> None:
+        ledger_text = "".join(
+            json.dumps(row, separators=(",", ":")) + "\n" for row in (reserve(), settle())
+        )
+        provider_text = json.dumps(usage(), separators=(",", ":")) + "\n"
+        with self.subTest("ledger ends with bare CR"):
+            broken = ledger_text[:-1] + "\r"
+            code, report, _ = self.run_tool(broken, [usage()])
+            self.assertEqual(code, 1)
+            self.assertIn("invalid_ledger_file", self.codes(report))
+            self.assertEqual(report["counts"]["matched"], 0)
+        with self.subTest("usage ends with bare CR"):
+            broken = provider_text[:-1] + "\r"
+            code, report, _ = self.run_tool([reserve(), settle()], broken)
+            self.assertEqual(code, 1)
+            self.assertIn("invalid_usage_file", self.codes(report))
+            self.assertEqual(report["counts"]["matched"], 0)
+
+    def test_lf_and_valid_crlf_jsonl_are_accepted(self) -> None:
+        ledger_rows = [reserve(), settle()]
+        provider_rows = [usage()]
+        with self.subTest("LF for both files"):
+            code, report, _ = self.run_tool(ledger_rows, provider_rows)
+            self.assertEqual(code, 0)
+            self.assertIs(report["ok"], True)
+            self.assertEqual(report["counts"]["matched"], 1)
+        ledger_crlf = "".join(
+            json.dumps(row, separators=(",", ":")) + "\r\n" for row in ledger_rows
+        )
+        provider_crlf = "".join(
+            json.dumps(row, separators=(",", ":")) + "\r\n" for row in provider_rows
+        )
+        with self.subTest("CRLF for both files"):
+            code, report, _ = self.run_tool(ledger_crlf, provider_crlf)
+            self.assertEqual(code, 0)
+            self.assertIs(report["ok"], True)
+            self.assertEqual(report["counts"]["matched"], 1)
+
     def test_cost_outside_finite_range_fails_closed(self) -> None:
         budget = {**BUDGET, "in": sys.float_info.max}
         ledger = [reserve(request_bytes=1_000_000, budget=budget)]
