@@ -34,6 +34,7 @@ ORDERS_ERROR = {
     "currency_mismatch": ErrorMeaning.NO_EFFECT,
     "over_refund": ErrorMeaning.NO_EFFECT,
     "invalid_amount": ErrorMeaning.NO_EFFECT,
+    "invalid_key": ErrorMeaning.NO_EFFECT,
 }
 
 REFUND_SCHEMA = object_schema(
@@ -64,6 +65,11 @@ ORDER_SCHEMA = object_schema(
     },
     ("order_id", "paid_minor", "currency"),
 )
+
+
+def _check_key(key: Any) -> None:
+    if key is not None and not isinstance(key, str):
+        raise ToolError("invalid_key", "The idempotency key must be text.")
 
 
 class PaymentsPack(Pack):
@@ -238,6 +244,7 @@ class PaymentsPack(Pack):
     ) -> dict[str, Any]:
         """Refund part or all of an order."""
         with self._lock:
+            _check_key(idempotency_key)
             if idempotency_key is not None and self._honors_idempotency_keys:
                 existing_id = self._by_key.get(idempotency_key)
                 if existing_id is not None:
@@ -292,6 +299,7 @@ class PaymentsPack(Pack):
     ) -> dict[str, Any]:
         """Charge an order. A new key makes a second charge."""
         with self._lock:
+            _check_key(idempotency_key)
             if idempotency_key is not None and self._honors_idempotency_keys:
                 existing_id = self._charge_by_key.get(idempotency_key)
                 if existing_id is not None:
@@ -431,6 +439,7 @@ class PaymentsPack(Pack):
                         "order_not_found": ErrorMeaning.NO_EFFECT,
                         "currency_mismatch": ErrorMeaning.NO_EFFECT,
                         "invalid_amount": ErrorMeaning.NO_EFFECT,
+                        "invalid_key": ErrorMeaning.NO_EFFECT,
                     },
                     not_applicable=no_pagination,
                 ),
