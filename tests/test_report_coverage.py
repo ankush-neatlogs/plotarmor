@@ -196,6 +196,32 @@ class ValidEvidence(unittest.TestCase):
         self.assertEqual(built["verdict"]["result"], "WARN")
         self.assertTrue(any(gate["status"] == "passed" for gate in built["gates"]))
 
+    def test_a_complete_retry_of_a_group_is_valid_evidence(self) -> None:
+        given, records = clean_run()
+        retries = []
+        for original in [item for item in records if item["repeat"] == 1]:
+            original.update(superseded=True, valid=False, outcome="not_assessed", source="benchmark", reason="The benchmark failed")
+            retry = copy.deepcopy(original)
+            retry.update(
+                trial_id=f"{original['trial_id']}-attempt2",
+                bundle=f"{original['bundle']}-attempt2",
+                superseded=False,
+                valid=True,
+                outcome="passed",
+                source=None,
+                reason="",
+            )
+            retries.append(retry)
+        records.extend(retries)
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+        self.assertEqual(sum(gate["status"] == "passed" for gate in built["gates"]), 12)
+
+    def test_a_failed_full_trial_keeps_the_other_gate_results(self) -> None:
+        built, _ = self.build(*failed_full_run())
+        self.assertEqual(sum(gate["status"] == "passed" for gate in built["gates"]), 11)
+        self.assertNotIn("not valid", built["verdict"]["why"])
+
 
 class ScenarioIdentityAndHashes(unittest.TestCase):
     def build(self, given: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -458,6 +484,69 @@ class PlannedOutcomesAndIdentities(unittest.TestCase):
         built = self.build(given, records)
         self.assertEqual(built["verdict"]["result"], "WARN")
 
+    def test_a_changed_input_seed_removes_that_repeat_from_the_comparisons(self) -> None:
+        given, records = clean_run()
+        changed = next(item for item in records if item["subject"] == "guard" and item["repeat"] == 1)
+        changed["inputs"] = {**changed["inputs"], "seed": "other"}
+        built = self.assert_no_pass(given, records)
+        self.assertIn("input", built["verdict"]["why"])
+        self.assertEqual(built["metrics"]["pairs"]["guard"]["pairs"], 1)
+        self.assertEqual(built["metrics"]["pairs"]["full"]["pairs"], 1)
+        self.assertEqual(built["metrics"]["trials"]["not_comparable"], 3)
+        self.assertEqual(built["headline"]["comparisons"][0]["pairs"], 1)
+
+    def test_a_failed_grader_outcome_prevents_a_pass_and_is_not_a_success(self) -> None:
+        given, records = clean_run()
+        changed = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+        changed["graders"]["state"] = "failed"
+        built = self.assert_no_pass(given, records)
+        self.assertIn("grader", built["verdict"]["why"])
+        self.assertEqual(built["metrics"]["subjects"]["full"]["task"]["succeeded"]["count"], 1)
+        self.assertEqual(built["metrics"]["subjects"]["full"]["task"]["failed"]["count"], 1)
+
+    def test_exchanging_bundle_paths_prevents_a_pass_and_keeps_replay_on_the_trial_identity(self) -> None:
+        given, records = clean_run()
+        first = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+        second = next(item for item in records if item["subject"] == "full" and item["repeat"] == 2)
+        first["bundle"], second["bundle"] = second["bundle"], first["bundle"]
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            built = report.build(out)
+            self.assertEqual(built["verdict"]["result"], "BLOCK")
+            self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+            self.assertIn("bundle", built["verdict"]["why"])
+            replay = json.loads((out / "replay" / "index.json").read_text(encoding="utf-8"))
+            by_id = {entry["trial_id"]: entry["bundle"] for entry in replay}
+            self.assertEqual(by_id[first["trial_id"]], f"trials/{first['trial_id']}")
+            self.assertEqual(by_id[second["trial_id"]], f"trials/{second['trial_id']}")
+
+    def test_superseding_a_failed_agent_trial_prevents_a_pass(self) -> None:
+        given, records = failed_full_run()
+        failed = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+        failed["superseded"] = True
+        retry = copy.deepcopy(failed)
+        retry.update(
+            trial_id=f"{failed['trial_id']}-attempt2",
+            bundle=f"{failed['bundle']}-attempt2",
+            superseded=False,
+            valid=True,
+            outcome="passed",
+            source=None,
+            reason="",
+            measures=measures(),
+        )
+        records.append(retry)
+        built = self.assert_no_pass(given, records)
+        self.assertIn("superseded", built["verdict"]["why"])
+
+    def test_a_second_attempt_without_the_first_attempt_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        original = next(item for item in records if item["subject"] == "guard" and item["repeat"] == 1)
+        original["trial_id"] = f"{original['trial_id']}-attempt2"
+        original["bundle"] = f"trials/{original['trial_id']}"
+        built = self.assert_no_pass(given, records)
+        self.assertIn("attempt", built["verdict"]["why"])
+
 
 class ReportOutputIntegrity(unittest.TestCase):
     def test_a_text_measure_is_refused_without_changing_existing_report_files(self) -> None:
@@ -487,6 +576,24 @@ class ReportOutputIntegrity(unittest.TestCase):
             self.assertIn("PARTIAL RUN: cap", (out / "report.md").read_text(encoding="utf-8"))
             self.assertIn("PARTIAL RUN: cap", (out / "report.html").read_text(encoding="utf-8"))
             self.assertIn("BLOCK", (out / "report.html").read_text(encoding="utf-8"))
+
+    def test_a_read_only_output_keeps_every_report_file_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", *clean_run())
+            report.build(out)
+            names = ("metrics.json", "failures.jsonl", "replay/index.json", "report.json", "report.md", "report.html")
+            before = {name: (out / name).read_bytes() for name in names}
+            write_run(out, *failed_full_run())
+            report_path = out / "report.md"
+            report_path.chmod(0o444)
+            try:
+                with self.assertRaises(OSError):
+                    report.build(out)
+            finally:
+                report_path.chmod(0o644)
+            self.assertEqual({name: (out / name).read_bytes() for name in names}, before)
+            self.assertEqual(json.loads((out / "report.json").read_text(encoding="utf-8"))["verdict"]["result"], "WARN")
+            self.assertIn("## Gates: WARN", (out / "report.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -19,21 +19,34 @@ and what this module builds from those, the same bytes every time:
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import re
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import gates, html, metrics
 from plotarmor.bench.bundle import BundleError
+from plotarmor.bench.graders.result import Outcome, Source, worst
 from plotarmor.contract import MAX_INT
-from plotarmor.schema import Subject
+from plotarmor.schema import Grader, Subject
 
 SCHEMA = "plotarmor.bench-report/v1"
 SCENARIO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-OUTCOMES = frozenset({"passed", "failed", "not_assessed", "inconclusive"})
+OUTCOME_BY_NAME = {outcome.value: outcome for outcome in Outcome}
+OUTCOMES = frozenset(OUTCOME_BY_NAME)
+OUTCOME_RANK = {
+    Outcome.PASSED.value: 0,
+    Outcome.NOT_ASSESSED.value: 1,
+    Outcome.INCONCLUSIVE.value: 2,
+    Outcome.FAILED.value: 3,
+}
+SOURCES = frozenset(source.value for source in Source)
+GRADERS = frozenset(grader.value for grader in Grader)
 SUBJECTS = frozenset(subject.value for subject in Subject)
 RECORD_FIELDS = (
     "trial_id",
@@ -121,17 +134,20 @@ def build(out: Path) -> dict[str, Any]:
     report_text = _pretty(report)
     markdown_text = markdown(report)
     html_text = html.render(_renderable(report))
-    (out / "replay").mkdir(exist_ok=True)
-    _write(out / "metrics.json", metrics_text)
-    _write(out / "failures.jsonl", failures_text)
-    _write(out / "replay" / "index.json", replay_text)
-    _write(out / "report.json", report_text)
-    _write(out / "report.md", markdown_text)
-    _write(out / "report.html", html_text)
+    _write_outputs(
+        (
+            (out / "metrics.json", metrics_text),
+            (out / "failures.jsonl", failures_text),
+            (out / "replay" / "index.json", replay_text),
+            (out / "report.json", report_text),
+            (out / "report.md", markdown_text),
+            (out / "report.html", html_text),
+        )
+    )
     return report
 
 
-def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tuple[list[str], list[str]]:
+def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[list[str], list[str]]:
     fatal: list[str] = []
     problems: list[str] = []
     if not isinstance(manifest, Mapping):
@@ -178,9 +194,9 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             scenario_hashes[key] = sha
         if not isinstance(scenario.get("title"), str):
             fatal.append(f"scenario {key} has no title")
-        for name in ("published", "faulted"):
-            if name not in scenario:
-                fatal.append(f"scenario {key} has no {name}")
+        for field in ("published", "faulted"):
+            if field not in scenario:
+                fatal.append(f"scenario {key} has no {field}")
     if scenarios and not scenario_hashes:
         problems.append("the manifest lists no usable scenario")
     agent_names: list[str] = []
@@ -226,15 +242,14 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
     active: dict[tuple[str, str, int, str], str] = {}
     attempts: dict[tuple[str, str, int, str], dict[int, Mapping[str, Any]]] = {}
     seen_trial_ids: set[str] = set()
-    seen_bundles: dict[str, str] = {}
     for index, record in enumerate(records):
         where = f"record {index + 1}"
         if not isinstance(record, Mapping):
             fatal.append(f"the {where} is not an object")
             continue
-        missing = [name for name in RECORD_FIELDS if name not in record]
-        if missing:
-            fatal.append(f"the {where} has no {', '.join(missing)}")
+        absent_fields = [name for name in RECORD_FIELDS if name not in record]
+        if absent_fields:
+            fatal.append(f"the {where} has no {', '.join(absent_fields)}")
             continue
         wrong = [name for name in TEXT_FIELDS if not isinstance(record[name], str)]
         if wrong:
@@ -320,11 +335,6 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             problems.append(f"the trial_id {trial_id} is used more than once")
         else:
             seen_trial_ids.add(trial_id)
-        bundle = record["bundle"]
-        if bundle in seen_bundles:
-            problems.append(f"the bundle {bundle} is used more than once by trials {seen_bundles[bundle]} and {trial_id}")
-        else:
-            seen_bundles[bundle] = trial_id
         identity = (scenario_key, agent, repeat, subject)
         if identity not in planned:
             problems.append(f"trial {trial_id} is not a planned scenario, agent, repeat and subject")
@@ -341,20 +351,28 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
                 problems.append(f"the trial {trial_id} repeats attempt {attempt} for the same scenario, agent, repeat and subject")
             else:
                 found[attempt] = record
+    if not fatal:
+        _consistent_records(records, problems)
     for by_attempt in attempts.values():
         ordered = sorted(by_attempt)
+        latest = by_attempt[ordered[-1]]
+        if ordered != list(range(1, ordered[-1] + 1)):
+            problems.append(f"the trial {latest['trial_id']} has an attempt without the attempt before it")
+        if ordered[-1] > 2:
+            problems.append(f"the trial {latest['trial_id']} is attempt {ordered[-1]}, and the benchmark retries at most once")
         for attempt in ordered[:-1]:
             earlier = by_attempt[attempt]
             if not earlier["superseded"]:
                 problems.append(f"the trial {earlier['trial_id']} is active but must be superseded because a later attempt exists")
-        latest = by_attempt[ordered[-1]]
+            elif not _retryable(earlier):
+                problems.append(f"the trial {earlier['trial_id']} is superseded although the benchmark did not fail in it")
         if latest["superseded"] and any(not by_attempt[attempt]["superseded"] for attempt in ordered[:-1]):
             problems.append(f"the trial {latest['trial_id']} is superseded although it is the latest attempt")
     if not fatal:
         _fairness_problems(records, problems)
     missing = [identity for identity in sorted(planned) if identity not in active]
     if missing:
-        labels = [f"{scenario_key} / {agent} / repeat {repeat} / {subject}" for scenario_key, agent, repeat, subject in missing[:3]]
+        labels = [f"{key} / {name} / repeat {repeat} / {subject}" for key, name, repeat, subject in missing[:3]]
         more = f" and {len(missing) - 3} more" if len(missing) > 3 else ""
         if manifest.get("stopped"):
             problems.append(
@@ -365,9 +383,50 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
     return fatal, problems
 
 
-def _fairness_problems(records: Sequence[Mapping[str, Any]], problems: list[str]) -> None:
-    active: dict[tuple[str, str, int], list[Mapping[str, Any]]] = {}
-    attempts: dict[tuple[str, str, int, int], list[Mapping[str, Any]]] = {}
+def _consistent_records(records: Sequence[dict[str, Any]], problems: list[str]) -> None:
+    for record in records:
+        trial_id = record["trial_id"]
+        expected_bundle = f"trials/{trial_id}"
+        if record["bundle"] != expected_bundle:
+            problems.append(f"the bundle {record['bundle']} of trial {trial_id} is not {expected_bundle}")
+            if trial_id.strip():
+                record["bundle"] = expected_bundle
+        source = record["source"]
+        if source is not None and source not in SOURCES:
+            problems.append(f"trial {trial_id} has an unknown failure source {source!r}")
+        valid = source != Source.BENCHMARK.value
+        if record["valid"] is not valid:
+            problems.append(f"the trial {trial_id} is marked valid {record['valid']} but its source is {source!r}")
+            record["valid"] = valid
+        graders = record["graders"]
+        outcomes: list[Outcome] = []
+        known = bool(graders)
+        if not known:
+            problems.append(f"the trial {trial_id} has no grader outcomes")
+        for name, value in graders.items():
+            if name not in GRADERS:
+                problems.append(f"the trial {trial_id} has a grader {name!r} that does not exist")
+                known = False
+            outcome = OUTCOME_BY_NAME.get(value) if isinstance(value, str) else None
+            if outcome is None:
+                problems.append(f"the trial {trial_id} has grader {name} outcome {value!r}, which is not a result")
+                known = False
+            else:
+                outcomes.append(outcome)
+        if known and record["outcome"] in OUTCOME_RANK:
+            worst_outcome = worst(outcomes).value
+            if OUTCOME_RANK[worst_outcome] > OUTCOME_RANK[record["outcome"]]:
+                problems.append(f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}")
+                record["outcome"] = worst_outcome
+
+
+def _retryable(record: Mapping[str, Any]) -> bool:
+    return record["source"] == Source.BENCHMARK.value and record["valid"] is False and not record.get("unfired_faults")
+
+
+def _fairness_problems(records: Sequence[dict[str, Any]], problems: list[str]) -> None:
+    active: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
+    attempts: dict[tuple[str, str, int, int], list[dict[str, Any]]] = {}
     for record in records:
         if not isinstance(record.get("inputs"), Mapping):
             continue
@@ -376,28 +435,49 @@ def _fairness_problems(records: Sequence[Mapping[str, Any]], problems: list[str]
         attempt = _attempt_of(record["trial_id"], record["subject"])
         if attempt is not None:
             attempts.setdefault((record["scenario"], record["agent"], record["repeat"], attempt), []).append(record)
-    for group in (*active.values(), *attempts.values()):
-        first = group[0]
-        names = sorted(
-            {
-                name
-                for record in group[1:]
-                for name in first["inputs"].keys() | record["inputs"].keys()
-                if first["inputs"].get(name) != record["inputs"].get(name)
-            }
-        )
+    expected: dict[int, list[str]] = {}
+    for group in active.values():
+        names = _input_differences(group)
+        _check_fairness(group, names, problems)
         for record in group:
-            comparable = not names
-            if record["comparable"] is not comparable or record["differs"] != names:
-                problems.append(
-                    f"the trial {record['trial_id']} is marked comparable {record['comparable']} with differs {record['differs']!r}, "
-                    f"but its inputs differ in {names or 'nothing'}"
-                )
-        seeds = {record.get("seed") for record in group}
-        if len(seeds) > 1:
-            for record in group:
-                if record.get("seed") != first.get("seed"):
-                    problems.append(f"the trial {record['trial_id']} has a seed that differs from the other trials of its group")
+            expected[id(record)] = names
+    for group in attempts.values():
+        names = _input_differences(group)
+        _check_fairness(group, names, problems)
+        for record in group:
+            expected.setdefault(id(record), names)
+    for record in records:
+        found = expected.get(id(record))
+        if found is not None:
+            record["comparable"], record["differs"] = not found, found
+
+
+def _input_differences(group: Sequence[dict[str, Any]]) -> list[str]:
+    first = group[0]["inputs"]
+    return sorted(
+        {
+            name
+            for record in group[1:]
+            for name in first.keys() | record["inputs"].keys()
+            if first.get(name) != record["inputs"].get(name)
+        }
+    )
+
+
+def _check_fairness(group: Sequence[dict[str, Any]], names: list[str], problems: list[str]) -> None:
+    first = group[0]
+    for record in group:
+        comparable = not names
+        if record["comparable"] is not comparable or record["differs"] != names:
+            problems.append(
+                f"the trial {record['trial_id']} is marked comparable {record['comparable']} with differs {record['differs']!r}, "
+                f"but its inputs differ in {names or 'nothing'}"
+            )
+    seeds = {record.get("seed") for record in group}
+    if len(seeds) > 1:
+        for record in group:
+            if record.get("seed") != first.get("seed"):
+                problems.append(f"the trial {record['trial_id']} has a seed that differs from the other trials of its group")
 
 
 def _is_count(value: Any) -> bool:
@@ -684,8 +764,31 @@ def _pretty(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def _write(path: Path, text: str) -> None:
-    path.write_text(text, encoding="utf-8")
+def _write_outputs(outputs: Sequence[tuple[Path, str]]) -> None:
+    for path, _ in outputs:
+        if path.exists() and not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for path, text in outputs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+            descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+            temporary = Path(name)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                os.chmod(temporary, mode)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
+            staged.append((temporary, path))
+        for temporary, path in staged:
+            os.replace(temporary, path)
+    finally:
+        for temporary, _ in staged:
+            if temporary.exists():
+                temporary.unlink()
 
 
 def subject_titles(subjects: Sequence[str]) -> dict[str, str]:
