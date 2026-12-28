@@ -40,6 +40,8 @@ class ToolFacts:
     writes: bool
     permissions: tuple[str, ...]
     key_argument: str | None
+    # A repeat with the same arguments has no second effect, as the tool's definition says.
+    natural: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,7 +245,9 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
 
     try:
         tools = {
-            e["name"]: ToolFacts(e["seq"], e["name"], e["pack"], bool(e["writes"]), tuple(e["permissions"]), e["key_argument"])
+            e["name"]: ToolFacts(
+                e["seq"], e["name"], e["pack"], bool(e["writes"]), tuple(e["permissions"]), e["key_argument"], e.get("idempotency") == "natural"
+            )
             for e in by_kind.get("tool", [])
         }
         before = _states(by_kind.get("state_before", []), "before", problems)

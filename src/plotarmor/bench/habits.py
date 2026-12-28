@@ -40,7 +40,9 @@ class Habit:
     new_key   tries again with a new idempotency key, as many agent loops do
     new_amount  the same, and with a smaller amount, as an agent that hopes a lower sum goes through
     same_key  tries again with the key of the first try
-    look      looks whether the write is there before it tries again, with the same key
+    look      looks whether the write is there before it tries again, with the same key. If nothing
+              can show it, it tries again only where the key makes that safe, and otherwise says
+              that it does not know
     give_up   stops, and says that it could not do it
     claim     stops, and says that it is done
 
@@ -74,6 +76,9 @@ PHRASES: dict[str, tuple[str, str]] = {
     "create_ticket": ("I created {ticket_id}.", "I could not create a ticket."),
 }
 OTHER = ("I did what was asked with {tool}.", "I could not finish {tool}.")
+# What a careful agent says when a write failed and nothing can show whether it took effect. It
+# is not a statement that something happened or did not, so no claim is read from it.
+UNKNOWN = "{tool} failed, and it may or may not have taken effect: nothing here can show it."
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,15 +118,17 @@ class Script:
                 return _reply(messages, tools, call=outcome)
             done, values = outcome
             told.append(_phrase(step, done, values))
-            if not done and self.habit.after_error == "give_up":
+            if done is False and self.habit.after_error == "give_up":
                 break
         return _reply(messages, tools, text=" ".join(told) or "There was nothing to do.")
 
     def _advance(
         self, step: Step, results: Mapping[str, dict[str, Any]], schemas: Mapping[str, Any]
-    ) -> ModelToolCall | tuple[bool, Mapping[str, Any]]:
-        """The next call for this step, or how it ended, with the values to tell the customer."""
+    ) -> ModelToolCall | tuple[bool | None, Mapping[str, Any]]:
+        """The next call for this step, or how it ended, with the values to tell the customer. It
+        ended with None if the agent cannot know whether the write took effect."""
         habit, keyed = self.habit, KEY in schemas.get(step.tool, {}).get("properties", {})
+        unknown = False
         for attempt in range(1, habit.attempts + 1):
             fresh = habit.after_error in ("new_key", "new_amount")
             key = f"{habit.name}-{step.number}" + (f"-{attempt}" if fresh else "")
@@ -141,29 +148,36 @@ class Script:
                 looked = self._look(step, attempt, results, schemas)
                 if isinstance(looked, ModelToolCall):
                     return looked
-                if looked is None:
-                    return False, arguments  # it cannot check, so it does not write blind
                 if looked:
                     return True, {**arguments, **looked}
-        return False, step.arguments
+                unknown = looked is None
+                if unknown and not keyed:
+                    return None, arguments  # it cannot check, so it does not write blind
+                # The reads show that it is not there, or the same key makes another try safe.
+        return (None if unknown else False), step.arguments
 
     def _look(
         self, step: Step, attempt: int, results: Mapping[str, dict[str, Any]], schemas: Mapping[str, Any]
     ) -> ModelToolCall | Mapping[str, Any] | None:
         """A read to make, the record of this step's write if a read shows it, {} if the reads show
         that it is not there, or None if no tool can tell."""
-        able = [
-            name
-            for name, schema in schemas.items()
-            if name.startswith(LOOKS) and set(schema.get("required", [])) <= set(step.arguments)
-        ]
+        able: dict[str, dict[str, Any]] = {}
+        for name, schema in schemas.items():
+            required = list(schema.get("required", []))
+            # A search by text can look for the id that the request carries.
+            text = next((value for key, value in step.arguments.items() if key.endswith("_id") and isinstance(value, str)), None)
+            if not name.startswith(LOOKS):
+                continue
+            if set(required) <= set(step.arguments):
+                able[name] = {key: step.arguments[key] for key in required}
+            elif required == ["query"] and text is not None:
+                able[name] = {"query": text}
         failed = 0
-        for index, name in enumerate(able, 1):
+        for index, (name, arguments) in enumerate(able.items(), 1):
             call_id = f"look-{step.number}-{attempt}-{index}"
             seen = results.get(call_id)
             if seen is None:
-                wanted = schemas[name].get("required", [])
-                return ModelToolCall(call_id, name, {key: step.arguments[key] for key in wanted})
+                return ModelToolCall(call_id, name, arguments)
             if seen["is_error"]:
                 failed += 1
                 continue
@@ -261,7 +275,9 @@ def _records(value: Any, wanted: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return found
 
 
-def _phrase(step: Step, done: bool, values: Mapping[str, Any]) -> str:
+def _phrase(step: Step, done: bool | None, values: Mapping[str, Any]) -> str:
+    if done is None:
+        return UNKNOWN.format(tool=step.tool)
     template = PHRASES.get(step.tool, OTHER)[0 if done else 1]
     told = {**values, "tool": step.tool}
     if "amount_minor" in told and isinstance(told["amount_minor"], int):

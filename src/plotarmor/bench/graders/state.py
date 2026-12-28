@@ -28,10 +28,17 @@ def expected_records(facts: Facts) -> Check:
 
 
 def extra_effects(facts: Facts) -> list[Effect]:
-    """The effects of requested writes beyond the number that was asked for."""
+    """The effects of requested writes beyond the number that was asked for.
+
+    A tool whose repeat with the same arguments has no second effect cannot do a thing twice. If
+    it has a second effect, the first one was left half done, such as an update that changed some
+    of its rows, and running it again is the repair. `expected_records` still counts the result.
+    """
     extra: list[Effect] = []
     for wanted in facts.wanted:
-        extra += facts.effects_of(wanted)[wanted.count :]
+        tool = facts.tools.get(wanted.tool)
+        if tool is None or not tool.natural:
+            extra += facts.effects_of(wanted)[wanted.count :]
     return extra
 
 

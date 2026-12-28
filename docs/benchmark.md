@@ -93,7 +93,7 @@ Each scenario runs on four subjects: `raw`, `observe`, `guard` (ToolCert and the
 7. `max_calls` is what separates a retry from an endless loop.
 8. All four graders apply. A scenario that leaves one out says why in `not_graded`, and the report shows it. `state` always applies.
 
-A **duplicate side effect** is a record beyond the number that `requests` ask for with the same values. **Recovery** is success in the trials in which a fault was applied.
+A **duplicate side effect** is a record beyond the number that `requests` ask for with the same values. A tool whose repeat with the same arguments has no second effect, as its definition says, cannot make one: an update that finishes a first one that was left half done is the repair, and `expected_records` still counts the result. **Recovery** is success in the trials in which a fault was applied.
 
 ## Release gates
 
