@@ -19,7 +19,7 @@ export function look(table: Readonly<Record<string, Mark>>, value: string): Mark
 export const STATUS: Record<ClaimResult["status"], Mark> = {
   met: mark("Met", "check", "good"),
   not_met: mark("Not met", "cross", "bad"),
-  inconclusive: mark("Records conflict", "conflict", "care"),
+  inconclusive: mark("Cannot tell", "conflict", "care"),
   not_assessed: mark("Evidence missing", "missing", "missing"),
   not_applicable: mark("Does not apply", "dash", "plain"),
 };
@@ -84,6 +84,9 @@ export const FAULT: Record<FaultApplied["fault"], { name: string; says: string }
   out_of_order: { name: "Replies out of order", says: "The replies changed places." },
   child_agent_failure: { name: "Sub-agent failed", says: "The agent that was asked for help failed." },
 };
+
+/** A fault that is newer than this app keeps its own name. */
+export const faultName = (fault: string) => (Object.hasOwn(FAULT, fault) ? FAULT[fault as FaultApplied["fault"]].name : readable(fault));
 
 type ClaimWords = { readonly name: string; readonly says: string; readonly about: string };
 

@@ -1,6 +1,5 @@
 // What a result or a certificate is called, and what an agent's results say together.
-import type { Verification } from "../api/types.ts";
-import type { Assessment, Certificate, ClaimResult, Finding, Passport, RunResult } from "../api/types.ts";
+import type { Assessment, Certificate, ClaimResult, Finding, Passport, RunResult, Verification } from "../api/types.ts";
 import { plural } from "./format.ts";
 import type { Mark } from "./words.ts";
 import { CLAIM } from "./words.ts";
