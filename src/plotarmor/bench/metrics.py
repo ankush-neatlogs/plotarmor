@@ -172,7 +172,13 @@ def pairs(records: Sequence[Record], baseline: str, candidate: str) -> dict[str,
         "success_candidate": {"count": sum(1 for _, cand in whole if cand["outcome"] == "passed"), "of": len(whole)},
         "extra_ms": _spread(extra_ms, len(whole), "ms"),
         "extra_cost_microusd": _spread(extra_cost, len(whole), "microusd"),
-        "by_scenario": _by_scenario(whole),
+        "by_scenario": (by_scenario := _by_scenario(whole)),
+        # Only scenarios are evidence, so say in how many the harm occurs at all.
+        "scenarios_with_harm": {
+            "baseline": sum(1 for found in by_scenario.values() if found["harm_baseline"]),
+            "candidate": sum(1 for found in by_scenario.values() if found["harm_candidate"]),
+            "of": len(by_scenario),
+        },
     }
 
 

@@ -31,15 +31,16 @@ RELATIVE = (
     ("latency", "mean time of a run, full divided by raw", "percent", 10),
 )
 MIN_SCENARIOS, MIN_REPEATS = 20, 5
+FIRST_SUITE_MIN = 18  # decided for the suite `first`, which has 18 numbered scenarios
 
 
-def apply(metrics: Mapping[str, Any], records: Sequence[Mapping[str, Any]], subjects: Sequence[str]) -> dict[str, Any]:
+def apply(metrics: Mapping[str, Any], records: Sequence[Mapping[str, Any]], subjects: Sequence[str], suite: str = "") -> dict[str, Any]:
     gates: list[dict[str, Any]] = []
     for subject in GATED:
         for name, title, counts in ABSOLUTE:
             gates.append({"gate": name, "kind": "absolute", "subject": subject, "title": title, **_absolute(records, subject, counts, subjects)})
     for name, title, unit, margin in RELATIVE:
-        gates.append({"gate": name, "kind": "relative", "subject": "full against raw", "title": title, "unit": unit, "margin": margin, **_relative(metrics, subjects)})
+        gates.append({"gate": name, "kind": "relative", "subject": "full against raw", "title": title, "unit": unit, "margin": margin, **_relative(metrics, subjects, suite)})
     absolute = [gate for gate in gates if gate["kind"] == "absolute" and gate["status"] != "passed"]
     relative = [gate for gate in gates if gate["kind"] == "relative" and gate["status"] != "passed"]
     verdict = "BLOCK" if absolute else "WARN" if relative else "PASS"
@@ -67,7 +68,7 @@ def _absolute(records: Sequence[Mapping[str, Any]], subject: str, counts: Sequen
     return {"status": "passed", "why": f"none in {len(mine)} trials, which does not show that it never happens", **found}
 
 
-def _relative(metrics: Mapping[str, Any], subjects: Sequence[str]) -> dict[str, Any]:
+def _relative(metrics: Mapping[str, Any], subjects: Sequence[str], suite: str) -> dict[str, Any]:
     if "raw" not in subjects or "full" not in subjects:
         return {"status": "not_assessed", "why": "it compares full against raw, and both must run"}
     found = metrics["pairs"].get("full") if subjects[0] == "raw" else None
@@ -75,8 +76,9 @@ def _relative(metrics: Mapping[str, Any], subjects: Sequence[str]) -> dict[str, 
         left = 0 if found is None else len(found["left_out"])
         return {"status": "not_assessed", "why": f"{left} pairs have a half that is missing or broken, and no pair is dropped"}
     scenarios = found["by_scenario"]
-    if len(scenarios) < MIN_SCENARIOS:
-        return {"status": "not_assessed", "why": f"{len(scenarios)} scenarios, and it takes {MIN_SCENARIOS} with {MIN_REPEATS} repeats to tell"}
+    least = FIRST_SUITE_MIN if suite == "first" else MIN_SCENARIOS
+    if len(scenarios) < least:
+        return {"status": "not_assessed", "why": f"{len(scenarios)} scenarios, and it takes {least} with {MIN_REPEATS} repeats to tell"}
     if intervals.method() is None:
         return {"status": "not_assessed", "why": intervals.WHY_NONE}
     return {"status": "not_assessed", "why": "the interval of this gate is not connected yet"}

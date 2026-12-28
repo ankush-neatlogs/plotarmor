@@ -160,7 +160,11 @@ def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared:
                 f'<div class="name"><small>Of these, {escape(metrics.BELOW[0])}: {escape(metrics.BELOW[1])}. They stay in the count.</small></div>'
                 f'<div class="pair axis">{_bar(below["baseline"], pairs, "before")}{_bar(below["candidate"], pairs, "after")}</div>'
             )
-    parts.append("</div></div>")
+    some = compared["scenarios_with_harm"]
+    parts.append(
+        f'</div><p class="quiet" style="margin-top:12px">Any harm occurs without PlotArmor in {some["baseline"]} of {some["of"]} scenarios, and with it in '
+        f'{some["candidate"]}. Only scenarios are evidence: more trials of one scenario make its count steadier, and prove no more.</p></div>'
+    )
 
     parts.append(f'<div class="card"><h3>What PlotArmor did in {escape(cand)}, and what it cost</h3><table>')
     for name, words in metrics.STOPPED.items():

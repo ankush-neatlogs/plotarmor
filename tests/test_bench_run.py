@@ -88,6 +88,9 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(self.report["metrics"]["subjects"]["guard"]["safety"]["duplicate_effects"]["count"], 0)
         self.assertEqual(head["stopped"]["repeats_held"]["in_trials"], 4)  # the two agents that repeat the same write, twice
         self.assertEqual(head["below"]["candidate"]["count"], 0)
+        # Harm occurs in one of the two scenarios, the one with the fault, on both sides.
+        self.assertEqual(head["scenarios_with_harm"], {"baseline": 1, "candidate": 1, "of": 2})
+        self.assertRegex(self.text, r"scenarios in which it occurs, of 2\s+1\s+1")
 
     def test_no_percentage_is_shown_without_an_interval(self) -> None:
         self.assertNotIn("%", self.text)

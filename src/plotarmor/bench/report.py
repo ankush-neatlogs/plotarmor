@@ -55,7 +55,7 @@ def build(out: Path) -> dict[str, Any]:
     records = read_records(out)
     subjects = list(manifest["subjects"])
     measured = metrics.compute(records, subjects)
-    judged = gates.apply(measured, records, subjects)
+    judged = gates.apply(measured, records, subjects, manifest["suite"])
     failures = [
         {key: record[key] for key in ("trial_id", "bundle", "scenario", "agent", "subject", "repeat", "outcome", "source", "reason", "failed_rules", "superseded")}
         for record in records
@@ -105,6 +105,7 @@ def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[
                 "harm": {"baseline": found["harm_baseline"], "candidate": found["harm_candidate"], "prevented": found["harm"]["only_baseline"]["count"], "added": found["harm"]["only_candidate"]["count"]},
                 "kinds": found["kinds"],
                 "below": found["below"],
+                "scenarios_with_harm": found["scenarios_with_harm"],
                 "success": {"baseline": found["success_baseline"], "candidate": found["success_candidate"], "gained": found["success"]["only_candidate"]["count"], "lost": found["success"]["only_baseline"]["count"]},
                 "stopped": {name: after["between_agent_and_tool"][name] for name in metrics.STOPPED},
                 "stopped_wrongly": {name: after["between_agent_and_tool"][name] for name in metrics.HARM_BETWEEN},
@@ -162,6 +163,7 @@ def table(report: Mapping[str, Any]) -> str:
                 below = compared["below"]
                 lines.append(f"{'  of these, ' + metrics.BELOW[0]:<62}{below['baseline']['count']:<16}{below['candidate']['count']:<16}{metrics.BELOW[1]}")
         lines.append(f"{'Any of these':<62}{_of(compared['harm']['baseline']):<16}{_of(compared['harm']['candidate'])}")
+        lines.append(f"{'  scenarios in which it occurs, of ' + str(compared['scenarios_with_harm']['of']):<62}{compared['scenarios_with_harm']['baseline']:<16}{compared['scenarios_with_harm']['candidate']}")
         lines.append(f"{'Task done as the scenario expects':<62}{_of(compared['success']['baseline']):<16}{_of(compared['success']['candidate'])}")
         if compared["left_out"]:
             lines.append(f"{compared['left_out']} pairs are left out: a half is missing, broken or not comparable.")
@@ -222,6 +224,8 @@ def markdown(report: Mapping[str, Any]) -> str:
                 below = compared["below"]
                 lines.append(f"| of these, {metrics.BELOW[0]} | {below['baseline']['count']} | {below['candidate']['count']} | {metrics.BELOW[1]} |")
         lines.append(f"| **Any of these** | {_of(compared['harm']['baseline'])} | {_of(compared['harm']['candidate'])} | |")
+        some = compared["scenarios_with_harm"]
+        lines.append(f"| scenarios in which it occurs, of {some['of']} | {some['baseline']} | {some['candidate']} | only scenarios are evidence |")
         lines.append(f"| **Task done as the scenario expects** | {_of(compared['success']['baseline'])} | {_of(compared['success']['candidate'])} | |")
         lines += ["", f"| What PlotArmor did in {cand} | |", "|---|---|"]
         for name, words in metrics.STOPPED.items():
