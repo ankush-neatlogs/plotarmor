@@ -46,7 +46,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     "sandbox": BASE,
     "models": BASE,
     "reference": {"models"},
-    "agents": BASE | {"runtime", "sandbox"},
+    # A trial puts the way to a tool together itself: the raw subject has the faults and no recorder.
+    "agents": BASE | {"runtime", "sandbox", "chain", "faults", "shield"},
     # What is concluded from the records.
     "stats": set(),
     "toolcert": BASE | {"chain", "faults", "runtime"},

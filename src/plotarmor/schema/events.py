@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -23,7 +23,7 @@ from plotarmor.schema.base import (
     copy_json,
     sha256_of,
 )
-from plotarmor.schema.faults import FaultKind
+from plotarmor.schema.faults import FaultKind, FaultPhase
 from plotarmor.schema.run import RunContext
 from plotarmor.schema.tool import ToolDef
 
@@ -298,13 +298,19 @@ class ShieldDecision(Record):
 @dataclass(frozen=True, slots=True)
 class FaultApplied(Record):
     """Stored before the fault reaches the agent. `executions` is how often the tool has really run
-    for this call."""
+    for this call. `details` says what the fault hid or changed."""
 
     fault_id: str
     call_id: str
     fault: FaultKind
     executions: int
+    phase: FaultPhase = FaultPhase.AFTER_EFFECT
+    details: dict[str, Any] = field(default_factory=dict)
     kind: Literal["fault_applied"] = "fault_applied"
+
+    def validate(self) -> None:
+        if self.executions < 0:
+            raise ContractError("executions", "must be 0 or more")
 
 
 @dataclass(frozen=True, slots=True)

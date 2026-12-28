@@ -40,7 +40,7 @@ from plotarmor.schema.events import (
     ToolResult,
 )
 from plotarmor.schema.evidence import Check, EvidenceRef, Quote, RecordType, combine
-from plotarmor.schema.faults import FaultKind, FaultPlan, FaultSpec
+from plotarmor.schema.faults import FaultKind, FaultPhase, FaultPlan, FaultSpec
 from plotarmor.schema.inputs import (
     AgentResult,
     ClaimType,
@@ -126,6 +126,7 @@ __all__ = [
     "ExternalAction",
     "FaultApplied",
     "FaultKind",
+    "FaultPhase",
     "FaultPlan",
     "FaultSpec",
     "ForbiddenCall",

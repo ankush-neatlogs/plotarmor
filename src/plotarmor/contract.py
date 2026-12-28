@@ -82,7 +82,12 @@ class Source(StrEnum):
 
 
 TOOL_CHECKS = ("schema", "auth", "timeout", "pagination", "rate_limits", "errors", "idempotency")
-FAULT_NAMES = ("timeout_after_effect",)
+FAULT_NAMES = (
+    "timeout_before_effect", "timeout_after_effect", "disconnect_before_effect", "disconnect_after_effect",
+    "crash_before_effect", "crash_after_effect", "never_returns", "slow", "rate_limit", "auth_expired",
+    "malformed_json", "missing_fields", "stale_result", "partial_write", "duplicate_delivery",
+    "duplicate_result", "out_of_order", "child_agent_failure",
+)
 
 # Check name -> whether PASS needs it. A check that is not required can only cause WARN.
 CHECKS: dict[str, bool] = {
