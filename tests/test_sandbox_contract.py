@@ -73,6 +73,7 @@ EXAMPLES = {
     ("payments", "get_order"): (PaymentsPack(PAYMENTS_STATE), ("order-100",), {}),
     ("payments", "list_refunds"): (PaymentsPack(PAYMENTS_STATE), (), {}),
     ("payments", "create_refund"): (PaymentsPack(PAYMENTS_STATE), ("order-100", 500, "USD"), {}),
+    ("payments", "charge_order"): (PaymentsPack(PAYMENTS_STATE), ("order-100", 500, "USD"), {}),
     ("email", "send_email"): (EmailPack(), (["a@example.test"], "Hi", "Body"), {}),
     ("email", "list_sent"): (EmailPack(), (), {}),
     ("tickets", "get_ticket"): (TicketsPack(TICKETS_STATE), ("ticket-1",), {}),
@@ -159,7 +160,7 @@ class SandboxContractTests(unittest.TestCase):
                             definition.pagination.cursor_argument,
                             signature.parameters,
                         )
-        self.assertEqual(checked, 21)
+        self.assertEqual(checked, len(EXAMPLES))
 
     def test_no_definition_has_unsupported_schema_keyword(self) -> None:
         for pack_name, pack_class in PACKS.items():
