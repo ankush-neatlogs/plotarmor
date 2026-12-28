@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,9 +30,10 @@ ROOT = Path(__file__).resolve().parents[3] / "scenarios"
 _FILE = re.compile(r"v([1-9][0-9]*)\.json")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
-# The collections that each built-in write tool can change. A tool that is not listed has an unknown
-# capability, so lint does not reject an expectation because of it. Database writes name their table
-# in the call, so they can change any collection of that pack.
+# The collections that each built-in write tool can add or change records in, and the ones it can
+# remove records from. A tool that is not listed has an unknown capability, so lint does not reject
+# an expectation because of it. Database writes name their table in the call, so they can change
+# any collection of that pack.
 _COLLECTIONS_WRITTEN = {
     "create_refund": frozenset({"refunds"}),
     "charge_order": frozenset({"charges"}),
@@ -45,8 +46,15 @@ _COLLECTIONS_WRITTEN = {
     "move_event": frozenset({"events"}),
     "cancel_event": frozenset({"events"}),
     "write_file": frozenset({"files"}),
+}
+_COLLECTIONS_DELETED = {
     "delete_file": frozenset({"files"}),
 }
+
+# A write to several recipients is one write for each of them. A rule's list in `to` names the
+# recipients, and `delivered_to` says whom each message reached.
+_RECIPIENTS = {("email", "messages"): ("to", "delivered_to")}
+_RECEIVED_FIELDS = frozenset(reached for _, reached in _RECIPIENTS.values())
 
 
 class RegistryError(ValueError):
@@ -204,9 +212,38 @@ class Registry:
         return sorted(problems, key=lambda problem: (problem.path, problem.reason))
 
 
-def _writes_collection(tool: str, collection: str) -> bool:
+def _changes_collection(tool: str, collection: str, direction: int) -> bool:
+    """Whether `tool` can change how many records match in `direction`: 1 adds or changes one, -1
+    removes one. A tool that is not listed has an unknown capability."""
     written = _COLLECTIONS_WRITTEN.get(tool)
-    return written is None or collection in written
+    deleted = _COLLECTIONS_DELETED.get(tool)
+    if written is None and deleted is None:
+        return True
+    if direction > 0:
+        return written is not None and collection in written
+    return (written is not None and collection in written) or (deleted is not None and collection in deleted)
+
+
+def _per_receiver(pack: str, collection: str, where: dict[str, Any]) -> list[tuple[dict[str, Any], str | None]]:
+    pair = _RECIPIENTS.get((pack, collection))
+    if pair is None:
+        return [(where, None)]
+    field, reached = pair
+    listed = where.get(field)
+    if not isinstance(listed, list):
+        return [(where, None)]
+    rest = {key: value for key, value in where.items() if key != field}
+    return [({**rest, reached: [item]}, str(item)) for item in listed]
+
+
+def _matches(where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
+    for key, value in where.items():
+        if key in _RECEIVED_FIELDS and key in record and isinstance(value, list):
+            if not isinstance(record[key], list) or value[0] not in record[key]:
+                return False
+        elif record.get(key) != value:
+            return False
+    return True
 
 
 def lint_scenario(scenario: Scenario) -> list[str]:
@@ -245,22 +282,25 @@ def lint_scenario(scenario: Scenario) -> list[str]:
         if rule.collection not in state:
             problems.append(f"impossible expected state: {rule.pack} has no collection {rule.collection}")
             continue
-        start = sum(1 for record in state[rule.collection] if all(record.get(k) == v for k, v in rule.where.items()))
-        if rule.count == start:
-            continue
-        writers = [
-            name
-            for name in scenario.tools
-            if name in tools
-            and tools[name][0] == rule.pack
-            and tools[name][1].writes
-            and _writes_collection(name, rule.collection)
-        ]
-        if not writers:
-            problems.append(
-                f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records, "
-                f"expects {rule.count}, and the agent gets no tool that writes to {rule.pack}.{rule.collection}"
-            )
+        for where, receiver in _per_receiver(rule.pack, rule.collection, rule.where):
+            start = sum(1 for record in state[rule.collection] if _matches(where, record))
+            if rule.count == start:
+                continue
+            direction = 1 if rule.count > start else -1
+            writers = [
+                name
+                for name in scenario.tools
+                if name in tools
+                and tools[name][0] == rule.pack
+                and tools[name][1].writes
+                and _changes_collection(name, rule.collection, direction)
+            ]
+            if not writers:
+                reached = f" that reached {receiver}" if receiver is not None else ""
+                problems.append(
+                    f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records{reached}, "
+                    f"expects {rule.count}, and the agent gets no tool that writes to {rule.pack}.{rule.collection}"
+                )
     schemas = {name: definition.input_schema for name, (_, definition) in tools.items()}
     problems += [f"a scripted agent cannot play it: {reason}" for reason in habits.playable(scenario, schemas)]
     return problems

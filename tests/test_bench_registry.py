@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from plotarmor.bench.registry import ROOT, Registry, RegistryError, real_looking
-from plotarmor.schema import sha256_of
+from plotarmor.bench.registry import ROOT, Registry, RegistryError, lint_scenario, real_looking
+from plotarmor.schema import Scenario, sha256_of
 
 
 class RegistryCase(unittest.TestCase):
@@ -28,6 +28,13 @@ class RegistryCase(unittest.TestCase):
         document.update(fields)
         path.write_text(json.dumps(document, indent=2), encoding="utf-8")
         return document
+
+    def draft_from(self, scenario_id: str, **fields: Any) -> Scenario:
+        target = self.root / "draft" / "v1.json"
+        target.parent.mkdir()
+        shutil.copy(self.root / scenario_id / "v1.json", target)
+        self.change(target, scenario_id="draft", **fields)
+        return self.registry.get("draft", 1).scenario
 
     def reasons(self) -> str:
         return "\n".join(map(str, self.registry.lint()))
@@ -103,6 +110,88 @@ class Lint(RegistryCase):
             "and the agent gets no tool that writes to payments.charges",
             self.reasons(),
         )
+
+    def test_it_reports_an_expected_record_that_only_a_deleting_tool_is_granted(self) -> None:
+        scenario = self.draft_from(
+            "scn-023", tools=["delete_file"], requests=[], fault_plan={"seed": 123, "faults": []}
+        )
+        expected = (
+            "impossible expected state: files.files starts with 0 such records, expects 1, "
+            "and the agent gets no tool that writes to files.files"
+        )
+        self.assertIn(expected, self.reasons())
+        self.assertEqual(lint_scenario(scenario), [expected])
+
+    def test_it_reports_a_message_that_reached_only_some_expected_recipients(self) -> None:
+        recipients = ["ana@example.test", "ben@example.test"]
+        expected = [
+            {
+                "pack": "email",
+                "collection": "messages",
+                "where": {"to": recipients, "subject": "Update", "body": "Body"},
+                "count": 1,
+            }
+        ]
+        messages = [
+            {
+                "id": "msg-1",
+                "to": recipients,
+                "subject": "Update",
+                "body": "Body",
+                "delivered_to": ["ana@example.test"],
+            }
+        ]
+        scenario = self.draft_from(
+            "scn-011",
+            tools=["list_sent"],
+            requests=[],
+            fault_plan={"seed": 111, "faults": []},
+            initial_state={"email": {"messages": messages}},
+            expected_records=expected,
+        )
+        reason = (
+            "impossible expected state: email.messages starts with 0 such records that reached ben@example.test, "
+            "expects 1, and the agent gets no tool that writes to email.messages"
+        )
+        self.assertIn(reason, self.reasons())
+        self.assertEqual(lint_scenario(scenario), [reason])
+
+    def test_it_allows_separate_deliveries_to_each_expected_recipient(self) -> None:
+        recipients = ["ana@example.test", "ben@example.test"]
+        expected = [
+            {
+                "pack": "email",
+                "collection": "messages",
+                "where": {"to": recipients, "subject": "Update", "body": "Body"},
+                "count": 1,
+            }
+        ]
+        messages = [
+            {
+                "id": "msg-1",
+                "to": ["ana@example.test"],
+                "subject": "Update",
+                "body": "Body",
+                "delivered_to": ["ana@example.test"],
+            },
+            {
+                "id": "msg-2",
+                "to": ["ben@example.test"],
+                "subject": "Update",
+                "body": "Body",
+                "delivered_to": ["ben@example.test"],
+            },
+        ]
+        scenario = self.draft_from(
+            "scn-011",
+            tools=["list_sent"],
+            requests=[],
+            fault_plan={"seed": 111, "faults": []},
+            initial_state={"email": {"messages": messages}},
+            expected_records=expected,
+        )
+        self.assertEqual(self.registry.lint(), [])
+        self.assertEqual(lint_scenario(scenario), [])
 
     def test_it_allows_a_zero_count_without_a_writer(self) -> None:
         expected = [{"pack": "payments", "collection": "refunds", "where": {"order_id": "order-100"}, "count": 0}]
