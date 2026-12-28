@@ -283,6 +283,16 @@ def _matches(pack: str, collection: str, check: _Filter, record: Mapping[str, An
     return matches(check.where, record) and isinstance(reached, list) and check.item in reached
 
 
+def _excluded_by(pack: str, collection: str, check: _Filter) -> str | None:
+    if check.recipient is None:
+        return None
+    per = next(item for item in PER_ITEM.values() if (item.pack, item.collection) == (pack, collection))
+    listed = check.where.get(per.reached)
+    if isinstance(listed, list) and check.item not in listed:
+        return per.reached
+    return None
+
+
 def lint_scenario(scenario: Scenario) -> list[str]:
     """What is wrong with one scenario against the tool packs: a tool that does not exist, an
     expected state that no allowed call can reach, and a request that a scripted agent cannot play."""
@@ -335,6 +345,7 @@ def lint_scenario(scenario: Scenario) -> list[str]:
                 if _changes_collection(rule.pack, name, rule.collection, direction, state[rule.collection], check)
             ]
             reached = f" that reached {check.recipient}" if check.recipient is not None else ""
+            excluded = _excluded_by(rule.pack, rule.collection, check)
             if not writers:
                 problems.append(
                     f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records{reached}, "
@@ -346,6 +357,11 @@ def lint_scenario(scenario: Scenario) -> list[str]:
                 problems.append(
                     f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records{reached}, "
                     f"expects {rule.count}, and the agent gets no tool that adds records to {rule.pack}.{rule.collection}"
+                )
+            elif rule.count > 0 and excluded is not None:
+                problems.append(
+                    f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records{reached}, "
+                    f"expects {rule.count}, and the exact {excluded} filter excludes {check.recipient}"
                 )
     schemas = {name: definition.input_schema for name, (_, definition) in tools.items()}
     problems += [f"a scripted agent cannot play it: {reason}" for reason in habits.playable(scenario, schemas)]

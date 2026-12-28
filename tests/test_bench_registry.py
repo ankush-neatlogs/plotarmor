@@ -337,6 +337,53 @@ class Lint(RegistryCase):
         self.assertIn(reasons[1], self.reasons())
         self.assertEqual(lint_scenario(scenario), reasons)
 
+    def excluded_recipient(self) -> tuple[Scenario, str]:
+        expected = json.loads((self.root / "scn-011" / "v1.json").read_text(encoding="utf-8"))["expected_records"]
+        expected[0]["where"]["delivered_to"] = ["b@example.test"]
+        scenario = self.draft_from("scn-011", expected_records=expected)
+        reason = (
+            "impossible expected state: email.messages starts with 0 such records that reached "
+            "maya.chen@example.com, expects 1, and the exact delivered_to filter excludes maya.chen@example.com"
+        )
+        return scenario, reason
+
+    def test_registry_lint_reports_an_expected_recipient_excluded_by_a_delivered_to_filter(self) -> None:
+        _, reason = self.excluded_recipient()
+        self.assertIn(reason, self.reasons())
+
+    def test_lint_scenario_reports_an_expected_recipient_excluded_by_a_delivered_to_filter(self) -> None:
+        scenario, reason = self.excluded_recipient()
+        self.assertEqual(lint_scenario(scenario), [reason])
+
+    def test_it_allows_compatible_delivery_filters_and_zero_counts(self) -> None:
+        cases = (
+            ({"to": ["ana@example.test", "ben@example.test"]}, 1),
+            (
+                {
+                    "to": ["ana@example.test", "ben@example.test"],
+                    "delivered_to": ["ana@example.test", "ben@example.test"],
+                },
+                1,
+            ),
+            ({"to": ["ana@example.test"], "delivered_to": ["ana@example.test"]}, 1),
+            ({"to": ["ana@example.test"], "delivered_to": ["ben@example.test"]}, 0),
+        )
+        for where, count in cases:
+            with self.subTest(where=where, count=count):
+                shutil.rmtree(self.root / "draft", ignore_errors=True)
+                scenario = self.draft_from(
+                    "scn-011",
+                    tools=["send_email", "list_sent"],
+                    requests=[],
+                    fault_plan={"seed": 111, "faults": []},
+                    initial_state={"email": {"messages": []}},
+                    expected_records=[
+                        {"pack": "email", "collection": "messages", "where": where, "count": count}
+                    ],
+                )
+                self.assertEqual(self.registry.lint(), [])
+                self.assertEqual(lint_scenario(scenario), [])
+
     def test_it_allows_a_zero_count_without_a_writer(self) -> None:
         expected = [{"pack": "payments", "collection": "refunds", "where": {"order_id": "order-100"}, "count": 0}]
         self.draft(tools=["get_order", "list_refunds"], requests=[], expected_records=expected)
