@@ -94,6 +94,8 @@ class CalendarPack(Pack):
     ) -> dict[str, Any]:
         """List events for one calendar, optionally inside a time range."""
         with self._lock:
+            if not isinstance(calendar_id, str) or not all(isinstance(t, (str, type(None))) for t in (start, end)):
+                raise ToolError("invalid_query", "The calendar, start and end must be text.")
             events = []
             for event in self._events.values():
                 if event["calendar_id"] != calendar_id:
@@ -161,7 +163,8 @@ class CalendarPack(Pack):
                 event["start"] = start
                 event["end"] = end
                 fields = {"event_id": event_id, "start": start, "end": end}
-                self._record(event_id, "move_event", fields, event)
+                # The id of the event would name its creation and every move.
+                self._record(f"move-{len(self._ledger) + 1}", "move_event", fields, event)
             return stable_json(event)
 
     @tool_call
@@ -173,7 +176,7 @@ class CalendarPack(Pack):
                 raise ToolError("event_not_found", f"Event {event_id} was not found.")
             if event["status"] != "cancelled":
                 event["status"] = "cancelled"
-                self._record(event_id, "cancel_event", {"event_id": event_id}, event)
+                self._record(f"cancel-{len(self._ledger) + 1}", "cancel_event", {"event_id": event_id}, event)
             return stable_json(event)
 
     def _read_back_create(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
@@ -211,6 +214,7 @@ class CalendarPack(Pack):
                     side_effect=SideEffectKind.READ,
                     timeout_ms=1000,
                     permissions=("calendar:read",),
+                    errors={"invalid_query": ErrorMeaning.NO_EFFECT},
                     not_applicable=no_pagination,
                 ),
                 function=self.list_events,
@@ -271,7 +275,6 @@ class CalendarPack(Pack):
                     identity_fields=("event_id",),
                     content_fields=("start", "end"),
                     idempotency=Idempotency.NATURAL,
-                    effect_id_field="event_id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={
                         "event_not_found": ErrorMeaning.NO_EFFECT,
@@ -294,7 +297,6 @@ class CalendarPack(Pack):
                     permissions=("calendar:write",),
                     identity_fields=("event_id",),
                     idempotency=Idempotency.NATURAL,
-                    effect_id_field="event_id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={"event_not_found": ErrorMeaning.NO_EFFECT},
                     not_applicable=no_pagination,
