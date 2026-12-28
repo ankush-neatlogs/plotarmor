@@ -281,7 +281,7 @@ class SqliteActionStore:
             return connection.execute(query).fetchone()[0]
 
         found = one("PRAGMA application_id"), one("PRAGMA user_version")
-        if found == (0, 0) and one("SELECT count(*) FROM sqlite_schema") == 0:
+        if found == (0, 0) and one("SELECT count(*) FROM sqlite_master") == 0:
             # Results can hold customer data, so only this user may read the file.
             os.chmod(self._path, 0o600)
             for statement in _CREATE:
