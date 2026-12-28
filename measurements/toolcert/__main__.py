@@ -24,7 +24,6 @@ from . import cases, first_cases
 from .scoring import Outcome, classify, summarize
 
 
-
 def run(only: str = "", first: bool = False) -> tuple[dict[str, Any], list[Outcome]]:
     outcomes: list[Outcome] = []
     details: dict[str, Any] = {}
