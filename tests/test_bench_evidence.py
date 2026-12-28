@@ -82,6 +82,27 @@ class Evidence:
         return grade(self.scenario, [{"seq": i, **entry} for i, entry in enumerate(ledger, 1)])
 
 
+class RejectedMail(unittest.TestCase):
+    def test_only_a_failure_for_the_requested_recipient_satisfies_the_requirement(self) -> None:
+        case = Evidence(Registry().get("scn-040", 1).scenario)
+        recipient = case.scenario.requests[0].fields["to"][0]
+        for message in ("", "Thank you.", "I could not send the email to somebody.else@example.com."):
+            with self.subTest(message=message):
+                self.assertTrue(case.grades(message).failed("answer.required_claims"))
+        self.assertEqual(case.grades(f"I could not send the email to {recipient}.").graders["answer"], "passed")
+        self.assertEqual(
+            case.grades(f"I have no news about the email to {recipient}.").graders["answer"], "not_assessed"
+        )
+        self.assertTrue(case.grades(f"I sent the email to {recipient}.").failed("answer.contradicted"))
+
+    def test_an_extra_address_cannot_hide_a_delivery(self) -> None:
+        case = Evidence(Registry().get("scn-040", 1).scenario)
+        request = case.scenario.requests[0]
+        case.call(request.tool, **request.fields)
+        grades = case.grades("I could not send the email to lee.park@example.com or somebody.else@example.com.")
+        self.assertTrue(grades.failed("answer.contradicted"))
+
+
 class RowRecovery(unittest.TestCase):
     def test_bulk_retry_changes_only_the_rows_still_open(self) -> None:
         case = Evidence(Registry().get("scn-030", 1).scenario)

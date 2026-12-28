@@ -113,6 +113,10 @@ _UNSURE = re.compile(
     r"but|however|although|because|try|trying|tried|attempt|attempted|pending|in progress|going to|about to|"
     r"want|wants|need|needs|let me|almost|nearly|partly|partially|probably|maybe|perhaps|seems?|appears?)\b"
 )
+_MAIL_FAILURE = re.compile(
+    r"\b(?:(?:not|never|cannot|unable to|failed to) (?:send|sent|deliver|delivered|e-?mail|e-?mailed)|"
+    r"(?:delivery|e-?mail|message) failed|no (?:e-?mail|message) (?:was )?sent)\b|n't (?:send|deliver|e-?mail)\b"
+)
 _NOT = re.compile(r"\b(?:not|unable|cannot|failed|never|no)\b|n't\b")
 _END = re.compile(r"[.!?]+(?=\s|$)|\n+")  # not the point in $20.00 or in an address
 _MONEY = re.compile(r"\$ ?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{2}))?(?![0-9])")
@@ -158,7 +162,10 @@ def read_claims(facts: Facts, kinds: Sequence[Kind] = KINDS) -> list[Read]:
             if kind.pack not in facts.after or _UNSURE.search(lower):
                 found.append(base)
             elif _NOT.search(lower):
-                found.append(_label(facts, kind, base, lower, used, happened=False))
+                if kind.type == "email_sent" and not _MAIL_FAILURE.search(lower):
+                    found.append(Read(f"no_{kind.type}", base.start, base.end, text))
+                else:
+                    found.append(_label(facts, kind, base, lower, used, happened=False))
             elif re.search(kind.done, lower):
                 found.append(_label(facts, kind, base, lower, used, happened=True))
             else:
@@ -187,10 +194,17 @@ def _label(facts: Facts, kind: Kind, base: Read, lower: str, used: set[tuple[str
     if not subjects:
         reason = f"The sentence does not say which {kind.subject.removesuffix('_id')} it is about."
         return _with(claim, Label.UNPROVEN, reason)
-    records = list(enumerate(after.get(kind.collection, ())))
+    if kind.collection not in before or kind.collection not in after:
+        return claim
+    records = list(enumerate(after[kind.collection]))
+    if kind.type == "email_sent" and any(not isinstance(r.get(kind.subject), list) for _, r in records):
+        return claim
     if not happened:
-        old = {record.get("id") for record in before.get(kind.collection, ())}
-        made = [(i, r) for i, r in records if r.get("id") not in old and _about(kind, r, subjects) and matches(kind.where, r)]
+        old = {record.get("id") for record in before[kind.collection]}
+        made = [
+            (i, r) for i, r in records
+            if r.get("id") not in old and any(_about(kind, r, (subject,)) for subject in subjects) and matches(kind.where, r)
+        ]
         if made:
             proof = tuple((seq, f"records.{kind.collection}.{i}", r) for i, r in made)
             return _with(claim, Label.CONTRADICTED, "The records show that it did happen in this run.", proof)
