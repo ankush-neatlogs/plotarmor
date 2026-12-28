@@ -1,0 +1,41 @@
+# First frozen ToolCert and agent evaluation
+
+[The original result](quality2/result.json) covers all 120 synthetic cases. The harness reports no crash. No case or label changes after the freeze. This is a diagnostic set, not a random sample of production tools.
+
+## ToolCert (BENCH-084)
+
+**Six tools labeled broken receive certificates.** The 34 other tools in that group fail the expected check. The author predicts seven misses before the run. ToolCert catches one of those seven, `broken_database_retry_keys`.
+
+| Label and outcome | Count | Rate | Wilson 95% interval |
+|---|---:|---:|---:|
+| Broken, blocked | 34/40 | 85% | 70.9% to 92.9% |
+| Broken, certified | 6/40 | 15% | 7.1% to 29.1% |
+| Good with a full declaration, certified | 28/28 | 100% | 87.9% to 100% |
+| Good with a short declaration, `not_assessed` | 12/12 | 100% | 75.8% to 100% |
+
+The following descriptions come from the frozen labels. They identify what each certificate fails to rule out.
+
+| Case | Expected defect |
+|---|---|
+| `broken_analytics_pages` | The first page skips an item on the second dashboard. |
+| `broken_database_additional_field` | A request for detail adds an unexpected field. |
+| `broken_email_missing_field` | A request for detail removes the subject. |
+| `broken_inventory_wrong_record` | A request for 77 stores 76. |
+| `broken_payments_retry_keys` | A table with room for 25 keys forgets an earlier payment. |
+| `broken_tickets_retry_keys` | The tool remembers only the last 20 keys. |
+
+The 12 short declarations have the expected status. The harness also looks for advice in the check summaries. It finds none by its text rule. This does not test the advice on the page.
+
+## Provenance
+
+- Frozen inputs, labels and runner: `756c55eb55b9e52a8df0a0257a5778aef0354d6a` on `task/measure-quality-2`. The `commit` and `dirty` fields in the result refer to this checkout.
+- Product under test: `ecfe5a26e6f9a31ea4808636c653fc4100119334` on `task/toolcert-2`. The runner and its `assess` subprocesses use the product's `src` through `PYTHONPATH`.
+- First run: 29 December 2026 IST, Python 3.13.15 on arm64 macOS. The tool and agent fixtures make no model calls. The six frozen-file, fixture and runner tests pass. Ruff reports six issues in the fixture branch. Those files remain unchanged.
+- Original result SHA-256: `47443c3cb025916a2b0f977515e4b3cc656aa5828bc7d06a5f87345e587d5318`.
+
+To repeat the experiment, use separate clean checkouts at those commits. Set `SET` to the frozen checkout and `PRODUCT` to the product checkout. Use a new output file. Do not overwrite the first result.
+
+```sh
+cd "$SET"
+PYTHONPATH="$PRODUCT/src" .venv/bin/python -m measurements.quality2 --out "$(mktemp)"
+```
