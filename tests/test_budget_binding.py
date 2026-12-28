@@ -70,6 +70,30 @@ os._exit(0)
         with self.assertRaises(CapReached):
             restarted.hold(0)
 
+    def test_reopening_requires_unambiguous_json_lines_and_exact_amounts(self) -> None:
+        ledger = self.ledger()
+        ledger.settle(ledger.hold(0), None)
+        path = self.root / "spent"
+        raw = path.read_bytes()
+        for original, replacement in (
+            (b"\n", b"\r"),
+            (b'"cap":2.0', b'"cap":1.99999999999999999'),
+            (b'"cap":2.0', b'"cap":1.0,"cap":2.0'),
+            (b'"in":0.0', b'"in":1e-400'),
+        ):
+            damaged = raw.replace(original, replacement, 1)
+            self.assertNotEqual(damaged, raw)
+            with self.subTest(value=replacement), self.assertRaises((ValueError, CapReached)):
+                path.write_bytes(damaged)
+                self.ledger().hold(0)
+            self.assertEqual(path.read_bytes(), damaged)
+        path.write_bytes(raw[:-1] + b"\r")
+        with self.assertRaises(ValueError):
+            self.ledger()
+        for ending in (b"\n", b"\r\n"):
+            path.write_bytes(raw.replace(b"\n", ending))
+            self.assertEqual(self.ledger().spent, 1)
+
     def test_two_processes_cannot_choose_different_ledgers_for_one_run(self) -> None:
         program = """
 import sys

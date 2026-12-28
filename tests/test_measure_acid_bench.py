@@ -358,6 +358,13 @@ class GradeTest(unittest.TestCase):
             }
         )
 
+    def test_the_cap_cannot_round_up_during_argument_parsing(self) -> None:
+        args = ["acid", "run", "--bench", "synthetic", "--model", "deepseek-1214", "--cap-usd", "15.9999999999999999"]
+        with mock.patch.object(sys, "argv", args), mock.patch.object(runner, "run") as dispatch:
+            with self.assertRaises(SystemExit), mock.patch.object(sys, "stderr"):
+                runner.main()
+            dispatch.assert_not_called()
+
     def test_partial_run_cannot_switch_ledger_or_silently_adopt_a_budget(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

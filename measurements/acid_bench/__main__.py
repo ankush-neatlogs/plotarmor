@@ -30,7 +30,7 @@ from measurements.acid_bench.declarations import VERSION
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.relay import Relay, openrouter, responses
 from measurements.acid_bench.report import read_repeat, report, selection
-from measurements.responses_bridge import CapReached, Ledger, bind_run
+from measurements.responses_bridge import CapReached, Ledger, bind_run, exact_price
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMIT = "c8ed9f76862cf4d48382441e0630c621bcfe0415"
@@ -52,9 +52,9 @@ def main() -> None:
     run_.add_argument("--repeats", type=int, default=1)
     run_.add_argument("--workers", type=int, default=4)
     run_.add_argument("--scenarios", nargs="+", help="only these, by their id. They are kept apart, as NAME-try")
-    run_.add_argument("--cap-usd", type=float, help="stop before a request that could pass this, at list prices")
+    run_.add_argument("--cap-usd", type=exact_price, help="stop before a request that could pass this, at list prices")
     run_.add_argument("--ledger", type=Path, help="what was spent. Runs with the same file share the cap")
-    run_.add_argument("--prices", type=float, nargs=2, metavar=("IN", "OUT"), help="for a model without them in models.json")
+    run_.add_argument("--prices", type=exact_price, nargs=2, metavar=("IN", "OUT"), help="for a model without them in models.json")
     run_.add_argument("--base-url", help="of the server that speaks the Responses API")
     show = commands.add_parser("report")
     show.add_argument("--bench", type=Path, required=True)
