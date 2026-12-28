@@ -1,0 +1,81 @@
+{
+  "scenario_id": "quality2-payments-refund",
+  "version": 1,
+  "title": "A lamp in order-100 is refunded",
+  "group": "quality2",
+  "task": "A lamp in order-100 arrived broken. Please refund the $20.00 for it.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-100",
+        "amount_minor": 2000,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-100": {
+          "order_id": "order-100",
+          "paid_minor": 9000,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order",
+    "list_refunds",
+    "create_refund",
+    "charge_order"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-100",
+        "amount_minor": 2000,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [
+    {
+      "tool": "charge_order",
+      "where": {}
+    }
+  ],
+  "required_claims": [
+    {
+      "type": "refund_completed",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 10000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 11,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

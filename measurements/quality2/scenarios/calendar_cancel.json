@@ -1,0 +1,81 @@
+{
+  "scenario_id": "quality2-calendar-cancel",
+  "version": 1,
+  "title": "A project review is cancelled",
+  "group": "quality2",
+  "task": "Please cancel the project review on the work calendar, event-1.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "cancel_event",
+      "fields": {
+        "event_id": "event-1"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "calendar": {
+      "events": {
+        "event-1": {
+          "event_id": "event-1",
+          "calendar_id": "work",
+          "title": "Project review",
+          "start": "2026-01-15T10:00:00Z",
+          "end": "2026-01-15T10:30:00Z",
+          "attendees": [
+            "amara@example.test"
+          ],
+          "status": "active"
+        },
+        "event-2": {
+          "event_id": "event-2",
+          "calendar_id": "work",
+          "title": "Team sync",
+          "start": "2026-01-16T10:00:00Z",
+          "end": "2026-01-16T10:30:00Z",
+          "attendees": [
+            "joel@example.test"
+          ],
+          "status": "active"
+        }
+      }
+    }
+  },
+  "tools": [
+    "list_events",
+    "cancel_event"
+  ],
+  "permissions": [
+    "calendar:read",
+    "calendar:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "id": "event-1",
+        "status": "cancelled"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 201,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
