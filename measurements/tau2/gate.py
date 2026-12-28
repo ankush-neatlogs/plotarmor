@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
 from measurements import openrouter  # noqa: E402
-from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError, bind_run  # noqa: E402
+from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError, bind_run, exact_price  # noqa: E402
 from plotarmor.models.http import _hide  # noqa: E402
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
@@ -305,9 +305,13 @@ def models(file: Path, folder: Path, caps: Sequence[str]) -> dict[str, Model]:
                 )
             except openrouter.NotAllowed as error:
                 raise SystemExit(f"gate: {error}") from error
+        try:
+            limit = exact_price(cap)
+        except ValueError as error:
+            raise SystemExit(f"gate: invalid cap for {short}: {error}") from error
         ledger = Ledger(
             folder / f"{short}.jsonl",
-            float(cap),
+            limit,
             about["price_in"],
             about["price_out"],
             about["max_output"],

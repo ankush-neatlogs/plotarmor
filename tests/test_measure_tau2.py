@@ -633,6 +633,10 @@ class GateTest(unittest.TestCase):
         self.assertGreater(door.models[QWEN].ledger.spent, 0)
         self.assertIsNotNone(door.stopped)
 
+    def test_cap_with_excess_precision_does_not_round_up(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "cap"):
+            gate.models(gate.MODELS, self.folder, ["deepseek-1214=15.9999999999999999"])
+
     def test_reject_a_changed_price_or_model_and_duplicate_cap(self) -> None:
         for field, value in (("price_in", 0), ("model", DEEPSEEK), ("route", "responses"), ("max_output", 1)):
             with self.subTest(field=field):
