@@ -106,7 +106,11 @@ all events are at the service: True
 
 Run it again, also on another machine with the same key, and both tries get the first answer: the service still knows the refund of `ticket-1`. [shield.md](shield.md) says what to declare for a tool, and what to do when the Shield refuses.
 
-The run is now in the service. This lists the runs of the project:
+The sender measures each request in UTF-8 bytes. If the service refuses a batch as too large, the sender tries a smaller batch. A single event that is too large stays in the local file.
+
+`events.flush()` and `events.close()` return `False` after a timeout or if the sender loses any events. Check `events.unsent_runs` and `events.lost`. After you repair the problem, use `send_run` on a new sender with the same local file. The service ignores duplicates.
+
+This lists the runs of the project:
 
 ```sh
 curl --header "Authorization: Bearer $PLOTARMOR_KEY" http://127.0.0.1:8080/v1/passports

@@ -70,19 +70,20 @@ class EventSender:
             return len(self._waiting) + self._busy
 
     def flush(self, timeout: float = 10.0) -> bool:
-        """Wait until every event is sent. False if that took longer than `timeout` seconds."""
+        """Wait for delivery. False on timeout or if this sender lost any events."""
         with self._lock:
             self._hurry += 1
             self._lock.notify_all()
             try:
-                return self._lock.wait_for(lambda: not self._waiting and not self._busy, timeout)
+                drained = self._lock.wait_for(lambda: not self._waiting and not self._busy, timeout)
+                return drained and not self.lost
             finally:
                 self._hurry -= 1
 
     def close(self, timeout: float = 10.0) -> bool:
-        """Send what is left and stop the thread. False if not all of it could be sent in time."""
-        done = self.flush(timeout)
+        """Send what is left and stop the thread. False on timeout or loss."""
         with self._lock:
+            done = self.flush(timeout)
             self._closed = True
             self._lock.notify_all()
         return done
@@ -117,12 +118,14 @@ class EventSender:
                 try:
                     self._send(run)
                 except ServiceError as exc:
-                    unsent = runs[number:]  # the service is not there for the others either
+                    unsent.extend(runs[number:])  # the service is not there for the others either
                     if wait == self._every:
                         logger.warning("PlotArmor cannot send events, and tries again: %s", exc)
                     break
                 except Exception as exc:  # noqa: BLE001 - the thread must go on for the other runs
-                    logger.warning("PlotArmor cannot send the events of a run: %s", type(exc).__name__)
+                    unsent.append(run)
+                    if wait == self._every:
+                        logger.warning("PlotArmor cannot send the events of a run: %s", type(exc).__name__)
             with self._lock:
                 self._busy = False
                 for run in unsent:
@@ -138,29 +141,41 @@ class EventSender:
         """Send what the service does not have of a run. Raises ServiceError if it did not take it now."""
         path = f"/v1/runs/{quote(run[2], safe='')}/events"
         while page := self._local.read(*run, self._sent.get(run, 0)):
-            batch: list[str] = []
+            batch: list[bytes] = []
+            size = len(b'{"events":[]}')
             for event in page[:BATCH_EVENTS]:
-                text = canonical_json(event.to_dict())
-                if batch and sum(map(len, batch)) + len(text) > BATCH_BYTES:
+                data = canonical_json(event.to_dict()).encode()
+                size += len(data) + bool(batch)
+                if batch and size > BATCH_BYTES:
                     break
-                batch.append(text)
-            last = page[len(batch) - 1].seq
-            try:
-                self._client._send("POST", path, f'{{"events":[{",".join(batch)}]}}'.encode())
-            except ServiceError as exc:
-                # The service will not take this batch later either, so the next ones go on without it.
-                if exc.status not in (400, 413):
-                    raise
-                self._refused(len(batch), exc)
-            except (ContractError, Conflict) as exc:
-                self._refused(len(batch), exc)
-            self._sent[run] = last
+                batch.append(data)
+            sent = self._post(path, batch)
+            self._sent[run] = page[sent - 1].seq
             if len(self._sent) > MOST_RUNS:
                 # A run that is forgotten here is sent again from its start, which the service ignores.
                 del self._sent[next(iter(self._sent))]
 
+    def _post(self, path: str, batch: list[bytes]) -> int:
+        """Advance only past an acknowledged batch or an explicit refusal."""
+        try:
+            answer = self._client._send("POST", path, b'{"events":[' + b",".join(batch) + b"]}")
+            stored = answer.get("stored") if isinstance(answer, dict) else None
+            # A replay can legitimately add zero new events.
+            if type(stored) is not int or not 0 <= stored <= len(batch):
+                raise ServiceError("the service did not confirm the event batch")
+        except ServiceError as exc:
+            if exc.status == 413 and len(batch) > 1:
+                return self._post(path, batch[: len(batch) // 2])
+            if exc.status not in (400, 413):
+                raise
+            self._refused(len(batch), exc)
+        except (ContractError, Conflict) as exc:
+            self._refused(len(batch), exc)
+        return len(batch)
+
     def _refused(self, events: int, why: Exception) -> None:
-        self.lost += events
+        with self._lock:
+            self.lost += events
         logger.warning("The PlotArmor service refused %d events, which stay in the local file: %s", events, why)
 
 

@@ -12,8 +12,10 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from unittest.mock import patch
 
 from plotarmor.client import Client, EventSender, HttpActionStore, ServiceError
+from plotarmor.client.events import BATCH_BYTES
 from plotarmor.contract import ContractError
 from plotarmor.interfaces import Conflict, WriteRefused
 from plotarmor.runtime import Armor
@@ -33,6 +35,8 @@ class FakeService:
         self.events: dict[str, dict[int, Any]] = {}
         self.requests: list[tuple[str, str]] = []
         self.batches: list[int] = []
+        self.sizes: list[int] = []
+        self.max_body = 2 * 1024 * 1024
         self.down = False
         self.hang: threading.Event | None = None
         self.refuse: tuple[int, str, str] | None = None
@@ -48,7 +52,9 @@ class FakeService:
                 self.answer(None)
 
             def do_POST(self) -> None:
-                self.answer(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                fake.sizes.append(len(data))
+                self.answer(json.loads(data))
 
             def answer(self, body: Any) -> None:
                 fake.requests.append((self.command, self.path))
@@ -101,6 +107,8 @@ class FakeService:
             )  # fmt: skip
             return 200, {"finished": finished}
         if path.startswith("/v1/runs/") and path.endswith("/events"):
+            if self.sizes[-1] > self.max_body:
+                return 413, {"error": {"code": "too_large", "message": "Send less at once."}}
             stored = self.events.setdefault(path.split("/")[3], {})
             self.batches.append(len(body["events"]))
             for event in body["events"]:
@@ -296,6 +304,42 @@ class EventSenderTest(ClientCase):
         self.assertEqual(self.service.batches, [200, 102])
         self.assertEqual([event["seq"] for event in self.sent(run_id)], list(range(1, 303)))
 
+    def test_unicode_batches_fit_the_byte_limit_including_the_envelope(self) -> None:
+        sender = self.sender(every=30)
+        armor = Armor("agent", "1", organization="org-1", project="project-1", events=sender)
+        with armor.run() as run:
+            for _ in range(9):
+                run.message("界" * 80_000)
+        self.assertTrue(sender.close())
+        self.assertLessEqual(max(self.service.sizes), BATCH_BYTES)
+        self.assertEqual((sender.lost, len(self.sent(run.id))), (0, 11))
+        self.assertEqual(self.sent(run.id), [event.to_dict() for event in sender.read("org-1", "project-1", run.id)])
+
+    def test_a_success_status_without_an_event_acknowledgment_is_not_delivery(self) -> None:
+        handle = self.service.handle
+
+        def forget_first_batch(*args: Any) -> tuple[int, Any]:
+            return (200, {}) if len(self.service.requests) == 1 else handle(*args)
+
+        with patch.object(self.service, "handle", forget_first_batch), self.assertLogs("plotarmor", logging.WARNING):
+            sender = self.sender()
+            run_id = self.run_agent(sender)
+            self.assertTrue(sender.close())
+        self.assertEqual((len(self.sent(run_id)), sender.unsent_runs), (8, 0))
+
+    def test_an_oversize_event_does_not_lose_its_neighbors_or_look_sent(self) -> None:
+        self.service.max_body = 2_000
+        sender = self.sender(every=30)
+        armor = Armor("agent", "1", organization="org-1", project="project-1", events=sender)
+        with armor.run() as run:
+            run.message("x" * 3_000)
+            run.message("small")
+        with self.assertLogs("plotarmor", logging.WARNING):
+            self.assertFalse(sender.close())
+        self.assertEqual(sender.lost, 1)
+        self.assertEqual([event["seq"] for event in self.sent(run.id)], [1, 3, 4])
+        self.assertEqual(len(sender.read("org-1", "project-1", run.id)), 4)
+
     def test_a_call_does_not_wait_for_a_service_that_hangs(self) -> None:
         self.service.hang = threading.Event()
         sender = self.sender()
@@ -325,12 +369,13 @@ class EventSenderTest(ClientCase):
         with self.assertLogs("plotarmor", logging.WARNING) as logged:
             sender = self.sender()
             refused = self.run_agent(sender)
-            self.assertTrue(sender.flush())
+            self.assertFalse(sender.flush())
+            self.assertEqual(sender.unsent_runs, 0)
         self.assertEqual((sender.lost, self.sent(refused)), (8, []))
         self.assertNotIn("order-1", logged.output[0])
         self.service.refuse = None
         accepted = self.run_agent(sender)
-        self.assertTrue(sender.flush())
+        self.assertFalse(sender.close())
         self.assertEqual((len(self.sent(accepted)), sender.lost), (8, 8))
 
     def test_a_run_of_an_earlier_process_can_be_sent_again(self) -> None:
