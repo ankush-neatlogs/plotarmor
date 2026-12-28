@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -27,12 +28,25 @@ def descendants(pid: str) -> set[str]:
     return found
 
 
+def ancestors(pid: str) -> set[str]:
+    found: set[str] = set()
+    current = pid
+    while current not in found:
+        found.add(current)
+        parent = command(["ps", "-o", "ppid=", "-p", current]).strip()
+        if not parent or parent == current or parent == "1":
+            break
+        current = parent
+    return found
+
+
 def main() -> int:
     pid = sys.argv[1] if len(sys.argv) > 1 else ""
     if not pid:
         print("leftover process and port check needs the check process id", file=sys.stderr)
         return 2
-    children = descendants(pid)
+    ignored = ancestors(str(os.getpid()))
+    children = descendants(pid) - ignored
     listeners: list[str] = []
     for child in sorted(children):
         output = command(["lsof", "-nP", "-a", "-p", child, "-iTCP", "-sTCP:LISTEN"]).strip()
