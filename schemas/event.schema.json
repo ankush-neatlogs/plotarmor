@@ -847,6 +847,13 @@
             }
           ]
         },
+        "extra_effect_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
         "kind": {
           "enum": [
             "shield_decision"

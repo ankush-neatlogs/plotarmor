@@ -38,7 +38,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     "_common": REFEREE, "_actions": REFEREE, "_claims": REFEREE, "_toolcert": REFEREE, "engine": REFEREE,
     "fixtures": REFEREE, "server": REFEREE,
     # On the way to a tool.
-    "shield": BASE,
+    "shield": BASE | {"shield.rules"},
+    "shield.rules": BASE,  # the decision table, which every store uses
     "faults": BASE,
     "runtime": BASE | {"chain", "shield", "faults"},
     # Agents and fake systems. They must not know that PlotArmor exists.
@@ -60,7 +61,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     # The outside.
     "adapters": BASE | {"runtime"},
     "ingest": BASE,
-    "storage": BASE,
+    "storage": BASE | {"shield.rules"},
     "client": BASE,
     "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts"},
     # Python runs bench/__init__.py before a grader, so it may not bring in the product either.
@@ -139,6 +140,9 @@ class ModuleMapTest(unittest.TestCase):
             self.assertIn("may not import bench", " ".join(problems("bench.graders.state", source)))
         found = problems("bench", "from plotarmor.bench.runner import run", is_package=True)
         self.assertEqual(found, ["bench may not import bench"])
+        self.assertEqual(problems("storage.actions", "from plotarmor.shield.rules import decide"), [])
+        found = problems("storage.actions", "from plotarmor.shield import Shield")
+        self.assertEqual(found, ["storage.actions may not import shield"])
         self.assertEqual(problems("shield.sqlite", "from .layer import x\nfrom plotarmor import schema"), [])
 
 

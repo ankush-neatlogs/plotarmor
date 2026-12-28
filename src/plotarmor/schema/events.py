@@ -266,7 +266,10 @@ class Decision(StrEnum):
 class ShieldDecision(Record):
     """`enforced` is False when the call went on regardless: in observe mode, or by the setting for
     failures. `ran_as` is the call that made the write which this decision relies on, and `ran_in_run`
-    its run, if that is another one: before a restart, or of a parent or sub-agent."""
+    its run, if that is another one: before a restart, or of a parent or sub-agent.
+
+    `extra_effect_ids` are effects that the read-back found beyond what the permitted writes explain,
+    for example because a proxy below the Shield delivered one call twice. Nobody can undo them."""
 
     call_id: str
     decision: Decision
@@ -278,6 +281,7 @@ class ShieldDecision(Record):
     ran_as: str | None = None
     found_effect_ids: tuple[str, ...] | None = None  # None: no read-back was made
     ran_in_run: str | None = added(None)
+    extra_effect_ids: tuple[str, ...] = added(())
     kind: Literal["shield_decision"] = "shield_decision"
 
     def validate(self) -> None:
@@ -286,6 +290,8 @@ class ShieldDecision(Record):
             raise ContractError("action_key", f"and slot are needed for {self.decision}")
         if self.ran_in_run is not None and self.ran_as is None:
             raise ContractError("ran_in_run", "needs ran_as")
+        if not set(self.extra_effect_ids) <= set(self.found_effect_ids or ()):
+            raise ContractError("extra_effect_ids", "must be among found_effect_ids")
 
 
 @dataclass(frozen=True, slots=True)

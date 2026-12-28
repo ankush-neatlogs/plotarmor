@@ -223,6 +223,7 @@ class Call:
     result: dict[str, Any] | None
     error: CallError | None
     answered_from: EarlierWrite | None = added(None)
+    extra_effect_ids: tuple[str, ...] = added(())  # effects that the Shield found and cannot explain
 
 
 @dataclass(frozen=True, slots=True)
@@ -695,6 +696,7 @@ def _parse_call(value: Any, where: str) -> Call:
         _opt(_map, d["result"], f"{where}.result"),
         _opt(error, d["error"], f"{where}.error"),
         _opt(earlier, d["answered_from"], f"{where}.answered_from"),
+        _list(d["extra_effect_ids"], f"{where}.extra_effect_ids", _text),
     )
     if call.status is CallStatus.OK and (call.result is None or call.error is not None):
         raise ContractError(where, "an ok call has a result and no error")

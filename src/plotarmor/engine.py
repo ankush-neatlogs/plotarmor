@@ -87,6 +87,15 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
         missing = (f"the tool contract of {call.tool}",)
         parts.append(Part(Status.NOT_ASSESSED, summary, evidence, missing))
 
+    for call in run.calls:
+        hidden = [effect_id for effect_id in call.extra_effect_ids if effect_id not in facts.effects]
+        if hidden:
+            # Those that are among the effects are held against the requests like any other.
+            summary = f"The Shield found {names(hidden)} at {show(call.id)}, which no permitted write "
+            summary += "explains, and the effects of the run do not show it."
+            evidence = facts.cite(Source.CALLS, call.id, "extra_effect_ids")
+            parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
+
     if run.effects is None:
         if writes:
             call = writes[0]

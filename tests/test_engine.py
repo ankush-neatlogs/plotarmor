@@ -675,6 +675,16 @@ class ReadbackTest(EngineTest):
         result = self.readback(data, "not_assessed", "Nothing shows which call wrote refund-2")
         self.finding(result, DUPLICATES, "not_met")
 
+    def test_effects_that_the_shield_cannot_explain(self) -> None:
+        data = run_dict()
+        data["calls"][0]["extra_effect_ids"] = ["refund-2"]
+        text = "The Shield found refund-2 at call-1, which no permitted write explains"
+        self.readback(data, "inconclusive", text)
+        self.readback(data | {"effects": None}, "inconclusive", text)
+        data["effects"].append(effect(2))
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "not_met", "happened 2 times but was asked for once")
+
     def test_no_ok_write(self) -> None:
         data = timeout_run(same_key=True)
         data["calls"].pop()
