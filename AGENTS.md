@@ -51,3 +51,5 @@ A server in a test binds port 0. Never send a request to a port you did not open
 ## Handoff
 
 At most 15 lines: cards, base and head SHA, what works now, checks run with their results, decisions made, what is still open.
+
+The local CI-equivalent check is `scripts/check.sh`. It runs the test suite, Ruff lint and format checks, mypy on `src`, the tracked-tree secret scan, the dependency audit, and the leftover process/port check. Install its pinned tools with `uv pip install -e '.[dev]'` first.
