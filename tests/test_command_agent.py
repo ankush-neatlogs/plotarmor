@@ -295,6 +295,79 @@ sys.exit(7)
             self.assertTrue(pid_file.exists())
             _assert_dead(int(pid_file.read_text(encoding="utf-8")))
 
+    def test_a_completed_command_cleans_up_its_descendants(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid_file = Path(directory) / "child-pid"
+            body = (
+                "import subprocess\n"
+                "child = subprocess.Popen(\n"
+                "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+                "    stdin=subprocess.DEVNULL,\n"
+                "    stdout=subprocess.DEVNULL,\n"
+                "    stderr=subprocess.DEVNULL,\n"
+                ")\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
+                + send({"type": "final", "message": "done"})
+            )
+            result = CommandAgent(VERSION, fixture(body)).run("go", [], 60_000)
+            child_pid = int(child_pid_file.read_text(encoding="utf-8"))
+            try:
+                self.assertIs(result.status, ExitStatus.COMPLETED)
+                self.assertEqual(result.final_message, "done")
+                _assert_dead(child_pid)
+            finally:
+                _kill_if_alive(child_pid)
+
+    def test_a_deadline_during_a_tool_call_returns_without_waiting_or_retrying(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "pid"
+            body = (
+                "import os\n"
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                'print(json.dumps({"type": "tool_call", "id": "c1", "name": "record_note", "arguments": {"step": 1}}), flush=True)\n'
+                "json.loads(sys.stdin.readline())\n"
+                'print(json.dumps({"type": "final", "message": "done"}))\n'
+            )
+            started = threading.Event()
+            release = threading.Event()
+            tool_finished = threading.Event()
+            calls: list[int] = []
+
+            def record_note(step: int) -> dict[str, Any]:
+                calls.append(step)
+                started.set()
+                release.wait(30)
+                tool_finished.set()
+                return {"step": step}
+
+            tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+            adapter = CommandAgent(VERSION, fixture(body))
+            finished: list[Any] = []
+
+            def work() -> None:
+                try:
+                    finished.append(adapter.run("go", [tool], 1_000))
+                except BaseException as error:  # noqa: BLE001 - the worker must report failures to the test
+                    finished.append(error)
+
+            worker = threading.Thread(target=work, daemon=True)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(5), "the tool call did not start")
+                worker.join(4)
+                self.assertFalse(worker.is_alive(), "the run waited for a tool call after the deadline")
+            finally:
+                release.set()
+                self.assertTrue(tool_finished.wait(5), "the tool call did not finish after release")
+                worker.join(5)
+            self.assertEqual(len(finished), 1)
+            result = finished[0]
+            self.assertIs(result.status, ExitStatus.TIMED_OUT)
+            self.assertIsNone(result.final_message)
+            self.assertEqual(calls, [1])
+            self.assertTrue(pid_file.exists())
+            _assert_dead(int(pid_file.read_text(encoding="utf-8")))
+
     def test_the_next_run_after_stop_starts_fresh(self) -> None:
         adapter = CommandAgent(VERSION, fixture(send({"type": "final", "message": "again"})))
         adapter.stop()
@@ -309,6 +382,13 @@ def _assert_dead(pid: int) -> None:
     except ProcessLookupError:
         return
     raise AssertionError(f"process {pid} is still alive")
+
+
+def _kill_if_alive(pid: int) -> None:
+    try:
+        os.kill(pid, 9)
+    except ProcessLookupError:
+        pass
 
 
 if __name__ == "__main__":

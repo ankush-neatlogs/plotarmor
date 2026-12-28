@@ -85,5 +85,14 @@ first. stdout after the `final` event is malformed.
 - The deadline gives status `timed_out`. The adapter ends the process group.
 - `stop()` gives status `stopped`. The adapter ends the process group. The next run starts fresh.
 
+On POSIX, the adapter starts the command in its own process group. It ends that process group when
+the run ends, including after a normal exit. This stops descendants that the command leaves alive.
+On other systems, it signals the command only.
+
+The deadline applies while a tool call runs. When the deadline expires during a synchronous tool
+call, `run()` returns `timed_out` without waiting for the tool. The adapter never retries the call
+or starts it a second time. The adapter cannot stop synchronous Python tool code safely. The tool
+can still complete its side effect after the timeout.
+
 The adapter refuses a line longer than 1,000,000 bytes. It discards stderr, but drains it so the
 command cannot block. The adapter makes no network call.

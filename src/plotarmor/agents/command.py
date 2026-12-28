@@ -191,10 +191,12 @@ class CommandAgent:
                     return self._result(ExitStatus.STOPPED)
                 if time.monotonic() >= ends_at:
                     return self._result(ExitStatus.TIMED_OUT)
-                response = _call_tool(by_name, call_id, name, arguments)
+                response = _call_tool_before(
+                    by_name, call_id, name, arguments, ends_at, self._stopped
+                )
                 if self._stopped.is_set():
                     return self._result(ExitStatus.STOPPED)
-                if time.monotonic() >= ends_at:
+                if response is None or time.monotonic() >= ends_at:
                     return self._result(ExitStatus.TIMED_OUT)
                 _write(process, _encode(response))
             else:
@@ -356,6 +358,34 @@ def _parse_tool_call(event: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]
     return call_id, name, cast(dict[str, Any], arguments)
 
 
+def _call_tool_before(
+    by_name: Mapping[str, AgentTool],
+    call_id: str,
+    name: str,
+    arguments: Mapping[str, Any],
+    ends_at: float,
+    stopped: threading.Event,
+) -> dict[str, Any] | None:
+    completed = threading.Event()
+    results: list[dict[str, Any]] = []
+
+    def call() -> None:
+        try:
+            results.append(_call_tool(by_name, call_id, name, arguments))
+        finally:
+            completed.set()
+
+    threading.Thread(target=call, daemon=True).start()
+    while True:
+        remaining = ends_at - time.monotonic()
+        if remaining <= 0:
+            return None
+        if completed.wait(min(remaining, POLL_SECONDS)):
+            return results[0] if results else None
+        if stopped.is_set():
+            return None
+
+
 def _call_tool(
     by_name: Mapping[str, AgentTool], call_id: str, name: str, arguments: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -389,34 +419,66 @@ def _call_tool(
 
 
 def _terminate(process: subprocess.Popen[bytes]) -> None:
+    if os.name == "posix":
+        _terminate_group(process)
+        return
+    _terminate_process(process)
+
+
+def _terminate_group(process: subprocess.Popen[bytes]) -> None:
+    group = process.pid
+    process.poll()
+    if not _group_alive(group):
+        return
+    _kill_group(group, signal.SIGTERM)
+    _wait_for_group(group, process, TERMINATE_GRACE_SECONDS)
+    if not _group_alive(group):
+        return
+    _kill_group(group, getattr(signal, "SIGKILL", signal.SIGTERM))
+    _wait_for_group(group, process, TERMINATE_GRACE_SECONDS)
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _kill_group(group: int, number: int) -> None:
+    try:
+        os.killpg(group, number)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _wait_for_group(group: int, process: subprocess.Popen[bytes], timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while _group_alive(group):
+        process.poll()
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(POLL_SECONDS)
+
+
+def _terminate_process(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is not None:
         return
-    _signal(process, signal.SIGTERM)
+    try:
+        process.send_signal(signal.SIGTERM)
+    except ProcessLookupError:
+        return
     try:
         process.wait(timeout=TERMINATE_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
-        _signal(process, getattr(signal, "SIGKILL", signal.SIGTERM))
+        process.kill()
         try:
             process.wait(timeout=TERMINATE_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
-            process.kill()
-            try:
-                process.wait(timeout=TERMINATE_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
-                pass
-
-
-def _signal(process: subprocess.Popen[bytes], number: int) -> None:
-    if os.name == "posix":
-        try:
-            os.killpg(process.pid, number)
-            return
-        except (ProcessLookupError, PermissionError):
             pass
-    try:
-        process.send_signal(number)
-    except ProcessLookupError:
-        pass
 
 
 def _finish(process: subprocess.Popen[bytes], readers: Sequence[threading.Thread]) -> None:
