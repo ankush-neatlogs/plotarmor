@@ -37,6 +37,7 @@ PUBLISHED: dict[str, type] = {
     "certificate": schema.Certificate,
     "signed-certificate": schema.SignedCertificate,
     "revocation": schema.Revocation,
+    "verification": schema.Verification,
     "drift": schema.DriftReport,
     "fault-plan": schema.FaultPlan,
     "scenario": schema.Scenario,

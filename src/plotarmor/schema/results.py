@@ -177,7 +177,8 @@ class Passport(Record):
     """The index of one run: which evidence exists, and where. It decides nothing.
 
     It is open while the run goes on and is replaced once by its final form. `events_sha256` is the
-    hash of the list of all events, and `result_sha256` that of the referee's RunResult.
+    hash of the list of all events, and `result_sha256` that of the referee's RunResult. `verdict` is
+    copied from that result, so that passports can be listed by it. It is about this run only.
     """
 
     org_id: str
@@ -196,6 +197,7 @@ class Passport(Record):
     parent_run_id: str | None = None
     child_run_ids: tuple[str, ...] = ()
     certificate_id: str | None = None
+    verdict: Verdict | None = None
     schema_version: Literal["plotarmor.passport/v1"] = "plotarmor.passport/v1"
 
     def validate(self) -> None:
@@ -206,6 +208,8 @@ class Passport(Record):
             raise ContractError("sections", "and hashes belong to the final passport")
         if self.final and self.events_sha256 is None:
             raise ContractError("events_sha256", "is needed in a final passport")
+        if self.verdict is not None and self.result_sha256 is None:
+            raise ContractError("verdict", "comes from a result, so it needs result_sha256")
 
 
 # --- Assessment, certificate and drift -----------------------------------------------------------
@@ -386,6 +390,64 @@ class Revocation(Record):
     actor: str
     reason: str
     schema_version: Literal["plotarmor.revocation/v1"] = "plotarmor.revocation/v1"
+
+
+class VerificationState(StrEnum):
+    """The first of these that applies. Only `valid` means certified."""
+
+    INVALID = "invalid"  # unreadable, or not what was signed
+    UNKNOWN_KEY = "unknown_key"  # signed with a key that the reader does not have
+    KEY_WITHDRAWN = "key_withdrawn"
+    REVOKED = "revoked"
+    MISMATCH = "mismatch"  # for another tenant, agent version or tool set than was asked about
+    NOT_YET_VALID = "not_yet_valid"
+    EXPIRED = "expired"
+    REVOCATION_UNKNOWN = "revocation_unknown"  # nobody could say whether it was revoked
+    NOT_CERTIFIED = "not_certified"  # a sound baseline from a WARN
+    VALID = "valid"
+
+
+@dataclass(frozen=True, slots=True)
+class Verification(Record):
+    """The answer to "is this certificate good now?". It is computed for each question and not kept.
+
+    `certificate_id`, `kind` and `expires_at_ms` are None when the signature could not be confirmed:
+    nothing in the payload can be believed then. `revocations_at_ms` says how old the answer about
+    revocation is. None means that there was none.
+    """
+
+    state: VerificationState
+    reason: str
+    checked_at_ms: int
+    key_id: str | None = None
+    certificate_id: str | None = None
+    kind: Literal["certificate", "baseline"] | None = None
+    expires_at_ms: int | None = None
+    revocations_at_ms: int | None = None
+    revocation: Revocation | None = None
+    schema_version: Literal["plotarmor.verification/v1"] = "plotarmor.verification/v1"
+
+    @property
+    def certified(self) -> bool:
+        return self.state is VerificationState.VALID
+
+    @property
+    def usable(self) -> bool:
+        """Production can be measured against it. That does not make the version certified."""
+        return self.state in (VerificationState.VALID, VerificationState.NOT_CERTIFIED)
+
+    def validate(self) -> None:
+        kind = {VerificationState.VALID: "certificate", VerificationState.NOT_CERTIFIED: "baseline"}
+        if self.usable and self.kind != kind[self.state]:
+            raise ContractError("kind", f"must be {kind[self.state]} for {self.state}")
+        if self.usable and None in (self.certificate_id, self.key_id, self.expires_at_ms):
+            raise ContractError("certificate_id", f"key_id and expires_at_ms are needed for {self.state}")
+        if self.usable and self.revocations_at_ms is None:
+            raise ContractError("revocations_at_ms", f"is needed for {self.state}")
+        if self.usable and self.checked_at_ms >= (self.expires_at_ms or 0):
+            raise ContractError("expires_at_ms", f"has passed, so the state is not {self.state}")
+        if (self.state is VerificationState.REVOKED) != (self.revocation is not None):
+            raise ContractError("revocation", "is for a revoked certificate, and only for it")
 
 
 @dataclass(frozen=True, slots=True)

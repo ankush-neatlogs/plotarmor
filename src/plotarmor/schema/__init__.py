@@ -73,6 +73,8 @@ from plotarmor.schema.results import (
     SectionState,
     SignedCertificate,
     ToolPin,
+    Verification,
+    VerificationState,
     Window,
     decide,
 )
@@ -168,6 +170,8 @@ __all__ = [
     "ToolDef",
     "ToolPin",
     "ToolResult",
+    "Verification",
+    "VerificationState",
     "Window",
     "combine",
     "decide",

@@ -112,6 +112,20 @@
         }
       ]
     },
+    "verdict": {
+      "anyOf": [
+        {
+          "enum": [
+            "PASS",
+            "WARN",
+            "BLOCK"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "schema_version": {
       "enum": [
         "plotarmor.passport/v1"
