@@ -28,6 +28,7 @@ from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
 from plotarmor.runtime.payloads import payload
 from plotarmor.runtime.store import read_work
+from plotarmor.runtime.tools import trying
 from plotarmor.schema import (
     Body,
     Delegation,
@@ -170,8 +171,12 @@ class Run:
         if self._to_read:  # outside the run: a read-back is not a call of the agent
             self._reading_job = submit(self._look)
             try:
-                if self._waits_for_reading and not self._reading_job.done.wait(self._log.patience):
-                    logger.warning("Run %s goes on without a look at what was there before.", self.id)
+                if self._waits_for_reading:
+                    if not self._reading_job.done.wait(self._log.patience):
+                        logger.warning("Run %s goes on without a look at what was there before.", self.id)
+                    # Many clients, such as an SQLite connection, work only in the thread that made them.
+                    for name in self._reading_job.value or ():
+                        self._look_at(name)
             except BaseException as exc:  # such as Ctrl-C while waiting
                 self.end(*_outcome(exc))
                 raise
@@ -253,14 +258,21 @@ class Run:
         """A test before release needs the evidence. In production the agent never waits for it."""
         return self.context.plane is Plane.BUILD
 
-    def _look(self) -> None:
-        for name, identities in self._to_read.items():
-            read_back = self._tools[name].read_back
-            if not inspect.iscoroutinefunction(read_back):
-                try:
-                    self._keep(name, drive(reading_before(self._tools[name], identities)))
-                except Exception as exc:  # noqa: BLE001 - then nobody knows what was there
-                    self._unseen(name, exc)
+    def _look(self) -> list[str]:
+        """On another thread, so that a target that hangs cannot hold the agent. If the run waits, the
+        tools that failed here are returned, and tried again on the thread of the agent."""
+        trying.set(self._waits_for_reading)  # this thread has a context of its own
+        names = [n for n in self._to_read if not inspect.iscoroutinefunction(self._tools[n].read_back)]
+        return [name for name in names if not self._look_at(name)]
+
+    def _look_at(self, name: str) -> bool:
+        try:
+            self._keep(name, drive(reading_before(self._tools[name], self._to_read[name])))
+        except Exception as exc:  # noqa: BLE001 - then nobody knows what was there
+            if not trying.get():
+                self._unseen(name, exc)
+            return False
+        return True
 
     async def _alook(self) -> None:
         for name, identities in self._to_read.items():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -224,6 +225,75 @@ class MistakeTest(FirstRunCase):
             self.local("observe").tool(self.send_voucher)
             self.shop("guard")
 
+    def test_guard_mode_misses_the_side_effect_beside_other_settings(self) -> None:
+        """With identity_fields it is protected all the same. But no check of it can be proven, and the
+        developer has to hear that where the line is missing."""
+        armor = self.local("guard")
+        with self.assertLogs("plotarmor", logging.WARNING) as logs:
+
+            @armor.tool(
+                identity_fields="booking_code", content_fields=("pickup_time", "seats"), timeout_ms=5_000,
+                effect_id_field="taxi_id", read_back=lambda who: list(self.vouchers),
+            )  # fmt: skip
+            def book_taxi(booking_code: str, pickup_time: str, seats: int) -> dict[str, Any]:
+                fields = {"booking_code": booking_code, "pickup_time": pickup_time, "seats": seats}
+                self.vouchers.append({"taxi_id": f"taxi-{len(self.vouchers) + 1}", **fields})
+                return self.vouchers[-1]
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("book_taxi: say that it writes", logs.output[0])
+        self.assertIn('armor.tool(side_effect="write", ...)', logs.output[0])
+        with armor.run():
+            self.assertEqual(book_taxi("b-1", "18:00", 2), book_taxi("b-1", "18:00", 2))
+        self.assertEqual(len(self.vouchers), 1)
+
+    def test_a_sub_agent_in_guard_mode_hears_it_too(self) -> None:
+        """Its own setting is observe, so nobody could tell at wrap time."""
+        helper = self.local("observe")
+        helper.tool(self.send_voucher)
+        with self.local("guard").run(), self.assertLogs("plotarmor", logging.WARNING) as logs:
+            helper.run()
+            helper.run()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("send_voucher is not protected", logs.output[0])
+
+    def test_a_misspelled_field(self) -> None:
+        def book_taxi(booking_code: str, pickup_time: str, seats: int) -> None: ...
+
+        for setting in ("identity_fields", "content_fields", "key_argument"):
+            fields = {"identity_fields": "booking_code", setting: "booking_cod"}
+            with self.subTest(setting), self.assertRaises(ValueError) as caught:
+                self.local().tool(book_taxi, side_effect="write", timeout_ms=5_000, **fields)
+            self.assertEqual(
+                str(caught.exception),
+                f"book_taxi: {setting} names 'booking_cod', which is not an argument of book_taxi. "
+                "Its arguments are: booking_code, pickup_time, seats",
+            )
+
+    def test_a_shared_sqlite_connection(self) -> None:
+        """It works only in its own thread. The look before a run then happens there too."""
+        shared = sqlite3.connect(self.folder / "taxis.db")
+        self.addCleanup(shared.close)
+        shared.execute("CREATE TABLE vouchers (voucher_id TEXT, customer_id TEXT, amount INTEGER)")
+        shared.execute("INSERT INTO vouchers VALUES ('old', 'customer-7', 20)")
+        names = ("voucher_id", "customer_id", "amount")
+
+        def read_back(who: Any) -> list[dict[str, Any]]:
+            rows = shared.execute("SELECT * FROM vouchers WHERE customer_id = ?", (who["customer_id"],))
+            return [dict(zip(names, row, strict=True)) for row in rows]
+
+        armor, send = self.shop(read_back=read_back)
+        with self.assertNoLogs("plotarmor", logging.WARNING), armor.run(requests=[ASKED]) as run:
+            pass
+        before = [e.body for e in armor.read(run.id) if e.body.kind == "effects_before"]
+        self.assertEqual([effect.id for effect in before[0].effects], ["old"])
+        # In another thread nothing helps but a new connection, and the message says so.
+        with self.assertLogs("plotarmor", logging.WARNING) as logs, armor.run() as run:
+            thread = threading.Thread(target=run.bind(send), args=("customer-7", 20))
+            thread.start()
+            thread.join()
+        self.assertIn("open a new connection in each read_back", " ".join(logs.output))
+
     def test_a_call_outside_a_run(self) -> None:
         _, send = self.shop()
         with self.assertLogs("plotarmor", logging.WARNING) as logs:
@@ -245,7 +315,7 @@ class MistakeTest(FirstRunCase):
             (
                 lambda: armor.tool(self.send_voucher, side_effect="write", identity_fields="customer_id"),
                 ValueError,
-                "send_voucher: add timeout_ms",
+                "identity_fields needs timeout_ms in the same place",
             ),
             (lambda: armor.run(requests=[{"tool": "x"}]), ValueError, "request 1 lacks fields. Write it like this"),
             (lambda: armor.run(faults={"send_voucher": "timeout"}), ValueError, "Choose one of timeout_before_effect"),

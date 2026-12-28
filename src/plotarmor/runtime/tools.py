@@ -6,10 +6,12 @@ import enum
 import functools
 import inspect
 import logging
+import sqlite3
 import traceback
 import types
 import typing
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from typing import Any, Literal, TypedDict, Union, get_args, get_origin
 
 from plotarmor.interfaces import FoundEffect, Tool
@@ -25,6 +27,8 @@ from plotarmor.schema import (
 )
 
 logger = logging.getLogger("plotarmor")
+# Set while a read_back is only tried and will be called again if it fails, so a failure is no news yet.
+trying: ContextVar[bool] = ContextVar("plotarmor_trying", default=False)
 
 _JSON_TYPES = {
     str: "string", int: "integer", float: "number", bool: "boolean",
@@ -88,9 +92,19 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
             given[names] = (given[names],)
     if given.get("identity_fields") and given.get("timeout_ms") is None:
         raise ValueError(
-            f"{name}: add timeout_ms, the longest time in milliseconds that one call can still be writing, "
-            "such as timeout_ms=30_000. PlotArmor needs it to know when a lost write can no longer happen"
+            f"{name}: identity_fields needs timeout_ms in the same place: the longest time in milliseconds "
+            "that one call can still be writing, such as timeout_ms=30_000. After it, a lost write can no "
+            "longer happen"
         )
+    arguments = given["input_schema"].get("properties", {}) if isinstance(given["input_schema"], dict) else {}
+    for setting in ("identity_fields", "content_fields", "key_argument"):
+        value = given.get(setting) or ()
+        for field in (value,) if isinstance(value, str) else value:
+            if field not in arguments:
+                raise ValueError(
+                    f"{name}: {setting} names {field!r}, which is not an argument of {name}. "
+                    f"Its arguments are: {', '.join(arguments) or 'none that PlotArmor can see'}"
+                )
     try:
         definition = ToolDef(name=name, read_back=ReadBack(settle_ms or 0) if read_back else None, **given)
     except ContractError as exc:
@@ -99,14 +113,22 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
 
 
 def advice(tool: Tool) -> str | None:
-    """Why guard mode cannot protect this tool, and the line of code that changes it."""
+    """What guard mode lacks to protect this tool or to prove something about it, and the line of code
+    that changes it."""
     definition = tool.definition
-    if definition.side_effect is SideEffectKind.READ or definition.protected:
+    unknown = definition.side_effect is SideEffectKind.UNKNOWN
+    if definition.side_effect is SideEffectKind.READ or (definition.protected and not unknown):
         return None
+    if definition.protected:
+        return (
+            f"{definition.name}: say that it writes. Its identity_fields are enough to protect it, but without "
+            f'side_effect nothing about it can be proven, so no run gets a PASS. Add where you wrap it:\n'
+            f'    armor.tool(side_effect="write", ...)'
+        )
     names = list(definition.input_schema.get("properties", {}))
     key = next((name for name in names if name.endswith("_id")), names[0] if names else "order_id")
     writes = f'side_effect="write", identity_fields="{key}", timeout_ms=30_000'
-    if definition.side_effect is SideEffectKind.UNKNOWN:
+    if unknown:
         return (
             f"{definition.name} is not protected: PlotArmor does not know if it writes. Say it where you "
             f'wrap it:\n    it only reads:  armor.tool(side_effect="read", timeout_ms=5_000)\n'
@@ -131,14 +153,16 @@ def _finder(definition: ToolDef, function: Callable[..., Any], read_back: Callab
     name = definition.name
 
     def tell(text: str) -> None:
-        if text not in told:
+        if text not in told and not trying.get():
             told.add(text)
             logger.warning("%s: %s", name, text)
 
     def failed(error: Exception) -> None:
         # The place and not the text, which can hold data.
         at = traceback.extract_tb(error.__traceback__)[-1]
-        tell(f"read_back failed with {type(error).__name__} in {at.filename}, line {at.lineno}")
+        shared = isinstance(error, sqlite3.ProgrammingError)
+        hint = ". It can run in another thread than the tool: open a new connection in each read_back"
+        tell(f"read_back failed with {type(error).__name__} in {at.filename}, line {at.lineno}{hint if shared else ''}")
 
     def found(answer: Any) -> list[FoundEffect]:
         if answer is None or isinstance(answer, (str, Mapping)):

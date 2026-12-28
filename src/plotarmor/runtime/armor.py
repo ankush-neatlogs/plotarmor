@@ -203,7 +203,12 @@ class Armor:
             raise ValueError(f"two different tools are called {name!r}. Give one of them another name")
         self._tools[name] = tool
         if self._context.mode is Mode.GUARD:
-            self._tell(f"wrap {name}", advice(tool))
+            self._advise(tool)
+
+    def _advise(self, tool: Tool) -> None:
+        topic = f"wrap {tool.definition.name}"
+        if topic not in self._told:
+            self._tell(topic, advice(tool))
 
     def _tell(self, topic: str, text: str | None) -> None:
         """Say something once, where the developer sees it while they still know what they did."""
@@ -298,6 +303,9 @@ class Armor:
             raise ValueError('faults are for tests: use Armor.local(...) or Armor(..., plane="build")')
         if context.mode is Mode.GUARD and actions is None:
             raise ValueError("this work is in guard mode, so the sub-agent needs actions=... too")
+        if context.mode is Mode.GUARD:  # it may come from the parent, and nobody said it at wrap time
+            for tool in self._tools.values():
+                self._advise(tool)
         return Run(
             self.events,
             self._patience,
