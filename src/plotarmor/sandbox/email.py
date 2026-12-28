@@ -59,10 +59,10 @@ class EmailPack(Pack):
             self._messages.append(
                 {
                     "message_id": message_id,
-                    "to": list(message.get("to", [])),
+                    "to": stable_json(message.get("to", [])),
                     "subject": message["subject"],
                     "body": message["body"],
-                    "delivered_to": list(message.get("delivered_to", message.get("to", []))),
+                    "delivered_to": stable_json(message.get("delivered_to", message.get("to", []))),
                 }
             )
 

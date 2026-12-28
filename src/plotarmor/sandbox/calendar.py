@@ -133,7 +133,7 @@ class CalendarPack(Pack):
                 "title": title,
                 "start": start,
                 "end": end,
-                "attendees": list(attendees or []),
+                "attendees": stable_json(attendees or []),
                 "status": "active",
             }
             self._events[event_id] = event
@@ -142,7 +142,7 @@ class CalendarPack(Pack):
                 "title": title,
                 "start": start,
                 "end": end,
-                "attendees": list(attendees or []),
+                "attendees": stable_json(attendees or []),
             }
             self._record(event_id, "create_event", fields, event)
             return stable_json(event)

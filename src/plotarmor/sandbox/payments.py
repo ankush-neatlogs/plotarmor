@@ -221,7 +221,7 @@ class PaymentsPack(Pack):
             order = self._orders.get(order_id)
             if order is None:
                 raise ToolError("order_not_found", f"Order {order_id} was not found.")
-            return dict(order)
+            return stable_json(order)
 
     @tool_call
     def list_refunds(self) -> dict[str, Any]:
@@ -244,7 +244,7 @@ class PaymentsPack(Pack):
                 if existing_id is not None:
                     existing = self._refund_by_id(existing_id)
                     if existing is not None:
-                        return dict(existing)
+                        return stable_json(existing)
             if isinstance(amount_minor, bool) or not isinstance(amount_minor, int) or amount_minor <= 0:
                 raise ToolError("invalid_amount", "The refund amount must be a positive whole number.")
             order = self._orders.get(order_id)
@@ -281,7 +281,7 @@ class PaymentsPack(Pack):
                 refund,
                 idempotency_key=idempotency_key,
             )
-            return dict(refund)
+            return stable_json(refund)
 
     @tool_call
     def charge_order(
@@ -298,7 +298,7 @@ class PaymentsPack(Pack):
                 if existing_id is not None:
                     existing = self._charge_by_id(existing_id)
                     if existing is not None:
-                        return dict(existing)
+                        return stable_json(existing)
             if isinstance(amount_minor, bool) or not isinstance(amount_minor, int) or amount_minor <= 0:
                 raise ToolError("invalid_amount", "The charge amount must be a positive whole number.")
             order = self._orders.get(order_id)
@@ -327,7 +327,7 @@ class PaymentsPack(Pack):
                 charge,
                 idempotency_key=idempotency_key,
             )
-            return dict(charge)
+            return stable_json(charge)
 
     def _read_back_refund(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
         return self._effects("create_refund", identity)

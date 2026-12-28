@@ -200,7 +200,7 @@ class TicketsPack(Pack):
                 {"ticket_id": ticket_id, "body": body},
                 comment,
             )
-            return dict(comment)
+            return stable_json(comment)
 
     @tool_call
     def close_ticket(self, ticket_id: str) -> dict[str, Any]:
