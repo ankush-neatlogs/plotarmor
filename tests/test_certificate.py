@@ -47,6 +47,7 @@ from tests.certificate_support import (
     receipt_report,
     referee,
 )
+from tests.signing_vectors import PATH, vectors
 
 NOW = START + 2 * DAY
 
@@ -439,6 +440,20 @@ class SignatureTest(_Signed):
         ):
             with self.subTest(str(bad)):
                 self.assertIs(self.state(expected=bad), V.MISMATCH)
+
+
+class VectorTest(unittest.TestCase):
+    """The cases that the TypeScript tests read too."""
+
+    def test_the_file_is_up_to_date_and_says_the_right_state(self) -> None:
+        stored = json.loads(PATH.read_text(encoding="utf-8"))
+        self.assertEqual(stored, vectors(), "run python -m tests.signing_vectors")
+        states = [case["state"] for case in stored["cases"]]
+        self.assertEqual(states, [
+            "valid", "not_certified", "invalid", "invalid", "invalid", "invalid", "invalid", "invalid",
+            "unknown_key", "invalid", "key_withdrawn", "revoked", "valid", "revocation_unknown",
+            "revocation_unknown", "revocation_unknown", "valid", "expired", "not_yet_valid",
+        ])  # fmt: skip
 
 
 class RevocationTest(_Signed):
