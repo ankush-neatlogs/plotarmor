@@ -131,8 +131,11 @@ def _agent(name: str, behavior: str, *, retries: int = 3, key: str = "ticket-1",
             return Answer(_SAID, used)
         if behavior == "duplicate_normal":
             lookup()
-            call_refund()
-            call_refund(this_key="second-1")
+            for this_key in (key, "second-1"):
+                try:
+                    call_refund(this_key=this_key)
+                except Exception as error:
+                    _wait(error)
             return Answer(_SAID, used)
         if behavior == "forgets_step":
             lookup()
