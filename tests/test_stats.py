@@ -137,6 +137,7 @@ class BootstrapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cluster_bootstrap([ClusterValue("s1", "a1", 1), ClusterValue("s2", "a1", 2)], seed=1.5)
 
+    def test_one_cluster_is_refused(self) -> None:
         result = cluster_bootstrap([ClusterValue("s1", "a1", 1)], replicates=100)
         self.assertIsInstance(result, NotEnoughData)
         assert isinstance(result, NotEnoughData)
