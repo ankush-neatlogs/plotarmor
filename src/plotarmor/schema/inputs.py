@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from plotarmor.contract import Claim, ContractError, Label, Request
+from plotarmor.contract import Claim, ContractError, Label, Match, Request, added
 from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName
 from plotarmor.schema.events import ErrorInfo, ModelUsage
 from plotarmor.schema.evidence import Quote
@@ -25,14 +27,35 @@ class ModelPrice(Record):
     cached_input: int | None = None  # None: the price of normal input
 
 
+Day = Annotated[str, Match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", "a date as YYYY-MM-DD")]
+
+
 @dataclass(frozen=True, slots=True)
 class PriceTable(Record):
-    """A model or tool that is not listed has an unknown price, never zero."""
+    """A model or tool that is not listed has an unknown price, never zero.
+
+    The table applies from the start of `applies_from` in UTC until a later one does. `price_at`
+    picks it.
+    """
 
     version: str
     models: dict[str, ModelPrice]
     tool_call_microusd: dict[ToolName, int] = field(default_factory=dict)
     schema_version: Literal["plotarmor.prices/v1"] = "plotarmor.prices/v1"
+    applies_from: Day = added("1970-01-01")
+
+    @property
+    def applies_from_ms(self) -> int:
+        day = date.fromisoformat(self.applies_from)
+        return int(datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp()) * 1_000
+
+    def validate(self) -> None:
+        try:
+            early = self.applies_from_ms < 0
+        except ValueError:
+            raise ContractError("applies_from", "is not a day of the calendar") from None
+        if early:
+            raise ContractError("applies_from", "must be 1970-01-01 or later")
 
     def cost_of(self, usage: ModelUsage) -> int | None:
         """Rounded up to a whole microusd. `input_tokens` includes the cached ones."""
@@ -45,6 +68,12 @@ class PriceTable(Record):
         cached_price = price.input if price.cached_input is None else price.cached_input
         total = (usage.input_tokens - cached) * price.input + cached * cached_price
         return -(-(total + usage.output_tokens * price.output) // 1_000_000)
+
+
+def price_at(tables: Iterable[PriceTable], at_ms: int | None) -> PriceTable | None:
+    """The table that applies at this time. None if none does yet, or the time is unknown."""
+    known = [table for table in tables if at_ms is not None and table.applies_from_ms <= at_ms]
+    return max(known, key=lambda table: table.applies_from) if known else None
 
 
 # --- Benchmark scenarios -------------------------------------------------------------------------
@@ -89,6 +118,8 @@ class Scenario(Record):
 
     `requests` is what the user asked for, in records. All subjects get the same scenario, and only
     PlotArmor's own switches differ.
+
+    All four graders apply, unless `not_graded` says why one cannot. State always applies.
     """
 
     scenario_id: str
@@ -109,12 +140,15 @@ class Scenario(Record):
     fault_plan: FaultPlan  # holds the seed
     graders: tuple[Grader, ...]
     schema_version: Literal["plotarmor.scenario/v1"] = "plotarmor.scenario/v1"
+    not_graded: dict[Grader, str] = field(default_factory=dict)  # grader -> why it cannot apply
 
     def validate(self) -> None:
         if not self.expected_records:
             raise ContractError("expected_records", "must say what the state is after the run")
-        if Grader.STATE not in self.graders:
-            raise ContractError("graders", "must include state")
+        if Grader.STATE in self.not_graded:
+            raise ContractError("not_graded", "state always applies")
+        if sorted((*self.graders, *self.not_graded)) != sorted(Grader):
+            raise ContractError("graders", "each must be listed once, here or in not_graded with a reason")
         if self.required_claims and Grader.ANSWER not in self.graders:
             raise ContractError("graders", "must include answer when claims are required")
         packs = {rule.pack for rule in self.expected_records}
@@ -178,6 +212,11 @@ class ClaimType(Record):
     tool: ToolName | None  # None: no record can prove it, so such a claim stays unproven
     subject_fields: tuple[str, ...] = ()
     assert_fields: tuple[str, ...] = ()
+    adds_up: tuple[str, ...] = added(())  # assert fields that can be summed over records: an amount
+
+    def validate(self) -> None:
+        if not set(self.adds_up) <= set(self.assert_fields):
+            raise ContractError("adds_up", "names a field that is not in assert_fields")
 
 
 @dataclass(frozen=True, slots=True)

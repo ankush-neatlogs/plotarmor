@@ -7,8 +7,11 @@ from dataclasses import replace
 from typing import Any
 
 from plotarmor import schema as s
+from plotarmor.interfaces import check_scope
+from plotarmor.schema.__main__ import PUBLISHED
 from plotarmor.schema.jsonschema import mismatches, unsupported
 from tests.test_chain import REFUND, context
+from tests.test_contracts import valid
 
 
 def action(arguments: dict[str, Any], **changes: Any) -> s.ExternalAction:
@@ -163,6 +166,28 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual((somewhere.state, somewhere.has("a")), (s.PayloadState.CLIPPED, False))
         known = s.Payload.clipped({"a": 1, "b": "cut he", "c": 3}, ("b",), redact=("c",))
         self.assertEqual([known.has(name) for name in "abc"], [True, False, False])
+
+
+class ScopeTest(unittest.TestCase):
+    def test_a_record_is_stored_only_for_its_owner(self) -> None:
+        for name in ("passport", "assessment", "certificate", "signed-certificate", "action-receipt",
+                     "claim-receipt", "drift", "economics", "revocation"):  # fmt: skip
+            record = PUBLISHED[name].from_dict(valid(name)[0])  # type: ignore[attr-defined]
+            with self.subTest(name):
+                check_scope("org-demo", "project-demo", record)
+                for scope in (("org-other", "project-demo"), ("org-demo", "project-other")):
+                    with self.assertRaisesRegex(s.ContractError, "another organization or project"):
+                        check_scope(*scope, record)
+
+        result = PUBLISHED["run-result"].from_dict(valid("run-result")[0])  # type: ignore[attr-defined]
+        check_scope(result.scope.org_id, result.scope.project_id, result)
+        with self.assertRaises(s.ContractError):
+            check_scope("org-other", result.scope.project_id, result)
+
+    def test_shared_inputs_have_no_owner_and_all_others_must_name_one(self) -> None:
+        check_scope("org-demo", "project-demo", s.PriceTable.from_dict(valid("price-table")[0]))
+        with self.assertRaises(s.ContractError):
+            check_scope("org-demo", "project-demo", s.Quote(0, 1, "a"))
 
 
 class LaterFieldTest(unittest.TestCase):

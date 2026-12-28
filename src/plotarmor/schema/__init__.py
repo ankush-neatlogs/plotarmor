@@ -56,6 +56,7 @@ from plotarmor.schema.inputs import (
     SandboxCall,
     Scenario,
     Subject,
+    price_at,
 )
 from plotarmor.schema.results import (
     ActionReceipt,
@@ -176,4 +177,5 @@ __all__ = [
     "combine",
     "decide",
     "sha256_of",
+    "price_at",
 ]
