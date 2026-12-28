@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from plotarmor.adapters._common import declarations, missing_extra, take, unknown_declarations
 from plotarmor.runtime import Armor, Run, current_run
@@ -38,7 +38,7 @@ def wrap(
                 wrapped[key] = _wrap_tool(armor, item, take(pending, item.name), ensure_config)
             else:
                 settings = take(pending, key)
-                wrapped[key] = armor.wrap({key: item}, declare={key: settings})[key]
+                wrapped[key] = armor.wrap({str(key): item}, declare={str(key): cast(Any, settings)})[key]
         unknown_declarations(pending)
         return wrapped
     if isinstance(tools, (list, tuple)):
