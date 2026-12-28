@@ -1,0 +1,89 @@
+# Run a local command as an agent
+
+`CommandAgent` runs a local command as an `AgentAdapter`. The command receives one message and the
+allowed tools. It calls a tool and gets the result. It writes its final answer and exits.
+
+The adapter uses only the Python standard library. It starts the command without a shell. It passes
+only a small allowlist of environment variables. The allowlist is:
+
+- `PATH`
+- `LANG`
+- `LC_ALL`
+- `LC_CTYPE`
+- `TZ`
+- `TMPDIR`
+- `TEMP`
+- `TMP`
+- `SYSTEMROOT`
+- `PATHEXT`
+
+All other environment variables, including credentials, are not passed to the command.
+
+## Use
+
+```python
+from plotarmor.agents import CommandAgent
+from plotarmor.schema import AgentVersion
+
+agent = CommandAgent(AgentVersion("local-agent", "1"), ["python3", "my_agent.py"])
+result = agent.run("Please refund order-1.", tools, 30_000)
+```
+
+`command` is a sequence of arguments. A single string is refused with `TypeError`. The command never
+runs through a shell. The adapter uses one run at a time. Each `run()` starts a new process.
+
+`version()` returns the `AgentVersion` from the constructor. Each result has the same version.
+
+## Protocol
+
+stdin and stdout use JSON Lines. Each line is one JSON object. The adapter writes one `run` line to
+stdin:
+
+```json
+{"type":"run","message":"Please refund order-1.","tools":[{"name":"record_note","description":"Record one note.","input_schema":{"type":"object"}}]}
+```
+
+The command writes events to stdout. A `tool_call` event asks for one tool call:
+
+```json
+{"type":"tool_call","id":"call-1","name":"record_note","arguments":{"text":"hello"}}
+```
+
+The adapter writes one `tool_result` line to stdin for each call. A successful result has `"ok":true`
+and the result value. An error has `"ok":false` and an `error` with `type` and `message`.
+
+```json
+{"type":"tool_result","id":"call-1","ok":true,"result":{"note_id":"note-1"}}
+{"type":"tool_result","id":"call-2","ok":false,"error":{"type":"LookupError","message":"the ledger is closed"}}
+```
+
+The command sends its final answer with a `final` event:
+
+```json
+{"type":"final","message":"I recorded the note.","usage":null}
+```
+
+`message` is a string. `usage` is `null`, missing, or a list of model turns. A missing or null
+`usage` means unknown usage. It is not zero usage. Each usage item has a `model` and optional
+`input_tokens`, `output_tokens`, `cached_input_tokens`, `cost_microusd`, `usage_id` and `chose`.
+A missing or null token count or cost stays `None`. The adapter never invents a cost.
+
+After the `final` event, the command must exit with status 0. The adapter reads until the process
+exits, within the deadline. A nonzero exit status is a failed run, even if a `final` event came
+first. stdout after the `final` event is malformed.
+
+## Outcome and limits
+
+- Exit status 0 after one `final` event gives status `completed`.
+- A nonzero exit status gives status `failed` with error code `exit_status`. The message includes
+  the actual exit status.
+- A run without a `final` event, invalid JSON, an unknown event type, or an invalid field gives
+  status `failed` with error code `malformed_result`.
+- A command that cannot start gives status `failed` with error code `start_failed`.
+- A tool that raises reaches the command as a `tool_result` with `"ok":false`.
+- An unknown tool gives a `tool_result` with error type `UnknownTool`.
+- The deadline gives status `timed_out`. The adapter ends the process group.
+- `stop()` gives status `stopped`. The adapter ends the process group. The next run starts fresh.
+
+The adapter refuses a line longer than 1,000,000 bytes. It discards stderr, but drains it so the
+command cannot block. The adapter makes no network call.
