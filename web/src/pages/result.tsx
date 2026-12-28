@@ -23,7 +23,7 @@ export function CertificatePage() {
   return (
     <Async query={query} what="this certificate" whole>
       {({ certificate, signed }) => (
-        <ResultView assessment={certificate.assessment} certificate={certificate} verification={verification.data}
+        <ResultView assessment={certificate.assessment} certificate={certificate} verification={verification.data} failure={verification.error?.message}
           checking={verification.isPending} signed={{ key: signed.key_id, algorithm: signed.algorithm }} />
       )}
     </Async>
@@ -38,7 +38,7 @@ export function ResultPage() {
   const verification = useQuery({ ...queries.verify(certificate?.certificate_id ?? ""), enabled: certificate !== undefined });
   return (
     <Async query={query} what="this result" whole>
-      {(assessment) => <ResultView assessment={assessment} certificate={certificate ?? null} verification={verification.data} checking={verification.isPending && certificate !== undefined} signed={null} />}
+      {(assessment) => <>{certificates.isError && <Problem error={certificates.error} what="the certificates" again={() => void certificates.refetch()} />}<ResultView assessment={assessment} certificate={certificate ?? null} verification={verification.data} failure={verification.error?.message} checking={verification.isPending && certificate !== undefined} signed={null} /></>}
     </Async>
   );
 }
@@ -48,6 +48,7 @@ type Signed = { readonly key: string; readonly algorithm: string } | null;
 type View = {
   readonly assessment: Assessment; readonly certificate: Certificate | null; readonly verification: Verification | undefined;
   readonly checking: boolean; readonly signed: Signed;
+  readonly failure: string | undefined; // why the certificate could not be verified at all
 };
 
 /** A result before release comes with a joined report, which was worked out again from the stored records. */
@@ -62,7 +63,7 @@ function ResultView(view: View) {
   );
 }
 
-function Result({ report, verification, checking, signed, ...view }: View & { report: Report | null }) {
+function Result({ report, verification, checking, signed, failure, ...view }: View & { report: Report | null }) {
   const assessment = report?.assessment ?? view.assessment;
   // Records that were changed later no longer support a certificate, whatever its signature says.
   const undone = view.certificate !== null && report !== null && report.certificate === null;
@@ -83,13 +84,14 @@ function Result({ report, verification, checking, signed, ...view }: View & { re
         <p className="over"><Text>{agent.name}</Text> <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}{report && <> · {report.verdict}</>}</p>
         <h1><MarkView mark={mark} large /></h1>
         <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : report ? <><strong><Text>{report.title}</Text></strong> <Text>{report.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
-        <p className="quiet">{explain(assessment, certificate, mark, { undone, unsigned: report?.certificate?.signed === false ? report.certificate : null, reason: verification?.reason })}
+        <p className="quiet">{explain(assessment, certificate, mark, { undone, unsigned: report?.certificate?.signed === false ? report.certificate : null, reason: verification?.reason ?? failure, notChecked: verification?.state === "not_checked" })}
           {isGuarded(assessment) && " It is about the agent with PlotArmor's guard switched on."}</p>
+        {certificate && verification?.state === "not_checked" && <p className="next"><Icon name="arrow" /> <span><Text>{verification.reason}</Text></span></p>}
         {report?.next && <p className="next"><Icon name="arrow" /> <span><Text>{report.next}</Text></span></p>}
       </header>
 
       {report && <Areas report={report} />}
-      {certificate && <Validity certificate={certificate} verification={verification} now={now} />}
+      {certificate && mark.tone !== "missing" && verification?.state !== "not_checked" && <Validity certificate={certificate} verification={verification} now={now} />}
       {report && <Joined report={report} />}
       {certificate && <SinceThen certificate={certificate} />}
 
@@ -112,10 +114,11 @@ function Result({ report, verification, checking, signed, ...view }: View & { re
   );
 }
 
-type State = { readonly undone: boolean; readonly unsigned: Report["certificate"]; readonly reason: string | undefined };
+type State = { readonly undone: boolean; readonly unsigned: Report["certificate"]; readonly reason: string | undefined; readonly notChecked: boolean };
 
-function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark, { undone, unsigned, reason }: State): string {
+function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark, { undone, unsigned, reason, notChecked }: State): string {
   if (undone) return "There is a certificate, but records behind it were changed or are gone. It proves nothing now.";
+  if (notChecked && certificate) return `Do not rely on this ${certificate.kind} yet.${unsigned ? " The evidence below is whole: it was checked again just now." : ""}`;
   if (unsigned && assessment.verdict === "PASS") return `${(unsigned.state && unsigned.reason) || "Nobody signed this result."} So it is not a certificate that others can rely on.`;
   if (assessment.plane === "production") return "This compares production with the certificate. It does not certify a version.";
   if (mark.text === "Not verified") return `${reason ?? "Nobody could check the certificate."} Do not rely on it yet.`;

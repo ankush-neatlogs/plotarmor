@@ -1,5 +1,5 @@
 // The joined report, made by the real command and served by it, without Node.
-import { readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { Report } from "../../src/lib/report.ts";
@@ -165,6 +165,41 @@ test("a result that nobody signed is not called certified", async ({ page, open 
   await page.goto(shown.result);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Passed");
   await expect(page.getByText("Nobody signed this result. So it is not a certificate that others can rely on.")).toBeVisible();
+});
+
+const HINT = "The signature was not checked. Signatures need the cryptography package. In your PlotArmor checkout, run: uv pip install -e '.[sign]'";
+
+test("without the package for signatures the result opens, and says that the signature was not checked", async ({ page, open }) => {
+  const shown = await open(undefined, { signatures: false });
+  expect(flat(shown.said)).toContain(`PASS: support-agent, version 1 with PlotArmor's guard, may be released. The certificate cannot be relied on yet. ${HINT}`);
+  await page.goto(shown.result);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Signature not checked");
+  await expect(page.locator("header.verdict")).toContainText(HINT);
+  await expect(region(page, "The six areas").getByText("Met", { exact: true })).toHaveCount(6);
+  await expect(page.getByText(/cannot be reached|^Certified$/)).toHaveCount(0);
+  await expect(region(page, "How long it is valid")).toHaveCount(0);
+  await region(page, "Actions").getByRole("link", { name: /reply lost after the write/ }).click();
+  await expect(page.getByText("Stopped the repeat", { exact: true })).toBeVisible();
+  await page.goto(shown.address);
+  await expect(page.getByText("1 agent has a certificate that nobody could check.")).toBeVisible();
+  await expect(page.getByText(HINT)).toBeVisible();
+  await expect(page.getByText(/Valid until/)).toHaveCount(0);
+  await accessible(page);
+});
+
+test("an error in the server is a sentence on the page", async ({ page, open }) => {
+  const shown = await open((directory) => {
+    for (const name of readdirSync(join(directory, "events"))) {
+      rmSync(join(directory, "events", name));
+      mkdirSync(join(directory, "events", name)); // a folder in place of each file
+    }
+  });
+  const run = shown.report.parts.stability!.run_ids[0]!;
+  const answer = await page.request.get(`${shown.address}/v1/runs/${run}/events`);
+  expect(answer.status()).toBe(500);
+  await page.goto(`${shown.address}/runs/${run}`);
+  await expect(page.getByRole("alert")).toContainText("PlotArmor could not answer because of an error in itself or in this directory.", { timeout: 20_000 });
+  await expect(page.getByText("cannot be reached")).toHaveCount(0);
 });
 
 test("a record that was changed is not shown as proof", async ({ page, open }) => {

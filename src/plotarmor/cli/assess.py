@@ -369,19 +369,21 @@ def text(done: Done) -> str:
             tools.setdefault(fault, []).append(item["tool"])
         kinds = [f"{fault} ({', '.join(names)})" for fault, names in sorted(tools.items())]
         lines += ["", *_wrapped("Not tried: ", f"{', '.join(kinds)}. The reasons are in report.json.")]
-    lines += ["", _given(done)]
+    lines += ["", given(done)]
     if (step := next_step(done)) is not None:
         lines += [f"Next: {step}"]
     lines += [f"All records: {done.directory}", f"As web pages: plotarmor show {done.directory}"]
     return "\n".join(lines)
 
 
-def _given(done: Done) -> str:
+def given(done: Done) -> str:
     if done.certificate is None:
         return "No certificate. This is a report only."
     what = "Certificate" if done.certificate.kind == "certificate" else "Baseline (not a certificate)"
     if done.verification is None:
         return f"{what} not signed: give a key with --key FILE to get one that others can verify."
+    if done.verification.state is VerificationState.NOT_CHECKED:
+        return f"The {done.certificate.kind} cannot be relied on yet. {done.verification.reason}"
     if not done.signed:
         return f"The {done.certificate.kind} is not valid. {done.verification.reason}"
     days = -((done.certificate.issued_at_ms - done.certificate.expires_at_ms) // 86_400_000)

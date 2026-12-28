@@ -109,6 +109,7 @@ function Certified({ certificate, verification, now }: { certificate: NonNullabl
       <p><Link className="step-link" to="/certificates/$certificateId" params={{ certificateId: certificate.certificate_id }}>
         <span className="version"><Text>{certificate.assessment.agent.version}</Text></span> <MarkView mark={mark} /></Link></p>
       <p>{verification?.revocation ? <Text>{verification.revocation.reason}</Text>
+        : mark.tone === "missing" ? <Text>{verification?.reason ?? "Nobody could check it."}</Text>
         : certificate.kind === "baseline" ? "A baseline to compare with. It is not a certificate."
         : left > 0 ? `Valid until ${date(certificate.expires_at_ms)}, ${plural(left, "more day")}.` : `Ended on ${date(certificate.expires_at_ms)}.`}</p>
     </>

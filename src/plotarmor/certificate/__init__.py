@@ -17,6 +17,7 @@ from plotarmor.certificate.keys import (
     PublicKey,
     Signer,
     SigningKeyError,
+    SigningNotInstalled,
     key_id_of,
 )
 from plotarmor.certificate.policy import Comparable, Policy
@@ -46,6 +47,7 @@ __all__ = [
     "Revocations",
     "Signer",
     "SigningKeyError",
+    "SigningNotInstalled",
     "StoredEvidence",
     "assess_build",
     "assess_production",

@@ -19,6 +19,16 @@ class SigningKeyError(Exception):
     """A signing key cannot be used. The message says why and what to do."""
 
 
+class SigningNotInstalled(SigningKeyError):
+    """The library for signatures is not here, so nobody can sign or check. It says nothing about a
+    certificate."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Signatures need the cryptography package. In your PlotArmor checkout, run: uv pip install -e '.[sign]'"
+        )
+
+
 class Signer(Protocol):
     """A private key, wherever it is kept."""
 
@@ -106,9 +116,7 @@ def ed25519() -> Any:
     try:
         from cryptography.hazmat.primitives.asymmetric import ed25519 as module
     except ImportError:
-        raise SigningKeyError(
-            "Certificates need the cryptography package. Install it with: pip install 'plotarmor[sign]'"
-        ) from None
+        raise SigningNotInstalled from None
     return module
 
 

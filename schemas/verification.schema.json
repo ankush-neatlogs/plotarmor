@@ -8,6 +8,7 @@
       "enum": [
         "invalid",
         "unknown_key",
+        "not_checked",
         "key_withdrawn",
         "revoked",
         "mismatch",
