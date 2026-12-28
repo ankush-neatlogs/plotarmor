@@ -42,7 +42,7 @@ from plotarmor.schema import (
 )
 from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import mismatches
-from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere, types
+from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere
 from plotarmor.toolcert.recording import Answer, Caller, Clock, Log, retry_hint
 from plotarmor.toolcert.setup import ToolTest
 
@@ -307,9 +307,7 @@ class Probes:
         return {
             "effect_id": effect.effect_id,
             "result": None if effect.result is None else payload(effect.result, self._def.redact).to_dict(),
-            "problems": []
-            if effect.result is None or self._def.output_schema is None
-            else list(mismatches(self._def.output_schema, effect.result, "result")[:5]),
+            "problems": [] if effect.result is None else self._problems(effect.result),
         }
 
     def _remember(self, number: int | None, look: _Look) -> None:
@@ -397,19 +395,26 @@ def decimals(schema: Any, value: Any, where: str, root: Any) -> list[str]:
     come back like this."""
     if not isinstance(schema, dict):
         return []
-    if "$ref" in schema:
-        schema = root.get("$defs", {}).get(str(schema["$ref"]).removeprefix("#/$defs/"), {})
-    if isinstance(value, float):
-        if value.is_integer() and "integer" in types(schema, root) and "number" not in types(schema, root):
-            return [f"{where} is {value}, a decimal, and not a whole number"]
-        return []
     out: list[str] = []
+    if "$ref" in schema:
+        target = root.get("$defs", {}).get(str(schema["$ref"]).removeprefix("#/$defs/"))
+        out += decimals(target, value, where, root)
+    alternatives: list[str] = []
     for option in schema.get("anyOf", ()):
-        if not mismatches({"$defs": root.get("$defs", {}), **option}, value):
-            return decimals(option, value, where, root)
+        rule = {"$defs": root.get("$defs", {}), **option} if isinstance(option, dict) else option
+        if not mismatches(rule, value):
+            alternatives = decimals(option, value, where, root)
+            if not alternatives:
+                break
+    out += alternatives
+    if isinstance(value, float) and value.is_integer():
+        kinds = schema.get("type", ())
+        if "integer" in kinds and "number" not in kinds:
+            out.append(f"{where} is {value}, a decimal, and not a whole number")
     if isinstance(value, dict):
         for name, item in value.items():
-            out += decimals(schema.get("properties", {}).get(name), item, f"{where}.{name}", root)
+            field = schema.get("properties", {}).get(name, schema.get("additionalProperties"))
+            out += decimals(field, item, f"{where}.{name}", root)
     if isinstance(value, (list, tuple)):
         for i, item in enumerate(value):
             out += decimals(schema.get("items"), item, f"{where}[{i}]", root)

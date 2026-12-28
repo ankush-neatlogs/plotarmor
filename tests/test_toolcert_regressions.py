@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from typing import Any
 
@@ -124,3 +125,84 @@ class RepeatTest(unittest.TestCase):
     def test_a_missed_key_deadline_is_not_evidence_for_or_against_the_tool(self) -> None:
         result = Shop().certify(key_lasts_ms=1, define={"read_back": ReadBack(settle_ms=2)})
         self.assertEqual(result.check("idempotency").status, "not_assessed", result.text())
+
+
+class InterfaceTest(unittest.TestCase):
+    def read(self, function: Any, example: Any, output: Any, **settings: Any) -> ToolCertResult:
+        tool = describe(
+            function,
+            {
+                "side_effect": "read",
+                "timeout_ms": 1000,
+                "output_schema": output,
+                "not_applicable": {k: v for k, v in NOT_HERE.items() if k != "auth" or not settings},
+            },
+        )
+        result = certify(
+            tool,
+            environment="sandbox",
+            examples=[{"n": example}],
+            state=lambda: {},
+            now_ms=lambda: 0,
+            wait_ms=lambda _: None,
+            **settings,
+        )
+        result.verify()
+        return result
+
+    @staticmethod
+    def answer(n: int) -> dict:
+        if type(n) is not int:
+            raise ValueError("send a number")
+        return {"x": 1.0}
+
+    def test_python_rejects_the_call_before_the_credential_hook_can_run(self) -> None:
+        auth = {case: lambda: True for case in ("missing", "wrong", "expired", "no_permission")}
+        result = self.read(self.answer, 1, {"type": "object"}, auth=auth)
+        for check in ("auth", "permissions"):
+            with self.subTest(check=check):
+                self.assertEqual(result.check(check).status, "not_assessed", result.text())
+                self.assertIn("hook", result.check(check).summary)
+
+    def test_a_decimal_in_an_additional_field(self) -> None:
+        result = self.read(self.answer, 1, {"type": "object", "additionalProperties": {"type": "integer"}})
+        self.assertEqual(result.check("output").status, "not_met", result.text())
+        self.assertIn("result.x", result.check("output").summary)
+
+    def test_each_complete_alternative_can_allow_the_decimal(self) -> None:
+        whole = schema({"x": {"type": "integer"}}, ("x",))
+        number = schema({"x": {"type": "number"}}, ("x",))
+        for options in ([whole, number], [number, whole], [whole, True]):
+            with self.subTest(options=options):
+                result = self.read(self.answer, 1, {"anyOf": options})
+                self.assertTrue(result.certified, result.text())
+
+    def test_a_number_in_an_unmatched_alternative_does_not_allow_the_decimal(self) -> None:
+        whole = schema({"x": {"type": "integer"}}, ("x",))
+        number = schema({"x": {"type": "number"}, "more": {"type": "string"}}, ("x", "more"))
+        result = self.read(self.answer, 1, {"anyOf": [number, whole]})
+        self.assertEqual(result.check("output").status, "not_met", result.text())
+
+    def test_the_suggested_checks_work_when_pasted(self) -> None:
+        def many(n: list[int]) -> bool:
+            return True
+
+        def either(n: int | str) -> bool:
+            return True
+
+        for function, good, bad in (
+            (many, [[1], []], [["1"], [True], [1.5], "x"]),
+            (either, [1, "x"], [[], True, 1.5]),
+        ):
+            with self.subTest(function=function.__name__):
+                result = self.read(function, good[0], {"type": "boolean"})
+                lines = [line for text in result.check("schema").missing for line in re.findall(r"`([^`]+)`", text)]
+                self.assertTrue(lines, result.text())
+                source = "def repaired(n):\n" + "".join(f"    {line}\n" for line in lines) + "    return n"
+                namespace: dict[str, Any] = {}
+                exec(source, namespace)  # noqa: S102 - the test pastes the report into its own function
+                for value in good:
+                    self.assertEqual(namespace["repaired"](value), value)
+                for value in bad:
+                    with self.assertRaises(ValueError):
+                        namespace["repaired"](value)
