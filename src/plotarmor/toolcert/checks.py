@@ -231,12 +231,16 @@ def _wrong_input(facts: Facts, step: Step) -> Part:
         return _refusal(facts, step, call, "")
     evidence = facts.call(call) + facts.seen(step)
     if name == tool.key_argument:
-        again = next((s for s in facts.of(Probe.ODD_KEY) if s.calls and s.facts["field"] == name), None)
-        if again is not None and again.wrote_again is False:
-            return Part(MET, "", evidence + facts.call(again.calls[0]) + facts.seen(again))
-        if again is not None and again.wrote_again:
-            text = f"{tool.name} accepted {step.about}, and the same key again had a second effect."
-            return Part(NOT_MET, text, evidence + facts.seen(again))
+        following = facts.steps[facts.steps.index(step) + 1 :]
+        if following and following[0].probe == Probe.ODD_KEY and following[0].calls:
+            again = following[0]
+            evidence += facts.call(again.calls[0]) + facts.seen(again)
+            if again.calls[0].made.arguments == call.made.arguments and again.wrote_again is not None:
+                if not again.wrote_again:
+                    return Part(MET, "", evidence)
+                text = f"{tool.name} accepted {step.about}, and the same key again had a second effect."
+                return Part(NOT_MET, text, evidence)
+        return Part(OPEN, f"Nobody could check the repeat of {step.about}.", evidence, "the effect of that repeat")
     what = f"{tool.name} accepted {step.about}{', and it had an effect' if step.wrote else ''}."
     rule = tool.input_schema.get("properties", {}).get(name, {})
     line = check_line(tool, step, rule)
@@ -306,7 +310,10 @@ def _output(facts: Facts) -> Iterator[Part]:
 def _echo(facts: Facts) -> Iterator[Part]:
     """An answer to a write that names another thing or another amount than the call."""
     tool = facts.tool
-    for step in facts.of(Probe.FIRST, Probe.OTHER_KEY, Probe.MINIMAL, Probe.EDGE, Probe.EXAMPLE, Probe.PARALLEL):
+    for step in facts.steps:
+        # A key with different content can return the original answer.
+        if not is_valid(step) or (step.probe == Probe.OTHER_CONTENT and tool.idempotency is Idempotency.KEY):
+            continue
         for call in step.calls:
             answer = call.result.result.value if call.result and call.result.result else None
             sent = call.made.arguments.value
@@ -500,7 +507,8 @@ def _idempotency(facts: Facts) -> Iterator[Part]:
     if len(first.new or ()) > 1:
         text = f"One call had {len(first.new or ())} effects."
         yield Part(NOT_MET, text, facts.call(first.calls[0]) + facts.seen(first))
-    if repeat is None:
+    if repeat is None or repeat.wrote_again is None:
+        yield Part(OPEN, "Nobody could check the repeat.", (), "the effect of the repeat")
         return
     again = repeat.wrote_again
     evidence = facts.call(first.calls[0], repeat.calls[0]) + facts.seen(repeat) + facts.defined("idempotency")
@@ -592,7 +600,9 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
     content, twice = facts.one(Probe.OTHER_CONTENT), facts.one(Probe.PARALLEL)
     if keyed and content is not None:
         evidence = facts.call(content.calls[0]) + facts.seen(content)
-        if content.wrote_again:
+        if content.wrote_again is None:
+            yield Part(OPEN, "Nobody could check the call with other content.", evidence, _STATE)
+        elif content.wrote_again:
             yield Part(NOT_MET, "The same key with other content had a second effect.", evidence)
         else:
             yield Part(MET, "", evidence)
@@ -601,9 +611,14 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
             evidence = facts.call(first.calls[0], step.calls[0]) + facts.seen(step)
             what = step.about.removeprefix("the first call again")
             text = f"The first call had a second effect when it was sent again{what}."
-            # A tool that sets one thing, such as the active plan, does change it back. That is no repeat.
-            twice_over = step.wrote_again and (keyed or step.adds)
-            yield Part(NOT_MET, text, evidence) if twice_over else Part(MET, "", evidence)
+            if step.wrote_again is None:
+                yield Part(OPEN, f"Nobody could check {step.about}.", evidence, _STATE)
+                continue
+            if not keyed and twice is not None:
+                evidence += facts.seen(first) + facts.seen(twice)
+                if step.restores(first, twice):
+                    continue
+            yield Part(NOT_MET, text, evidence) if step.wrote_again else Part(MET, "", evidence)
     if twice is None:
         return
     evidence = facts.call(*twice.calls) + facts.seen(twice)

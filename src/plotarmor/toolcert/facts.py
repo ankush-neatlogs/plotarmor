@@ -108,30 +108,34 @@ class Step:
         listing = all(effect.id in old and newer(old[effect.id], effect.fields) for effect in self.new or ())
         return not (listing and all(newer(i.get("before"), i.get("after")) for i in self.changed or ()))
 
-    @property
-    def adds(self) -> bool:
-        """There is a record that was not there before, and not only a changed one."""
-        old = {effect.id for effect in listed(self.before)}
-        added = any(item.get("before") is None and "after" in item for item in self.changed or ())
-        return added or any(effect.id not in old for effect in self.new or ())
+    def restores(self, first: Step, intervening: Step) -> bool:
+        """A shared setting may return to its first value after another call changed it."""
+        original = {item["record"]: item.get("after") for item in first.changed or ()}
+        between = {item["record"]: item.get("after") for item in intervening.changed or ()}
+        return bool(self.changed) and not self.new and all(
+            item.get("before") is not None
+            and item["before"] == between.get(item["record"])
+            and newer(original.get(item["record"]), item.get("after"))
+            for item in self.changed or ()
+        )
 
 
 def newer(before: Any, after: Any) -> bool:
     """Both are records, and they differ only in times."""
     if not isinstance(before, dict) or not isinstance(after, dict) or before.keys() != after.keys():
         return False
-    return all(is_time(before[k]) and is_time(after[k]) for k in before if before[k] != after[k])
+    return all(is_time(before[k], k) and is_time(after[k], k) for k in before if before[k] != after[k])
 
 
-def is_time(value: Any) -> bool:
+def is_time(value: Any, name: str = "") -> bool:
     if isinstance(value, str):
         try:
             datetime.fromisoformat(value)
         except ValueError:
             return False
         return len(value) >= len("2030-01-01T00:00")
-    # Seconds or milliseconds since 1970, for a day after 2001. A counter or an amount is rarely so large.
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 1e9
+    timestamp = name.lower().removesuffix("_ms").endswith(("_at", "timestamp"))
+    return timestamp and isinstance(value, (int, float)) and not isinstance(value, bool) and value > 1e9
 
 
 def listed(event: Event | None) -> tuple[Effect, ...]:
