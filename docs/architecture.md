@@ -191,21 +191,25 @@ Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated),
 
 ### Turning events into the referee's `Run`
 
-`Run`, `Finding` and `RunResult` keep their shape. `to_run` builds a `Run` from events:
+`to_run` builds a `Run` from events. **A run is judged together with its sub-agents**, because what was asked for is about the whole work. What is not on record stays missing, and is never filled in.
 
 | Events | In the `Run` |
 |---|---|
-| `run_started` | `scope`, `agent`, `requests`, `tools`. Tools with side effect `unknown` are left out, so their checks are `not_assessed` |
+| Those of the first run and of all its sub-agents | One `Run`, named after the first. A sub-agent alone has `effects`, `usage` and `faults` None: it shows only a part of the work |
+| The record is incomplete: a gap in `seq`, no `run_ended`, anything but `effects_read` after it, `lost_events` over 0, or a named sub-agent without events | `effects`, `usage` and `faults` are None |
+| `run_started`, `tool_added` | `scope`, `agent`, `requests`, `tools`. A tool is left out, so that its checks are `not_assessed`, if two definitions share its name, its side effect is `unknown`, it has no `timeout_ms`, or an argument has no single type |
 | Policy | `identity_fields` are the tool's identity and content fields together. The claim types and the cost limit are not events: the owner passes them to `to_run` |
 | `tool_result` `ok`, `error`, `timeout` | The same status |
-| `cancelled`, no result at all, or an error that the tool marks as `unknown` | `timeout`, which means "outcome unknown", with its code. Without a result the code is `never_ended` |
+| `cancelled`, or an error that the tool marks as `unknown` | `timeout`, which means "outcome unknown", with its code |
+| No result | `never_ended`, with the time that the call had lasted at least |
 | `refused` | `error`, with the code of the refusal |
-| `shield_decision` | A call that was answered takes the idempotency key of the call that made the write. If the tool has no key, both take the action key |
-| `retry_of` missing | The nearest earlier call to the same tool with the same action key, or the same arguments, that was not `ok` |
-| `effects_read` | `effects`. None if a write tool that was called is not in `tools` |
+| An argument or result that is stored in part | Its whole fields. If a check needs a missing one, the tool loses its definition |
+| `shield_decision` | A call that was answered takes the idempotency key of the call that made the write. If the tool has no key, both take the action key. With `ran_in_run`, `answered_from` is that call in the other run, whose events the caller passes as `earlier`. Without them, or if that run was other work, nothing shows who made the write, and the result is BLOCK. `extra_effect_ids` are passed on |
+| `retry_of` missing | The nearest earlier call to the same tool that was not `ok` and did not run at the same time, with the same action key, or the same arguments |
+| `effects_before` | Nothing. What was there before the run is no effect of it. It shows that an effect which appears later is new. If a `task_id` is set, an old effect may be of an earlier run of the task: then the tool counts as not read back, unless the new effects alone are more than was asked for |
+| `effects_read` | `effects`, if the tool was not called again later. None if a tool that writes was called and not read. A tool with side effect `unknown` does not hide the others |
 | `fault_applied` | `faults`. If the referee does not know the fault yet, `faults` is None |
-| `model_usage` | `usage`, priced with the price table. If any price is unknown, `usage` is None |
-| `lost_events` over 0, or a gap in `seq` | `effects` and `usage` are None: something may be missing |
+| `model_usage` | `usage`, priced with the table that applied then. If any price is unknown, `usage` is None |
 
 The `Finding` of the referee is about one run. A `Check` is the same thing for evidence from many runs or from a tool test, and refers to stored records with an `EvidenceRef`.
 
@@ -343,7 +347,7 @@ Read access to one project, chosen by its key. For each trace: a stable id that 
 | Topic | Decision |
 |---|---|
 | Location and boundaries | One repository, one Python package, with `web/` and `sdk/typescript/` beside it. No code is shared with other Neatlogs repositories |
-| Versions of contracts | Each record has `name/vN`. Within a version only optional fields and new enum values may be added. Anything else is `vN+1`, and both are read for 12 months. Readers refuse unknown keys, so upgrade the service before the clients. [contract.md](contract.md) has the rules for `Finding` and `RunResult` |
+| Versions of contracts | Each record has `name/vN`. Within a version only optional fields and new enum values may be added. An added field is left out while unused, so older hashes stay valid. Hashes and signatures use RFC 8785, and [schemas/README.md](../schemas/README.md) lists what only Python checks. Anything else is `vN+1`, and both are read for 12 months. Readers refuse unknown keys, so upgrade the service before the clients. [contract.md](contract.md) has the rules for `Finding` and `RunResult` |
 | Fixtures | `tests/contracts/` for records, `scenarios/` for the benchmark, `examples/` for users. Synthetic only |
 | Dependencies | None in the core. Extras: `sign`, `service`, `models` and one for each framework adapter. The lane that adds one owns its upgrades. Lock files are committed |
 | Runtimes | Python 3.11 to 3.14, Node 22 and 24, Postgres 16 and later |

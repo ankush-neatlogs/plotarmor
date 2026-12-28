@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import reduce
 from itertools import islice
+from operator import and_, or_
 from typing import Any
 
 from plotarmor.contract import (
     CHECKS,
+    Call,
     Citer,
     Effect,
     Evidence,
@@ -28,6 +31,14 @@ _WORST_FIRST = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED, Status
 # result of a run could grow with the square of its size.
 SHOWN = 10
 _SHORT = 200  # characters
+
+
+@dataclass(frozen=True, slots=True)
+class Conflict:
+    """A call and an effect that disagree, or an ok call whose effect is not there."""
+
+    call: Call
+    effect: Effect | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +109,11 @@ class Index:
     compared with every effect in one step per field, not one step per effect.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, members: bool = False) -> None:
+        """With `members`, a list has a value if it holds it: an email to two people is an email to
+        each. A list that holds only some of the wanted items settles nothing."""
+        self._members = members
+        self._items: dict[tuple[str, str, str], int] = {}
         self._all: dict[str, int] = {}
         self._has: dict[tuple[str, str], int] = {}
         self._equal: dict[tuple[str, str, str], int] = {}
@@ -112,11 +127,18 @@ class Index:
                 has, equal = (tool, name), (tool, name, canonical_json(value))
                 self._has[has] = self._has.get(has, 0) | bit
                 self._equal[equal] = self._equal.get(equal, 0) | bit
+                for text in self._each(value):
+                    self._items[tool, name, text] = self._items.get((tool, name, text), 0) | bit
+
+    def _each(self, value: Any) -> set[str]:
+        if not self._members:
+            return set()
+        return {canonical_json(item) for item in (value if isinstance(value, list) else [value])}
 
     def compare(self, tool: str, fields: dict[str, Any]) -> tuple[int, int, int]:
         """The records of the tool with every value, those with a different one, and the rest.
 
-        The rest lack a field, so they cannot settle whether they fit.
+        The rest lack a field or have a part of it, so they cannot settle whether they fit.
         """
         every = equal = self._all.get(tool, 0)
         different = 0
@@ -125,8 +147,13 @@ class Index:
                 equal = 0
                 continue
             matching = self._equal.get((tool, name, canonical_json(value)), 0)
+            held = [self._items.get((tool, name, text), 0) for text in self._each(value)]
+            some = 0
+            if held:
+                matching |= reduce(and_, held)
+                some = reduce(or_, held) & ~matching
             equal &= matching
-            different |= self._has.get((tool, name), 0) & ~matching
+            different |= self._has.get((tool, name), 0) & ~matching & ~some
         return equal, different, every & ~equal & ~different
 
     def of(self, tool: str) -> int:
@@ -141,9 +168,7 @@ def positions(records: int) -> Iterator[int]:
         records ^= lowest
 
 
-def finding(
-    check: str, parts: Sequence[Part], subject: str | None = None, met: str | None = None
-) -> Finding:
+def finding(check: str, parts: Sequence[Part], subject: str | None = None, met: str | None = None) -> Finding:
     """Combine the parts. `met` replaces the summary when every part is met."""
     status = min((part.status for part in parts), key=_WORST_FIRST.index)
     chosen = [part for part in parts if part.status is status]
@@ -169,13 +194,7 @@ def unique(items: Iterable[Evidence]) -> tuple[Evidence, ...]:
 
 def same(a: Any, b: Any) -> bool:
     """Equal as JSON. Python alone would say that true equals 1."""
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[key], b[key]) for key in a)
-    if isinstance(a, list):
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
-    return a == b
+    return canonical_json(a) == canonical_json(b)
 
 
 def show(value: Any) -> str:
