@@ -11,8 +11,26 @@ from plotarmor.economics import (
     load_price_schedule,
     load_synthetic_prices,
     parse_price_schedule,
+    usage_from_events,
 )
-from plotarmor.schema import ModelUsage
+from plotarmor.schema import (
+    AgentVersion,
+    Body,
+    Decision,
+    ErrorInfo,
+    Event,
+    Mode,
+    ModelUsage,
+    Payload,
+    Plane,
+    PriceTable,
+    ResultStatus,
+    RunContext,
+    RunStarted,
+    ShieldDecision,
+    ToolCall,
+    ToolResult,
+)
 
 TABLE = {
     "version": "synthetic-2026-01-01",
@@ -105,6 +123,155 @@ class PriceScheduleTest(unittest.TestCase):
             with self.assertRaises(ContractError):
                 load_price_schedule(path)
         self.assertIsInstance(load_synthetic_prices(), PriceSchedule)
+
+
+def events_of(*bodies: Body) -> list[Event]:
+    context = RunContext(
+        org_id="org-synthetic",
+        project_id="project-synthetic",
+        run_id="run-events",
+        agent=AgentVersion(name="synthetic-agent", version="1"),
+        plane=Plane.BUILD,
+        mode=Mode.OBSERVE,
+        synthetic=True,
+    )
+    events = [
+        Event(
+            "org-synthetic",
+            "project-synthetic",
+            "run-events",
+            1,
+            1000,
+            RunStarted(context, ()),
+        )
+    ]
+    for seq, body in enumerate(bodies, 2):
+        events.append(Event("org-synthetic", "project-synthetic", "run-events", seq, 1000 + seq, body))
+    return events
+
+
+def tool_call(call_id: str, tool: str = "create_refund", model_call_id: str | None = None) -> ToolCall:
+    return ToolCall(call_id, tool, "1", Payload.of({}), model_call_id=model_call_id)
+
+
+def tool_result(call_id: str, status: ResultStatus = ResultStatus.OK) -> ToolResult:
+    if status is ResultStatus.OK:
+        return ToolResult(call_id, status, 10, result=Payload.of({"ok": True}))
+    return ToolResult(call_id, status, 10, error=ErrorInfo("refused", "by shield"))
+
+
+def model_usage(usage_id: str, model: str, chose: tuple[str, ...] = (), **cost: object) -> ModelUsage:
+    return ModelUsage(usage_id, model, chose=chose, **cost)
+
+
+def table_at_start() -> PriceTable | None:
+    schedule = load_synthetic_prices()
+    return schedule.at(schedule.entries[0].effective_from_ms)
+
+
+class UsageEventsTest(unittest.TestCase):
+    def test_model_and_tool_usage_are_priced_and_tied_to_the_call(self) -> None:
+        events = events_of(
+            tool_call("call-1", model_call_id="m1"),
+            tool_result("call-1"),
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1",),
+                input_tokens=1000,
+                output_tokens=200,
+                cached_input_tokens=400,
+            ),
+            model_usage("u2", "synthetic-model-large", input_tokens=100, output_tokens=50),
+        )
+        items = usage_from_events(events, table_at_start())
+        assert items is not None
+        self.assertEqual([(i.id, i.kind, i.call_id, i.cost_microusd) for i in items], [
+            ("u1", "model", "call-1", 1040),
+            ("u2", "model", None, 1050),
+            ("tool-call-1", "tool", "call-1", 500),
+        ])
+
+    def test_a_turn_that_chose_two_calls_pays_for_neither(self) -> None:
+        events = events_of(
+            tool_call("call-1", model_call_id="m1"),
+            tool_call("call-2", model_call_id="m2"),
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1", "m2"),
+                input_tokens=1,
+                output_tokens=0,
+            ),
+        )
+        items = usage_from_events(events, table_at_start())
+        assert items is not None
+        self.assertIsNone(items[0].call_id)
+
+    def test_provider_cost_is_used_when_present(self) -> None:
+        events = events_of(
+            model_usage("u1", "not-in-table", cost_microusd=777),
+            tool_call("call-1"),
+            model_usage("u2", "not-in-table", cost_microusd=3),
+        )
+        items = usage_from_events(events, table_at_start())
+        assert items is not None
+        self.assertEqual([item.cost_microusd for item in items], [777, 3, 500])
+
+    def test_an_unknown_model_or_tool_price_makes_the_usage_unknown(self) -> None:
+        model = events_of(
+            tool_call("call-1"),
+            model_usage("u1", "not-in-table", input_tokens=1, output_tokens=1),
+        )
+        self.assertIsNone(usage_from_events(model, table_at_start()))
+        tool = events_of(
+            tool_call("call-1", tool="unknown_tool"),
+            model_usage("u1", "synthetic-model-small", input_tokens=1, output_tokens=0),
+        )
+        self.assertIsNone(usage_from_events(tool, table_at_start()))
+        self.assertIsNone(usage_from_events(model, None))
+
+    def test_answered_and_refused_calls_have_no_tool_cost(self) -> None:
+        key = "0" * 64
+        events = events_of(
+            tool_call("call-1"),
+            tool_result("call-1"),
+            tool_call("call-2"),
+            tool_result("call-2", ResultStatus.REFUSED),
+            tool_call("call-3"),
+            tool_result("call-3"),
+            ShieldDecision("call-1", Decision.REPLAY, True, "already done", key, 1),
+            ShieldDecision("call-3", Decision.RUN, True, "new", key, 1),
+            model_usage("u1", "synthetic-model-small", cost_microusd=9),
+        )
+        items = usage_from_events(events, table_at_start())
+        assert items is not None
+        self.assertEqual([(i.id, i.call_id) for i in items], [
+            ("u1", None),
+            ("tool-call-3", "call-3"),
+        ])
+
+    def test_no_model_turn_means_unknown_usage(self) -> None:
+        events = events_of(tool_call("call-1"), tool_result("call-1"))
+        self.assertIsNone(usage_from_events(events, table_at_start()))
+
+    def test_event_order_does_not_change_the_usage(self) -> None:
+        events = events_of(
+            tool_call("call-1", model_call_id="m1"),
+            tool_result("call-1"),
+            model_usage(
+                "u1",
+                "synthetic-model-small",
+                chose=("m1",),
+                input_tokens=10,
+                output_tokens=5,
+            ),
+        )
+        expected = usage_from_events(events, table_at_start())
+        self.assertEqual(usage_from_events(list(reversed(events)), table_at_start()), expected)
+        repeated = [*events, events[-1]]
+        with self.assertRaises(ContractError):
+            usage_from_events(repeated, table_at_start())
 
 
 if __name__ == "__main__":
