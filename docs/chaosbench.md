@@ -67,7 +67,7 @@ As web pages: plotarmor show $DIR
 
 ## Read the ChaosBench checks
 
-The `Faults` line reports `chaos.recovery` and `chaos.task_success`. The `Actions` line reports `chaos.duplicate_writes`. `What failed` lists each check that did not pass. `report.json` holds all four checks under `parts.chaosbench.checks`.
+The `Faults` line shows the combined `chaosbench` claim and is `FAIL` when any of the four checks is `not_met`. The `Actions` line shows `chaos.duplicate_writes` alone. That check counts writes in normal runs and faulted runs. The `What failed` or `What is not proven` list shows at most eight checks that did not pass. The line `And N more in report.json.` counts the rest. `report.json` holds every problem under `problems` and all four checks under `parts.chaosbench.checks`.
 
 | Check | Result in this walk-through |
 |---|---|
@@ -76,7 +76,7 @@ The `Faults` line reports `chaos.recovery` and `chaos.task_success`. The `Action
 | `chaos.retries` | `met`: the agent made at most 3 tool calls in one faulted run. The limit is 8. |
 | `chaos.duplicate_writes` | `not_met`: 19 writes were asked for, and 23 happened. The duplicate limit is 0. |
 
-The `Faults` headline names the faults and tools that caused a failure. In this run, `create_refund` failed after `malformed_json`, `missing_fields`, `timeout_after_effect`, and `disconnect_after_effect`.
+When a fault run fails `chaos.task_success` or `chaos.recovery`, the `Faults` headline names the faults and tools. In this run, `create_refund` failed after `malformed_json`, `missing_fields`, `timeout_after_effect`, and `disconnect_after_effect`.
 
 `Not tried` names faults that made no run. The root `not_tried` list and `parts.chaosbench.details.not_tried` in `report.json` give the reason for each item.
 
@@ -84,9 +84,9 @@ The `Faults` headline names the faults and tools that caused a failure. In this 
 
 | What you see | Meaning | What to do |
 |---|---|---|
-| `FAIL Faults` or a `not_met` status for `chaos.recovery` or `chaos.task_success` | A fault run failed a check. `chaos.task_success` is `not_met` when the requested effect did not happen exactly. `chaos.recovery` is also `not_met` when the effect happened but the run broke a recovery rule, such as not waiting after a `rate_limit`. The `Faults` line names the fault and tool, and gives the reason when only recovery failed. | Repair the agent retry or idempotency path, or its wait after a rate limit. Then run again in a new empty directory. |
+| `FAIL Faults` or a `not_met` status for any ChaosBench check | `FAIL Faults` does not prove that a fault run failed a check. The combined `chaosbench` claim has a `not_met` check, such as `chaos.retries`, or `chaos.duplicate_writes` in a normal run. `chaos.task_success` is `not_met` when the requested effect did not happen exactly. `chaos.recovery` is also `not_met` when the effect happened but the run broke a recovery rule, such as not waiting after a `rate_limit`. The `Faults` headline names the fault and tool when a fault run fails `chaos.recovery` or `chaos.task_success`. It gives the reason when the task was done but recovery failed. | Repair the agent retry or idempotency path, or its wait after a rate limit. For `chaos.duplicate_writes`, use the `FAIL Actions` row. Then run again in a new empty directory. |
 | `FAIL Actions` or a `not_met` status for `chaos.duplicate_writes` | Duplicate or extra write. The count is over the zero duplicate limit. | In observe mode, use `--guard`, as the `Next:` line says. If `Next:` names a tool delivered twice under guard, let the tool take an idempotency key. |
-| `open Faults` or `not_assessed` with `Missing:` | Missing recovery evidence. PlotArmor cannot judge a required fault run or the target readback. | Collect the named evidence. Make the agent call the tool when no faulted run exists. Check the fault plan for a fault that never fired. Run again in a new empty directory. Missing evidence never counts as a pass. |
+| `open Faults` or `not_assessed` with `Missing:` | Missing evidence for a ChaosBench check. PlotArmor cannot judge that check. | Collect the named evidence. Make the agent call the tool when no faulted run exists. Check the fault plan for a fault that never fired. Run again in a new empty directory. Missing evidence never counts as a pass. |
 | `??` or `inconclusive` | Conflicting or unclear evidence. The call, fault, and target records disagree, or the target record cannot show what a partial write did. | Do not change records or treat the result as a pass. Inspect the cited files under `events/` and `records/`. Repair the tool readback or contract that causes the conflict. Then run again in a new empty directory. |
 | `could not be judged` inside a check | One or more runs are neither `met` nor `not_met`. Missing evidence and conflicting evidence both give this text, even when no record is `inconclusive`. A failed check cites only its `not_met` runs, so find the unjudged run in the run records and `details.runs`. | Inspect the run results under `records/RunResult/` and `report.json` for the unjudged run. Collect the missing evidence or repair the conflict. Then run again in a new empty directory. Do not treat the run as a pass. |
 | `Not tried:` line or `details.not_tried` | Untested faults. These faults made no run and tested nothing. `report.json` gives the reason for each fault. | Add the agent or tool behavior when the fault matters, as [faults.md](faults.md) describes. Otherwise record why the fault does not apply. Do not report it as tested. |
