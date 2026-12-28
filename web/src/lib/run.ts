@@ -10,7 +10,7 @@ import { times } from "./format.ts";
 import { mainFinding } from "./results.ts";
 import { canonical, readable } from "./text.ts";
 
-type Seen<T> = { readonly seq: number; readonly at: number; readonly body: T };
+type Seen<T> = { readonly seq: number; readonly at: number | null; readonly body: T };
 
 /** What the tool did for one call, as far as anyone can tell. */
 export type Did =
@@ -50,10 +50,10 @@ export type ActionItem = {
 
 export type Item =
   | ActionItem
-  | { readonly kind: "message"; readonly seq: number; readonly at: number; readonly message: Message }
-  | { readonly kind: "delegation"; readonly seq: number; readonly at: number; readonly delegation: Delegation }
+  | { readonly kind: "message"; readonly seq: number; readonly at: number | null; readonly message: Message }
+  | { readonly kind: "delegation"; readonly seq: number; readonly at: number | null; readonly delegation: Delegation }
   | { readonly kind: "gap"; readonly seq: number; readonly to: number }
-  | { readonly kind: "end"; readonly seq: number; readonly at: number; readonly end: RunEnded };
+  | { readonly kind: "end"; readonly seq: number; readonly at: number | null; readonly end: RunEnded };
 
 export type RunView = {
   /** Every event once, in the order of `seq`. Whatever is shown comes from this list. */
@@ -94,7 +94,7 @@ export function readRun(received: readonly Event[], cut = false): RunView {
 
   const start = of("run_started")[0] ?? null;
   const end = of("run_ended").at(-1) ?? null;
-  const tools = new Map(start?.body.tools.map((tool) => [tool.name, tool]));
+  const tools = new Map([...(start?.body.tools ?? []), ...of("tool_added").map((item) => item.body.tool)].map((tool) => [tool.name, tool]));
   const decisions = new Map(of("shield_decision").map((item) => [item.body.call_id, item]));
   const results = new Map(of("tool_result").map((item) => [item.body.call_id, item]));
   const faults = of("fault_applied");

@@ -36,7 +36,7 @@ test("a real gap is shown where it is", async ({ app }) => {
 test("calls at the same time are not called a retry", async ({ app }) => {
   const at = (seq: number) => events.find((event) => event.seq === seq)!;
   const order = [1, 2, 7, 8, 12, 13, 14, 9, 10, 15, 16, 17, 18];
-  await serve(app, order.map((seq, index) => ({ ...at(seq), seq: index + 1, at_ms: at(1).at_ms + index * 10 })));
+  await serve(app, order.map((seq, index) => ({ ...at(seq), seq: index + 1, at_ms: at(1).at_ms! + index * 10 })));
   await app.goto(`/runs/${RUN}`);
   const write = app.getByRole("region", { name: "Create refund" });
   await expect(write).toContainText("At the same time");
@@ -58,7 +58,7 @@ test("a run with a thousand calls opens, and its last record can be reached", as
     { ...call!, body: { ...call!.body, call_id: `c${i}`, arguments: { state: "complete", value: { order_id: `order-${i}` }, removed: [], sha256: null } } },
     { ...result!, body: { ...result!.body, call_id: `c${i}` } },
   ]).flat();
-  const all = [start!, ...calls, events.at(-1)!].map((event, index) => ({ ...event, seq: index + 1, at_ms: start!.at_ms + index })) as Event[];
+  const all = [start!, ...calls, events.at(-1)!].map((event, index) => ({ ...event, seq: index + 1, at_ms: start!.at_ms! + index })) as Event[];
   await serve(app, all);
   await app.goto(`/runs/${RUN}#event-2002`);
   await expect(app.locator("#event-2002")).toHaveAttribute("open", "");
