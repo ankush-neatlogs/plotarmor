@@ -76,6 +76,7 @@ class Probes:
         self._caller = Caller(test.tool, self._log)
         self._messages = self._calls = 0
         self._made = 0  # effects so far, or calls that may have had one
+        self._sees = test.state is not None  # an effect would be seen. For read_back that has to be shown
         self._accepted = 0
         self._identities: list[dict[str, Any]] = []
         self._listed: dict[int, list[FoundEffect]] = {}  # the last list, by the number of the identity
@@ -250,7 +251,8 @@ class Probes:
         for effect in fresh or ():
             self._new[canonical_json([effect.effect_id, self._clean(dict(effect.fields))])] = effect
         seen = fresh is not None or changed is not None
-        self._made += max(len(fresh or ()), bool(changed)) if seen else accepted + hung
+        self._sees = self._sees or bool(fresh)
+        self._made += max(len(fresh or ()), bool(changed), 0 if self._sees and seen else accepted + hung)
         if hung:
             self._look_later()
             raise _Stop(f"a call had not ended after {self._patience_ms} ms, and may still write")

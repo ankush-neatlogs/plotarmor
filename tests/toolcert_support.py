@@ -158,8 +158,10 @@ def list_items(shelf: str, cursor: str | None = None) -> dict[str, Any]:
 
 
 def certify_list(function: Callable[..., Any] = list_items, **settings: Any) -> ToolCertResult:
-    define = settings.pop("define", {})
+    define, clock = settings.pop("define", {}), Shop()
     given: dict[str, Any] = {
+        "now_ms": lambda: clock.now,
+        "wait_ms": clock.wait,
         "environment": "sandbox",
         "examples": [{"shelf": "a"}],
         "state": lambda: {"items": ITEMS},

@@ -67,6 +67,11 @@ class Plan:
     def effects(self) -> int:
         return sum(step.effects for step in self.steps)
 
+    def line(self) -> str:
+        """In short, for a test of many tools."""
+        effects = f"{_count(self.effects, 'effect')}, never more than {self.max_effects}"
+        return f"{self.tool.name}: about {self.calls} calls, {effects if self.tool.writes else 'which should only read'}"
+
     def text(self) -> str:
         name, where = self.tool.name, f"the {self.environment}"
         lines = [f"ToolCert will call {name} about {self.calls} times in {where}."]

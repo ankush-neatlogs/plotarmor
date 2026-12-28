@@ -417,7 +417,7 @@ def _error(facts: Facts, step: Step, call: Call) -> Iterator[Part]:
         text = f"{call.code} is declared to have no effect, but {step.about} wrote something and failed with it."
         yield Part(NOT_MET, text, evidence + facts.defined(f"errors.{call.code}" if "." not in call.code else "errors"))
     else:
-        yield Part(MET, "Every failed call had a declared code, and no such call had an effect.", evidence)
+        yield Part(MET, "Good calls failed only with declared codes, and no code that is declared to have no effect had one.", evidence)
 
 
 def _false_success(facts: Facts) -> Iterator[Part]:
@@ -450,7 +450,8 @@ def _late(facts: Facts) -> list[tuple[Step, Evidence, bool]]:
             out.append((step, evidence, False))
         if number is not None and (step.after or step.before):
             last[number] = step.after or step.before  # type: ignore[assignment]
-    return out
+    # If the test system changed late, that explains why read_back lists something late.
+    return [item for item in out if item[2]] or out
 
 
 def _measured(facts: Facts) -> tuple[Any, Any]:
@@ -490,7 +491,9 @@ def _timeout(facts: Facts) -> Iterator[Part]:
     if calls:
         slowest = max(calls, key=lambda pair: (pair[1].result.duration_ms or 0) if pair[1].result else 0)[1]
         slow = facts.one(Probe.SLOW)
-        text = f"The slowest of {_count(len(calls), 'call')} took {_measured(facts)[0]} ms. It declares {limit} ms."
+        most = _measured(facts)[0]
+        took_most = f"{most} ms" if most else "less than 1 ms"
+        text = f"The slowest of {_count(len(calls), 'call')} took {took_most}. It declares {limit} ms."
         if tool.writes:
             text += " Nothing was written later."
         text += " This includes a slow system." if slow else " The system was never slow: no `slow` hook was given."
@@ -504,7 +507,8 @@ def _idempotency(facts: Facts) -> Iterator[Part]:
     if not tool.writes:
         return
     first, repeat = facts.one(Probe.FIRST), facts.one(Probe.REPEAT)
-    if _late(facts):
+    counted = facts.of(Probe.FIRST, Probe.REPEAT, Probe.OTHER_CONTENT, Probe.OTHER_KEY, Probe.PARALLEL)
+    if counted and any(step.note.seq <= counted[-1].note.seq for step, _, _ in _late(facts)):
         yield Part(OPEN, "Effects appeared late, so they cannot be counted.", (), "effects that are visible in time")
         return
     if first is None or not first.calls[0].ok:

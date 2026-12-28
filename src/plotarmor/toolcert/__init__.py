@@ -7,12 +7,14 @@ from typing import Any
 
 from plotarmor.interfaces import Tool
 from plotarmor.toolcert.checks import assess
+from plotarmor.toolcert.discovery import Discovered, from_mcp
 from plotarmor.toolcert.plan import Plan, make_plan
 from plotarmor.toolcert.probes import Probes
 from plotarmor.toolcert.result import ToolCertResult, claim
 from plotarmor.toolcert.setup import NotATestSystem, Policy, ToolTest
 
 __all__ = [
+    "Discovered",
     "NotATestSystem",
     "Plan",
     "Policy",
@@ -21,6 +23,7 @@ __all__ = [
     "assess",
     "certify",
     "claim",
+    "from_mcp",
     "make_plan",
 ]
 
