@@ -38,6 +38,10 @@ class StoredRunLog:
         self._warned = False
 
     @property
+    def patience(self) -> float:
+        return self._patience.seconds
+
+    @property
     def lost_events(self) -> int:
         """Events that are not known to be stored."""
         with self._lock:
@@ -54,9 +58,7 @@ class StoredRunLog:
 
     def end(self, outcome: RunOutcome, reason: str = "") -> bool:
         with self._lock:
-            if self._late is not None:
-                self._late.done.wait(self._patience.seconds)
-                self._settle()
+            self._settle()
             if self._doubt is not None and self._stored(self._doubt):
                 self._found_doubt()
             return self._record(RunEnded(outcome, self._lost, reason))

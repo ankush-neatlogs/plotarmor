@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -14,6 +15,8 @@ from typing import Literal
 from plotarmor.contract import canonical_json
 from plotarmor.interfaces import EventStore
 from plotarmor.schema import ContractError, Delegation, Event
+
+logger = logging.getLogger("plotarmor")
 
 PAGE = 1_000
 _TABLE = """
@@ -32,7 +35,8 @@ class SqliteEventStore:
     """A stored event survives the end of the process at any moment. With `synchronous="FULL"` it
     also survives a loss of power, and each event then waits for the disk.
 
-    The file holds what the agent sent and received, so only its owner can read it.
+    The file holds what the agent sent and received, so a new one can be read by its owner only. The
+    mode of a file that was there before is not changed, but a warning says when others can read it.
     """
 
     def __init__(
@@ -49,6 +53,8 @@ class SqliteEventStore:
         self._busy_seconds = busy_seconds
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.touch(mode=0o600)
+        if os.name == "posix" and self.path.stat().st_mode & 0o077:
+            logger.warning("Other users can open %s, which holds what agents sent. Run: chmod 600", self.path)
         self._open()
 
     def append(self, event: Event) -> None:

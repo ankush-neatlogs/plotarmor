@@ -7,6 +7,7 @@ import base64
 import functools
 import inspect
 import json
+import logging
 import subprocess
 import sys
 import threading
@@ -558,8 +559,17 @@ class SqliteTest(RuntimeCase):
         self.assertEqual(self.make(events=armor.events, organization="other").read(run.id), [])
 
     def test_the_file_is_private(self) -> None:
-        self.sqlite()
+        with self.assertNoLogs("plotarmor", logging.WARNING):
+            self.sqlite()
         self.assertEqual(self.path.stat().st_mode & 0o077, 0)
+
+    def test_a_warning_when_others_can_read_the_file(self) -> None:
+        self.path.touch()
+        self.path.chmod(0o644)
+        with self.assertLogs("plotarmor", logging.WARNING) as logs:
+            self.sqlite()
+        self.assertIn("chmod 600", logs.output[0])
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)  # it is not ours to change
 
     def test_overhead(self) -> None:
         """The budget is 1 ms for a call without the disk. The limit here leaves room for a busy

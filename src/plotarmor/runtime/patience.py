@@ -77,6 +77,11 @@ class _Workers:
 _workers = _Workers()
 
 
+def submit(function: Callable[[], Any]) -> Job:
+    """Run a function on another thread."""
+    return _workers.submit(function)
+
+
 class Patience:
     """Waits for the calls to one store. All runs that use the store share it."""
 
@@ -90,7 +95,7 @@ class Patience:
             if not late.done.is_set():
                 raise Overdue("the store is still busy with an earlier call")
             self._overdue = None
-        job = _workers.submit(lambda: function(*args, **kwargs))
+        job = submit(lambda: function(*args, **kwargs))
         if not job.done.wait(self.seconds):
             self._overdue = job
             raise Overdue(f"the store did not answer within {self.seconds:g} seconds", job)

@@ -295,7 +295,7 @@ class ObserveTest(ModeCase):
                 self.addCleanup(self.store.go.set)
                 started = time.monotonic()
                 self.check(*self.refunds("observe", actions=None, store_timeout=0.2))
-                # It waits for the store once, and once more at the end, not for each event.
+                # It waits for the store once, not for each event.
                 self.assertLess(time.monotonic() - started, 1)
 
     def test_an_async_agent_with_broken_stores(self) -> None:
@@ -344,6 +344,16 @@ class LostEventsTest(RuntimeCase):
                 bodies = self.run_with(BrokenEvents(on, after=True))
                 self.assertEqual(len(bodies), 8)
                 self.assertEqual(bodies[-1].lost_events, 0)
+
+    def test_the_end_does_not_wait_again(self) -> None:
+        self.store = HangingEvents(1)
+        self.addCleanup(self.store.go.set)
+        armor = self.make(store_timeout=0.05)
+        echo = armor.tool(lambda n: n, name="echo")
+        with self.assertLogs("plotarmor", logging.WARNING), armor.run():
+            echo(1)
+            armor._patience.seconds = 600  # a second wait would not end
+        self.assertEqual(self.kinds(), ["run_started"])
 
     def test_a_store_that_recovers(self) -> None:
         self.store = HangingEvents(2)
