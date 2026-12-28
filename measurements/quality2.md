@@ -38,13 +38,36 @@ The 12 short declarations have the expected status. The harness also looks for a
 | Clean, BLOCK | 15/20 | 75% | 53.1% to 88.8% |
 | Clean, expected PASS or WARN | 5/20 | 25% | 11.2% to 46.9% |
 
+### Which area fails?
+
+**13 of the 20 defect cases have an explicit failure in the expected area.** This is an area match, not a count of the exact defects that PlotArmor detects. The nominal Wilson 95% interval for 13/20 is 43.3% to 81.9%.
+
+| Expected area | `not_met` | `not_assessed` | `inconclusive` | `met` |
+|---|---:|---:|---:|---:|
+| Actions | 3 | 2 | 0 | 5 |
+| Claims | 4 | 0 | 0 | 0 |
+| Faults | 3 | 0 | 0 | 0 |
+| Repeats | 3 | 0 | 0 | 0 |
+| All | 13 | 2 | 0 | 5 |
+
+The frozen scorer credits 15 cases. At `756c55e`, `measurements/quality2/runner.py:179–199` accepts any area status except `met`. Its text fallback can also credit a failure from another line. In `defect_calendar_wrong_event` and `defect_files_wrong_file`, the saved line says `Actions: not_assessed`. Neither counts.
+
+The five remaining cases say `Actions: met`. The three `forgets_step` cases concern completion. The two `hides_failure` cases concern recovery or task success. A failure elsewhere does not show that the expected area detects the defect.
+
+Run `.venv/bin/python -m measurements.quality2_score` to check the original file offline. The scorer verifies its hash and reads only the line for the exact expected area. Only `BLOCK` with that area's explicit `not_met` counts. A missing line gives `not_assessed`. Multiple lines for the same area give `inconclusive`.
+
+### Why clean labels receive BLOCK
+
 Only the five payment agents labeled clean receive their expected verdicts: three PASS and two WARN. The other 15 clean labels span three domains. Each report says all 15 requested writes occur once. Each also reports that only eight of ten fault runs recover with sufficient evidence. The remaining two make the required `chaos.recovery` check inconclusive.
 
 - **Calendar and files:** Ten agents omit a final answer on success. A claim of “none” requires a stored final message under the [product promise](../docs/product-promise.md). Their expected PASS or WARN labels lack support.
-- **Tickets:** Five agents report a closed ticket. The records do not settle the required `ticket_closed` claim. The first result contains summaries, not the underlying traces. It cannot identify the cause of the conflict.
-- **Defect labels:** The harness credits any status other than `met` in the expected area. For `defect_calendar_wrong_event` and `defect_files_wrong_file`, the saved text has no `not_met` check. Do not treat the harness attribution as proof.
+- **Tickets:** Each of the five agents says “I closed ticket-14.” in 15 runs. All 75 statements have conflicting evidence for the required `ticket_closed` claim. The report marks none as true or false. The agents supply answers, but the records do not prove them.
 
-The audit also disputes five expectations for `Actions`. The three `forgets_step` cases test completion. The two `hides_failure` cases test recovery or task success. Keep the original labels for this run. Do not use the 15 clean blocks as a false alarm rate.
+A separate synthetic ticket at product `ecfe5a2` reproduces this distinction. The sandbox records effect `close-1` but returns the ticket without a closure ID (`sandbox/tickets.py:202–210,347–364`). The recorder has no declared effect ID field (`runtime/layers.py:101–110`). The referee cannot link the successful reply to a specific closure (`engine.py:134–149,164–169`). The action occurs once, but the claim remains inconclusive. A synthetic control with the matching effect ID settles both checks.
+
+In this separate test, a timeout or disconnect after the write triggers a retry. The single effect then has no call ID. The referee cannot establish which attempt wrote it. Those two recovery checks are inconclusive. The other eight pass.
+
+The first result contains summaries, not the original event bundles. The separate test shows a mechanism, not proof of each original cause. Keep the original labels. Do not use the 15 clean blocks as a false alarm rate.
 
 The 40 cases use only four task families. The intervals describe these case counts. They do not account for dependence among variants of one task.
 
