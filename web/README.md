@@ -5,18 +5,19 @@ Needs Node 22.18 or later, and Google Chrome for the browser tests. [DESIGN.md](
 ```sh
 npm ci
 npm run dev                                        # with made-up records
-PLOTARMOR_URL=http://127.0.0.1:8000 npm run dev    # with a running service
-npm run build                                      # static files in dist/
+PLOTARMOR_URL=http://127.0.0.1:8000 npm run dev    # with a running service or `plotarmor show`
+npm run build                                      # into ../src/plotarmor/webapp, which is committed
 npm run check                                      # all tests
 ```
 
-The service hosts `dist/` at `/` and answers `index.html` for every path outside `/v1` that is not a file. The build works under `default-src 'self'`.
+The built app is a part of the Python package, so nobody needs Node to use it: `plotarmor assess --serve` and `plotarmor show DIR` serve it from there. **After every change here run `npm run build` and commit `src/plotarmor/webapp/` too.** CI builds it again and fails if the files differ. A service hosts the same files at `/` and answers `index.html` for every path outside `/v1` that is not a file. The build works under `default-src 'self'`.
 
 | Where | What |
 |---|---|
 | `src/api/` | The client for `/v1`. `types.ts` is generated from `../schemas`: run `npm run types` after a change |
 | `src/lib/` | Everything that decides what is said, without React, with unit tests |
 | `src/ui/`, `src/pages/` | Components and pages |
+| `tests/browser/report.spec.ts` | Runs the real `plotarmor assess` from `../.venv` and checks the page against its report |
 | `mock/` | The example API, for development and tests only. `examples.py` builds the records with the real contracts and referee: `../.venv/bin/python mock/examples.py` |
 
 | Dependency | Why |

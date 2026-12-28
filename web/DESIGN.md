@@ -8,6 +8,7 @@ PlotArmor is an instrument for reading evidence. People come to it with a doubt,
 |---|---|---|
 | Can I release this version? What is running? | **Agents** `/` | One sentence about all agents, then one line for each: newest test, certificate, production |
 | Why did it pass, or not? What changed since? | **Result** `/results/$id`, `/certificates/$id` | The verdict, then its cause, how long it holds, and what changed in production |
+| May I release it, in half a minute? | **Result** of `plotarmor assess` | The verdict and one sentence for each of six areas, word for word as on the command line, each with a small picture and the way to its evidence |
 | Is this claim true for each tool, fault or repeat? | **Claim** `/results/$id/$claim` | Every check, measured value beside limit, with its evidence |
 | Which run was it? | **Runs** `/runs` | Filters that live in the address, and pages |
 | What happened? Did it do this twice? | **Run** `/runs/$id` | One sentence, then the timeline |
@@ -33,6 +34,7 @@ This is the only bold thing here. Everything around it stays quiet: no gradients
 | It did not happen | An empty box with a dotted edge, and the words |
 | Nobody knows | **Hatched**, with a dashed edge and a question mark. Never a zero, a blank or a check mark |
 | Good, bad, care | A shape, a word, and then a color. "Certified" is only for a certificate that was verified just now. A warning says "Not certified" |
+| A count | One small block for each thing, as many as were counted. What went wrong is red and taller |
 | Broken on purpose | Violet, used for injected faults only, so nobody takes a test for an accident |
 
 A value that the app does not know, because the service is newer, is shown by its name with the mark for "nobody knows".

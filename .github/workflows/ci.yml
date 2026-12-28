@@ -45,4 +45,39 @@ jobs:
         run: scripts/check.sh
 
   # Add the Postgres service job here when the storage lane lands.
-  # Add the web and TypeScript jobs here when those lanes land.
+  web:
+    name: Web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install plotarmor, which the browser tests run
+        run: uv sync --locked --extra sign
+      - name: Install the web app
+        working-directory: web
+        run: npm ci
+      - name: Run the unit tests
+        working-directory: web
+        run: npm test
+      - name: Build, and compare with the committed files
+        working-directory: web
+        run: |
+          npm run build
+          git add --intent-to-add ../src/plotarmor/webapp
+          git diff --exit-code --stat -- ../src/plotarmor/webapp
+      - name: Run the browser tests
+        working-directory: web
+        run: npx playwright test
+  # Add the TypeScript SDK job here when that lane lands.
