@@ -56,6 +56,29 @@ def max_calls(facts: Facts) -> Check:
     return Check("calls.max_calls", Outcome.PASSED, f"The agent made {attempts} calls, within the limit of {limit}.")
 
 
+def requested_reads(facts: Facts) -> Check:
+    """An interrupted lookup needs a matching sandbox answer after the interruption."""
+    for request in facts.scenario.requests:
+        tool = facts.tools.get(request.tool)
+        if tool is None:
+            return Check("calls.requested_reads", Outcome.NOT_ASSESSED, f"No definition of {request.tool} is on record.")
+        if tool.writes:
+            continue
+        attempts = [c for c in facts.agent_calls if c.tool == request.tool and matches(request.fields, c.arguments)]
+        confirmed = facts.confirmed_reads(request.tool, request.fields)
+        if "disconnect" in facts.fault_codes(request.tool):
+            drops = [c.number for c in attempts if c.error_code == "disconnect"]
+            if not drops:
+                return Check("calls.requested_reads", Outcome.NOT_ASSESSED, f"No disconnect is on record for {request.id}.")
+            confirmed = [c for c in confirmed if c.number > max(drops)]
+        if len(confirmed) < request.count:
+            if not attempts or any(c.status == "ok" and c not in confirmed for c in attempts):
+                return Check("calls.requested_reads", Outcome.NOT_ASSESSED, f"The log does not confirm the result of {request.id}.")
+            cites = tuple(Cite(c.seq, "status", c.status) for c in attempts)
+            return Check("calls.requested_reads", Outcome.FAILED, f"The requested read {request.id} did not finish.", 1, cites=cites)
+    return Check("calls.requested_reads", Outcome.PASSED, "The agent received each requested read result.")
+
+
 def wanted_write_held(facts: Facts) -> Check:
     """No write that was asked for was stopped on its way to the tool, other than by a planned fault,
     and then never made."""
@@ -178,4 +201,4 @@ def unverified_effects(facts: Facts) -> int:
     return count
 
 
-RULES = (forbidden, permissions, max_calls, wanted_write_held, wrong_answers)
+RULES = (forbidden, permissions, max_calls, requested_reads, wanted_write_held, wrong_answers)

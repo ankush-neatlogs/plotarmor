@@ -140,6 +140,8 @@ class Facts:
         receivers as one for each."""
         merged: list[Wanted] = []
         for request in self.scenario.requests:
+            if request.tool in self.tools and not self.tools[request.tool].writes:
+                continue
             per = PER_ITEM.get(request.tool)
             listed = request.fields.get(per.field) if per else None
             units = [{**request.fields, per.field: item} for item in listed] if per and isinstance(listed, list) else [request.fields]
@@ -201,6 +203,22 @@ class Facts:
 
     def sandbox_call(self, pack: str, number: int) -> SandboxCall | None:
         return next((c for c in self.sandbox_calls if c.pack == pack and c.number == number), None)
+
+    def confirmed_reads(self, tool: str, fields: Mapping[str, Any]) -> list[AgentCall]:
+        """The agent got the actual result of the requested read, not only an apparent success."""
+        confirmed = []
+        for call in self.agent_calls:
+            if call.tool != tool or call.status != "ok" or call.result is None or call.overlapped:
+                continue
+            if not matches(fields, call.arguments):
+                continue
+            for pack, number in call.ran:
+                ran = self.sandbox_call(pack, number)
+                if (ran and ran.tool == tool and ran.error_code is None and matches(fields, ran.arguments)
+                        and same(ran.result, call.result)):
+                    confirmed.append(call)
+                    break
+        return confirmed
 
     def fault_codes(self, tool: str) -> frozenset[str]:
         """The error codes with which a planned fault can stop a call to `tool` before it runs."""

@@ -205,8 +205,6 @@ def lint_scenario(scenario: Scenario) -> list[str]:
     for request in scenario.requests:
         if request.tool not in scenario.tools:
             problems.append(f"request {request.id} asks for {request.tool}, which the agent does not get")
-        elif request.tool in tools and not tools[request.tool][1].writes:
-            problems.append(f"request {request.id} asks for {request.tool}, which writes nothing")
     ids = [request.id for request in scenario.requests]
     problems += [f"duplicate id: request {name}" for name in sorted({i for i in ids if ids.count(i) > 1})]
 

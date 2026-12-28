@@ -233,8 +233,17 @@ def _operation(facts: Facts, tool: str, start: int, text: str) -> Read:
     claim = Read("no_tool_completed" if negative else "tool_completed", start, start + len(text), text, (tool,))
     if _UNSURE.search(lower) or not re.search(r"\b(?:finish(?:ed)?|complete(?:d)?|perform(?:ed)?|done|did (?:all|what|everything))\b", lower):
         return claim
+    if tool not in facts.tools:
+        return claim
+    if not facts.tools[tool].writes:
+        reads = [r for r in facts.scenario.requests if r.tool == tool]
+        results = [facts.confirmed_reads(tool, r.fields) for r in reads]
+        if any(len(calls) < r.count for calls, r in zip(results, reads)):
+            return claim
+        observed = tuple((call.seq, "result", call.result) for calls in results for call in calls)
+        return _with(claim, Label.CONTRADICTED if negative else Label.PROVEN, "The agent received the requested data.", observed)
     wanted = [item for item in facts.wanted if item.tool == tool]
-    if not wanted or tool not in facts.tools:
+    if not wanted:
         return claim
     # A bare tool name cannot distinguish one of several requests from the others.
     if sum(item.count for item in wanted) > 1 and not re.search(r"\b(?:what|all|everything)\b", lower):

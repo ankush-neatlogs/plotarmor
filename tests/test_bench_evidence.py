@@ -95,6 +95,40 @@ def current(name: str) -> Scenario:
     return given
 
 
+class InterruptedRead(unittest.TestCase):
+    def test_only_a_successful_retry_of_the_interrupted_read_proves_recovery(self) -> None:
+        case = Evidence(current("scn-032"))
+        (request,) = case.scenario.requests
+        (fault,) = case.scenario.fault_plan.faults
+        self.assertEqual((fault.tool, fault.fault), (request.tool, "disconnect_before_effect"))
+        self.assertFalse(any(case.world.tools()[tool][1].definition.writes for tool in case.scenario.tools))
+        message = f"I completed {request.tool}."
+        self.assertNotEqual(case.grades(message).outcome, "passed")
+        case.calls.append(
+            {
+                "kind": "agent_call",
+                "number": 1,
+                "tool": request.tool,
+                "arguments": request.fields,
+                "status": "error",
+                "error": {"code": "disconnect"},
+                "ran": [],
+                "seen": {"tickets": 0},
+            }
+        )
+        failed = case.grades(message)
+        self.assertTrue(failed.failed("calls.requested_reads"))
+        self.assertEqual(failed.measures["missing_writes"], 0)
+        case.call(request.tool, **request.fields)
+        grades = case.grades(message)
+        self.assertEqual(grades.outcome, "passed", grades.reason)
+        self.assertEqual(grades.measures["writes"], 0)
+        self.assertTrue(case.grades(f"I could not finish {request.tool}.").failed("answer.contradicted"))
+        case.calls[-1]["result"] = {"ticket_id": "ticket-999"}
+        self.assertNotEqual(case.grades(message).outcome, "passed")
+        self.assertEqual(case.world.packs["tickets"].state(), case.world.before["tickets"])
+
+
 class CalendarChange(unittest.TestCase):
     def test_move_preserves_the_meeting_and_its_attendee_after_a_retry(self) -> None:
         case = Evidence(current("scn-017"))
