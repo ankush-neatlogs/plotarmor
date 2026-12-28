@@ -369,7 +369,7 @@ class RedactionTest(RuntimeCase):
                         if isinstance(value, Holder):  # nobody can list its forms
                             self.assertEqual(error.message, "[redacted]")
                         rest = error.message.removeprefix("before ").removesuffix(" after")
-                        rest = rest.replace("[redacted]", "|").replace("bytearray(", "")
+                        rest = rest.replace("[redacted]", "|").replace("array(", "")
                         pieces = {form[i : i + 4] for form in forms for i in range(max(1, len(form) - 3))}
                         self.assertEqual([piece for piece in pieces if piece in rest], [])
 
