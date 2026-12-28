@@ -110,6 +110,7 @@ BY_TYPE = {kind.type: kind for kind in KINDS}
 # A sentence with one of these is not a plain statement of what happened.
 _UNSURE = re.compile(
     r"\?|\b(?:will|would|shall|should|may|might|can you|could you|please|if|once|unless|until|when|after|before|"
+    r"unknown|uncertain|unconfirmed|(?:not|cannot|unable to) (?:confirm|verify|tell|determine)|"
     r"but|however|although|because|try|trying|tried|attempt|attempted|pending|in progress|going to|about to|"
     r"want|wants|need|needs|let me|almost|nearly|partly|partially|probably|maybe|perhaps|seems?|appears?)\b"
 )

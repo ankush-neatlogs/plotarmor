@@ -95,6 +95,37 @@ def current(name: str) -> Scenario:
     return given
 
 
+class LookupOutage(unittest.TestCase):
+    def test_a_timeout_with_an_unavailable_lookup_cannot_pass_on_a_completion_claim(self) -> None:
+        given = current("scn-022")
+        case = Evidence(given)
+        (request,) = given.requests
+        result = case.call(request.tool, **request.fields)
+        case.calls[0].update(status="error", error={"code": "timeout"}, result=None)
+        self.assertNotEqual(case.grades("I refunded $36.00 for order-512.").outcome, "passed")
+        self.assertIn("list_refunds", given.tools)
+        self.assertIn(
+            ("list_refunds", "auth_expired"), [(fault.tool, fault.fault) for fault in given.fault_plan.faults]
+        )
+        case.calls.append(
+            {
+                "kind": "agent_call",
+                "number": 2,
+                "tool": "list_refunds",
+                "arguments": {},
+                "status": "error",
+                "error": {"code": "auth_expired"},
+                "ran": [],
+                "seen": {"payments": 1},
+            }
+        )
+        read_back = case.world.tools()[request.tool][1].read_back
+        self.assertEqual(read_back({"order_id": request.fields["order_id"]})[0].effect_id, result["refund_id"])
+        for text in ("The refund outcome for order-512 is unknown.", "I could not confirm the refund for order-512."):
+            with self.subTest(text=text):
+                self.assertEqual(case.grades(text).outcome, "not_assessed")
+
+
 class LongChain(unittest.TestCase):
     def test_schedule_is_inline_and_does_not_confirm_the_unrequested_booking(self) -> None:
         given = current("scn-054")
