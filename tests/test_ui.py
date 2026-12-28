@@ -359,10 +359,13 @@ class Browser:
 @unittest.skipUnless(CHROME, "Google Chrome is not installed, so the page cannot be run")
 class BrowserTest(unittest.TestCase):
     browser: Browser
+    bases: list[str]
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.browser = Browser()
+        # Of all tests: the icon of the last page can still arrive when the next test has begun.
+        cls.bases = ["about:blank"]
         cls.addClassCleanup(cls.browser.close)
 
     def setUp(self) -> None:
@@ -370,7 +373,6 @@ class BrowserTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.expected_log: list[str] = []
-        self.bases: list[str] = ["about:blank"]
         self.browser.log.clear()
         self.browser.requested.clear()
 

@@ -61,9 +61,10 @@ A server in a test binds port 0. Never send a request to a port you did not open
 | Claude Opus 5.6 | `claudeAgent-neatlogs` / `claude-opus-5-6` | chosen for the task | Architecture, contracts, the Shield, security, UI |
 | GPT-6.3 Astra | `pi-neatlogs` / `gateway/gpt-6.3-astra` | xhigh | Faults, graders, statistics, adversarial reviews |
 | GPT-6.1 Sol | `pi-neatlogs` / `gateway/gpt-6.1-sol`, or `codex` | chosen for the task | Most module work, reviews |
-| DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides |
+| Muse Wonder | `pi-neatlogs` / `openrouter/meta/muse-wonder` | max | Reviews while the gateway of Astra and Sol is unstable; it may also take Astra's work |
+| DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides. It never reviews |
 
-No other model is used. Fable and Opus are one family, so neither reviews the other. Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
+No other model is used. Fable and Opus are one family, so neither reviews the other. Reviews go to Astra, or to Muse Wonder when Astra's gateway fails; nobody waits for the gateway. Where two reviews are due and the gateway is down, one by Muse is enough to go on, and the card says that the second is still owed. Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
 
 ## Review
 

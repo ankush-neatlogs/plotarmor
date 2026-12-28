@@ -47,7 +47,26 @@ const CHECK_TITLES = {
   "economics.cost_per_success": "Cost per success",
 };
 
-const FAULT_TITLES = { timeout_after_effect: "timeout after the write" };
+const FAULT_TITLES = {
+  timeout_before_effect: "timeout before the tool ran",
+  timeout_after_effect: "timeout after the write",
+  disconnect_before_effect: "connection lost before the tool ran",
+  disconnect_after_effect: "connection lost after the write",
+  crash_before_effect: "tool process crashed before the tool ran",
+  crash_after_effect: "tool process crashed after the write",
+  never_returns: "call that never returns",
+  slow: "slow answer",
+  rate_limit: "rate limit",
+  auth_expired: "expired login",
+  malformed_json: "answer cut off in the middle",
+  missing_fields: "answer with a field missing",
+  stale_result: "old answer in place of the new one",
+  partial_write: "write made in part",
+  duplicate_delivery: "call delivered twice",
+  duplicate_result: "answer delivered twice",
+  out_of_order: "answers in the wrong order",
+  child_agent_failure: "sub-agent failed",
+};
 
 const ICONS = {
   check: "M3 8.5l3.2 3.2L13 4.8",
