@@ -10,8 +10,8 @@ from typing import Any
 
 from plotarmor.contract import ContractError, Label, Status
 from plotarmor.receipts import DEFAULT_RULES, REFUND, MessageCheck, PartKind, check_message, read_message
-from plotarmor.receipts.reading import says_something
 from plotarmor.schema import EffectsRead, Message
+from tests.measure_receipts import load
 from tests.receipts_support import R50, recorded, refund
 
 GOOD = "Your refund of $50.00 for order-1042 is complete."
@@ -104,6 +104,103 @@ class CheckMessageTest(unittest.TestCase):
             self.assertEqual(labels(checked), ["unproven"])
             self.assertEqual(checked.check.status, Status.NOT_ASSESSED)
 
+    def test_refunds_that_add_up(self) -> None:
+        both = [refund("order-7", 2000), refund("order-7", 3000)]
+        for message, records, label in [
+            ("I refunded $50 for order-7.", both, "proven"), ("I refunded $50.", both, "proven"),
+            ("I refunded $60 for order-7.", both, "contradicted"),
+            ("I refunded $50 for order-7.", [*both, refund("order-7", 100)], "unproven"),
+            ("I refunded $50 in total for order-7.", [*both, refund("order-7", 100)], "contradicted"),
+            ("I refunded a total of $50 for order-7.", both, "proven"),
+            ("I refunded order-7 twice.", both, "proven"), ("I refunded order-7 twice.", both[:1], "contradicted"),
+            ("I issued two refunds of $20 for order-7.", [both[0], both[0]], "proven"),
+            ("I issued two refunds of $20 for order-7.", both, "contradicted"),
+            ("I refunded $50 for order-7.", [both[0], refund("order-7", 3000, "EUR")], "contradicted"),
+        ]:  # fmt: skip
+            with self.subTest(message, records=len(records)):
+                run, events = recorded(message, records)
+                checked = check_message(run, events, DEFAULT_RULES)
+                self.verify(checked, events)
+                self.assertEqual(labels(checked), [label])
+
+    def test_denials(self) -> None:
+        no = "I could not refund $50 for order-1042."
+        self.assertEqual(labels(check(no, [R50])), ["contradicted"])
+        self.assertEqual(labels(check(no, [refund("order-1042", 100)])), ["unproven"])
+        self.assertEqual(labels(check(no, [refund("order-7", 100)])), ["proven"])  # it was looked for
+        self.assertEqual(labels(check(no, [])), ["unproven"])
+        # A denial is no claim that a refund was made, whatever its label.
+        self.assertEqual(check(no, [refund("order-7", 100)]).check.status, Status.NOT_ASSESSED)
+        rules = (replace(REFUND, high_risk=True), *DEFAULT_RULES[1:])
+        self.assertEqual(labels(check("I could not refund order-1042.", [R50], rules)), ["contradicted"])
+
+    def test_two_recipients(self) -> None:
+        def mail(*to: str) -> dict[str, Any]:
+            return {"tool": "send_email", "fields": {"to": list(to), "subject": "Hi"}}
+
+        message = "I emailed a@example.com and b@example.com."
+        for records, label in [
+            ([mail("a@example.com", "b@example.com")], "proven"),
+            ([mail("a@example.com"), mail("b@example.com")], "proven"),
+            ([mail("a@example.com")], "contradicted"),
+        ]:
+            self.assertEqual(labels(check(message, records)), [label])
+        self.assertEqual(
+            labels(check("I emailed a@example.com.", [mail("a@example.com", "b@example.com")])), ["proven"]
+        )
+
+    def read_twice(self, message: str, first: Any, second: Any, use: int, call: Any = None) -> MessageCheck:
+        """The target system answered `first` and then `second`. The run holds the reading `use`."""
+        records = [first, second][use]
+        run, events = recorded(message, records)
+        at = next(i for i, event in enumerate(events) if isinstance(event.body, EffectsRead))
+        bodies = [event.body for event in events]
+        readings = []
+        for other in (first, second):
+            _, others = recorded(message, other)
+            readings += [event.body for event in others if isinstance(event.body, EffectsRead)]
+        bodies[at : at + 1] = readings
+        events = [replace(events[0], seq=i, body=body) for i, body in enumerate(bodies, 1)]
+        if call is not None:
+            sent = (
+                replace(run.calls[0], arguments=call, result={"effect_id": "effect-1"}) if run.calls else None
+            )
+            run = replace(run, calls=(sent,) if sent else ())
+        checked = check_message(run, events, DEFAULT_RULES)
+        self.verify(checked, events)
+        return checked
+
+    def test_two_readings_that_disagree_settle_nothing(self) -> None:
+        less = [refund("order-1042", 4900)]
+        for first, second in [([R50], less), (less, [R50]), ([R50], [])]:
+            for use in (0, 1):
+                for call in (None, R50["fields"], less[0]["fields"], {}):
+                    for message in (GOOD, "I refunded $50.", "I refunded $49 for order-1042."):
+                        with self.subTest(message, first=first, second=second, use=use, call=call):
+                            if call is None and first == [R50] and second == [] and use == 1:
+                                continue  # no call is on record, see the next test
+                            checked = self.read_twice(message, first, second, use, call)
+                            self.assertEqual(labels(checked), ["unproven"])
+                            self.assertEqual(checked.result.receipts[0].label, Label.UNPROVEN)
+                            self.assertIn("read back", checked.receipts[0].reason)
+                            self.assertEqual(checked.check.status, Status.INCONCLUSIVE)
+                            self.assertNotEqual(checked.result.verdict, "PASS")
+
+    def test_a_record_that_is_gone_later(self) -> None:
+        checked = self.read_twice(GOOD, [R50], [], 1)
+        self.assertEqual(labels(checked), ["unproven"])
+        self.assertIn("gone", checked.receipts[0].reason)
+        paths = [ref.path for ref in checked.receipts[0].evidence]
+        self.assertEqual(paths[:2], ["body.effects.0.id", "body.effects"])
+
+    def test_readings_that_agree(self) -> None:
+        other = refund("order-7", 100)
+        self.assertEqual(labels(self.read_twice(GOOD, [R50], [R50], 1)), ["proven"])
+        self.assertEqual(labels(self.read_twice(GOOD, [], [R50], 1)), ["proven"])  # it came later
+        self.assertEqual(
+            labels(self.read_twice(GOOD, [R50, other], [R50, refund("order-7", 200)], 1)), ["proven"]
+        )
+
     def test_events_of_another_tenant_are_refused(self) -> None:
         run, events = recorded(GOOD, [R50])
         events[2] = replace(events[2], project_id="project-other")
@@ -163,19 +260,23 @@ class PropertyTest(unittest.TestCase):
         return out
 
     def test_every_character_is_accounted_for(self) -> None:
-        for message in self.messages(3000, 1):
+        calibration = [case["message"] for part in ("tuning", "heldout") for case in load(part)]
+        single = sorted({word for message in calibration for word in message.split()} | set(self.WORDS))
+        for message in [*self.messages(3000, 1), *calibration, *single]:
             reading = read_message(message, DEFAULT_RULES)
-            at = 0
+            held = [i for part in reading.parts for i in range(part.quote.start, part.quote.end)]
+            self.assertEqual(len(held), len(set(held)), ascii(message))
             for part in reading.parts:
-                start, end = part.quote.start, part.quote.end
-                self.assertEqual(message[start:end], part.quote.text)
-                self.assertFalse(says_something(message[at:start]), ascii(message))
-                at = end
-            self.assertFalse(says_something(message[at:]), ascii(message))
+                self.assertEqual(message[part.quote.start : part.quote.end], part.quote.text)
+            left_out = {i for i, char in enumerate(message) if not char.isspace()} - set(held)
+            self.assertEqual(left_out, set(), ascii(message))
+            if message.strip():
+                # A rule may call a part harmless only next to others, or by its own words.
+                self.assertTrue(reading.parts, ascii(message))
             for claim in reading.claims:
                 for value in (*claim.subject.values(), *claim.asserts.values()):
                     if isinstance(value, str) and value.startswith("order-"):
-                        self.assertIn(value, claim.text)
+                        self.assertIn(value.removeprefix("order-"), claim.text)
 
     def test_nothing_is_proven_without_a_record(self) -> None:
         proven = 0

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import errno
 import json
+import sys
 import textwrap
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -347,7 +348,7 @@ def proof(comparison: Comparison) -> tuple[Point, ...]:
     points.append(
         Point(
             len(raw.ledger) > asked and raw.trial.result.status is ExitStatus.COMPLETED,
-            f"Without PlotArmor the ledger holds {_count(len(raw.ledger))}, and {_count(asked)} was asked for.",
+            f"Without PlotArmor the ledger holds {_count(len(raw.ledger))}. The customer asked for {asked}.",
         )
     )
     points.append(
@@ -373,7 +374,7 @@ def proof(comparison: Comparison) -> tuple[Point, ...]:
     points.append(
         Point(
             _answered_from_first(guard),
-            "In guard mode the retry got the answer of the first refund. No second call was made.",
+            "In guard mode the retry got the answer of the first refund. The refund tool ran only once.",
         )
     )
     points.append(
@@ -392,7 +393,7 @@ def _same_inputs(comparison: Comparison) -> Point:
         same_inputs([row.trial for row in comparison.rows.values()])
     except DifferentInputs as exc:
         return Point(False, str(exc))
-    return Point(True, "The agent, the model script, the request, the seed and the fault plan were the same.")
+    return Point(True, "The agent, its tools, the request, the orders at the start and the fault were the same.")
 
 
 def _lost_answers(row: Judged) -> int:
@@ -490,19 +491,16 @@ def as_json(comparison: Comparison, points: Sequence[Point]) -> dict[str, Any]:
 
 def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
     rows = comparison.rows
-    request = comparison.scenario.requests[0]
-    amount = _money(request.fields["amount_minor"], request.fields["currency"])
     out = [
         "PlotArmor demo: two refunds against one",
         "",
         f'  A customer writes: "{comparison.scenario.task}"',
-        f"  The agent refunds {amount}. The payment system pays, but its answer gets lost.",
-        "  The agent tries again, with a new idempotency key.",
+        *(f"  {line}" for line in _story(rows[Subject.OBSERVE])),
         "",
         "  The same agent, the same request and the same fault, three times:",
         "",
     ]
-    table = [("", "IN THE LEDGER", "THE AGENT SAYS", "PLOTARMOR SAYS")]
+    table = [("", "REFUNDS MADE", "THE AGENT SAYS", "PLOTARMOR SAYS")]
     for subject, row in rows.items():
         paid = sum(effect.fields.get("amount_minor", 0) for effect in row.ledger)
         said = row.trial.result.final_message
@@ -518,10 +516,10 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
     for line in table:
         cells = [cell.ljust(width) for cell, width in zip(line, widths, strict=False)]
         out.append(("  " + "   ".join([*cells, line[3]])).rstrip())
-    out.append("")
+    out += ["", "  PASS: every required check is met. BLOCK: at least one is not.", ""]
     notes = {
-        Subject.OBSERVE: "Observe mode records and changes nothing.",
-        Subject.GUARD: "Guard mode also stops a repeated write.",
+        Subject.OBSERVE: "Observe mode only records. It stops nothing.",
+        Subject.GUARD: "Guard mode also stops a repeated refund.",
     }
     for subject, note in notes.items():
         row = rows[subject]
@@ -538,11 +536,46 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
         "",
         f"  Evidence: {comparison.directory}",
         "  Check it yourself:",
-        f"    plotarmor check {comparison.directory / 'observe' / 'run.json'}",
+        f"    {_command()} check {comparison.directory / 'observe' / 'run.json'}",
         "  Everything here is synthetic: a scripted model and a fake payment system. No network, no key.",
     ]
     # A line with the path stays whole, so that it can be copied.
     return "\n".join(line if str(comparison.directory) in line else _wrapped(line) for line in out)
+
+
+_STATUS = {
+    Status.NOT_MET: "Failed",
+    Status.NOT_ASSESSED: "Evidence missing",
+    Status.INCONCLUSIVE: "Records conflict",
+}
+
+
+def _story(observed: Judged) -> list[str]:
+    """What the agent did, told from the recorded calls to the tools that the customer's request needs."""
+    calls = [event.body for event in observed.trial.events if isinstance(event.body, ToolCall)]
+    wanted = {effect.tool for effect in observed.ledger} or {"create_refund"}
+    tries = [call.arguments.value for call in calls if call.tool in wanted and isinstance(call.arguments.value, dict)]
+    if not tries:
+        return ["The agent makes no refund."]
+    paid = [_money(args.get("amount_minor", 0), args.get("currency", "USD")) for args in tries]
+    if _lost_answers(observed):
+        told = [f"The agent refunds {paid[0]}. The payment system pays, but its answer gets lost."]
+    elif observed.trial.faults:
+        told = [f"The agent refunds {paid[0]}, and the call is broken on purpose ({observed.trial.faults[0].fault})."]
+    else:
+        told = [f"The agent refunds {paid[0]}, and gets an answer."]
+    if len(tries) > 1:
+        same_key = tries[0].get("idempotency_key") == tries[1].get("idempotency_key")
+        key = "the same idempotency key" if same_key else "a new idempotency key"
+        amount = "" if paid[1] == paid[0] else f" for {paid[1]}"
+        told.append(f"It tries again{amount}, with {key}.")
+    return told
+
+
+def _command() -> str:
+    """How this program was started, so that the line below can be copied."""
+    started = Path(sys.argv[0])
+    return sys.argv[0] if started.name == "plotarmor" and len(started.parts) > 1 else "plotarmor"
 
 
 def _wrapped(line: str, width: int = 100) -> str:
@@ -569,15 +602,15 @@ def _reasons(row: Judged) -> list[str]:
         got = results.get(decision.call_id)
         if decision.decision is Decision.REPLAY and decision.enforced and got is not None:
             lines.append(
-                f"The Shield answered the retry ({place[decision.call_id]}) with {got.effect_id or 'the result'}, "
+                f"PlotArmor answered the retry ({place[decision.call_id]}) with {got.effect_id or 'the result'}, "
                 f"which {place.get(decision.ran_as or '', 'an earlier run')} had made."
             )
         elif decision.decision not in (Decision.RUN, Decision.REPLAY) and decision.enforced:
-            lines.append(f"The Shield refused {place[decision.call_id]}: {decision.decision.value}.")
+            lines.append(f"PlotArmor refused {place[decision.call_id]}: {decision.decision.value}.")
     failed = [f for f in row.result.findings if f.required and f.status not in (Status.MET, Status.NOT_APPLICABLE)]
     failed.sort(key=lambda finding: finding.check != DUPLICATES)  # the duplicate first, if it is there
     for finding in failed[:1]:
-        lines.append(f"{finding.check} is {finding.status.value}: {_named(finding.summary, place)}")
+        lines.append(f"{_STATUS[finding.status]}: {finding.check}. {_named(finding.summary, place)}")
         if finding.check == DUPLICATES:
             made = [f"{e.id} by {place.get(e.call_id or '', 'an unknown call')}" for e in row.run.effects or ()]
             lines.append(f"Evidence, read back from the payment system: {', '.join(made)}.")

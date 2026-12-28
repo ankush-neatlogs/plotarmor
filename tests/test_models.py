@@ -450,6 +450,16 @@ class RecordingTest(unittest.TestCase):
         self.assertIn("Record it again", said.getvalue())
         self.assertEqual(self.path.read_text(), good[:-20])
 
+    def test_the_digest_is_about_the_values_and_not_their_spelling(self) -> None:
+        big = 2**60 + 1  # models send such ids, though canonical JSON has no number for them
+        ask = [{**user("one"), "id": big, "rate": 1.0}]
+        RecordingClient(ScriptedClient([ModelResponse("yes")]), self.path).complete(ask)
+        self.path.write_text(self.path.read_text().replace('"rate": 1.0', '"rate": 1.00e0'))
+        self.assertEqual(ReplayClient(self.path).complete(ask).text, "yes")
+        self.path.write_text(self.path.read_text().replace(str(big), str(big + 1)))
+        with self.assertRaisesRegex(ValueError, "was changed after the recording"):
+            ReplayClient(self.path)
+
     def test_a_cancelled_request_leaves_a_recording_that_works(self) -> None:
         def script(messages: list[dict[str, Any]], tools: Any) -> ModelResponse:
             if messages[0]["content"] == "cancel":
@@ -466,7 +476,7 @@ class RecordingTest(unittest.TestCase):
         replay.check_finished()
 
     def test_a_file_that_is_no_recording_is_refused(self) -> None:
-        for text in ('{"version": 2}', "[]", '{"version": 1, "model": {}, "turns": [{}]}'):
+        for text in ('{"version": 1}', "[]", '{"version": 2, "model": {}, "turns": [{}]}'):
             with self.subTest(text), self.assertRaisesRegex(ValueError, "Record it again"):
                 self.path.write_text(text)
                 ReplayClient(self.path)

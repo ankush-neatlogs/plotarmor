@@ -20,7 +20,7 @@ type Schema = {
 
 const KNOWN = new Set([
   "$schema", "title", "type", "enum", "anyOf", "items", "properties", "required", "additionalProperties",
-  "$ref", "$defs", "pattern", "minimum", "maximum",
+  "$ref", "$defs", "pattern", "minimum", "maximum", "minItems", "maxItems", "propertyNames",
 ]);
 
 function typeOf(schema: Schema): string {

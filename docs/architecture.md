@@ -88,6 +88,10 @@ An action may happen as often as `RunContext.requests` ask for it, and once when
 
 A request that names a content field covers only that content. If a ticket asks for 50 and for 30 on one order, each may happen once: a second 50 is a repeat and does not take the slot of the 30. If it asks for 50 twice and the agent tries again with 60, that is a conflict.
 
+### Writes that need no protection
+
+A tool with `idempotency: natural` has no second effect when it is repeated with the same arguments: it sets a status, writes a file or cancels an event. The Shield lets every call through and records `not_needed`. It claims nothing, reads nothing back and never answers with an old result. Open, closed and open again are three wanted writes, and the third must reach the tool. The owner answers for this declaration, and ToolCert tests it.
+
 ### What a call may do
 
 `ActionStore.claim` decides in one atomic step. A slot is live unless it is `failed`. **A new write is permitted** if no slot is live, or if there are fewer live slots than `allowed`, and fewer with this content than the requests cover (`allowed_same`). So the first write of anything goes through: the Shield stops repeats, and the referee judges what was asked for. The first row that applies wins.
@@ -101,13 +105,17 @@ A request that names a content field covers only that content. If a ticket asks 
 | One has the same content and is `done` | REPLAY | Returns the stored result. If that is no longer stored or was not JSON, it refuses and says that the action was done |
 | None of these | CONFLICT | Refuses: the same action with other content |
 
-In observe mode the Shield makes the same decision, records it with `enforced: false`, and lets the call through. It does not wait, and it makes no extra read, so it records RESOLVE and WAIT as `refuse_uncertain`. Only a RUN changes the store. In both modes a write without a full identity is `unprotected`: it goes through and is recorded as such.
+In observe mode the Shield makes the same decision, records it with `enforced: false`, and lets the call through. It does not wait for another call, and it makes no extra read, so it records RESOLVE and WAIT as `refuse_uncertain`. Only a RUN changes the store. In both modes a write without a full identity is `unprotected`: it goes through and is recorded as such.
+
+**Observe mode does wait for the claim store**, since the claim must be stored before the write. `Armor` ends each call to the store after `store_timeout` (2 seconds unless the owner sets it) and then goes on without it. There is normally one such call before the write and one after it, and one more if the claim took over a second. After a timeout, later calls do not wait until the store answers again. A `Shield` that is used without `Armor` waits as long as its store does: `SqliteActionStore` waits 5 seconds for a lock (`busy_seconds`).
 
 A call has one `shield_decision`. There are more when a claim took too long and was made again, and then the last one counts. A call that was cancelled while it waited has none, and its tool did not run.
 
 ### Reading back
 
 The Shield calls `read_back` before it claims. This one read serves two purposes. For a new write it gives `known_effect_ids`, the effects that were there before. For RESOLVE it is the check itself.
+
+**`read_back` must read with the tenant's own access**, the same that the write uses. PlotArmor passes it only the identity, and cannot see whose data comes back. With wider access, an equal effect of another tenant could be taken for ours: the write would not be made, and the agent would get the other tenant's result.
 
 The target system does not say which call made an effect, so all slots that write to the same thing count: with the same tool and identity, also those of other tickets. `Claim.others` holds them. An effect is **ours** if it has all identity and content fields, the same content, and a result that fits the output schema. A content field that the call left out may have any value.
 
@@ -124,7 +132,9 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 | Ours, no rival is `done`, and nothing else is left | One of these equal writes happened, and it does not matter which | As if this one happened. The others are then resolved without that effect, and made again if nothing is left for them |
 | Anything else | Unknown | Refuse as uncertain |
 
-- If the tool has no `read_back`, it raises, it returns an effect of another identity, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
+- If the tool has no `read_back`, it raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
+- The same holds for a read-back that contradicts itself: it returns an effect of another identity, lists one `effect_id` twice, or gives an effect a `result` that names another id in `effect_id_field`. Then none of its effects count, and neither does an effect that is missing from it.
+- The result that a read-back has just returned goes to the agent also if the store may not keep it, because of `redact` or its size. It is true and complete at that moment. The next repeat is refused as done.
 - "Start again" means a new read and then a new `claim`. A read that is newer than the claim can show the effect of a slot that the claim does not know. A read that is older than another slot's `read_back` finish is too old for the same reason.
 - One effect never belongs to two slots. `finish` checks this in the same atomic step. If the answer of a tool names an effect that a read-back gave to another slot, the answer wins and the other slot is uncertain again. A tool without an `effect_id_field` cannot do that, so for such a tool the last row applies as long as a rival is `claimed`.
 - If effects are left that no slot explains, for example because a proxy below the Shield delivered one call twice, the Shield cannot undo them. The slot is finished with `extra_effect_ids`, and the decision says so.
@@ -227,21 +237,25 @@ Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated),
 
 ### Turning events into the referee's `Run`
 
-`Run`, `Finding` and `RunResult` keep their shape. `to_run` builds a `Run` from events:
+`to_run` builds a `Run` from events. **A run is judged together with its sub-agents**, because what was asked for is about the whole work. What is not on record stays missing, and is never filled in.
 
 | Events | In the `Run` |
 |---|---|
-| `run_started` | `scope`, `agent`, `requests`, `tools`. Tools with side effect `unknown` are left out, so their checks are `not_assessed` |
+| Those of the first run and of all its sub-agents | One `Run`, named after the first. A sub-agent alone has `effects`, `usage` and `faults` None: it shows only a part of the work |
+| The record is incomplete: a gap in `seq`, no `run_ended`, anything but `effects_read` after it, `lost_events` over 0, or a named sub-agent without events | `effects`, `usage` and `faults` are None |
+| `run_started`, `tool_added` | `scope`, `agent`, `requests`, `tools`. A tool is left out, so that its checks are `not_assessed`, if two definitions share its name, its side effect is `unknown`, it has no `timeout_ms`, or an argument has no single type |
 | Policy | `identity_fields` are the tool's identity and content fields together. The claim types and the cost limit are not events: the owner passes them to `to_run` |
 | `tool_result` `ok`, `error`, `timeout` | The same status |
-| `cancelled`, no result at all, or an error that the tool marks as `unknown` | `timeout`, which means "outcome unknown", with its code. Without a result the code is `never_ended` |
+| `cancelled`, or an error that the tool marks as `unknown` | `timeout`, which means "outcome unknown", with its code |
+| No result | `never_ended`, with the time that the call had lasted at least |
 | `refused` | `error`, with the code of the refusal |
-| `shield_decision` | A call that was answered takes the idempotency key of the call that made the write. If the tool has no key, both take the action key |
-| `retry_of` missing | The nearest earlier call to the same tool with the same action key, or the same arguments, that was not `ok` |
-| `effects_read` | `effects`. None if a write tool that was called is not in `tools` |
+| An argument or result that is stored in part | Its whole fields. If a check needs a missing one, the tool loses its definition |
+| `shield_decision` | A call that was answered takes the idempotency key of the call that made the write. If the tool has no key, both take the action key. With `ran_in_run`, `answered_from` is that call in the other run, whose events the caller passes as `earlier`. Without them, or if that run was other work, nothing shows who made the write, and the result is BLOCK. `extra_effect_ids` are passed on |
+| `retry_of` missing | The nearest earlier call to the same tool that was not `ok` and did not run at the same time, with the same action key, or the same arguments |
+| `effects_before` | Nothing. What was there before the run is no effect of it. It shows that an effect which appears later is new. If a `task_id` is set, an old effect may be of an earlier run of the task: then the tool counts as not read back, unless the new effects alone are more than was asked for |
+| `effects_read` | `effects`, if the tool was not called again later. None if a tool that writes was called and not read. A tool with side effect `unknown` does not hide the others |
 | `fault_applied` | `faults`. If the referee does not know the fault yet, `faults` is None |
-| `model_usage` | `usage`, priced with the price table. If any price is unknown, `usage` is None |
-| `lost_events` over 0, or a gap in `seq` | `effects` and `usage` are None: something may be missing |
+| `model_usage` | `usage`, priced with the table that applied then. If any price is unknown, `usage` is None |
 
 The `Finding` of the referee is about one run. A `Check` is the same thing for evidence from many runs or from a tool test, and refers to stored records with an `EvidenceRef`.
 
@@ -278,7 +292,7 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 ## 8. Evidence, retention and redaction
 
 - An `EvidenceRef` names a stored record, a path in it and the hash of the value there, with exact offsets for a quote.
-- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `password`, `token` and `authorization`. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored tool result of an action is not redacted, because a replay must return it. It is kept for a shorter time and is never served by the API.
+- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `password`, `token` and `authorization`. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored result of an action is redacted too, but only by `ToolDef.redact`, not by names such as `token`: name every field there that must not be stored. A replay needs the whole result, so a repeat of such a write is refused as done instead of answered (section 4). The stored result is kept for a shorter time than events and is never served by the API.
 - Payloads over 256 KiB are not stored in the event, only their hash. The service may keep them in object storage under that hash.
 
 | Data | Kept by default | Erasure |
@@ -379,7 +393,7 @@ Read access to one project, chosen by its key. For each trace: a stable id that 
 | Topic | Decision |
 |---|---|
 | Location and boundaries | One repository, one Python package, with `web/` and `sdk/typescript/` beside it. No code is shared with other Neatlogs repositories |
-| Versions of contracts | Each record has `name/vN`. Within a version only optional fields and new enum values may be added. Anything else is `vN+1`, and both are read for 12 months. Readers refuse unknown keys, so upgrade the service before the clients. [contract.md](contract.md) has the rules for `Finding` and `RunResult` |
+| Versions of contracts | Each record has `name/vN`. Within a version only optional fields and new enum values may be added. An added field is left out while unused, so older hashes stay valid. Hashes and signatures use RFC 8785, and [schemas/README.md](../schemas/README.md) lists what only Python checks. Anything else is `vN+1`, and both are read for 12 months. Readers refuse unknown keys, so upgrade the service before the clients. [contract.md](contract.md) has the rules for `Finding` and `RunResult` |
 | Fixtures | `tests/contracts/` for records, `scenarios/` for the benchmark, `examples/` for users. Synthetic only |
 | Dependencies | None in the core. Extras: `sign`, `service`, `models` and one for each framework adapter. The lane that adds one owns its upgrades. Lock files are committed |
 | Runtimes | Python 3.11 to 3.14, Node 22 and 24, Postgres 16 and later |

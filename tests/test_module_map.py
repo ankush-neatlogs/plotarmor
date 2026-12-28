@@ -13,20 +13,33 @@ from collections.abc import Iterator
 from pathlib import Path
 
 SOURCE = Path(__file__).parent.parent / "src" / "plotarmor"
-BASE = {"contract", "schema", "interfaces"}
-REFEREE = {"contract", "_common", "_actions", "_toolcert", "engine", "fixtures", "server"}
+BASE = {"canonical", "contract", "schema", "interfaces"}
+REFEREE = {
+    "canonical",
+    "contract",
+    "_common",
+    "_actions",
+    "_claims",
+    "_toolcert",
+    "engine",
+    "fixtures",
+    "server",
+}
 ENGINE = BASE | {"engine"}
 
 MAY_IMPORT: dict[str, set[str]] = {
-    "contract": set(),
-    "schema": {"contract"},
-    "interfaces": {"contract", "schema"},
+    "__init__": set(),  # it runs before every other module
+    "canonical": set(),
+    "contract": {"canonical"},
+    "schema": {"canonical", "contract"},
+    "interfaces": {"canonical", "contract", "schema"},
     "chain": BASE,
     # The referee, with the temporary page and samples.
-    "_common": REFEREE, "_actions": REFEREE, "_toolcert": REFEREE, "engine": REFEREE,
+    "_common": REFEREE, "_actions": REFEREE, "_claims": REFEREE, "_toolcert": REFEREE, "engine": REFEREE,
     "fixtures": REFEREE, "server": REFEREE,
     # On the way to a tool.
-    "shield": BASE,
+    "shield": BASE | {"shield.rules"},
+    "shield.rules": BASE,  # the decision table, which every store uses
     "faults": BASE,
     "runtime": BASE | {"chain", "shield", "faults"},
     # Agents and fake systems. They must not know that PlotArmor exists.
@@ -49,13 +62,16 @@ MAY_IMPORT: dict[str, set[str]] = {
     # The outside.
     "adapters": BASE | {"runtime"},
     "ingest": BASE,
-    "storage": BASE,
+    "storage": BASE | {"shield.rules"},
     "client": BASE,
+    # The runner hands each ledger to the graders, so it may import them. They may not import it.
     "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts", "bench.graders"},
-    "bench.graders": BASE | {"bench"},
+    # Python runs bench/__init__.py before a grader, so it may not bring in the product either.
+    "bench.__init__": BASE,
+    "bench.graders": BASE,
 }  # fmt: skip
 # These put the parts together.
-MAY_IMPORT_ANYTHING = {"cli", "service", "__main__", "__init__"}
+MAY_IMPORT_ANYTHING = {"cli", "service", "__main__"}
 THIRD_PARTY = {"models", "certificate", "adapters", "ingest", "storage", "service", "client", "agents"}
 
 
@@ -84,6 +100,8 @@ def imports(tree: ast.AST, package: list[str]) -> Iterator[str]:
 def problems(module: str, source: str, is_package: bool = False) -> list[str]:
     """What the module imports against the map. `module` is its path below plotarmor."""
     here, out = area(module), []
+    if module == "bench" and is_package:
+        here = "bench.__init__"
     if here not in MAY_IMPORT and here not in MAY_IMPORT_ANYTHING:
         return [f"{module}: {here} is not in the module map"]
     package = ["plotarmor", *module.split(".")][: None if is_package else -1]
@@ -120,6 +138,13 @@ class ModuleMapTest(unittest.TestCase):
         for module, source, message in cases:
             with self.subTest(module, source=source):
                 self.assertIn(message, " ".join(problems(module, source)))
+        for source in ("from plotarmor.bench.runner import run", "from .. import runner"):
+            self.assertIn("may not import bench", " ".join(problems("bench.graders.state", source)))
+        found = problems("bench", "from plotarmor.bench.runner import run", is_package=True)
+        self.assertEqual(found, ["bench may not import bench"])
+        self.assertEqual(problems("storage.actions", "from plotarmor.shield.rules import decide"), [])
+        found = problems("storage.actions", "from plotarmor.shield import Shield")
+        self.assertEqual(found, ["storage.actions may not import shield"])
         self.assertEqual(problems("shield.sqlite", "from .layer import x\nfrom plotarmor import schema"), [])
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Literal
 
-from plotarmor.contract import ContractError
+from plotarmor.contract import ContractError, added
 from plotarmor.schema.base import Positive, Record, Sha256, ToolName, copy_json, sha256_of
 from plotarmor.schema.events import Payload
 from plotarmor.schema.run import RunContext
@@ -41,7 +41,7 @@ class ExternalAction(Record):
     identity: dict[str, Any]
     content: dict[str, Any]
     allowed: Positive = 1
-    allowed_same: int = 1
+    allowed_same: int = added(1)
     schema_version: Literal["plotarmor.action/v1"] = "plotarmor.action/v1"
 
     @property
@@ -167,7 +167,7 @@ class ActionRecord(Record):
     result: Payload | None = None
     confirmed_by: ConfirmedBy | None = None
     finished_at_ms: int | None = None
-    extra_effect_ids: tuple[str, ...] = ()
+    extra_effect_ids: tuple[str, ...] = added(())
 
     def validate(self) -> None:
         if (self.state is ActionState.DONE) != (self.confirmed_by is not None):

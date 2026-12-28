@@ -15,7 +15,7 @@ from queue import SimpleQueue
 from typing import Any
 
 from plotarmor.interfaces import ActionStore
-from plotarmor.schema import ActionRecord, ActionState, Attempt, Claim, ConfirmedBy, ExternalAction, Payload
+from plotarmor.schema import ActionRecord, Claim
 
 
 class Overdue(TimeoutError):
@@ -111,35 +111,14 @@ class PatientActions:
         self._store = store
         self._patience = Patience(seconds)
 
-    def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
-        return self._patience.call(self._store.claim, action, attempt, now_ms)
+    def claim(self, *args: Any, **kwargs: Any) -> Claim:
+        return self._patience.call(self._store.claim, *args, **kwargs)
 
-    def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
-        return self._patience.call(self._store.retry, record, attempt, now_ms)
+    def retry(self, *args: Any, **kwargs: Any) -> ActionRecord | None:
+        return self._patience.call(self._store.retry, *args, **kwargs)
 
-    def finish(
-        self,
-        record: ActionRecord,
-        state: ActionState,
-        now_ms: int,
-        *,
-        settles_at_ms: int | None = None,
-        effect_id: str | None = None,
-        extra_effect_ids: tuple[str, ...] = (),
-        result: Payload | None = None,
-        confirmed_by: ConfirmedBy | None = None,
-    ) -> bool:
-        return self._patience.call(
-            self._store.finish,
-            record,
-            state,
-            now_ms,
-            settles_at_ms=settles_at_ms,
-            effect_id=effect_id,
-            extra_effect_ids=extra_effect_ids,
-            result=result,
-            confirmed_by=confirmed_by,
-        )
+    def finish(self, *args: Any, **kwargs: Any) -> bool:
+        return self._patience.call(self._store.finish, *args, **kwargs)
 
-    def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:
-        return self._patience.call(self._store.find, org_id, project_id, action_key)
+    def find(self, *args: Any, **kwargs: Any) -> Sequence[ActionRecord]:
+        return self._patience.call(self._store.find, *args, **kwargs)

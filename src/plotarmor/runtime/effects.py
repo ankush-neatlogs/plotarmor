@@ -11,7 +11,7 @@ from typing import Any
 
 from plotarmor.contract import Effect
 from plotarmor.interfaces import Do, Flow, FoundEffect, Sleep, Tool
-from plotarmor.runtime.payloads import payload
+from plotarmor.runtime.payloads import is_secret, payload
 from plotarmor.schema import (
     ContractError,
     Decision,
@@ -22,16 +22,17 @@ from plotarmor.schema import (
     Event,
     ExternalAction,
     NoIdentity,
+    PayloadState,
     ResultStatus,
     RunContext,
     RunEnded,
     RunStarted,
     ShieldDecision,
+    ToolAdded,
     ToolCall,
     ToolDef,
     ToolResult,
 )
-from plotarmor.schema.base import copy_json
 
 
 class Calls:
@@ -50,10 +51,7 @@ class Calls:
         self.context = starts[roots[0]].context
         self.events = _in_order(runs.values())
         self.complete = _is_complete(runs, self.context)
-        self.tools: dict[str, ToolDef] = {}
-        for tool in (tool for start in starts.values() for tool in start.tools):
-            if self.tools.setdefault(tool.name, tool) != tool:
-                raise ContractError("events", f"have two definitions of {tool.name}")
+        self.tools = _definitions(self.events)
         self.made: dict[str, ToolCall] = {}
         self._results: dict[str, ToolResult] = {}
         self.decisions: dict[str, ShieldDecision] = {}
@@ -61,6 +59,7 @@ class Calls:
         self._ended: dict[str, tuple[int, Event]] = {}
         self.before: dict[str, frozenset[str]] = {}  # tool -> effects that were there before the run
         self._actions: dict[str, ExternalAction | None] = {}
+        self.extra: dict[str, tuple[str, ...]] = {}  # effects that the Shield found and cannot explain
         for i, event in enumerate(self.events):
             body = event.body
             if isinstance(body, ToolCall):
@@ -72,6 +71,8 @@ class Calls:
                 self._ended[body.call_id] = (i, event)
             elif isinstance(body, ShieldDecision):
                 self.decisions[body.call_id] = body
+                known = self.extra.get(body.call_id, ())
+                self.extra[body.call_id] = tuple(dict.fromkeys((*known, *body.extra_effect_ids)))
             elif isinstance(body, EffectsBefore) and event.run_id == roots[0]:
                 called = {call.tool for call in self.made.values()}
                 for name in set(body.tools) - called:
@@ -89,7 +90,8 @@ class Calls:
                     continue
         return frozenset(keys)
 
-    def started_ms(self, call_id: str) -> int:
+    def started_ms(self, call_id: str) -> int | None:
+        """None for an imported record without times, as is `ended_ms`."""
         return self._started[call_id][1].at_ms
 
     def ended_ms(self, call_id: str) -> int | None:
@@ -99,7 +101,9 @@ class Calls:
         """The run called the tool after this event, or a sub-agent did."""
         starts = [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]
         return any(
-            start.seq > event.seq if start.run_id == event.run_id else start.at_ms > event.at_ms
+            start.seq > event.seq
+            if start.run_id == event.run_id
+            else start.at_ms is None or event.at_ms is None or start.at_ms > event.at_ms
             for start in starts
         )
 
@@ -115,11 +119,15 @@ class Calls:
         return self._results.get(call_id)
 
     def maker(self, call_id: str) -> str:
-        """The call that made the write which this call reports. After a replay it is another one."""
+        """The call that made the write which this call reports. After a replay it is another one,
+        and it may be in a run that is not here."""
+        decision = self.replay(call_id)
+        return call_id if decision is None else decision.ran_as or ""
+
+    def replay(self, call_id: str) -> ShieldDecision | None:
         decision = self.decisions.get(call_id)
-        if decision is not None and decision.enforced and decision.decision is Decision.REPLAY:
-            return decision.ran_as or ""
-        return call_id
+        answered = decision is not None and decision.enforced and decision.decision is Decision.REPLAY
+        return decision if answered else None
 
     def may_have_written(self, call_id: str) -> bool:
         """It reached the tool, or may have, and did not say what it wrote."""
@@ -142,12 +150,25 @@ class Calls:
         if tool is None or not isinstance(arguments, dict):
             return None
         needed = {*tool.identity_fields, *tool.content_fields}
-        if any(path.partition(".")[0] in needed for path in call.arguments.removed):
+        if not all(call.arguments.has(name) for name in needed):
             return None
         try:
             return ExternalAction.of(context, tool, arguments)
         except NoIdentity:
             return None
+
+
+def _definitions(events: Iterable[Event]) -> dict[str, ToolDef]:
+    """By name. Two tools under one name are both left out: nobody knows which one a call meant."""
+    found: dict[str, ToolDef] = {}
+    twice = set()
+    for event in events:
+        body = event.body
+        added = body.tools if isinstance(body, RunStarted) else ()
+        for tool in (body.tool,) if isinstance(body, ToolAdded) else added:
+            if found.setdefault(tool.name, tool) != tool:
+                twice.add(tool.name)
+    return {name: tool for name, tool in found.items() if name not in twice}
 
 
 def _by_run(events: Iterable[Event]) -> dict[str, list[Event]]:
@@ -177,7 +198,7 @@ def _in_order(runs: Iterable[list[Event]]) -> list[Event]:
     for i, events in enumerate(runs):
         latest = 0
         for event in events:
-            latest = max(latest, event.at_ms)
+            latest = max(latest, event.at_ms or 0)  # an import may have no times
             timed.append(((latest, i, event.seq), event))
     return [event for _, event in sorted(timed, key=lambda pair: pair[0])]
 
@@ -222,7 +243,8 @@ def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
     found: dict[str, Effect] = {}
     for identity in identities:
         for effect in (yield Do(tool.read_back, (identity,))):
-            found[effect.effect_id] = _without_secrets(tool.definition, _effect(tool.definition, effect))
+            known = _effect(tool.definition, effect)
+            found[effect.effect_id] = _stored(tool.definition, known, strict=False)  # its id is enough
     return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
@@ -250,10 +272,14 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool]) -> Flow:
                     found[effect.effect_id] = _effect(tool.definition, effect)
         except Exception:  # noqa: BLE001 - it cannot tell, so nobody knows
             continue
-        known = _attribute(calls, name, found.values(), None)
-        if known is not None:
+        try:
+            known = _attribute(calls, name, found.values(), None)
+            stored = None if known is None else [_stored(tool.definition, effect) for effect in known]
+        except ContractError:  # a value that has to be compared cannot be stored
+            continue
+        if stored is not None:
             names.append(name)
-            effects += [_without_secrets(tool.definition, effect) for effect in known]
+            effects += stored
     return EffectsRead(tuple(names), tuple(effects))
 
 
@@ -264,7 +290,7 @@ def attributed(events: Iterable[Event], tools: Iterable[str], effects: Iterable[
     for name in names:
         known = _attribute(calls, name, [e for e in given if e.tool == name], frozenset()) or []
         tool = calls.tools.get(name)
-        out += known if tool is None else [_without_secrets(tool, effect) for effect in known]
+        out += known if tool is None else [_stored(tool, effect) for effect in known]
     return EffectsRead(names, tuple(out))
 
 
@@ -337,22 +363,31 @@ def _settled_at(calls: Calls, tool: ToolDef) -> int:
     for call_id, call in calls.made.items():
         if call.tool == tool.name:
             ended = calls.ended_ms(call_id)
-            latest = max(latest, ended or calls.started_ms(call_id) + (tool.timeout_ms or 0))
+            started = calls.started_ms(call_id) or 0
+            latest = max(latest, ended or started + (tool.timeout_ms or 0))
     return latest + settle_ms
 
 
 def _effect(tool: ToolDef, found: FoundEffect) -> Effect:
-    fields = copy_json(dict(found.fields))
+    fields = dict(found.fields)
     key = fields.pop(tool.key_argument, None) if tool.key_argument else None
     return Effect(
         found.effect_id, tool.name, None, key if isinstance(key, str) and key.strip() else None, fields
     )
 
 
-def _without_secrets(tool: ToolDef, effect: Effect) -> Effect:
-    fields = payload(effect.fields, tool.redact).value
+def _stored(tool: ToolDef, effect: Effect, strict: bool = True) -> Effect:
+    """For storage. Raises ContractError if an argument of the tool would go missing by accident: the
+    referee compares it, and would take the gap for a field that the target system does not have."""
+    fields = payload(effect.fields, tool.redact)
+    if strict and fields.state not in (PayloadState.COMPLETE, PayloadState.REDACTED):
+        hidden = {name for name in effect.fields if name in tool.redact or is_secret(name)}
+        compared = effect.fields.keys() & tool.input_schema.get("properties", {}).keys() - hidden
+        for name in sorted(compared):
+            if not fields.has(name):
+                raise ContractError(f"{effect.id}.{name}", "cannot be stored exactly")
     key = None if tool.key_argument in tool.redact else effect.idempotency_key
-    return replace(effect, fields=fields or {}, idempotency_key=key)
+    return replace(effect, fields=fields.value or {}, idempotency_key=key)
 
 
 def _attribute(
@@ -377,6 +412,7 @@ def _attribute(
     definition = calls.tools.get(tool)
     out = []
     unclear: dict[str, ExternalAction] = {}
+    extra = {effect_id for call_id in mine for effect_id in calls.extra.get(call_id, ())}
     for effect in effects:
         maker = effect.call_id or reported.get(effect.id) or keys.get(effect.idempotency_key or "")
         if not maker and effect.id not in reported:
@@ -385,7 +421,7 @@ def _attribute(
             if seen is None:
                 return None
             older, of_other_work = seen
-            if effect.id in older:
+            if effect.id in older and effect.id not in extra:
                 if not of_other_work and action is not None:
                     unclear[action.key] = action
                 continue
@@ -423,7 +459,9 @@ def _seen_before(
         decision = calls.decisions.get(call_id)
         if decision is not None and decision.action_key == action.key:
             if decision.decision is Decision.RUN and decision.found_effect_ids is not None:
-                return frozenset(decision.found_effect_ids), True  # the claims know this work's own
+                # In the first slot nothing of this work came before. In a later one, some of these
+                # effects belong to the writes of an earlier run.
+                return frozenset(decision.found_effect_ids), decision.slot == 1
             break
     if action.tool in calls.before and action.key in calls.requested:
         return calls.before[action.tool], calls.context.task_id is None

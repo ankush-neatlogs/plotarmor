@@ -18,8 +18,11 @@ Owner: the Shield lane.
 | `effect_id_field` | Which field of the result names the new record? | If the same thing was written before, PlotArmor often cannot tell after a timeout, and a person decides |
 | `read_back` and `settle_ms` | How are all effects with this identity listed, and how long after a write can one still be missing from that list? | After a timeout or a crash the write is never repeated: a person decides |
 | `errors` | Which error codes guarantee that nothing was written? | Such an error counts as unknown |
+| `redact` | Which result fields must never be stored? | They are stored. With them, a repeat is refused as done instead of answered |
 
-`read_back` must read the target system itself and raise if it cannot. An empty list means "it did not happen", and the refund is then made.
+`read_back` must read the target system itself, with the same access as the write, and raise if it cannot. An empty list means "it did not happen", and the refund is then made. With access to other tenants' data, their refund could be taken for this one.
+
+A tool that only sets a state, such as a status or the content of a file, needs none of this. Declare `idempotency: natural`, and every call goes through. Do not declare it for a tool that adds something or sends something.
 
 ## Try it
 

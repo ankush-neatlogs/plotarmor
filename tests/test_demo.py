@@ -146,7 +146,7 @@ class CommandTest(DemoCase):
         directory = self.new_directory()
         text = self.command("demo", directory=directory)[1].rstrip("\n")
         place = re.search(r"Evidence: (\S+)", shown).group(1)
-        self.assertEqual(shown.replace(place, str(directory)), text)
+        self.assertEqual(shown.replace(place, str(directory)).replace(".venv/bin/plotarmor", "plotarmor"), text)
 
     def test_a_directory_with_something_in_it_is_refused(self) -> None:
         directory = self.new_directory()
@@ -167,6 +167,18 @@ class CommandTest(DemoCase):
 
 class NotFakeTest(DemoCase):
     """Each of these fails if the three rows of the demo were written down and not measured."""
+
+    def story(self, scenario: Any = None, **settings: Any) -> str:
+        script = demo.CarelessModel(**settings)
+        comparison = self.compare(scenario or refund_scenario(), lambda: demo.ReferenceAgent(script))
+        return " ".join(demo._story(comparison.rows[OBSERVE]))
+
+    def test_the_story_follows_the_records(self) -> None:
+        self.assertIn("its answer gets lost. It tries again, with a new idempotency key.", self.story())
+        self.assertIn("It tries again for $15.00, with a new", self.story(retry_amount_minor=1500))
+        self.assertEqual(self.story(refund_scenario(None)), "The agent refunds $20.00, and gets an answer.")
+        before = self.story(refund_scenario(FaultKind.TIMEOUT_BEFORE_EFFECT))
+        self.assertIn("is broken on purpose (timeout_before_effect)", before)
 
     def test_without_the_fault_every_run_gives_one_refund_and_passes(self) -> None:
         comparison = self.compare(refund_scenario(None))

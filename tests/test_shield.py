@@ -32,6 +32,7 @@ from plotarmor.schema import (
     Decision,
     ErrorMeaning,
     ExternalAction,
+    Idempotency,
     Mode,
     OnFailure,
     Plane,
@@ -66,7 +67,9 @@ REFUND = ToolDef(
     read_back=ReadBack(int(SETTLE_S * 1000)),
     errors={"card_expired": ErrorMeaning.NO_EFFECT},
 )
-RUN, REPLAY, CONFLICT, UNCERTAIN, DONE, UNPROTECTED, FAILED = Decision
+RUN, REPLAY, CONFLICT = Decision.RUN, Decision.REPLAY, Decision.REFUSE_CONFLICT
+UNCERTAIN, DONE = Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE
+UNPROTECTED, FAILED = Decision.UNPROTECTED, Decision.SHIELD_FAILED
 
 
 class Log:
@@ -303,6 +306,22 @@ class DecisionTest(ShieldCase):
         self.assert_decided(UNPROTECTED, UNPROTECTED)
         self.assertFalse(self.world.last.enforced)
 
+    def test_a_write_that_may_be_repeated_is_never_stopped(self) -> None:
+        """Open, closed and open again are three wanted writes, and all of them must reach the tool."""
+        for mode in Mode:
+            self.world = World()
+            self.world.tool, self.world.mode = replace(REFUND, idempotency=Idempotency.NATURAL), mode
+            for i, amount in enumerate((5_000, 1, 5_000)):
+                self.assertIs(self.world.call(f"call-{i}", amount_minor=amount), self.world.ledger[-1])
+            self.assertEqual([refund["amount_minor"] for refund in self.world.ledger], [5_000, 1, 5_000])
+            self.assert_decided(*[Decision.NOT_NEEDED] * 3)
+            self.assertFalse(self.world.last.enforced)
+            self.assertEqual((self.world.reads, len(self.world.slots())), (0, 0))
+
+    def test_a_write_that_may_be_repeated_does_not_depend_on_the_store(self) -> None:
+        self.world.tool, self.world.store = replace(REFUND, idempotency=Idempotency.NATURAL), Broken()
+        self.assertEqual(self.world.call()["order_id"], "order-1")
+
     def test_a_read_is_not_the_business_of_the_shield(self) -> None:
         self.world.tool = ToolDef("get_order", "1", {"type": "object"}, SideEffectKind.READ)
         self.world.store = self.world.log = Broken()
@@ -408,6 +427,10 @@ class ReadBackTest(ShieldCase):
         self.assertEqual(self.world.call("call-2", currency=None)["currency"], "USD")
         self.assertEqual(self.world.calls, 1)
 
+    def found(self, effect_id: str, **result: Any) -> list[FoundEffect]:
+        refund = self.world.ledger[0]
+        return [FoundEffect(effect_id, refund, refund | result)]
+
     def test_nothing_can_tell(self) -> None:
         """Each of these leaves it unknown whether the write happened, so it is never repeated."""
 
@@ -432,6 +455,8 @@ class ReadBackTest(ShieldCase):
             "an effect without a field": (times_out, without_amount),
             "an effect with a result that is not one": (times_out, bad_result),
             "an effect of another order": (times_out, other_order),
+            "one effect twice": (times_out, lambda _: self.found("refund-1") * 2),
+            "a result with another id": (times_out, lambda _: self.found("refund-1", refund_id="refund-2")),
             "something else": (times_out, lambda _: ["refund-1"]),
             "nothing": (times_out, lambda _: None),
         }
@@ -464,10 +489,22 @@ class ReadBackTest(ShieldCase):
         self.world.behavior = times_out
         self.fails()
         read = self.world.read_back
-        without_result = lambda identity: [replace(effect, result=None) for effect in read(identity)]
+
+        def without_result(identity: Any) -> list[FoundEffect]:
+            return [replace(effect, result=None) for effect in read(identity)]
+
         with mock.patch.object(self.world, "read_back", side_effect=without_result):
             self.assertIn("already done (refund-2)", self.refused(DONE, "call-2"))
         self.assertIn("already done (refund-2)", self.refused(DONE, "call-3"))
+
+    def test_a_result_that_is_not_stored_can_still_be_given_once(self) -> None:
+        """What a read-back has just returned is true and complete, also if it may not be kept."""
+        self.world.tool = replace(REFUND, redact=("currency",))
+        self.world.behavior = times_out
+        self.fails()
+        self.assertEqual(self.world.call("call-2"), self.world.ledger[0])
+        self.assertNotIn("USD", json.dumps(self.world.slots()[0].to_dict()))
+        self.refused(DONE, "call-3")
 
     def test_two_equal_writes_and_one_effect(self) -> None:
         """Both timed out, and one of them happened. It goes to one slot, and the other is made again."""
@@ -499,6 +536,9 @@ class ReadBackTest(ShieldCase):
         self.assertEqual(self.world.slots()[0].extra_effect_ids, ("refund-2",))
         self.assertIn("nobody asked for refund-2", self.world.last.reason)
         self.assertEqual(self.world.last.found_effect_ids, ("refund-1", "refund-2"))
+        self.assertEqual(self.world.last.extra_effect_ids, ("refund-2",))
+        self.world.call("call-3")
+        self.assertEqual(self.world.last.extra_effect_ids, ("refund-2",))
 
 
 class EndingTest(ShieldCase):

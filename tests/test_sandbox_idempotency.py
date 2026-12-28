@@ -187,18 +187,19 @@ class IdempotencyDeclarationTests(unittest.TestCase):
                     self.assertIsNotNone(definition.key_argument)
                 else:
                     self.assertIsNone(definition.key_argument)
+                refused = 0
                 for _ in range(2):
                     try:
                         tool.function(*args, **kwargs)
                     except ToolError:
-                        pass
+                        refused += 1
                 effects = len(pack.ledger)
                 if definition.idempotency is Idempotency.NONE:
                     self.assertEqual(effects, 2)
                 elif definition.idempotency in (Idempotency.NATURAL, Idempotency.KEY):
                     self.assertEqual(effects, 1)
-                else:
-                    self.fail(f"unexpected idempotency {definition.idempotency}")
+                else:  # neither: a repeat has no second effect, and gets an error instead of the answer
+                    self.assertEqual((effects, refused), (1, 1))
 
 
 if __name__ == "__main__":

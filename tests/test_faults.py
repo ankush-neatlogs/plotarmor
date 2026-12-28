@@ -68,7 +68,7 @@ class FaultLayerTest(unittest.TestCase):
             effects.append("ran")
             return {"key": "a", "value": 1}
 
-        tool = Tool(definition(), run)
+        Tool(definition(), run)
         for fault, expected_effects, phase, executions in (
             (FaultKind.TIMEOUT_BEFORE_EFFECT, [], FaultPhase.BEFORE_EFFECT, 0),
             (FaultKind.TIMEOUT_AFTER_EFFECT, ["ran"], FaultPhase.AFTER_EFFECT, 1),

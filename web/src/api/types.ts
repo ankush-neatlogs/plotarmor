@@ -40,6 +40,7 @@ export type ActionRecord = {
   readonly result: Payload | null;
   readonly confirmed_by: "response" | "read_back" | null;
   readonly finished_at_ms: number | null;
+  readonly extra_effect_ids: readonly (string)[];
 };
 
 export type Agent = {
@@ -97,10 +98,12 @@ export type Call = {
   readonly idempotency_key: string | null;
   readonly retry_of: string | null;
   readonly fallback_for: string | null;
-  readonly status: "ok" | "error" | "timeout";
-  readonly duration_ms: number;
+  readonly status: "ok" | "error" | "timeout" | "never_ended";
+  readonly duration_ms: number | null;
   readonly result: Readonly<Record<string, unknown>> | null;
   readonly error: CallError | null;
+  readonly answered_from: EarlierWrite | null;
+  readonly extra_effect_ids: readonly (string)[];
 };
 
 export type CallError = {
@@ -136,6 +139,10 @@ export type Claim = {
   readonly tool: string | null;
   readonly subject: Readonly<Record<string, unknown>>;
   readonly asserts: Readonly<Record<string, unknown>>;
+  readonly denied: boolean;
+  readonly count: number | null;
+  readonly adds_up: readonly (string)[];
+  readonly total: boolean;
 };
 
 export type ClaimReceipt = {
@@ -167,6 +174,7 @@ export type ClaimType = {
   readonly tool: string | null;
   readonly subject_fields: readonly (string)[];
   readonly assert_fields: readonly (string)[];
+  readonly adds_up: readonly (string)[];
 };
 
 export type Coverage = {
@@ -193,6 +201,13 @@ export type DriftReport = {
   readonly window: Window;
   readonly checks: readonly (Check)[];
   readonly schema_version: "plotarmor.drift/v1";
+};
+
+export type EarlierWrite = {
+  readonly run_id: string;
+  readonly call_id: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+  readonly idempotency_key: string | null;
 };
 
 export type Economics = {
@@ -236,9 +251,10 @@ export type Event = {
   readonly project_id: string;
   readonly run_id: string;
   readonly seq: number;
-  readonly at_ms: number;
-  readonly body: RunStarted | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded;
+  readonly at_ms: number | null;
+  readonly body: RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded;
   readonly schema_version: "plotarmor.event/v1";
+  readonly source_ref: SourceRef | null;
 };
 
 export type Evidence = {
@@ -272,6 +288,7 @@ export type ExternalAction = {
   readonly identity: Readonly<Record<string, unknown>>;
   readonly content: Readonly<Record<string, unknown>>;
   readonly allowed: number;
+  readonly allowed_same: number;
   readonly schema_version: "plotarmor.action/v1";
 };
 
@@ -414,7 +431,7 @@ export type PassportSection = {
 };
 
 export type Payload = {
-  readonly state: "complete" | "redacted" | "too_large" | "not_json";
+  readonly state: "complete" | "redacted" | "partial" | "clipped" | "too_large" | "not_json";
   readonly value: unknown;
   readonly removed: readonly (string)[];
   readonly sha256: string | null;
@@ -431,6 +448,7 @@ export type PriceTable = {
   readonly models: Readonly<Record<string, ModelPrice>>;
   readonly tool_call_microusd: Readonly<Record<string, number>>;
   readonly schema_version: "plotarmor.prices/v1";
+  readonly applies_from: string;
 };
 
 export type ProposedClaim = {
@@ -483,7 +501,7 @@ export type Revocation = {
 };
 
 export type Run = {
-  readonly schema_version: string;
+  readonly schema_version: "plotarmor.run/v1";
   readonly run_id: string;
   readonly title: string;
   readonly synthetic: boolean;
@@ -524,14 +542,14 @@ export type RunEnded = {
 };
 
 export type RunResult = {
-  readonly schema_version: string;
+  readonly schema_version: "plotarmor.result/v1";
   readonly engine_version: string;
   readonly run_id: string;
   readonly run_sha256: string;
   readonly scope: Scope;
   readonly agent: Agent;
   readonly verdict: "PASS" | "WARN" | "BLOCK";
-  readonly scope_note: string;
+  readonly scope_note: "This result covers one recorded run. It is not a certificate for the agent version.";
   readonly findings: readonly (Finding)[];
   readonly receipts: readonly (Receipt)[];
   readonly actions: readonly (Action)[];
@@ -563,6 +581,7 @@ export type Scenario = {
   readonly fault_plan: FaultPlan;
   readonly graders: readonly ("state" | "calls" | "answer" | "limits")[];
   readonly schema_version: "plotarmor.scenario/v1";
+  readonly not_graded: Readonly<Record<string, string>>;
 };
 
 export type Scope = {
@@ -572,7 +591,7 @@ export type Scope = {
 
 export type ShieldDecision = {
   readonly call_id: string;
-  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "unprotected" | "shield_failed";
+  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "not_needed" | "unprotected" | "shield_failed";
   readonly enforced: boolean;
   readonly reason: string;
   readonly action_key: string | null;
@@ -580,6 +599,8 @@ export type ShieldDecision = {
   readonly attempt: number | null;
   readonly ran_as: string | null;
   readonly found_effect_ids: readonly (string)[] | null;
+  readonly ran_in_run: string | null;
+  readonly extra_effect_ids: readonly (string)[];
   readonly kind: "shield_decision";
 };
 
@@ -590,14 +611,25 @@ export type SignedCertificate = {
   readonly algorithm: "ed25519";
 };
 
+export type SourceRef = {
+  readonly source: string;
+  readonly position: string;
+  readonly sha256: string;
+};
+
 export type Tool = {
   readonly name: string;
   readonly version: string;
   readonly side_effect: "read" | "write";
   readonly timeout_ms: number;
-  readonly input_fields: Readonly<Record<string, string>>;
+  readonly input_fields: Readonly<Record<string, "string" | "integer" | "number" | "boolean" | "object" | "array" | "null">>;
   readonly required_fields: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;
+};
+
+export type ToolAdded = {
+  readonly tool: ToolDef;
+  readonly kind: "tool_added";
 };
 
 export type ToolCall = {
@@ -642,7 +674,7 @@ export type ToolPin = {
 export type ToolResult = {
   readonly call_id: string;
   readonly status: "ok" | "error" | "timeout" | "cancelled" | "refused";
-  readonly duration_ms: number;
+  readonly duration_ms: number | null;
   readonly result: Payload | null;
   readonly error: ErrorInfo | null;
   readonly effect_id: string | null;

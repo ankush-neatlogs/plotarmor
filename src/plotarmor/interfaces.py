@@ -7,7 +7,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Protocol, TypeVar
 
-from plotarmor.contract import Effect
+from plotarmor.contract import ContractError, Effect, RunResult
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
@@ -23,9 +23,12 @@ from plotarmor.schema import (
     JudgeInput,
     JudgeOutput,
     Payload,
+    PriceTable,
     Record,
     RunContext,
     SandboxCall,
+    Scenario,
+    SignedCertificate,
     ToolDef,
 )
 
@@ -52,7 +55,8 @@ class Tool:
     `read_back` takes the identity fields and returns every effect that has them, or raises if it
     cannot tell. It must read the target system itself, not a cache. It may be async if the tool is.
     It gets the identity in its normal form, such as text without spaces around it, and must find an
-    effect that was written with another form of it.
+    effect that was written with another form of it. It must read with the tenant's own access:
+    PlotArmor cannot see whose effects it returns.
 
     `write_part` is for sandbox tools: make some of the write and raise. The `partial_write` fault
     calls it with the arguments in place of the tool.
@@ -254,7 +258,8 @@ class RecordStore(Protocol):
     exception is an open Passport, which its final form replaces.
     """
 
-    def put(self, org_id: str, project_id: str, record: Record) -> None: ...
+    def put(self, org_id: str, project_id: str, record: Record) -> None:
+        """Call `check_scope` first: a record is never stored for anyone but its owner."""
 
     def get(self, org_id: str, project_id: str, kind: type[R], id: str) -> R | None:
         """None also when the record belongs to someone else: the caller must not learn that it
@@ -271,6 +276,21 @@ class RecordStore(Protocol):
         limit: int = 50,
     ) -> Page:
         """Newest first, at most 200. `where` holds top-level fields and their exact values."""
+
+
+def check_scope(org_id: str, project_id: str, record: Record | RunResult) -> None:
+    """Raise ContractError unless the record belongs to this project, or names no project at all as a
+    price table does. A record that can name one, and does not, is refused."""
+    if isinstance(record, SignedCertificate):
+        record = record.certificate()
+    owner: Any = record
+    for part in ("assessment", "action", "scope"):
+        owner = getattr(owner, part, owner)
+    if isinstance(owner, (PriceTable, Scenario, ToolDef)):
+        return
+    found = getattr(owner, "org_id", None), getattr(owner, "project_id", None)
+    if found != (org_id, project_id):
+        raise ContractError(type(record).__name__, "belongs to another organization or project")
 
 
 class Conflict(Exception):
@@ -313,7 +333,8 @@ class ToolPack(Protocol):
     def reset(self, state: Any) -> None:
         """Forget everything and start from `state`, which has the form of `state()`."""
 
-    def tools(self) -> Sequence[Tool]: ...
+    def tools(self) -> dict[str, Tool]:
+        """By the name in the definition of the tool."""
 
     def state(self) -> dict[str, list[dict[str, Any]]]:
         """A copy of all records by collection, such as {"refunds": [{"id": ..., ...}]}."""

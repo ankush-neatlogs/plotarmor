@@ -11,7 +11,7 @@ from plotarmor.receipts.values import Field, FieldKind
 from plotarmor.schema import ClaimType, Record, sha256_of
 
 # Changes whenever the same message could be read in another way.
-READER = "rules/1"
+READER = "rules/2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +100,7 @@ REFUND = ClaimRule(
         "create_refund",
         ("order_id",),
         ("amount_minor", "currency"),
+        adds_up=("amount_minor",),
     ),
     (_ORDER, _MONEY),
     done=("refunded",),
@@ -118,6 +119,7 @@ CHARGE = ClaimRule(
         "charge_order",
         ("order_id",),
         ("amount_minor", "currency"),
+        adds_up=("amount_minor",),
     ),
     (_ORDER, _MONEY),
     done=("charged",),
