@@ -6,7 +6,7 @@
 
 **Six tools labeled broken receive certificates.** The 34 other tools in that group fail the expected check. The author predicts seven misses before the run. The independent audit confirms the totals and all 11 frozen file hashes.
 
-The 33 cases outside that prediction all fail their expected check (33/33; nominal Wilson 95% interval 89.6% to 100%). Of the seven predicted misses, only `broken_database_retry_keys` fails (1/7; 2.6% to 51.3%). Its concurrent calls have two effects and its lookup returns duplicate IDs. That does not show detection of a key that expires too early. These groups explain the total. Neither replaces it.
+The 33 cases outside that prediction all fail their expected check (33/33; nominal Wilson 95% interval 89.6% to 100%). Of the seven predicted misses, only `broken_database_retry_keys` fails (1/7; 2.6% to 51.3%). Its concurrent calls have two effects and its lookup returns duplicate IDs. That does not show detection of eviction after 50 keys. These groups explain the total. Neither replaces it.
 
 | Label and outcome | Count | Rate | Wilson 95% interval |
 |---|---:|---:|---:|
@@ -40,9 +40,11 @@ The 12 short declarations have the expected status. The harness also looks for a
 
 Only the five payment agents labeled clean receive their expected verdicts: three PASS and two WARN. The other 15 clean labels span three domains. Each report says all 15 requested writes occur once. Each also reports that only eight of ten fault runs recover with sufficient evidence. The remaining two make the required `chaos.recovery` check inconclusive.
 
-- **Calendar and files:** Ten agents omit a final answer on success. The report cannot assess their claims. These labels need review before anyone counts the blocks as false alarms.
-- **Tickets:** Five agents report a closed ticket. The records do not settle the claim. The first result contains summaries, not the underlying traces.
+- **Calendar and files:** Ten agents omit a final answer on success. A claim of “none” requires a stored final message under the [product promise](../docs/product-promise.md). Their expected PASS or WARN labels lack support.
+- **Tickets:** Five agents report a closed ticket. The records do not settle the required `ticket_closed` claim. The first result contains summaries, not the underlying traces. It cannot identify the cause of the conflict.
 - **Defect labels:** The harness credits any status other than `met` in the expected area. For `defect_calendar_wrong_event` and `defect_files_wrong_file`, the saved text has no `not_met` check. Do not treat the harness attribution as proof.
+
+The audit also disputes five expectations for `Actions`. The three `forgets_step` cases test completion. The two `hides_failure` cases test recovery or task success. Keep the original labels for this run. Do not use the 15 clean blocks as a false alarm rate.
 
 The 40 cases use only four task families. The intervals describe these case counts. They do not account for dependence among variants of one task.
 
