@@ -273,6 +273,7 @@ class ResponsesTest(unittest.TestCase):
             ({"type": "response.failed", "response": {"error": {"code": "rate_limit_exceeded", "message": "slow"}}}, "rate_limit", "slow", 2),
             ({"type": "response.failed", "response": {"error": {"code": "invalid_prompt", "message": "bad"}}}, "provider_failed", "bad", 1),
             ({"type": "response.failed", "response": {"error": None}}, "provider_failed", "failed during its answer", 2),
+            ({"type": "response.failed"}, "provider_failed", "failed during its answer", 2),
             ({"type": "response.completed"}, "bad_response", "form of the responses API", 1),
         ]
         for event, kind, said, attempts in cases:
@@ -327,6 +328,37 @@ class ResponsesTest(unittest.TestCase):
     def test_a_refusal(self) -> None:
         response = self.ask(stream(wire(events(message("I cannot help.", "refusal")))))
         self.assertEqual((response.text, response.finish_reason), ("I cannot help.", "refusal"))
+
+    def test_a_refusal_stays_in_the_history_in_its_place(self) -> None:
+        both = message("I looked.")
+        both["content"].append({"type": "refusal", "refusal": "I cannot help."})
+        response = self.ask(stream(wire(events(THOUGHT, both))))
+        self.assertEqual((response.text, response.finish_reason), ("I cannot help.", "refusal"))
+        self.provider.answers[:] = [stream(wire(events(message("ok"))))]
+        self.model().complete([user("Hi"), response.message(), user("Why?")])
+        self.assertEqual(
+            self.provider.seen[-1][2]["input"][1:-1],
+            [
+                {"type": "reasoning", "id": "rs_1", "encrypted_content": "c2VjcmV0", "summary": []},
+                {
+                    "type": "message",
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {"type": "output_text", "text": "I looked.", "annotations": []},
+                        {"type": "refusal", "refusal": "I cannot help."},
+                    ],
+                },
+            ],
+        )
+
+    def test_an_endless_line_and_an_endless_answer_are_refused(self) -> None:
+        for limit, size in (("MAX_LINE", 100), ("MAX_ANSWER", 1000)):
+            with self.subTest(limit), mock.patch(f"plotarmor.models.responses.{limit}", size):
+                sent = b"data: " + b"x" * 200 if limit == "MAX_LINE" else b": keep-alive\n\n" * 100
+                error = self.failure(stream(sent))
+                self.assertEqual((error.kind, "far too long" in str(error)), ("bad_response", True))
 
     def test_unknown_usage_is_none(self) -> None:
         for usage in (None, {}, {"input_tokens": "9", "output_tokens": -1, "input_tokens_details": None}):

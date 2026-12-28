@@ -6,6 +6,8 @@ import http.client
 import json
 import os
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -16,7 +18,7 @@ from typing import Any, Literal
 
 from .client import Message, ModelError, ModelResponse, TokenUsage, ToolCall, ToolSchema
 from .fields import arguments, count, text
-from .responses import StreamFailed, from_responses, read_stream, to_responses
+from .responses import MAX_ANSWER, StreamFailed, from_responses, read_stream, to_responses
 
 _DEFAULTS = {
     "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
@@ -32,12 +34,11 @@ _MAX_WAIT_S = 30.0
 @dataclass(frozen=True, slots=True)
 class ModelSettings:
     """`key_env` names the environment variable that holds the key. An empty name sends no key, for
-    a local server. `timeout_s` is how long one attempt may wait for data. `options` goes into the
+    a local server. `timeout_s` is the longest silence, which a keep-alive ends too, and `total_s`
+    the longest time for one whole attempt. `options` goes into the
     request as it is, such as {"max_tokens": 1000}, and into a recording, so never put a secret there.
 
-    `responses` reads its answer as a stream. There `timeout_s` is the longest silence, which a
-    keep-alive ends too, and `total_s` the longest time for one whole attempt. `limits_output` says
-    if the server keeps to an output limit. Not every server with this API does, so None means no
+    `limits_output` says if the server keeps to an output limit. Not every server with this API does, so None means no
     for `responses` and yes for the others. Without it, a cost can only be capped at the most that
     the model may ever write.
     """
@@ -76,6 +77,61 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _Deadline:
+    """Ends an exchange when its time is up, whatever it is doing: a server that sends a byte now and
+    then never lets a read time out. Connecting has only the timeout of the socket."""
+
+    def __init__(self, seconds: float) -> None:
+        self.passed = False
+        self._connection: http.client.HTTPConnection | None = None
+        self._socket: socket.socket | None = None
+        self._timer = threading.Timer(seconds, self._end)
+        self._timer.daemon = True
+
+    def __enter__(self) -> _Deadline:
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._timer.cancel()
+
+    def _end(self) -> None:
+        self.passed = True
+        # Until it is connected, the connection has the socket. Later it forgets it, and only we know.
+        if open_socket := self._socket or (self._connection and self._connection.sock):
+            try:
+                socket.socket.shutdown(open_socket, socket.SHUT_RDWR)  # wakes the thread that reads
+            except OSError:
+                pass
+
+    def watch(self, connection: http.client.HTTPConnection) -> http.client.HTTPConnection:
+        connect = connection.connect
+
+        def connect_and_tell() -> None:
+            connect()
+            self._socket = connection.sock
+            if self.passed:
+                raise TimeoutError
+
+        self._connection = connection
+        connection.connect = connect_and_tell  # type: ignore[method-assign]
+        return connection
+
+
+class _Request(urllib.request.Request):
+    deadline: _Deadline
+
+
+class _Http(urllib.request.HTTPHandler):
+    def http_open(self, req: Any) -> Any:
+        return self.do_open(lambda *a, **k: req.deadline.watch(http.client.HTTPConnection(*a, **k)), req)
+
+
+class _Https(urllib.request.HTTPSHandler):
+    def https_open(self, req: Any) -> Any:
+        return self.do_open(lambda *a, **k: req.deadline.watch(http.client.HTTPSConnection(*a, **k)), req)
+
+
 class HttpModel:
     """Calls the provider. Tries again after a timeout, a lost connection, a stream that was cut and
     the statuses 408, 409, 429 and 5xx, and raises ModelError for the last failure. An attempt that
@@ -86,7 +142,7 @@ class HttpModel:
         base_url, key_env = _DEFAULTS[settings.api]
         self._url = (settings.base_url or base_url).rstrip("/") + _PATHS[settings.api]
         self._key_env = key_env if settings.key_env is None else settings.key_env
-        handlers: list[Any] = [_NoRedirect]
+        handlers: list[Any] = [_NoRedirect, _Http, _Https]
         if urllib.parse.urlsplit(self._url).scheme == "http":
             # A proxy would read the key of a plain request. For https it only sees a tunnel.
             handlers.append(urllib.request.ProxyHandler({}))
@@ -142,7 +198,7 @@ class HttpModel:
             headers["x-api-key"] = key
         elif key:
             headers["Authorization"] = f"Bearer {key}"
-        request = urllib.request.Request(self._url, body, headers)
+        request = _Request(self._url, body, headers)
         attempt = 0
         while True:
             answer, wait = self._attempt(request, key)
@@ -153,14 +209,27 @@ class HttpModel:
             time.sleep(min(max(wait, 0.5 * 2**attempt), _MAX_WAIT_S))
             attempt += 1
 
-    def _attempt(self, request: urllib.request.Request, key: str) -> tuple[Any, float | None]:
+    def _attempt(self, request: _Request, key: str) -> tuple[Any, float | None]:
         """The parsed answer, or an error with the least seconds to wait, None if trying again is no use."""
+        total = self.settings.total_s
+        with _Deadline(total) as deadline:
+            request.deadline = deadline
+            answer, wait = self._exchange(request, key)
+        if isinstance(answer, ModelError) and deadline.passed:
+            return ModelError("timeout", f"The answer of the provider took more than {total:g} seconds."), 0.0
+        return answer, wait
+
+    def _exchange(self, request: _Request, key: str) -> tuple[Any, float | None]:
         seconds = self.settings.timeout_s
+        begun = False
         try:
             with self._opener.open(request, timeout=seconds) as response:
+                begun = True
                 if self.settings.api == "responses":
-                    return read_stream(response, seconds, self.settings.total_s), None
-                return json.loads(response.read()), None
+                    return read_stream(response, seconds), None
+                body = response.read(MAX_ANSWER + 1)
+                # read() with a limit does not complain about a missing end.
+                cut = bool(response.length)
         except StreamFailed as failure:
             return ModelError(failure.kind, _hide(key, str(failure))[:600]), 0.0 if failure.again else None
         except urllib.error.HTTPError as error:
@@ -168,10 +237,33 @@ class HttpModel:
                 return _http_error(error, key)
         except (OSError, http.client.HTTPException) as error:
             if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
-                return ModelError("timeout", f"The provider did not answer within {seconds:g} seconds."), 0.0
+                return ModelError("timeout", f"The provider sent nothing for {seconds:g} seconds."), 0.0
+            if begun:
+                return _cut_off(), 0.0
             return ModelError("network", f"The connection to the provider failed ({type(error).__name__})."), 0.0
+        if len(body) > MAX_ANSWER:
+            return ModelError("bad_response", "The answer of the provider is far too long."), None
+        try:
+            if not cut:
+                return json.loads(body), None
         except ValueError:
-            return ModelError("bad_response", "The answer of the provider is not JSON."), None
+            if not _breaks_off(body):
+                return ModelError("bad_response", "The answer of the provider is not JSON."), None
+        return _cut_off(), 0.0
+
+
+def _cut_off() -> ModelError:
+    return ModelError("provider_failed", "The provider cut the answer off before it was complete.")
+
+
+def _breaks_off(body: bytes) -> bool:
+    """Is this the beginning of a JSON text? A server between us and the model may pass on half an
+    answer as if it were whole."""
+    text = body.decode(errors="replace").strip()
+    if not text.startswith(("{", "[")):
+        return not text
+    marks = re.sub(r'"(?:[^"\\]|\\.)*(?:"|\\?\Z)', "", text, flags=re.DOTALL)
+    return marks.count("{") + marks.count("[") > marks.count("}") + marks.count("]")
 
 
 def _hide(key: str, value: Any) -> Any:
@@ -215,7 +307,7 @@ def _http_error(error: urllib.error.HTTPError, key: str) -> tuple[ModelError, fl
         return ModelError("auth", f"The provider refused the key (HTTP {status}). Check the key and its access.", status), None
     detail = ""
     try:
-        said = json.loads(error.read())["error"]
+        said = json.loads(error.read(1 << 20))["error"]
         said = said["message"] if isinstance(said, dict) else said
         detail = ": " + _hide(key, str(said))[:500]
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):

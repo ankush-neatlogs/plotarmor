@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import http.client
 import json
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from .client import Message, ModelResponse, TokenUsage, ToolCall, ToolSchema
 from .fields import arguments, count, text
 
+MAX_LINE = 8 << 20  # bytes. An answer of a model is far below both
+MAX_ANSWER = 64 << 20
 # Stopped early on purpose. Any other reason is a failure, or half an answer would pass for a whole one.
 _INCOMPLETE = {"max_output_tokens": "length", "content_filter": "refusal"}
 _WORTH_ANOTHER_TRY = {None, "server_error", "rate_limit_exceeded"}
@@ -73,6 +74,19 @@ def _said(content: str) -> dict[str, Any]:
     return {"type": "message", "role": "assistant", "content": content}
 
 
+def _refused(item: Mapping[str, Any]) -> dict[str, Any]:
+    """A refusal goes back as the output message that it was: the short form has no place for it."""
+    kept = {key: item[key] for key in ("type", "id", "role", "status", "phase") if item.get(key)}
+    parts = [
+        {"type": "refusal", "refusal": part["refusal"]}
+        if part["type"] == "refusal"
+        else {"type": "output_text", "text": part["text"], "annotations": []}
+        for part in item["content"]
+        if part["type"] in ("refusal", "output_text")
+    ]
+    return {**kept, "content": parts}
+
+
 def _called(call_id: str, name: str, given: Any) -> dict[str, Any]:
     given = given if isinstance(given, str) else json.dumps(given)
     return {"type": "function_call", "call_id": call_id, "name": name, "arguments": given}
@@ -81,12 +95,12 @@ def _called(call_id: str, name: str, given: Any) -> dict[str, Any]:
 # --- The stream ------------------------------------------------------------------------------------
 
 
-def read_stream(stream: http.client.HTTPResponse, timeout_s: float, total_s: float) -> dict[str, Any]:
+def read_stream(stream: http.client.HTTPResponse, timeout_s: float) -> dict[str, Any]:
     """The finished response object, with all of its `output`. Raises StreamFailed for anything else."""
     done: dict[int, Any] = {}
     begun: set[int] = set()
     try:
-        for event in _events(stream, time.monotonic() + total_s, total_s):
+        for event in _events(stream):
             kind = event.get("type")
             if kind == "response.output_item.added":
                 begun.add(event["output_index"])
@@ -96,7 +110,8 @@ def read_stream(stream: http.client.HTTPResponse, timeout_s: float, total_s: flo
                 # The reference has the fields in the event itself, and some servers in `error`.
                 raise _failure(event.get("error") or event)
             elif kind == "response.failed":
-                raise _failure(event["response"].get("error"))
+                failed = event.get("response")
+                raise _failure(failed.get("error") if isinstance(failed, dict) else None)
             elif kind in ("response.completed", "response.incomplete"):
                 response = dict(event["response"])
                 # The last event may leave the items out. The reference says to use those that were done.
@@ -121,13 +136,15 @@ def read_stream(stream: http.client.HTTPResponse, timeout_s: float, total_s: flo
     raise StreamFailed("provider_failed", "The provider cut the answer off before it was complete.", again=True)
 
 
-def _events(stream: http.client.HTTPResponse, deadline: float, total_s: float) -> Iterator[dict[str, Any]]:
+def _events(stream: http.client.HTTPResponse) -> Iterator[dict[str, Any]]:
     """Server-sent events. Lines are read as bytes, so a character may arrive in pieces. An event
     without the empty line after it was cut off, and does not count."""
     data: list[bytes] = []
-    while line := stream.readline():
-        if time.monotonic() > deadline:
-            raise StreamFailed("timeout", f"The answer of the provider took more than {total_s:g} seconds.", again=True)
+    size = 0
+    while line := stream.readline(MAX_LINE + 1):
+        size += len(line)
+        if len(line) > MAX_LINE or size > MAX_ANSWER:
+            raise StreamFailed("bad_response", "The answer of the provider is far too long.", again=False)
         if not line.endswith(b"\n"):
             return
         line = line.rstrip(b"\r\n")
@@ -165,11 +182,14 @@ def from_responses(data: Mapping[str, Any], spare: str) -> ModelResponse:
     needed = False
     for i, item in enumerate(data["output"]):
         if item["type"] == "message":
-            here = [part for part in item["content"] if part["type"] == "output_text"]
-            words = "".join(part["text"] for part in here)
+            words = "".join(part["text"] for part in item["content"] if part["type"] == "output_text")
+            refusals = [part["refusal"] for part in item["content"] if part["type"] == "refusal"]
             said.append(words)
-            refused += [part["refusal"] for part in item["content"] if part["type"] == "refusal"]
-            if words:
+            refused += refusals
+            if refusals:
+                needed = True
+                state.append(_refused(item))
+            elif words:
                 state.append(_said(words))
                 if item.get("phase"):
                     needed = True
