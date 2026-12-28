@@ -35,16 +35,35 @@ class FilesPack(Pack):
         if state is None:
             state = {"files": {}}
         files = state.get("files", {})
-        if not isinstance(files, dict):
-            raise ValueError("files state needs an object files")
+        if not isinstance(files, (dict, list)):
+            raise ValueError("files state needs a list or object of files")
         self._files = {}
-        for path, content in files.items():
-            if not isinstance(path, str) or not isinstance(content, str):
-                raise ValueError("files state maps text paths to text content")
-            self._files[path] = content
+        if isinstance(files, dict):
+            for path, content in files.items():
+                if not isinstance(path, str) or not isinstance(content, str):
+                    raise ValueError("files state maps text paths to text content")
+                self._files[path] = content
+        else:
+            for record in files:
+                if not isinstance(record, dict):
+                    raise ValueError("each file must be an object")
+                path = record.get("path", record.get("id"))
+                content = record.get("content")
+                if not isinstance(path, str) or not isinstance(content, str):
+                    raise ValueError("each file needs a text path and content")
+                self._files[path] = content
 
     def _state(self) -> dict[str, Any]:
         return {"files": self._files}
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            return {
+                "files": [
+                    {"id": path, "path": path, "content": self._files[path]}
+                    for path in sorted(self._files)
+                ]
+            }
 
     def _path(self, path: str) -> str:
         if not isinstance(path, str) or not path.strip() or "\x00" in path:

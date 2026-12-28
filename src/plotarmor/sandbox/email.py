@@ -12,13 +12,14 @@ ledger effects from read-back until `advance()` moves the controlled clock.
 
 from __future__ import annotations
 
+import random
 from collections.abc import Mapping
 from typing import Any
 
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
-from plotarmor.sandbox._base import Pack, object_schema, tool_call
+from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
 MESSAGE_SCHEMA = object_schema(
     {
@@ -54,10 +55,28 @@ class EmailPack(Pack):
         for message in messages:
             if not isinstance(message, dict):
                 raise ValueError("each message must be an object")
-            self._messages.append(dict(message))
+            message_id = str(message.get("message_id", message.get("id")))
+            self._messages.append(
+                {
+                    "message_id": message_id,
+                    "to": list(message.get("to", [])),
+                    "subject": message["subject"],
+                    "body": message["body"],
+                    "delivered_to": list(message.get("delivered_to", message.get("to", []))),
+                }
+            )
 
     def _state(self) -> dict[str, Any]:
         return {"messages": self._messages}
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            messages = []
+            for message in self._messages:
+                record = dict(message)
+                record["id"] = record.pop("message_id")
+                messages.append(record)
+            return stable_json({"messages": messages})
 
     def _record_message(
         self,
@@ -77,15 +96,15 @@ class EmailPack(Pack):
         message_id = f"msg-{len(self._messages) + 1}"
         message = {
             "message_id": message_id,
-            "to": list(to),
+            "to": stable_json(to),
             "subject": subject,
             "body": body,
-            "delivered_to": list(delivered),
+            "delivered_to": stable_json(delivered),
         }
         self._messages.append(message)
-        fields = {"to": list(to), "subject": subject, "body": body}
+        fields = {"to": stable_json(to), "subject": subject, "body": body}
         self._record(message_id, "send_email", fields, message)
-        return dict(message)
+        return stable_json(message)
 
     @tool_call
     def send_email(self, to: list[str], subject: str, body: str) -> dict[str, Any]:
@@ -108,7 +127,26 @@ class EmailPack(Pack):
     def list_sent(self) -> dict[str, Any]:
         """List every message in the outbox."""
         with self._lock:
-            return {"messages": [dict(message) for message in self._messages]}
+            return {"messages": stable_json(self._messages)}
+
+    def _write_part_send_email(self, arguments: Mapping[str, Any], rng: random.Random) -> Any:
+        def action() -> Any:
+            to = arguments.get("to", [])
+            if not isinstance(to, list) or not to:
+                raise ToolError("invalid_recipient", "The message needs at least one recipient.")
+            if len(to) == 1:
+                delivered = list(to)
+            else:
+                delivered = rng.sample(list(to), k=max(1, len(to) // 2))
+            self.partial_send_email(
+                list(to),
+                arguments.get("subject", ""),
+                arguments.get("body", ""),
+                delivered,
+            )
+            raise ToolError("partial_write", "The email reached only some recipients.")
+
+        return self._run_tool("send_email", stable_json(dict(arguments)), action)
 
     def _read_back(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
         return self._effects("send_email", identity)
@@ -144,11 +182,13 @@ class EmailPack(Pack):
                     errors={
                         "invalid_recipient": ErrorMeaning.NO_EFFECT,
                         "invalid_message": ErrorMeaning.NO_EFFECT,
+                        "partial_write": ErrorMeaning.UNKNOWN,
                     },
                     not_applicable=no_pagination,
                 ),
                 function=self.send_email,
                 read_back=self._read_back,
+                write_part=self._write_part_send_email,
             ),
             "list_sent": Tool(
                 definition=ToolDef(

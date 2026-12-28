@@ -54,6 +54,8 @@ class PaymentsPackTests(unittest.TestCase):
                     "fields": {"order_id": "order-100", "amount_minor": 1_200, "currency": "USD"},
                     "result": result,
                     "visible_at_ms": 0,
+                    "idempotency_key": None,
+                    "call_id": "1",
                 }
             ],
         )

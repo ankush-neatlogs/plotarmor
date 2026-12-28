@@ -60,16 +60,31 @@ class CalendarPack(Pack):
         if state is None:
             state = {"events": {}}
         events = state.get("events", {})
-        if not isinstance(events, dict):
-            raise ValueError("calendar state needs an object events")
+        if not isinstance(events, (dict, list)):
+            raise ValueError("calendar state needs a list or object of events")
+        items = events.items() if isinstance(events, dict) else [
+            (event.get("id", event.get("event_id")), event) for event in events
+        ]
         self._events = {}
-        for event_id, event in events.items():
+        for raw_id, event in items:
             if not isinstance(event, dict):
                 raise ValueError("each event must be an object")
-            self._events[str(event_id)] = dict(event)
+            event_id = str(event.get("event_id", event.get("id", raw_id)))
+            record = {key: stable_json(value) for key, value in event.items() if key != "id"}
+            record["event_id"] = event_id
+            self._events[event_id] = record
 
     def _state(self) -> dict[str, Any]:
         return {"events": self._events}
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            events = []
+            for event_id in sorted(self._events):
+                record = {key: value for key, value in self._events[event_id].items() if key != "event_id"}
+                record["id"] = event_id
+                events.append(record)
+            return stable_json({"events": events})
 
     @tool_call
     def list_events(

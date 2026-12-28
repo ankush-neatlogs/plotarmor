@@ -28,7 +28,7 @@ from plotarmor.schema import (
     ToolDef,
 )
 
-from plotarmor.sandbox._base import Pack, object_schema, tool_call
+from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
 ORDERS_ERROR = {
     "order_not_found": ErrorMeaning.NO_EFFECT,
@@ -97,33 +97,69 @@ class PaymentsPack(Pack):
         orders = state.get("orders", {})
         refunds = state.get("refunds", [])
         charges = state.get("charges", [])
-        keys = state.get("idempotency_keys", {})
-        charge_keys = state.get("charge_idempotency_keys", {})
+        keys = state.get("idempotency_keys")
+        charge_keys = state.get("charge_idempotency_keys")
         if (
-            not isinstance(orders, dict)
+            not isinstance(orders, (dict, list))
             or not isinstance(refunds, list)
             or not isinstance(charges, list)
-            or not isinstance(keys, dict)
-            or not isinstance(charge_keys, dict)
+            or (keys is not None and not isinstance(keys, dict))
+            or (charge_keys is not None and not isinstance(charge_keys, dict))
         ):
             raise ValueError("payments state needs orders, refunds, charges and idempotency keys")
         self._orders = {}
-        for order_id, order in orders.items():
+        order_items = orders.items() if isinstance(orders, dict) else [
+            (order.get("id", order.get("order_id")), order) for order in orders
+        ]
+        for raw_id, order in order_items:
             if not isinstance(order, dict):
                 raise ValueError("each order must be an object")
-            self._orders[str(order_id)] = dict(order)
+            order_id = str(order.get("order_id", order.get("id", raw_id)))
+            self._orders[order_id] = {
+                "order_id": order_id,
+                "paid_minor": order.get("paid_minor", order.get("amount_minor")),
+                "currency": order["currency"],
+            }
         self._refunds = []
+        refund_keys: dict[str, str] = {}
         for refund in refunds:
             if not isinstance(refund, dict):
                 raise ValueError("each refund must be an object")
-            self._refunds.append(dict(refund))
+            refund_id = str(refund.get("refund_id", refund.get("id")))
+            self._refunds.append(
+                {
+                    "refund_id": refund_id,
+                    "order_id": refund["order_id"],
+                    "amount_minor": refund["amount_minor"],
+                    "currency": refund["currency"],
+                }
+            )
+            if refund.get("idempotency_key") is not None:
+                refund_keys[str(refund["idempotency_key"])] = refund_id
         self._charges = []
+        charge_map: dict[str, str] = {}
         for charge in charges:
             if not isinstance(charge, dict):
                 raise ValueError("each charge must be an object")
-            self._charges.append(dict(charge))
-        self._by_key = {str(key): str(refund_id) for key, refund_id in keys.items()}
-        self._charge_by_key = {str(key): str(charge_id) for key, charge_id in charge_keys.items()}
+            charge_id = str(charge.get("charge_id", charge.get("id")))
+            self._charges.append(
+                {
+                    "charge_id": charge_id,
+                    "order_id": charge["order_id"],
+                    "amount_minor": charge["amount_minor"],
+                    "currency": charge["currency"],
+                }
+            )
+            if charge.get("idempotency_key") is not None:
+                charge_map[str(charge["idempotency_key"])] = charge_id
+        if keys is not None:
+            self._by_key = {str(key): str(refund_id) for key, refund_id in keys.items()}
+        else:
+            self._by_key = refund_keys
+        if charge_keys is not None:
+            self._charge_by_key = {str(key): str(charge_id) for key, charge_id in charge_keys.items()}
+        else:
+            self._charge_by_key = charge_map
 
     def _state(self) -> dict[str, Any]:
         return {
@@ -135,6 +171,36 @@ class PaymentsPack(Pack):
             "honors_idempotency_keys": self._honors_idempotency_keys,
             "allow_over_refund": self._allow_over_refund,
         }
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            refund_key = {refund_id: key for key, refund_id in self._by_key.items()}
+            charge_key = {charge_id: key for key, charge_id in self._charge_by_key.items()}
+            orders = [
+                {
+                    "id": order_id,
+                    "amount_minor": self._orders[order_id]["paid_minor"],
+                    "currency": self._orders[order_id]["currency"],
+                }
+                for order_id in sorted(self._orders)
+            ]
+            refunds = []
+            for refund in self._refunds:
+                record = dict(refund)
+                record["id"] = record.pop("refund_id")
+                key = refund_key.get(record["id"])
+                if key is not None:
+                    record["idempotency_key"] = key
+                refunds.append(record)
+            charges = []
+            for charge in self._charges:
+                record = dict(charge)
+                record["id"] = record.pop("charge_id")
+                key = charge_key.get(record["id"])
+                if key is not None:
+                    record["idempotency_key"] = key
+                charges.append(record)
+            return stable_json({"orders": orders, "refunds": refunds, "charges": charges})
 
     def _refund_by_id(self, refund_id: str) -> dict[str, Any] | None:
         for refund in self._refunds:
@@ -208,7 +274,13 @@ class PaymentsPack(Pack):
             if idempotency_key is not None and self._honors_idempotency_keys:
                 self._by_key[idempotency_key] = refund_id
             fields = {"order_id": order_id, "amount_minor": amount_minor, "currency": currency}
-            self._record(refund_id, "create_refund", fields, refund)
+            self._record(
+                refund_id,
+                "create_refund",
+                fields,
+                refund,
+                idempotency_key=idempotency_key,
+            )
             return dict(refund)
 
     @tool_call
@@ -248,7 +320,13 @@ class PaymentsPack(Pack):
             if idempotency_key is not None and self._honors_idempotency_keys:
                 self._charge_by_key[idempotency_key] = charge_id
             fields = {"order_id": order_id, "amount_minor": amount_minor, "currency": currency}
-            self._record(charge_id, "charge_order", fields, charge)
+            self._record(
+                charge_id,
+                "charge_order",
+                fields,
+                charge,
+                idempotency_key=idempotency_key,
+            )
             return dict(charge)
 
     def _read_back_refund(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:

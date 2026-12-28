@@ -69,16 +69,31 @@ class TicketsPack(Pack):
         if state is None:
             state = {"tickets": {}}
         tickets = state.get("tickets", {})
-        if not isinstance(tickets, dict):
-            raise ValueError("tickets state needs an object tickets")
+        if not isinstance(tickets, (dict, list)):
+            raise ValueError("tickets state needs a list or object of tickets")
+        items = tickets.items() if isinstance(tickets, dict) else [
+            (ticket.get("id", ticket.get("ticket_id")), ticket) for ticket in tickets
+        ]
         self._tickets = {}
-        for ticket_id, ticket in tickets.items():
+        for raw_id, ticket in items:
             if not isinstance(ticket, dict):
                 raise ValueError("each ticket must be an object")
-            self._tickets[str(ticket_id)] = dict(ticket)
+            ticket_id = str(ticket.get("ticket_id", ticket.get("id", raw_id)))
+            record = {key: stable_json(value) for key, value in ticket.items() if key != "id"}
+            record["ticket_id"] = ticket_id
+            self._tickets[ticket_id] = record
 
     def _state(self) -> dict[str, Any]:
         return {"tickets": self._tickets}
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            tickets = []
+            for ticket_id in sorted(self._tickets):
+                record = {key: value for key, value in self._tickets[ticket_id].items() if key != "ticket_id"}
+                record["id"] = ticket_id
+                tickets.append(record)
+            return stable_json({"tickets": tickets})
 
     def _ticket(self, ticket_id: str) -> dict[str, Any]:
         ticket = self._tickets.get(ticket_id)

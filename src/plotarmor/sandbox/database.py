@@ -12,6 +12,7 @@ from read-back until `advance()` moves the controlled clock.
 
 from __future__ import annotations
 
+import random
 from collections.abc import Mapping
 from typing import Any
 
@@ -35,10 +36,15 @@ class DatabasePack(Pack):
 
     def _load(self, state: Mapping[str, Any] | None) -> None:
         if state is None:
-            state = {"tables": {}}
-        tables = state.get("tables", {})
+            state = {}
+        if isinstance(state.get("tables"), dict) and all(
+            isinstance(rows, list) for rows in state["tables"].values()
+        ):
+            tables = state["tables"]
+        else:
+            tables = state
         if not isinstance(tables, dict):
-            raise ValueError("database state needs an object tables")
+            raise ValueError("database state needs tables by name")
         self._tables = {}
         for table, rows in tables.items():
             if not isinstance(rows, list):
@@ -47,11 +53,17 @@ class DatabasePack(Pack):
             for row in rows:
                 if not isinstance(row, dict) or "id" not in row:
                     raise ValueError("each row must be an object with an id")
-                out.append(dict(row))
+                out.append(stable_json(row))
             self._tables[str(table)] = out
 
     def _state(self) -> dict[str, Any]:
         return {"tables": self._tables}
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            return stable_json(
+                {table: [stable_json(row) for row in rows] for table, rows in self._tables.items()}
+            )
 
     def _table(self, table: str) -> list[dict[str, Any]]:
         rows = self._tables.get(table)
@@ -141,6 +153,33 @@ class DatabasePack(Pack):
         """Hook for the fault engine: update only listed matching rows."""
         with self._lock:
             return self._update(table, where, values, list(only_row_ids))
+
+    def _write_part_update_row(self, arguments: Mapping[str, Any], rng: random.Random) -> Any:
+        def action() -> Any:
+            table = arguments.get("table", "")
+            where = arguments.get("where", {})
+            values = arguments.get("values", {})
+            with self._lock:
+                rows = self._table(table)
+                if not isinstance(where, dict):
+                    raise ToolError("invalid_query", "The filter must be an object.")
+                if not isinstance(values, dict) or not values or "id" in values:
+                    raise ToolError("invalid_update", "Give values to change, without an id.")
+                matching = [
+                    row["id"]
+                    for row in rows
+                    if self._matches(row, where)
+                    and any(row.get(key) != value for key, value in values.items())
+                ]
+                if matching:
+                    if len(matching) == 1:
+                        chosen = matching
+                    else:
+                        chosen = rng.sample(matching, k=max(1, len(matching) // 2))
+                    self._update(table, where, values, chosen)
+            raise ToolError("partial_write", "The update changed only some matching rows.")
+
+        return self._run_tool("update_row", stable_json(dict(arguments)), action)
 
     @tool_call
     def delete_row(self, table: str, where: dict[str, Any]) -> dict[str, Any]:
@@ -261,11 +300,13 @@ class DatabasePack(Pack):
                         "table_not_found": ErrorMeaning.NO_EFFECT,
                         "invalid_query": ErrorMeaning.NO_EFFECT,
                         "invalid_update": ErrorMeaning.NO_EFFECT,
+                        "partial_write": ErrorMeaning.UNKNOWN,
                     },
                     not_applicable=no_pagination,
                 ),
                 function=self.update_row,
                 read_back=self._read_back_update,
+                write_part=self._write_part_update_row,
             ),
             "delete_row": Tool(
                 definition=ToolDef(

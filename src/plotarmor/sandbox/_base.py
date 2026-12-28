@@ -9,6 +9,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
+from plotarmor.contract import Effect
 from plotarmor.interfaces import FoundEffect, error_code
 from plotarmor.schema import ErrorInfo, SandboxCall
 
@@ -68,35 +69,7 @@ class Pack:
     ) -> None:
         self._lock = threading.RLock()
         if state is not None and isinstance(state, Mapping) and "pack" in state:
-            snapshot = stable_json(state)
-            if snapshot.get("pack") != self.name:
-                raise ValueError(f"snapshot is for pack {snapshot.get('pack')!r}, not {self.name!r}")
-            clock_ms = snapshot.get("clock_ms")
-            delay_ms = snapshot.get("visibility_delay_ms")
-            ledger = snapshot.get("ledger", [])
-            next_order = snapshot.get("next_order", 1)
-            if (
-                isinstance(clock_ms, bool)
-                or not isinstance(clock_ms, int)
-                or clock_ms < 0
-                or isinstance(delay_ms, bool)
-                or not isinstance(delay_ms, int)
-                or delay_ms < 0
-                or not isinstance(ledger, list)
-                or isinstance(next_order, bool)
-                or not isinstance(next_order, int)
-                or next_order < 1
-            ):
-                raise ValueError("snapshot has invalid clock, delay, ledger or order counter")
-            raw_calls = snapshot.get("calls", [])
-            if not isinstance(raw_calls, list):
-                raise ValueError("snapshot has an invalid call log")
-            self._clock_ms = clock_ms
-            self._visibility_delay_ms = delay_ms
-            self._ledger = ledger
-            self._next_order = next_order
-            self._calls = [SandboxCall.from_dict(stable_json(call)) for call in raw_calls]
-            self._load(snapshot)
+            self._restore_snapshot(state)
             return
         if isinstance(visibility_delay_ms, bool) or not isinstance(visibility_delay_ms, int):
             raise ValueError("visibility_delay_ms must be a whole number")
@@ -104,10 +77,55 @@ class Pack:
             raise ValueError("visibility_delay_ms must be zero or more")
         self._clock_ms = 0
         self._visibility_delay_ms = visibility_delay_ms
-        self._ledger = []
+        self._ledger: list[dict[str, Any]] = []
         self._next_order = 1
         self._calls: list[SandboxCall] = []
+        self._current_call_number: int | None = None
         self._load(copy.deepcopy(dict(state)) if state is not None else None)
+
+    def _restore_snapshot(self, state: Mapping[str, Any]) -> None:
+        snapshot = stable_json(state)
+        if snapshot.get("pack") != self.name:
+            raise ValueError(f"snapshot is for pack {snapshot.get('pack')!r}, not {self.name!r}")
+        clock_ms = snapshot.get("clock_ms")
+        delay_ms = snapshot.get("visibility_delay_ms")
+        ledger = snapshot.get("ledger", [])
+        next_order = snapshot.get("next_order", 1)
+        raw_calls = snapshot.get("calls", [])
+        if (
+            isinstance(clock_ms, bool)
+            or not isinstance(clock_ms, int)
+            or clock_ms < 0
+            or isinstance(delay_ms, bool)
+            or not isinstance(delay_ms, int)
+            or delay_ms < 0
+            or not isinstance(ledger, list)
+            or not isinstance(raw_calls, list)
+            or isinstance(next_order, bool)
+            or not isinstance(next_order, int)
+            or next_order < 1
+        ):
+            raise ValueError("snapshot has invalid clock, delay, ledger, calls or order counter")
+        self._clock_ms = clock_ms
+        self._visibility_delay_ms = delay_ms
+        self._ledger = ledger
+        self._next_order = next_order
+        self._calls = [SandboxCall.from_dict(stable_json(call)) for call in raw_calls]
+        self._current_call_number = None
+        self._load(snapshot)
+
+    def reset(self, state: Any = None) -> None:
+        """Forget runs and logs, then start from `state` in the form of `state()`."""
+        with self._lock:
+            if state is not None and isinstance(state, Mapping) and "pack" in state:
+                self._restore_snapshot(state)
+                return
+            self._clock_ms = 0
+            self._ledger = []
+            self._next_order = 1
+            self._calls = []
+            self._current_call_number = None
+            self._load(copy.deepcopy(dict(state)) if state is not None else None)
 
     @property
     def ledger(self) -> list[dict[str, Any]]:
@@ -128,6 +146,24 @@ class Pack:
         """Every call to every tool, in order, with arguments, result or error."""
         with self._lock:
             return tuple(SandboxCall.from_dict(call.to_dict()) for call in self._calls)
+
+    def effects(self) -> tuple[Effect, ...]:
+        """One effect for each record that a call created or changed since reset."""
+        with self._lock:
+            return tuple(
+                Effect(
+                    id=entry["id"],
+                    tool=entry["tool"],
+                    call_id=entry.get("call_id"),
+                    idempotency_key=entry.get("idempotency_key"),
+                    fields=stable_json(entry["fields"]),
+                )
+                for entry in self._ledger
+            )
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        """A copy of all records by collection, each record with an id."""
+        raise NotImplementedError
 
     def advance(self, ms: int) -> None:
         """Move the controlled clock forward."""
@@ -152,40 +188,46 @@ class Pack:
 
     def _run_tool(self, name: str, arguments: dict[str, Any], call) -> Any:
         with self._lock:
+            number = len(self._calls) + 1
+            previous = self._current_call_number
+            self._current_call_number = number
             before = len(self._ledger)
             try:
-                result = call()
-            except BaseException as error:
+                try:
+                    result = call()
+                except BaseException as error:
+                    wrote = len(self._ledger) > before
+                    info = ErrorInfo(
+                        code=error_code(error) or type(error).__name__,
+                        message=str(error),
+                    )
+                    self._calls.append(
+                        SandboxCall(
+                            number=number,
+                            tool=name,
+                            arguments=arguments,
+                            at_ms=self._clock_ms,
+                            wrote=wrote,
+                            result=None,
+                            error=info,
+                        )
+                    )
+                    raise
                 wrote = len(self._ledger) > before
-                info = ErrorInfo(
-                    code=error_code(error) or type(error).__name__,
-                    message=str(error),
-                )
                 self._calls.append(
                     SandboxCall(
-                        number=len(self._calls) + 1,
+                        number=number,
                         tool=name,
                         arguments=arguments,
                         at_ms=self._clock_ms,
                         wrote=wrote,
-                        result=None,
-                        error=info,
+                        result=result,
+                        error=None,
                     )
                 )
-                raise
-            wrote = len(self._ledger) > before
-            self._calls.append(
-                SandboxCall(
-                    number=len(self._calls) + 1,
-                    tool=name,
-                    arguments=arguments,
-                    at_ms=self._clock_ms,
-                    wrote=wrote,
-                    result=result,
-                    error=None,
-                )
-            )
-            return result
+                return result
+            finally:
+                self._current_call_number = previous
 
     def _load(self, state: Mapping[str, Any] | None) -> None:
         raise NotImplementedError
@@ -199,6 +241,8 @@ class Pack:
         tool: str,
         fields: Mapping[str, Any],
         result: Mapping[str, Any],
+        *,
+        idempotency_key: str | None = None,
     ) -> None:
         """Append one ledger entry. The caller holds the lock."""
         self._ledger.append(
@@ -209,6 +253,8 @@ class Pack:
                 "fields": stable_json(fields),
                 "result": stable_json(result),
                 "visible_at_ms": self._clock_ms + self._visibility_delay_ms,
+                "idempotency_key": idempotency_key,
+                "call_id": None if self._current_call_number is None else str(self._current_call_number),
             }
         )
         self._next_order += 1

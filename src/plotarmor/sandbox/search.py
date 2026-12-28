@@ -59,12 +59,43 @@ class SearchPack(Pack):
         for document in corpus:
             if not isinstance(document, dict):
                 raise ValueError("each document must be an object")
-            self._corpus.append(dict(document))
-        self._stale = [dict(entry) for entry in stale]
-        self._missing = [dict(entry) for entry in missing]
+            self._corpus.append(stable_json(document))
+        self._stale = []
+        for entry in stale:
+            if not isinstance(entry, dict):
+                raise ValueError("each stale entry must be an object")
+            self._stale.append(
+                {
+                    "query": entry["query"],
+                    "item_id": entry["item_id"],
+                    "replacement": stable_json(entry.get("replacement", {})),
+                }
+            )
+        self._missing = []
+        for entry in missing:
+            if not isinstance(entry, dict):
+                raise ValueError("each missing entry must be an object")
+            self._missing.append(
+                {"query": entry["query"], "item_id": entry["item_id"]}
+            )
 
     def _state(self) -> dict[str, Any]:
         return {"corpus": self._corpus, "stale": self._stale, "missing": self._missing}
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        with self._lock:
+            stale = [{"id": f"stale-{index + 1}", **entry} for index, entry in enumerate(self._stale)]
+            missing = [
+                {"id": f"missing-{index + 1}", **entry}
+                for index, entry in enumerate(self._missing)
+            ]
+            return stable_json(
+                {
+                    "corpus": [stable_json(document) for document in self._corpus],
+                    "stale": stale,
+                    "missing": missing,
+                }
+            )
 
     def schedule_stale(self, query: str, item_id: str, replacement: dict[str, Any]) -> None:
         """Return `replacement` fields when `item_id` matches `query`."""
