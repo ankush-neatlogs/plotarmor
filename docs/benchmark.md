@@ -62,7 +62,7 @@ A message to several recipients is one write for each of them. A request or an `
 - The scenarios are written by the people who build PlotArmor. A suite that somebody else wrote may give other numbers.
 - The tools are fake systems in memory, and the faults are planted at fixed calls. Real systems fail in more ways.
 - A count of zero in a few trials does not show that something never happens.
-- No interval is shown until the statistics module is connected, so no difference is shown to be more than chance, and the relative gates cannot tell. With scripted agents the two halves of a pair are exact repeats; with a model they are not, and a difference in one pair may be chance.
+- An interval is made from the scenarios and says how a number would vary over other scenarios like these, which were chosen by hand. With fewer than 6 scenarios there is none, and no difference is shown to be more than chance. With scripted agents the repeats of a pair are exact, so they add no evidence and the stability gate cannot tell; with a model they are not.
 - What is known of an agent's prompt and settings is the hashes that its adapter reports. The benchmark cannot see whether two runs under one hash really had the same prompt.
 - `full` is the same as `guard` on the way to a tool. ToolCert and the receipts, which set it apart, are not connected to the benchmark yet, so its numbers equal those of `guard`.
 - The time of a run is measured on one laptop with several trials at a time. After a write whose answer was lost before the tool ran, guard waits for the tool's declared timeout before it lets the repeat through, about 3 seconds with the fake systems. A real tool with a longer timeout costs more.
