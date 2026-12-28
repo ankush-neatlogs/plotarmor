@@ -14,7 +14,7 @@ These rules apply to every agent and person who changes this repository.
 
 ## Work
 
-- The [project board](https://github.com/users/ankush-neatlogs/projects/1) says what to do. Work without a card gets a card first. `python3 scripts/board.py --help` reads and moves cards.
+- The [project board](https://github.com/users/ankush-neatlogs/projects/1) says what to do. Work without a card gets a card first. `python3 scripts/board.py --help` reads and moves cards. All agents share one hourly GitHub quota, so name all your cards in one command and do not use `--fresh` without need.
 - A worker gets a pack of related cards in one module, and one worktree. Each module has one owner at a time. If you need a change in a module you do not own, ask for it in your handoff; do not make it.
 - Status: **In Progress** when you start, **In Review** when your branch is pushed, **Blocked** with the reason in the card, **Done** with the commit SHA once it is on `main`. The coordinator sets Done.
 - If a card is unnecessary or a duplicate, say why on the card. Do not build filler.
@@ -24,7 +24,7 @@ These rules apply to every agent and person who changes this repository.
 
 - Every change is committed. Make at least one commit per card, and start the message with the card key: `IDEM-004: persist the action claim before a write`.
 - Branch from the latest `origin/main`, push your branch, and never amend, rebase or force-push what you have pushed. The coordinator merges to `main` after review and tests, then deletes the branch.
-- Before each commit, run the checks below and `git diff --check`, and read your diff.
+- Before each commit, run the tests of your module and `git diff --check`, and read your diff.
 
 ## Checks
 
@@ -37,12 +37,33 @@ After a change to a record in `src/plotarmor/schema/` or `contract.py`, run `.ve
 
 A server in a test binds port 0. Never send a request to a port you did not open. Stop every process you start.
 
+## This is somebody's laptop
+
+- At most **6 agents** work at one time, counting workers and reviewers. The coordinator starts a new one only when one of them has ended.
+- While you work, run only the tests of your own module. Run the full suite once, before the handoff.
+- No parallel test runners, and no mutation, fuzz, simulation or load runs in the background. Something heavy runs alone, after the coordinator agrees, on at most 4 cores.
+- At most one browser runs at a time across all workers. Close it when the check is done.
+- Before the handoff, stop every server, browser, container and test process that you started, and check that none is left.
+- A test does not depend on tight timing.
+
 ## Code
 
 - Python 3.11 or later. The core has no dependencies outside the standard library. The service and the adapters may have them, as optional extras.
 - Simple, typed and short. Add an abstraction when a second user of it exists. Comments say why, not what.
 - Test behavior through the public interface, including the failure that the code exists to prevent.
 - Text for users is short and plain. An error says what happened and what to do.
+
+## Models
+
+| Model | Target | Effort | Used for |
+|---|---|---|---|
+| Claude Fable 5.2 | `claudeAgent-neatlogs` / `claude-fable-5-2`, never through another provider | high | The hardest and longest work: joining modules, crash safety, the benchmark runner and graders, certificates. At most two at a time |
+| Claude Opus 5.6 | `claudeAgent-neatlogs` / `claude-opus-5-6` | chosen for the task | Architecture, contracts, the Shield, security, UI |
+| GPT-6.3 Astra | `pi-neatlogs` / `gateway/gpt-6.3-astra` | xhigh | Faults, graders, statistics, adversarial reviews |
+| GPT-6.1 Sol | `pi-neatlogs` / `gateway/gpt-6.1-sol`, or `codex` | chosen for the task | Most module work, reviews |
+| DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides |
+
+No other model is used. Fable and Opus are one family, so neither reviews the other. Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
 
 ## Review
 
@@ -53,3 +74,5 @@ A server in a test binds port 0. Never send a request to a port you did not open
 ## Handoff
 
 At most 15 lines: cards, base and head SHA, what works now, checks run with their results, decisions made, what is still open.
+
+The local CI-equivalent check is `scripts/check.sh`. Run `uv sync --locked --group dev` first to install its pinned tools. It runs the test suite, Ruff, mypy on `src`, the tracked-tree secret scan, workflow rules, the dependency audit, and the leftover process/port check.

@@ -256,6 +256,21 @@ class EffectsRead(Record):
             raise ContractError("effects", "has an effect of a tool that `tools` does not name")
 
 
+@dataclass(frozen=True, slots=True)
+class EffectsBefore(Record):
+    """What the target system held for the things that were requested, read before the first call to
+    `tools`. None of it is an effect of this run. It shows that an effect which appears later is new.
+    """
+
+    tools: tuple[ToolName, ...]
+    effects: tuple[Effect, ...]
+    kind: Literal["effects_before"] = "effects_before"
+
+    def validate(self) -> None:
+        if any(effect.tool not in self.tools for effect in self.effects):
+            raise ContractError("effects", "has an effect of a tool that `tools` does not name")
+
+
 class RunOutcome(StrEnum):
     """How the run ended, not whether it did what was asked."""
 
@@ -277,7 +292,7 @@ class RunEnded(Record):
 
 Body = (
     RunStarted | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage
-    | Delegation | EffectsRead | RunEnded
+    | Delegation | EffectsBefore | EffectsRead | RunEnded
 )  # fmt: skip
 
 
