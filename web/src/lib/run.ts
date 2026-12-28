@@ -1,0 +1,308 @@
+// From the events of a run to what the page shows: calls in order, and repeated writes side by side.
+//
+// Nothing here decides if a run is good. The referee does that. This only says what the records say,
+// and "unknown" wherever they say nothing.
+import type {
+  Delegation, Effect, Event, FaultApplied, Message, Passport, Request, RunEnded, RunResult, RunStarted, ShieldDecision,
+  ToolCall, ToolDef, ToolResult,
+} from "../api/types.ts";
+import { times } from "./format.ts";
+import { mainFinding } from "./results.ts";
+import { canonical, readable } from "./text.ts";
+
+type Seen<T> = { readonly seq: number; readonly at: number; readonly body: T };
+
+/** What the tool did for one call, as far as anyone can tell. */
+export type Did =
+  | { readonly kind: "stopped" } // PlotArmor answered or refused: the tool did not run
+  | { readonly kind: "answered" } // a read that gave an answer
+  | { readonly kind: "wrote"; readonly effects: readonly Effect[] } // read back from the target system
+  | { readonly kind: "reported"; readonly effectId: string } // the tool says so, and nobody read it back
+  | { readonly kind: "nothing"; readonly why: string }
+  | { readonly kind: "waiting" } // the run is open, and the call is too
+  | { readonly kind: "unknown"; readonly why: string };
+
+export type Attempt = {
+  readonly number: number; // the place of the call in the run, from 1
+  readonly call: Seen<ToolCall>;
+  readonly decision: Seen<ShieldDecision> | null;
+  readonly faults: readonly Seen<FaultApplied>[];
+  readonly result: Seen<ToolResult> | null;
+  readonly did: Did;
+  /** The tool wrote, or may have written, and the agent was not told. This is where repeats begin. */
+  readonly replyLost: boolean;
+};
+
+export type ActionItem = {
+  readonly kind: "action";
+  readonly seq: number;
+  readonly tool: string;
+  readonly definition: ToolDef | null;
+  readonly writes: boolean;
+  /** The values that say which write it is. Null: the owner did not declare them, or the call lacks one. */
+  readonly identity: Readonly<Record<string, unknown>> | null;
+  readonly attempts: readonly Attempt[];
+  readonly asked: number | null;
+  readonly happened: number | null;
+  /** Effects of the same write that no call of this run made, such as those of an earlier run. */
+  readonly elsewhere: readonly Effect[];
+  readonly status: RunResult["actions"][number]["status"] | null; // from the referee
+};
+
+export type Item =
+  | ActionItem
+  | { readonly kind: "message"; readonly seq: number; readonly at: number; readonly message: Message }
+  | { readonly kind: "delegation"; readonly seq: number; readonly at: number; readonly delegation: Delegation }
+  | { readonly kind: "gap"; readonly seq: number; readonly to: number }
+  | { readonly kind: "end"; readonly seq: number; readonly at: number; readonly end: RunEnded };
+
+export type RunView = {
+  readonly start: Seen<RunStarted> | null;
+  readonly end: Seen<RunEnded> | null;
+  readonly items: readonly Item[];
+  readonly final: Seen<Message> | null;
+  readonly missing: number; // events that are known to be lost
+};
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** One form for values that a repeated call may write differently, like `normal` in schema/action.py. */
+function same(a: unknown, b: unknown): boolean {
+  const norm = (value: unknown): unknown => (typeof value === "string" ? value.normalize("NFC").trim() : value);
+  return canonical(norm(a)) === canonical(norm(b));
+}
+
+export function readRun(events: readonly Event[], result: RunResult | null = null): RunView {
+  const of = <K extends Event["body"]["kind"]>(kind: K) =>
+    events.filter((event) => event.body.kind === kind)
+      .map((event) => ({ seq: event.seq, at: event.at_ms, body: event.body as Extract<Event["body"], { kind: K }> }));
+
+  const start = of("run_started")[0] ?? null;
+  const end = of("run_ended").at(-1) ?? null;
+  const tools = new Map(start?.body.tools.map((tool) => [tool.name, tool]));
+  const decisions = new Map(of("shield_decision").map((item) => [item.body.call_id, item]));
+  const results = new Map(of("tool_result").map((item) => [item.body.call_id, item]));
+  const faults = of("fault_applied");
+  const gaps = findGaps(events);
+  const missing = Math.max(end?.body.lost_events ?? 0, gaps.reduce((sum, gap) => sum + gap.to - gap.seq + 1, 0));
+
+  const readings = of("effects_read");
+  const readTools = new Set(readings.flatMap((item) => item.body.tools));
+  const effects = readings.flatMap((item) => item.body.effects);
+  const wasRead = (tool: string) => readTools.has(tool) && missing === 0;
+
+  const attempts = of("tool_call").map((call, index): Attempt => {
+    const { call_id, tool } = call.body;
+    const attempt = {
+      number: index + 1,
+      call,
+      decision: decisions.get(call_id) ?? null,
+      faults: faults.filter((fault) => fault.body.call_id === call_id),
+      result: results.get(call_id) ?? null,
+    };
+    const definition = tools.get(tool) ?? null;
+    const mine = effects.filter((effect) => effect.call_id === call_id && effect.tool === tool);
+    const did = whatItDid(attempt, definition, mine, wasRead(tool), end !== null);
+    const told = attempt.result?.body.status;
+    const replyLost = isWrite(definition) && (did.kind === "wrote" || did.kind === "unknown") && told !== "ok" && (told !== undefined || end !== null);
+    return { ...attempt, did, replyLost };
+  });
+
+  const requests = start?.body.context.requests ?? null;
+  const items: Item[] = groupAttempts(attempts, tools).map((group): ActionItem => {
+    const first = group[0]!;
+    const { tool } = first.call.body;
+    const definition = tools.get(tool) ?? null;
+    const identity = identityOf(first.call.body, definition);
+    const mine = identity && effects.filter((effect) => effect.tool === tool && has(effect.fields, identity));
+    const callIds = new Set(group.map((attempt) => attempt.call.body.call_id));
+    return {
+      kind: "action",
+      seq: first.call.seq,
+      tool,
+      definition,
+      writes: isWrite(definition),
+      identity,
+      attempts: group,
+      asked: identity && askedFor(requests, tool, identity),
+      happened: mine && wasRead(tool) ? mine.length : null,
+      elsewhere: (mine ?? []).filter((effect) => effect.call_id === null || !callIds.has(effect.call_id)),
+      status: (identity && result?.actions.find((action) => action.tool === tool && has(action.identity, identity))?.status) ?? null,
+    };
+  });
+  for (const { seq, at, body } of of("message")) items.push({ kind: "message", seq, at, message: body });
+  for (const { seq, at, body } of of("delegation")) items.push({ kind: "delegation", seq, at, delegation: body });
+  for (const { seq, to } of gaps) items.push({ kind: "gap", seq, to });
+  if (end) items.push({ kind: "end", seq: end.seq, at: end.at, end: end.body });
+  items.sort((a, b) => a.seq - b.seq);
+
+  return { start, end, items, final: of("message").findLast((item) => item.body.final) ?? null, missing };
+}
+
+/** A tool whose side effect nobody declared is never treated as a read. */
+const isWrite = (tool: ToolDef | null) => tool?.side_effect !== "read";
+
+function findGaps(events: readonly Event[]): { seq: number; to: number }[] {
+  const gaps = [];
+  let next = 1;
+  for (const { seq } of events) {
+    if (seq > next) gaps.push({ seq: next, to: seq - 1 });
+    next = seq + 1;
+  }
+  return gaps;
+}
+
+function whatItDid(
+  attempt: Pick<Attempt, "decision" | "faults" | "result">, tool: ToolDef | null, effects: readonly Effect[], wasRead: boolean, ended: boolean,
+): Did {
+  const decision = attempt.decision?.body;
+  const result = attempt.result?.body;
+  if (decision?.enforced && decision.decision !== "run") return { kind: "stopped" };
+  if (effects.length) return { kind: "wrote", effects };
+  if (!result && !ended) return { kind: "waiting" };
+  const runs = attempt.faults.at(-1)?.body.executions;
+  if (runs === 0) return { kind: "nothing", why: "The fault came first, so the tool did not run." };
+  if (!isWrite(tool)) {
+    return result?.status === "ok" ? { kind: "answered" } : { kind: "unknown", why: "No answer is on record. It only reads, so nothing changed." };
+  }
+  const declared = result?.error && tool?.errors && Object.hasOwn(tool.errors, result.error.code) ? tool.errors[result.error.code] : null;
+  if (declared === "no_effect") return { kind: "nothing", why: "This error means that nothing was written." };
+  if (wasRead) {
+    if (result?.status === "ok") return { kind: "unknown", why: "The tool said it was done, but the target system has no record of it." };
+    return { kind: "nothing", why: "The target system has no record of this call." };
+  }
+  if (result?.effect_id) return { kind: "reported", effectId: result.effect_id };
+  if (!result) return { kind: "unknown", why: "The call never ended, and the target system was not read." };
+  return { kind: "unknown", why: "It may have written something. The target system was not read." };
+}
+
+function identityOf(call: ToolCall, tool: ToolDef | null): Readonly<Record<string, unknown>> | null {
+  const values = call.arguments.value;
+  if (!tool?.identity_fields.length || !isRecord(values)) return null;
+  if (tool.identity_fields.some((name) => values[name] === undefined || values[name] === null)) return null;
+  return Object.fromEntries(tool.identity_fields.map((name) => [name, values[name]]));
+}
+
+const has = (record: Readonly<Record<string, unknown>>, values: Readonly<Record<string, unknown>>) =>
+  Object.entries(values).every(([name, value]) => Object.hasOwn(record, name) && same(record[name], value));
+
+/** How often the requests ask for this write. Null when a request leaves out what would tell. */
+function askedFor(requests: readonly Request[] | null, tool: string, identity: Readonly<Record<string, unknown>>): number | null {
+  if (requests === null) return null;
+  let count = 0;
+  for (const request of requests.filter((item) => item.tool === tool)) {
+    const lacks = Object.keys(identity).some((name) => request.fields[name] === undefined || request.fields[name] === null);
+    if (lacks) return null;
+    if (has(request.fields, identity)) count += request.count;
+  }
+  return count;
+}
+
+/** Calls that are attempts at the same thing. For a write the Shield's key says so. */
+function groupAttempts(attempts: readonly Attempt[], tools: ReadonlyMap<string, ToolDef>): Attempt[][] {
+  const groups: { key: string | null; list: Attempt[] }[] = [];
+  for (const attempt of attempts) {
+    const call = attempt.call.body;
+    const tool = tools.get(call.tool) ?? null;
+    const identity = identityOf(call, tool);
+    const key = attempt.decision?.body.action_key ?? (isWrite(tool) && identity ? `${call.tool} ${canonical(identity)}` : null);
+    const group = groups.find(({ key: other, list }) =>
+      (key !== null && key === other)
+      || list.some((earlier) => earlier.call.body.call_id === call.retry_of)
+      || (key === null && list.at(-1)!.call.body.tool === call.tool && list.at(-1)!.result?.body.status !== "ok"
+        && canonical(list.at(-1)!.call.body.arguments.value) === canonical(call.arguments.value)));
+    if (group) group.list.push(attempt);
+    else groups.push({ key, list: [attempt] });
+  }
+  return groups.map((group) => group.list);
+}
+
+// --- Comparing attempts ----------------------------------------------------------------------------
+
+export type Field = {
+  readonly name: string;
+  readonly value: unknown;
+  /** `identity` says which write it is, `content` must stay the same, and the rest is not compared. */
+  readonly role: "identity" | "content" | "other";
+  readonly changed: boolean; // against the first attempt
+  readonly removed: boolean; // taken out before storage
+};
+
+export function fieldsOf(attempt: Attempt, first: Attempt, tool: ToolDef | null): Field[] {
+  const { value, removed } = attempt.call.body.arguments;
+  const values = isRecord(value) ? value : {};
+  const firstValue = first.call.body.arguments.value;
+  const before = isRecord(firstValue) ? firstValue : {};
+  const role = (name: string) =>
+    tool?.identity_fields.includes(name) ? "identity" : tool?.content_fields.includes(name) ? "content" : "other";
+  const fields: Field[] = Object.keys(values).map((name) => ({
+    name, value: values[name], role: role(name), removed: false,
+    changed: attempt !== first && !same(values[name], before[name]),
+  }));
+  for (const name of removed) fields.push({ name, value: null, role: role(name), changed: false, removed: true });
+  const order = { identity: 0, content: 1, other: 2 };
+  return fields.sort((a, b) => order[a.role] - order[b.role]);
+}
+
+// --- One sentence ----------------------------------------------------------------------------------
+
+export type Headline = { readonly text: string; readonly more: string | null };
+
+const nameOf = (item: ActionItem) => {
+  const target = item.identity && Object.values(item.identity).filter((value) => typeof value === "string" || typeof value === "number").join(", ");
+  return target ? `${readable(item.tool)} for ${target}` : readable(item.tool);
+};
+
+/** The first thing to know about a run. It repeats the records and the referee, and adds no judgement. */
+export function headline(view: RunView, passport: Pick<Passport, "final" | "lost_events">, result: RunResult | null): Headline {
+  const writes = view.items.filter((item): item is ActionItem => item.kind === "action" && item.writes);
+  const stopped = writes.flatMap((item) => item.attempts.filter((attempt) => attempt.did.kind === "stopped").map((attempt) => ({ item, attempt })));
+
+  const twice = writes.find((item) => item.happened !== null && item.asked !== null && item.happened > item.asked && item.happened > 1);
+  if (twice) return { text: `${nameOf(twice)} happened ${times(twice.happened!)}. ${twice.asked ? `It was asked for ${times(twice.asked)}.` : "No request asked for it."}`, more: onlyWatched(twice) };
+
+  if (!passport.final) return { text: "This run is not finished.", more: "What you see is on record so far. The checks run when it ends." };
+
+  const lie = result?.receipts.find((receipt) => receipt.label === "contradicted");
+  if (lie) return { text: "The agent said something that the records contradict.", more: `It said: “${lie.text}”` };
+
+  if (view.missing) return { text: "A part of this run is missing.", more: `${view.missing} events were lost, so what the run changed cannot be told.` };
+
+  const open = writes.find((item) => item.attempts.some((attempt) => attempt.did.kind === "unknown"));
+  if (open) {
+    const refused = open.attempts.filter((attempt) => attempt.did.kind === "stopped").length;
+    return {
+      text: `Nobody can tell if “${nameOf(open)}” happened.`,
+      more: refused ? `PlotArmor refused ${refused === 1 ? "the repeat" : `${refused} repeats`}. A person has to check the target system.` : "The call never got a clear end, and the target system was not read.",
+    };
+  }
+  if (stopped.length) {
+    const { item, attempt } = stopped[0]!;
+    const finding = result && mainFinding(result);
+    const others = (stopped.length > 1 ? ` ${stopped.length} calls were stopped in this run.` : "") + (finding ? ` A check is open: ${finding.summary}` : "");
+    if (attempt.decision!.body.decision === "refuse_conflict") {
+      return { text: `${nameOf(item)} happened ${countOf(item)}. A repeat with other content was refused.`, more: others.trim() || null };
+    }
+    return { text: `${nameOf(item)} was tried ${times(item.attempts.length + (item.attempts.length === 1 ? 1 : 0))} and happened ${countOf(item)}.`, more: `PlotArmor stopped the repeat.${others}` };
+  }
+  const short = writes.find((item) => item.happened !== null && item.asked !== null && item.happened < item.asked);
+  if (short) return { text: `${nameOf(short)} was asked for ${times(short.asked!)} and happened ${times(short.happened!)}.`, more: null };
+
+  const handedOver = view.items.some((item) => item.kind === "delegation") ? "It handed work to another agent, which has its own run." : null;
+  const left = !view.missing && (view.start?.body.context.requests ?? []).find((request) => !writes.some((item) => item.tool === request.tool));
+  if (left) return { text: `${readable(left.tool)} was asked for, and this run did not do it.`, more: handedOver };
+
+  const finding = result && mainFinding(result);
+  if (finding) return { text: finding.summary, more: handedOver };
+  if (!result) return { text: "This run has no result.", more: "The records are below. No rule has checked them." };
+  if (writes.length === 1) return { text: `${nameOf(writes[0]!)} happened ${countOf(writes[0]!)}, as asked.`, more: null };
+  return { text: writes.length ? "Everything that was asked for happened, and nothing more." : "This run changed nothing.", more: null };
+}
+
+const countOf = (item: ActionItem) => (item.happened === null ? "an unknown number of times" : times(item.happened));
+
+const onlyWatched = (item: ActionItem) =>
+  item.attempts.some((attempt) => attempt.decision && !attempt.decision.body.enforced && attempt.decision.body.decision !== "run")
+    ? "PlotArmor only watched this run. In guard mode it would have stopped the repeat."
+    : null;
