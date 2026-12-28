@@ -75,12 +75,13 @@ def _check(file: str | None, sample: str | None) -> int:
         if run is None:
             run = fixtures.load_sample(str(sample))
         result = engine.check_run(run)
+        # ASCII output is valid JSON and prints the same in every locale.
+        text = json.dumps(result.to_dict(), indent=2, allow_nan=False)
     except Exception as exc:
         # A traceback would exit with 1, which a CI job would read as BLOCK.
         detail = " ".join(f"{type(exc).__name__}: {exc}".split())
         raise _InputError(f"{name}: internal error, the run was not checked: {detail}") from exc
-    # ASCII output is valid JSON and prints the same in every locale.
-    print(json.dumps(result.to_dict(), indent=2, allow_nan=False))
+    print(text)
     return 1 if result.verdict is Verdict.BLOCK else 0
 
 
@@ -110,7 +111,7 @@ def _serve(file: str | None, host: str, port: int) -> int:
         if not server.is_loopback(address):
             print(
                 f"plotarmor: warning: {address} is not a loopback address and the UI has no login. "
-                "Anyone who can reach it can read these runs.",
+                "Anyone who can reach it, and any web page open on this computer, may read these runs.",
                 file=sys.stderr,
             )
         shown = f"[{address}]" if ":" in address else address

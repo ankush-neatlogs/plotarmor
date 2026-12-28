@@ -17,6 +17,7 @@ from plotarmor.contract import ContractError, Run, RunResult
 from tests.support import result_dict, run_dict
 
 JSON = {"Content-Type": "application/json"}
+POLICY = "default-src 'self'; frame-ancestors 'none'"
 UI = {"index.html": b"<!doctype html>stand-in", "app.js": b"// stand-in", "style.css": b"/* */"}
 
 
@@ -65,7 +66,7 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(client.close)
         client.request(method, path, body, headers or {})
         response = client.getresponse()
-        self.assertEqual(response.headers["Content-Security-Policy"], "default-src 'self'")
+        self.assertEqual(response.headers["Content-Security-Policy"], POLICY)
         self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
         self.assertNotIn("Python", response.headers["Server"])
         return response, response.read()
@@ -169,6 +170,17 @@ class ServerTest(unittest.TestCase):
                 },
             ],
         )
+
+    def test_checks_each_listed_run_once(self) -> None:
+        for _ in range(3):
+            self.request("GET", "/api/runs")
+            self.request("GET", "/api/runs/refund-recovered")
+        self.assertEqual(self.check_run.call_count, len(fixtures.SAMPLES))
+
+    def test_request_without_a_version_is_400(self) -> None:
+        with redirect_stderr(io.StringIO()) as log:
+            status, error = self.raw(b"GET /api/runs\r\n\r\n")
+        self.assertEqual((status, log.getvalue()), (400, ""), error)
 
     def test_returns_one_run(self) -> None:
         port = self.start(run=Run.from_dict(run_dict()))

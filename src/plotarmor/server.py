@@ -8,6 +8,7 @@ import re
 import socket
 import socketserver
 import sys
+import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +21,7 @@ from plotarmor.contract import ContractError, Run, loads
 MAX_BODY_BYTES = 1024 * 1024
 
 JSON_TYPE = "application/json; charset=utf-8"
+CONTENT_POLICY = "default-src 'self'; frame-ancestors 'none'"
 # The only files that can be served. A request path is looked up here and never joined to a folder.
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -62,6 +64,8 @@ class _HttpError(Exception):
 class _Server(ThreadingHTTPServer):
     def __init__(self, host: str, port: int, run: Run | None) -> None:
         self.run = run
+        self.reports: dict[str, dict[str, Any]] = {}
+        self.reports_lock = threading.Lock()
         self.address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
         super().__init__((host, port), _Handler)
         self.loopback = is_loopback(str(self.server_address[0]))
@@ -75,10 +79,15 @@ class _Server(ThreadingHTTPServer):
         if not isinstance(sys.exception(), (ConnectionError, TimeoutError)):
             super().handle_error(request, client_address)
 
-    def load(self, name: str) -> Run | None:
-        if name == "file":
-            return self.run
-        return fixtures.load_sample(name) if name in fixtures.SAMPLES else None
+    def report(self, name: str) -> dict[str, Any] | None:
+        """The report for a listed run. These runs never change, so each is checked once."""
+        with self.reports_lock:
+            if name not in self.reports:
+                if name == "file" and self.run is not None:
+                    self.reports[name] = _report(name, self.run)
+                elif name in fixtures.SAMPLES:
+                    self.reports[name] = _report(name, fixtures.load_sample(name))
+            return self.reports.get(name)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -113,6 +122,8 @@ class _Handler(BaseHTTPRequestHandler):
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _handle
 
     def _route(self) -> tuple[str, bytes]:
+        if self.request_version == "HTTP/0.9":
+            raise _HttpError(400, "The request is not valid HTTP")  # it has no headers to check
         if self.server.loopback:
             self._check_host()
         path = self.path.partition("?")[0]
@@ -138,10 +149,10 @@ class _Handler(BaseHTTPRequestHandler):
             except ContractError as exc:
                 raise _HttpError(400, exc.message, exc.path) from exc
             return JSON_TYPE, _json(_report("upload", run))
-        found = self.server.load(name)
-        if found is None:
+        report = self.server.report(name)
+        if report is None:
             raise _HttpError(404, "There is no run with this name")
-        return JSON_TYPE, _json(_report(name, found))
+        return JSON_TYPE, _json(report)
 
     def _check_host(self) -> None:
         """Stop a web page from reaching this server through a DNS name that points to loopback."""
@@ -153,11 +164,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _list_runs(self) -> list[dict[str, Any]]:
         runs = []
         for name in ("file", *fixtures.SAMPLES):
-            run = self.server.load(name)
-            if run is not None:
-                verdict = engine.check_run(run).verdict.value
+            report = self.server.report(name)
+            if report is not None:
+                verdict, synthetic = report["result"]["verdict"], report["run"]["synthetic"]
                 runs.append(
-                    {"name": name, "title": run.title, "verdict": verdict, "synthetic": run.synthetic}
+                    {"name": name, "title": report["title"], "verdict": verdict, "synthetic": synthetic}
                 )
         return runs
 
@@ -186,7 +197,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", "default-src 'self'")
+        self.send_header("Content-Security-Policy", CONTENT_POLICY)
         self.send_header("X-Content-Type-Options", "nosniff")
         if allow:
             self.send_header("Allow", allow)

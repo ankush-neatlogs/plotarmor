@@ -128,6 +128,11 @@ class CliTest(unittest.TestCase):
         outcome = self.run_cli("check", "--sample", "refund-recovered")
         self.assert_input_error(outcome, "internal error", "RuntimeError: first second")
 
+    def test_result_that_cannot_be_printed_is_not_reported_as_block(self) -> None:
+        with mock.patch("plotarmor.cli.json.dumps", side_effect=ValueError("too large")):
+            outcome = self.run_cli("check", "--sample", "refund-recovered")
+        self.assert_input_error(outcome, "internal error", "too large")
+
     def test_usage_errors_exit_2_and_leave_stdout_empty(self) -> None:
         for argv in (
             (),
@@ -180,6 +185,34 @@ class CliTest(unittest.TestCase):
             process.send_signal(signal.SIGINT)
             _, err = process.communicate(timeout=10)
         self.assertEqual((process.returncode, err), (0, ""))
+
+
+class RealCommandTest(unittest.TestCase):
+    """Nothing is patched here: the command, the samples and the engine run together."""
+
+    def test_samples_and_example_files_give_their_verdicts(self) -> None:
+        expected = {
+            "refund-recovered": ("PASS", 0),
+            "refund-duplicate": ("BLOCK", 1),
+            "refund-over-budget": ("WARN", 0),
+            "refund-missing-evidence": ("BLOCK", 1),
+        }
+        self.assertEqual(list(expected), list(fixtures.SAMPLES))
+        script = Path(sys.executable).with_name("plotarmor")
+        commands = [[sys.executable, "-m", "plotarmor"]]
+        if script.exists():
+            commands.append([str(script)])
+        examples = Path(__file__).parent.parent / "examples"
+        for name, outcome in expected.items():
+            outputs = set()
+            for command in commands:
+                for source in (["--sample", name], [str(examples / f"{name}.json")]):
+                    done = subprocess.run([*command, "check", *source], capture_output=True, text=True)
+                    with self.subTest(command=command, source=source):
+                        verdict = json.loads(done.stdout)["verdict"]
+                        self.assertEqual((verdict, done.returncode, done.stderr), (*outcome, ""))
+                    outputs.add(done.stdout)
+            self.assertEqual(len(outputs), 1)
 
 
 if __name__ == "__main__":

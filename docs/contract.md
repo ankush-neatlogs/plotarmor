@@ -156,9 +156,9 @@ JSON, UTF-8, served only by `plotarmor serve`.
 | Request | Response |
 |---|---|
 | `GET /` | `index.html`. `GET /app.js` and `GET /style.css` serve the other two files. Nothing else on disk is reachable |
-| `GET /api/runs` | `{"runs": [{"name", "title", "verdict", "synthetic"}]}`. A file given to `serve` comes first with the name `file`; the samples follow in order |
+| `GET /api/runs` | `{"runs": [{"name", "title", "verdict", "synthetic"}]}`. A file given to `serve` comes first with the name `file`; the samples follow in order. Each is checked once |
 | `GET /api/runs/NAME` | `{"name", "title", "run": <run>, "result": <result>}` |
 | `POST /api/check` with a run as the body | `{"name": "upload", "title", "run", "result"}`. Nothing is stored |
 | Any error | `{"error": {"message": "...", "path": "..." or null}}` with status 400, 403, 404, 405, 411, 413 or 415. An unexpected failure is a 500 with a general message |
 
-The run is untrusted input. The server limits body size to 1 MiB, requires `Content-Type: application/json` for a POST, rejects a `Host` header that is not loopback when bound to loopback, and sends `Content-Security-Policy: default-src 'self'` and `X-Content-Type-Options: nosniff`. The UI writes run text only as text, never as HTML.
+The run is untrusted input. The server limits body size to 1 MiB, requires `Content-Type: application/json` for a POST, rejects a `Host` header that is not loopback when bound to loopback, and sends `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`. The UI writes run text only as text, never as HTML.
