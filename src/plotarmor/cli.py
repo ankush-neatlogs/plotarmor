@@ -1,16 +1,122 @@
-"""Command line entry point. MVP-005 owns this file."""
+"""Command line entry point. The commands and exit codes are in docs/contract.md."""
 
 from __future__ import annotations
 
 import argparse
+import errno
+import json
+import sys
 from collections.abc import Sequence
+from pathlib import Path
 
-from plotarmor import __version__
+from plotarmor import __version__, engine, fixtures, server
+from plotarmor.contract import ContractError, Run, Verdict
+
+
+class _InputError(Exception):
+    """The command cannot run with this input. The message is the line for stderr."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="plotarmor")
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "check":
+            return _check(args.file, args.sample)
+        if args.command == "serve":
+            return _serve(args.file, args.host, args.port)
+    except _InputError as exc:
+        print(f"plotarmor: {exc}", file=sys.stderr)
+        return 2
+    width = max(map(len, fixtures.SAMPLES), default=0)
+    for name, title in fixtures.SAMPLES.items():
+        print(f"{name:<{width}}  {title}")
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="plotarmor", description="Check a recorded AI agent run and show the evidence."
+    )
     parser.add_argument("--version", action="version", version=f"plotarmor {__version__}")
-    parser.parse_args(argv)
-    parser.print_help()
-    return 2
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    check = commands.add_parser(
+        "check",
+        help="check a run and print the result as JSON",
+        epilog="Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when the run cannot be checked.",
+    )
+    source = check.add_mutually_exclusive_group(required=True)
+    source.add_argument("file", nargs="?", metavar="FILE", help="a run file, or - for stdin")
+    source.add_argument("--sample", metavar="NAME", help="a built-in sample run")
+
+    commands.add_parser("samples", help="list the built-in sample runs")
+
+    serve = commands.add_parser("serve", help="open the local UI")
+    serve.add_argument("file", nargs="?", metavar="FILE", help="a run file to show with the samples")
+    serve.add_argument("--host", default="127.0.0.1", help="default: %(default)s")
+    serve.add_argument(
+        "--port", type=_port, default=8765, help="default: %(default)s; 0 picks a free port"
+    )
+    return parser
+
+
+def _port(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and len(text) <= 5 and int(text) <= 65535):
+        raise argparse.ArgumentTypeError("must be a whole number from 0 to 65535")
+    return int(text)
+
+
+def _check(file: str | None, sample: str | None) -> int:
+    name = f"sample {sample!r}" if file is None else file
+    run = None if file is None else _read_file(file)
+    if run is None and sample not in fixtures.SAMPLES:
+        raise _InputError(f"{name}: no such sample; choose from {', '.join(fixtures.SAMPLES)}")
+    try:
+        if run is None:
+            run = fixtures.load_sample(str(sample))
+        result = engine.check_run(run)
+    except Exception as exc:
+        # A traceback would exit with 1, which a CI job would read as BLOCK.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"{name}: internal error, the run was not checked: {detail}") from exc
+    # ASCII output is valid JSON and prints the same in every locale.
+    print(json.dumps(result.to_dict(), indent=2, allow_nan=False))
+    return 1 if result.verdict is Verdict.BLOCK else 0
+
+
+def _read_file(file: str) -> Run:
+    name = "stdin" if file == "-" else file
+    try:
+        raw = sys.stdin.buffer.read() if file == "-" else Path(file).read_bytes()
+        return server.parse_run(raw)
+    except OSError as exc:
+        raise _InputError(f"{name}: {exc.strerror or exc}") from exc
+    except ContractError as exc:
+        raise _InputError(f"{name}: {exc}") from exc
+
+
+def _serve(file: str | None, host: str, port: int) -> int:
+    run = None if file is None else _read_file(file)
+    try:
+        httpd = server.create_server(host, port, run)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            reason = f"port {port} on {host} is already in use; choose another with --port"
+        else:
+            reason = f"cannot listen on {host} port {port}: {exc.strerror or exc}"
+        raise _InputError(reason) from exc
+    with httpd:
+        address, bound_port = str(httpd.server_address[0]), httpd.server_address[1]
+        if not server.is_loopback(address):
+            print(
+                f"plotarmor: warning: {address} is not a loopback address and the UI has no login. "
+                "Anyone who can reach it can read these runs.",
+                file=sys.stderr,
+            )
+        shown = f"[{address}]" if ":" in address else address
+        try:
+            print(f"PlotArmor is running at http://{shown}:{bound_port}/ (Ctrl-C to stop)", flush=True)
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\nStopped.")
+    return 0
