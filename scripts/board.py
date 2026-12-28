@@ -6,7 +6,7 @@
     python3 scripts/board.py list IDEM            # key, status, wave and title
     python3 scripts/board.py ready                # Todo cards whose dependencies are Done
 
-The board is cached for ten minutes. Add --fresh before the command to read it again.
+The board is cached for 30 minutes. Move many cards in one command: all agents share one quota. Add --fresh before the command to read it again.
 """
 
 from __future__ import annotations
@@ -20,43 +20,100 @@ import time
 from pathlib import Path
 from typing import Any
 
-OWNER, NUMBER = "ankush-neatlogs", "1"
-CACHE = Path(tempfile.gettempdir()) / "plotarmor-board.json"
+OWNER, NUMBER = "ankush-neatlogs", 1
+CACHE = Path(tempfile.gettempdir()) / "plotarmor-board-v2.json"
 KEY = re.compile(r"\[([A-Z0-9-]+)\]")
+# `gh project` asks for every field of every card, and all agents share one hourly quota. These
+# queries ask for what is needed, and changes go out many at a time.
+BATCH = 20
+LIST = """query($owner: String!, $number: Int!, $after: String) { user(login: $owner) {
+  projectV2(number: $number) { id
+    field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } }
+    items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id
+      content { ... on DraftIssue { title } ... on Issue { title } }
+      status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+      wave: fieldValueByName(name: "Wave") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+      dependency: fieldValueByName(name: "Dependency") { ... on ProjectV2ItemFieldTextValue { text } }
+    } } } } }"""
+CARD = "node(id: %s) { ... on ProjectV2Item { content { ... on DraftIssue { id title body } } } }"
 
 
-def gh(*args: str) -> str:
-    done = subprocess.run(("gh", *args), capture_output=True, text=True)
+def graphql(query: str, **variables: Any) -> dict[str, Any]:
+    body = json.dumps({"query": query, "variables": variables})
+    done = subprocess.run(
+        ("gh", "api", "graphql", "--input", "-"), input=body, capture_output=True, text=True
+    )
     if done.returncode:
-        raise SystemExit(f"gh {args[0]} {args[1]}: {done.stderr.strip()}")
-    return done.stdout
-
-
-def project(command: str, *args: str) -> Any:
-    return json.loads(gh("project", command, NUMBER, "--owner", OWNER, "--format", "json", *args))
+        raise SystemExit(f"GitHub: {done.stderr.strip()}")
+    return json.loads(done.stdout)["data"]
 
 
 def load(fresh: bool) -> dict[str, Any]:
-    if fresh or not CACHE.exists() or time.time() - CACHE.stat().st_mtime > 600:
-        items = project("item-list", "--limit", "2000")["items"]
-        status = next(f for f in project("field-list", "--limit", "50")["fields"] if f["name"] == "Status")
-        board = {"project": project("view")["id"], "status": status, "items": items}
-        part = CACHE.with_name(f"{CACHE.name}.{time.time_ns()}")
-        part.write_text(json.dumps(board))
-        part.replace(CACHE)
+    if fresh or not CACHE.exists() or time.time() - CACHE.stat().st_mtime > 1800:
+        items: list[dict[str, Any]] = []
+        after = None
+        while True:
+            found = graphql(LIST, owner=OWNER, number=NUMBER, after=after)["user"]["projectV2"]
+            for node in found["items"]["nodes"]:
+                item = {"id": node["id"], "title": (node["content"] or {}).get("title", "")}
+                for name, part in (("status", "name"), ("wave", "name"), ("dependency", "text")):
+                    item[name] = (node[name] or {}).get(part)
+                items.append(item)
+            if not found["items"]["pageInfo"]["hasNextPage"]:
+                break
+            after = found["items"]["pageInfo"]["endCursor"]
+        save({"project": found["id"], "status": found["field"], "items": items})
     return json.loads(CACHE.read_text())
+
+
+def save(board: dict[str, Any]) -> None:
+    part = CACHE.with_name(f"{CACHE.name}.{time.time_ns()}")
+    part.write_text(json.dumps(board))
+    part.replace(CACHE)
 
 
 def cards(board: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {found[1]: item for item in board["items"] if (found := KEY.match(item["title"]))}
 
 
-def read_item(item_id: str) -> dict[str, str]:
-    """The card as it is now, because another agent may have changed it since the cache was made."""
-    query = """query($id: ID!) { node(id: $id) { ... on ProjectV2Item { content {
-        ... on DraftIssue { id title body } } } } }"""
-    answer = json.loads(gh("api", "graphql", "-f", f"query={query}", "-f", f"id={item_id}"))
-    return answer["data"]["node"]["content"]
+def batches(keys: list[str]) -> list[list[str]]:
+    return [keys[i : i + BATCH] for i in range(0, len(keys), BATCH)]
+
+
+def read_cards(known: dict[str, dict[str, Any]], keys: list[str]) -> dict[str, dict[str, str]]:
+    """The cards as they are now, because another agent may have changed them since the last load."""
+    out = {}
+    for some in batches(keys):
+        parts = [f"c{i}: " + CARD % json.dumps(known[key]["id"]) for i, key in enumerate(some)]
+        found = graphql("query { " + " ".join(parts) + " }")
+        out |= {key: found[f"c{i}"]["content"] for i, key in enumerate(some)}
+    return out
+
+
+def move_cards(board: dict[str, Any], keys: list[str], option: dict[str, str], note: str | None) -> None:
+    known = cards(board)
+    now = read_cards(known, keys) if note else {}
+    for some in batches(keys):
+        parts = []
+        for i, key in enumerate(some):
+            values = {"projectId": board["project"], "itemId": known[key]["id"]}
+            fields = ", ".join(f"{name}: {json.dumps(value)}" for name, value in values.items())
+            parts.append(
+                f"m{i}: updateProjectV2ItemFieldValue(input: {{{fields}, "
+                f"fieldId: {json.dumps(board['status']['id'])}, "
+                f"value: {{singleSelectOptionId: {json.dumps(option['id'])}}}}}) {{ clientMutationId }}"
+            )
+            if note:
+                body = json.dumps(f"{now[key]['body'].rstrip()}\n\n{note}\n", ensure_ascii=False)
+                parts.append(
+                    f"n{i}: updateProjectV2DraftIssue(input: {{draftIssueId: "
+                    f"{json.dumps(now[key]['id'])}, body: {body}}}) {{ clientMutationId }}"
+                )
+        graphql("mutation { " + " ".join(parts) + " }")
+        for key in some:
+            known[key]["status"] = option["name"]
+            print(key, option["name"], sep=" -> ")
+    save(board)
 
 
 def main() -> None:
@@ -79,8 +136,7 @@ def main() -> None:
         if unknown:
             raise SystemExit(f"no such card: {', '.join(unknown)}")
     if args.command == "show":
-        for key in args.keys:
-            now = read_item(known[key]["id"])
+        for key, now in read_cards(known, args.keys).items():
             print(f"{now['title']}  ({known[key].get('status')})\n{now['body']}\n{'-' * 60}")
     elif args.command == "list":
         for key, card in sorted(known.items()):
@@ -97,18 +153,11 @@ def main() -> None:
             if not needs & waiting:
                 print(key, card.get("wave"), KEY.sub("", card["title"]).strip(), sep=" | ")
     else:
-        status = board["status"]
-        option = next((o["id"] for o in status["options"] if o["name"].lower() == args.status.lower()), None)
+        options = board["status"]["options"]
+        option = next((o for o in options if o["name"].lower() == args.status.lower()), None)
         if option is None:
-            raise SystemExit(f"status is one of: {', '.join(o['name'] for o in status['options'])}")
-        for key in args.keys:
-            if args.note:
-                now = read_item(known[key]["id"])
-                body = f"{now['body'].rstrip()}\n\n{args.note}\n"
-                gh("project", "item-edit", "--id", now["id"], "--title", now["title"], "--body", body)
-            gh("project", "item-edit", "--id", known[key]["id"], "--project-id", board["project"],
-               "--field-id", status["id"], "--single-select-option-id", option)
-            print(key, args.status, sep=" -> ")
+            raise SystemExit(f"status is one of: {', '.join(o['name'] for o in options)}")
+        move_cards(board, args.keys, option, args.note)
 
 
 if __name__ == "__main__":

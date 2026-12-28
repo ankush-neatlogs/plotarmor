@@ -103,7 +103,7 @@ MAX_DEPTH = 100
 MAX_RECORDS = 1_000
 MAX_INT = 2**53 - 1  # the largest whole number that JavaScript, and so the UI, reads exactly
 
-_NAME = re.compile(r"[a-z][a-z0-9_]*")
+_NAME = re.compile(r"[A-Za-z0-9_-]+")  # no dot: a path in evidence is split on dots
 
 
 # --- Run -------------------------------------------------------------------------------------
@@ -471,7 +471,7 @@ def _text(value: Any, where: str) -> str:
 
 def _name(value: Any, where: str) -> str:
     if not isinstance(value, str) or not _NAME.fullmatch(value):
-        raise ContractError(where, "must be lower case letters, digits and underscores")
+        raise ContractError(where, "must be letters, digits, _ and -")
     return value
 
 

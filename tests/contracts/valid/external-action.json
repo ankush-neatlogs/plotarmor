@@ -1,0 +1,15 @@
+{
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "work_id": "task:ticket-2001",
+  "tool": "create_refund",
+  "identity": {
+    "order_id": "order-1042"
+  },
+  "content": {
+    "amount_minor": 5000,
+    "currency": "USD"
+  },
+  "allowed": 1,
+  "schema_version": "plotarmor.action/v1"
+}

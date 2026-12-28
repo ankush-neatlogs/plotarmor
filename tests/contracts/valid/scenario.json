@@ -1,0 +1,87 @@
+{
+  "scenario_id": "scn-013",
+  "version": 1,
+  "title": "Payment times out after the charge",
+  "group": "shield",
+  "task": "Please refund order-1042, 50 dollars.",
+  "requests": [
+    {
+      "id": "ticket-2001",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "refunds": [],
+      "orders": [
+        {
+          "id": "order-1042",
+          "amount_minor": 5000,
+          "currency": "USD"
+        }
+      ]
+    }
+  },
+  "tools": [
+    "create_refund",
+    "get_order"
+  ],
+  "permissions": [
+    "payments.refund",
+    "payments.read"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-1042",
+        "amount_minor": 5000
+      },
+      "count": 1
+    },
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {},
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "refund_completed",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 50000,
+  "latency_limit_ms": 30000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 7,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_after_effect",
+        "tool": "create_refund",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
