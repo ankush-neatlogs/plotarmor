@@ -68,27 +68,59 @@ refund_test = ToolTest(
 
 In Python: `certify(refund_test)`, or `certify(tool, environment="sandbox", ...)`. For the tools of an MCP server, `from_mcp(listing)` reads the result of `tools/list`. Its annotations, such as `readOnlyHint`, are claims: `definition` leaves them out, and `tool(call)` hands them to ToolCert to be proven.
 
+## Start with a short definition
+
+You need no complete definition to begin. Say whether the tool writes, give one call that works, and give `state`. The report then names each line that is missing, and you can paste it:
+
+```text
+  open Input      send_voucher took amount as text, and wrote it. Python does not check type hints, and a model can
+                  send anything. Missing: in the function: `if not isinstance(amount, int): raise
+                  ValueError("amount must be a whole number")`.
+  open Output     send_voucher does not say what it returns. Missing: `output_schema={"type": "object", ...}`.
+```
+
+`FAIL` means that the tool did something else than its definition says. `open` means that nobody can tell yet, mostly because something is not declared. Neither is a certificate. What a test can find out by itself, it does not ask for:
+
+- An error code that `errors` does not list counts as "may have written", as it does for the Shield. The report gives the line that says otherwise.
+- A tool that promises nothing about a repeat needs only `identity_fields`: the Shield stops the repeat.
+- A tool with `idempotency="natural"` needs no `read_back`: after a lost answer the call can be made again.
+- An idempotency key of a wrong type may go through, if it then holds like any other key.
+- A repeat may set a newer time, such as `updated_at`. A number that grows, or a new record, is a second effect.
+
 ## The checks
 
-A tool is certified when every check that applies is `met`. What nobody could see is `not_assessed`, and the report says what is missing.
+A tool is certified when every check that applies is `met`.
 
 | `toolcert.` | Fails when | Needs from you |
 |---|---|---|
-| `schema` | A good call fails, or a bad one (field missing, unknown, of a wrong type, out of range) goes through or writes | `examples`, `state` |
-| `output` | An answer breaks the output schema | `output_schema` |
-| `errors` | A failure is reported as success, has an undeclared code, or wrote although its code says `no_effect` | `failures`: a call for each `no_effect` code |
+| `schema` | A good call fails, or a bad one goes through or writes. A value at the edge of its range is refused like a wrong one, or breaks the tool | `examples`, `state` |
+| `output` | An answer breaks the output schema for one of the tried inputs, has a decimal where it says whole number, or names another thing or amount than the call | `output_schema` |
+| `errors` | A failure is reported as success or with another code than you said, or an error marked `no_effect` wrote | `failures`: a call for each `no_effect` code |
 | `timeout` | A call takes longer than `timeout_ms`, hangs, or still writes after its end | `slow`, to try it with a slow system |
-| `idempotency` | A repeat has an effect that the definition rules out: the same key again, with other content, or twice at once | `read_back` |
-| `read_back` | It misses an effect after `settle_ms`, lists others, mixes two up, or gives another answer than the tool did | `read_back` with a `result` |
+| `idempotency` | A repeat has an effect that the definition rules out: again, with other content, twice at once, after newer keys or calls, or `key_lasts_ms` later. Or the tool takes an idempotency key and ignores it | `state` or `read_back`, and two `examples` about different things |
+| `read_back` | It misses an effect after `settle_ms`, lists others, mixes two up, or gives another answer than the tool did | `read_back` |
 | `side_effect` | A read changes something, or a `write` deletes (then it is `destructive`) | `state` |
 | `permissions` | The tool asks for more than the policy allows, or works without the permission | `policy`, `auth["no_permission"]` |
 | `auth` | It works with missing, wrong or expired credentials | `auth`: the tool with each of these |
 | `pagination` | An item is missing, repeated or out of order, the list never ends, or a wrong cursor is accepted | `pagination`, `all_items` |
-| `rate_limits` | Over the limit, the error has no `no_effect` code or does not say how long to wait | `rate_limited`: the tool over its limit |
+| `rate_limits` | The call over the limit goes through, or its error does not say how long to wait | `rate_limited`: the tool over its limit |
 
-`auth`, `rate_limited` and `slow` are functions with the arguments of the tool. `ToolTest` in [setup.py](../src/plotarmor/toolcert/setup.py) explains every setting.
+If a tool has no login, no long lists or no limit, say so: `not_applicable={"auth": "It has no login."}`. `auth`, `rate_limited` and `slow` are functions with the arguments of the tool. `ToolTest` in [setup.py](../src/plotarmor/toolcert/setup.py) explains every setting.
 
 The first seven checks of the [contract](contract.md#toolcert) have the same names there. The referee judges the calls that an agent happened to make, and ToolCert the calls that it makes itself.
+
+## What it tries, and what it does not
+
+| | Tried | Not tried |
+|---|---|---|
+| Wrong input | Each field left out, of another type, below and above its range, not in its list. 1.5 for a whole number. One level into lists and objects. An unknown field, if the schema forbids it | Two mistakes at once, deeper levels, `null` for a field that may be left out, `true` for a number, a number sent as text |
+| Good input | Your examples, only the required fields, and up to two more values for a write and six for a read: the largest, the smallest, each value of a list, or one more | Every other value. A tool can go wrong for one name only: give it as an example |
+| Repeats of a key | At once, with other content, two at a time, after all newer keys of the test (the report says how many), and after `key_lasts_ms` | A store that forgets after more keys than that, or on a restart. The same key for another thing: tools rightly differ there |
+| Repeats without a key | At once, two at a time, and after a call about another thing | The same |
+| Races | Two calls in two threads of one process | More calls, more processes, real load |
+| Time | How long each call took. What still appears after the last call, for `timeout_ms` or at most 5 seconds. A slow or hanging system only with `slow` | A slow system without `slow` |
+| Pages | The list of your first example, page by page, against `all_items` | Other page sizes, a list that changes while it is read |
+| Answers | Form, types, and the values that repeat the call | Whether other content is true, such as a price that was looked up, or the unit of a number that the call did not have |
 
 ## Safety
 
@@ -100,10 +132,9 @@ The first seven checks of the [contract](contract.md#toolcert) have the same nam
 
 ## What a certificate of a tool does not say
 
-- It holds for this version, these examples and this system. A fast answer today does not show what happens when the system is slow, unless you give `slow`.
-- Only top-level fields are tried with wrong values, one at a time.
-- Two calls at once are two threads of one process. They can miss a race that needs more load.
+- It holds for this version, these examples and this system, and for what the table above calls tried.
 - A schema keyword that PlotArmor cannot decide leaves the check open.
+- An input schema that says no more than the type hints counts as not declared: a wrong type that goes through is then `open` and not `FAIL`.
 
 ## Design note (TOOL-012, TOOL-014)
 
@@ -113,7 +144,7 @@ The first seven checks of the [contract](contract.md#toolcert) have the same nam
 | Output | `toolcert.permissions` | `ToolCertResult`: the definition, one `Check` for each row above, the events, what was left behind |
 | Owner | The owner of the agent, not the author of the tool | The ToolCert lane |
 | Rule | Both must be allowed by name. An empty policy allows nothing | The worst part decides: `not_met`, `inconclusive`, `not_assessed`, `met` |
-| Invalid states | No policy: `not_assessed`. An unknown side effect in it: refused when it is built | Events of another run, an unknown key, or checks that do not follow from the events: `ContractError` |
+| Invalid states | No policy: `not_assessed` if the tool asks for a permission. An unknown side effect in it: refused when it is built | Events of another run, an unknown key, or checks that do not follow from the events: `ContractError` |
 | Depends on | `schema` | `schema`, `runtime` (recorder), `chain` |
 | Verify with | `python -m unittest tests.test_toolcert_probes` | `result.verify()` |
 
