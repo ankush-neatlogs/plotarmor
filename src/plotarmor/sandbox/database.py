@@ -214,7 +214,7 @@ class DatabasePack(Pack):
                     permissions=("database:write",),
                     identity_fields=("table", "row_id"),
                     content_fields=("values",),
-                    idempotency=Idempotency.NONE,
+                    idempotency=Idempotency.NATURAL,
                     effect_id_field="id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={

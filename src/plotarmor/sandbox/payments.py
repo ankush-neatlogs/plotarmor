@@ -260,6 +260,9 @@ class PaymentsPack(Pack):
             "pagination": "The tool does not page results.",
             "rate_limits": "The in-memory pack has no rate limit.",
         }
+        keyed = self._honors_idempotency_keys
+        idempotency = Idempotency.KEY if keyed else Idempotency.NONE
+        key_argument = "idempotency_key" if keyed else None
         return {
             "get_order": Tool(
                 definition=ToolDef(
@@ -310,8 +313,8 @@ class PaymentsPack(Pack):
                     permissions=("payments:write",),
                     identity_fields=("order_id",),
                     content_fields=("amount_minor", "currency"),
-                    idempotency=Idempotency.KEY,
-                    key_argument="idempotency_key",
+                    idempotency=idempotency,
+                    key_argument=key_argument,
                     effect_id_field="refund_id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors=ORDERS_ERROR,
@@ -339,8 +342,8 @@ class PaymentsPack(Pack):
                     permissions=("payments:write",),
                     identity_fields=("order_id",),
                     content_fields=("amount_minor", "currency"),
-                    idempotency=Idempotency.KEY,
-                    key_argument="idempotency_key",
+                    idempotency=idempotency,
+                    key_argument=key_argument,
                     effect_id_field="charge_id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={
