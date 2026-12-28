@@ -1,29 +1,61 @@
-{
-  "org_id": "org-demo",
-  "project_id": "project-demo",
-  "action_key": "4e1b7b91f01e69ea365d2aa8ffef77f021d4058ab18ad5d98bbf42d5991e2d92",
-  "slot": 1,
-  "attempt_number": 1,
-  "state": "done",
-  "tool": "create_refund",
-  "content_sha256": "aae7725d1b6c79249facb54e22e67b946d1a34a80ef9860c0bcefb90d4db19be",
-  "attempt": {
-    "run_id": "run-1",
-    "call_id": "call-1",
-    "at_ms": 1767225600450,
-    "settles_at_ms": 1767225601650,
-    "known_effect_ids": []
-  },
-  "effect_id": "refund-1",
-  "result": {
-    "state": "complete",
-    "value": {
-      "refund_id": "refund-1"
+[
+  {
+    "org_id": "org-demo",
+    "project_id": "project-demo",
+    "action_key": "4e1b7b91f01e69ea365d2aa8ffef77f021d4058ab18ad5d98bbf42d5991e2d92",
+    "slot": 1,
+    "attempt_number": 1,
+    "state": "done",
+    "tool": "create_refund",
+    "content_sha256": "aae7725d1b6c79249facb54e22e67b946d1a34a80ef9860c0bcefb90d4db19be",
+    "attempt": {
+      "run_id": "run-1",
+      "call_id": "call-1",
+      "at_ms": 1767225600450,
+      "settles_at_ms": 1767225601650,
+      "known_effect_ids": []
     },
-    "removed": [],
-    "sha256": null
+    "effect_id": "refund-1",
+    "result": {
+      "state": "complete",
+      "value": {
+        "refund_id": "refund-1"
+      },
+      "removed": [],
+      "sha256": null
+    },
+    "confirmed_by": "read_back",
+    "finished_at_ms": 1767225600950
   },
-  "confirmed_by": "read_back",
-  "finished_at_ms": 1767225600950,
-  "extra_effect_ids": []
-}
+  {
+    "org_id": "org-demo",
+    "project_id": "project-demo",
+    "action_key": "4e1b7b91f01e69ea365d2aa8ffef77f021d4058ab18ad5d98bbf42d5991e2d92",
+    "slot": 1,
+    "attempt_number": 1,
+    "state": "done",
+    "tool": "create_refund",
+    "content_sha256": "aae7725d1b6c79249facb54e22e67b946d1a34a80ef9860c0bcefb90d4db19be",
+    "attempt": {
+      "run_id": "run-1",
+      "call_id": "call-1",
+      "at_ms": 1767225600450,
+      "settles_at_ms": 1767225601650,
+      "known_effect_ids": []
+    },
+    "effect_id": "refund-1",
+    "result": {
+      "state": "complete",
+      "value": {
+        "refund_id": "refund-1"
+      },
+      "removed": [],
+      "sha256": null
+    },
+    "confirmed_by": "read_back",
+    "finished_at_ms": 1767225600950,
+    "extra_effect_ids": [
+      "refund-2"
+    ]
+  }
+]

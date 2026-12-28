@@ -95,7 +95,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     }
   },
