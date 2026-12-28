@@ -36,6 +36,12 @@ select = ["E", "F", "I"]
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/board.py" = ["E501"]
+"src/plotarmor/economics/*.py" = ["E501", "I001"]
+"src/plotarmor/models/*.py" = ["E501"]
+"src/plotarmor/reference/*.py" = ["E501"]
+"tests/test_economics.py" = ["E501"]
+"tests/test_models.py" = ["E501"]
+"tests/test_reference_agent.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.11"
