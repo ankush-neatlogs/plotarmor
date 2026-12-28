@@ -239,10 +239,14 @@ class EffectsRead(Record):
     """All effects of `tools` that belong to this run's work, read from the target system itself.
 
     A write tool that no such event names was not read back, which is not the same as no effects.
+
+    With `before_run` it is the opposite: what the target system held for the things that were
+    requested, read before the first call to these tools. None of it is an effect of this run.
     """
 
     tools: tuple[ToolName, ...]
     effects: tuple[Effect, ...]
+    before_run: bool = False
     kind: Literal["effects_read"] = "effects_read"
 
     def validate(self) -> None:

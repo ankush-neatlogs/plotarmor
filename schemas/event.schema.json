@@ -235,6 +235,9 @@
             "$ref": "#/$defs/Effect"
           }
         },
+        "before_run": {
+          "type": "boolean"
+        },
         "kind": {
           "enum": [
             "effects_read"
