@@ -104,6 +104,7 @@ class ImportContext:
     run: RunContext
     source_name: str = "source"
     mapping: Mapping[str, str] | None = None
+    trace_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.run, RunContext):
@@ -112,6 +113,10 @@ class ImportContext:
             raise ValueError("source_name must be a non-empty string")
         if self.mapping is not None and not isinstance(self.mapping, Mapping):
             raise ValueError("mapping must be a mapping of source paths to field names")
+        if self.trace_id is not None and (
+            not isinstance(self.trace_id, str) or not self.trace_id.strip()
+        ):
+            raise ValueError("trace_id must be a non-empty string or None")
 
 
 @dataclass(frozen=True, slots=True)

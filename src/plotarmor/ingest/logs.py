@@ -499,8 +499,18 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                         f"request {index} is invalid: {exc}",
                         ref.with_path(f"{requests_key or 'requests'}[{index}]"),
                     )
-            col.requests_seen = True
-            col.requests.append(RawRequests(tuple(requests), ref))
+            if requests:
+                col.requests_seen = True
+                col.requests.append(RawRequests(tuple(requests), ref))
+            elif not parsed_requests:
+                col.requests_seen = True
+                col.requests.append(RawRequests((), ref))
+            else:
+                col.problem(
+                    "invalid_requests",
+                    "requests record has no valid items; requests stay unknown",
+                    ref,
+                )
             continue
 
         if kind in _EFFECTS_KINDS:

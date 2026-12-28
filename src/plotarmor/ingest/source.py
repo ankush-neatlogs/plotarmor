@@ -9,6 +9,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from plotarmor.contract import MAX_DEPTH
+
 from .types import Place, Ref
 
 
@@ -120,6 +122,13 @@ def json_error_place(text: str, error: json.JSONDecodeError, path: str = "$") ->
     return Place(max(1, error.lineno), max(1, error.colno), path)
 
 
+class JsonDepthError(Exception):
+    """The JSON nesting is deeper than the importer can walk safely."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"JSON value at {path} is nested more than {MAX_DEPTH} levels deep")
+
+
 class _JsonScanner:
     """Record the exact slices of each JSON value. The input must already be valid JSON."""
 
@@ -129,7 +138,7 @@ class _JsonScanner:
         self.spans: dict[str, tuple[int, int]] = {}
 
     def run(self) -> dict[str, tuple[int, int]]:
-        self._value("$")
+        self._value("$", 0)
         self._skip()
         if self.index != len(self.text):
             raise ValueError("trailing text")
@@ -140,23 +149,25 @@ class _JsonScanner:
         while self.index < len(text) and text[self.index] in " \t\r\n":
             self.index += 1
 
-    def _value(self, path: str) -> None:
+    def _value(self, path: str, depth: int) -> None:
+        if depth > MAX_DEPTH:
+            raise JsonDepthError(path)
         self._skip()
         start = self.index
         if self.index >= len(self.text):
             raise ValueError("unexpected end")
         char = self.text[self.index]
         if char == "{":
-            self._object(path)
+            self._object(path, depth)
         elif char == "[":
-            self._array(path)
+            self._array(path, depth)
         elif char == '"':
             self._string()
         else:
             self._atom()
         self.spans[path] = (start, self.index)
 
-    def _object(self, path: str) -> None:
+    def _object(self, path: str, depth: int) -> None:
         self.index += 1
         self._skip()
         if self.text[self.index] == "}":
@@ -171,7 +182,7 @@ class _JsonScanner:
             if self.text[self.index] != ":":
                 raise ValueError("missing colon")
             self.index += 1
-            self._value(f"{path}.{key}")
+            self._value(f"{path}.{key}", depth + 1)
             self._skip()
             char = self.text[self.index]
             if char == ",":
@@ -182,7 +193,7 @@ class _JsonScanner:
                 return
             raise ValueError("bad object")
 
-    def _array(self, path: str) -> None:
+    def _array(self, path: str, depth: int) -> None:
         self.index += 1
         self._skip()
         if self.text[self.index] == "]":
@@ -190,7 +201,7 @@ class _JsonScanner:
             return
         index = 0
         while True:
-            self._value(f"{path}[{index}]")
+            self._value(f"{path}[{index}]", depth + 1)
             index += 1
             self._skip()
             char = self.text[self.index]

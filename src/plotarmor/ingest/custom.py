@@ -31,7 +31,7 @@ from .model import (
     parse_request,
     parse_timestamp_ms,
 )
-from .source import SourceText, json_spans, raw_ref, sha256_text
+from .source import JsonDepthError, SourceText, json_spans, raw_ref, sha256_text
 from .types import Capability, Place, Ref
 
 CUSTOM_TARGETS = frozenset(
@@ -226,7 +226,11 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
             Ref(source.source_name, place, source.whole_hash),
         )
         return col
-    spans = json_spans(source.text)
+    try:
+        spans = json_spans(source.text)
+    except JsonDepthError as exc:
+        spans = {}
+        col.problem("too_deep", f"{exc}; source references use the whole source", source.ref)
     if isinstance(document, list):
         records: list[tuple[Any, str, Ref]] = []
         for index, item in enumerate(document):
@@ -587,8 +591,18 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                         f"request {index} is invalid: {exc}",
                         _field_ref(ref, paths, "requests").with_path(f"[{index}]"),
                     )
-            col.requests_seen = True
-            col.requests.append(RawRequests(tuple(requests), ref))
+            if requests:
+                col.requests_seen = True
+                col.requests.append(RawRequests(tuple(requests), ref))
+            elif not parsed_requests:
+                col.requests_seen = True
+                col.requests.append(RawRequests((), ref))
+            else:
+                col.problem(
+                    "invalid_requests",
+                    "requests record has no valid items; requests stay unknown",
+                    ref,
+                )
             continue
 
         if kind == "effects_read":

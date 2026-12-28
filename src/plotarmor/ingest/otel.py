@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from plotarmor.contract import MAX_INT, ContractError, loads
+from plotarmor.contract import MAX_DEPTH, MAX_INT, ContractError, loads
 from plotarmor.schema import ResultStatus, Role
 
 from .model import (
@@ -25,7 +25,7 @@ from .model import (
     parse_metric,
     parse_otlp_ns,
 )
-from .source import SourceText, json_spans, raw_ref, sha256_text
+from .source import JsonDepthError, SourceText, json_spans, raw_ref, sha256_text
 from .types import Capability, Ref
 
 _OTLP_KEYS = ("resourceSpans", "resource_spans")
@@ -88,7 +88,10 @@ def _ref_for(source: SourceText, spans: dict[str, tuple[int, int]], path: str) -
     return raw_ref(source.text, spans, path, source)
 
 
-def _any_value(value: Any, ref: Ref, col: Collector) -> Any:
+def _any_value(value: Any, ref: Ref, col: Collector, depth: int = 0) -> Any:
+    if depth > MAX_DEPTH:
+        col.problem("too_deep", "attribute value is nested more than 100 levels deep; ignored", ref)
+        return _INVALID
     if not isinstance(value, dict):
         col.problem("malformed_attribute", "attribute value must be an object", ref)
         return _INVALID
@@ -140,7 +143,7 @@ def _any_value(value: Any, ref: Ref, col: Collector) -> Any:
                 return _INVALID
             out = []
             for index, item in enumerate(values):
-                parsed = _any_value(item, ref.with_path(f"{name}.values[{index}]"), col)
+                parsed = _any_value(item, ref.with_path(f"{name}.values[{index}]"), col, depth + 1)
                 if parsed is not _INVALID:
                     out.append(parsed)
             return out
@@ -156,7 +159,7 @@ def _any_value(value: Any, ref: Ref, col: Collector) -> Any:
                 if not isinstance(item, dict) or not isinstance(item.get("key"), str):
                     col.problem("malformed_attribute", "attribute list entry needs a text key", ref)
                     continue
-                parsed = _any_value(item.get("value"), ref.with_path(f"{name}.values[{index}]"), col)
+                parsed = _any_value(item.get("value"), ref.with_path(f"{name}.values[{index}]"), col, depth + 1)
                 if parsed is not _INVALID:
                     mapping[item["key"]] = parsed
             return mapping
@@ -263,22 +266,26 @@ def _time_field(span: dict[str, Any], names: tuple[str, ...], ref: Ref, col: Col
     return None
 
 
-def _status_info(span: dict[str, Any]) -> tuple[bool, str]:
+def _status_info(span: dict[str, Any]) -> tuple[bool, bool, str]:
     status = span.get("status")
     if not isinstance(status, dict):
-        return False, ""
+        return False, False, ""
     code = status.get("code")
     message = _nonempty_str(status.get("message")) or ""
     error = False
+    ok = False
     if isinstance(code, bool):
         pass
     elif isinstance(code, int):
         error = code == 2
+        ok = code == 1
     elif isinstance(code, str):
         upper = code.strip().upper()
         if upper in ("2", "STATUS_CODE_ERROR", "ERROR"):
             error = True
-    return error, message
+        elif upper in ("1", "STATUS_CODE_OK", "OK"):
+            ok = True
+    return error, ok, message
 
 
 def _classify(attrs: dict[str, Any], op: str | None) -> str:
@@ -357,6 +364,40 @@ def _parse_message_object(
     )
 
 
+_TOOL_CALL_TYPES = {"tool_call", "tool_use", "function_call", "function"}
+
+
+def _collect_tool_call_ids(value: Any) -> list[str]:
+    found: list[str] = []
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    visited = 0
+    while stack and visited < 20_000:
+        item, depth = stack.pop()
+        visited += 1
+        if depth > MAX_DEPTH:
+            continue
+        if isinstance(item, str):
+            stripped = item.strip()
+            if stripped.startswith(("{", "[")):
+                try:
+                    parsed = loads(item)
+                except ContractError:
+                    continue
+                stack.append((parsed, depth + 1))
+        elif isinstance(item, dict):
+            kind = item.get("type") or item.get("kind")
+            if isinstance(kind, str) and kind.strip().lower() in _TOOL_CALL_TYPES:
+                raw_id = item.get("id") or item.get("tool_call_id") or item.get("call_id")
+                if isinstance(raw_id, str) and raw_id.strip():
+                    found.append(raw_id.strip())
+            for child in reversed(list(item.values())):
+                stack.append((child, depth + 1))
+        elif isinstance(item, (list, tuple)):
+            for child in reversed(item):
+                stack.append((child, depth + 1))
+    return list(dict.fromkeys(found))
+
+
 def _parse_messages_value(
     value: Any,
     direction: str,
@@ -366,15 +407,16 @@ def _parse_messages_value(
     ref: Ref,
     col: Collector,
     clipped: bool = False,
-) -> list[RawMessage]:
+) -> tuple[list[RawMessage], list[str]]:
     value = _parse_embedded_field(value, field_name, ref, col)
+    tool_ids = _collect_tool_call_ids(value) if direction == "output" else []
     if isinstance(value, dict):
         items = [value]
     elif isinstance(value, list):
         items = value
     else:
         col.problem("malformed_message", f"{field_name} must be a list of messages", ref.with_path(field_name))
-        return []
+        return [], tool_ids
     out: list[RawMessage] = []
     for index, item in enumerate(items):
         message = _parse_message_object(
@@ -387,7 +429,7 @@ def _parse_messages_value(
         )
         if message is not None:
             out.append(message)
-    return out
+    return out, tool_ids
 
 
 def _event_time(event: dict[str, Any], ref: Ref, col: Collector) -> int | None:
@@ -401,43 +443,43 @@ def _event_time(event: dict[str, Any], ref: Ref, col: Collector) -> int | None:
     return ns_to_ms(nanoseconds)
 
 
-def _span_messages(entry: _SpanEntry, col: Collector) -> None:
+def _span_messages(entry: _SpanEntry, col: Collector) -> list[str]:
     attrs = entry.attrs
     raw_events = entry.span.get("events")
+    chosen_ids: list[str] = []
     name, value = _first_attr(attrs, "gen_ai.input.messages", "gen_ai.input_messages")
     if name is not None:
-        col.messages.extend(
-            _parse_messages_value(
-                value,
-                "input",
-                entry.span_key,
-                entry.start_ms,
-                name,
-                entry.ref,
-                col,
-                entry.clipped,
-            )
+        messages, _ = _parse_messages_value(
+            value,
+            "input",
+            entry.span_key,
+            entry.start_ms,
+            name,
+            entry.ref,
+            col,
+            entry.clipped,
         )
+        col.messages.extend(messages)
     name, value = _first_attr(attrs, "gen_ai.output.messages", "gen_ai.output_messages")
     if name is not None:
         at_ms = entry.end_ms
-        col.messages.extend(
-            _parse_messages_value(
-                value,
-                "output",
-                entry.span_key,
-                at_ms,
-                name,
-                entry.ref,
-                col,
-                entry.clipped,
-            )
+        messages, tool_ids = _parse_messages_value(
+            value,
+            "output",
+            entry.span_key,
+            at_ms,
+            name,
+            entry.ref,
+            col,
+            entry.clipped,
         )
+        col.messages.extend(messages)
+        chosen_ids.extend(tool_ids)
     if raw_events is None:
-        return
+        return list(dict.fromkeys(chosen_ids))
     if not isinstance(raw_events, list):
         col.problem("malformed_event", "span events must be a list", entry.ref.with_path("events"))
-        return
+        return list(dict.fromkeys(chosen_ids))
     for index, event in enumerate(raw_events):
         event_ref = entry.ref.with_path(f"events[{index}]")
         if not isinstance(event, dict):
@@ -476,6 +518,8 @@ def _span_messages(entry: _SpanEntry, col: Collector) -> None:
         if marker and not entry.clipped:
             col.problem("clipped_value", "message content contains a clipping marker", event_ref)
         at_ms = _event_time(event, event_ref, col)
+        if role is Role.AGENT:
+            chosen_ids.extend(_collect_tool_call_ids(content))
         col.messages.append(
             RawMessage(
                 message_id=f"{entry.span_key}:event:{index}",
@@ -488,6 +532,7 @@ def _span_messages(entry: _SpanEntry, col: Collector) -> None:
                 ref=event_ref,
             )
         )
+    return list(dict.fromkeys(chosen_ids))
 
 
 def _error_from_span(
@@ -495,7 +540,7 @@ def _error_from_span(
     span_status_error: bool,
     status_message: str,
     col: Collector,
-) -> tuple[bool, str, str]:
+) -> tuple[bool, str, str, bool]:
     attrs = entry.attrs
     code_name, raw_code = _first_attr(attrs, "error.type", "error.code")
     message_name, raw_message = _first_attr(attrs, "error.message", "exception.message")
@@ -533,7 +578,7 @@ def _error_from_span(
         col.problem("invalid_error", f"{code_name} must be text", entry.ref.with_path(code_name))
     if message_name is not None and raw_message is not None and not isinstance(raw_message, str):
         col.problem("invalid_error", f"{message_name} must be text", entry.ref.with_path(message_name))
-    return failed, code, message
+    return failed, code, message, exception_found
 
 
 def _result_status(failed: bool, code: str) -> ResultStatus:
@@ -591,7 +636,11 @@ def read_otel(source: SourceText, context: Any) -> Collector:
     if not isinstance(resource_spans, list):
         col.problem("malformed_otlp", "resourceSpans must be a list", source.ref)
         return col
-    spans_map = json_spans(source.text)
+    try:
+        spans_map = json_spans(source.text)
+    except JsonDepthError as exc:
+        spans_map = {}
+        col.problem("too_deep", f"{exc}; source references use the whole source", source.ref)
 
     entries: list[_SpanEntry] = []
     for rs_index, resource_span in enumerate(resource_spans):
@@ -668,6 +717,27 @@ def read_otel(source: SourceText, context: Any) -> Collector:
                     extra.ref,
                 )
     entries = kept
+
+    trace_ids = sorted({entry.trace_id for entry in entries if entry.trace_id is not None})
+    requested_trace = context.trace_id
+    if requested_trace is not None:
+        if requested_trace not in trace_ids:
+            col.problem(
+                "trace_not_found",
+                f"trace id {requested_trace!r} is not in the source; trace ids: {', '.join(trace_ids) or 'none'}",
+                source.ref,
+            )
+            return col
+        entries = [entry for entry in entries if entry.trace_id == requested_trace]
+    elif len(trace_ids) > 1:
+        col.problem(
+            "multiple_traces",
+            "source has more than one trace id: "
+            + ", ".join(trace_ids)
+            + "; set context.trace_id to choose one",
+            source.ref,
+        )
+        return col
 
     for entry in entries:
         entry.attrs = _attributes(entry.span.get("attributes"), entry.ref, col)
@@ -756,8 +826,8 @@ def read_otel(source: SourceText, context: Any) -> Collector:
         if entry.kind == "tool":
             _process_tool(entry, col)
         elif entry.kind == "model":
-            _process_model(entry, col, children_by_parent)
-            _span_messages(entry, col)
+            chosen_ids = _span_messages(entry, col)
+            _process_model(entry, col, children_by_parent, chosen_ids)
         elif entry.kind == "agent":
             if entry.span_key in delegation_agent_keys:
                 _process_agent_delegation(entry, context, col)
@@ -825,8 +895,25 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
             entry.ref,
         )
         return
-    span_status_error, status_message = _status_info(entry.span)
-    failed, error_code, error_message = _error_from_span(entry, span_status_error, status_message, col)
+    span_status_error, span_status_ok, status_message = _status_info(entry.span)
+    result_key_name, result_raw = _first_attr(
+        attrs,
+        "gen_ai.tool.call.result",
+        "gen_ai.tool.result",
+        "gen_ai.tool.call.output",
+        "gen_ai.tool.output",
+    )
+    failed, error_code, error_message, exception_found = _error_from_span(
+        entry, span_status_error, status_message, col
+    )
+    if span_status_ok and exception_found and not span_status_error:
+        col.problem(
+            "conflicting_span_outcome",
+            "span status is OK but it has an exception event; the result is kept and the exception is not imported",
+            entry.ref,
+        )
+        if result_key_name is not None:
+            failed = False
     duration_ms: int | None = None
     end_ms = entry.end_ms
     if entry.start_ns is not None:
@@ -843,13 +930,6 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
             else:
                 duration_ms = difference
     if not failed:
-        result_key_name, result_raw = _first_attr(
-            attrs,
-            "gen_ai.tool.call.result",
-            "gen_ai.tool.result",
-            "gen_ai.tool.call.output",
-            "gen_ai.tool.output",
-        )
         if result_key_name is None:
             col.problem(
                 "missing_tool_result",
@@ -902,6 +982,7 @@ def _process_model(
     entry: _SpanEntry,
     col: Collector,
     children_by_parent: dict[str, list[str]],
+    chosen_ids: list[str],
 ) -> None:
     attrs = entry.attrs
     model_name, model_raw = _first_attr(
@@ -955,7 +1036,7 @@ def _process_model(
             output_tokens=output_tokens,
             cached_input_tokens=cached_tokens,
             cost_microusd=cost,
-            chose=(),
+            chose=tuple(chosen_ids),
             child_call_keys=tuple(children),
             at_ms=entry.start_ms,
             ref=entry.ref,

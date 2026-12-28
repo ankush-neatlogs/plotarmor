@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
-from plotarmor.contract import MAX_INT, ContractError, Effect, Request, canonical_json, loads
+from plotarmor.contract import MAX_DEPTH, MAX_INT, MAX_RECORDS, ContractError, Effect, Request, canonical_json, loads
 from plotarmor.schema import (
     Body,
     Delegation,
@@ -171,25 +172,114 @@ class Collector:
         )
 
 
+def _fallback_signature(value: Any) -> str:
+    """A bounded, deterministic signature for a value that is too deep for JSON text."""
+    digest = hashlib.sha256()
+    stack: list[tuple[str, Any, int]] = [("", value, 0)]
+    visited = 0
+    while stack and visited < 20_000:
+        label, item, depth = stack.pop()
+        visited += 1
+        digest.update(label.encode("utf-8", "replace"))
+        if depth > MAX_DEPTH:
+            digest.update(b"<max_depth>")
+            continue
+        if isinstance(item, dict):
+            digest.update(b"{")
+            keys = list(item.keys())[:MAX_RECORDS]
+            for key in reversed(sorted(keys, key=str)):
+                stack.append((str(key), item[key], depth + 1))
+        elif isinstance(item, (list, tuple)):
+            digest.update(b"[")
+            for index in range(min(len(item), MAX_RECORDS) - 1, -1, -1):
+                stack.append((str(index), item[index], depth + 1))
+        elif isinstance(item, str):
+            digest.update(b"s")
+            digest.update(item.encode("utf-8", "replace"))
+        elif isinstance(item, bool):
+            digest.update(b"t" if item else b"f")
+        elif isinstance(item, (int, float)):
+            digest.update(b"n")
+            digest.update(str(item).encode("ascii", "replace"))
+        elif item is None:
+            digest.update(b"z")
+        else:
+            digest.update(b"?")
+            digest.update(type(item).__name__.encode("ascii", "replace"))
+    return "sha256:" + digest.hexdigest()
+
+
 def content_signature(value: Any) -> str:
     try:
         return canonical_json(value)
     except (TypeError, ValueError, RecursionError):
-        return repr(value)
+        return _fallback_signature(value)
 
 
-def contains_clipped_marker(value: Any, seen: int = 0) -> bool:
-    if isinstance(value, str):
-        lower = value.lower()
-        return any(marker in lower for marker in _CLIP_MARKERS)
-    if isinstance(value, dict):
-        return any(
-            contains_clipped_marker(key, seen) or contains_clipped_marker(item, seen)
-            for key, item in list(value.items())[:200]
-        )
-    if isinstance(value, (list, tuple)):
-        return any(contains_clipped_marker(item, seen) for item in list(value)[:200])
+def contains_clipped_marker(value: Any, max_depth: int = MAX_DEPTH) -> bool:
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    visited = 0
+    while stack and visited < 20_000:
+        item, depth = stack.pop()
+        visited += 1
+        if depth > max_depth:
+            continue
+        if isinstance(item, str):
+            lower = item.lower()
+            if any(marker in lower for marker in _CLIP_MARKERS):
+                return True
+        elif isinstance(item, dict):
+            for key, child in list(item.items())[:200]:
+                if isinstance(key, str):
+                    lower_key = key.lower()
+                    if any(marker in lower_key for marker in _CLIP_MARKERS):
+                        return True
+                stack.append((child, depth + 1))
+        elif isinstance(item, (list, tuple)):
+            for child in list(item)[:200]:
+                stack.append((child, depth + 1))
     return False
+
+
+def exceeds_depth(value: Any, max_depth: int = MAX_DEPTH) -> bool:
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    visited = 0
+    while stack and visited < 20_000:
+        item, depth = stack.pop()
+        visited += 1
+        if depth > max_depth:
+            return True
+        if isinstance(item, dict):
+            stack.extend((child, depth + 1) for child in list(item.values())[:MAX_RECORDS])
+        elif isinstance(item, (list, tuple)):
+            stack.extend((child, depth + 1) for child in list(item)[:MAX_RECORDS])
+    return False
+
+
+_REDACTED_MARKER = re.compile(r"\[redacted[^\]]*\]|<redacted>", re.IGNORECASE)
+
+
+def redaction_paths(value: Any, max_depth: int = MAX_DEPTH) -> tuple[str, ...]:
+    found: list[str] = []
+    stack: list[tuple[Any, str, int]] = [(value, "", 0)]
+    visited = 0
+    while stack and visited < 20_000:
+        item, path, depth = stack.pop()
+        visited += 1
+        if depth > max_depth:
+            continue
+        if isinstance(item, str):
+            if _REDACTED_MARKER.search(item):
+                found.append(path)
+        elif isinstance(item, dict):
+            for key, child in list(item.items())[:MAX_RECORDS]:
+                child_path = f"{path}.{key}" if path else str(key)
+                stack.append((child, child_path, depth + 1))
+        elif isinstance(item, (list, tuple)):
+            for index, child in enumerate(list(item)[:MAX_RECORDS]):
+                child_path = f"{path}.{index}" if path else str(index)
+                stack.append((child, child_path, depth + 1))
+    return tuple(dict.fromkeys(found))
 
 
 def normalize_tool_name(raw: Any) -> tuple[str | None, bool]:
@@ -302,7 +392,7 @@ def parse_timestamp_ms(value: Any) -> tuple[int | None, str | None]:
             except ValueError:
                 return None, "timestamp must be milliseconds or ISO-8601 text"
             if moment.tzinfo is None:
-                moment = moment.replace(tzinfo=timezone.utc)
+                return None, "timestamp needs a time zone"
             try:
                 number = math.floor(moment.timestamp() * 1000)
             except (OverflowError, OSError, ValueError):
@@ -399,8 +489,38 @@ def maybe_embedded_json(value: Any, field_name: str, ref: Ref, col: Collector) -
     return value
 
 
-def payload(value: Any, clipped: bool = False) -> Payload:
-    return Payload.clipped(value) if clipped else Payload.of(value)
+def payload(value: Any, clipped: bool = False, redacted: tuple[str, ...] = ()) -> Payload:
+    stored = Payload.clipped(value) if clipped else Payload.of(value)
+    if not redacted or stored.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON):
+        return stored
+    if stored.state is PayloadState.CLIPPED:
+        return stored
+    removed = tuple(dict.fromkeys((*redacted, *stored.removed)))
+    state = PayloadState.REDACTED if stored.state is PayloadState.COMPLETE else stored.state
+    return Payload(state, stored.value, removed, stored.sha256)
+
+
+def checked_payload(
+    col: Collector,
+    value: Any,
+    clipped: bool,
+    field: str,
+    ref: Ref,
+) -> Payload:
+    if exceeds_depth(value):
+        col.problem(
+            "too_deep",
+            f"{field} is nested more than 100 levels deep; stored as not_json",
+            ref.with_path(field),
+        )
+    redacted = redaction_paths(value)
+    if redacted:
+        col.problem(
+            "redacted_value",
+            f"{field} contains a redacted placeholder; stored as redacted",
+            ref.with_path(field),
+        )
+    return payload(value, clipped, redacted)
 
 
 def _call_signature(raw: RawCall) -> str:
@@ -557,6 +677,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
             key=lambda item: (item[1], item[0].key),
         )
         for index, (raw, signature, base) in enumerate(entries):
+            assert raw.ref is not None
             resolved_id = base if index == 0 else f"{base}#{index + 1}"
             if index:
                 col.problem(
@@ -589,7 +710,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
                     resolved_id,
                     tool,  # type: ignore[arg-type]
                     tool_version,
-                    payload(raw.arguments, raw.arguments_clipped),
+                    checked_payload(col, raw.arguments, raw.arguments_clipped, "arguments", raw.ref),
                     idempotency_key=idempotency,
                     model_call_id=model_call_id,
                     retry_of=retry_of,
@@ -618,6 +739,11 @@ def _build_drafts(
 ) -> tuple[list[_Draft], tuple[Request, ...] | None, bool, set[Capability]]:
     accepted, chosen_by_key = _resolve_calls(col)
     accepted_by_key = chosen_by_key
+    executed_ids = {
+        entry.body.model_call_id
+        for entry in accepted
+        if entry.body.model_call_id is not None
+    } | {entry.body.call_id for entry in accepted}
 
     drafts: list[_Draft] = []
     result_call_ids: set[str] = set()
@@ -729,7 +855,7 @@ def _build_drafts(
                     call_entry.resolved_id,
                     raw.status,
                     duration,
-                    result=payload(raw.result, raw.result_clipped),
+                    result=checked_payload(col, raw.result, raw.result_clipped, "result", raw.ref),
                 )
             else:
                 error_code = raw.error_code if isinstance(raw.error_code, str) else ""
@@ -765,7 +891,7 @@ def _build_drafts(
             )
 
     _build_messages(col, drafts, present)
-    _build_usages(col, drafts, present, chosen_by_key)
+    _build_usages(col, drafts, present, chosen_by_key, executed_ids)
     _build_delegations(col, context, drafts, chosen_by_key)
 
     for effect_raw in col.effects:
@@ -814,12 +940,40 @@ def _build_drafts(
     return drafts, requests, requests_changed, present
 
 
+@dataclass(slots=True)
+class _MessageCandidate:
+    raw: RawMessage
+    ref: Ref
+    message_id: str
+    role: Role
+    content: Any
+    content_clipped: bool
+    final: bool
+    at_ms: int | None
+    signature: str
+
+
+@dataclass(slots=True)
+class _UsageCandidate:
+    raw: RawUsage
+    ref: Ref
+    usage_id: str
+    model: str
+    input_tokens: int | None
+    output_tokens: int | None
+    cached_input_tokens: int | None
+    cost_microusd: int | None
+    chosen_ids: tuple[str, ...]
+    at_ms: int | None
+    signature: str
+
+
 def _build_messages(
     col: Collector,
     drafts: list[_Draft],
     present: set[Capability],
 ) -> None:
-    seen: dict[tuple[str, str], RawMessage] = {}
+    candidates: list[_MessageCandidate] = []
     for raw in col.messages:
         assert raw.ref is not None
         if not raw.content_present:
@@ -857,20 +1011,102 @@ def _build_messages(
         signature = content_signature(
             {"role": role.value, "content": raw.content, "final": final, "at": at_ms}
         )
-        dedupe_key = (message_id, signature)
-        if dedupe_key in seen:
-            col.problem("duplicate_record", "duplicate message record; one kept", raw.ref)
+        candidates.append(
+            _MessageCandidate(
+                raw=raw,
+                ref=raw.ref,
+                message_id=message_id,
+                role=role,
+                content=raw.content,
+                content_clipped=raw.content_clipped,
+                final=final,
+                at_ms=at_ms,
+                signature=signature,
+            )
+        )
+
+    by_id: dict[str, list[_MessageCandidate]] = {}
+    for candidate in candidates:
+        by_id.setdefault(candidate.message_id, []).append(candidate)
+    resolved: list[_MessageCandidate] = []
+    for message_id in sorted(by_id):
+        group = by_id[message_id]
+        by_signature: dict[str, list[_MessageCandidate]] = {}
+        for candidate in group:
+            by_signature.setdefault(candidate.signature, []).append(candidate)
+        unique: list[_MessageCandidate] = []
+        for signature in sorted(by_signature):
+            same = sorted(
+                by_signature[signature],
+                key=lambda item: (item.ref.sha256, item.ref.position.path),
+            )
+            unique.append(same[0])
+            for extra in same[1:]:
+                col.problem("duplicate_record", "duplicate message record; one kept", extra.ref)
+        if len(unique) > 1:
+            unique.sort(key=lambda item: item.signature)
+            kept = unique[0]
+            for extra in unique[1:]:
+                col.problem(
+                    "conflicting_message",
+                    f"message id {message_id!r} has conflicting content; one kept",
+                    extra.ref,
+                )
+            if any(candidate.final for candidate in unique):
+                kept.final = False
+        else:
+            kept = unique[0]
+        resolved.append(kept)
+
+    finals_by_time: dict[int | None, list[_MessageCandidate]] = {}
+    for candidate in resolved:
+        if candidate.final:
+            finals_by_time.setdefault(candidate.at_ms, []).append(candidate)
+    for at_ms in sorted(finals_by_time, key=lambda value: (0 if value is None else 1, value or 0)):
+        group = finals_by_time[at_ms]
+        if len(group) <= 1:
             continue
-        seen[dedupe_key] = raw
+        ordered = sorted(group, key=lambda item: (item.message_id, item.signature))
+        if any(item.signature != ordered[0].signature for item in ordered[1:]):
+            for item in ordered:
+                item.final = False
+            ids = ", ".join(sorted({item.message_id for item in ordered}))
+            col.problem(
+                "conflicting_final_message",
+                f"conflicting final messages at time {at_ms!r}: {ids}",
+                ordered[1].ref,
+            )
+
+    for candidate in resolved:
+        body_payload = checked_payload(
+            col,
+            candidate.content,
+            candidate.content_clipped,
+            "content",
+            candidate.ref,
+        )
         try:
-            body = Message(message_id, role, payload(raw.content, raw.content_clipped), final)
+            body = Message(candidate.message_id, candidate.role, body_payload, candidate.final)
         except ContractError as exc:
-            col.problem("invalid_message", f"message cannot be built: {exc.message}", raw.ref)
+            col.problem("invalid_message", f"message cannot be built: {exc.message}", candidate.ref)
             continue
-        if final:
+        if candidate.final:
             present.add(Capability.FINAL_MESSAGE)
-        priority = 10 if role in (Role.USER, Role.SYSTEM) else (65 if final else 25)
-        drafts.append(_Draft(at_ms, at_ms, priority, message_id, raw.ref, body))
+        priority = (
+            10
+            if candidate.role in (Role.USER, Role.SYSTEM)
+            else (65 if candidate.final else 25)
+        )
+        drafts.append(
+            _Draft(
+                candidate.at_ms,
+                candidate.at_ms,
+                priority,
+                candidate.message_id,
+                candidate.ref,
+                body,
+            )
+        )
 
 
 def _build_usages(
@@ -878,8 +1114,9 @@ def _build_usages(
     drafts: list[_Draft],
     present: set[Capability],
     chosen_by_key: dict[str, _AcceptedCall],
+    executed_ids: set[str],
 ) -> None:
-    seen: set[tuple[str, str]] = set()
+    candidates: list[_UsageCandidate] = []
     for raw in col.usages:
         assert raw.ref is not None
         at_ms = _time_of(raw.at_ms, raw.ref, col)
@@ -912,30 +1149,93 @@ def _build_usages(
             if isinstance(raw.usage_id, str) and raw.usage_id.strip()
             else "usage-" + sha256_text(signature)[:16]
         )
-        dedupe_key = (usage_id, signature)
-        if dedupe_key in seen:
-            col.problem("duplicate_record", "duplicate model usage record; one kept", raw.ref)
-            continue
-        seen.add(dedupe_key)
-        try:
-            body = ModelUsage(
-                usage_id,
-                model,
+        candidates.append(
+            _UsageCandidate(
+                raw=raw,
+                ref=raw.ref,
+                usage_id=usage_id,
+                model=model,
                 input_tokens=raw.input_tokens,
                 output_tokens=raw.output_tokens,
                 cached_input_tokens=raw.cached_input_tokens,
                 cost_microusd=raw.cost_microusd,
-                chose=tuple(chosen_ids),
+                chosen_ids=tuple(chosen_ids),
+                at_ms=at_ms,
+                signature=signature,
+            )
+        )
+
+    by_id: dict[str, list[_UsageCandidate]] = {}
+    for candidate in candidates:
+        by_id.setdefault(candidate.usage_id, []).append(candidate)
+    resolved: list[_UsageCandidate] = []
+    for usage_id in sorted(by_id):
+        group = by_id[usage_id]
+        by_signature: dict[str, list[_UsageCandidate]] = {}
+        for candidate in group:
+            by_signature.setdefault(candidate.signature, []).append(candidate)
+        unique: list[_UsageCandidate] = []
+        for signature in sorted(by_signature):
+            same = sorted(
+                by_signature[signature],
+                key=lambda item: (item.ref.sha256, item.ref.position.path),
+            )
+            unique.append(same[0])
+            for extra in same[1:]:
+                col.problem("duplicate_record", "duplicate model usage record; one kept", extra.ref)
+        if len(unique) > 1:
+            unique.sort(key=lambda item: item.signature)
+            kept = unique[0]
+            for extra in unique[1:]:
+                col.problem(
+                    "conflicting_usage",
+                    f"usage id {usage_id!r} has conflicting token counts or content; one kept",
+                    extra.ref,
+                )
+        else:
+            kept = unique[0]
+        resolved.append(kept)
+
+    for candidate in resolved:
+        for chosen_id in candidate.chosen_ids:
+            if chosen_id not in executed_ids:
+                col.problem(
+                    "tool_call_without_span",
+                    f"model turn asked for tool call {chosen_id!r}, but no execution span exists",
+                    candidate.ref,
+                )
+        try:
+            body = ModelUsage(
+                candidate.usage_id,
+                candidate.model,
+                input_tokens=candidate.input_tokens,
+                output_tokens=candidate.output_tokens,
+                cached_input_tokens=candidate.cached_input_tokens,
+                cost_microusd=candidate.cost_microusd,
+                chose=candidate.chosen_ids,
             )
         except ContractError as exc:
-            col.problem("invalid_model_usage", f"model usage cannot be built: {exc.message}", raw.ref)
+            col.problem("invalid_model_usage", f"model usage cannot be built: {exc.message}", candidate.ref)
             continue
         if any(
             value is not None
-            for value in (raw.input_tokens, raw.output_tokens, raw.cached_input_tokens)
+            for value in (
+                candidate.input_tokens,
+                candidate.output_tokens,
+                candidate.cached_input_tokens,
+            )
         ):
             present.add(Capability.TOKENS)
-        drafts.append(_Draft(at_ms, at_ms, 20, usage_id, raw.ref, body))
+        drafts.append(
+            _Draft(
+                candidate.at_ms,
+                candidate.at_ms,
+                20,
+                candidate.usage_id,
+                candidate.ref,
+                body,
+            )
+        )
 
 
 def _build_delegations(

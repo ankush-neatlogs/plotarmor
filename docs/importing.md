@@ -27,6 +27,8 @@ result = read(source_bytes_or_lines, ImportContext(run=run_context, source_name=
 
 The mapping for the custom format is `context.mapping`. `validate_mapping` checks it before use and
 raises `ValueError` for a missing `kind`, an unknown target, a bad path or a duplicate target.
+`context.trace_id` names the one trace to import. Without it, a source with more than one trace id
+is refused with `multiple_traces` and the list of ids.
 
 ## Formats
 
@@ -51,12 +53,17 @@ The adapter reads tool execution spans and model spans. Model spans carry `gen_a
 `error.type`, `error.message`, `gen_ai.tool.call.error` and `exception` events. Parent ids link
 spans. An agent span that contains another agent span becomes a `delegation` event.
 
+Output messages with a part such as `{"type":"tool_call","id":"call-9"}` put `call-9` into
+`ModelUsage.chose`. A sibling tool span with that call id links normally. A chosen id with no
+execution span gets a `tool_call_without_span` problem.
+
 Can show: tool calls, results, errors, timings, tokens.
 Cannot show: idempotency keys, final message, requests, effects. These gaps have `cause="format"`.
 The adapter never guesses that the last output is the final message. A tool span without an end time
 gives no `tool_result` event. A span attribute such as `plotarmor.clipped`, `clipped` or `truncated`
 marks the payloads as `clipped`. An attribute such as `plotarmor.simulated` or `plotarmor.replayed`
-keeps the call out of the real events.
+keeps the call out of the real events. An exception event on a span with status OK keeps the result
+and reports `conflicting_span_outcome`.
 
 ### Structured JSON Lines logs
 
@@ -65,11 +72,11 @@ problem and other lines still import.
 
 Each record has a `kind` or `type` field. The adapter accepts these kinds: `tool_call`,
 `tool_result`, `message`, `final_message`, `model_usage`, `delegation`, `requests`, `effects_read`.
-Timestamps are milliseconds or ISO-8601 text. A missing or invalid timestamp stores `null`, not
-zero. Arguments, results, messages and payload fields may hold JSON text. A log wrapper with
-`message`, `msg` or `body` that holds a JSON object is also read. Fields `clipped` or `truncated`
-mark payloads as `clipped`. Fields `simulated` or `replayed` keep the call out of the real events.
-A zero token count or cost means unknown and stays `null`.
+Timestamps are milliseconds or ISO-8601 text with a time zone. A missing, invalid or naive
+timestamp stores `null`, not zero. Arguments, results, messages and payload fields may hold JSON
+text. A log wrapper with `message`, `msg` or `body` that holds a JSON object is also read. Fields
+`clipped` or `truncated` mark payloads as `clipped`. Fields `simulated` or `replayed` keep the call
+out of the real events. A zero token count or cost means unknown and stays `null`.
 
 ```json
 {"ts":1700000000000,"kind":"tool_call","call_id":"c1","tool":"refund","arguments":{"order":"o1"},"idempotency_key":"ik-1"}
@@ -114,10 +121,22 @@ Codes include:
 - `malformed_json`, `malformed_line`: the text is not valid JSON. The line hash stays in the ref.
 - `missing_parent`, `missing_tool_call_id`, `missing_tool_name`: an id or parent is absent. A call
   without an id gets a deterministic id and a problem. A result without an id is not imported.
+- `too_deep`: a JSON value or document is nested more than 100 levels. The importer bounds the walk
+  and keeps the rest. The affected payload is `not_json` or source refs use the whole source.
+- `multiple_traces`, `trace_not_found`: a source holds more than one trace id and the caller names
+  none, or the named trace id is absent. No events are mixed or made.
+- `tool_call_without_span`: a model turn asks for a tool call id with no execution span.
 - `result_without_call`: a result has no call. No call is invented. The event is not made.
 - `call_without_result`: a call has no result. The call event stays and no result is invented.
 - `clipped_value`: the source has a clipping marker or a clipped flag. The payload state is
   `clipped`, the visible value stays, and the problem marks the place.
+- `redacted_value`: a payload holds a `[redacted]` placeholder. The payload state is `redacted`,
+  the named fields are not whole, and the problem marks the place.
+- `conflicting_message`, `conflicting_final_message`, `conflicting_usage`: records with the same id
+  or the same final-message time differ. One deterministic copy is kept and a conflict is reported.
+  A conflicting final message is stored as not final.
+- `conflicting_span_outcome`: a span has status OK and an exception event. The result stays and the
+  problem reports the conflict.
 - `simulated_tool_call`: the call is marked simulated or replayed. No `tool_call` or `tool_result`
   event is made. The tool did not run as a production call.
 - `final_message_is_tool_result`: a final message equals a tool result. It is stored as not final,
@@ -126,6 +145,8 @@ Codes include:
   A missing timestamp or duration stores `null`, with `source_ref`. A span without an end time
   gives no `tool_result`.
 - `invalid_embedded_json`: JSON text inside a log field does not parse.
+- `invalid_request`, `invalid_requests`: a request item is malformed. A requests record with only
+  invalid items stays unknown, not empty.
 - `duplicate_span`, `duplicate_call`, `duplicate_result`, `duplicate_record`: a repeated part is
   kept once. Conflicting duplicate spans keep a deterministic first copy.
 - `clock_backwards`: a clock runs backwards. The call stays before its result, and the event time
@@ -151,7 +172,7 @@ uv sync --locked --group dev
 scripts/check.sh
 ```
 
-The ingest command prints `Ran 51 tests` and `OK`. `scripts/check.sh` prints `ok` for each step.
+The ingest command prints `Ran 62 tests` and `OK`. `scripts/check.sh` prints `ok` for each step.
 If a test fails, read the problem code and its source place. Fix the source or the mapping.
 Do not mark the source as complete while a damaged part is open. Run `scripts/check.sh` once at the
 end, and stop every process that you start.
