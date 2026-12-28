@@ -289,7 +289,7 @@ export type Evidence = {
 
 export type EvidenceRef = {
   readonly run_id: string | null;
-  readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition" | "passport" | "claim_report" | "receipt_report" | "drift";
+  readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition" | "scenario" | "passport" | "claim_report" | "receipt_report" | "drift";
   readonly record_id: string;
   readonly path: string;
   readonly sha256: string;
@@ -532,13 +532,14 @@ export type ReceiptReport = {
   readonly judge_costs: readonly (JudgeCost)[];
   readonly judge_microusd: number | null;
   readonly checks: readonly (Check)[];
+  readonly records: readonly (RecordRef)[];
   readonly sample: Sample | null;
   readonly not_sampled: number;
   readonly schema_version: "plotarmor.receipt-report/v1";
 };
 
 export type RecordRef = {
-  readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition" | "passport" | "claim_report" | "receipt_report" | "drift";
+  readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition" | "scenario" | "passport" | "claim_report" | "receipt_report" | "drift";
   readonly record_id: string;
   readonly sha256: string;
 };

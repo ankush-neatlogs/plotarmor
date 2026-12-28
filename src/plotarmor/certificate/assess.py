@@ -225,7 +225,12 @@ def _by_claim(
             raise ContractError("results", f"a {type(result).__name__} cannot report {claim} here")
         if out[claim].record is not None:
             raise ContractError("results", f"report {claim} twice")
-        records = (link(result), *(result.records if isinstance(result, ClaimReport) else ()))
+        if isinstance(result, OutcomeEconomics):
+            table = result.price_table_sha256
+            behind: tuple[RecordRef, ...] = () if table is None else (RecordRef(RecordType.PRICE_TABLE, table, table),)
+        else:
+            behind = result.records
+        records = (link(result), *behind)
         said = _headline(result, checks)
         out[claim] = _Found(claim, checks, version, result.run_ids, records, result, said)
     return out
@@ -241,7 +246,7 @@ def _headline(result: Result, checks: Sequence[Check]) -> str:
     )
     total = proven + false + open_
     if not total:
-        return f"The final messages of {len(result.run_ids)} runs make no claim that could be checked."
+        return f"No final claim was made in {len(result.run_ids)} runs, so there was nothing to hold it against."
     if proven == total:
         return f"All {total} statements in {len(result.run_ids)} final messages are true by the records."
     text = f"{proven} of {total} statements in {len(result.run_ids)} final messages are true by the records"

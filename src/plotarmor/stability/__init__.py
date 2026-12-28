@@ -102,11 +102,12 @@ def outcome(run: Judged) -> Item:
 
 
 def report(
-    org_id: str, project_id: str, runs: Sequence[Judged], limits: Mapping[str, Any], created_at_ms: int
-) -> ClaimReport:
+    org_id: str, project_id: str, runs: Sequence[Judged], limits: Mapping[str, Any], created_at_ms: int,
+    behind: Sequence[RecordRef] = (),
+) -> ClaimReport:  # fmt: skip
     """The claim Stability for repeats of one scenario without a fault. `limits` has a lowest share for
     each kind of sameness, and the largest spread of the cost. A limit that is not set leaves its check
-    open."""
+    open. `behind` links more records that this rests on, such as the scenario and the passports."""
     if len({sha256_of(run.trial.inputs) for run in runs}) > 1:
         raise ContractError("runs", "are not repeats: the agent, the tools, the task or the start differ")
     if any(run.trial.inputs["fault_plan"]["faults"] for run in runs):
@@ -118,16 +119,20 @@ def report(
         _same("outputs", runs, limits, "told the customer the same facts", _claims),
         _same("side_effects", runs, limits, "changed the same things", _effects),
         done,
-        _cost(runs, limits.get("max_cost_spread")),
     ]
+    costs = [run.result.economics.total_microusd for run in runs]
+    if None not in costs:
+        checks.append(_cost(runs, limits.get("max_cost_spread")))
     good = sum(outcome(run).status is Status.MET for run in runs)
     differ = [_WORDS[c.check.split(".")[1]] for c in checks if c is not done and c.measured not in (None, 1.0, 0.0)]
     rest = f"The runs differ in {' and '.join(differ)}." if differ else "All runs were alike."
+    if None in costs:
+        rest += " Their cost is not known, so it was not compared."
     said = f"The same task was run {len(runs)} times without a fault: {good} times it did exactly what was asked. {rest}"
     details = {"runs": [shown(run) for run in runs]}
     draft = ClaimReport(
         "none", org_id, project_id, CLAIM, RULES, tuple(run.run_id for run in runs), tuple(checks), said,
-        created_at_ms, tuple(run.link() for run in runs), details,
+        created_at_ms, (*(run.link() for run in runs), *behind), details,
     )  # fmt: skip
     return named(draft, "report_id", "stability")
 

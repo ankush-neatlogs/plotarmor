@@ -48,19 +48,22 @@ class DirectoryRecords:
         _write(path, text)
 
     def get(self, org_id: str, project_id: str, kind: Any, id: str) -> Any:
-        path = self._path(kind, id)
-        if not path.exists():
-            return None
-        found = kind.from_dict(loads(path.read_bytes()))
+        """None also for a file that was changed so that it can no longer be read."""
+        found = _read(self._path(kind, id), kind)
         try:
-            check_scope(org_id, project_id, found)
+            if found is not None:
+                check_scope(org_id, project_id, found)
         except ContractError:
             return None
         return found
 
+    def has_file(self, kind: Any, id: str) -> bool:
+        return self._path(kind, id).exists()
+
     def all(self, kind: Any) -> list[Any]:
         folder = self.directory / "records" / kind.__name__
-        return [kind.from_dict(loads(path.read_bytes())) for path in sorted(folder.glob("*.json"))]
+        found = [_read(path, kind) for path in sorted(folder.glob("*.json"))]
+        return [record for record in found if record is not None]
 
     def list(
         self, org_id: str, project_id: str, kind: Any, *, where: Mapping[str, str] | None = None,
@@ -95,14 +98,23 @@ class DirectoryEvents:
 
     def read(self, org_id: str, project_id: str, run_id: str, after_seq: int = 0) -> Sequence[Event]:
         if run_id not in self._read:
-            path = self.path(run_id)
-            lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-            self._read[run_id] = [Event.from_dict(loads(line)) for line in lines]
+            try:
+                lines = self.path(run_id).read_bytes().splitlines()
+                self._read[run_id] = [Event.from_dict(loads(line)) for line in lines]
+            except (FileNotFoundError, ContractError):  # deleted, or changed beyond reading
+                self._read[run_id] = []
         mine = [e for e in self._read[run_id] if (e.org_id, e.project_id) == (org_id, project_id)]
         return [event for event in mine if event.seq > after_seq][:1000]
 
     def path(self, run_id: str) -> Path:
         return self.directory / "events" / f"{hashlib.sha256(run_id.encode()).hexdigest()[:40]}.jsonl"
+
+
+def _read(path: Path, kind: Any) -> Any:
+    try:
+        return kind.from_dict(loads(path.read_bytes()))
+    except (FileNotFoundError, ContractError):
+        return None
 
 
 def id_of(record: Any) -> str:

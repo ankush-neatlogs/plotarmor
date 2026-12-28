@@ -24,7 +24,7 @@ from plotarmor.schema import (
     Sample,
     TypeCount,
 )
-from plotarmor.schema.results import named
+from plotarmor.schema.results import link, named
 
 
 def report(
@@ -64,6 +64,7 @@ def report(
         costs,
         sum(known) if len(known) == len(costs) else None,
         tuple(checks),
+        tuple(link(receipt) for item in items for receipt in item.receipts),
         sample,
         0 if sample is None else sample.covered_runs - len(sample.due),
     )

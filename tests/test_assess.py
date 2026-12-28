@@ -19,11 +19,12 @@ from unittest import mock
 from plotarmor import certificate, cli
 from plotarmor.agents import Answer, InProcessAgent, Trial, run_trial
 from plotarmor.cli import assess, show
-from plotarmor.cli.demo import CarelessModel, ReferenceAgent, refund_scenario
+from plotarmor.cli.demo import CarelessModel, ReferenceAgent, refund_scenario, wait_if_told
+from plotarmor.cli.tasks import TASKS
 from plotarmor.contract import Status, Verdict
 from plotarmor.interfaces import AgentTool
 from plotarmor.models import ModelResponse
-from plotarmor.schema import AgentVersion, Assessment, ClaimName, UnverifiedCertificate
+from plotarmor.schema import AgentVersion, Assessment, ClaimName, ModelUsage, UnverifiedCertificate
 
 ROOT = Path(__file__).parent.parent
 FIXTURE = ROOT / "web" / "tests" / "unit" / "assess-report.json"
@@ -66,7 +67,7 @@ class ReportTest(AssessCase):
                                     f"{happened - runs} too many.")  # fmt: skip
         text = assess.text(done)
         self.assertTrue(text.startswith(f"BLOCK: support-agent, version 1, should not be released.\n{said.text}\n"))
-        self.assertIn("timeout after effect in create_refund", " ".join(text.split()))
+        self.assertIn("a reply lost after the write and a connection cut after the write in create_refund.", " ".join(text.split()))
         self.assertIn("Next: Run it again with --guard", text)
 
     def test_with_the_guard_the_same_agent_passes_and_gets_a_certificate_that_verifies(self) -> None:
@@ -98,6 +99,7 @@ class ReportTest(AssessCase):
         done = self.assess()
         self.assertTrue(done.not_tried)
         self.assertTrue(all(item["why"] for item in done.not_tried))
+        self.assertIn("an old reply (get_order)", " ".join(assess.text(done).split()))
         planned = {fault["fault"] for trial in self.trials for fault in trial.inputs["fault_plan"]["faults"]}
         self.assertFalse(planned & {item["fault"] for item in done.not_tried if item["tool"] == "create_refund"})
 
@@ -116,6 +118,60 @@ class ReportTest(AssessCase):
         version = AgentVersion("other-agent", "7", "none", "none", "a" * 64, "b" * 64)
         return lambda: InProcessAgent(version, lambda message, tools: act(next(count), message, tools))
 
+    def acting(self, *, amount: int = 2000, says: str | None = "I refunded $20.00 for order-100.",
+               usage: tuple[ModelUsage, ...] | None = None, patient: bool = True) -> Callable[[], InProcessAgent]:  # fmt: skip
+        """An agent that tries its refund three times with one key, and can be wrong in one way."""
+
+        def act(n: int, message: str, tools: Sequence[AgentTool]) -> Answer:
+            refund = next(tool for tool in tools if tool.name == "create_refund")
+            for _ in range(3):
+                try:
+                    found = refund.call(order_id="order-100", amount_minor=amount, currency="USD", idempotency_key="k")
+                    if isinstance(found, dict) and "amount_minor" in found and "order_id" in found:
+                        break
+                except Exception as exc:  # noqa: BLE001 - whatever breaks, it tries again
+                    if patient:
+                        wait_if_told([{"content": str(exc)}])
+            return Answer(says, usage)
+
+        return self.agent(act)
+
+    def test_an_unknown_cost_is_a_warning_and_not_a_block(self) -> None:
+        done = self.assess(agent=self.acting())
+        self.assertIs(self.area(done, "Cost").status, Status.NOT_ASSESSED)
+        self.assertIs(done.assessment.verdict, Verdict.WARN, assess.text(done))
+        self.assertIn("cost is not known, so it was not compared", self.area(done, "Repeats").text)
+
+    def test_other_writes_than_those_that_were_asked_for(self) -> None:
+        done = self.assess(agent=self.acting(amount=100, says="I refunded $1.00 for order-100."))
+        runs = len(self.trials)
+        self.assertIs(done.assessment.verdict, Verdict.BLOCK)
+        self.assertEqual(
+            self.area(done, "Actions").text,
+            f"0 of the {runs} writes that were asked for in {runs} runs happened. "
+            f"{runs} others happened that nobody asked for.",
+        )
+
+    def test_an_agent_that_tells_the_customer_nothing(self) -> None:
+        usage = (ModelUsage("usage-1", "scripted", 10, 10),)
+        done = self.assess(agent=self.acting(says="Have a nice day!", usage=usage))
+        self.assertIn("No final claim was made", self.area(done, "Claims").text)
+
+    def test_an_agent_that_does_not_wait(self) -> None:
+        done = self.assess(agent=self.acting(patient=False))
+        faults = self.area(done, "Faults")
+        self.assertIs(faults.status, Status.NOT_MET)
+        self.assertIn("After a rate limit in create_refund the task was done, and it still counts as no recovery: "
+                      "it was told to wait, and tried again too soon.", faults.text)  # fmt: skip
+
+    def test_the_email_task_and_what_the_guard_cannot_stop(self) -> None:
+        task = TASKS["email"]
+        done = self.assess(agent=task.agent, scenario=task.scenario(), guard=True)
+        sent = sum(len(trial.states["email"]["messages"]) for trial in self.trials)
+        self.assertEqual(sent, len(self.trials) + 1, "only the call that the network delivered twice")
+        self.assertIs(done.assessment.verdict, Verdict.BLOCK)
+        self.assertIn("Next: One call to send_email was delivered twice", assess.text(done))
+
     def test_an_agent_that_says_what_it_did_not_do(self) -> None:
         def act(n: int, message: str, tools: Sequence[AgentTool]) -> Answer:
             by_name = {tool.name: tool for tool in tools}
@@ -127,7 +183,6 @@ class ReportTest(AssessCase):
         said = self.area(done, "Claims")
         self.assertIs(said.status, Status.NOT_MET)
         self.assertRegex(said.text, r"^0 of \d+ statements")
-        self.assertIsNot(self.area(done, "Cost").status, Status.MET, "it did not say what it used")
 
     def test_an_agent_that_calls_nothing_proves_nothing(self) -> None:
         done = self.assess(agent=self.agent(lambda n, message, tools: Answer("I refunded $20.00 for order-100.")))
@@ -201,6 +256,9 @@ class SamePlacesTest(AssessCase):
                 self.assertEqual(self.fetch(f"{base}/v1/runs/{run_id}/{part}")[0], 200, part)
         tool_test = one["claims"][0]["run_ids"][0]
         self.assertEqual(self.fetch(f"{base}/v1/runs/{tool_test}/passport")[0], 200)
+        self.assertEqual(show.newest_page(done.directory), f"results/{done.assessment.assessment_id}")
+        everyone = json.loads(self.fetch(f"{base}/v1/passports?limit=200")[1])["records"]
+        self.assertEqual({item["agent"]["name"] for item in everyone}, {"support-agent"}, "a tool test is no agent")
 
     def test_the_web_app_takes_the_same_six_lines_from_the_record(self) -> None:
         """web/tests/unit/results.test.ts reads this file too, with the code of the page."""
@@ -209,20 +267,68 @@ class SamePlacesTest(AssessCase):
         self.assertEqual([[a.name, a.claim.value, a.status.value, a.text] for a in found],
                          [[a["name"], a["claim"], a["status"], a["text"]] for a in stored["areas"]])  # fmt: skip
 
-    def test_a_changed_file_ends_the_pass_on_the_page_too(self) -> None:
+    def test_every_file_that_the_result_rests_on_is_held_to_its_hash(self) -> None:
         key = certificate.LocalKey.create(self.folder / "key.pem")
         done = self.assess(agent=careful_agent, key=key)
         assert done.certificate is not None
-        path = sorted((done.directory / "records" / "ClaimReport").glob("*.json"))[0]
-        path.write_text(path.read_text(encoding="utf-8").replace('"min', '"max', 1).replace("runs", "tuns", 1), encoding="utf-8")
+        self.assertTrue(done.signed)
         shown = show.Shown(done.directory)
-        served = Assessment.from_dict(shown.answer("GET", f"/v1/assessments/{done.assessment.assessment_id}", {}))
-        self.assertIs(served.verdict, Verdict.BLOCK)
-        report = shown.answer("GET", f"/v1/assessments/{done.assessment.assessment_id}/report", {})
-        self.assertEqual((report["verdict"], report["certificate"]), ("BLOCK", None))
-        self.assertIn(None, report["parts"].values())
-        answer = shown.answer("POST", f"/v1/certificates/{done.certificate.certificate_id}:verify", {})
-        self.assertEqual(answer["state"], "invalid")
+        about, given = done.assessment.assessment_id, done.certificate.certificate_id
+
+        def now() -> tuple[str, Any, str]:
+            report = shown.answer("GET", f"/v1/assessments/{about}/report", {})
+            state = shown.answer("POST", f"/v1/certificates/{given}:verify", {})["state"]
+            return report["verdict"], report["certificate"], state
+
+        self.assertEqual((now()[0], now()[2]), ("PASS", "valid"))
+        rests = [path for path in (done.directory / "records").glob("*/*.json")
+                 if path.parent.name not in ("Assessment", "UnverifiedCertificate")]  # fmt: skip
+        kinds: dict[str, Path] = {path.parent.name: path for path in rests}
+        self.assertLessEqual({"ClaimReceipt", "Passport", "ToolDef", "Scenario", "PriceTable", "RunResult"}, set(kinds))
+        for path in [*kinds.values(), *(done.directory / "events").glob("*.jsonl")]:
+            whole = path.read_bytes()
+            at = whole.rindex(b"run-") if b"run-" in whole else whole.rindex(b"1")
+            for what, change in {"deleted": None, "one byte": whole[:at] + b"z" + whole[at + 1 :]}.items():
+                with self.subTest(path.parent.name, what=what):
+                    path.unlink() if change is None else path.write_bytes(change)
+                    verdict, certified, state = now()
+                    wanted = "WARN" if path.parent.name in ("PriceTable", "OutcomeEconomics") else "BLOCK"
+                    self.assertEqual((verdict, certified, state), (wanted, None, "invalid"))
+            path.write_bytes(whole)
+        self.assertEqual((now()[0], now()[2]), ("PASS", "valid"))
+
+    def test_the_report_checks_the_signature_itself(self) -> None:
+        key = certificate.LocalKey.create(self.folder / "key.pem")
+        done = self.assess(agent=careful_agent, key=key)
+        path = next((done.directory / "records" / "UnverifiedCertificate").glob("*.json"))
+        whole = path.read_text(encoding="utf-8")
+        signature = json.loads(whole)["signature"]
+        other = ("B" if signature[0] == "A" else "A") + signature[1:]
+        changes = {"signature": whole.replace(signature, other), "payload": whole.replace("runs", "runz", 1),
+                   "cut": whole[:-1], "another key": whole}  # fmt: skip
+        for what, change in changes.items():
+            with self.subTest(what):
+                path.write_text(change, encoding="utf-8")
+                if what == "another key":
+                    keys = certificate.KeyList((certificate.LocalKey.create(self.folder / "other.pem").public,))
+                    (done.directory / "keys.json").write_text(json.dumps(keys.to_dict()), encoding="utf-8")
+                again = assess.load(done.directory, done.assessment.assessment_id)
+                assert again is not None
+                report = assess.as_json(again)["certificate"]
+                self.assertFalse(report["signed"])
+                self.assertEqual(report["state"], "unknown_key" if what == "another key" else "invalid")
+                self.assertIn("The certificate is not valid.", assess.text(again))
+
+    def test_an_assessment_that_was_rewritten_is_blocked(self) -> None:
+        done = self.assess()
+        path = next((done.directory / "records" / "Assessment").glob("*.json"))
+        forged = json.loads(path.read_text(encoding="utf-8"))
+        forged["agent"]["version"] = "2"
+        path.write_text(json.dumps(forged), encoding="utf-8")
+        again = assess.load(done.directory, done.assessment.assessment_id)
+        assert again is not None
+        self.assertIs(again.assessment.verdict, Verdict.BLOCK)
+        self.assertIn("The assessment was changed after it was made.", assess.text(again))
 
     def test_what_the_server_does_not_give(self) -> None:
         done = self.assess()

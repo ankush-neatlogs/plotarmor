@@ -106,7 +106,9 @@ def _parser() -> argparse.ArgumentParser:
     assess.add_argument(
         "--agent", metavar="MODULE:NAME", help="your AgentAdapter, or a function without arguments that makes one"
     )
-    assess.add_argument("--scenario", metavar="FILE", help="the task, as a scenario in JSON; its faults are not used")
+    task = assess.add_mutually_exclusive_group()
+    task.add_argument("--task", choices=("refund", "email"), default="refund", help="a built-in task; default: refund")
+    task.add_argument("--scenario", metavar="FILE", help="your own task, as a scenario in JSON; its faults are not used")
     assess.add_argument("--guard", action="store_true", help="assess the agent with PlotArmor's guard switched on")
     assess.add_argument("--repeats", type=_repeats, default=5, metavar="N", help="default: %(default)s, at least 2")
     assess.add_argument(
@@ -204,6 +206,7 @@ def _toolcert(args: argparse.Namespace) -> int:
 def _assess(args: argparse.Namespace) -> int:
     from plotarmor.certificate import LocalKey, SigningKeyError
     from plotarmor.cli import assess, show, target
+    from plotarmor.cli.tasks import TASKS
 
     if args.serve and not show.built():
         raise _InputError(_NO_PAGES)  # before the work, and not after it
@@ -213,8 +216,8 @@ def _assess(args: argparse.Namespace) -> int:
             key = LocalKey.load(args.key) if Path(args.key).expanduser().exists() else LocalKey.create(args.key)
         done = assess.assess(
             args.dir or tempfile.mkdtemp(prefix="plotarmor-assess-"),
-            agent=assess.ReferenceAgent if args.agent is None else target.agent(args.agent),
-            scenario=None if args.scenario is None else target.scenario(args.scenario),
+            agent=TASKS[args.task].agent if args.agent is None else target.agent(args.agent),
+            scenario=TASKS[args.task].scenario() if args.scenario is None else target.scenario(args.scenario),
             guard=args.guard,
             repeats=args.repeats,
             key=key,
@@ -246,6 +249,7 @@ def _show(directory: str, port: int, out: TextIO, page: str = "") -> int:
         raise _InputError(f"show: {directory} holds no records. `plotarmor assess --dir DIR` makes them")
     if not show.built():
         raise _InputError(_NO_PAGES)
+    page = page or show.newest_page(directory)
     try:
         httpd = show.create_server(directory, port)
     except (OSError, ContractError) as exc:

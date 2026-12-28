@@ -23,24 +23,18 @@ from plotarmor.schema import (
     EvidenceSource,
     OutcomeEconomics,
     Plane,
-    PriceTable,
     RecordRef,
     RecordType,
     RunStarted,
     ToolAdded,
-    ToolDef,
     Window,
     combine,
     resolve_evidence,
+    sha256_of,
 )
 from plotarmor.schema.results import NEEDED_CHECKS, RESULTS, check_name
 
-KINDS: dict[RecordType, Any] = {
-    **RESULTS,
-    RecordType.RUN_RESULT: RunResult,
-    RecordType.PRICE_TABLE: PriceTable,
-    RecordType.TOOL_DEFINITION: ToolDef,
-}
+KINDS: dict[RecordType, Any] = {**RESULTS, RecordType.RUN_RESULT: RunResult}
 
 
 class StoredEvidence:
@@ -158,8 +152,11 @@ class Integrity:
         for ref in claim.records:
             found = resolve_evidence(ref, self._evidence, about.org_id, about.project_id)
             if isinstance(found, str):
-                checks.append(gap(name, "record", "A result behind this claim cannot be found.", found))
+                checks.append(gap(name, "record", "A record behind this claim cannot be found.", found))
                 continue
+            if ref.record_type is RecordType.PASSPORT and not self._has_all_events(found):
+                text = "The events of a run behind this claim are not those that were checked."
+                checks.append(gap(name, "record", text, f"the events of {ref.record_id} as they were"))
             if claim.headline not in (None, found.get("headline", claim.headline)):
                 text = "The words of the claim are not those of its stored result."
                 checks.append(gap(name, "record", text, "the words of the stored result"))
@@ -173,6 +170,12 @@ class Integrity:
         if said is not None and checks != list(claim.checks):  # it speaks of a result that does not hold
             said = next(check for check in checks if check.status is status).summary
         return replace(claim, status=status, checks=tuple(checks), headline=said)
+
+    def _has_all_events(self, passport: dict[str, Any]) -> bool:
+        """A check cites single values. The passport has the hash of everything that the run recorded."""
+        found = [self._evidence.event(passport["run_id"], seq) for seq in range(1, passport["last_seq"] + 1)]
+        there = [event for event in found if event is not None]
+        return sha256_of(there) == passport["events_sha256"]
 
     def _reported(self, ref: RecordRef, name: ClaimName, record: dict[str, Any]) -> list[Check]:
         """The checks that a stored result holds, or gives."""

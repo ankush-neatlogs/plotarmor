@@ -22,7 +22,9 @@ from plotarmor.contract import (
 from plotarmor.schema.action import ActionState, ConfirmedBy, ExternalAction
 from plotarmor.schema.base import Positive, Record, Sha256, ToolName, sha256_of
 from plotarmor.schema.evidence import Check, EvidenceRef, Quote, RecordRef, RecordType, combine, id_of
+from plotarmor.schema.inputs import PriceTable, Scenario
 from plotarmor.schema.run import AgentVersion, Plane
+from plotarmor.schema.tool import ToolDef
 
 R = TypeVar("R", bound=Record)
 
@@ -209,6 +211,7 @@ class ReceiptReport(Record):
     judge_costs: tuple[JudgeCost, ...]
     judge_microusd: int | None  # None if the cost of any run is unknown
     checks: tuple[Check, ...]
+    records: tuple[RecordRef, ...] = ()  # the receipts that were counted
     sample: Sample | None = None
     not_sampled: int = 0
     schema_version: Literal["plotarmor.receipt-report/v1"] = "plotarmor.receipt-report/v1"
@@ -384,7 +387,7 @@ NOT_REQUIRED = frozenset({ClaimName.ECONOMICS})
 NEEDED_CHECKS: dict[ClaimName, tuple[str, ...]] = {
     _C.TOOLCERT: TOOL_CHECKS,  # for each tool
     _C.CHAOSBENCH: ("recovery", "retries", "task_success", "duplicate_writes"),
-    _C.STABILITY: ("tools", "outputs", "side_effects", "completion", "cost"),
+    _C.STABILITY: ("tools", "outputs", "side_effects", "completion"),
     _C.RECEIPTS: ("final_claims",),
     _C.ECONOMICS: ("cost_per_success",),
     _C.PASSPORT: ("final", *(name.value for name in SectionName)),
@@ -393,7 +396,9 @@ NEEDED_CHECKS: dict[ClaimName, tuple[str, ...]] = {
 }
 _MORE_CHECKS: dict[ClaimName, tuple[str, ...]] = {
     _C.TOOLCERT: ("output", "read_back", "side_effect", "permissions"),
-    _C.STABILITY: ("latency",),
+    # An unknown cost is reported by the claim economics, which PASS does not need. So the cost of the
+    # repeats is compared only when it is known.
+    _C.STABILITY: ("cost", "latency"),
     _C.RECEIPTS: ("sample",),
     _C.ECONOMICS: ("cost_drift",),
     _C.DRIFT: ("baseline",),
@@ -721,11 +726,14 @@ RESULTS: dict[RecordType, type[Record]] = {
     RecordType.CLAIM_REPORT: ClaimReport,
     RecordType.RECEIPT_REPORT: ReceiptReport,
     RecordType.DRIFT: DriftReport,
+    RecordType.PRICE_TABLE: PriceTable,
+    RecordType.SCENARIO: Scenario,
+    RecordType.TOOL_DEFINITION: ToolDef,
 }
 
 
 def link(record: Record) -> RecordRef:
-    """A link to a result that is stored, or will be."""
+    """A link to a record that is stored, or will be."""
     kind = next(kind for kind, cls in RESULTS.items() if type(record) is cls)
     data = record.to_dict()
     return RecordRef(kind, id_of(kind, data), sha256_of(data))
