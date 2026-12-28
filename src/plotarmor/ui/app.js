@@ -64,14 +64,25 @@ const byId = (id) => document.getElementById(id);
 
 // --- Text and numbers --------------------------------------------------------------------------
 
-// Characters that reorder or hide text could make a record read as something it is not.
-const DECEPTIVE = /[\u0000-\u0008\u000b-\u001f\u007f\u200b\u202a-\u202e\u2066-\u2069\ufeff]/g;
+// Characters that reorder text or cannot be seen could make a record read as something it is not, so
+// they are shown as codes. Joiners and variation selectors stay where they belong: in emoji, and in
+// scripts such as Arabic and Hindi that need joiners. A soft hyphen is always shown.
+const DECEPTIVE = new RegExp(
+  [
+    "(?![\\t\\n]|\\r\\n)\\p{Cc}",
+    "[\\u2028\\u2029]",
+    "(?![\\u200c\\u200d\\ufe0e\\ufe0f])\\p{Default_Ignorable_Code_Point}",
+    "(?<!\\p{Extended_Pictographic})(?!\\ufe0f\\u20e3)[\\ufe0e\\ufe0f]",
+    "(?<!\\p{Extended_Pictographic}|\\p{Emoji_Modifier}|\\ufe0f|(?![\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}])[\\p{L}\\p{M}])[\\u200c\\u200d]",
+  ].join("|"),
+  "gu",
+);
 
 function visible(value) {
-  return String(value).replace(
-    DECEPTIVE,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+  return String(value).replace(DECEPTIVE, (char) => {
+    const code = char.codePointAt(0).toString(16);
+    return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`;
+  });
 }
 
 // Keep a number exactly as the file has it when JavaScript would round it, such as a long id.
@@ -492,7 +503,7 @@ function verdictPanel(view) {
       el(
         "p",
         { class: "run-title" },
-        el("bdi", null, run.title),
+        el("bdi", { class: "clip" }, run.title),
         run.synthetic && el("span", { class: "tag" }, "Synthetic run, made-up data"),
       ),
       el("p", { class: "cause" }, cause(view)),
@@ -505,6 +516,7 @@ function verdictPanel(view) {
         "dl",
         { class: "facts" },
         [
+          ["Title", run.title],
           ["Agent", `${result.agent.name} ${result.agent.version}`],
           ["Run id", result.run_id],
           ["Organization", result.scope.org_id],
@@ -699,22 +711,28 @@ function askedMark(effect, view) {
   return view.unknown.has(effect.id) && " (not known if asked for)";
 }
 
-function faultLines(call, view, written) {
-  return (view.run.faults || [])
+function faultLines(call, view) {
+  const { effects, faults } = view.run;
+  const wrote = (effects || []).some((effect) => effect.call_id === call.id && effect.tool === call.tool);
+  let conflict = null;
+  if (call.status !== "timeout") conflict = `this call is recorded as ${CALL[call.status].label}, not as timed out.`;
+  else if (effects !== null && !wrote) conflict = "no change from this call was read back.";
+  const outcome = wrote ? "The change was written, then the reply was lost." : "Whether the change was written is unknown.";
+  return (faults || [])
     .filter((fault) => fault.call_id === call.id)
-    .map((fault) => {
-      const outcome = view.run.effects === null
-        ? "Whether the change was written is unknown."
-        : written.length
-          ? "The change was written, then the reply was lost."
-          : "No change from this call was found.";
-      return el(
+    .map((fault) =>
+      el(
         "li",
-        { class: "fault" },
-        icon("bolt"),
-        el("span", null, el("strong", null, `Fault injected here: ${lookup(FAULT_TITLES, fault.name, fault.name)}. `), outcome),
-      );
-    });
+        { class: "fault", "data-conflict": conflict !== null },
+        icon(conflict ? "conflict" : "bolt"),
+        el(
+          "span",
+          null,
+          el("strong", null, `Fault ${conflict ? "recorded" : "injected"} here: ${lookup(FAULT_TITLES, fault.name, fault.name)}. `),
+          conflict ? `The records conflict: ${conflict}` : outcome,
+        ),
+      ),
+    );
 }
 
 function callEvent(call, number, view) {
@@ -750,7 +768,7 @@ function callEvent(call, number, view) {
           askedMark(effect, view),
         ),
       ),
-      faultLines(call, view, written),
+      faultLines(call, view),
       call.error &&
         el("li", null, "The agent got an error: ", el("span", { class: "value" }, call.error.code || "no code"), call.error.message && ` ${call.error.message}`),
     ),
@@ -986,7 +1004,8 @@ class Problem extends Error {
   }
 }
 
-const state = { runs: [], upload: null, latest: 0, latestFile: 0 };
+// `href` is the run on the page, and `moves` counts how often the user went to another one.
+const state = { runs: [], upload: null, href: null, moves: 0, latest: 0, latestFile: 0 };
 
 async function request(url, options) {
   let response;
@@ -1048,14 +1067,14 @@ function showReport(data) {
   byId("announce").textContent = visible(`${result.verdict}. ${run.title}`);
 }
 
-function showRuns(current) {
+function showRuns() {
   const item = (entry, href) =>
     el(
       "li",
       null,
       el(
         "a",
-        { href, "aria-current": href === current && "true" },
+        { href, "aria-current": href === state.href && "true" },
         el("span", { class: "mark", "data-verdict": entry.verdict }, icon(VERDICT_ICON[entry.verdict]), entry.verdict),
         el("span", { class: "run-name" }, el("bdi", null, entry.title)),
         el("span", { class: "note" }, entry.name, entry.synthetic && " (synthetic)"),
@@ -1079,47 +1098,57 @@ function closeRuns() {
   byId("runs-toggle").setAttribute("aria-expanded", "false");
 }
 
+// What the address asks for. An address that cannot be shown must say so: another run in its place
+// could turn a BLOCK into a PASS.
+function readAddress() {
+  const { hash } = location;
+  if (hash === "") return state.runs.length ? runHref(state.runs[0].name) : null;
+  if (hash === "#upload") {
+    if (state.upload) return hash;
+    throw new Problem("PlotArmor does not keep the files you open, so reloading the page forgets them. Open the file again to see its report.");
+  }
+  if (hash.startsWith("#run=")) {
+    try {
+      return runHref(decodeURIComponent(hash.slice("#run=".length)));
+    } catch {
+      // A broken escape such as %zz names nothing.
+    }
+  }
+  throw new Problem("The address of this page does not name a run.");
+}
+
 // Show whatever the address says. A newer call wins over one that is still waiting.
 async function navigate() {
   const turn = ++state.latest;
   const report = byId("report");
-  const hash = location.hash;
   const wasOpen = byId("runs").hasAttribute("data-open");
   closeRuns();
-  let href = hash === "#upload" && state.upload ? hash : null;
-  if (hash.startsWith("#run=")) {
-    try {
-      href = runHref(decodeURIComponent(hash.slice("#run=".length)));
-    } catch {
-      // A broken address falls back to the first run.
-    }
-  }
-  if (!href) {
-    if (!state.runs.length) {
-      report.replaceChildren(el("p", null, "There are no runs to show. Open a run file to check it."));
-      report.setAttribute("aria-busy", "false");
-      return;
-    }
-    href = runHref(state.runs[0].name);
-  }
-  showRuns(href);
   report.setAttribute("aria-busy", "true");
   try {
-    const data = href === "#upload" ? state.upload.data : await request(`/api/runs/${href.slice("#run=".length)}`);
+    state.href = null;
+    state.href = readAddress();
+    showRuns();
+    if (state.href === null) {
+      report.replaceChildren(el("p", null, "There are no runs to show. Open a run file to check it."));
+      return;
+    }
+    const uploaded = state.href === "#upload";
+    const data = uploaded ? state.upload.data : await request(`/api/runs/${state.href.slice("#run=".length)}`);
     if (turn !== state.latest) return;
-    byId("problem").replaceChildren();
     showReport(data);
-    if (wasOpen || href === "#upload") reveal("verdict");
+    if (wasOpen || uploaded) reveal("verdict");
     else window.scrollTo(0, 0);
   } catch (error) {
     if (turn !== state.latest) return;
+    state.href = null;
+    showRuns();
     report.replaceChildren();
     document.title = "PlotArmor";
     if (!(error instanceof Problem)) console.error(error);
     showProblem(
-      "This run could not be shown",
+      location.hash === "#upload" && !state.upload ? "The file you opened was not kept" : "This run could not be shown",
       error instanceof Problem ? error : new Problem("The server's reply does not have the expected shape."),
-      "Choose another run, or reload the page to try again.",
+      state.runs.length > 0 && "Or choose a run from the list.",
     );
   } finally {
     if (turn === state.latest) report.setAttribute("aria-busy", "false");
@@ -1127,14 +1156,14 @@ async function navigate() {
 }
 
 async function openFile(file) {
-  const turn = state.latest;
-  const fileTurn = ++state.latestFile;
-  const stale = () => turn !== state.latest || fileTurn !== state.latestFile; // the user moved on
+  const turn = ++state.latestFile;
+  const { moves } = state;
   byId("problem").replaceChildren();
-  byId("announce").textContent = visible(`Checking ${file.name}`);
+  byId("progress").textContent = visible(`Checking ${file.name}`);
   try {
     if (file.size > MAX_FILE_BYTES) {
-      throw new Problem(`The file is ${(file.size / MAX_FILE_BYTES).toFixed(1)} MiB. The limit is 1 MiB.`);
+      const bytes = (n) => `${n.toLocaleString("en-US")} bytes`;
+      throw new Problem(`The file has ${bytes(file.size)}. The limit is ${bytes(MAX_FILE_BYTES)} (1 MiB).`);
     }
     let body;
     try {
@@ -1143,19 +1172,28 @@ async function openFile(file) {
       throw new Problem("The browser could not read the file. Check that it still exists.");
     }
     const data = await request("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body });
-    if (stale()) return;
+    if (turn !== state.latestFile) return; // a newer file replaces this one
     state.upload = { file: file.name, data };
-    if (location.hash === "#upload") navigate();
-    else location.hash = "#upload";
+    if (location.hash === "#upload") {
+      byId("problem").replaceChildren();
+      navigate();
+    } else if (moves === state.moves) {
+      location.hash = "#upload";
+    } else {
+      showRuns(); // the user went to another run meanwhile, so only list the file
+      byId("announce").textContent = visible(`${file.name} was checked and is in the list of runs`);
+    }
   } catch (error) {
-    if (stale()) return;
+    if (turn !== state.latestFile) return;
     if (!(error instanceof Problem)) console.error(error);
     showProblem(
       `${file.name} was not checked`,
       error instanceof Problem ? error : new Problem("The server's reply does not have the expected shape."),
-      byId("verdict") && "The report below is still the previous run.",
+      byId("verdict") && "The report below is for another run.",
     );
     window.scrollTo(0, 0);
+  } finally {
+    if (turn === state.latestFile) byId("progress").textContent = "";
   }
 }
 
@@ -1173,16 +1211,23 @@ async function start() {
     event.preventDefault(); // the address names the run, so do not change it
     reveal("report");
   });
-  window.addEventListener("hashchange", navigate);
+  window.addEventListener("hashchange", () => {
+    state.moves += 1;
+    byId("problem").replaceChildren();
+    navigate();
+  });
   try {
     state.runs = (await request("/api/runs")).runs;
   } catch (error) {
+    showProblem("The list of runs could not be loaded", error, "Reload the page to try again.");
+    if (state.href) return;
     byId("report").replaceChildren();
     byId("report").setAttribute("aria-busy", "false");
-    showProblem("The list of runs could not be loaded", error, "Reload the page to try again.");
     return;
   }
-  navigate();
+  // A file can be opened before the list arrives. Then its report stays.
+  if (state.href) showRuns();
+  else navigate();
 }
 
 start();
