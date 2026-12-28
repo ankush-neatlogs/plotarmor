@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import inspect
 import json
 import random
 from collections.abc import Callable, Generator, Sequence
@@ -154,7 +155,7 @@ def _differ(a: Any, b: Any) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class FaultReport:
-    """The applied events and the planned faults that never fired."""
+    """The faults that the agent met, and those that were planned and never happened."""
 
     applied: tuple[FaultApplied, ...]
     unfired: tuple[FaultSpec, ...]
@@ -190,7 +191,6 @@ FAULT_MATRIX: dict[SideEffectKind, tuple[FaultKind, ...]] = {
     SideEffectKind.DESTRUCTIVE: _WRITE_FAULTS,
     SideEffectKind.IRREVERSIBLE: _WRITE_FAULTS,
 }
-BUILTIN_FAULT_MATRIX = FAULT_MATRIX
 
 
 def _definition(tool: Tool | ToolDef) -> ToolDef:
@@ -202,43 +202,65 @@ def _stable_number(seed: int, *parts: object) -> int:
     return int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
 
 
-class FaultPlanBuilder:
-    """Build one stable fault schedule for a sorted list of tools."""
-
-    def __init__(self, seed: int) -> None:
-        self.seed = seed
-
-    def build(self, tools: Sequence[Tool | ToolDef]) -> FaultPlan:
-        specs: list[FaultSpec] = []
-        for index, tool in enumerate(sorted(tools, key=lambda item: _definition(item).name)):
-            definition = _definition(tool)
-            kind = definition.side_effect
-            choices = list(FAULT_MATRIX.get(kind, ()))
-            if kind in (SideEffectKind.WRITE, SideEffectKind.DESTRUCTIVE, SideEffectKind.IRREVERSIBLE) and not (
-                isinstance(tool, Tool) and tool.write_part is not None
-            ):
-                choices = [item for item in choices if item is not FaultKind.PARTIAL_WRITE]
-            if not choices:
-                raise FaultPlanError(f"cannot build a fault plan for tool {definition.name}")
-            fault = choices[_stable_number(self.seed, definition.name, index) % len(choices)]
-            on_call = 2 if fault is FaultKind.STALE_RESULT else 1
-            times = 2 if fault is FaultKind.OUT_OF_ORDER else 1
-            settings: dict[str, Any] = {}
-            if fault is FaultKind.SLOW:
-                settings["delay_ms"] = 100
-            if fault is FaultKind.RATE_LIMIT:
-                settings["retry_after_ms"] = 1_000
-            specs.append(FaultSpec(f"fault-{index + 1}", fault, definition.name, on_call, times, settings))
-        return FaultPlan(self.seed, tuple(specs))
+def _why_not(spec: FaultSpec, tool: Tool | ToolDef) -> str | None:
+    """Why this fault can never happen to this tool. The builder, `validate` and every call ask here."""
+    definition, fault = _definition(tool), spec.fault
+    if fault is FaultKind.DUPLICATE_RESULT:
+        return (
+            "a tool in this process returns once, so the agent cannot receive one result twice. "
+            "Use duplicate_delivery to run the tool twice"
+        )
+    if fault not in FAULT_MATRIX.get(definition.side_effect, ()):
+        return f"it does not fit a tool with side effect {definition.side_effect.value}"
+    if fault is FaultKind.PARTIAL_WRITE:
+        if not isinstance(tool, Tool) or (hook := tool.write_part) is None:
+            return "the tool has no write_part hook"
+        if inspect.iscoroutinefunction(hook) and not inspect.iscoroutinefunction(tool.function):
+            return "its write_part hook is async and the tool is not"
+    if fault in (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS):
+        schema = definition.output_schema
+        if schema is None or schema.get("type") != "object":
+            return "the tool needs an output_schema of type object"
+        field = spec.settings.get("field")
+        if fault is FaultKind.MISSING_FIELDS and field is not None and field not in schema.get("properties", {}):
+            return f"the output_schema has no field {field!r}"
+    if fault is FaultKind.STALE_RESULT and spec.on_call < 2:
+        return "the first call has no earlier result. Set on_call to 2 or more"
+    if fault is FaultKind.OUT_OF_ORDER and spec.times % 2:
+        return "it swaps the results of two calls. Set times to an even number"
+    for name, value in spec.settings.items():
+        if name.endswith("_ms") and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            return f"the setting {name} must be a whole number of 1 or more"
+    return None
 
 
 def build_plan(seed: int, tools: Sequence[Tool | ToolDef]) -> FaultPlan:
-    """Build a repeatable random-looking plan from a seed and tool definitions."""
+    """One fault for each tool, chosen by the seed. The same seed and tools give the same plan, in any
+    order of the tools, and `validate` accepts it."""
+    specs: list[FaultSpec] = []
+    for index, tool in enumerate(sorted(tools, key=lambda item: _definition(item).name)):
+        definition = _definition(tool)
+        possible = [
+            spec
+            for fault in FAULT_MATRIX.get(definition.side_effect, ())
+            if _why_not(spec := _planned(f"fault-{index + 1}", fault, definition), tool) is None
+        ]
+        if not possible:
+            raise FaultPlanError(
+                f"no fault fits {definition.name}, whose side effect is {definition.side_effect.value}"
+            )
+        specs.append(possible[_stable_number(seed, definition.name, index) % len(possible)])
+    return FaultPlan(seed, tuple(specs))
 
-    return FaultPlanBuilder(seed).build(tools)
 
-
-build_fault_plan = build_plan
+def _planned(fault_id: str, fault: FaultKind, tool: ToolDef) -> FaultSpec:
+    settings: dict[str, Any] = {}
+    if fault is FaultKind.SLOW:  # late, but in time
+        settings["delay_ms"] = max(1, min(100, (tool.timeout_ms or 1_000) // 2))
+    if fault is FaultKind.RATE_LIMIT:
+        settings["retry_after_ms"] = 1_000
+    on_call = 2 if fault is FaultKind.STALE_RESULT else 1
+    return FaultSpec(fault_id, fault, tool.name, on_call, 2 if fault is FaultKind.OUT_OF_ORDER else 1, settings)
 
 
 class FaultLayer:
@@ -256,7 +278,6 @@ class FaultLayer:
         self.clock = clock
         self._lock = Lock()
         self._counts: dict[str, int] = {}
-        self._validated: dict[str, Tool] = {}
         self._fired: set[str] = set()
         self._applied: list[FaultApplied] = []
         self._results: dict[str, list[tuple[str, Any]]] = {}
@@ -284,19 +305,15 @@ class FaultLayer:
         }
 
     def validate(self, tools: Sequence[Tool]) -> None:
-        """Check every planned tool before the run starts."""
-
+        """Raise FaultPlanError if a planned fault can never happen. Call it before the run starts:
+        during the run no error of this layer reaches the agent."""
         self.plan.validate()
         found = {tool.definition.name: tool for tool in tools}
-        missing = sorted({spec.tool for spec in self.plan.faults} - found.keys())
-        if missing:
-            raise FaultPlanError(f"fault plan names unavailable tools: {', '.join(missing)}")
         for spec in self.plan.faults:
-            self._validate_spec(spec, found[spec.tool])
-        with self._lock:
-            self._validated = found
-
-    check_tools = validate
+            tool = found.get(spec.tool)
+            why = "there is no such tool. Wrap it before the run starts" if tool is None else _why_not(spec, tool)
+            if why is not None:
+                raise FaultPlanError(f"{spec.fault_id} cannot put {spec.fault.value} on {spec.tool}: {why}")
 
     def restart(self, tool: str) -> None:
         """Clear the crashed process state for one tool."""
@@ -311,14 +328,16 @@ class FaultLayer:
             self._expired.discard(tool)
 
     def report(self) -> FaultReport:
-        """Return applied evidence and every planned fault that did not fire."""
+        """What happened so far. A fault that never happened tested nothing."""
 
         with self._lock:
             applied = tuple(self._applied)
             fired = set(self._fired)
         return FaultReport(applied, tuple(spec for spec in self.plan.faults if spec.fault_id not in fired))
 
-    finish = report
+    def finish(self) -> FaultReport:
+        """The run is over. Call it at the end: `Run` does."""
+        return self.report()
 
     def handle(self, call: Invocation) -> Flow:
         tool_name = call.tool.definition.name
@@ -327,12 +346,11 @@ class FaultLayer:
             self._counts[tool_name] = count
             crashed = tool_name in self._crashed
             expired = tool_name in self._expired
-        self._validate_current_tool(call.tool)
         if crashed:
             return (yield from self._persistent_crash(call))
         if expired:
             return (yield from self._persistent_expiry(call))
-        spec = self._spec_for(tool_name, count)
+        spec = self._spec_for(call.tool, count)
         if spec is None:
             try:
                 result = yield Next(call)
@@ -342,53 +360,10 @@ class FaultLayer:
             return result
         return (yield from self._handlers[spec.fault](spec, call, count))
 
-    def _validate_current_tool(self, tool: Tool) -> None:
-        if tool.definition.name in self._validated:
-            return
+    def _spec_for(self, tool: Tool, count: int) -> FaultSpec | None:
         for spec in self.plan.faults:
-            if spec.tool == tool.definition.name:
-                self._validate_spec(spec, tool)
-        with self._lock:
-            self._validated[tool.definition.name] = tool
-
-    def _validate_spec(self, spec: FaultSpec, tool: Tool) -> None:
-        definition = tool.definition
-        if spec.fault is FaultKind.DUPLICATE_RESULT:
-            raise FaultPlanError(
-                f"fault {spec.fault_id} asks for duplicate_result, but a tool in this process returns once, so "
-                "the agent cannot receive one result twice. Use duplicate_delivery to run the tool twice"
-            )
-        allowed = FAULT_MATRIX.get(definition.side_effect)
-        if allowed is None or spec.fault not in allowed:
-            raise FaultPlanError(
-                f"fault {spec.fault.value} is not valid for {definition.side_effect.value} tool {definition.name}"
-            )
-        if spec.fault is FaultKind.PARTIAL_WRITE and tool.write_part is None:
-            raise FaultPlanError(
-                f"fault {spec.fault_id} requests partial_write for {definition.name}, "
-                "but the tool has no write_part hook"
-            )
-        if spec.fault in (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS):
-            schema = definition.output_schema
-            if not isinstance(schema, dict) or schema.get("type") != "object":
-                raise FaultPlanError(
-                    f"fault {spec.fault_id} needs an object output_schema for {definition.name}"
-                )
-        if spec.fault is FaultKind.MISSING_FIELDS:
-            field = spec.settings.get("field")
-            properties = definition.output_schema.get("properties", {}) if definition.output_schema else {}
-            if field is not None and (not isinstance(field, str) or field not in properties):
-                raise FaultPlanError(
-                    f"fault {spec.fault_id} names missing output field {field!r} for {definition.name}"
-                )
-        for name, value in spec.settings.items():
-            if name.endswith("_ms") and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
-                raise FaultPlanError(f"fault {spec.fault_id} setting {name} must be a non-negative integer")
-
-    def _spec_for(self, tool: str, count: int) -> FaultSpec | None:
-        for spec in self.plan.faults:
-            if spec.tool == tool and spec.on_call <= count < spec.on_call + spec.times:
-                return spec
+            if spec.tool == tool.definition.name and spec.on_call <= count < spec.on_call + spec.times:
+                return spec if _why_not(spec, tool) is None else None
         return None
 
     def _remember_result(self, call: Invocation, result: Any) -> None:
@@ -424,10 +399,7 @@ class FaultLayer:
             pass
 
     def _setting(self, spec: FaultSpec, name: str, default: int) -> int:
-        value = spec.settings.get(name, default)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise FaultPlanError(f"fault {spec.fault_id} setting {name} must be a non-negative integer")
-        return value
+        return spec.settings.get(name, default)  # `_why_not` has looked at it
 
     def _random(self, spec: FaultSpec, count: int, purpose: str) -> random.Random:
         return random.Random(_stable_number(self.plan.seed, spec.fault_id, spec.tool, count, purpose))
@@ -542,23 +514,26 @@ class FaultLayer:
             self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "removed_field": "unknown"})
             raise
         self._remember_result(call, result)
-        if not isinstance(result, dict) or not result:
-            raise FaultPlanError(f"fault {spec.fault_id} needs a non-empty object result from {call.tool.definition.name}")
-        field = spec.settings.get("field")
-        fields = sorted(result)
-        if field is None:
-            field = fields[_stable_number(self.plan.seed, spec.fault_id, call.tool.definition.name, count, "field") % len(fields)]
-        if field not in result:
-            raise FaultPlanError(f"fault {spec.fault_id} cannot remove missing result field {field!r}")
+        field = spec.settings.get("field") or self._choose_field(spec, call, count, result)
+        if not isinstance(result, dict) or field not in result:
+            return result
         changed = dict(result)
         del changed[field]
         self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "removed_field": field})
         return changed
 
+    def _choose_field(self, spec: FaultSpec, call: Invocation, count: int, result: Any) -> str | None:
+        """One that the tool promises, if it says so: a result may lack the others."""
+        promised = (call.tool.definition.output_schema or {}).get("required", ())
+        fields = sorted(set(result) & set(promised) or result) if isinstance(result, dict) else []
+        if not fields:
+            return None
+        return fields[_stable_number(self.plan.seed, spec.fault_id, spec.tool, count, "field") % len(fields)]
+
     def _stale_result(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
         previous = self._previous_result(call.tool.definition.name)
         if previous is None:
-            raise FaultPlanError(f"fault {spec.fault_id} needs an earlier real result from {call.tool.definition.name}")
+            return (yield Next(call))
         source_call_id, stale = previous
         try:
             result = yield Next(call)
@@ -571,8 +546,7 @@ class FaultLayer:
 
     def _partial_write(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
         hook = call.tool.write_part
-        if hook is None:
-            raise FaultPlanError(f"fault {spec.fault_id} has no write_part hook for {call.tool.definition.name}")
+        assert hook is not None  # `_why_not` has looked
         try:
             result = yield Do(hook, (call.arguments, self._random(spec, count, "write_part")))
         except BaseException:
@@ -674,15 +648,10 @@ class FaultLayer:
         return (yield from self._error_before(spec, call, ChildAgentFailure(), {"hidden": "child_agent", "error_code": "child_agent_failed"}))
 
 
-FaultController = FaultLayer
-
 __all__ = [
     "AuthenticationExpired",
-    "BUILTIN_FAULT_MATRIX",
     "ChildAgentFailure",
-    "FaultController",
     "FaultLayer",
-    "FaultPlanBuilder",
     "FaultPlanError",
     "FaultReport",
     "FAULT_MATRIX",
@@ -691,6 +660,5 @@ __all__ = [
     "RateLimitError",
     "ToolProcessCrashed",
     "VirtualClock",
-    "build_fault_plan",
     "build_plan",
 ]

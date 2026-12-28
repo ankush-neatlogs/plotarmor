@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
+from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import Do, Flow, Invocation, Next, Sleep, ToolTimeout, WriteRefused
 from plotarmor.runtime import Armor
 from plotarmor.schema import (
@@ -71,9 +72,10 @@ def shield_that(handle: Callable[[Invocation], Flow]) -> type:
     return type("Shield", (), {"__init__": lambda self, *_: None, "handle": staticmethod(handle)})
 
 
-class FakeFaults:
+class FakeFaults(FaultLayer):
     def __init__(self, plan: FaultPlan, log: Any) -> None:
-        self.plan, self.log, self.left = plan, log, 1
+        super().__init__(plan, log)
+        self.left = 1
 
     def handle(self, call: Invocation) -> Flow:
         result = yield Next(call)

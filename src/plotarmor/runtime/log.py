@@ -8,7 +8,17 @@ import time
 
 from plotarmor.interfaces import EventStore
 from plotarmor.runtime.patience import Job, Overdue, Patience
-from plotarmor.schema import Body, ContractError, Event, RunContext, RunEnded, RunOutcome, RunStarted, ToolDef
+from plotarmor.schema import (
+    Body,
+    ContractError,
+    Event,
+    FaultSpec,
+    RunContext,
+    RunEnded,
+    RunOutcome,
+    RunStarted,
+    ToolDef,
+)
 
 logger = logging.getLogger("plotarmor")
 
@@ -56,12 +66,12 @@ class StoredRunLog:
         with self._lock:
             return self._record(body)
 
-    def end(self, outcome: RunOutcome, reason: str = "") -> bool:
+    def end(self, outcome: RunOutcome, reason: str = "", unfired: tuple[FaultSpec, ...] = ()) -> bool:
         with self._lock:
             self._settle()
             if self._doubt is not None and self._stored(self._doubt):
                 self._found_doubt()
-            return self._record(RunEnded(outcome, self._lost, reason))
+            return self._record(RunEnded(outcome, self._lost, reason, unfired_faults=unfired))
 
     def lose(self, why: BaseException | str) -> None:
         """Count an event that could not even be made."""

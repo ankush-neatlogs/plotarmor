@@ -23,7 +23,7 @@ from plotarmor.schema.base import (
     copy_json,
     sha256_of,
 )
-from plotarmor.schema.faults import FaultKind, FaultPhase
+from plotarmor.schema.faults import FaultKind, FaultPhase, FaultSpec
 from plotarmor.schema.run import RunContext
 from plotarmor.schema.tool import ToolDef
 
@@ -380,12 +380,13 @@ class RunOutcome(StrEnum):
 @dataclass(frozen=True, slots=True)
 class RunEnded(Record):
     """`lost_events` counts events that could not be stored. If it is not 0, the record is
-    incomplete."""
+    incomplete. `unfired_faults` were planned and never happened, so the run did not test them."""
 
     outcome: RunOutcome
     lost_events: int = 0
     reason: FreeText = ""
     kind: Literal["run_ended"] = "run_ended"
+    unfired_faults: tuple[FaultSpec, ...] = added(())
 
 
 Body = (

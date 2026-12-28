@@ -18,6 +18,7 @@ from plotarmor.faults import (
     build_plan,
 )
 from plotarmor.interfaces import Invocation, Tool, ToolError, ToolTimeout
+from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
     AgentVersion,
     FaultKind,
@@ -213,6 +214,16 @@ class FaultLayerTest(unittest.TestCase):
             layer = FaultLayer(FaultPlan(1, (FaultSpec("f", FaultKind.DUPLICATE_RESULT, "lookup"),)), Log())
             with self.assertRaisesRegex(FaultPlanError, "returns once.*Use duplicate_delivery"):
                 layer.validate([tool])
+
+    def test_every_plan_that_is_built_can_run(self) -> None:
+        plain = ToolDef("plain", "1", {"type": "object"}, SideEffectKind.READ)  # nothing says what it returns
+        tools = [Tool(plain, lambda: 1), *(tool for pack in PACKS.values() for tool in pack().tools().values())]
+        found = set()
+        for seed in range(100):
+            plan = build_plan(seed, tools)
+            FaultLayer(plan, Log()).validate(tools)
+            found |= {spec.fault for spec in plan.faults}
+        self.assertEqual(found, {fault for faults in FAULT_MATRIX.values() for fault in faults})
 
     def test_builder_is_stable_and_child_failure_is_before_effect(self) -> None:
         tools = [

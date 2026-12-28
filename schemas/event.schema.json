@@ -426,6 +426,65 @@
         "executions"
       ]
     },
+    "FaultSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fault_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "fault": {
+          "enum": [
+            "timeout_before_effect",
+            "timeout_after_effect",
+            "disconnect_before_effect",
+            "disconnect_after_effect",
+            "crash_before_effect",
+            "crash_after_effect",
+            "never_returns",
+            "slow",
+            "rate_limit",
+            "auth_expired",
+            "malformed_json",
+            "missing_fields",
+            "stale_result",
+            "partial_write",
+            "duplicate_delivery",
+            "duplicate_result",
+            "out_of_order",
+            "child_agent_failure"
+          ]
+        },
+        "tool": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+        },
+        "on_call": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "times": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "settings": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "fault_id",
+        "fault",
+        "tool"
+      ]
+    },
     "Message": {
       "type": "object",
       "additionalProperties": false,
@@ -775,6 +834,12 @@
           "enum": [
             "run_ended"
           ]
+        },
+        "unfired_faults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FaultSpec"
+          }
         }
       },
       "required": [

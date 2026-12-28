@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
@@ -44,6 +44,9 @@ from plotarmor.schema import (
     ToolAdded,
     ToolDef,
 )
+
+if TYPE_CHECKING:
+    from plotarmor.faults import FaultLayer
 
 logger = logging.getLogger("plotarmor")
 
@@ -130,9 +133,8 @@ class Run:
         if actions is not None:
             guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
             shield = guarded or Unprotected(self._log)
-        self._chain = Chain(
-            Recorder(self._log), shield, None if faults is None else _faults(faults, self._log)
-        )
+        self._faults = None if faults is None else _faults(faults, self._log)
+        self._chain = Chain(Recorder(self._log), shield, self._faults)
 
     @property
     def id(self) -> str:
@@ -146,6 +148,8 @@ class Run:
     def start(self) -> Self:
         if self._state != "new":
             raise RuntimeError(f"run {self.id} was already started. Make a new one with armor.run()")
+        if self._faults is not None:
+            self._faults.validate(list(self._tools.values()))
         self._state = "started"
         if self._parent is not None and self._parent._pid == os.getpid():
             self._parent._delegated(self.id, self.context.agent.name)
@@ -170,7 +174,8 @@ class Run:
             self._state = "ended"
         if self._outer is not None:
             _reset(_active, self._outer)
-        self._log.end(outcome, reason)
+        unfired = () if self._faults is None else self._faults.finish().unfired
+        self._log.end(outcome, reason, unfired)
 
     async def __aenter__(self) -> Self:
         """Like `with`, and it also waits for an async `read_back`."""
@@ -334,6 +339,21 @@ class Run:
         c = self.context
         return list(read_work(self._events_store, c.org_id, c.project_id, c.run_id))
 
+    # --- Faults of a test ---------------------------------------------------------------------------
+
+    def restart(self, tool: str) -> None:
+        """Start the process of a tool again after a planned crash. Until then each call to it fails.
+
+        Give the agent a way to call this, or call it yourself, as in the real system. Without such a
+        fault it does nothing, so a program can use it in every run."""
+        if self._faults is not None:
+            self._faults.restart(tool)
+
+    def renew_auth(self, tool: str) -> None:
+        """Renew the login of a tool after a planned expiry. The rest is as for `restart`."""
+        if self._faults is not None:
+            self._faults.renew_auth(tool)
+
     # --- Threads and sub-agents -------------------------------------------------------------------
 
     def bind(self, functions: T) -> T:
@@ -486,7 +506,7 @@ def _shield(actions: ActionStore, log: StoredRunLog) -> Layer:
     return Shield(actions, log)
 
 
-def _faults(plan: FaultPlan, log: StoredRunLog) -> Layer:
+def _faults(plan: FaultPlan, log: StoredRunLog) -> FaultLayer:
     from plotarmor.faults import FaultLayer
 
     return FaultLayer(plan, log)
