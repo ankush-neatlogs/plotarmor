@@ -254,8 +254,12 @@ class EconomicsSummary:
         *,
         price_table_sha256: str | None = None,
     ) -> OutcomeEconomics:
-        if self.total_microusd is None or any(
-            getattr(self, name) is None for name in _GROUPS
+        if (
+            self.total_microusd is None
+            or self.useful_microusd is None
+            or self.retry_microusd is None
+            or self.duplicate_microusd is None
+            or self.fallback_microusd is None
         ):
             raise ContractError(
                 "EconomicsSummary",

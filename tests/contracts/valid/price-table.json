@@ -10,5 +10,6 @@
   "tool_call_microusd": {
     "create_refund": 500
   },
-  "schema_version": "plotarmor.prices/v1"
+  "schema_version": "plotarmor.prices/v1",
+  "applies_from": "2026-12-01"
 }

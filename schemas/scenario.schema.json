@@ -6,7 +6,7 @@
   "properties": {
     "scenario_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "version": {
       "type": "integer",
@@ -15,15 +15,15 @@
     },
     "title": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "group": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "task": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "requests": {
       "type": "array",
@@ -33,6 +33,10 @@
     },
     "initial_state": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+      },
       "additionalProperties": {}
     },
     "tools": {
@@ -46,7 +50,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "expected_records": {
@@ -100,6 +104,21 @@
       "enum": [
         "plotarmor.scenario/v1"
       ]
+    },
+    "not_graded": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "state",
+          "calls",
+          "answer",
+          "limits"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      }
     }
   },
   "required": [
@@ -132,10 +151,14 @@
         },
         "collection": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "where": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         },
         "count": {
@@ -177,7 +200,7 @@
       "properties": {
         "fault_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "fault": {
           "enum": [
@@ -217,6 +240,10 @@
         },
         "settings": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         }
       },
@@ -236,6 +263,10 @@
         },
         "where": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         }
       },
@@ -249,23 +280,27 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "source": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "fields": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         },
         "count": {
           "type": "integer",
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 9007199254740991
         }
       },
@@ -283,7 +318,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "label": {
           "enum": [
