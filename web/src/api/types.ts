@@ -104,6 +104,8 @@ export type Call = {
   readonly error: CallError | null;
   readonly answered_from: EarlierWrite | null;
   readonly extra_effect_ids: readonly (string)[];
+  readonly shield_ms: number | null;
+  readonly action_key: string | null;
 };
 
 export type CallError = {
@@ -296,6 +298,11 @@ export type Fault = {
   readonly id: string;
   readonly name: string;
   readonly call_id: string;
+  readonly executions: number | null;
+  readonly effect_ids: readonly (string)[];
+  readonly hidden_error: string | null;
+  readonly retry_after_ms: number | null;
+  readonly retried_after_ms: number | null;
 };
 
 export type FaultApplied = {
@@ -304,6 +311,8 @@ export type FaultApplied = {
   readonly fault: "timeout_before_effect" | "timeout_after_effect" | "disconnect_before_effect" | "disconnect_after_effect" | "crash_before_effect" | "crash_after_effect" | "never_returns" | "slow" | "rate_limit" | "auth_expired" | "malformed_json" | "missing_fields" | "stale_result" | "partial_write" | "duplicate_delivery" | "duplicate_result" | "out_of_order" | "child_agent_failure";
   readonly executions: number;
   readonly kind: "fault_applied";
+  readonly phase: "before_effect" | "after_effect" | null;
+  readonly details: Readonly<Record<string, unknown>>;
 };
 
 export type FaultPlan = {
@@ -539,6 +548,7 @@ export type RunEnded = {
   readonly lost_events: number;
   readonly reason: string;
   readonly kind: "run_ended";
+  readonly unfired_faults: readonly (FaultSpec)[];
 };
 
 export type RunResult = {
