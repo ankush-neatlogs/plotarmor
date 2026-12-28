@@ -79,6 +79,7 @@ class Probes:
         self._caller = Caller(test.tool, self._log)
         self._messages = self._calls = 0
         self._made = 0  # effects so far, or calls that may have had one
+        self._key_deadline: int | None = None
         self._sees = test.state is not None  # an effect would be seen. For read_back that has to be shown
         self._accepted = 0
         self._hung = False
@@ -146,7 +147,6 @@ class Probes:
         elif step.probe is Probe.PAGES:
             self._pages(step)
         else:
-            self._clock.wait(step.facts.get("wait_ms", 0))
             went_through = self._make(step)
             if went_through and step.probe is Probe.INVALID and step.facts["field"] == self._def.key_argument:
                 again = replace(step, probe=Probe.ODD_KEY, about=f"{step.about}, sent again")
@@ -158,7 +158,17 @@ class Probes:
     def _make(self, step: Planned) -> bool:
         """True if a call went through."""
         identity = self._identity(step.calls[0])
+        deadline = self._key_deadline
+        if deadline is not None and "wait_ms" in step.facts:
+            self._clock.wait(deadline - self._clock.now_ms())
         self._begin(step, identity)
+        if step.probe is Probe.FIRST and self._test.key_lasts_ms and self._def.key_argument:
+            self._key_deadline = self._clock.now_ms() + self._test.key_lasts_ms
+        if deadline is not None and step.probe in (Probe.REPEAT, Probe.OTHER_CONTENT, Probe.AGAIN_LATER):
+            now = self._clock.now_ms()
+            if now > deadline or ("wait_ms" in step.facts and now != deadline):
+                self._leave_out(step, "the clock missed the declared key lifetime")
+                return False
         answers = self._call(step, step.calls)
         fits = [_fits(step.function or self._tool.function, arguments) for arguments in step.calls]
         went_through = [a for a in answers.values() if a.ended and a.error is None]

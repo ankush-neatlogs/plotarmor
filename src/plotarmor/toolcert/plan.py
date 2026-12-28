@@ -163,7 +163,7 @@ def _writes(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
         yield parallel
         yield Planned(Probe.AGAIN_LATER, "the first call again, after one about another thing", (first,))
     changed = _other_content(tool, first, others) if keyed or natural else None
-    if changed is not None:
+    if changed is not None and not (natural and changed in others):
         about = "the same key with other content" if keyed else "the same thing with other content"
         yield Planned(Probe.OTHER_CONTENT, about, (changed,), 0 if keyed else 1)
     if keyed:
@@ -179,7 +179,7 @@ def _writes(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
     if twice is not None and not (natural and elsewhere):
         yield parallel
     for i, example in enumerate(others, 2):
-        if example is not twice and not (natural and _identity(tool, example) == _identity(tool, base)):
+        if example is not twice:
             yield Planned(Probe.EXAMPLE, f"example {i}", (_keyed(tool, example),), 1)
 
 
@@ -294,9 +294,13 @@ def _other_content(
     # Numbers first: another amount is still a good call, and another currency may not be.
     names = sorted(tool.content_fields, key=lambda name: not isinstance(first.get(name), (int, float)))
     for name in names:
-        for value in _others(first.get(name)):
+        if name not in rules or name not in first:
+            continue
+        rule = _resolved(rules[name], tool.input_schema)
+        allowed = rule.get("enum", ()) if isinstance(rule, dict) else ()
+        for value in (*allowed, *_others(first[name])):
             changed = {**first, name: value}
-            if name in rules and name in first and not mismatches(tool.input_schema, changed):
+            if value != first[name] and not mismatches(tool.input_schema, changed):
                 return changed
     return None
 
