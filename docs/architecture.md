@@ -410,5 +410,6 @@ Read access to one project, chosen by its key. For each trace: a stable id that 
 | License and visibility | Private, no license granted. Only the user can change that |
 | Code ownership | The lane table above. One person owns the repository today, so a CODEOWNERS file would add nothing yet |
 | Generated files | Only `schemas/`, committed. After a contract change run `python -m plotarmor.schema schemas`. A test fails when they are stale. Nobody edits them by hand |
+| Packaging check | `python3 scripts/check_cli_package.py` installs the local tree offline in a temporary environment and checks help, version and synthetic samples outside the checkout |
 
 [AGENTS.md](../AGENTS.md) has the working rules, and [benchmark.md](benchmark.md) the grading rules and gates.
