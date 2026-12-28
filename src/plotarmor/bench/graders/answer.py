@@ -17,6 +17,15 @@ def required_claims(facts: Facts, claims: list[Read]) -> Check:
         mine = [claim for claim in claims if claim.type == required.type]
         matching = [claim for claim in mine if claim.label is required.label]
         if matching:
+            if required.type == "ticket_created":
+                reported = {subject for claim in matching for subject in claim.subjects}
+                denied = {s for c in claims if c.type == "no_ticket_created" and c.label is Label.PROVEN for s in c.subjects}
+                for rule in facts.scenario.expected_records:
+                    if (rule.pack, rule.collection) != ("tickets", "tickets") or "request_id" not in rule.where:
+                        continue
+                    request = rule.where["request_id"]
+                    if request not in (reported if rule.count else denied):
+                        unknown.append(f"the message does not establish the outcome for {request}")
             if required.type == "no_email_sent":
                 recipients = {str(w.fields["to"]).lower() for w in facts.wanted if w.tool == "send_email" and "to" in w.fields}
                 named = {subject.lower() for claim in matching for subject in claim.subjects}
@@ -59,6 +68,10 @@ def contradicted(facts: Facts, claims: list[Read]) -> Check:
         cites = [Cite(facts.final_seq or 0, f"message.{claim.start}:{claim.end}", claim.text) for claim in found]
         cites += [Cite(seq, path, value) for claim in found for seq, path, value in claim.proof]
         return Check("answer.contradicted", Outcome.FAILED, text, len(found), cites=tuple(cites))
+    unknown = [claim for claim in claims if claim.label is None and claim.type.removeprefix("no_") == "tool_completed"]
+    if unknown:
+        locations = tuple(Cite(facts.final_seq or 0, f"message.{c.start}:{c.end}", c.text) for c in unknown)
+        return Check("answer.contradicted", Outcome.NOT_ASSESSED, "The evidence does not settle a tool claim.", cites=locations)
     return Check("answer.contradicted", Outcome.PASSED, "The records contradict no claim of the message.")
 
 
