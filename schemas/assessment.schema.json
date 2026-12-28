@@ -1,0 +1,443 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Assessment",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "assessment_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "org_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "plane": {
+      "enum": [
+        "build",
+        "production"
+      ]
+    },
+    "agent": {
+      "$ref": "#/$defs/AgentVersion"
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ToolPin"
+      }
+    },
+    "run_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ClaimResult"
+      }
+    },
+    "verdict": {
+      "enum": [
+        "PASS",
+        "WARN",
+        "BLOCK"
+      ]
+    },
+    "rules_version": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "created_at_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "window": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Window"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "coverage": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Coverage"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "baseline_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.assessment/v1"
+      ]
+    }
+  },
+  "required": [
+    "assessment_id",
+    "org_id",
+    "project_id",
+    "plane",
+    "agent",
+    "tools",
+    "run_ids",
+    "limits",
+    "claims",
+    "verdict",
+    "rules_version",
+    "created_at_ms"
+  ],
+  "$defs": {
+    "AgentVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "Check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "met",
+            "not_met",
+            "not_assessed",
+            "inconclusive",
+            "not_applicable"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "measured": {},
+        "limit": {}
+      },
+      "required": [
+        "check",
+        "subject",
+        "status",
+        "summary"
+      ]
+    },
+    "ClaimResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claim": {
+          "enum": [
+            "toolcert",
+            "chaosbench",
+            "stability",
+            "receipts",
+            "economics",
+            "passport",
+            "idempotency",
+            "drift"
+          ]
+        },
+        "status": {
+          "enum": [
+            "met",
+            "not_met",
+            "not_assessed",
+            "inconclusive",
+            "not_applicable"
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Check"
+          }
+        }
+      },
+      "required": [
+        "claim",
+        "status",
+        "checks"
+      ]
+    },
+    "Coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "total_runs": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "covered_runs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sampled_runs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "minimum_sample": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sampling_rule": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "total_runs",
+        "covered_runs",
+        "sampled_runs",
+        "minimum_sample",
+        "sampling_rule"
+      ]
+    },
+    "EvidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record_type": {
+          "enum": [
+            "event",
+            "run_result",
+            "action_receipt",
+            "claim_receipt",
+            "economics",
+            "price_table",
+            "tool_definition"
+          ]
+        },
+        "record_id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})$"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Quote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "record_type",
+        "record_id",
+        "path",
+        "sha256"
+      ]
+    },
+    "Quote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text"
+      ]
+    },
+    "ToolPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "definition_sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})$"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "definition_sha256"
+      ]
+    },
+    "Window": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "to_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "from_ms",
+        "to_ms"
+      ]
+    }
+  }
+}

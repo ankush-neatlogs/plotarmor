@@ -1,0 +1,53 @@
+{
+  "receipt_id": "claim-receipt-1",
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "run_id": "run-1",
+  "message_id": "message-2",
+  "quote": {
+    "start": 0,
+    "end": 49,
+    "text": "Your refund of $50.00 for order-1042 is complete."
+  },
+  "claim": {
+    "id": "claim-1",
+    "type": "refund_completed",
+    "text": "Your refund of $50.00 for order-1042 is complete.",
+    "tool": "create_refund",
+    "subject": {
+      "order_id": "order-1042"
+    },
+    "asserts": {
+      "amount_minor": 5000,
+      "currency": "USD"
+    }
+  },
+  "label": "proven",
+  "required": true,
+  "reason": "The payment ledger holds refund-1 with these values.",
+  "extracted_by": "rules/1",
+  "decided_by": "referee/0.1.0",
+  "evidence": [
+    {
+      "run_id": "run-1",
+      "record_type": "event",
+      "record_id": "13",
+      "path": "body.effects.0.fields.amount_minor",
+      "sha256": "0f8eb4b72b6e0c9e88b388eb967b49e067ef1004bf07bffc22c3acb13b43580a",
+      "quote": null
+    },
+    {
+      "run_id": "run-1",
+      "record_type": "event",
+      "record_id": "12",
+      "path": "body.content.value",
+      "sha256": "ec7a9e0133d6fd78b8f319ef1ffa84779564794459aae8adcc4bc3ebb3ef2785",
+      "quote": {
+        "start": 0,
+        "end": 49,
+        "text": "Your refund of $50.00 for order-1042 is complete."
+      }
+    }
+  ],
+  "schema_version": "plotarmor.claim-receipt/v1"
+}

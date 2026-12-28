@@ -5,11 +5,14 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol, TypeVar
 
+from plotarmor.contract import Effect
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
+    AgentResult,
+    AgentVersion,
     Attempt,
     Body,
     Claim,
@@ -17,10 +20,16 @@ from plotarmor.schema import (
     Event,
     ExternalAction,
     FaultSpec,
+    JudgeInput,
+    JudgeOutput,
     Payload,
+    Record,
     RunContext,
+    SandboxCall,
     ToolDef,
 )
+
+R = TypeVar("R", bound=Record)
 
 # --- Tools and calls ---------------------------------------------------------------------------
 
@@ -42,13 +51,15 @@ class Tool:
 
     `read_back` takes the identity fields and returns every effect that has them, or raises if it
     cannot tell. It must read the target system itself, not a cache. It may be async if the tool is.
-    `partial_write` is the tool owner's hook for a real partial effect. Faults never invent one.
+
+    `write_part` is for sandbox tools: make some of the write and raise. The `partial_write` fault
+    calls it with the arguments in place of the tool.
     """
 
     definition: ToolDef
     function: Callable[..., Any]
     read_back: Callable[[Mapping[str, Any]], Any] | None = None
-    partial_write: Callable[[Mapping[str, Any]], Any] | None = None
+    write_part: Callable[[Mapping[str, Any], random.Random], Any] | None = None
 
     def __post_init__(self) -> None:
         if (self.read_back is None) != (self.definition.read_back is None):
@@ -203,3 +214,93 @@ class ActionStore(Protocol):
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:
         """All slots of an action, in order."""
+
+
+class Page(NamedTuple):
+    records: tuple[Any, ...]
+    next_cursor: str | None  # None: this is the last page
+
+
+class RecordStore(Protocol):
+    """Everything that is computed from events, and the inputs that people upload.
+
+    `kind` is a record class of `plotarmor.schema`, and `id` its first `..._id` field that is not a
+    scope (a price table and a scenario use their digest). Records are never changed. Storing the
+    same record again does nothing, and storing another one under its id raises Conflict. The one
+    exception is an open Passport, which its final form replaces.
+    """
+
+    def put(self, org_id: str, project_id: str, record: Record) -> None: ...
+
+    def get(self, org_id: str, project_id: str, kind: type[R], id: str) -> R | None:
+        """None also when the record belongs to someone else: the caller must not learn that it
+        exists."""
+
+    def list(
+        self,
+        org_id: str,
+        project_id: str,
+        kind: type[Record],
+        *,
+        where: Mapping[str, str] | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> Page:
+        """Newest first, at most 200. `where` holds top-level fields and their exact values."""
+
+
+class Conflict(Exception):
+    """Another record is stored under this id."""
+
+
+# --- Agents and sandboxes ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class AgentTool:
+    """A tool as the agent sees it. `call` takes keyword arguments and is already wrapped, or not:
+    the agent cannot tell."""
+
+    name: str
+    description: str
+    input_schema: Mapping[str, Any]
+    call: Callable[..., Any]
+
+
+class AgentAdapter(Protocol):
+    """Runs one agent. The in-process, MCP, HTTP, CLI and TypeScript adapters all look like this, and
+    the agent needs no code for PlotArmor or the benchmark."""
+
+    def version(self) -> AgentVersion: ...
+
+    def run(self, message: str, tools: Sequence[AgentTool], deadline_ms: int) -> AgentResult:
+        """Give the agent one message and wait for its final answer. It returns, also when the agent
+        fails or passes the deadline, and never raises for a fault of the agent."""
+
+    def stop(self) -> None:
+        """End a run from another thread. `run` then returns with status `stopped`."""
+
+
+class ToolPack(Protocol):
+    """A fake system with its tools. All of its state is in the object, so two never share any."""
+
+    name: str
+
+    def reset(self, state: Any) -> None:
+        """Forget everything and start from `state`, which has the form of `state()`."""
+
+    def tools(self) -> Sequence[Tool]: ...
+
+    def state(self) -> dict[str, list[dict[str, Any]]]:
+        """A copy of all records by collection, such as {"refunds": [{"id": ..., ...}]}."""
+
+    def effects(self) -> Sequence[Effect]:
+        """What the tools wrote since the reset, one for each record that a call created or changed."""
+
+    def calls(self) -> Sequence[SandboxCall]:
+        """The pack's own log, in order: each time a tool really ran."""
+
+
+class Judge(Protocol):
+    def split(self, request: JudgeInput) -> JudgeOutput:
+        """May raise. The caller then treats the whole message as unclassified text."""

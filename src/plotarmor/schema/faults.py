@@ -63,7 +63,7 @@ class FaultPlan(Record):
     seed: int
     faults: tuple[FaultSpec, ...] = ()
 
-    def check(self) -> None:
+    def validate(self) -> None:
         ids = [spec.fault_id for spec in self.faults]
         if len(set(ids)) != len(ids):
             raise ContractError("faults", "repeats a fault_id")

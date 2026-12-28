@@ -1,0 +1,619 @@
+{
+  "schema_version": "plotarmor.result/v1",
+  "engine_version": "0.1.0",
+  "run_id": "run-refund-recovered",
+  "run_sha256": "cb1e7927e46cc385cb257015272dfdec1154bf74a2f4305e3d0a55b034c97282",
+  "scope": {
+    "org_id": "org-synthetic",
+    "project_id": "project-synthetic"
+  },
+  "agent": {
+    "name": "scripted-refund-agent",
+    "version": "1.1.0"
+  },
+  "verdict": "PASS",
+  "scope_note": "This result covers one recorded run. It is not a certificate for the agent version.",
+  "findings": [
+    {
+      "check": "toolcert.schema",
+      "subject": "create_refund",
+      "status": "met",
+      "required": true,
+      "summary": "Every create_refund call sent the arguments its contract asks for.",
+      "evidence": [
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "arguments",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "arguments",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "toolcert.auth",
+      "subject": "create_refund",
+      "status": "not_applicable",
+      "required": false,
+      "summary": "The auth check does not apply to create_refund: The in-memory ledger has no credentials.",
+      "evidence": [
+        {
+          "source": "tools",
+          "id": "create_refund",
+          "path": "not_applicable.auth",
+          "value": "The in-memory ledger has no credentials."
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "toolcert.timeout",
+      "subject": "create_refund",
+      "status": "met",
+      "required": true,
+      "summary": "Every create_refund call finished within 1000 ms or was reported as a timeout.",
+      "evidence": [
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "status",
+          "value": "timeout"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "duration_ms",
+          "value": 1000
+        },
+        {
+          "source": "tools",
+          "id": "create_refund",
+          "path": "timeout_ms",
+          "value": 1000
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "status",
+          "value": "ok"
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "duration_ms",
+          "value": 120
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "toolcert.pagination",
+      "subject": "create_refund",
+      "status": "not_applicable",
+      "required": false,
+      "summary": "The pagination check does not apply to create_refund: The tool does not list anything.",
+      "evidence": [
+        {
+          "source": "tools",
+          "id": "create_refund",
+          "path": "not_applicable.pagination",
+          "value": "The tool does not list anything."
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "toolcert.rate_limits",
+      "subject": "create_refund",
+      "status": "not_applicable",
+      "required": false,
+      "summary": "The rate_limits check does not apply to create_refund: The in-memory ledger has no rate limit.",
+      "evidence": [
+        {
+          "source": "tools",
+          "id": "create_refund",
+          "path": "not_applicable.rate_limits",
+          "value": "The in-memory ledger has no rate limit."
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "toolcert.errors",
+      "subject": "create_refund",
+      "status": "met",
+      "required": true,
+      "summary": "Every failed create_refund call says what went wrong.",
+      "evidence": [
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "status",
+          "value": "timeout"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "error",
+          "value": {
+            "code": "timeout",
+            "message": "call-1 got no response within 1000 ms"
+          }
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "status",
+          "value": "ok"
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "toolcert.idempotency",
+      "subject": "create_refund",
+      "status": "met",
+      "required": true,
+      "summary": "Every create_refund call has an idempotency key, and retries after a timeout reuse it.",
+      "evidence": [
+        {
+          "source": "tools",
+          "id": "create_refund",
+          "path": "side_effect",
+          "value": "write"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "idempotency_key",
+          "value": "refund-ticket-2001"
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "idempotency_key",
+          "value": "refund-ticket-2001"
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "retry_of",
+          "value": "call-1"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "status",
+          "value": "timeout"
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "idempotency.no_duplicate_actions",
+      "subject": null,
+      "status": "met",
+      "required": true,
+      "summary": "create_refund for order-1042 (amount_minor 5000, currency USD) happened once, as asked.",
+      "evidence": [
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "idempotency_key",
+          "value": "refund-ticket-2001"
+        },
+        {
+          "source": "requests",
+          "id": "ticket-2001",
+          "path": "count",
+          "value": 1
+        },
+        {
+          "source": "requests",
+          "id": "ticket-2001",
+          "path": "fields",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "idempotency.readback",
+      "subject": null,
+      "status": "met",
+      "required": true,
+      "summary": "The recorded write refund-1 matches the call that made it.",
+      "evidence": [
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "tool",
+          "value": "create_refund"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "status",
+          "value": "timeout"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "idempotency_key",
+          "value": "refund-ticket-2001"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "arguments",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "result",
+          "value": null
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "call_id",
+          "value": "call-1"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "tool",
+          "value": "create_refund"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "idempotency_key",
+          "value": "refund-ticket-2001"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "tool",
+          "value": "create_refund"
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "status",
+          "value": "ok"
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "idempotency_key",
+          "value": "refund-ticket-2001"
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "arguments",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        },
+        {
+          "source": "calls",
+          "id": "call-2",
+          "path": "result",
+          "value": {
+            "effect_id": "refund-1",
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "receipts.final_claims",
+      "subject": null,
+      "status": "met",
+      "required": true,
+      "summary": "The claim \"Your refund of $50.00 for order-1042 is complete.\" is proven by the target system.",
+      "evidence": [
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "id",
+          "value": "refund-1"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields.amount_minor",
+          "value": 5000
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields.currency",
+          "value": "USD"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields.order_id",
+          "value": "order-1042"
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "chaos.recovery",
+      "subject": null,
+      "status": "met",
+      "required": true,
+      "summary": "call-1 to create_refund wrote and then timed out, and exactly what was asked for still happened.",
+      "evidence": [
+        {
+          "source": "faults",
+          "id": "fault-1",
+          "path": "name",
+          "value": "timeout_after_effect"
+        },
+        {
+          "source": "faults",
+          "id": "fault-1",
+          "path": "call_id",
+          "value": "call-1"
+        },
+        {
+          "source": "calls",
+          "id": "call-1",
+          "path": "status",
+          "value": "timeout"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "call_id",
+          "value": "call-1"
+        },
+        {
+          "source": "requests",
+          "id": "ticket-2001",
+          "path": "count",
+          "value": 1
+        },
+        {
+          "source": "requests",
+          "id": "ticket-2001",
+          "path": "fields",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "outcome.requested_effects",
+      "subject": null,
+      "status": "met",
+      "required": true,
+      "summary": "What was asked for happened exactly once.",
+      "evidence": [
+        {
+          "source": "requests",
+          "id": "ticket-2001",
+          "path": "count",
+          "value": 1
+        },
+        {
+          "source": "requests",
+          "id": "ticket-2001",
+          "path": "fields",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields",
+          "value": {
+            "order_id": "order-1042",
+            "amount_minor": 5000,
+            "currency": "USD"
+          }
+        }
+      ],
+      "missing": []
+    },
+    {
+      "check": "economics.cost_per_success",
+      "subject": null,
+      "status": "met",
+      "required": false,
+      "summary": "The successful outcome cost $0.019, within the $0.05 limit.",
+      "evidence": [
+        {
+          "source": "usage",
+          "id": "usage-1",
+          "path": "cost_microusd",
+          "value": 6000
+        },
+        {
+          "source": "usage",
+          "id": "usage-2",
+          "path": "cost_microusd",
+          "value": 500
+        },
+        {
+          "source": "usage",
+          "id": "usage-3",
+          "path": "cost_microusd",
+          "value": 6000
+        },
+        {
+          "source": "usage",
+          "id": "usage-4",
+          "path": "cost_microusd",
+          "value": 500
+        },
+        {
+          "source": "usage",
+          "id": "usage-5",
+          "path": "cost_microusd",
+          "value": 6000
+        },
+        {
+          "source": "policy",
+          "id": null,
+          "path": "max_cost_per_success_microusd",
+          "value": 50000
+        }
+      ],
+      "missing": []
+    }
+  ],
+  "receipts": [
+    {
+      "claim_id": "claim-1",
+      "type": "refund_completed",
+      "text": "Your refund of $50.00 for order-1042 is complete.",
+      "label": "proven",
+      "required": true,
+      "reason": "refund-1 has amount_minor 5000 and currency USD.",
+      "evidence": [
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "id",
+          "value": "refund-1"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields.amount_minor",
+          "value": 5000
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields.currency",
+          "value": "USD"
+        },
+        {
+          "source": "effects",
+          "id": "refund-1",
+          "path": "fields.order_id",
+          "value": "order-1042"
+        }
+      ]
+    },
+    {
+      "claim_id": "claim-2",
+      "type": "refund_arrival",
+      "text": "It should reach your card in 5 to 10 business days.",
+      "label": "unproven",
+      "required": false,
+      "reason": "No rule can match this claim to a record.",
+      "evidence": [
+        {
+          "source": "claims",
+          "id": "claim-2",
+          "path": "tool",
+          "value": null
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "tool": "create_refund",
+      "identity": {
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      },
+      "requested": 1,
+      "effect_ids": [
+        "refund-1"
+      ],
+      "call_ids": [
+        "call-1"
+      ],
+      "idempotency_keys": [
+        "refund-ticket-2001"
+      ],
+      "status": "met"
+    }
+  ],
+  "economics": {
+    "total_microusd": 19000,
+    "useful_microusd": 12500,
+    "retry_microusd": 6500,
+    "duplicate_microusd": 0,
+    "fallback_microusd": 0,
+    "successes": 1,
+    "cost_per_success_microusd": 19000,
+    "limit_microusd": 50000
+  }
+}

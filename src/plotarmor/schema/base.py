@@ -15,7 +15,7 @@ import types
 from dataclasses import MISSING, Field, dataclass, fields, is_dataclass
 from enum import StrEnum
 from functools import cache
-from typing import Annotated, Any, Literal, Self, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, Literal, Self, Union, cast, get_args, get_origin, get_type_hints
 
 from plotarmor.contract import MAX_DEPTH, MAX_INT, ContractError, _plain, canonical_json
 
@@ -41,8 +41,7 @@ class MayBeBlank:
 FreeText = Annotated[str, MayBeBlank()]
 Positive = Annotated[int, AtLeast(1)]
 Sha256 = Annotated[str, Match(r"[0-9a-f]{64}", "a sha256 in lower case hex")]
-Name = Annotated[str, Match(r"[A-Za-z_][A-Za-z0-9_-]{0,127}", "letters, digits, _ and -")]
-ToolName = Annotated[str, Match(r"[A-Za-z0-9_./:-]{1,128}", "at most 128 letters, digits and _ . / : -")]
+ToolName = Annotated[str, Match(r"[A-Za-z0-9_-]{1,128}", "at most 128 letters, digits, _ and -")]
 
 
 class Record:
@@ -52,12 +51,12 @@ class Record:
 
     def __post_init__(self) -> None:
         where = type(self).__name__
-        for field, hint in _hints(type(self)):
+        for field, hint in _hints(cast(Any, type(self))):
             value = read(hint, getattr(self, field.name), f"{where}.{field.name}")
             object.__setattr__(self, field.name, value)
         _check(self, where)
 
-    def check(self) -> None:
+    def validate(self) -> None:
         """Rules that involve more than one field. Raise ContractError(field, message)."""
 
     @classmethod
@@ -187,7 +186,7 @@ def _read_record(cls: Any, value: Any, where: str) -> Any:
 
 def _check(record: Record, where: str) -> None:
     try:
-        record.check()
+        record.validate()
     except ContractError as exc:
         raise ContractError(f"{where}.{exc.path}", exc.message) from None
 
