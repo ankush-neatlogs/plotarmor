@@ -417,6 +417,57 @@ class MissingAndDamageTest(unittest.TestCase):
             ),
         )
 
+    def test_spans_share_a_call_id_but_disagree_on_its_result(self) -> None:
+        ok = tool_span("a", call_id="c")
+        failed = tool_span("z", call_id="c", result=None, status=2)
+        for spans in ([ok, failed], [failed, ok]):
+            with self.subTest(first=spans[0]["spanId"]):
+                result = read(otel(spans), context("conflicting.json"))
+                self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
+                self.assertIn("conflicting_results", codes(result))
+                self.assertNotIn("result_without_call", codes(result))
+                event = result.events[-1]
+                self.assertEqual(event.body.call_id, "c")
+                other = next(problem for problem in result.problems if problem.code == "conflicting_results")
+                self.assertEqual(
+                    {event.source_ref.sha256, other.sha256},
+                    {hashlib.sha256(json.dumps(item).encode()).hexdigest() for item in spans},
+                )
+        duplicate = read(otel([ok, tool_span("b", call_id="c")]), context("duplicate.json"))
+        self.assertIn("duplicate_result", codes(duplicate))
+        self.assertNotIn("conflicting_results", codes(duplicate))
+        self.assertNotIn("result_without_call", codes(duplicate))
+
+    def test_conflicting_call_content_never_supplies_the_selected_calls_result(self) -> None:
+        ok = tool_span("z", call_id="c", arguments='{"order":"a"}')
+        failed = tool_span("a", call_id="c", arguments='{"order":"b"}', result=None, status=2)
+        for spans in ([ok, failed], [failed, ok]):
+            result = read(otel(spans), context("conflicting.json"))
+            self.assertIn("conflicting_call", codes(result))
+            self.assertIn("conflicting_results", codes(result))
+            self.assertNotIn("result_without_call", codes(result))
+            self.assertEqual(result.events[1].source_ref, result.events[2].source_ref)
+        partial = read(otel([{**ok, "endTimeUnixNano": None}, failed]), context("partial.json"))
+        self.assertIn("call_without_result", codes(partial))
+        self.assertNotIn("tool_result", kinds(partial))
+
+    def test_distinct_anonymous_executions_keep_their_own_ids_and_results(self) -> None:
+        first = tool_span("s1", call_id=None, result="first")
+        second = tool_span("s2", call_id=None, result="second", start="1700000000200000000", end="1700000000300000000")
+        result = read(otel([first, second]), context("anonymous.json"))
+        calls = [e.body.call_id for e in result.events if isinstance(e.body, ToolCall)]
+        replies = [(e.body.call_id, e.body.result.value) for e in result.events if isinstance(e.body, ToolResult)]
+        self.assertEqual(len(set(calls)), 2)
+        self.assertEqual(replies, [(calls[0], "first"), (calls[1], "second")])
+        self.assertEqual(codes(result), ["missing_tool_call_id", "missing_tool_call_id"])
+        reverse = read(otel([second, first, first]), context("anonymous.json"))
+        self.assertEqual(events_without_source(result.events), events_without_source(reverse.events))
+        named = tool_span("explicit", call_id=calls[0])
+        collision = read(otel([first, named]), context("anonymous.json"))
+        ids = {e.body.call_id for e in collision.events if isinstance(e.body, ToolCall)}
+        self.assertIn(calls[0], ids)
+        self.assertEqual(len(ids), 2)
+
     def test_otel_missing_tool_name_does_not_make_a_call_for_its_result(self) -> None:
         source = otel([tool_span("s1", tool=None, call_id="call-noname")])
         result = read(source, context("x.json"))

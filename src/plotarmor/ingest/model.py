@@ -593,7 +593,6 @@ def _result_signature(raw: RawResult) -> str:
 class _AcceptedCall:
     key: str
     raw: RawCall
-    signature: str
     resolved_id: str
     body: ToolCall
 
@@ -677,6 +676,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
                     extra.ref,
                 )
 
+    reserved_ids = {raw.call_id for raw in unique_calls if raw.call_id is not None}
     prepared: list[tuple[RawCall, str, str | None]] = []
     for raw in unique_calls:
         assert raw.ref is not None
@@ -696,7 +696,10 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
             continue
         base_id = raw.call_id
         if not isinstance(base_id, str) or not base_id.strip():
-            base_id = "call-" + sha256_text(signature)[:16]
+            base_id = "call-" + sha256_text(raw.key)[:16]
+            while base_id in reserved_ids:
+                base_id += "-"
+            reserved_ids.add(base_id)
             col.problem(
                 "missing_tool_call_id",
                 f"tool call has no id; assigned deterministic id {base_id}",
@@ -710,6 +713,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
         by_base.setdefault(base_id, []).append((raw, signature, base_id))
 
     accepted: list[_AcceptedCall] = []
+    chosen_by_key: dict[str, _AcceptedCall] = {}
     for base_id in sorted(by_base):
         by_signature: dict[str, list[tuple[RawCall, str, str]]] = {}
         for call_entry in by_base[base_id]:
@@ -790,14 +794,10 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
                 raw_call.ref,
             )
             continue
-        accepted.append(_AcceptedCall(raw_call.key, raw_call, signature, resolved_id, body))
-
-    by_key_accepted: dict[str, list[_AcceptedCall]] = {}
-    for accepted_entry in accepted:
-        by_key_accepted.setdefault(accepted_entry.key, []).append(accepted_entry)
-    chosen_by_key: dict[str, _AcceptedCall] = {}
-    for key, key_entries in by_key_accepted.items():
-        chosen_by_key[key] = sorted(key_entries, key=lambda item: item.signature)[0]
+        entry = _AcceptedCall(raw_call.key, raw_call, resolved_id, body)
+        accepted.append(entry)
+        for equivalent, _, _ in by_signature[signature]:
+            chosen_by_key[equivalent.key] = entry
     return accepted, chosen_by_key
 
 
@@ -814,7 +814,6 @@ def _build_drafts(
     } | {entry.body.call_id for entry in accepted}
 
     drafts: list[_Draft] = []
-    result_call_ids: set[str] = set()
     call_times: dict[str, int | None] = {}
     present: set[Capability] = set(col.present)
 
@@ -828,18 +827,16 @@ def _build_drafts(
         drafts.append(_Draft(at_ms, at_ms, 30, entry.resolved_id, entry.raw.ref, entry.body))
 
     results_by_key: dict[str, list[RawResult]] = {}
+    unmatched: list[RawResult] = []
     for raw in col.results:
         if raw.ref is None:
             raise ValueError("ingest adapter produced a result without a source reference")
         if raw.call_key is None or raw.call_key not in accepted_by_key:
-            col.problem(
-                "result_without_call",
-                "tool result has no matching tool call; no call was invented",
-                raw.ref,
-            )
+            unmatched.append(raw)
             continue
-        results_by_key.setdefault(raw.call_key, []).append(raw)
+        results_by_key.setdefault(accepted_by_key[raw.call_key].key, []).append(raw)
 
+    outcomes: dict[str, RawResult] = {}
     for call_key in sorted(results_by_key):
         call_entry = accepted_by_key[call_key]
         assert call_entry.raw.ref is not None
@@ -946,11 +943,26 @@ def _build_drafts(
             present.add(Capability.TIMINGS)
         if raw.status is not ResultStatus.OK:
             present.add(Capability.ERRORS)
-        result_call_ids.add(call_entry.resolved_id)
+        outcomes[call_entry.resolved_id] = raw
         drafts.append(_Draft(result_time, order_ms, 50, call_entry.resolved_id, raw.ref, body))
 
+    # A conflicting span may disagree with the chosen outcome, but cannot supply it.
+    for raw in unmatched:
+        outcome = outcomes.get(raw.call_id)
+        if outcome is not None and outcome.call_id == raw.call_id:
+            if _result_signature(raw) != _result_signature(outcome):
+                col.problem("conflicting_results", "result belongs to a conflicting call; not imported", raw.ref)
+            else:
+                col.problem("duplicate_result", "duplicate tool result with the same content; one kept", raw.ref)
+        else:
+            col.problem(
+                "result_without_call",
+                "tool result has no matching tool call; no call was invented",
+                raw.ref,
+            )
+
     for entry in accepted:
-        if entry.resolved_id not in result_call_ids:
+        if entry.resolved_id not in outcomes:
             assert entry.raw.ref is not None
             col.problem(
                 "call_without_result",

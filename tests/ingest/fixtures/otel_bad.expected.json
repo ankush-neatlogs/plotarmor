@@ -92,7 +92,7 @@
       "seq": 3,
       "at_ms": 1700000002000,
       "body": {
-        "call_id": "call-56e1eee17c7991b8",
+        "call_id": "call-a70d1ea50960aa2e",
         "tool": "refund",
         "tool_version": "unknown",
         "arguments": {
@@ -123,7 +123,7 @@
       "seq": 4,
       "at_ms": 1700000001000,
       "body": {
-        "call_id": "call-56e1eee17c7991b8",
+        "call_id": "call-a70d1ea50960aa2e",
         "status": "ok",
         "duration_ms": null,
         "result": {
