@@ -1,0 +1,189 @@
+{
+  "certificate_id": "certificate-1",
+  "kind": "certificate",
+  "assessment": {
+    "assessment_id": "assessment-1",
+    "org_id": "org-demo",
+    "project_id": "project-demo",
+    "plane": "build",
+    "agent": {
+      "name": "refund-agent",
+      "version": "1.4.0",
+      "model": "scripted-1",
+      "provider": "none",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "config_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "tools": [
+      {
+        "name": "create_refund",
+        "version": "1",
+        "definition_sha256": "58ffed3f53f413a9076a9e9630df6fa6b3d972703ce31ec8553fd1fa8f3dd0ab"
+      }
+    ],
+    "run_ids": [
+      "run-1",
+      "run-3",
+      "run-4"
+    ],
+    "limits": {
+      "stability_runs": 3,
+      "max_cost_per_success_microusd": 50000
+    },
+    "claims": [
+      {
+        "claim": "toolcert",
+        "status": "met",
+        "checks": [
+          {
+            "check": "toolcert.schema",
+            "subject": null,
+            "status": "met",
+            "summary": "As declared.",
+            "evidence": [
+              {
+                "run_id": "run-1",
+                "record_type": "event",
+                "record_id": "10",
+                "path": "body.status",
+                "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+                "quote": null
+              }
+            ],
+            "missing": [],
+            "measured": null,
+            "limit": null
+          },
+          {
+            "check": "toolcert.pagination",
+            "subject": "create_refund",
+            "status": "not_applicable",
+            "summary": "The tool does not list anything.",
+            "evidence": [],
+            "missing": [],
+            "measured": null,
+            "limit": null
+          }
+        ]
+      },
+      {
+        "claim": "chaosbench",
+        "status": "met",
+        "checks": [
+          {
+            "check": "chaos.recovery",
+            "subject": null,
+            "status": "met",
+            "summary": "As declared.",
+            "evidence": [
+              {
+                "run_id": "run-1",
+                "record_type": "event",
+                "record_id": "10",
+                "path": "body.status",
+                "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+                "quote": null
+              }
+            ],
+            "missing": [],
+            "measured": null,
+            "limit": null
+          }
+        ]
+      },
+      {
+        "claim": "stability",
+        "status": "met",
+        "checks": [
+          {
+            "check": "stability.completion",
+            "subject": null,
+            "status": "met",
+            "summary": "As declared.",
+            "evidence": [
+              {
+                "run_id": "run-1",
+                "record_type": "event",
+                "record_id": "10",
+                "path": "body.status",
+                "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+                "quote": null
+              }
+            ],
+            "missing": [],
+            "measured": 1.0,
+            "limit": 0.95
+          }
+        ]
+      },
+      {
+        "claim": "receipts",
+        "status": "met",
+        "checks": [
+          {
+            "check": "receipts.final_claims",
+            "subject": null,
+            "status": "met",
+            "summary": "As declared.",
+            "evidence": [
+              {
+                "run_id": "run-1",
+                "record_type": "event",
+                "record_id": "10",
+                "path": "body.status",
+                "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+                "quote": null
+              }
+            ],
+            "missing": [],
+            "measured": null,
+            "limit": null
+          }
+        ]
+      },
+      {
+        "claim": "economics",
+        "status": "met",
+        "checks": [
+          {
+            "check": "economics.cost_per_success",
+            "subject": null,
+            "status": "met",
+            "summary": "As declared.",
+            "evidence": [
+              {
+                "run_id": "run-1",
+                "record_type": "event",
+                "record_id": "10",
+                "path": "body.status",
+                "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+                "quote": null
+              }
+            ],
+            "missing": [],
+            "measured": 12300,
+            "limit": 50000
+          }
+        ]
+      }
+    ],
+    "verdict": "PASS",
+    "rules_version": "plotarmor/0.1.0",
+    "created_at_ms": 1767225609000,
+    "window": null,
+    "coverage": null,
+    "baseline_id": null,
+    "schema_version": "plotarmor.assessment/v1"
+  },
+  "behaviors": [
+    {
+      "name": "completion_rate",
+      "measured": 1.0,
+      "lowest": 0.95,
+      "highest": null
+    }
+  ],
+  "issued_at_ms": 1767225610000,
+  "expires_at_ms": 1775001610000,
+  "schema_version": "plotarmor.certificate/v1"
+}

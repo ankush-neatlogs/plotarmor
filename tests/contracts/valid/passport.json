@@ -1,0 +1,153 @@
+{
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "run_id": "run-1",
+  "agent": {
+    "name": "refund-agent",
+    "version": "1.4.0",
+    "model": "scripted-1",
+    "provider": "none",
+    "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "config_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "plane": "build",
+  "started_at_ms": 1767225600100,
+  "final": true,
+  "sections": [
+    {
+      "name": "accepted",
+      "state": "recorded",
+      "count": 1,
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "1",
+          "path": "body.context.requests",
+          "sha256": "334f5ab7ae87b1f3beb05441ec532dfb637e1cca64ec07364b9ed25dc441620c",
+          "quote": null
+        }
+      ],
+      "receipt_ids": [],
+      "missing": []
+    },
+    {
+      "name": "tools",
+      "state": "recorded",
+      "count": 2,
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "4",
+          "path": "body.call_id",
+          "sha256": "b51d8da38640786551d37d583d03b36bffa7ace3e213ac7595858632f01918d4",
+          "quote": null
+        },
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "8",
+          "path": "body.call_id",
+          "sha256": "6a70321d1affe5718e615cf2588a431ae3a98361ad75329f24ae3fd0949d3c34",
+          "quote": null
+        }
+      ],
+      "receipt_ids": [],
+      "missing": []
+    },
+    {
+      "name": "actions",
+      "state": "recorded",
+      "count": 1,
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "13",
+          "path": "body.effects",
+          "sha256": "9de476220c62c0abc2ef98a5b8017346e3f481d10d2b4a5026eede9f93758e1e",
+          "quote": null
+        }
+      ],
+      "receipt_ids": [
+        "action-receipt-1"
+      ],
+      "missing": []
+    },
+    {
+      "name": "claims",
+      "state": "recorded",
+      "count": 1,
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "12",
+          "path": "body.content.value",
+          "sha256": "ec7a9e0133d6fd78b8f319ef1ffa84779564794459aae8adcc4bc3ebb3ef2785",
+          "quote": null
+        }
+      ],
+      "receipt_ids": [
+        "claim-receipt-1"
+      ],
+      "missing": []
+    },
+    {
+      "name": "outcome",
+      "state": "recorded",
+      "count": 1,
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "14",
+          "path": "body.outcome",
+          "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0",
+          "quote": null
+        }
+      ],
+      "receipt_ids": [],
+      "missing": []
+    },
+    {
+      "name": "cost",
+      "state": "missing",
+      "count": 0,
+      "evidence": [],
+      "receipt_ids": [],
+      "missing": [
+        "the tokens of the last model turn"
+      ]
+    },
+    {
+      "name": "stability",
+      "state": "recorded",
+      "count": 1,
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "14",
+          "path": "body.outcome",
+          "sha256": "7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0",
+          "quote": null
+        }
+      ],
+      "receipt_ids": [],
+      "missing": []
+    }
+  ],
+  "ended_at_ms": 1767225601400,
+  "last_seq": 14,
+  "lost_events": 0,
+  "events_sha256": "32889988448e612fdafa90e8b52950f00510838c01b5e798144bf3b399e7afc4",
+  "result_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "parent_run_id": null,
+  "child_run_ids": [
+    "run-2"
+  ],
+  "certificate_id": null,
+  "schema_version": "plotarmor.passport/v1"
+}

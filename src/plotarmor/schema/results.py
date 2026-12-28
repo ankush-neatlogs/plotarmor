@@ -366,7 +366,11 @@ class SignedCertificate(Record):
         return Certificate.from_dict(loads(self.payload))
 
     def validate(self) -> None:
-        if canonical_json(self.certificate().to_dict()) != self.payload:
+        try:
+            certificate = self.certificate()
+        except ContractError as exc:
+            raise ContractError("payload", f"is not a certificate: {exc}") from None
+        if canonical_json(certificate.to_dict()) != self.payload:
             raise ContractError("payload", "must be canonical JSON")
 
 
