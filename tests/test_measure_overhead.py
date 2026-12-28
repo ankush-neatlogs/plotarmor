@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 from measurements.overhead import WriteCountError, block_bootstrap_ci, percentile, verify_writes
+from measurements.overhead.budget import budget_rows
 from measurements.overhead.load import _load_result
 
 
@@ -49,6 +50,30 @@ class StatsTest(unittest.TestCase):
         values = [float(index % 5) for index in range(100)]
         low, high = block_bootstrap_ci(values, 10, 50, resamples=50)
         self.assertLessEqual(low, high)
+
+    def test_budget_row_marks_missing_service_not_assessed(self) -> None:
+        per_call = {
+            name: {
+                "added": {"p95_ms": 0.5},
+                "added_without_read_back": {"p95_ms": 0.5},
+                "read_back_alone": {"p95_ms": 0.1},
+            }
+            for name in (
+                "read_observe",
+                "write_observe",
+                "write_guard",
+                "write_replay",
+                "write_read_back",
+            )
+        }
+        per_run = {"added_total": {"p95_ms": 1.0}}
+        memory = {"open_runs": {"bytes_per_open_run": 1024.0}}
+        rows = budget_rows(per_call, per_run, memory)
+        service = next(row for row in rows if "service" in row["check"])
+        self.assertEqual(service["status"], "not assessed")
+        for row in rows:
+            if row["measured"] is not None and row["budget"] is not None:
+                self.assertIn(row["status"], ("met", "not met"))
 
 
 if __name__ == "__main__":
