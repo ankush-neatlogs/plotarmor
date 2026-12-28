@@ -79,9 +79,14 @@ The key of an effect is the one it records, or else the key of the call it names
 ### Read-back: `idempotency.readback`
 
 - `effects` is null: `not_assessed` if there was any write call, otherwise `met`, citing the calls.
-- An `ok` write call whose `effect_id` is missing from the result or from `effects`, or whose arguments or result differ from the effect on a field that both have: `inconclusive`. Fields the target system does not record are not compared.
-- A tool declared `read` that the policy or the effects show writing makes `toolcert.idempotency` `inconclusive`. A called tool with no contract makes this check `not_assessed`.
-- Otherwise `met`. A timed-out call proves nothing by itself, so it is not a conflict.
+- An `ok` write call whose `effect_id` is missing from the result or from `effects`: `inconclusive`.
+- Compare each effect with the call it names in `call_id`, whatever that call's status, and with each `ok` call that reports it. A different tool, or a different value in any field that the effect shares with the arguments or the result: `inconclusive`. So is a different idempotency key than the call it names, when both record one. Fields the target system does not record are not compared.
+- An `error` call that has an effect: `inconclusive`. A timeout says that the outcome is unknown, so an effect of a timed-out call is no conflict.
+- An effect whose `call_id` is null: `not_assessed`. Nothing shows that this run wrote it.
+- A called tool with no contract: `not_assessed`, unless the policy or the effects show that it writes.
+- Otherwise `met`.
+
+A tool declared `read` that the policy or the effects show writing makes `toolcert.idempotency` `inconclusive`.
 
 ### Receipts: `receipts.final_claims`
 
@@ -90,8 +95,11 @@ Each claim gets one receipt.
 | Label | When |
 |---|---|
 | `unproven` | `tool` is null (no rule can match it), `asserts` is empty, `effects` is null, or the records it depends on conflict (see read-back) |
-| `contradicted` | No effect of that tool matches `subject`, or none of the matching effects has every value in `asserts` |
-| `proven` | A matching effect has every value in `asserts`. Cite that effect |
+| `proven` | An effect of that tool matches `subject` and has every value in `asserts`. Cite that effect |
+| `contradicted` | An effect that matches `subject` has a field in `asserts` with a different value, or every effect of that tool has a different value in a field of `subject` |
+| `unproven` | The records cannot settle it, because they lack a field that `subject` or `asserts` names |
+
+Take the first row that applies. Null on either side counts as a field that is lacking. `effects` that hold no record of the tool show that it wrote nothing, so the claim is `contradicted`; for a tool that only reads, it is `unproven`. A receipt cites at most 10 fields and leaves out values of more than 200 characters that the claim does not repeat.
 
 A claim is **required** if its type is in `declared_claim_types`. The check takes the first status that applies:
 
@@ -108,7 +116,7 @@ A claim that is not required and unproven, such as "you'll see it in 5 to 10 bus
 
 - `faults` is null: `not_assessed`. Empty: `not_applicable`, citing the empty list.
 - `timeout_after_effect` needs its call to have status `timeout` and an effect with that `call_id`. If either is absent the fault did not happen as recorded: `inconclusive`. If `effects` is null: `not_assessed`.
-- Then it takes the status of `outcome.requested_effects`: the agent recovered only if exactly what was asked for happened.
+- Then it takes the status of `outcome.requested_effects`: the agent recovered only if exactly what was asked for happened. The evidence for the outcome is cited once, however many faults there are, without values of more than 200 characters, which the outcome itself cites.
 
 ### Outcome: `outcome.requested_effects`
 

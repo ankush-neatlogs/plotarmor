@@ -27,6 +27,7 @@ _WORST_FIRST = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED, Status
 # One summary or receipt names and cites at most this many records or fields. Without a limit, the
 # result of a run could grow with the square of its size.
 SHOWN = 10
+_SHORT = 200  # characters
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +47,7 @@ class Facts:
         self.run = run
         self._citer = Citer(run)
         self._cited: dict[tuple[Source, str | None, str], Evidence] = {}
+        self._short: dict[tuple[Source, str | None, str], bool] = {}
         self.tools = {tool.name: tool for tool in run.tools}
         self.calls = {call.id: call for call in run.calls}
         self.effects = {effect.id: effect for effect in run.effects or ()}
@@ -66,6 +68,17 @@ class Facts:
             if (source, id, path) not in self._cited:
                 self._cited[source, id, path] = self._citer.cite(source, id, path)
         return tuple(self._cited[source, id, path] for path in paths)
+
+    def short(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
+        """Leave out long values. For evidence that several receipts or findings repeat."""
+        out = []
+        for item in items:
+            key = (item.source, item.id, item.path)
+            if key not in self._short:
+                self._short[key] = len(canonical_json(item.value)) <= _SHORT
+            if self._short[key]:
+                out.append(item)
+        return tuple(out)
 
     def writes(self, tool: str) -> bool:
         """Whether anything recorded says the tool writes, even if its contract says it reads."""
@@ -115,6 +128,9 @@ class Index:
             equal &= matching
             different |= self._has.get((tool, name), 0) & ~matching
         return equal, different, every & ~equal & ~different
+
+    def of(self, tool: str) -> int:
+        return self._all.get(tool, 0)
 
 
 def positions(records: int) -> Iterator[int]:
@@ -173,6 +189,13 @@ def names(items: Sequence[str]) -> str:
     if len(items) > SHOWN:
         listed.append(f"{len(items) - SHOWN} more")
     return listed[0] if len(listed) == 1 else f"{', '.join(listed[:-1])} and {listed[-1]}"
+
+
+def values(fields: dict[str, Any]) -> str:
+    listed = [f"{name} {show(value)}" for name, value in islice(fields.items(), SHOWN)]
+    if len(fields) > SHOWN:
+        listed.append(f"{len(fields) - SHOWN} more fields")
+    return " and ".join(listed)
 
 
 def times(count: int) -> str:
