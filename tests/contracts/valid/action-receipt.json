@@ -1,0 +1,50 @@
+{
+  "receipt_id": "action-receipt-1",
+  "run_id": "run-1",
+  "action": {
+    "org_id": "org-demo",
+    "project_id": "project-demo",
+    "work_id": "task:ticket-2001",
+    "tool": "create_refund",
+    "identity": {
+      "order_id": "order-1042"
+    },
+    "content": {
+      "amount_minor": 5000,
+      "currency": "USD"
+    },
+    "allowed": 1,
+    "schema_version": "plotarmor.action/v1"
+  },
+  "slot": 1,
+  "state": "done",
+  "call_ids": [
+    "call-1"
+  ],
+  "stopped_call_ids": [
+    "call-2"
+  ],
+  "issued_at_ms": 1767225601500,
+  "effect_id": "refund-1",
+  "confirmed_by": "read_back",
+  "result_expires_at_ms": 1769817600000,
+  "evidence": [
+    {
+      "run_id": "run-1",
+      "record_type": "event",
+      "record_id": "13",
+      "path": "body.effects.0.fields",
+      "sha256": "e7ae9dd79f01773c1b0bf2b88d71fc816e4ec17a7cb579a476b88c79c108e324",
+      "quote": null
+    },
+    {
+      "run_id": "run-1",
+      "record_type": "event",
+      "record_id": "9",
+      "path": "body.found_effect_ids.0",
+      "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+      "quote": null
+    }
+  ],
+  "schema_version": "plotarmor.action-receipt/v1"
+}

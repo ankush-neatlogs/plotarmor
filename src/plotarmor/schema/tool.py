@@ -1,0 +1,128 @@
+"""What the owner declares about a tool: its schemas, its side effect and how a write is recognized."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from plotarmor.contract import TOOL_CHECKS, ContractError
+from plotarmor.schema.base import Positive, Record, ToolName
+
+
+class SideEffectKind(StrEnum):
+    READ = "read"
+    WRITE = "write"  # can be undone with another call
+    DESTRUCTIVE = "destructive"  # deletes or overwrites data
+    IRREVERSIBLE = "irreversible"  # leaves the system: a payment, an email
+    UNKNOWN = "unknown"  # nobody declared it. It is never treated as a read
+
+
+class Idempotency(StrEnum):
+    """What the target system itself does with a repeated call."""
+
+    NONE = "none"  # a repeat has a second effect
+    KEY = "key"  # a repeat with the same `key_argument` has no second effect
+    NATURAL = "natural"  # a repeat with the same arguments has no second effect
+    UNKNOWN = "unknown"
+
+
+class ErrorMeaning(StrEnum):
+    NO_EFFECT = "no_effect"  # the tool guarantees that nothing was written
+    UNKNOWN = "unknown"
+
+
+class OnFailure(StrEnum):
+    """What guard mode does with a write when PlotArmor itself fails before the write."""
+
+    REFUSE = "refuse"
+    ALLOW = "allow"
+
+
+@dataclass(frozen=True, slots=True)
+class ReadBack(Record):
+    """The tool has a function that lists the effects with a given identity.
+
+    `settle_ms` is how long after the end of a write its effect may still be invisible to that
+    function. "Not found" means nothing before that time has passed.
+    """
+
+    settle_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class Pagination(Record):
+    cursor_argument: str
+    next_cursor_field: str
+    items_field: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDef(Record):
+    """Set by the owner before the run.
+
+    `identity_fields` are the arguments that say which thing the write acts on, such as the order.
+    `content_fields` are the arguments that must not change in a repeat, such as the amount. All
+    other arguments, such as a note or a key that the agent made up, are ignored when PlotArmor
+    decides whether two calls are the same write. All are top-level arguments.
+
+    `timeout_ms` is the longest time that a call can still be working. The Shield relies on it.
+    """
+
+    name: ToolName
+    version: str
+    input_schema: dict[str, Any]
+    side_effect: SideEffectKind
+    output_schema: dict[str, Any] | None = None
+    timeout_ms: Positive | None = None
+    permissions: tuple[str, ...] = ()
+    identity_fields: tuple[str, ...] = ()
+    content_fields: tuple[str, ...] = ()
+    idempotency: Idempotency = Idempotency.UNKNOWN
+    key_argument: str | None = None
+    effect_id_field: str | None = None  # the field of the result that holds the id of the new record
+    read_back: ReadBack | None = None
+    errors: dict[str, ErrorMeaning] = field(default_factory=dict)  # error code -> meaning
+    on_shield_failure: OnFailure = OnFailure.REFUSE
+    pagination: Pagination | None = None
+    redact: tuple[str, ...] = ()  # argument and result fields that are never stored in events
+    not_applicable: dict[str, str] = field(default_factory=dict)  # ToolCert check -> reason
+
+    @property
+    def writes(self) -> bool:
+        return self.side_effect is not SideEffectKind.READ
+
+    @property
+    def protected(self) -> bool:
+        """Whether the Shield can recognize a repeat of this write."""
+        return self.writes and bool(self.identity_fields)
+
+    def validate(self) -> None:
+        if self.input_schema.get("type") != "object":
+            raise ContractError("input_schema.type", "must be 'object'")
+        properties = self.input_schema.get("properties", {})
+        if not isinstance(properties, dict):
+            raise ContractError("input_schema.properties", "must be an object")
+        named = (*self.identity_fields, *self.content_fields)
+        if len(set(named)) != len(named):
+            raise ContractError("content_fields", "a field may appear once in identity and content")
+        for name in (*named, *filter(None, [self.key_argument])):
+            if name not in properties:
+                raise ContractError("input_schema.properties", f"does not define {name!r}")
+        if (self.key_argument is not None) != (self.idempotency is Idempotency.KEY):
+            raise ContractError("key_argument", "is needed for idempotency 'key', and only then")
+        if self.key_argument in named:
+            raise ContractError("key_argument", "cannot identify an action: the agent makes it up")
+        if self.content_fields and not self.identity_fields:
+            raise ContractError("content_fields", "needs identity_fields")
+        if self.identity_fields and not self.writes:
+            raise ContractError("identity_fields", "a read has no action to identify")
+        if self.identity_fields and self.timeout_ms is None:
+            raise ContractError("timeout_ms", "is needed to protect a write")
+        if self.read_back is not None and not self.identity_fields:
+            raise ContractError("read_back", "needs identity_fields")
+        for name in self.not_applicable:
+            if name not in TOOL_CHECKS:
+                raise ContractError("not_applicable", f"unknown check {name!r}")
+        if self.writes and "idempotency" in self.not_applicable:
+            raise ContractError("not_applicable", "idempotency always applies to a write")
