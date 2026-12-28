@@ -53,6 +53,18 @@ A server in a test binds port 0. Never send a request to a port you did not open
 - Test behavior through the public interface, including the failure that the code exists to prevent.
 - Text for users is short and plain. An error says what happened and what to do.
 
+## Models
+
+| Model | Target | Effort | Used for |
+|---|---|---|---|
+| Claude Fable 5.2 | `claudeAgent-neatlogs` / `claude-fable-5-2`, never through another provider | high | The hardest and longest work: joining modules, crash safety, the benchmark runner and graders, certificates. At most two at a time |
+| Claude Opus 5.6 | `claudeAgent-neatlogs` / `claude-opus-5-6` | chosen for the task | Architecture, contracts, the Shield, security, UI |
+| GPT-6.3 Astra | `pi-neatlogs` / `gateway/gpt-6.3-astra` | xhigh | Faults, graders, statistics, adversarial reviews |
+| GPT-6.1 Sol | `pi-neatlogs` / `gateway/gpt-6.1-sol`, or `codex` | chosen for the task | Most module work, reviews |
+| DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides |
+
+No other model is used. Fable and Opus are one family, so neither reviews the other. Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
+
 ## Review
 
 - A pack is reviewed once, at an exact commit, by a different model family from its author. Contracts, security, tenancy, the Shield, certificates and releases get two reviewers.
