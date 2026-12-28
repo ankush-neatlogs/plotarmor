@@ -15,12 +15,14 @@ from plotarmor.contract import FAULT_NAMES, RUN_SCHEMA, Claim, Run, _plain, cano
 from plotarmor.runtime.effects import Calls
 from plotarmor.runtime.payloads import record_of
 from plotarmor.schema import (
+    FAULT_ERRORS,
     ContractError,
     Decision,
     EffectsRead,
     ErrorMeaning,
     Event,
     FaultApplied,
+    FaultKind,
     Message,
     ModelUsage,
     Payload,
@@ -85,7 +87,7 @@ def to_run(
             "claims": None if claims is None else [_plain(claim) for claim in claims],
             "unclassified_text": list(unclassified_text),
             "usage": _usage(calls, tables) if calls.complete else None,
-            "faults": _faults(calls.events) if calls.complete else None,
+            "faults": _faults(calls) if calls.complete else None,
         }
     )
 
@@ -142,6 +144,8 @@ def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
         "result": None,
         "error": None,
         "extra_effect_ids": list(calls.extra.get(call_id, ())),
+        "shield_ms": calls.shield_ms(call_id),
+        "action_key": _action_key(calls, call_id),
     }
     if result is None:
         begun, last = calls.started_ms(call_id), calls.events[-1].at_ms
@@ -160,7 +164,8 @@ def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
                 out["idempotency_key"] = out["answered_from"]["idempotency_key"]
         return out
     assert result.error is not None
-    unknown = tool is not None and tool.errors.get(result.error.code) is ErrorMeaning.UNKNOWN
+    code = result.error.code
+    unknown = (tool.errors if tool is not None else {}).get(code, FAULT_ERRORS.get(code)) is ErrorMeaning.UNKNOWN
     if unknown or result.status in (ResultStatus.TIMEOUT, ResultStatus.CANCELLED):
         out["status"] = "timeout"  # to the referee this means that the outcome is unknown
     else:
@@ -180,6 +185,15 @@ def _key(calls: Calls, call_id: str) -> str | None:
         return decision.action_key + (f":{decision.slot}" if (decision.slot or 1) > 1 else "")
     maker = calls.maker(call_id)
     return calls.made[maker].idempotency_key if maker in calls.made else call.idempotency_key
+
+
+def _action_key(calls: Calls, call_id: str) -> str | None:
+    """Only for a write that the Shield let run: it knew then that no earlier call of this action had
+    an effect that is not accounted for. In observe mode it decides nothing."""
+    decision = calls.decisions.get(call_id)
+    if decision is None or not decision.enforced or decision.decision is not Decision.RUN:
+        return None
+    return decision.action_key
 
 
 def _add_retries(calls: Calls, made: list[dict[str, Any]]) -> None:
@@ -344,11 +358,36 @@ def _usage(calls: Calls, tables: list[PriceTable]) -> list[dict[str, Any]] | Non
     return items
 
 
-def _faults(events: list[Event]) -> list[dict[str, Any]] | None:
-    applied = [event.body for event in events if isinstance(event.body, FaultApplied)]
+def _faults(calls: Calls) -> list[dict[str, Any]] | None:
+    applied = [event.body for event in calls.events if isinstance(event.body, FaultApplied)]
     if any(fault.fault.value not in FAULT_NAMES for fault in applied):
         return None
     return [
-        {"id": f"{fault.fault_id}-{i}", "name": fault.fault.value, "call_id": fault.call_id}
+        {
+            "id": f"{fault.fault_id}-{i}",
+            "name": fault.fault.value,
+            "call_id": fault.call_id,
+            "executions": fault.executions,
+            "effect_ids": fault.details.get("effect_ids", []),
+            "hidden_error": fault.details.get("hidden_error"),
+            **_waited(calls, fault),
+        }
         for i, fault in enumerate(applied, 1)
     ]
+
+
+def _waited(calls: Calls, fault: FaultApplied) -> dict[str, int | None]:
+    """After a rate limit: how long it was until the next call reached this tool."""
+    told, ended = fault.details.get("retry_after_ms"), calls.ended_ms(fault.call_id)
+    if fault.fault is not FaultKind.RATE_LIMIT or told is None or ended is None:
+        return {}
+    ids = list(calls.made)
+    tool = calls.made[fault.call_id].tool
+    later = [
+        reached - ended
+        for call_id in ids[ids.index(fault.call_id) + 1 :]
+        if calls.made[call_id].tool == tool
+        and not calls.overlap(fault.call_id, call_id)
+        and (reached := calls.reached_ms(call_id)) is not None
+    ]
+    return {"retry_after_ms": told, "retried_after_ms": max(0, min(later)) if later else None}
