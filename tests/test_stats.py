@@ -14,6 +14,7 @@ from plotarmor.stats import (
     assess_proportion,
     cluster_bootstrap,
     holm_adjust,
+    holm_adjust_named,
     paired_comparison,
     repeats_for_mean_precision,
     repeats_for_proportion_precision,
@@ -214,7 +215,12 @@ class HolmAndSampleSizeTest(unittest.TestCase):
         self.assertEqual(holm_adjust((0.01, 0.04, 0.03)), (0.03, 0.06, 0.06))
         self.assertEqual(holm_adjust(()), ())
 
-    def test_sample_helpers_are_conservative_and_monotonic(self) -> None:
+    def test_holm_keeps_metric_names(self) -> None:
+        self.assertEqual(
+            holm_adjust_named({"rate": 0.01, "mean": 0.04}),
+            {"rate": 0.02, "mean": 0.04},
+        )
+
         self.assertEqual(repeats_to_rule_out_failure_rate(0.1), 29)
         self.assertGreater(
             repeats_for_proportion_precision(0.01), repeats_for_proportion_precision(0.05)
