@@ -1,0 +1,503 @@
+"""What every ActionStore must do. A new store passes when a TestCase with this mixin passes.
+
+    class MyStoreTest(ActionStoreConformance, unittest.TestCase):
+        def open(self) -> ActionStore:
+            return MyStore(self.place)     # the same data each time, as after a restart
+
+The tests use the clock of the store and wait for SHORT milliseconds a few times. A test that can move
+that clock says so in `pass_time`, and then does not depend on how fast the machine is.
+
+`MemoryActionStore` is a second, independent implementation of the interface. The random test compares
+every store with it, and the model-based test of the Shield runs on it because it is fast.
+"""
+
+from __future__ import annotations
+
+import itertools
+import random
+import threading
+import time
+import unittest
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+from plotarmor.contract import ContractError
+from plotarmor.interfaces import ActionStore
+from plotarmor.schema import (
+    ActionRecord,
+    ActionState,
+    Attempt,
+    Claim,
+    ClaimOutcome,
+    ConfirmedBy,
+    ExternalAction,
+    Payload,
+)
+
+RUN, RESOLVE, WAIT, REPLAY, CONFLICT = ClaimOutcome
+CLAIMED, UNCERTAIN, DONE, FAILED = ActionState
+
+
+class MemoryActionStore:
+    """Written from the text of the ActionStore interface, without the code of the Shield."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self.clock = clock  # seconds
+        self.rows: dict[tuple[str, str, str], list[ActionRecord]] = {}
+        self.targets: dict[tuple[str, str, str], str] = {}
+        self.lock = threading.Lock()
+
+    def now(self) -> int:
+        return int(self.clock() * 1000) + 1_000_000
+
+    def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
+        with self.lock:
+            now = self.now()
+            place = (action.org_id, action.project_id, action.key)
+            rows = self.rows.setdefault(place, [])
+            self.targets[place] = action.target_key
+            attempt = self.shifted(attempt, now - now_ms)
+            new = ActionRecord(*place, 1, 1, CLAIMED, action.tool, action.content_sha256, attempt)
+            live = [row for row in rows if row.state is not FAILED]
+            same = [row for row in live if row.content_sha256 == action.content_sha256]
+            room = len(live) < action.allowed and len(same) < action.allowed_same
+            if room or not live:
+                for i, row in enumerate(rows):
+                    if row.state is FAILED:
+                        rows[i] = replace(new, slot=row.slot, attempt_number=row.attempt_number + 1)
+                        return Claim(RUN, rows[i], now)
+            for row in same:
+                if row.state is UNCERTAIN or (row.state is CLAIMED and now >= row.attempt.settles_at_ms):
+                    return Claim(RESOLVE, row, now, tuple(self._others(row)))
+            if room or not live:
+                rows.append(replace(new, slot=len(rows) + 1))
+                return Claim(RUN, rows[-1], now)
+            running = [row for row in same if row.state is CLAIMED]
+            if running:
+                return Claim(WAIT, running[0], now, tuple(self._others(running[0])))
+            if same:
+                return Claim(REPLAY, max(same, key=lambda row: (row.finished_at_ms, row.slot)), now)
+            return Claim(CONFLICT, live[-1], now)
+
+    @staticmethod
+    def shifted(attempt: Attempt, by: int) -> Attempt:
+        return replace(attempt, at_ms=attempt.at_ms + by, settles_at_ms=attempt.settles_at_ms + by)
+
+    def _others(self, record: ActionRecord) -> list[ActionRecord]:
+        target = self.targets[record.org_id, record.project_id, record.action_key]
+        rows = [
+            row for place in sorted(self.rows) if self.targets[place] == target for row in self.rows[place]
+        ]
+        return [row for row in rows if (row.action_key, row.slot) != (record.action_key, record.slot)]
+
+    def _row(self, record: ActionRecord) -> ActionRecord | None:
+        rows = self.rows.get((record.org_id, record.project_id, record.action_key), [])
+        row = rows[record.slot - 1] if len(rows) >= record.slot else None
+        same = row and (row.state, row.attempt_number) == (record.state, record.attempt_number)
+        return row if same else None
+
+    def _put(self, record: ActionRecord) -> None:
+        self.rows[record.org_id, record.project_id, record.action_key][record.slot - 1] = record
+
+    def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
+        if record.state not in (CLAIMED, UNCERTAIN):
+            raise ValueError("ended")
+        with self.lock:
+            if self._row(record) is None:
+                return None
+            again = replace(
+                record,
+                state=CLAIMED,
+                attempt_number=record.attempt_number + 1,
+                attempt=self.shifted(attempt, self.now() - now_ms),
+                finished_at_ms=None,
+            )
+            self._put(again)
+            return again
+
+    def finish(
+        self,
+        record: ActionRecord,
+        state: ActionState,
+        now_ms: int,
+        *,
+        settles_at_ms: int | None = None,
+        effect_id: str | None = None,
+        extra_effect_ids: tuple[str, ...] = (),
+        result: Payload | None = None,
+        confirmed_by: ConfirmedBy | None = None,
+    ) -> bool:
+        if record.state not in (CLAIMED, UNCERTAIN):
+            raise ValueError("ended")
+        with self.lock:
+            now = self.now()
+            settles = record.attempt.settles_at_ms
+            if settles_at_ms is not None and settles_at_ms - now_ms + now > settles:
+                settles = settles_at_ms - now_ms + now
+            ended = replace(
+                record,
+                state=state,
+                attempt=replace(record.attempt, settles_at_ms=settles),
+                finished_at_ms=now,
+                effect_id=effect_id,
+                extra_effect_ids=extra_effect_ids,
+                result=result,
+                confirmed_by=confirmed_by,
+            )
+            if self._row(record) is None:
+                return False
+            for other in self._others(record) if effect_id else ():
+                if other.effect_id != effect_id:
+                    continue
+                if confirmed_by is ConfirmedBy.READ_BACK:
+                    return False
+                if other.confirmed_by is ConfirmedBy.RESPONSE:
+                    ended = replace(ended, effect_id=None)
+                else:
+                    nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
+                    self._put(replace(other, state=UNCERTAIN, extra_effect_ids=(), **nothing))
+            self._put(ended)
+            return True
+
+    def find(self, org_id: str, project_id: str, action_key: str) -> tuple[ActionRecord, ...]:
+        with self.lock:
+            return tuple(self.rows.get((org_id, project_id, action_key), ()))
+
+
+def action(order: str = "order-1", amount: int = 5_000, **changes: Any) -> ExternalAction:
+    base = ExternalAction(
+        "org-1", "project-1", "task:1", "create_refund", {"order_id": order}, {"amount_minor": amount}
+    )
+    return replace(base, **changes)
+
+
+NOW = 50_000  # what the clock of the caller says in every test. It means nothing to the store
+LONG = 3_600_000
+
+
+def attempt(call_id: str = "call-1", lasts: int = LONG, **changes: Any) -> Attempt:
+    return replace(Attempt("run-1", call_id, NOW, NOW + lasts, ()), **changes)
+
+
+class ActionStoreConformance:
+    """See the top of this file."""
+
+    SHORT = 1_000
+
+    def open(self) -> ActionStore:
+        raise NotImplementedError
+
+    def pass_time(self, ms: int) -> None:
+        time.sleep(ms / 1000)
+
+    def setUp(self: Any) -> None:
+        self.store = self.open()
+
+    def claim(self: Any, of: ExternalAction, by: Attempt | None = None) -> Claim:
+        return self.store.claim(of, by or attempt(), NOW)
+
+    def slots(self, of: ExternalAction) -> list[ActionRecord]:
+        return list(self.open().find(of.org_id, of.project_id, of.key))
+
+    # --- claim, one test for each row ---
+
+    def test_a_new_action_runs_once_its_claim_is_stored(self: Any) -> None:
+        claim = self.claim(action(), attempt(at_ms=NOW - 30, lasts=100))
+        self.assertIs(claim.outcome, RUN)
+        record = claim.record
+        self.assertEqual((record.slot, record.attempt_number, record.state), (1, 1, CLAIMED))
+        self.assertEqual(self.slots(action()), [record])
+        # The times of the caller are now by the clock of the store. The lengths are the same.
+        self.assertEqual(record.attempt.at_ms, claim.now_ms - 30)
+        self.assertEqual(record.attempt.settles_at_ms, claim.now_ms + 100)
+
+    def test_a_failed_slot_runs_again_even_with_other_content(self: Any) -> None:
+        first = self.claim(action()).record
+        self.assertTrue(self.store.finish(first, FAILED, NOW))
+        again = self.claim(action(amount=1), attempt("call-2"))
+        self.assertIs(again.outcome, RUN)
+        self.assertEqual((again.record.slot, again.record.attempt_number), (1, 2))
+        self.assertEqual(again.record.content_sha256, action(amount=1).content_sha256)
+        self.assertIsNone(again.record.finished_at_ms)
+        self.assertEqual(self.slots(action()), [again.record])
+
+    def test_a_running_write_makes_a_repeat_wait_and_then_resolve(self: Any) -> None:
+        first = self.claim(action(), attempt(lasts=self.SHORT)).record
+        waits = self.claim(action(), attempt("call-2"))
+        self.assertEqual((waits.outcome, waits.record), (WAIT, first))
+        self.pass_time(self.SHORT)
+        resolves = self.claim(action(), attempt("call-2"))
+        self.assertEqual((resolves.outcome, resolves.record), (RESOLVE, first))
+        self.assertGreaterEqual(resolves.now_ms, first.attempt.settles_at_ms)
+        self.assertEqual(self.slots(action()), [first])
+
+    def test_the_time_of_day_of_a_caller_means_nothing(self: Any) -> None:
+        """A caller whose clock is an hour ahead must not take a running write for lost."""
+        self.claim(action(), attempt(lasts=1_000))
+        ahead = replace(attempt("call-2"), at_ms=NOW + LONG, settles_at_ms=NOW + LONG + 1_000)
+        self.assertIs(self.store.claim(action(), ahead, NOW + LONG).outcome, WAIT)
+
+    def test_an_uncertain_write_is_resolved_before_a_free_slot_is_used(self: Any) -> None:
+        twice = action(allowed=2, allowed_same=2)
+        first = self.claim(twice).record
+        self.assertTrue(self.store.finish(first, UNCERTAIN, NOW))
+        claim = self.claim(twice, attempt("call-2"))
+        self.assertEqual((claim.outcome, claim.record), (RESOLVE, self.slots(twice)[0]))
+        self.assertIs(claim.record.state, UNCERTAIN)
+        self.assertGreaterEqual(claim.record.finished_at_ms, first.attempt.at_ms)
+
+    def test_an_uncertain_end_moves_the_settle_time_only_to_later(self: Any) -> None:
+        for order, settles_at_ms, later in (("order-1", NOW + 10, 0), ("order-2", NOW + 10_000, 9_000)):
+            first = self.claim(action(order), attempt(lasts=1_000)).record
+            self.assertTrue(self.store.finish(first, UNCERTAIN, NOW, settles_at_ms=settles_at_ms))
+            moved = self.slots(action(order))[0].attempt.settles_at_ms - first.attempt.settles_at_ms
+            self.assertTrue(later <= moved < later + 1_000, moved)
+
+    def test_other_content_uses_a_free_slot_and_is_a_conflict_without_one(self: Any) -> None:
+        self.claim(action(allowed=2))
+        second = self.claim(action(amount=1, allowed=2), attempt("call-2"))
+        self.assertEqual((second.outcome, second.record.slot), (RUN, 2))
+        third = self.claim(action(amount=2, allowed=2), attempt("call-3"))
+        self.assertIs(third.outcome, CONFLICT)
+        self.assertEqual(len(self.slots(action())), 2)
+
+    def test_content_that_nobody_asked_for_does_not_get_a_free_slot(self: Any) -> None:
+        """The requests ask for 5 twice. The first 5 is uncertain, and the agent tries again with 6."""
+        five, six = action(amount=5, allowed=2, allowed_same=2), action(amount=6, allowed=2, allowed_same=0)
+        first = self.claim(five).record
+        self.assertTrue(self.store.finish(first, UNCERTAIN, NOW))
+        self.assertIs(self.claim(six, attempt("call-2")).outcome, CONFLICT)
+
+    def test_the_first_write_goes_through_also_when_nobody_asked_for_it(self: Any) -> None:
+        nobody = action(amount=6, allowed=2, allowed_same=0)
+        self.assertIs(self.claim(nobody).outcome, RUN)
+        self.assertIs(self.claim(nobody, attempt("call-2")).outcome, WAIT)
+
+    def test_a_repeat_does_not_take_the_slot_of_other_content(self: Any) -> None:
+        """The requests ask for 5 once and for 3 once. A second 5 is a repeat, not the 3."""
+        five, three = (action(amount=amount, allowed=2, allowed_same=1) for amount in (5, 3))
+        first = self.claim(five).record
+        self.assertTrue(self.store.finish(first, DONE, NOW, confirmed_by=ConfirmedBy.RESPONSE))
+        self.assertIs(self.claim(five, attempt("call-2")).outcome, REPLAY)
+        second = self.claim(three, attempt("call-3")).record
+        self.assertTrue(self.store.finish(second, FAILED, NOW))
+        self.assertIs(self.claim(five, attempt("call-4")).outcome, REPLAY)
+        self.assertIs(self.claim(three, attempt("call-5")).outcome, RUN)
+
+    def test_a_done_action_is_replayed_with_the_one_that_finished_last(self: Any) -> None:
+        twice = action(allowed=2, allowed_same=2)
+        records = [self.claim(twice, attempt(call)).record for call in ("call-1", "call-2")]
+        for record in reversed(records):
+            result = Payload.of({"id": record.slot, "text": "é ✓", "list": [1, None, 2.5]})
+            by = {"effect_id": f"e{record.slot}", "result": result, "confirmed_by": ConfirmedBy.RESPONSE}
+            self.assertTrue(self.store.finish(record, DONE, NOW, **by))
+            self.pass_time(5)
+        claim = self.claim(twice, attempt("call-3"))
+        self.assertEqual((claim.outcome, claim.record.slot, claim.record.effect_id), (REPLAY, 1, "e1"))
+        self.assertEqual(claim.record.result.value, {"id": 1, "text": "é ✓", "list": [1, None, 2.5]})
+
+    def test_fewer_allowed_than_before_starts_nothing_new(self: Any) -> None:
+        for call in ("call-1", "call-2"):
+            self.claim(action(allowed=2, allowed_same=2), attempt(call))
+        self.assertIs(self.claim(action(allowed=1), attempt("call-3")).outcome, WAIT)
+
+    # --- retry and finish ---
+
+    def test_retry_succeeds_for_one_of_two(self: Any) -> None:
+        first = self.claim(action()).record
+        second = self.store.retry(first, attempt("call-2", known_effect_ids=("old",)), NOW)
+        self.assertEqual((second.state, second.slot, second.attempt_number), (CLAIMED, 1, 2))
+        self.assertEqual(second.attempt.known_effect_ids, ("old",))
+        self.assertIsNone(self.store.retry(first, attempt("call-3"), NOW))
+        self.assertEqual(self.slots(action()), [second])
+
+    def test_a_late_finish_changes_nothing(self: Any) -> None:
+        first = self.claim(action()).record
+        second = self.store.retry(first, attempt("call-2"), NOW)
+        done = {"confirmed_by": ConfirmedBy.RESPONSE}
+        self.assertFalse(self.store.finish(first, DONE, NOW, **done))
+        self.assertTrue(self.store.finish(second, DONE, NOW, **done))
+        self.assertFalse(self.store.finish(second, UNCERTAIN, NOW))
+        self.assertIs(self.slots(action())[0].state, DONE)
+
+    def test_a_slot_that_became_uncertain_has_moved_on(self: Any) -> None:
+        first = self.claim(action()).record
+        self.assertTrue(self.store.finish(first, UNCERTAIN, NOW))
+        self.assertIsNone(self.store.retry(first, attempt("call-2"), NOW))
+        self.assertIsNotNone(self.store.retry(self.slots(action())[0], attempt("call-2"), NOW))
+
+    def test_an_ended_slot_cannot_be_finished_or_retried(self: Any) -> None:
+        first = self.claim(action()).record
+        with self.assertRaises(ContractError):
+            self.store.finish(first, CLAIMED, NOW)
+        self.assertTrue(self.store.finish(first, FAILED, NOW))
+        failed = self.slots(action())[0]
+        with self.assertRaises(ValueError):
+            self.store.finish(failed, DONE, NOW, confirmed_by=ConfirmedBy.RESPONSE)
+        with self.assertRaises(ValueError):
+            self.store.retry(failed, attempt("call-2"), NOW)
+
+    # --- one effect, one slot ---
+
+    def two_works(self: Any) -> tuple[ExternalAction, ExternalAction, list[ActionRecord]]:
+        ours, theirs = action(), action(work_id="task:2")
+        return ours, theirs, [self.claim(each).record for each in (ours, theirs)]
+
+    def test_a_read_back_cannot_give_one_effect_to_two_slots(self: Any) -> None:
+        ours, theirs, (first, second) = self.two_works()
+        read = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.READ_BACK}
+        self.assertTrue(self.store.finish(first, DONE, NOW, extra_effect_ids=("refund-2",), **read))
+        self.assertFalse(self.store.finish(second, DONE, NOW, **read))
+        self.assertEqual(self.slots(theirs), [second])
+        self.assertEqual(self.slots(ours)[0].extra_effect_ids, ("refund-2",))
+
+    def test_the_answer_of_the_tool_takes_an_effect_from_a_read_back(self: Any) -> None:
+        ours, theirs, (first, second) = self.two_works()
+        read = {"effect_id": "refund-1", "result": Payload.of(1), "confirmed_by": ConfirmedBy.READ_BACK}
+        self.assertTrue(self.store.finish(first, DONE, NOW, **read))
+        said = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.RESPONSE}
+        self.assertTrue(self.store.finish(second, DONE, NOW, **said))
+        self.assertEqual(self.slots(theirs)[0].effect_id, "refund-1")
+        guessed = self.slots(ours)[0]
+        self.assertEqual((guessed.state, guessed.effect_id, guessed.result), (UNCERTAIN, None, None))
+        self.assertIs(self.claim(ours).outcome, RESOLVE)
+
+    def test_two_answers_with_one_effect_are_one_effect(self: Any) -> None:
+        ours, theirs, (first, second) = self.two_works()
+        said = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.RESPONSE}
+        self.assertTrue(self.store.finish(first, DONE, NOW, **said))
+        self.assertTrue(self.store.finish(second, DONE, NOW, **said))
+        self.assertEqual(self.slots(ours)[0].effect_id, "refund-1")
+        self.assertEqual((self.slots(theirs)[0].state, self.slots(theirs)[0].effect_id), (DONE, None))
+
+    # --- scope ---
+
+    def test_names_the_slots_of_other_work_on_the_same_thing(self: Any) -> None:
+        self.claim(action(), attempt(lasts=self.SHORT))
+        other_work = self.claim(action(work_id="task:2", amount=7), attempt("call-2")).record
+        for elsewhere in ({"org_id": "org-2"}, {"project_id": "project-2"}, {"tool": "send_email"}):
+            self.claim(action(work_id="task:3", **elsewhere), attempt("call-3"))
+        self.claim(action("order-2"), attempt("call-4"))
+        for outcome in (WAIT, RESOLVE):
+            claim = self.claim(action(), attempt("call-5"))
+            self.assertEqual((claim.outcome, claim.others), (outcome, (other_work,)))
+            self.pass_time(self.SHORT)
+
+    def test_tenants_projects_tools_work_and_orders_are_apart(self: Any) -> None:
+        changes: list[dict[str, Any]] = [
+            {}, {"org_id": "org-2"}, {"project_id": "project-2"}, {"work_id": "task:2"},
+            {"tool": "send_email"}, {"identity": {"order_id": "order-2"}},
+        ]  # fmt: skip
+        for change in changes:
+            claim = self.claim(action(**change))
+            self.assertIs(claim.outcome, RUN, change)
+            self.assertEqual(self.slots(action(**change)), [claim.record])
+        self.assertEqual(list(self.store.find("org-2", "project-1", action().key)), [])
+
+    # --- at the same time ---
+
+    def test_many_threads_get_as_many_slots_as_allowed(self: Any) -> None:
+        got: list[Claim] = []
+        gate = threading.Barrier(16)
+
+        def claims(i: int) -> None:
+            store = self.store if i % 2 else self.open()
+            gate.wait()
+            got.append(store.claim(action(allowed=3, allowed_same=3), attempt(f"call-{i}"), NOW))
+
+        run_threads(claims, 16)
+        self.assertEqual(len(got), 16)
+        self.assertEqual(sorted(c.record.slot for c in got if c.outcome is RUN), [1, 2, 3])
+        self.assertEqual({c.outcome for c in got}, {RUN, WAIT})
+
+    def test_one_of_many_threads_gets_an_effect(self: Any) -> None:
+        records = [self.claim(action(work_id=f"task:{i}"), attempt()).record for i in range(8)]
+        gate, got = threading.Barrier(8), []
+
+        def finishes(i: int) -> None:
+            gate.wait()
+            read = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.READ_BACK}
+            got.append(self.store.finish(records[i], DONE, NOW, **read))
+
+        run_threads(finishes, 8)
+        self.assertEqual(sorted(got), [False] * 7 + [True])
+
+    # --- against the second implementation ---
+
+    def test_any_sequence_of_steps_ends_as_in_the_model(self: Any) -> None:
+        """Attempts settle at once or not at all, so the difference between the two clocks does not
+        matter."""
+        rng, steps = random.Random(20261228), itertools.count()
+        model = MemoryActionStore(lambda: next(steps) / 1000)
+        orders = [
+            action(order, amount, work_id=work, allowed=allowed, allowed_same=same)
+            for order in ("order-1", "order-2")
+            for work in ("task:1", "task:2")
+            for amount in (1, 2)
+            for allowed, same in ((1, 1), (2, 1), (2, 2), (3, 2), (2, 0))
+        ]
+        seen: list[tuple[ActionRecord, ActionRecord]] = []
+        for step in range(500):
+            try_ = attempt(f"call-{step}", rng.choice((0, LONG)))
+            what = rng.random()
+            of = rng.choice(orders)
+            open_ones = [pair for pair in seen if pair[0].state in (CLAIMED, UNCERTAIN)][-6:]
+            if what < 0.4 or not open_ones:
+                claims = [store.claim(of, try_, NOW) for store in (self.store, model)]
+                self.assertEqual(claims[0].outcome, claims[1].outcome, f"step {step}")
+                pairs = [(c.record, *c.others) for c in claims]
+            else:
+                ours, theirs = rng.choice(open_ones)
+                if what < 0.55:
+                    pairs = [(self.store.retry(ours, try_, NOW),), (model.retry(theirs, try_, NOW),)]
+                else:
+                    state = rng.choice((DONE, DONE, UNCERTAIN, FAILED))
+                    more: dict[str, Any] = {"settles_at_ms": NOW + rng.choice((0, LONG))}
+                    if state is DONE:
+                        by = rng.choice(list(ConfirmedBy))
+                        more = {"effect_id": f"effect-{rng.randrange(8)}", "confirmed_by": by}
+                    done = [
+                        self.store.finish(ours, state, NOW, **more),
+                        model.finish(theirs, state, NOW, **more),
+                    ]
+                    self.assertEqual(done[0], done[1], f"step {step}")
+                    self.pass_time(2)  # so that both stores agree on which one finished last
+                    place = (ours.org_id, ours.project_id, ours.action_key)
+                    pairs = [tuple(self.store.find(*place)), tuple(model.find(*place))]
+            self.assertEqual([timeless(r) for r in pairs[0]], [timeless(r) for r in pairs[1]], f"step {step}")
+            seen += [pair for pair in zip(*pairs, strict=True) if pair[0]]
+
+
+def run_threads(work: Callable[[int], None], count: int) -> None:
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
+def timeless(record: ActionRecord | None) -> Any:
+    """The record without what depends on the clock of its store. What is left of the settle time is
+    whether it is far away."""
+    if record is None:
+        return None
+    data = record.to_dict()
+    data["finished_at_ms"] = data["finished_at_ms"] is not None
+    data["attempt"]["settles_at_ms"] = (
+        data["attempt"]["settles_at_ms"] - data["attempt"].pop("at_ms") > LONG / 2
+    )
+    return data
+
+
+class MemoryActionStoreTest(ActionStoreConformance, unittest.TestCase):
+    def setUp(self) -> None:
+        self.seconds = 0.0
+        self.memory = MemoryActionStore(lambda: self.seconds)
+        super().setUp()
+
+    def open(self) -> ActionStore:
+        return self.memory
+
+    def pass_time(self, ms: int) -> None:
+        self.seconds += ms / 1000
