@@ -7,7 +7,7 @@
 - **Deterministic.** The same run file always gives the same result, byte for byte. No clock, random value, network call or model decides anything.
 - **Missing evidence is never a pass.** It is `not_assessed`, and the finding says what is missing. Conflicting evidence is `inconclusive`.
 - **Evidence is exact.** Every piece of evidence is a pointer into the run (`source`, `id`, `path`) with the value found there. `RunResult.verify_against(run)` checks each one. Build evidence with `cite()`.
-- **Input limits.** Text must be valid Unicode, and a run may nest at most 100 levels.
+- **Input limits.** Text must be valid Unicode, and a run may nest at most 100 levels. A list in a run holds at most 1,000 items. Counts, durations and costs, and the sum of the costs, are at most 2^53 - 1, which is the largest whole number that JavaScript reads exactly.
 - **`null` is not `[]`.** A `null` collection was never recorded. An empty list was recorded, and there was nothing.
 - **Money** is a whole number of millionths of a US dollar (`microusd`). Refund amounts are whole minor units (cents).
 - **Scope.** A result covers one recorded run. It never certifies an agent version.

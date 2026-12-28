@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from typing import Any
 
 from plotarmor import contract as c
 
 REFUND = {"order_id": "order-100", "amount_minor": 5000, "currency": "USD"}
+
+
+def independent(value: Any) -> Any:
+    """Copy JSON data so that no two places share an object. deepcopy would keep shared ones shared,
+    and then a test that changes the request would change the effect with it."""
+    return json.loads(json.dumps(value))
 
 
 def run_dict() -> dict[str, Any]:
@@ -132,7 +139,7 @@ def result_dict() -> dict[str, Any]:
                 "missing": [],
             }
         )
-    return {
+    result = {
         "schema_version": c.RESULT_SCHEMA,
         "engine_version": "test",
         "run_id": run.run_id,
@@ -175,3 +182,4 @@ def result_dict() -> dict[str, Any]:
             "limit_microusd": 50000,
         },
     }
+    return independent(result)

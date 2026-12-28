@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from typing import Any
 
 import plotarmor
 from plotarmor.contract import (
     CHECKS,
+    MAX_INT,
+    MAX_RECORDS,
     ContractError,
     Run,
     RunResult,
@@ -97,6 +100,52 @@ class RunTest(unittest.TestCase):
         data = run_dict()
         data["calls"][0]["arguments"]["order_id"] = deep
         self.rejects("json", data)
+
+    def test_a_list_holds_at_most_1000_records(self) -> None:
+        for name in ("tools", "calls", "requests", "effects", "claims", "usage", "faults"):
+            with self.subTest(name):
+                data = run_dict()
+                key = "name" if name == "tools" else "id"
+                fault = {"id": "f", "name": "timeout_after_effect", "call_id": "call-1"}
+                record = (data[name] or [fault])[-1]
+                extra = [record | {key: f"x{i}"} for i in range(MAX_RECORDS)]
+                data[name] = (data[name] + extra)[:MAX_RECORDS]
+                Run.from_dict(data)
+                data[name].append(record | {key: "last"})
+                self.rejects(f"run.{name}", data)
+        texts = ["?"] * (MAX_RECORDS + 1)
+        self.rejects("run.unclassified_text", run_dict() | {"unclassified_text": texts})
+
+    def test_whole_numbers_stay_exact_in_javascript(self) -> None:
+        for target in ("duration_ms", "count", "cost_microusd", "max_cost_per_success_microusd"):
+            with self.subTest(target):
+                data = run_dict()
+                data["usage"].pop()
+                record = {
+                    "duration_ms": data["calls"][0],
+                    "count": data["requests"][0],
+                    "cost_microusd": data["usage"][0],
+                    "max_cost_per_success_microusd": data["policy"],
+                }[target]
+                record[target] = MAX_INT
+                Run.from_dict(data)
+                record[target] = MAX_INT + 1
+                self.rejects(target, data)
+
+    def test_costs_add_up_to_a_number_the_result_can_hold(self) -> None:
+        data = run_dict()
+        data["usage"][0]["cost_microusd"] = MAX_INT - 3000
+        Run.from_dict(data)
+        data["usage"][0]["cost_microusd"] += 1
+        self.rejects("run.usage", data)
+
+    def test_a_failed_call_carries_no_result(self) -> None:
+        for status in ("error", "timeout"):
+            data = run_dict()
+            data["calls"][0] |= {"status": status, "error": {"code": "x", "message": ""}}
+            self.rejects("run.calls[0]", data)
+            data["calls"][0]["result"] = None
+            Run.from_dict(data)
 
     def test_loads_refuses_ambiguous_json(self) -> None:
         for text in ('{"a":1,"a":2}', '{"a":NaN}', "{", "[" * 200_000):
@@ -192,6 +241,32 @@ class ResultTest(unittest.TestCase):
         RunResult.from_dict(data)
         data["economics"]["useful_microusd"] = 1
         self.rejects("economics", data)
+
+    def test_verify_against_checks_receipt_evidence(self) -> None:
+        run = Run.from_dict(run_dict())
+        for patch in ({"value": 1}, {"path": "fields.nothing"}, {"id": "refund-9"}):
+            with self.subTest(patch=patch):
+                data = result_dict()
+                data["receipts"][0]["evidence"][0].update(patch)
+                with self.assertRaises(ContractError) as caught:
+                    RunResult.from_dict(data).verify_against(run)
+                self.assertIn("result.receipts[0].evidence[0]", caught.exception.path)
+
+    def test_verify_against_checks_whose_run_it_is(self) -> None:
+        run = Run.from_dict(run_dict())
+        result = RunResult.from_dict(result_dict())
+        for wrong in (
+            replace(result, run_id="run-other"),
+            replace(result, scope=replace(result.scope, project_id="other")),
+            replace(result, agent=replace(result.agent, version="2.0.0")),
+        ):
+            with self.assertRaises(ContractError):
+                wrong.verify_against(run)
+
+    def test_rejects_a_repeated_check(self) -> None:
+        data = result_dict()
+        data["findings"].append(data["findings"][-1])
+        self.rejects("result.findings", data)
 
     def test_cite_reads_the_value_from_the_run(self) -> None:
         run = Run.from_dict(run_dict())
