@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from plotarmor.contract import ContractError, Run
 from plotarmor.economics._money import optional_money, whole_money
@@ -172,6 +173,54 @@ class EconomicsSummary:
     @property
     def costs_per_run(self) -> tuple[int | None, ...]:
         return tuple(item.total_microusd for item in self.runs)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The summary as JSON data for the UI and for exports."""
+        shares = {} if self.infrastructure is None else dict(self.infrastructure.shares)
+        return {
+            "run_ids": [item.run_id for item in self.runs],
+            "attempts": self.attempts,
+            "successes": self.successes,
+            "unknown_runs": self.unknown_runs,
+            "unknown_run_ids": list(self.unknown_run_ids),
+            "unknown_cost_runs": self.unknown_cost_runs,
+            "unknown_cost_run_ids": list(self.unknown_cost_run_ids),
+            "useful_microusd": self.useful_microusd,
+            "retry_microusd": self.retry_microusd,
+            "duplicate_microusd": self.duplicate_microusd,
+            "fallback_microusd": self.fallback_microusd,
+            "total_microusd": self.total_microusd,
+            "total_is_lower_bound": self.total_is_lower_bound,
+            "cost_per_success_microusd": self.cost_per_success_microusd,
+            "limit_microusd": self.limit_microusd,
+            "price_table_sha256": self.price_table_sha256,
+            "infrastructure": (
+                None
+                if self.infrastructure is None
+                else {
+                    "amount_microusd": self.infrastructure.amount_microusd,
+                    "rule": self.infrastructure.rule.value,
+                    "shares": dict(self.infrastructure.shares),
+                }
+            ),
+            "runs": [
+                {
+                    "run_id": item.run_id,
+                    "successes": item.successes,
+                    "useful_microusd": item.useful_microusd,
+                    "retry_microusd": item.retry_microusd,
+                    "duplicate_microusd": item.duplicate_microusd,
+                    "fallback_microusd": item.fallback_microusd,
+                    "total_microusd": item.total_microusd,
+                    "cost_per_success_microusd": item.cost_per_success_microusd,
+                    "limit_microusd": item.limit_microusd,
+                    "cost_known": item.cost_known,
+                    "outcome_known": item.outcome_known,
+                    "infrastructure_microusd": shares.get(item.run_id),
+                }
+                for item in self.runs
+            ],
+        }
 
     def to_outcome_economics(
         self,

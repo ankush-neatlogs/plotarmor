@@ -14,6 +14,13 @@ from plotarmor.economics.budgets import (
     budget_state,
     evaluate_budgets,
 )
+from plotarmor.economics.export import (
+    CSV_COLUMNS,
+    EXPORT_SCHEMA_VERSION,
+    export_csv,
+    export_json,
+    safe_csv_cell,
+)
 from plotarmor.economics.infrastructure import (
     InfrastructureAllocation,
     InfrastructureCost,
@@ -30,6 +37,8 @@ from plotarmor.economics.summary import (
 from plotarmor.economics.usage import usage_from_events
 
 __all__ = [
+    "CSV_COLUMNS",
+    "EXPORT_SCHEMA_VERSION",
     "SYNTHETIC_PRICES",
     "BudgetReport",
     "BudgetState",
@@ -43,11 +52,14 @@ __all__ = [
     "allocate_infrastructure",
     "budget_state",
     "evaluate_budgets",
+    "export_csv",
+    "export_json",
     "known_run_costs",
     "load_price_schedule",
     "load_synthetic_prices",
     "parse_price_schedule",
     "run_cost",
+    "safe_csv_cell",
     "summarize",
     "usage_from_events",
 ]

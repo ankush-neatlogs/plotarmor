@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import tempfile
 import unittest
@@ -7,6 +9,8 @@ from pathlib import Path
 
 from plotarmor.contract import ContractError, Run
 from plotarmor.economics import (
+    CSV_COLUMNS,
+    EXPORT_SCHEMA_VERSION,
     BudgetState,
     EconomicsSummary,
     InfrastructureCost,
@@ -16,11 +20,14 @@ from plotarmor.economics import (
     allocate_infrastructure,
     budget_state,
     evaluate_budgets,
+    export_csv,
+    export_json,
     known_run_costs,
     load_price_schedule,
     load_synthetic_prices,
     parse_price_schedule,
     run_cost,
+    safe_csv_cell,
     summarize,
     usage_from_events,
 )
@@ -584,6 +591,98 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(report.per_run, BudgetState.UNDER)
         self.assertEqual(report.window, BudgetState.UNDER)
         self.assertEqual(report.per_run_states, ())
+
+
+class ExportTest(unittest.TestCase):
+    def test_json_export_has_schema_version_summary_runs_and_infrastructure(self) -> None:
+        runs = [load_sample(name) for name in ("refund-recovered", "refund-duplicate", "refund-over-budget")]
+        summary = summarize(
+            runs,
+            infrastructure=InfrastructureCost(9000),
+            price_table_sha256="b" * 64,
+        )
+        exported = export_json(summary)
+        data = json.loads(exported)
+        self.assertEqual(data["schema_version"], EXPORT_SCHEMA_VERSION)
+        self.assertEqual(data["attempts"], 3)
+        self.assertEqual(data["successes"], 2)
+        self.assertEqual(data["useful_microusd"], 89500)
+        self.assertEqual(data["retry_microusd"], 6500)
+        self.assertEqual(data["duplicate_microusd"], 6500)
+        self.assertEqual(data["fallback_microusd"], 0)
+        self.assertEqual(data["total_microusd"], 102500)
+        self.assertEqual(data["cost_per_success_microusd"], 51250)
+        self.assertFalse(data["total_is_lower_bound"])
+        self.assertEqual(data["price_table_sha256"], "b" * 64)
+        self.assertEqual(data["infrastructure"]["amount_microusd"], 9000)
+        self.assertEqual(data["infrastructure"]["rule"], "equal_per_run")
+        self.assertEqual(set(data["infrastructure"]["shares"].values()), {3000})
+        self.assertEqual([row["run_id"] for row in data["runs"]], data["run_ids"])
+        for row in data["runs"]:
+            self.assertTrue(row["cost_known"])
+            self.assertTrue(row["outcome_known"])
+            self.assertEqual(row["infrastructure_microusd"], 3000)
+        self.assertEqual(export_json(summarize(list(reversed(runs)), infrastructure=InfrastructureCost(9000), price_table_sha256="b" * 64)), exported)
+
+    def test_csv_export_has_stable_columns_and_schema_version(self) -> None:
+        runs = [load_sample(name) for name in ("refund-recovered", "refund-duplicate", "refund-over-budget")]
+        summary = summarize(runs, infrastructure=InfrastructureCost(9000))
+        rows = list(csv.reader(io.StringIO(export_csv(summary))))
+        self.assertEqual(tuple(rows[0]), CSV_COLUMNS)
+        row = dict(zip(rows[0], rows[1], strict=True))
+        self.assertEqual(row["schema_version"], EXPORT_SCHEMA_VERSION)
+        self.assertEqual(row["attempts"], "3")
+        self.assertEqual(row["successes"], "2")
+        self.assertEqual(row["total_microusd"], "102500")
+        self.assertEqual(row["cost_per_success_microusd"], "51250")
+        self.assertEqual(row["limit_microusd"], "50000")
+        self.assertEqual(row["infrastructure_microusd"], "9000")
+        self.assertEqual(row["infrastructure_rule"], "equal_per_run")
+        self.assertEqual(row["total_is_lower_bound"], "false")
+        self.assertEqual(row["run_ids"], ";".join(sorted(r["run_id"] for r in summary.to_dict()["runs"])))
+
+    def test_unknown_runs_and_total_are_marked_in_both_exports(self) -> None:
+        data = run_dict()
+        data["usage"] = None
+        summary = summarize(Run.from_dict(data))
+        exported = json.loads(export_json(summary))
+        self.assertTrue(exported["total_is_lower_bound"])
+        self.assertEqual(exported["unknown_runs"], 1)
+        self.assertEqual(exported["unknown_cost_runs"], 1)
+        self.assertEqual(exported["unknown_run_ids"], ["run-clean"])
+        self.assertIsNone(exported["runs"][0]["total_microusd"])
+        row = dict(zip(*list(csv.reader(io.StringIO(export_csv(summary)))), strict=True))
+        self.assertEqual(row["total_is_lower_bound"], "true")
+        self.assertEqual(row["unknown_cost_run_ids"], "run-clean")
+        self.assertEqual(row["cost_per_success_microusd"], "")
+
+    def test_csv_cells_are_safe_and_negative_numbers_stay_numbers(self) -> None:
+        for text in ("=SUM(A1)", "+cmd", "-cmd", "@cmd", "\tcmd", "-1+2"):
+            with self.subTest(text=text):
+                self.assertEqual(safe_csv_cell(text), "'" + text)
+        self.assertEqual(safe_csv_cell("-1500"), "-1500")
+        self.assertEqual(safe_csv_cell(-1500), "-1500")
+        self.assertEqual(safe_csv_cell(0), "0")
+        self.assertEqual(safe_csv_cell(True), "true")
+        self.assertEqual(safe_csv_cell(None), "")
+        with self.assertRaises(ContractError):
+            safe_csv_cell(1.5)
+        evil = EconomicsSummary(
+            runs=(RunCost("=cmd", 1, 10, 0, 0, 0, 10, 10, None),),
+            attempts=1,
+            successes=1,
+            useful_microusd=10,
+            retry_microusd=0,
+            duplicate_microusd=0,
+            fallback_microusd=0,
+            total_microusd=10,
+            cost_per_success_microusd=10,
+            unknown_run_ids=(),
+        )
+        rows = list(csv.reader(io.StringIO(export_csv(evil))))
+        row = dict(zip(rows[0], rows[1], strict=True))
+        self.assertEqual(row["run_ids"], "'=cmd")
+        self.assertEqual(row["total_microusd"], "10")
 
 
 if __name__ == "__main__":
