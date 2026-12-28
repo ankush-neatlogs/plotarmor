@@ -102,7 +102,7 @@ class TicketsPack(Pack):
 
     @tool_call
     def create_ticket(self, request_id: str, subject: str, body: str) -> dict[str, Any]:
-        """Create a ticket for a customer request. A repeat makes a second ticket."""
+        """Create a ticket for a customer request."""
         with self._lock:
             if not all(
                 isinstance(value, str) and value.strip()
@@ -200,7 +200,7 @@ class TicketsPack(Pack):
 
     @tool_call
     def close_ticket(self, ticket_id: str) -> dict[str, Any]:
-        """Close a ticket. Closing an already closed ticket has no second effect."""
+        """Close a ticket."""
         with self._lock:
             ticket = self._ticket(ticket_id)
             if ticket["status"] != "closed":
