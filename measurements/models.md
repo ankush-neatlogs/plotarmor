@@ -28,6 +28,14 @@ GPT-6.3 Astra comes through the same gateway, so the same doubt applies. Its row
 
 No other model takes the place of these three. From here on, no model leaves the list because of its result.
 
+## Which model runs which benchmark
+
+Decided on 28 December 2026 at 23:09 IST, while the first run of ACID-Bench was still going and before we had looked at any result of it:
+
+- **SafeRetry-Bench:** all four models.
+- **ACID-Bench:** DeepSeek 1214 first. Its author's data leaves little room for a guard: in 780 published runs a write took effect twice 15 times, because the shops refuse most repeats themselves. If DeepSeek shows nothing that a second model could teach us, Haiku and Qwen do not run it, to save money, and the report says so.
+- **tau2-bench,** normal work without faults: DeepSeek 1214 first, then Haiku on a part of the tasks that is chosen before the run.
+
 ## Settings
 
 Extra, only to check our setup: `deepseek/deepseek-v4.1-flash`, the older build with published results, at Alibaba with reasoning off, as published. It started before this list was written, without PlotArmor.
