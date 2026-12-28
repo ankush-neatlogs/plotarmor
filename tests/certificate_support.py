@@ -1,0 +1,204 @@
+"""One synthetic refund agent: its runs, the checks on them, and stores in memory."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import fields, replace
+from typing import Any
+
+from plotarmor import certificate as c
+from plotarmor import schema as s
+from plotarmor.contract import TOOL_CHECKS, Effect, RunResult, Status, Verdict
+from plotarmor.engine import check_run
+from plotarmor.interfaces import Conflict, Page
+from tests.support import run_dict
+
+ORG, PROJECT = "org-demo", "project-demo"
+START = 1_767_225_600_000  # 2026-01-01
+DAY = 24 * 60 * 60 * 1000
+AGENT = s.AgentVersion("refund-agent", "1.4.0", "scripted-1", "none", "a" * 64, "b" * 64)
+REFUND = s.ToolDef(
+    "create_refund", "1", {"type": "object", "properties": {"order_id": {}, "amount_minor": {}}},
+    s.SideEffectKind.WRITE, timeout_ms=1000, identity_fields=("order_id",), content_fields=("amount_minor",),
+    not_applicable={"auth": "No credentials.", "pagination": "No list.", "rate_limits": "No limit."},
+)  # fmt: skip
+LOOKUP = s.ToolDef("get_order", "1", {"type": "object"}, s.SideEffectKind.READ, timeout_ms=1000)
+REQUEST = s.Request("ticket-1", "tickets", "create_refund", {"order_id": "order-1", "amount_minor": 5000}, 1)
+FINAL = "Your refund of $50.00 for order-1 is complete."
+OK = s.Payload.of({"refund_id": "refund-1"})
+USAGE = s.ModelUsage("usage-1", "scripted-1", 900, 60)
+READ = s.EffectsRead(
+    ("create_refund",),
+    (Effect("refund-1", "create_refund", "call-1", None, {"order_id": "order-1", "amount_minor": 5000}),),
+)
+
+
+class MemoryEvents:
+    def __init__(self, *runs: Sequence[s.Event]) -> None:
+        self.rows: dict[tuple[str, str, str, int], s.Event] = {}
+        for run in runs:
+            for event in run:
+                self.append(event)
+
+    def append(self, event: s.Event) -> None:
+        key = (event.org_id, event.project_id, event.run_id, event.seq)
+        if key in self.rows:
+            raise s.ContractError("Event.seq", "is taken")
+        self.rows[key] = event
+
+    def read(self, org_id: str, project_id: str, run_id: str, after_seq: int = 0) -> list[s.Event]:
+        mine = [e for (*key, seq), e in self.rows.items() if key == [org_id, project_id, run_id] and seq > after_seq]
+        return sorted(mine, key=lambda event: event.seq)[:3]  # small pages, so that every reader must page
+
+
+class MemoryRecords:
+    """Follows the rules of `RecordStore`, also those about conflicts."""
+
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str, type, str], Any] = {}
+
+    @staticmethod
+    def id_of(record: Any) -> str:
+        for field in fields(record):
+            if field.name.endswith("_id") and field.name not in ("org_id", "project_id"):
+                return getattr(record, field.name)
+        return record.digest()
+
+    def put(self, org_id: str, project_id: str, record: Any) -> None:
+        key = (org_id, project_id, type(record), self.id_of(record))
+        old = self.rows.get(key)
+        if old is not None and old != record and not (isinstance(old, s.Passport) and not old.final):
+            raise Conflict(key[3])
+        self.rows[key] = record
+
+    def get(self, org_id: str, project_id: str, kind: type, id: str) -> Any:
+        return self.rows.get((org_id, project_id, kind, id))
+
+    def list(
+        self, org_id: str, project_id: str, kind: type, *, where: Mapping[str, str] | None = None,
+        cursor: str | None = None, limit: int = 50,
+    ) -> Page:  # fmt: skip
+        raise NotImplementedError
+
+
+def context(run_id: str = "run-1", **changes: Any) -> s.RunContext:
+    base = s.RunContext(
+        ORG, PROJECT, run_id, AGENT, s.Plane.BUILD, s.Mode.OBSERVE, task_id="ticket-1",
+        requests=(REQUEST,), synthetic=True,
+    )  # fmt: skip
+    return replace(base, **changes)
+
+
+def events(start: s.RunContext, *bodies: Any, tools: Sequence[s.ToolDef] = (REFUND,), at: int = START) -> list[s.Event]:
+    """A run with these bodies after its start. An event is 100 ms after the one before it."""
+    all_of_it = [s.RunStarted(start, tuple(tools)), *bodies]
+    return [
+        s.Event(start.org_id, start.project_id, start.run_id, i, at + i * 100, body)
+        for i, body in enumerate(all_of_it, 1)
+    ]
+
+
+def call(call_id: str = "call-1", tool: str = "create_refund", **arguments: Any) -> s.ToolCall:
+    return s.ToolCall(call_id, tool, "1", s.Payload.of(arguments or {"order_id": "order-1", "amount_minor": 5000}))
+
+
+def answer(call_id: str = "call-1", effect_id: str | None = "refund-1") -> s.ToolResult:
+    return s.ToolResult(call_id, s.ResultStatus.OK, 20, OK, effect_id=effect_id)
+
+
+def final(text: str = FINAL) -> s.Message:
+    return s.Message("message-1", s.Role.AGENT, s.Payload.of(text), final=True)
+
+
+def ended(outcome: str = "completed", lost: int = 0) -> s.RunEnded:
+    return s.RunEnded(s.RunOutcome(outcome), lost)
+
+
+def good_run(run_id: str = "run-1", at: int = START, **changes: Any) -> list[s.Event]:
+    return events(context(run_id, **changes), USAGE, call(), answer(), final(), READ, ended(), at=at)
+
+
+def referee(run_id: str = "run-1", version: str = "1.4.0", change: Callable[[Any], None] | None = None) -> RunResult:
+    """A result of the real referee, for the run in `tests.support`."""
+    from plotarmor.contract import Run
+
+    data = run_dict()
+    data["run_id"], data["agent"] = run_id, {"name": "refund-agent", "version": version}
+    if change is not None:
+        change(data)
+    return check_run(Run.from_dict(data))
+
+
+def cite(run_id: str = "run-1", seq: int = 7, path: str = "body.outcome", event: s.Event | None = None) -> s.EvidenceRef:
+    event = event or good_run(run_id)[seq - 1]
+    return s.EvidenceRef.to(run_id, s.RecordType.EVENT, str(seq), event.to_dict(), path)
+
+
+def met(name: str, subject: str | None = None, run_id: str = "run-1", **more: Any) -> s.Check:
+    return s.Check(name, subject, Status.MET, "As declared.", (cite(run_id),), **more)
+
+
+def good_checks(run_id: str = "run-1") -> dict[s.ClaimName, tuple[s.Check, ...]]:
+    declared = REFUND.not_applicable
+    tool = tuple(
+        s.Check(f"toolcert.{name}", "create_refund", Status.NOT_APPLICABLE, declared[name])
+        if name in declared
+        else met(f"toolcert.{name}", "create_refund", run_id)
+        for name in TOOL_CHECKS
+    )
+    return {
+        s.ClaimName.TOOLCERT: tool,
+        s.ClaimName.CHAOSBENCH: (met("chaos.recovery", run_id=run_id, measured=1.0, limit=1.0),),
+        s.ClaimName.STABILITY: (met("stability.completion", run_id=run_id, measured=1.0, limit=0.9),),
+        s.ClaimName.RECEIPTS: (met("receipts.final_claims", run_id=run_id),),
+        s.ClaimName.ECONOMICS: (
+            met("economics.cost_per_success", run_id=run_id, measured=12_000, limit=50_000),
+        ),
+    }
+
+
+POLICY = c.Policy(
+    START - DAY,
+    {"max_cost_per_success_microusd": 50_000, "max_duplicate_writes": 0},
+    repeats=2,
+    comparable=(
+        c.Comparable("completion_rate", "stability.completion", lowest=0.9),
+        c.Comparable("cost_per_success_microusd", "economics.cost_per_success", highest=20_000),
+    ),
+)
+
+
+class Project:
+    """The stores of one project with two good test runs in them."""
+
+    def __init__(self) -> None:
+        self.events = MemoryEvents(good_run("run-1"), good_run("run-2"))
+        self.records = MemoryRecords()
+
+    def evidence(self) -> c.StoredEvidence:
+        return c.StoredEvidence(self.events, self.records, ORG, PROJECT)
+
+    def assess(self, checks: Any = None, **changes: Any) -> s.Assessment:
+        given: dict[str, Any] = {
+            "org_id": ORG, "project_id": PROJECT, "agent": AGENT, "tools": (REFUND,),
+            "run_ids": ("run-1", "run-2"), "policy": POLICY, "checks": checks or good_checks(),
+            "evidence": self.evidence(), "created_at_ms": START + DAY,
+        }  # fmt: skip
+        return c.assess_build(**{**given, **changes})
+
+    def certificate(self, verdict: Verdict = Verdict.PASS, **changes: Any) -> s.Certificate:
+        checks = good_checks()
+        if verdict is Verdict.WARN:
+            checks[s.ClaimName.ECONOMICS] = (replace(checks[s.ClaimName.ECONOMICS][0], status=Status.NOT_MET),)
+        assessment = self.assess(checks, **changes)
+        assert assessment.verdict is verdict, assessment.verdict
+        made = c.issue(assessment, assessment.created_at_ms + 1000)
+        assert made is not None
+        return made
+
+
+def key(seed: int = 1) -> c.LocalKey:
+    """A key for tests only: its private part is a known number."""
+    from plotarmor.certificate.keys import ed25519
+
+    return c.LocalKey(ed25519().Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32))
