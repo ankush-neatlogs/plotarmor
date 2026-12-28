@@ -296,27 +296,42 @@ class CommandTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
+    def compare(self, folders: list[Path]) -> str:
+        return report.compare(folders, plan=self.plan)
+
     def run_of(
         self, folder: Path, name: str, rewards: dict[str, list[float]], ended: str = "user_stop", record: bool = False
     ) -> Path:
+        if not record:
+            self.plan = report.Plan(
+                {"retail": tuple(rewards)}, trials=len(next(iter(rewards.values()))), guard_commit="b" * 40
+            )
         runs = [
             {
                 "id": f"{name}-{task}-{trial}",
                 "task_id": task,
                 "trial": trial,
-                "seed": 100 + trial,
+                "seed": (626729, 373753)[trial],
                 "reward_info": {"reward": reward},
                 "termination_reason": ended,
                 "duration": 60.0 + trial,
-                "messages": [{"role": "assistant", "tool_calls": [{"name": "cancel_pending_order"}] * 2}],
+                "messages": [
+                    {"role": "user", "raw_data": {"model": DEEPSEEK, "id": f"user-{name}-{task}-{trial}"}},
+                    {
+                        "role": "assistant",
+                        "raw_data": {"model": DEEPSEEK, "id": f"agent-{name}-{task}-{trial}"},
+                        "tool_calls": [{"name": "cancel_pending_order"}] * 2,
+                    },
+                ],
             }
             for task, found in rewards.items()
             for trial, reward in enumerate(found)
         ]
         info = {
             "environment_info": {"domain_name": "retail"},
-            "agent_info": {"llm": "model"},
-            "user_info": {"llm": "user"},
+            "agent_info": {"llm": "openrouter/" + DEEPSEEK},
+            "user_info": {"llm": "openrouter/" + DEEPSEEK},
+            "seed": 300,
             "git_commit": run.COMMIT,
             "num_trials": len(next(iter(rewards.values()))),
         }
@@ -359,7 +374,7 @@ class ReportTest(unittest.TestCase):
             lost = self.run_of(
                 folder, "guard", {task: [1.0, 0.0 if int(task) < 6 else 1.0] for task in tasks_}, record=True
             )
-            said = report.compare([raw, lost])
+            said = self.compare([raw, lost])
             self.assertIn("without guard: 24 conversations of 12 tasks, 100.0% succeeded", said)
             self.assertIn("success with guard minus without: -25.0 points", said)
             self.assertIn("over 12 tasks", said)
@@ -370,7 +385,7 @@ class ReportTest(unittest.TestCase):
             self.assertIn("24 conversations with a write that was refused, answered or delayed", said)
             # The same on both sides shows no loss, and cannot exclude one either.
             same = self.run_of(folder, "same", {task: [1.0, 1.0] for task in tasks_}, record=True)
-            self.assertIn("no loss above 2 points: cannot tell", report.compare([raw, same]))
+            self.assertIn("no loss above 2 points: cannot tell", self.compare([raw, same]))
 
     def test_no_result_for_missing_rewards_or_incomplete_or_conflicting_runs(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -401,9 +416,45 @@ class ReportTest(unittest.TestCase):
                             elif problem == "task":
                                 result["tasks"].pop()
                         file.write_text(json.dumps(result))
-                    said = report.compare([guarded if problem == "same arm" else raw, guarded])
+                    said = self.compare([guarded if problem == "same arm" else raw, guarded])
                     self.assertIn("NOT COMPARED", said)
                     self.assertNotIn("points", said)
+
+    def test_two_matching_folders_cannot_change_the_plan_or_served_model(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            rewards = {"1": [0.0, 1.0], "2": [1.0, 1.0]}
+            pair = [self.run_of(folder, "raw", rewards), self.run_of(folder, "guard", rewards, record=True)]
+            self.assertNotIn("NOT COMPARED", self.compare(pair))
+            self.assertIn("NOT COMPARED", report.compare(pair))
+            files = [p / "results.json" for p in pair]
+            originals = [p.read_text() for p in files]
+            for change in ("agent", "customer", "served", "no response", "duplicate ID", "trial", "task", "seed"):
+                with self.subTest(change=change):
+                    for file, text in zip(files, originals, strict=True):
+                        data = json.loads(text)
+                        sims = data["simulations"]
+                        messages = sims[0]["messages"]
+                        if change == "agent":
+                            data["info"]["agent_info"]["llm"] = "another"
+                        elif change == "customer":
+                            data["info"]["user_info"]["llm"] = "another"
+                        elif change == "served":
+                            messages[1]["raw_data"]["model"] = "another"
+                        elif change == "no response":
+                            messages[1].pop("raw_data")
+                        elif change == "duplicate ID":
+                            messages[1]["raw_data"]["id"] = messages[0]["raw_data"]["id"]
+                        elif change == "trial":
+                            data["info"]["num_trials"] = 1
+                            sims[:] = [s for s in sims if s["trial"] == 0]
+                        elif change == "task":
+                            data["tasks"].pop()
+                            sims[:] = sims[:2]
+                        else:
+                            sims[0]["seed"] += 1
+                        file.write_text(json.dumps(data))
+                    self.assertIn("NOT COMPARED", self.compare(pair))
 
     def test_guard_records_must_match_each_kept_conversation_once(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -413,10 +464,10 @@ class ReportTest(unittest.TestCase):
             path = guarded / "plotarmor.jsonl"
             lines = path.read_text().splitlines()
             path.unlink()
-            self.assertIn("NOT COMPARED", report.compare([raw, guarded]))
+            self.assertIn("NOT COMPARED", self.compare([raw, guarded]))
             for records in (lines[1:], lines + lines[:1], []):
                 path.write_text("\n".join(records))
-                self.assertIn("NOT COMPARED", report.compare([raw, guarded]))
+                self.assertIn("NOT COMPARED", self.compare([raw, guarded]))
             for key, wrong in (
                 ("task", "other"),
                 ("calls", []),
@@ -427,18 +478,18 @@ class ReportTest(unittest.TestCase):
                 with self.subTest(field=key):
                     changed = dict(json.loads(lines[0]), **{key: wrong})
                     path.write_text("\n".join([json.dumps(changed), *lines[1:]]))
-                    self.assertIn("NOT COMPARED", report.compare([raw, guarded]))
+                    self.assertIn("NOT COMPARED", self.compare([raw, guarded]))
 
     def test_a_conversation_that_the_provider_broke_is_not_a_failure(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
             raw = self.run_of(folder, "raw", {"1": [1.0]})
             broken = self.run_of(folder, "guard", {"1": [0.0]}, ended="infrastructure_error", record=True)
-            said = report.compare([raw, broken])
+            said = self.compare([raw, broken])
             self.assertIn("NOT COMPARED: 1 conversations were broken by the provider", said)
             self.assertNotIn("points", said)
             with self.assertRaisesRegex(SystemExit, "in pairs"):
-                report.compare([raw])
+                self.compare([raw])
 
 
 class Upstream(ThreadingHTTPServer):

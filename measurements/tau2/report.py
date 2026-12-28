@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import statistics
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -26,12 +28,26 @@ BROKEN = {"infrastructure_error", "unexpected_error"}  # of the provider or of t
 RECORD = "plotarmor.jsonl"
 
 
-def compare(folders: Sequence[Path]) -> str:
+@dataclass(frozen=True)
+class Plan:
+    domains: Mapping[str, tuple[str, ...]]
+    trials: int
+    agent: str = "deepseek/deepseek-v4.1-flash-1214"
+    customer: str = "deepseek/deepseek-v4.1-flash-1214"
+    seed: int = 300
+    guard_commit: str = "aa530e7770e5a18323f50dd4aaecffd3a08dad5c"
+
+
+# A saved folder cannot tell us whether the same trial is missing from both sides.
+DEEPSEEK_PLAN = Plan(tasks.CHOSEN, trials=4)
+
+
+def compare(folders: Sequence[Path], *, plan: Plan = DEEPSEEK_PLAN) -> str:
     if not folders or len(folders) % 2:
         raise SystemExit("tau2: give the folders in pairs: without guard, with guard")
     try:
-        raw, guarded, records = _pairs(folders)
-        activity = _what_guard_did(records)
+        raw, guarded, records = _pairs(folders, plan)
+        activity = _what_guard_did(records, plan)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
         return f"NOT COMPARED: {error}. Check both result folders and the guard records."
     lines = []
@@ -60,8 +76,34 @@ def compare(folders: Sequence[Path]) -> str:
     return "\n".join(lines + activity)
 
 
-def _pairs(folders: Sequence[Path]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+def _check_responses(run: dict[str, Any], plan: Plan, seen: set[str]) -> None:
+    models = {"assistant": plan.agent, "user": plan.customer}
+    found = set()
+    for i, message in enumerate(run["messages"]):
+        role = message["role"]
+        if role not in models:
+            continue
+        response = message.get("raw_data")
+        if i == 0 and role == "assistant" and response is None and not message.get("tool_calls"):
+            continue  # tau2 supplies the opening greeting.
+        if not response or response.get("model") != models[role]:
+            raise ValueError(f"missing response or wrong served model for {role}")
+        rid = response.get("id")
+        if not isinstance(rid, str) or not rid.strip() or rid in seen:
+            raise ValueError("missing or duplicate provider response ID")
+        seen.add(rid)
+        found.add(role)
+    if found != models.keys():
+        raise ValueError("missing agent or customer response")
+
+
+def _pairs(
+    folders: Sequence[Path], plan: Plan
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     raw, guarded, records = [], [], []
+    seen: set[str] = set()
+    rng = random.Random(plan.seed)
+    seeds = [rng.randint(0, 1000000) for _ in range(plan.trials)]
     domains: set[str] = set()
     settings = None
     for before, after in zip(folders[::2], folders[1::2], strict=True):
@@ -79,12 +121,18 @@ def _pairs(folders: Sequence[Path]) -> tuple[list[dict[str, Any]], list[dict[str
         if settings is not None and settings != common:
             raise ValueError("benchmark settings differ between domains")
         settings = common
-        models = [info[role]["llm"] for role in ("agent_info", "user_info")]
-        if info["git_commit"] != tasks.COMMIT or not all(isinstance(m, str) and m.strip() for m in models):
-            raise ValueError("missing model or wrong benchmark revision")
+        if info["git_commit"] != tasks.COMMIT or info["seed"] != plan.seed or info["num_trials"] != plan.trials:
+            raise ValueError("benchmark revision, seed or trial count differs from the plan")
+        if domain not in plan.domains or {t["id"] for t in left["tasks"]} != set(plan.domains[domain]):
+            raise ValueError("task set differs from the plan")
+        if (info["agent_info"]["llm"], info["user_info"]["llm"]) != (
+            "openrouter/" + plan.agent,
+            "openrouter/" + plan.customer,
+        ):
+            raise ValueError("agent or customer differs from the plan")
         a, b = _runs(left), _runs(right)
         for key in a:
-            if a[key]["seed"] != b[key]["seed"] or a[key]["id"] == b[key]["id"]:
+            if not (a[key]["seed"] == b[key]["seed"] == seeds[key[1]]) or a[key]["id"] == b[key]["id"]:
                 raise ValueError(f"{key}: different seeds or identical conversations")
             for run, side, folder in ((a[key], raw, before), (b[key], guarded, after)):
                 ended = run["termination_reason"]
@@ -93,6 +141,8 @@ def _pairs(folders: Sequence[Path]) -> tuple[list[dict[str, Any]], list[dict[str
                 reward = (run.get("reward_info") or {}).get("reward")
                 if ended not in BROKEN and (type(reward) not in (int, float) or reward not in (0, 1)):
                     raise ValueError(f"{key}: missing or invalid database reward")
+                if ended not in BROKEN:
+                    _check_responses(run, plan, seen)
                 side.append(
                     {
                         "key": (domain, *key),
@@ -104,6 +154,8 @@ def _pairs(folders: Sequence[Path]) -> tuple[list[dict[str, Any]], list[dict[str
                     }
                 )
         records.extend(_records(after, domain, right["simulations"]))
+    if domains != plan.domains.keys():
+        raise ValueError("missing planned domain")
     return raw, guarded, records
 
 
@@ -169,13 +221,12 @@ def _median(runs: list[dict[str, Any]], name: str) -> float:
     return statistics.median(run[name] for run in runs)
 
 
-def _what_guard_did(records: list[dict[str, Any]]) -> list[str]:
+def _what_guard_did(records: list[dict[str, Any]], plan: Plan) -> list[str]:
     versions = {(r["declarations"], r["declarations_sha256"], r["commit"]) for r in records}
     if len(versions) != 1:
         raise ValueError("inconsistent guard versions")
     version, digest, commit = versions.pop()
-    declared = {m.VERSION: m for m in (declarations, declarations_2)}
-    if not commit or digest != sha256_of(declared[version]):
+    if commit != plan.guard_commit or version != declarations_2.VERSION or digest != sha256_of(declarations_2):
         raise ValueError("unknown guard revision or declarations")
     did: Counter[str] = Counter()
     decisions: Counter[str] = Counter()
