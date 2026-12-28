@@ -254,7 +254,7 @@ class PaymentsPackTests(unittest.TestCase):
         }
         for name, tool in self.pack.tools().items():
             definition = tool.definition
-            definition.check()
+            definition.validate()
             self.assertEqual(definition.name, name)
             self.assertEqual(unsupported(definition.input_schema), ())
             self.assertEqual(unsupported(definition.output_schema), ())

@@ -90,6 +90,10 @@ class PaymentsPack(Pack):
     def _load(self, state: Mapping[str, Any] | None) -> None:
         if state is None:
             state = {"orders": {}, "refunds": [], "charges": []}
+        if "honors_idempotency_keys" in state:
+            self._honors_idempotency_keys = bool(state["honors_idempotency_keys"])
+        if "allow_over_refund" in state:
+            self._allow_over_refund = bool(state["allow_over_refund"])
         orders = state.get("orders", {})
         refunds = state.get("refunds", [])
         charges = state.get("charges", [])
@@ -128,6 +132,7 @@ class PaymentsPack(Pack):
             "charges": self._charges,
             "idempotency_keys": self._by_key,
             "charge_idempotency_keys": self._charge_by_key,
+            "honors_idempotency_keys": self._honors_idempotency_keys,
             "allow_over_refund": self._allow_over_refund,
         }
 

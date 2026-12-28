@@ -42,14 +42,41 @@ class Pack:
         *,
         visibility_delay_ms: int = 0,
     ) -> None:
+        self._lock = threading.RLock()
+        if state is not None and isinstance(state, Mapping) and "pack" in state:
+            snapshot = stable_json(state)
+            if snapshot.get("pack") != self.name:
+                raise ValueError(f"snapshot is for pack {snapshot.get('pack')!r}, not {self.name!r}")
+            clock_ms = snapshot.get("clock_ms")
+            delay_ms = snapshot.get("visibility_delay_ms")
+            ledger = snapshot.get("ledger", [])
+            next_order = snapshot.get("next_order", 1)
+            if (
+                isinstance(clock_ms, bool)
+                or not isinstance(clock_ms, int)
+                or clock_ms < 0
+                or isinstance(delay_ms, bool)
+                or not isinstance(delay_ms, int)
+                or delay_ms < 0
+                or not isinstance(ledger, list)
+                or isinstance(next_order, bool)
+                or not isinstance(next_order, int)
+                or next_order < 1
+            ):
+                raise ValueError("snapshot has invalid clock, delay, ledger or order counter")
+            self._clock_ms = clock_ms
+            self._visibility_delay_ms = delay_ms
+            self._ledger = ledger
+            self._next_order = next_order
+            self._load(snapshot)
+            return
         if isinstance(visibility_delay_ms, bool) or not isinstance(visibility_delay_ms, int):
             raise ValueError("visibility_delay_ms must be a whole number")
         if visibility_delay_ms < 0:
             raise ValueError("visibility_delay_ms must be zero or more")
-        self._lock = threading.RLock()
         self._clock_ms = 0
         self._visibility_delay_ms = visibility_delay_ms
-        self._ledger: list[dict[str, Any]] = []
+        self._ledger = []
         self._next_order = 1
         self._load(copy.deepcopy(dict(state)) if state is not None else None)
 
@@ -82,6 +109,7 @@ class Pack:
                 "pack": self.name,
                 "clock_ms": self._clock_ms,
                 "visibility_delay_ms": self._visibility_delay_ms,
+                "next_order": self._next_order,
                 **self._state(),
                 "ledger": self._ledger,
             }

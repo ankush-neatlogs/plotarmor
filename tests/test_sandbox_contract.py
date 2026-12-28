@@ -142,7 +142,7 @@ class SandboxContractTests(unittest.TestCase):
                 checked += 1
                 with self.subTest(pack=pack_name, tool=name):
                     definition = tool.definition
-                    definition.check()
+                    definition.validate()
                     self.assertEqual(definition.name, name)
                     self.assertEqual(unsupported(definition.input_schema), ())
                     if definition.output_schema is not None:
