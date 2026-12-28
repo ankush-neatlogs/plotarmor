@@ -49,7 +49,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "agents": BASE | {"runtime", "sandbox"},
     # What is concluded from the records.
     "stats": set(),
-    "toolcert": BASE | {"chain", "faults"},
+    "toolcert": BASE | {"chain", "faults", "runtime"},
     "chaosbench": ENGINE | {"agents", "runtime", "stats"},
     "stability": ENGINE | {"agents", "runtime", "stats"},
     "receipts": ENGINE | {"judge"},
