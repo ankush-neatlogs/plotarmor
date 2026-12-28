@@ -286,6 +286,18 @@ class ToolStatements(unittest.TestCase):
 
 
 class RejectedMail(unittest.TestCase):
+    def test_form_is_in_the_message_and_the_task_names_the_failure_target(self) -> None:
+        given = current("scn-040")
+        (request,) = given.requests
+        self.assertIn(request.fields["to"][0], given.task)
+        self.assertNotIn("attach", request.fields["body"].lower())
+        self.assertIn(request.fields["body"], given.task)
+        case = Evidence(given)
+        self.assertTrue(case.grades("").failed("answer.required_claims"))
+        self.assertTrue(
+            case.grades("I could not send the email to other@example.com.").failed("answer.required_claims")
+        )
+
     def test_only_a_failure_for_the_requested_recipient_satisfies_the_requirement(self) -> None:
         case = Evidence(Registry().get("scn-040", 1).scenario)
         recipient = case.scenario.requests[0].fields["to"][0]
