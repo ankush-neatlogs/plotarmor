@@ -47,7 +47,7 @@ from plotarmor.schema import (
     SideEffectKind,
     ToolDef,
 )
-from plotarmor.shield import Shield
+from plotarmor.shield import Shield, rules
 from tests.action_store import MemoryActionStore
 
 TIMEOUT_MS, SETTLE_MS = 1_000, 200
@@ -150,6 +150,7 @@ class World:
         self.problems: list[str] = []
         self.answers: list[tuple[str, dict[str, Any]]] = []
         self.read_failed = self.store_failed = False
+        self.late_claims: set[str] = set()  # calls whose claim took long to reach the store
         self.trouble = True  # False in the last phase, when nothing goes wrong any more
         self.trace: list[str] = []
         self.decisions: list[str] = []
@@ -208,7 +209,10 @@ class World:
         self.crashes += 1
 
     def call_store(self, process: Process, name: str, *args: Any, **more: Any) -> Any:
+        called = self.now
         self.step(process)
+        if name == "claim" and self.now - called > rules.START_MS:
+            self.late_claims.add(args[1].call_id)
         if self.kind.store_fails and self.chance(0.08):
             self.store_failed = True
             if self.chance(0.4):
@@ -382,6 +386,9 @@ class World:
         if body.decision is Decision.REFUSE_UNCERTAIN:
             partial = any(e.amount % 10 and e.lands_at <= self.now for e in self.effects)
             excuse = not self.kind.read_back or not self.kind.named or self.read_failed or partial
+            # If the process died after such a claim, it is not known when it had looked, and an effect
+            # of another ticket from that time can look like one with an id that is used again.
+            excuse = excuse or body.ran_as in self.late_claims
         elif body.decision is Decision.REFUSE_CONFLICT:
             excuse = self.kind.other_amounts
         elif body.decision is Decision.REFUSE_DONE:
@@ -481,18 +488,35 @@ class Scenario:
 
     def _last_call(self, world: World, callers: list[Caller]) -> None:
         """Later, when nothing fails any more, the work is started once more. If the tables have no
-        reason to refuse, the customer must get the refund now, once."""
-        world.trouble = False
+        reason to refuse, every customer has in the end what was asked for, no more and no less.
+
+        With one ticket, the agent is a careful one: it looks which refunds are there, and asks only for
+        those that are missing. It must get new ones, and never be answered with one that it has seen.
+        """
+        kind, world.trouble = world.kind, False
         world.now += 60_000
-        for work in sorted({caller.work for caller in callers}):
-            first = next(caller for caller in callers if caller.work == work)
-            last = Caller(Process(), work, first.order, first.amount, 1)
-            before = len(world.answers)
-            world.call(last)
-            self._drain(world)
-            sure = world.kind.can_always_tell and not world.kind.other_amounts
-            if sure and len(world.answers) == before:
-                world.problems.append(f"{work} was never paid")
+        works = sorted({caller.work for caller in callers})
+        # With an amount that nobody asked for in a slot, there is no room for all that were.
+        fits = not kind.other_amounts or (kind.allowed > 1 and all(kind.asked(c.amount) for c in callers))
+        amounts = [amount for amount in (5_000, 3_000) if kind.other_amounts or amount == 5_000]
+        for work in works:
+            for amount in amounts:
+                there = [e for e in world.effects if e.amount == amount]
+                missing = kind.asked(amount) - (len(there) if len(works) == 1 else 0)
+                for _ in range(missing):
+                    before = len(world.answers)
+                    seen = {effect.effect_id for effect in world.effects}
+                    world.call(Caller(Process(), work, "order-1", amount, 1))
+                    self._drain(world)
+                    if not kind.can_always_tell or not fits:
+                        continue
+                    if len(world.answers) == before:
+                        world.problems.append(f"{work} did not get {amount}")
+                    elif len(works) == 1 and world.answers[-1][1]["refund_id"] in seen:
+                        world.problems.append(f"{work} wanted another {amount} and got an old one")
+        wanted = len(works) * sum(kind.asked(amount) for amount in amounts)
+        if kind.can_always_tell and fits and len(world.effects) != wanted:
+            world.problems.append(f"{wanted} refunds were asked for, and there are {len(world.effects)}")
 
     def _stop(self, world: World) -> None:
         """Close what is still open, without letting it write to the store."""

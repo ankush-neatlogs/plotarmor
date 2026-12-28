@@ -33,6 +33,7 @@ from plotarmor.schema import (
     ConfirmedBy,
     ExternalAction,
     Payload,
+    Settlement,
 )
 
 RUN, RESOLVE, WAIT, REPLAY, CONFLICT = ClaimOutcome
@@ -65,20 +66,20 @@ class MemoryActionStore:
             if room or not live:
                 for i, row in enumerate(rows):
                     if row.state is FAILED:
-                        rows[i] = replace(new, slot=row.slot, attempt_number=row.attempt_number + 1)
+                        number = row.attempt_number + 1
+                        rows[i] = replace(new, slot=row.slot, attempt_number=number, settlements=row.settlements)
                         return Claim(RUN, rows[i], now)
+                rows.append(replace(new, slot=len(rows) + 1))
+                return Claim(RUN, rows[-1], now)
             for row in same:
                 if row.state is UNCERTAIN or (row.state is CLAIMED and now >= row.attempt.settles_at_ms):
                     return Claim(RESOLVE, row, now, tuple(self._others(row)))
-            if room or not live:
-                rows.append(replace(new, slot=len(rows) + 1))
-                return Claim(RUN, rows[-1], now)
             running = [row for row in same if row.state is CLAIMED]
             if running:
                 return Claim(WAIT, running[0], now, tuple(self._others(running[0])))
-            if same:
-                return Claim(REPLAY, max(same, key=lambda row: (row.finished_at_ms, row.slot)), now)
-            return Claim(CONFLICT, live[-1], now)
+            found = [row for row in same if row.confirmed_by is ConfirmedBy.READ_BACK]
+            last = max(found or same, key=lambda row: (row.finished_at_ms, row.slot)) if same else live[-1]
+            return Claim(REPLAY if same else CONFLICT, last, now, tuple(self._others(last)))
 
     @staticmethod
     def shifted(attempt: Attempt, by: int) -> Attempt:
@@ -127,6 +128,7 @@ class MemoryActionStore:
         extra_effect_ids: tuple[str, ...] = (),
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
+        settlement: Settlement | None = None,
     ) -> bool:
         if record.state not in (CLAIMED, UNCERTAIN):
             raise ValueError("ended")
@@ -145,14 +147,18 @@ class MemoryActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
             )
+            if settlement is not None:
+                if now < ended.attempt.settles_at_ms:
+                    raise ValueError("The write may still be running")
+                ended = replace(ended, settlements=(*record.settlements, settlement))
             if self._row(record) is None:
                 return False
             for other in self._others(record) if effect_id else ():
                 if other.effect_id != effect_id:
                     continue
-                if confirmed_by is ConfirmedBy.READ_BACK:
+                if confirmed_by is not ConfirmedBy.RESPONSE:
                     return False
-                if other.confirmed_by is ConfirmedBy.RESPONSE:
+                if other.confirmed_by is not ConfirmedBy.READ_BACK or other.finished_at_ms < record.attempt.at_ms:
                     ended = replace(ended, effect_id=None)
                 else:
                     nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
@@ -238,12 +244,16 @@ class ActionStoreConformance:
         ahead = replace(attempt("call-2"), at_ms=NOW + LONG, settles_at_ms=NOW + LONG + 1_000)
         self.assertIs(self.store.claim(action(), ahead, NOW + LONG).outcome, WAIT)
 
-    def test_an_uncertain_write_is_resolved_before_a_free_slot_is_used(self: Any) -> None:
+    def test_a_free_slot_is_used_before_an_uncertain_write_is_resolved(self: Any) -> None:
+        """Two are wanted, so one more may be made whether or not the first one happened."""
         twice = action(allowed=2, allowed_same=2)
         first = self.claim(twice).record
         self.assertTrue(self.store.finish(first, UNCERTAIN, NOW))
-        claim = self.claim(twice, attempt("call-2"))
+        second = self.claim(twice, attempt("call-2"))
+        self.assertEqual((second.outcome, second.record.slot), (RUN, 2))
+        claim = self.claim(twice, attempt("call-3"))
         self.assertEqual((claim.outcome, claim.record), (RESOLVE, self.slots(twice)[0]))
+        self.assertEqual(claim.others, (second.record,))
         self.assertIs(claim.record.state, UNCERTAIN)
         self.assertGreaterEqual(claim.record.finished_at_ms, first.attempt.at_ms)
 
@@ -297,6 +307,14 @@ class ActionStoreConformance:
         self.assertEqual((claim.outcome, claim.record.slot, claim.record.effect_id), (REPLAY, 1, "e1"))
         self.assertEqual(claim.record.result.value, {"id": 1, "text": "é ✓", "list": [1, None, 2.5]})
 
+    def test_a_result_that_a_read_back_found_is_replayed_first(self: Any) -> None:
+        twice = action(allowed=2, allowed_same=2)
+        for call, by in (("call-1", ConfirmedBy.READ_BACK), ("call-2", ConfirmedBy.RESPONSE)):
+            record = self.claim(twice, attempt(call)).record
+            self.assertTrue(self.store.finish(record, DONE, NOW, effect_id=call, confirmed_by=by))
+            self.pass_time(5)
+        self.assertEqual(self.claim(twice, attempt("call-3")).record.effect_id, "call-1")
+
     def test_fewer_allowed_than_before_starts_nothing_new(self: Any) -> None:
         for call in ("call-1", "call-2"):
             self.claim(action(allowed=2, allowed_same=2), attempt(call))
@@ -338,6 +356,25 @@ class ActionStoreConformance:
         with self.assertRaises(ValueError):
             self.store.retry(failed, attempt("call-2"), NOW)
 
+    # --- a person ---
+
+    def test_a_person_settles_a_write_that_is_over(self: Any) -> None:
+        says = Settlement("Ana", "I looked", False, 1)
+        first = self.claim(action(), attempt(lasts=self.SHORT)).record
+        with self.assertRaisesRegex(ValueError, "still be running"):
+            self.store.finish(first, FAILED, NOW, settlement=says)
+        self.assertEqual(self.slots(action()), [first])
+        self.pass_time(self.SHORT)
+        self.assertTrue(self.store.finish(first, FAILED, NOW, settlement=says))
+        # The next write in this slot does not wipe out who opened it.
+        again = self.claim(action(), attempt("call-2", lasts=0)).record
+        self.assertEqual((again.state, again.settlements), (CLAIMED, (says,)))
+        third = self.store.retry(again, attempt("call-3", lasts=0), NOW)
+        done = replace(says, happened=True)
+        by = {"confirmed_by": ConfirmedBy.PERSON, "effect_id": "e1", "settlement": done}
+        self.assertTrue(self.store.finish(third, DONE, NOW, **by))
+        self.assertEqual(self.slots(action())[0].settlements, (says, done))
+
     # --- one effect, one slot ---
 
     def two_works(self: Any) -> tuple[ExternalAction, ExternalAction, list[ActionRecord]]:
@@ -363,6 +400,18 @@ class ActionStoreConformance:
         self.assertEqual((guessed.state, guessed.effect_id, guessed.result), (UNCERTAIN, None, None))
         self.assertIs(self.claim(ours).outcome, RESOLVE)
 
+    def test_the_answer_takes_no_effect_from_a_slot_that_was_finished_before(self: Any) -> None:
+        """Nobody can have taken our effect for theirs before we made it. So the system uses its ids again."""
+        ours, theirs = action(), action(work_id="task:2")
+        read = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.READ_BACK}
+        self.assertTrue(self.store.finish(self.claim(ours).record, DONE, NOW, **read))
+        self.pass_time(self.SHORT)
+        second = self.claim(theirs).record
+        said = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.RESPONSE}
+        self.assertTrue(self.store.finish(second, DONE, NOW, **said))
+        self.assertEqual((self.slots(ours)[0].state, self.slots(ours)[0].effect_id), (DONE, "refund-1"))
+        self.assertEqual((self.slots(theirs)[0].state, self.slots(theirs)[0].effect_id), (DONE, None))
+
     def test_two_answers_with_one_effect_are_one_effect(self: Any) -> None:
         ours, theirs, (first, second) = self.two_works()
         said = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.RESPONSE}
@@ -382,7 +431,12 @@ class ActionStoreConformance:
         for outcome in (WAIT, RESOLVE):
             claim = self.claim(action(), attempt("call-5"))
             self.assertEqual((claim.outcome, claim.others), (outcome, (other_work,)))
+            conflict = self.claim(action(amount=1), attempt("call-6"))
+            self.assertEqual((conflict.outcome, len(conflict.others)), (CONFLICT, 1))
             self.pass_time(self.SHORT)
+        self.assertTrue(self.store.finish(claim.record, DONE, NOW, confirmed_by=ConfirmedBy.RESPONSE))
+        replay = self.claim(action(), attempt("call-7"))
+        self.assertEqual((replay.outcome, replay.others), (REPLAY, (other_work,)))
 
     def test_tenants_projects_tools_work_and_orders_are_apart(self: Any) -> None:
         changes: list[dict[str, Any]] = [

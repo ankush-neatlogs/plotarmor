@@ -20,7 +20,7 @@ export type ActionReceipt = {
   readonly stopped_call_ids: readonly (string)[];
   readonly issued_at_ms: number;
   readonly effect_id: string | null;
-  readonly confirmed_by: "response" | "read_back" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | null;
   readonly result_expires_at_ms: number | null;
   readonly evidence: readonly (EvidenceRef)[];
   readonly schema_version: "plotarmor.action-receipt/v1";
@@ -38,9 +38,10 @@ export type ActionRecord = {
   readonly attempt: Attempt;
   readonly effect_id: string | null;
   readonly result: Payload | null;
-  readonly confirmed_by: "response" | "read_back" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | null;
   readonly finished_at_ms: number | null;
   readonly extra_effect_ids: readonly (string)[];
+  readonly settlements: readonly (Settlement)[];
 };
 
 export type Agent = {
@@ -672,6 +673,13 @@ export type Scope = {
   readonly project_id: string;
 };
 
+export type Settlement = {
+  readonly person: string;
+  readonly reason: string;
+  readonly happened: boolean;
+  readonly at_ms: number;
+};
+
 export type ShieldDecision = {
   readonly call_id: string;
   readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "not_needed" | "unprotected" | "shield_failed";
@@ -697,7 +705,7 @@ export type Tool = {
   readonly name: string;
   readonly version: string;
   readonly side_effect: "read" | "write";
-  readonly timeout_ms: number;
+  readonly timeout_ms: number | null;
   readonly input_fields: Readonly<Record<string, "string" | "integer" | "number" | "boolean" | "object" | "array" | "null">>;
   readonly required_fields: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;
