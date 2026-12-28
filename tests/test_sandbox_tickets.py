@@ -133,7 +133,7 @@ class TicketsPackTests(unittest.TestCase):
         self.assertEqual(comment_effects, (FoundEffect("comment-2", {"ticket_id": "ticket-1", "body": "Hello"}, comment),))
         close_effects = tools["close_ticket"].read_back({"ticket_id": "ticket-1"})
         self.assertEqual(close_effects[0].result, closed)
-        self.assertEqual(close_effects[0].effect_id, "ticket-1")
+        self.assertEqual(close_effects[0].effect_id, "close-3")
         self.assertEqual(len(pack.ledger), 3)
 
     def test_update_effect_fields_hold_only_written_fields(self) -> None:
@@ -157,6 +157,21 @@ class TicketsPackTests(unittest.TestCase):
         self.assertEqual(second.get_ticket("ticket-1")["priority"], "normal")
         self.assertNotEqual(first.snapshot(), second.snapshot())
         self.assertEqual(first.snapshot(), first.snapshot())
+
+    def test_update_refuses_what_is_not_text(self) -> None:
+        """ToolCert found that a number was stored, and that the answer then broke its own schema."""
+        for change in ({"priority": 1}, {"assignee": 7}):
+            with self.subTest(change), self.assertRaises(ToolError) as raised:
+                self.pack.update_ticket("ticket-1", **change)  # type: ignore[arg-type]
+            self.assertEqual(raised.exception.code, "invalid_update")
+        self.assertEqual(self.pack.ledger, [])
+
+    def test_closing_twice_makes_two_effects_with_their_own_ids(self) -> None:
+        self.pack.close_ticket("ticket-1")
+        self.pack.update_ticket("ticket-1", status="open")
+        self.pack.close_ticket("ticket-1")
+        ids = [effect.id for effect in self.pack.effects()]
+        self.assertEqual(len(set(ids)), 3, ids)
 
 
 if __name__ == "__main__":
