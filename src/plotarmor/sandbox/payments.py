@@ -28,7 +28,7 @@ from plotarmor.schema import (
     ToolDef,
 )
 
-from plotarmor.sandbox._base import Pack, object_schema
+from plotarmor.sandbox._base import Pack, object_schema, tool_call
 
 ORDERS_ERROR = {
     "order_not_found": ErrorMeaning.NO_EFFECT,
@@ -148,6 +148,7 @@ class PaymentsPack(Pack):
                 return charge
         return None
 
+    @tool_call
     def get_order(self, order_id: str) -> dict[str, Any]:
         """Return one order by id."""
         with self._lock:
@@ -156,11 +157,13 @@ class PaymentsPack(Pack):
                 raise ToolError("order_not_found", f"Order {order_id} was not found.")
             return dict(order)
 
+    @tool_call
     def list_refunds(self) -> dict[str, Any]:
         """List every refund in order."""
         with self._lock:
             return {"refunds": [dict(refund) for refund in self._refunds]}
 
+    @tool_call
     def create_refund(
         self,
         order_id: str,
@@ -208,6 +211,7 @@ class PaymentsPack(Pack):
             self._record(refund_id, "create_refund", fields, refund)
             return dict(refund)
 
+    @tool_call
     def charge_order(
         self,
         order_id: str,

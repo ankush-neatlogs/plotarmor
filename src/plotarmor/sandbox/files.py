@@ -16,7 +16,7 @@ from typing import Any
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
-from plotarmor.sandbox._base import Pack, object_schema
+from plotarmor.sandbox._base import Pack, object_schema, tool_call
 
 
 class FilesPack(Pack):
@@ -53,6 +53,7 @@ class FilesPack(Pack):
             raise ToolError("invalid_path", "The path cannot contain a parent segment.")
         return path
 
+    @tool_call
     def read_file(self, path: str) -> dict[str, Any]:
         """Read one file from virtual storage."""
         with self._lock:
@@ -61,6 +62,7 @@ class FilesPack(Pack):
                 raise ToolError("file_not_found", f"File {path} was not found.")
             return {"path": path, "content": self._files[path]}
 
+    @tool_call
     def write_file(self, path: str, content: str) -> dict[str, Any]:
         """Write or overwrite one file in virtual storage."""
         with self._lock:
@@ -73,6 +75,7 @@ class FilesPack(Pack):
                 self._record(path, "write_file", result, result)
             return {"path": path, "content": content}
 
+    @tool_call
     def list_files(self, prefix: str = "") -> dict[str, Any]:
         """List virtual file paths, optionally with a prefix."""
         with self._lock:
@@ -80,6 +83,7 @@ class FilesPack(Pack):
                 raise ToolError("invalid_path", "The prefix must be text.")
             return {"files": sorted(path for path in self._files if path.startswith(prefix))}
 
+    @tool_call
     def delete_file(self, path: str) -> dict[str, Any]:
         """Delete one file from virtual storage."""
         with self._lock:

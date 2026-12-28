@@ -21,7 +21,7 @@ from typing import Any
 from plotarmor.interfaces import Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Pagination, SideEffectKind, ToolDef
 
-from plotarmor.sandbox._base import Pack, object_schema, stable_json
+from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
 DOC_SCHEMA = object_schema(
     {
@@ -82,6 +82,7 @@ class SearchPack(Pack):
         with self._lock:
             self._missing.append({"query": query, "item_id": item_id})
 
+    @tool_call
     def search(
         self,
         query: str,

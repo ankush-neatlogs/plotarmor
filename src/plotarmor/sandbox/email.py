@@ -18,7 +18,7 @@ from typing import Any
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
-from plotarmor.sandbox._base import Pack, object_schema
+from plotarmor.sandbox._base import Pack, object_schema, tool_call
 
 MESSAGE_SCHEMA = object_schema(
     {
@@ -87,6 +87,7 @@ class EmailPack(Pack):
         self._record(message_id, "send_email", fields, message)
         return dict(message)
 
+    @tool_call
     def send_email(self, to: list[str], subject: str, body: str) -> dict[str, Any]:
         """Send one message to every recipient."""
         with self._lock:
@@ -103,6 +104,7 @@ class EmailPack(Pack):
         with self._lock:
             return self._record_message(to, subject, body, list(delivered))
 
+    @tool_call
     def list_sent(self) -> dict[str, Any]:
         """List every message in the outbox."""
         with self._lock:

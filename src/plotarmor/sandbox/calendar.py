@@ -28,7 +28,7 @@ from typing import Any
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
-from plotarmor.sandbox._base import Pack, object_schema, stable_json
+from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
 EVENT_SCHEMA = object_schema(
     {
@@ -71,6 +71,7 @@ class CalendarPack(Pack):
     def _state(self) -> dict[str, Any]:
         return {"events": self._events}
 
+    @tool_call
     def list_events(
         self,
         calendar_id: str,
@@ -90,6 +91,7 @@ class CalendarPack(Pack):
                 events.append(stable_json(event))
             return {"events": events}
 
+    @tool_call
     def create_event(
         self,
         calendar_id: str,
@@ -130,6 +132,7 @@ class CalendarPack(Pack):
             self._record(event_id, "create_event", fields, event)
             return stable_json(event)
 
+    @tool_call
     def move_event(self, event_id: str, start: str, end: str) -> dict[str, Any]:
         """Move an event to a new start and end."""
         with self._lock:
@@ -147,6 +150,7 @@ class CalendarPack(Pack):
                 self._record(event_id, "move_event", fields, event)
             return stable_json(event)
 
+    @tool_call
     def cancel_event(self, event_id: str) -> dict[str, Any]:
         """Cancel one event. Cancelling an already cancelled event has no second effect."""
         with self._lock:

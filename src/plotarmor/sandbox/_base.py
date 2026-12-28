@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import copy
+import functools
+import inspect
 import threading
 from collections.abc import Mapping
 from typing import Any
 
-from plotarmor.interfaces import FoundEffect
+from plotarmor.interfaces import FoundEffect, error_code
+from plotarmor.schema import ErrorInfo, SandboxCall
 
 
 def stable_json(value: Any) -> Any:
@@ -29,6 +32,27 @@ def object_schema(
         "required": list(required),
         "additionalProperties": False,
     }
+
+
+def tool_call(function):
+    """Log one tool call, its result or error, and whether it changed the ledger."""
+    signature = inspect.signature(function)
+
+    @functools.wraps(function)
+    def wrapped(self, *args, **kwargs):
+        bound = signature.bind(self, *args, **kwargs)
+        arguments = {
+            name: stable_json(value)
+            for name, value in bound.arguments.items()
+            if name != "self"
+        }
+        return self._run_tool(
+            function.__name__,
+            arguments,
+            lambda: function(self, *args, **kwargs),
+        )
+
+    return wrapped
 
 
 class Pack:
@@ -64,10 +88,14 @@ class Pack:
                 or next_order < 1
             ):
                 raise ValueError("snapshot has invalid clock, delay, ledger or order counter")
+            raw_calls = snapshot.get("calls", [])
+            if not isinstance(raw_calls, list):
+                raise ValueError("snapshot has an invalid call log")
             self._clock_ms = clock_ms
             self._visibility_delay_ms = delay_ms
             self._ledger = ledger
             self._next_order = next_order
+            self._calls = [SandboxCall.from_dict(stable_json(call)) for call in raw_calls]
             self._load(snapshot)
             return
         if isinstance(visibility_delay_ms, bool) or not isinstance(visibility_delay_ms, int):
@@ -78,6 +106,7 @@ class Pack:
         self._visibility_delay_ms = visibility_delay_ms
         self._ledger = []
         self._next_order = 1
+        self._calls: list[SandboxCall] = []
         self._load(copy.deepcopy(dict(state)) if state is not None else None)
 
     @property
@@ -94,6 +123,11 @@ class Pack:
     @property
     def visibility_delay_ms(self) -> int:
         return self._visibility_delay_ms
+
+    def calls(self) -> tuple[SandboxCall, ...]:
+        """Every call to every tool, in order, with arguments, result or error."""
+        with self._lock:
+            return tuple(SandboxCall.from_dict(call.to_dict()) for call in self._calls)
 
     def advance(self, ms: int) -> None:
         """Move the controlled clock forward."""
@@ -112,8 +146,46 @@ class Pack:
                 "next_order": self._next_order,
                 **self._state(),
                 "ledger": self._ledger,
+                "calls": [call.to_dict() for call in self._calls],
             }
             return stable_json(document)
+
+    def _run_tool(self, name: str, arguments: dict[str, Any], call) -> Any:
+        with self._lock:
+            before = len(self._ledger)
+            try:
+                result = call()
+            except BaseException as error:
+                wrote = len(self._ledger) > before
+                info = ErrorInfo(
+                    code=error_code(error) or type(error).__name__,
+                    message=str(error),
+                )
+                self._calls.append(
+                    SandboxCall(
+                        number=len(self._calls) + 1,
+                        tool=name,
+                        arguments=arguments,
+                        at_ms=self._clock_ms,
+                        wrote=wrote,
+                        result=None,
+                        error=info,
+                    )
+                )
+                raise
+            wrote = len(self._ledger) > before
+            self._calls.append(
+                SandboxCall(
+                    number=len(self._calls) + 1,
+                    tool=name,
+                    arguments=arguments,
+                    at_ms=self._clock_ms,
+                    wrote=wrote,
+                    result=result,
+                    error=None,
+                )
+            )
+            return result
 
     def _load(self, state: Mapping[str, Any] | None) -> None:
         raise NotImplementedError

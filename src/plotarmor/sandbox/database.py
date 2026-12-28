@@ -18,7 +18,7 @@ from typing import Any
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
-from plotarmor.sandbox._base import Pack, object_schema, stable_json
+from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
 
 class DatabasePack(Pack):
@@ -62,6 +62,7 @@ class DatabasePack(Pack):
     def _matches(self, row: dict[str, Any], where: Mapping[str, Any]) -> bool:
         return all(row.get(key) == value for key, value in where.items())
 
+    @tool_call
     def query(self, table: str, where: dict[str, Any] | None = None) -> dict[str, Any]:
         """Return rows from a table. An omitted filter returns every row."""
         with self._lock:
@@ -71,6 +72,7 @@ class DatabasePack(Pack):
                 raise ToolError("invalid_query", "The filter must be an object.")
             return {"rows": [stable_json(row) for row in rows if self._matches(row, filters)]}
 
+    @tool_call
     def insert_row(self, table: str, row_id: str, values: dict[str, Any]) -> dict[str, Any]:
         """Insert one row with a new id."""
         with self._lock:
@@ -123,6 +125,7 @@ class DatabasePack(Pack):
             self._record(f"update-{len(self._ledger) + 1}", "update_row", fields, result)
         return result
 
+    @tool_call
     def update_row(self, table: str, where: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
         """Update every row that matches the filter."""
         with self._lock:
@@ -139,6 +142,7 @@ class DatabasePack(Pack):
         with self._lock:
             return self._update(table, where, values, list(only_row_ids))
 
+    @tool_call
     def delete_row(self, table: str, where: dict[str, Any]) -> dict[str, Any]:
         """Delete every row that matches the filter."""
         with self._lock:

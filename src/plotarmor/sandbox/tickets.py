@@ -27,7 +27,7 @@ from typing import Any
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
-from plotarmor.sandbox._base import Pack, object_schema, stable_json
+from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
 COMMENT_SCHEMA = object_schema(
     {
@@ -86,6 +86,7 @@ class TicketsPack(Pack):
             raise ToolError("ticket_not_found", f"Ticket {ticket_id} was not found.")
         return ticket
 
+    @tool_call
     def create_ticket(self, request_id: str, subject: str, body: str) -> dict[str, Any]:
         """Create a ticket for a customer request. A repeat makes a second ticket."""
         with self._lock:
@@ -113,11 +114,13 @@ class TicketsPack(Pack):
             self._record(ticket_id, "create_ticket", fields, ticket)
             return stable_json(ticket)
 
+    @tool_call
     def get_ticket(self, ticket_id: str) -> dict[str, Any]:
         """Return one ticket by id."""
         with self._lock:
             return stable_json(self._ticket(ticket_id))
 
+    @tool_call
     def search_tickets(self, query: str) -> dict[str, Any]:
         """Find tickets whose id, request, subject, body or status contain the query."""
         with self._lock:
@@ -134,6 +137,7 @@ class TicketsPack(Pack):
                     tickets.append(stable_json(ticket))
             return {"tickets": tickets}
 
+    @tool_call
     def update_ticket(
         self,
         ticket_id: str,
@@ -165,6 +169,7 @@ class TicketsPack(Pack):
                 self._record(f"update-{len(self._ledger) + 1}", "update_ticket", fields, ticket)
             return stable_json(ticket)
 
+    @tool_call
     def add_comment(self, ticket_id: str, body: str) -> dict[str, Any]:
         """Add one comment to a ticket."""
         with self._lock:
@@ -182,6 +187,7 @@ class TicketsPack(Pack):
             )
             return dict(comment)
 
+    @tool_call
     def close_ticket(self, ticket_id: str) -> dict[str, Any]:
         """Close a ticket. Closing an already closed ticket has no second effect."""
         with self._lock:
