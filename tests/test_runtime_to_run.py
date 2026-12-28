@@ -320,11 +320,15 @@ class MissingTest(ToRunCase):
         self.assertIsNone(self.judge(armor.read(run.id)).effects)
 
     def test_a_fault_that_the_referee_does_not_know(self) -> None:
+        """The fault layer taught the referee every fault. An older referee knows fewer."""
         events = self.good_run()
         call_id = next(e.body.call_id for e in events if isinstance(e.body, ToolCall))
         for kind, faults in ((FaultKind.TIMEOUT_AFTER_EFFECT, 1), (FaultKind.SLOW, None)):
             fault = FaultApplied("fault-1", call_id, kind, 1)
-            run = to_run(self.numbered(events[0], [*(e.body for e in events[:-1]), fault, events[-1].body]))
+            with mock.patch("plotarmor.runtime.referee.FAULT_NAMES", ("timeout_after_effect",)):
+                run = to_run(
+                    self.numbered(events[0], [*(e.body for e in events[:-1]), fault, events[-1].body])
+                )
             self.assertEqual(run.faults and len(run.faults), faults)
 
 
