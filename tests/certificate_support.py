@@ -11,6 +11,7 @@ from plotarmor import schema as s
 from plotarmor.contract import TOOL_CHECKS, Effect, RunResult, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.interfaces import Conflict, Page
+from plotarmor.schema.results import NEEDED_CHECKS, check_name, named
 from tests.support import run_dict
 
 ORG, PROJECT = "org-demo", "project-demo"
@@ -138,22 +139,50 @@ def met(name: str, subject: str | None = None, run_id: str = "run-1", **more: An
     return s.Check(name, subject, Status.MET, "As declared.", (cite(run_id),), **more)
 
 
-def good_checks(run_id: str = "run-1") -> dict[s.ClaimName, tuple[s.Check, ...]]:
+Results = dict[s.ClaimName, Any]
+
+
+def good_checks(claim: s.ClaimName, run_id: str = "run-1") -> tuple[s.Check, ...]:
+    """Every check that the promise names for this claim, all met."""
+    if claim is not s.ClaimName.TOOLCERT:
+        return tuple(met(check_name(claim, name), measured=1.0, limit=0.9) for name in NEEDED_CHECKS[claim])
     declared = REFUND.not_applicable
-    tool = tuple(
+    return tuple(
         s.Check(f"toolcert.{name}", "create_refund", Status.NOT_APPLICABLE, declared[name])
         if name in declared
         else met(f"toolcert.{name}", "create_refund", run_id)
         for name in TOOL_CHECKS
     )
+
+
+def claim_report(claim: s.ClaimName, *checks: s.Check, run_ids: Sequence[str] = ("run-1", "run-2")) -> s.ClaimReport:
+    given = checks or good_checks(claim)
+    draft = s.ClaimReport("none", ORG, PROJECT, claim, f"{claim}/1", tuple(run_ids), given, START + 1000)
+    return named(draft, "report_id", "report")
+
+
+def receipt_report(*checks: s.Check, run_ids: Sequence[str] = ("run-1", "run-2"), **more: Any) -> s.ReceiptReport:
+    given = checks or (met("receipts.final_claims", "run-1"),)
+    base = s.ReceiptReport("none", ORG, PROJECT, "receipts/1", tuple(run_ids), (), (), (), (), 0, given)
+    return named(replace(base, **more), "report_id", "report")
+
+
+def cost(total: int | None = 24_000, run_ids: Sequence[str] = ("run-1", "run-2"), successes: int = 2) -> s.OutcomeEconomics:
+    parts = (None,) * 4 if total is None else (total, 0, 0, 0)
+    each = None if total is None or not successes else -(-total // successes)
+    unknown = tuple(run_ids) if total is None else ()
+    draft = s.OutcomeEconomics(
+        "none", ORG, PROJECT, tuple(run_ids), unknown, None, successes, *parts, total, each, None
+    )
+    return named(draft, "economics_id", "economics")
+
+
+def good_results() -> Results:
+    reported = (s.ClaimName.TOOLCERT, s.ClaimName.CHAOSBENCH, s.ClaimName.STABILITY)
     return {
-        s.ClaimName.TOOLCERT: tool,
-        s.ClaimName.CHAOSBENCH: (met("chaos.recovery", run_id=run_id, measured=1.0, limit=1.0),),
-        s.ClaimName.STABILITY: (met("stability.completion", run_id=run_id, measured=1.0, limit=0.9),),
-        s.ClaimName.RECEIPTS: (met("receipts.final_claims", run_id=run_id),),
-        s.ClaimName.ECONOMICS: (
-            met("economics.cost_per_success", run_id=run_id, measured=12_000, limit=50_000),
-        ),
+        **{claim: claim_report(claim) for claim in reported},
+        s.ClaimName.RECEIPTS: receipt_report(),
+        s.ClaimName.ECONOMICS: cost(),
     }
 
 
@@ -178,23 +207,31 @@ class Project:
     def evidence(self) -> c.StoredEvidence:
         return c.StoredEvidence(self.events, self.records, ORG, PROJECT)
 
-    def assess(self, checks: Any = None, **changes: Any) -> s.Assessment:
+    def store(self, *records: Any) -> None:
+        for record in records:
+            self.records.put(ORG, PROJECT, record)
+
+    def assess(self, results: Results | None = None, **changes: Any) -> s.Assessment:
+        used = list((results or good_results()).values())
+        self.store(*used)
         given: dict[str, Any] = {
             "org_id": ORG, "project_id": PROJECT, "agent": AGENT, "tools": (REFUND,),
-            "run_ids": ("run-1", "run-2"), "policy": POLICY, "checks": checks or good_checks(),
-            "evidence": self.evidence(), "created_at_ms": START + DAY,
+            "policy": POLICY, "results": used, "evidence": self.evidence(), "created_at_ms": START + DAY,
         }  # fmt: skip
         return c.assess_build(**{**given, **changes})
 
     def certificate(self, verdict: Verdict = Verdict.PASS, **changes: Any) -> s.Certificate:
-        checks = good_checks()
+        results = good_results()
         if verdict is Verdict.WARN:
-            checks[s.ClaimName.ECONOMICS] = (replace(checks[s.ClaimName.ECONOMICS][0], status=Status.NOT_MET),)
-        assessment = self.assess(checks, **changes)
+            results[s.ClaimName.ECONOMICS] = cost(200_000)
+        assessment = self.assess(results, **changes)
         assert assessment.verdict is verdict, assessment.verdict
         made = c.issue(assessment, assessment.created_at_ms + 1000)
         assert made is not None
         return made
+
+    def sign(self, certificate: s.Certificate, key: c.LocalKey) -> s.UnverifiedCertificate:
+        return c.sign(certificate, key, self.evidence())
 
 
 def key(seed: int = 1) -> c.LocalKey:

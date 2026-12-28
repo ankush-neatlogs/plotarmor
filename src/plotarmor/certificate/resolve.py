@@ -6,12 +6,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from plotarmor.certificate.keys import KeyList
-from plotarmor.certificate.sign import Expected, Revocations, verify
+from plotarmor.certificate.sign import Expected, Revocations, open_certificate
 from plotarmor.schema import (
     AgentVersion,
     Certificate,
     ContractError,
-    SignedCertificate,
+    UnverifiedCertificate,
     Verification,
     VerificationState,
 )
@@ -19,14 +19,16 @@ from plotarmor.schema import (
 
 @dataclass(frozen=True, slots=True)
 class Baseline:
-    """`certificate` is None unless the answer is usable, so nobody compares with a bad one."""
+    """`certificate` is None unless the answer is usable, so nobody compares with a bad one. `signed` is
+    what `assess_production` verifies again."""
 
     verification: Verification
+    signed: UnverifiedCertificate
     certificate: Certificate | None
 
 
 def resolve(
-    signed: Iterable[SignedCertificate],
+    signed: Iterable[UnverifiedCertificate],
     keys: KeyList,
     now_ms: int,
     revocations: Callable[[str], Revocations | None],
@@ -46,7 +48,7 @@ def resolve(
     mine: list[tuple[bool, bool, int, Baseline]] = []
     for item in signed:
         try:
-            certificate = item.certificate()
+            certificate = item.read_unverified()
         except ContractError:
             continue
         about = certificate.assessment
@@ -56,14 +58,15 @@ def resolve(
             continue
         if certificate_id is None and about.agent.name != agent.name:
             continue
-        found = verify(item, keys, now_ms, revocations(about.assessment_id), Expected(org_id, project_id))
+        scope = Expected(org_id, project_id)
+        found, opened = open_certificate(item, keys, now_ms, revocations(about.assessment_id), scope)
         if certificate_id is None and found.state in (
             VerificationState.INVALID,
             VerificationState.UNKNOWN_KEY,
         ):
             continue  # nobody we know signed this, so it must not stand in the way of a good one
         same_version = about.agent.version == agent.version
-        baseline = Baseline(found, certificate if found.usable else None)
+        baseline = Baseline(found, item, opened)
         mine.append((same_version, found.usable, about.created_at_ms, baseline))
     if not mine:
         return None

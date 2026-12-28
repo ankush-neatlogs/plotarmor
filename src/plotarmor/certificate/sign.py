@@ -3,23 +3,26 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from plotarmor.certificate.issue import certificate_id_of
+from plotarmor.certificate.evidence import unsupported
 from plotarmor.certificate.keys import KeyList, Signer, decode, ed25519
 from plotarmor.certificate.policy import DAY_MS
-from plotarmor.contract import canonical_json, loads
+from plotarmor.contract import Verdict, canonical_json, loads
 from plotarmor.interfaces import Conflict, RecordStore
 from plotarmor.schema import (
     AgentVersion,
     Assessment,
     Certificate,
     ContractError,
+    EvidenceSource,
+    Plane,
     Revocation,
-    SignedCertificate,
     ToolPin,
+    UnverifiedCertificate,
     Verification,
     VerificationState,
 )
@@ -30,10 +33,15 @@ CLOCK_SKEW_MS = 5 * 60 * 1000  # two honest clocks may differ by this much
 REVOCATIONS_LAST_MS = DAY_MS  # an older answer about revocations is no answer
 
 
-def sign(certificate: Certificate, signer: Signer) -> SignedCertificate:
+def sign(certificate: Certificate, signer: Signer, evidence: EvidenceSource) -> UnverifiedCertificate:
+    """The signature says that the evidence was there. So every reference is resolved first, and a
+    certificate that rests on something else is refused."""
+    problems = unsupported(certificate.assessment, evidence)
+    if problems:
+        raise ContractError("certificate", f"its evidence is not there: {'; '.join(problems[:5])}")
     payload = canonical_json(certificate.to_dict())
     signature = base64.b64encode(signer.sign(payload.encode())).decode()
-    return SignedCertificate(payload, signer.key_id, signature)
+    return UnverifiedCertificate(certificate.certificate_id, payload, signer.key_id, signature)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +93,7 @@ _PARTS = {
 
 
 def verify(
-    signed: SignedCertificate | Mapping[str, Any] | str | bytes,
+    signed: UnverifiedCertificate | Mapping[str, Any] | str | bytes,
     keys: KeyList,
     now_ms: int,
     revocations: Revocations | None,
@@ -95,6 +103,18 @@ def verify(
 
     `signed` may be the JSON as it came from a file or the network. The signature is checked before
     anything in the payload is read."""
+    return open_certificate(signed, keys, now_ms, revocations, expected)[0]
+
+
+def open_certificate(
+    signed: UnverifiedCertificate | Mapping[str, Any] | str | bytes,
+    keys: KeyList,
+    now_ms: int,
+    revocations: Revocations | None,
+    expected: Expected | None = None,
+) -> tuple[Verification, Certificate | None]:
+    """The same answer, with the certificate if it is usable. This is the only way to one that may be
+    relied on."""
     key_id = None
     try:
         envelope = _envelope(signed)
@@ -102,24 +122,24 @@ def verify(
         key = keys.find(key_id)
         if key is None:
             text = "It was signed with a key that is not in your list of keys."
-            return Verification(State.UNKNOWN_KEY, text, now_ms, key_id)
+            return Verification(State.UNKNOWN_KEY, text, now_ms, key_id), None
         if not is_signed(envelope["payload"], envelope["signature"], key.raw()):
             text = "It is not what was signed: the content or the signature was changed."
-            return Verification(State.INVALID, text, now_ms, key_id)
+            return Verification(State.INVALID, text, now_ms, key_id), None
         if key.withdrawn_at_ms is not None:
             because = f": {key.withdrawn_because}" if key.withdrawn_because else "."
             text = f"The key that signed it was withdrawn{because}"
-            return Verification(State.KEY_WITHDRAWN, text, now_ms, key_id)
-        certificate = SignedCertificate.from_dict(envelope).certificate()
+            return Verification(State.KEY_WITHDRAWN, text, now_ms, key_id), None
+        certificate = UnverifiedCertificate.from_dict(envelope).read_unverified()
     except ContractError as exc:
         text = f"It cannot be read as a certificate: {exc}"
-        return Verification(State.INVALID, text, now_ms, key_id)
+        return Verification(State.INVALID, text, now_ms, key_id), None
 
     scope = (certificate.assessment.org_id, certificate.assessment.project_id)
     if revocations is not None and (revocations.org_id, revocations.project_id) != scope:
         revocations = None  # an answer about another project says nothing about this one
     state, reason, revocation = _judge(certificate, now_ms, revocations, expected)
-    return Verification(
+    answer = Verification(
         state,
         reason,
         now_ms,
@@ -130,6 +150,7 @@ def verify(
         None if revocations is None else revocations.at_ms,
         revocation,
     )
+    return answer, certificate if answer.usable else None
 
 
 def _judge(
@@ -158,18 +179,23 @@ def _judge(
     return State.VALID, "The certificate is valid.", None
 
 
-def _envelope(signed: SignedCertificate | Mapping[str, Any] | str | bytes) -> dict[str, Any]:
-    if isinstance(signed, SignedCertificate):
+def _envelope(signed: UnverifiedCertificate | Mapping[str, Any] | str | bytes) -> dict[str, Any]:
+    if isinstance(signed, UnverifiedCertificate):
         return signed.to_dict()
     data = loads(signed) if isinstance(signed, (str, bytes)) else dict(signed)
     if not isinstance(data, dict):
         raise ContractError("certificate", "must be an object")
-    for name in ("payload", "key_id", "signature"):
+    for name in ("certificate_id", "payload", "key_id", "signature"):
         if not isinstance(data.get(name), str) or not data[name].strip():
             raise ContractError(name, "must be a non-empty string")
     if data.setdefault("algorithm", "ed25519") != "ed25519":
         raise ContractError("algorithm", "must be ed25519")
     return data
+
+
+def payload_sha256(signed: UnverifiedCertificate) -> str:
+    """The hash of exactly what was signed. It names a certificate for good."""
+    return hashlib.sha256(signed.payload.encode()).hexdigest()
 
 
 def is_signed(payload: str, signature: str, public_key: bytes) -> bool:
@@ -185,6 +211,13 @@ def is_signed(payload: str, signature: str, public_key: bytes) -> bool:
 
 
 # --- Revocation ------------------------------------------------------------------------------------
+
+
+def certificate_id_of(assessment: Assessment) -> str | None:
+    """An assessment has one certificate at most, so its id follows from it. None: it has none."""
+    if assessment.plane is not Plane.BUILD or assessment.verdict is Verdict.BLOCK:
+        return None
+    return f"certificate-{assessment.digest()[:32]}"
 
 
 def revoke(

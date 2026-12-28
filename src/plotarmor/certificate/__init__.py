@@ -1,8 +1,15 @@
 """Assessment, certificates and their evidence. docs/certificates.md is the guide."""
 
-from plotarmor.certificate.assess import assess_build, assess_production, from_results, pin
-from plotarmor.certificate.evidence import Assessed, Evidence, Integrity, StoredEvidence
-from plotarmor.certificate.issue import certificate_id_of, issue
+from plotarmor.certificate.assess import (
+    assess_build,
+    assess_production,
+    from_results,
+    pin,
+    report_from_results,
+)
+from plotarmor.certificate.cost import COST, COST_LIMIT
+from plotarmor.certificate.evidence import StoredEvidence, supported, unsupported
+from plotarmor.certificate.issue import issue
 from plotarmor.certificate.keys import (
     KeyList,
     LocalKey,
@@ -13,15 +20,23 @@ from plotarmor.certificate.keys import (
 )
 from plotarmor.certificate.policy import Comparable, Policy
 from plotarmor.certificate.resolve import Baseline, resolve
-from plotarmor.certificate.sign import Expected, Revocations, revocations_of, revoke, sign, verify
+from plotarmor.certificate.sign import (
+    Expected,
+    Revocations,
+    certificate_id_of,
+    open_certificate,
+    revocations_of,
+    revoke,
+    sign,
+    verify,
+)
 
 __all__ = [
-    "Assessed",
+    "COST",
+    "COST_LIMIT",
     "Baseline",
     "Comparable",
-    "Evidence",
     "Expected",
-    "Integrity",
     "KeyList",
     "LocalKey",
     "Policy",
@@ -36,10 +51,14 @@ __all__ = [
     "from_results",
     "issue",
     "key_id_of",
+    "open_certificate",
     "pin",
+    "report_from_results",
     "resolve",
     "revocations_of",
     "revoke",
     "sign",
+    "supported",
+    "unsupported",
     "verify",
 ]

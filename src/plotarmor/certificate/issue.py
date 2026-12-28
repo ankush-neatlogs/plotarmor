@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from plotarmor.certificate.assess import measured
 from plotarmor.certificate.policy import DAY_MS, Policy
+from plotarmor.certificate.sign import certificate_id_of
 from plotarmor.contract import Verdict
 from plotarmor.schema import (
     Assessment,
@@ -11,15 +12,7 @@ from plotarmor.schema import (
     Certificate,
     ContractError,
     Plane,
-    sha256_of,
 )
-
-
-def certificate_id_of(assessment: Assessment) -> str | None:
-    """An assessment has one certificate at most, so its id follows from it."""
-    if assessment.plane is not Plane.BUILD or assessment.verdict is Verdict.BLOCK:
-        return None
-    return f"certificate-{sha256_of(assessment.to_dict())[:32]}"
 
 
 def issue(assessment: Assessment, issued_at_ms: int) -> Certificate | None:

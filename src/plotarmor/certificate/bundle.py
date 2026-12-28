@@ -24,23 +24,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from plotarmor.certificate.evidence import KINDS, Assessed, Evidence, Integrity, record_id
+from plotarmor.certificate.evidence import KINDS, supported, unsupported
 from plotarmor.certificate.keys import KeyList, Signer
-from plotarmor.certificate.policy import Policy
 from plotarmor.certificate.report import report
 from plotarmor.certificate.sign import Expected, Revocations, is_signed, verify
 from plotarmor.contract import Verdict, canonical_json, loads
 from plotarmor.schema import (
-    Certificate,
-    ClaimResult,
     ContractError,
     Event,
+    EvidenceRef,
+    EvidenceSource,
+    RecordRef,
     RecordType,
-    SignedCertificate,
+    UnverifiedCertificate,
     Verification,
     decide,
 )
 from plotarmor.schema.base import Record, Sha256
+from plotarmor.schema.evidence import id_of
 
 CERTIFICATE, REPORT, MANIFEST = "certificate.json", "report.md", "manifest.json"
 MAX_BYTES = 512 * 1024 * 1024
@@ -74,19 +75,19 @@ class BundleCheck:
         return self.verification.usable and not self.problems
 
 
-def build(signed: SignedCertificate, evidence: Evidence, signer: Signer) -> dict[str, bytes]:
+def build(signed: UnverifiedCertificate, evidence: EvidenceSource, signer: Signer) -> dict[str, bytes]:
     """The files of the bundle. It is refused if a single record is missing or was changed."""
-    certificate = signed.certificate()
+    certificate = signed.read_unverified()
     files = {
         CERTIFICATE: canonical_json(signed.to_dict()).encode(),
         REPORT: report(certificate).encode(),
     }
-    refs = [
-        ref for claim in certificate.assessment.claims for check in claim.checks for ref in check.evidence
-    ]
+    claims = certificate.assessment.claims
+    refs: list[EvidenceRef | RecordRef] = [ref for claim in claims for ref in claim.records]
+    refs += [ref for claim in claims for check in claim.checks for ref in check.evidence]
     runs = dict.fromkeys(certificate.assessment.run_ids)
     for ref in refs:
-        if ref.run_id is not None:
+        if isinstance(ref, EvidenceRef) and ref.run_id is not None:
             runs.setdefault(ref.run_id)
         if ref.record_type is not RecordType.EVENT:
             record = evidence.record(ref.record_type, ref.record_id)
@@ -117,7 +118,7 @@ def build(signed: SignedCertificate, evidence: Evidence, signer: Signer) -> dict
     signature = base64.b64encode(signer.sign(payload.encode())).decode()
     envelope = {"algorithm": "ed25519", "key_id": signer.key_id, "payload": payload, "signature": signature}
     files[MANIFEST] = canonical_json(envelope).encode()
-    broken = _broken(certificate, _supported(certificate, BundledEvidence(files)))
+    broken = unsupported(certificate.assessment, BundledEvidence(files))
     if broken:
         raise ContractError("evidence", "; ".join(broken[:5]))
     return files
@@ -193,11 +194,13 @@ def check(
     verification = verify(files.get(CERTIFICATE, b""), keys, now_ms, revocations, expected)
     problems = _manifest_problems(files, keys)
     try:
-        certificate = SignedCertificate.from_dict(loads(files.get(CERTIFICATE, b""))).certificate()
-        supported = _supported(certificate, BundledEvidence(files))
+        certificate = UnverifiedCertificate.from_dict(loads(files.get(CERTIFICATE, b""))).read_unverified()
+        evidence = BundledEvidence(files)
+        problems += unsupported(certificate.assessment, evidence)
+        verdict = decide(supported(certificate.assessment, evidence))
     except ContractError as exc:
         return BundleCheck(verification, Verdict.BLOCK, (*problems, str(exc)))
-    return BundleCheck(verification, decide(supported), (*problems, *_broken(certificate, supported)))
+    return BundleCheck(verification, verdict, tuple(problems))
 
 
 def _manifest_problems(files: Mapping[str, bytes], keys: KeyList) -> list[str]:
@@ -250,7 +253,7 @@ class BundledEvidence:
                     raise ContractError(name, "is no kind of record that can be evidence")
                 kind = RecordType(text)
                 record = KINDS[kind].from_dict(loads(data)).to_dict()
-                self._add(self._records, (kind, record_id(kind, record)), record, name)
+                self._add(self._records, (kind, id_of(kind, record)), record, name)
 
     @staticmethod
     def _add(into: dict[Any, dict[str, Any]], key: Any, record: dict[str, Any], name: str) -> None:
@@ -263,28 +266,6 @@ class BundledEvidence:
 
     def record(self, kind: RecordType, record_id: str) -> dict[str, Any] | None:
         return self._records.get((kind, record_id))
-
-
-def _supported(certificate: Certificate, evidence: Evidence) -> list[ClaimResult]:
-    """The claims of the certificate, as far as this evidence supports them."""
-    about = certificate.assessment
-    tools = {tool.name: tool.definition_sha256 for tool in about.tools}
-    policy = Policy.from_dict(about.limits)
-    integrity = Integrity(
-        evidence,
-        Assessed(
-            about.org_id, about.project_id, about.plane, about.agent, tools, frozenset(about.run_ids),
-            policy.set_at_ms,
-        ),
-    )  # fmt: skip
-    return [integrity.claim(claim.claim, claim.checks) for claim in about.claims]
-
-
-def _broken(certificate: Certificate, supported: list[ClaimResult]) -> list[str]:
-    before = [check for claim in certificate.assessment.claims for check in claim.checks]
-    after = [check for claim in supported for check in claim.checks]
-    pairs = [(old, new) for old, new in zip(before, after, strict=True) if old != new]
-    return list(dict.fromkeys(f"{old.check}: {text}" for old, new in pairs for text in new.missing))
 
 
 def _sha(data: bytes) -> str:

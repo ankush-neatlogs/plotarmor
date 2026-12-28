@@ -1,54 +1,56 @@
-"""From checks to PASS, WARN or BLOCK.
+"""From results to PASS, WARN or BLOCK.
 
-The other lanes measure. This file never improves what they report: it can only add a gap that they
-did not see, and turn a check that its evidence does not support into `not_assessed`.
+The other lanes measure and store what they found. This file never improves on that: it can only add a
+gap that they did not see, and turn a check that its evidence does not support into `not_assessed`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
 
 from plotarmor import __version__
-from plotarmor.certificate.evidence import Assessed, Evidence, Integrity
+from plotarmor.certificate.cost import COST, cost_checks
+from plotarmor.certificate.evidence import Assessed, Integrity, gap
+from plotarmor.certificate.keys import KeyList
 from plotarmor.certificate.policy import Policy
-from plotarmor.contract import TOOL_CHECKS, RunResult, Status
+from plotarmor.certificate.sign import Expected, Revocations, open_certificate, payload_sha256
+from plotarmor.contract import RunResult, Status
 from plotarmor.schema import (
     AgentVersion,
     Assessment,
+    Certificate,
     Check,
     ClaimName,
+    ClaimReport,
     ClaimResult,
     ContractError,
     Coverage,
     DriftReport,
     EvidenceRef,
+    EvidenceSource,
+    OutcomeEconomics,
     Plane,
+    ReceiptReport,
+    RecordRef,
     RecordType,
     ToolDef,
     ToolPin,
-    Verification,
+    UnverifiedCertificate,
     Window,
     combine,
     decide,
     sha256_of,
 )
-from plotarmor.schema.results import PLANE_CLAIMS
+from plotarmor.schema.results import NEEDED_CHECKS, PLANE_CLAIMS, check_name, link, named
 
 RULES_VERSION = f"plotarmor/{__version__}"
-Checks = Mapping[ClaimName, Sequence[Check]]
+
+Result = ClaimReport | ReceiptReport | OutcomeEconomics
 
 # These claims say "within its limit", so without a limit there is nothing to say.
 _NEED_A_LIMIT = (ClaimName.CHAOSBENCH, ClaimName.STABILITY, ClaimName.ECONOMICS)
-
-# A production claim without one of these was assessed only in part.
-_PARTS = {
-    ClaimName.IDEMPOTENCY: ("idempotency.no_duplicate_actions", "idempotency.readback"),
-    ClaimName.DRIFT: (
-        "drift.version", "drift.model", "drift.prompt", "drift.config", "drift.tools", "drift.behavior",
-        "drift.side_effects",
-    ),
-}  # fmt: skip
 
 
 def pin(tools: Sequence[ToolDef]) -> tuple[ToolPin, ...]:
@@ -65,25 +67,28 @@ def assess_build(
     project_id: str,
     agent: AgentVersion,
     tools: Sequence[ToolDef],
-    run_ids: Sequence[str],
     policy: Policy,
-    checks: Checks,
-    evidence: Evidence,
+    results: Sequence[Result],
+    evidence: EvidenceSource,
     created_at_ms: int,
 ) -> Assessment:
-    """The result for one agent version. `run_ids` are all runs that the checks rest on, also those of
-    ToolCert. The runs of sub-agents need not be named."""
-    pins = pin(tools)
-    about = _about(org_id, project_id, Plane.BUILD, agent, pins, run_ids, policy.set_at_ms, None)
-    given = _by_claim(Plane.BUILD, checks)
-    given[ClaimName.TOOLCERT] = _toolcert(given[ClaimName.TOOLCERT], tools)
-    given[ClaimName.STABILITY] += _repeats(run_ids, policy)
-    for name, item in _comparable(policy, given):
-        given[name] += (item,)
-    claims = _claims(given, Integrity(evidence, about), _nothing(run_ids))
+    """The result for one agent version.
+
+    `tools` are those of the agent and its sub-agents. `results` are the stored reports of the lanes,
+    one for each claim. A claim without one, or with one that is not stored, is `not_assessed`.
+    """
+    found = _by_claim(Plane.BUILD, results, policy, None, (org_id, project_id))
+    tested = found[ClaimName.TOOLCERT]
+    tested.checks = _toolcert(tested.checks, tools)
+    stable = found[ClaimName.STABILITY]
+    if stable.record is not None and len(stable.run_ids) < policy.repeats:
+        text = f"The owner asked for {policy.repeats} repeats, and there are {len(stable.run_ids)}."
+        stable.add("runs", text, "the other repeats")
+    _need_comparable(policy, found)
     return _assessment(
-        org_id=org_id, project_id=project_id, plane=Plane.BUILD, agent=agent, tools=pins,
-        run_ids=tuple(run_ids), limits=policy.to_dict(), claims=claims, created_at_ms=created_at_ms,
+        found, evidence, policy, _runs(found.values()),
+        org_id=org_id, project_id=project_id, plane=Plane.BUILD, agent=agent, tools=pin(tools),
+        created_at_ms=created_at_ms,
     )  # fmt: skip
 
 
@@ -93,58 +98,75 @@ def assess_production(
     project_id: str,
     agent: AgentVersion,
     tools: Sequence[ToolDef],
-    run_ids: Sequence[str],
     policy: Policy,
-    checks: Checks,
+    results: Sequence[Result],
     window: Window,
     coverage: Coverage,
     drift: DriftReport | None,
-    baseline: Verification | None,
-    evidence: Evidence,
+    baseline: UnverifiedCertificate | None,
+    keys: KeyList,
+    revocations: Revocations | None,
+    evidence: EvidenceSource,
     created_at_ms: int,
 ) -> Assessment:
     """The result for one agent version in one window.
 
-    `baseline` is the answer about the certificate that `drift` compares with, from now. Without one
-    that is usable the result is BLOCK. `policy` counts only for windows that open after it was set.
+    `baseline` is the certificate that `drift` compares with. It is verified here, at the time of the
+    assessment. Without one that is usable and for this agent, the result is BLOCK. `policy` counts
+    only for windows that open after it was set.
     """
     if policy.set_at_ms > window.from_ms:
         raise ContractError("policy.set_at_ms", "limits apply only to windows that open after they were set")
     if created_at_ms < window.to_ms:
         raise ContractError("created_at_ms", "the window is still open")
-    if ClaimName.DRIFT in checks:
-        raise ContractError("checks", "the drift checks come from the drift report")
-    pins = pin(tools)
-    about = _about(org_id, project_id, Plane.PRODUCTION, agent, pins, run_ids, policy.set_at_ms, window)
-    given = _by_claim(Plane.PRODUCTION, checks)
-    why = _no_baseline(drift, baseline, about, created_at_ms)
-    if why is None and drift is not None:
-        given[ClaimName.DRIFT] = drift.checks + _absent(ClaimName.DRIFT, drift.checks)
-    else:
-        given[ClaimName.DRIFT] = (gap("drift.baseline", "There is no baseline to compare with.", why or ""),)
-    given[ClaimName.IDEMPOTENCY] += _absent(ClaimName.IDEMPOTENCY, given[ClaimName.IDEMPOTENCY])
-    given[ClaimName.RECEIPTS] += _sample(coverage)
-    given[ClaimName.PASSPORT] += _counted(coverage, run_ids)
-    claims = _claims(given, Integrity(evidence, about), _nothing(run_ids))
+    scope = (org_id, project_id)
+    certificate, why = _open_baseline(baseline, keys, revocations, scope, agent, created_at_ms)
+    found = _by_claim(Plane.PRODUCTION, results, policy, certificate, scope)
+    if certificate is None:
+        found[ClaimName.DRIFT].add("baseline", "There is no baseline to compare with.", why)
+    elif drift is not None:
+        about = (drift.org_id, drift.project_id, drift.certificate_id, drift.running, drift.window)
+        if about != (*scope, certificate.certificate_id, agent, window):
+            raise ContractError("drift", "is about another project, certificate, version or window")
+        found[ClaimName.DRIFT] = _Found(
+            ClaimName.DRIFT, drift.checks, RULES_VERSION, drift.run_ids, (link(drift),), drift
+        )
+    runs = _covered(found, coverage)
     return _assessment(
-        org_id=org_id, project_id=project_id, plane=Plane.PRODUCTION, agent=agent, tools=pins,
-        run_ids=tuple(run_ids), limits=policy.to_dict(), claims=claims, created_at_ms=created_at_ms,
-        window=window, coverage=coverage,
-        baseline_id=drift.certificate_id if why is None and drift is not None else None,
+        found, evidence, policy, runs,
+        org_id=org_id, project_id=project_id, plane=Plane.PRODUCTION, agent=agent, tools=pin(tools),
+        created_at_ms=created_at_ms, window=window, coverage=coverage,
+        baseline_id=certificate.certificate_id if certificate else None,
+        baseline_sha256=payload_sha256(baseline) if certificate and baseline else None,
     )  # fmt: skip
 
 
+def report_from_results(
+    claim: ClaimName, org_id: str, project_id: str, results: Sequence[RunResult], created_at_ms: int
+) -> ClaimReport:
+    """The report of a claim that the referee already checks in each run, such as `idempotency`."""
+    if any((r.scope.org_id, r.scope.project_id) != (org_id, project_id) for r in results):
+        raise ContractError("results", "are from another project")
+    checks = tuple(from_results(check_name(claim, name), results) for name in NEEDED_CHECKS[claim])
+    records = tuple(RecordRef(RecordType.RUN_RESULT, r.run_id, sha256_of(r.to_dict())) for r in results)
+    versions = ", ".join(sorted({result.engine_version for result in results})) or __version__
+    draft = ClaimReport(
+        "none", org_id, project_id, claim, f"referee/{versions}", tuple(r.run_id for r in results),
+        checks, created_at_ms, records,
+    )  # fmt: skip
+    return named(draft, "report_id", f"report-{claim}")
+
+
 def from_results(name: str, results: Sequence[RunResult]) -> Check:
-    """One check of the referee over many runs, such as `idempotency.no_duplicate_actions`. It takes
-    the status of the worst run, and counts the runs behind each status."""
+    """One check of the referee over many runs. It takes the status of the worst run, and counts the
+    runs behind each status."""
     found = [(result, i, f) for result in results for i, f in enumerate(result.findings) if f.check == name]
+    if not found:
+        return Check(name, None, Status.NOT_ASSESSED, "No run was checked.", (), ("a run with this check",))
     status = combine(finding.status for _, _, finding in found)
     counts: dict[str, int] = {}
     for _, _, finding in found:
         counts[finding.status.value] = counts.get(finding.status.value, 0) + 1
-    if not found:
-        return gap(name, "No run was checked.", "a run with this check")
-    # All runs that decide the status, but for a pass every one.
     deciding = [item for item in found if item[2].status is status] or found
     refs = tuple(
         EvidenceRef.to(
@@ -165,52 +187,53 @@ def from_results(name: str, results: Sequence[RunResult]) -> Check:
     return Check(name, None, status, summary, refs, missing, counts)
 
 
-def gap(name: str, summary: str, missing: str, subject: str | None = None) -> Check:
-    return Check(name, subject, Status.NOT_ASSESSED, summary, (), (missing,))
+# --- What the lanes found ----------------------------------------------------------------------------
 
 
-# --- What the lanes may have left out --------------------------------------------------------------
+@dataclass(slots=True)
+class _Found:
+    """One claim on its way into the assessment."""
+
+    claim: ClaimName
+    checks: tuple[Check, ...] = ()
+    rules_version: str | None = None
+    run_ids: tuple[str, ...] = ()
+    records: tuple[RecordRef, ...] = ()
+    record: object = None  # None: no lane reported this claim
+
+    def add(self, name: str, summary: str, missing: str, subject: str | None = None) -> None:
+        self.checks += (gap(self.claim, name, summary, missing, subject),)
 
 
-def _by_claim(plane: Plane, checks: Checks) -> dict[ClaimName, tuple[Check, ...]]:
-    unknown = set(checks) - set(PLANE_CLAIMS[plane])
-    if unknown:
-        raise ContractError("checks", f"{', '.join(sorted(unknown))} is no claim of the {plane} plane")
-    for name, items in checks.items():
-        # Economics can give no worse than WARN, so a failed check must not hide there.
-        for check in items:
-            if check.check.startswith("economics.") != (name is ClaimName.ECONOMICS):
-                raise ContractError(f"checks.{name}", f"{check.check} belongs to another claim")
-    return {name: tuple(checks.get(name, ())) for name in PLANE_CLAIMS[plane]}
+def _by_claim(
+    plane: Plane, results: Sequence[Result], policy: Policy, baseline: Certificate | None,
+    scope: tuple[str, str],
+) -> dict[ClaimName, _Found]:  # fmt: skip
+    out = {claim: _Found(claim) for claim in PLANE_CLAIMS[plane]}
+    for result in results:
+        if (result.org_id, result.project_id) != scope:
+            raise ContractError("results", "are from another project")
+        if isinstance(result, ClaimReport):
+            claim, checks, version = result.claim, result.checks, result.rules_version
+        elif isinstance(result, ReceiptReport):
+            claim, checks, version = ClaimName.RECEIPTS, result.checks, result.rules_version
+        else:
+            claim, checks, version = ClaimName.ECONOMICS, cost_checks(result, policy, baseline), RULES_VERSION
+        typed = claim in (ClaimName.RECEIPTS, ClaimName.ECONOMICS, ClaimName.DRIFT)
+        if claim not in out or (typed and isinstance(result, ClaimReport)):
+            raise ContractError("results", f"a {type(result).__name__} cannot report {claim} here")
+        if out[claim].record is not None:
+            raise ContractError("results", f"report {claim} twice")
+        records = (link(result), *(result.records if isinstance(result, ClaimReport) else ()))
+        out[claim] = _Found(claim, checks, version, result.run_ids, records, result)
+    return out
 
 
-def _claims(
-    given: dict[ClaimName, tuple[Check, ...]], integrity: Integrity, more: tuple[Check, ...]
-) -> tuple[ClaimResult, ...]:
-    out = []
-    for name, checks in given.items():
-        checks += tuple(replace(check, check=f"{name}.{check.check}") for check in more)
-        if not checks:
-            text = f"No result for {name} was given."
-            checks = (gap(f"{name}.result", text, f"the checks of {name}"),)
-        claim = integrity.claim(name, checks)
-        unlimited = name in _NEED_A_LIMIT and all(check.limit is None for check in claim.checks)
-        if claim.status is Status.MET and unlimited:
-            text = "The owner set no limit, so nobody can say that it was kept."
-            claim = integrity.claim(name, (*claim.checks, gap(f"{name}.limit", text, "a limit")))
-        out.append(claim)
-    return tuple(out)
-
-
-def _nothing(run_ids: Sequence[str]) -> tuple[Check, ...]:
-    if len(set(run_ids)) != len(run_ids):
-        raise ContractError("run_ids", "name a run twice")
-    return () if run_ids else (gap("runs", "There was no run to check.", "a run"),)
+# --- What they may have left out ---------------------------------------------------------------------
 
 
 def _toolcert(checks: tuple[Check, ...], tools: Sequence[ToolDef]) -> tuple[Check, ...]:
-    """Every tool needs every check of the promise. Only its owner can say, in its definition, that one
-    does not apply."""
+    """Only the owner of a tool can say, in its definition, that a check does not apply."""
     out = []
     defined = {tool.name: tool for tool in tools}
     for check in checks:
@@ -218,46 +241,25 @@ def _toolcert(checks: tuple[Check, ...], tools: Sequence[ToolDef]) -> tuple[Chec
         if tool is None:
             text = f"This is about {check.subject or 'no tool'}, which is not a tool of this version."
             check = _replaced(check, text, "a check of a tool of this version")
-        elif check.status is Status.NOT_APPLICABLE:
-            reason = tool.not_applicable.get(check.check.removeprefix("toolcert."))
-            if reason is None:
-                text = "The definition of the tool does not say that this check cannot apply."
-                check = _replaced(check, text, "the check, or the owner's reason in the tool definition")
+        elif check.status is Status.NOT_APPLICABLE and not _excused(tool, check):
+            text = "The definition of the tool does not say that this check cannot apply."
+            check = _replaced(check, text, "the check, or the owner's reason in the tool definition")
         out.append(check)
-    for tool in sorted(tools, key=_name):
-        mine = {check.check: check.status for check in out if check.subject == tool.name}
-        for name in TOOL_CHECKS:
-            if f"toolcert.{name}" not in mine:
-                text = f"{tool.name} was not tested for {name}."
-                out.append(gap(f"toolcert.{name}", text, f"the {name} check of {tool.name}", tool.name))
-        if set(mine.values()) == {Status.NOT_APPLICABLE}:
-            text = f"No check applies to {tool.name}, so it was not tested at all."
-            out.append(gap("toolcert.any", text, f"a check that applies to {tool.name}", tool.name))
-    if not tools:
-        out.append(gap("toolcert.any", "The version has no tools to test.", "a tool"))
     return tuple(out)
 
 
-def _repeats(run_ids: Sequence[str], policy: Policy) -> tuple[Check, ...]:
-    if len(run_ids) >= policy.repeats:
-        return ()
-    text = f"The owner asked for {policy.repeats} repeats, and there are {len(run_ids)} runs."
-    return (gap("stability.repeats", text, "the other repeats"),)
+def _excused(tool: ToolDef, check: Check) -> bool:
+    return check.check.removeprefix("toolcert.") in tool.not_applicable
 
 
-def _comparable(
-    policy: Policy, given: Mapping[ClaimName, tuple[Check, ...]]
-) -> list[tuple[ClaimName, Check]]:
-    out = []
+def _need_comparable(policy: Policy, found: dict[ClaimName, _Found]) -> None:
+    checks = [check for item in found.values() for check in item.checks]
     for item in policy.comparable:
-        if measured(item.measured_by, (check for checks in given.values() for check in checks)) is None:
-            text = f"Production will be compared on {item.behavior}, but nothing measured it."
-            missing = f"one measured value of {item.measured_by}"
+        if measured(item.measured_by, checks) is None:
             # An unknown cost gives WARN and not BLOCK, also when production is compared on it.
-            cost = item.measured_by.startswith("economics.")
-            claim = ClaimName.ECONOMICS if cost else ClaimName.STABILITY
-            out.append((claim, gap(f"{claim}.comparable", text, missing, item.behavior)))
-    return out
+            claim = ClaimName.ECONOMICS if item.behavior == COST else ClaimName.STABILITY
+            text = f"Production will be compared on {item.behavior}, but nothing measured it."
+            found[claim].add("comparable", text, f"one measured value of {item.measured_by}", item.behavior)
 
 
 def measured(name: str, checks: Iterable[Check]) -> float | None:
@@ -269,55 +271,46 @@ def measured(name: str, checks: Iterable[Check]) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def _sample(coverage: Coverage) -> tuple[Check, ...]:
-    if coverage.sampled_runs >= min(coverage.minimum_sample, coverage.covered_runs):
-        return ()
-    text = f"{coverage.sampled_runs} of {coverage.covered_runs} runs were sampled."
-    return (gap("receipts.sample", text, f"a sample of at least {coverage.minimum_sample} runs"),)
-
-
-def _absent(name: ClaimName, checks: Sequence[Check]) -> tuple[Check, ...]:
-    there = {check.check for check in checks}
-    return tuple(
-        gap(part, "Nobody checked this.", f"the check {part}") for part in _PARTS[name] if part not in there
-    )
-
-
-def _counted(coverage: Coverage, run_ids: Sequence[str]) -> tuple[Check, ...]:
-    """A run that PlotArmor never saw cannot be noticed from PlotArmor's own records."""
+def _covered(found: dict[ClaimName, _Found], coverage: Coverage) -> tuple[str, ...]:
+    """The runs of the window. Every claim but Receipts must be about all of them."""
+    passports, receipts = found[ClaimName.PASSPORT], found[ClaimName.RECEIPTS]
+    runs = passports.run_ids or _runs(found.values())
     if coverage.total_runs is None:
+        # A run that PlotArmor never saw cannot be noticed from PlotArmor's own records.
         text = "Only PlotArmor counted the runs, so a run that it missed would not be noticed."
-        return (gap("passport.count", text, "a run count from another source"),)
-    if len(run_ids) < coverage.covered_runs:
-        text = f"{coverage.covered_runs} runs were covered, and {len(run_ids)} are on record."
-        return (gap("passport.count", text, "the record of every covered run"),)
-    return ()
-
-
-def _no_baseline(
-    drift: DriftReport | None, baseline: Verification | None, about: Assessed, now_ms: int
-) -> str | None:
-    """Why there is nothing to measure against, or None."""
-    if baseline is None:
-        return "a certificate or baseline of this agent"
-    if not baseline.usable:
-        return f"a usable certificate or baseline. {baseline.reason}"
-    # An answer from the start of the window says nothing about now.
-    if not baseline.checked_at_ms <= now_ms < (baseline.expires_at_ms or 0):
-        return "a certificate or baseline that is valid now"
-    if about.window is not None and baseline.checked_at_ms < about.window.to_ms:
-        return "an answer about the certificate from after the window"
-    if drift is None:
-        return "the comparison with the certificate"
-    if (drift.org_id, drift.project_id) != (about.org_id, about.project_id):
-        raise ContractError("drift", "is from another project")
-    if (drift.certificate_id, drift.running, drift.window) != (
-        baseline.certificate_id,
-        about.agent,
-        about.window,
+        passports.add("runs", text, "a run count from another source")
+    for item in found.values():
+        if not set(item.run_ids) <= set(runs):
+            raise ContractError("results", f"{item.claim} is about a run that is not in the window")
+        if item.record is not None and item is not receipts and len(item.run_ids) < coverage.covered_runs:
+            text = f"{coverage.covered_runs} runs were covered, and this is about {len(item.run_ids)}."
+            item.add("runs", text, "the other covered runs")
+    sample = receipts.record.sample if isinstance(receipts.record, ReceiptReport) else None
+    if sample is not None and (sample.covered_runs, len(sample.run_ids)) != (
+        coverage.covered_runs,
+        coverage.sampled_runs,
     ):
-        raise ContractError("drift", "is about another certificate, version or window")
-    return None
+        raise ContractError("coverage", "is not that of the sample in the receipt report")
+    checked = min(coverage.sampled_runs, len(receipts.run_ids))
+    if checked < min(max(coverage.minimum_sample, coverage.sampled_runs), coverage.covered_runs):
+        text = f"{checked} of {coverage.covered_runs} runs were sampled and checked."
+        receipts.add("sample", text, f"a sample of at least {coverage.minimum_sample} runs")
+    return runs
+
+
+def _open_baseline(
+    baseline: UnverifiedCertificate | None, keys: KeyList, revocations: Revocations | None,
+    scope: tuple[str, str], agent: AgentVersion, now_ms: int,
+) -> tuple[Certificate | None, str]:  # fmt: skip
+    """The certificate to measure against, or why there is none."""
+    if baseline is None:
+        return None, "a certificate or baseline of this agent"
+    answer, certificate = open_certificate(baseline, keys, now_ms, revocations, Expected(*scope))
+    if certificate is None:
+        return None, f"a usable certificate or baseline. {answer.reason}"
+    if certificate.assessment.agent.name != agent.name:
+        return None, "a certificate or baseline of this agent. The given one is for another agent"
+    return certificate, ""
 
 
 # --- Building the record ---------------------------------------------------------------------------
@@ -331,19 +324,39 @@ def _name(tool: ToolDef) -> str:
     return tool.name
 
 
-def _about(
-    org_id: str, project_id: str, plane: Plane, agent: AgentVersion, pins: tuple[ToolPin, ...],
-    run_ids: Sequence[str], set_at_ms: int, window: Window | None,
-) -> Assessed:  # fmt: skip
-    tools = {item.name: item.definition_sha256 for item in pins}
-    return Assessed(org_id, project_id, plane, agent, tools, frozenset(run_ids), set_at_ms, window)
+def _runs(found: Iterable[_Found]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(run_id for item in found for run_id in item.run_ids))
 
 
-def _assessment(*, claims: tuple[ClaimResult, ...], **rest: object) -> Assessment:
-    """The id is made from the content, so the same assessment is never stored twice."""
-    data = {
-        **rest, "assessment_id": "none", "claims": claims, "verdict": decide(claims),
+def _assessment(
+    found: dict[ClaimName, _Found], evidence: EvidenceSource, policy: Policy, run_ids: tuple[str, ...],
+    **rest: Any,
+) -> Assessment:  # fmt: skip
+    """Complete the claims, hold them against the stored evidence, and apply the result rule."""
+    draft = {
+        **rest, "assessment_id": "none", "run_ids": run_ids, "limits": policy.to_dict(),
         "rules_version": RULES_VERSION,
     }  # fmt: skip
-    draft = Assessment.from_dict(data)
-    return replace(draft, assessment_id=f"assessment-{sha256_of(draft.to_dict())[:32]}")
+    about = Assessed(
+        rest["org_id"], rest["project_id"], rest["plane"], rest["agent"],
+        {item.name: item.definition_sha256 for item in rest["tools"]}, frozenset(run_ids),
+        policy, rest.get("window"),
+    )  # fmt: skip
+    integrity, claims = Integrity(evidence, about), []
+    for item in found.values():
+        if item.record is None and not item.checks:
+            item.add("result", f"No result for {item.claim} was given.", f"the report of {item.claim}")
+        elif item.record is not None and not item.run_ids:
+            item.add("runs", "There was no run to check.", "a run")
+        if item.claim in _NEED_A_LIMIT:
+            for check in item.checks:
+                if check.status is Status.MET and check.limit is None:
+                    text = "The owner set no limit, so nobody can say that it was kept."
+                    item.add("limit", text, f"a limit for {check.check}", check.subject)
+        status = combine(check.status for check in item.checks)
+        claim = ClaimResult(
+            item.claim, status, item.checks, item.rules_version, item.run_ids, item.records
+        )
+        claims.append(integrity.claim(claim))
+    made = Assessment.from_dict({**draft, "claims": tuple(claims), "verdict": decide(claims)})
+    return named(made, "assessment_id", "assessment")

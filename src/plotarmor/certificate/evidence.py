@@ -1,52 +1,45 @@
-"""Evidence integrity. A reference counts only if the record is stored, still holds the cited value,
-and belongs to a run of the thing that is assessed. Otherwise its check is `not_assessed`."""
+"""Evidence integrity. A reference counts only if `resolve_evidence` finds the record as it was cited,
+and the record belongs to a run of the thing that is assessed. Otherwise its check is `not_assessed`.
+"""
 
 from __future__ import annotations
 
-import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Protocol
+from typing import Any
 
+from plotarmor.certificate.cost import cost_checks
+from plotarmor.certificate.policy import Policy
 from plotarmor.contract import RunResult, Status
 from plotarmor.interfaces import EventStore, RecordStore
 from plotarmor.schema import (
-    ActionReceipt,
     AgentVersion,
+    Assessment,
     Check,
     ClaimName,
-    ClaimReceipt,
     ClaimResult,
-    ContractError,
     Event,
     EvidenceRef,
+    EvidenceSource,
     OutcomeEconomics,
     Plane,
     PriceTable,
+    RecordRef,
     RecordType,
     RunStarted,
     ToolDef,
     Window,
     combine,
-    sha256_of,
+    resolve_evidence,
 )
+from plotarmor.schema.results import NEEDED_CHECKS, RESULTS, check_name
 
 KINDS: dict[RecordType, Any] = {
+    **RESULTS,
     RecordType.RUN_RESULT: RunResult,
-    RecordType.ACTION_RECEIPT: ActionReceipt,
-    RecordType.CLAIM_RECEIPT: ClaimReceipt,
-    RecordType.ECONOMICS: OutcomeEconomics,
     RecordType.PRICE_TABLE: PriceTable,
     RecordType.TOOL_DEFINITION: ToolDef,
 }
-
-
-class Evidence(Protocol):
-    """The stored records of one project, in their JSON form. None: it is not stored."""
-
-    def event(self, run_id: str, seq: int) -> dict[str, Any] | None: ...
-
-    def record(self, kind: RecordType, record_id: str) -> dict[str, Any] | None: ...
 
 
 class StoredEvidence:
@@ -74,28 +67,53 @@ class StoredEvidence:
         return self._seen[kind, record_id]
 
 
-def record_id(kind: RecordType, record: Mapping[str, Any]) -> str:
-    """The id under which a reference names this record."""
-    if kind is RecordType.EVENT:
-        return str(record["seq"])
-    if kind in (RecordType.PRICE_TABLE, RecordType.TOOL_DEFINITION):
-        return sha256_of(record)
-    name = {
-        RecordType.RUN_RESULT: "run_id",
-        RecordType.ACTION_RECEIPT: "receipt_id",
-        RecordType.CLAIM_RECEIPT: "receipt_id",
-        RecordType.ECONOMICS: "economics_id",
-    }[kind]
-    return str(record[name])
+def gap(claim: ClaimName, name: str, summary: str, missing: str, subject: str | None = None) -> Check:
+    return Check(check_name(claim, name), subject, Status.NOT_ASSESSED, summary, (), (missing,))
 
 
-def scope_of(kind: RecordType, record: Mapping[str, Any]) -> tuple[str, str] | None:
-    """None for a price table and a tool definition, which name no tenant."""
-    if kind in (RecordType.PRICE_TABLE, RecordType.TOOL_DEFINITION):
-        return None
-    holder = {RecordType.RUN_RESULT: "scope", RecordType.ACTION_RECEIPT: "action"}.get(kind)
-    where = record[holder] if holder else record
-    return where["org_id"], where["project_id"]
+def _absent(claim: ClaimName, checks: Sequence[Check], tools: Mapping[str, str]) -> tuple[Check, ...]:
+    """The checks of the promise that are not there. ToolCert needs each of them for every tool, and
+    at least one that applies."""
+    there = {(check.check, check.subject): check.status for check in checks}
+    if claim is not ClaimName.TOOLCERT:
+        names = {name for name, _ in there}
+        return tuple(
+            gap(claim, name, "Nobody checked this.", f"the check {check_name(claim, name)}")
+            for name in NEEDED_CHECKS[claim]
+            if names and check_name(claim, name) not in names
+        )
+    out = []
+    for tool in sorted(tools):
+        mine = [there.get((check_name(claim, name), tool)) for name in NEEDED_CHECKS[claim]]
+        for name, status in zip(NEEDED_CHECKS[claim], mine, strict=True):
+            if status is None:
+                out.append(gap(claim, name, f"{tool} was not tested for {name}.", f"the {name} check", tool))
+        if set(mine) == {Status.NOT_APPLICABLE}:
+            text = f"No check applies to {tool}, so it was not tested at all."
+            out.append(gap(claim, "result", text, "a check that applies", tool))
+    if not tools:
+        out.append(gap(claim, "result", "The version has no tools to test.", "a tool"))
+    return tuple(out)
+
+
+def unsupported(assessment: Assessment, evidence: EvidenceSource) -> tuple[str, ...]:
+    """What the stored records do not support. Empty: every reference leads to its record. Ask this
+    before an assessment from anywhere else is stored, signed or shown."""
+    return tuple(
+        dict.fromkeys(
+            f"{check.check}: {text}"
+            for claim, kept in zip(assessment.claims, supported(assessment, evidence), strict=True)
+            for check in kept.checks
+            if check not in claim.checks
+            for text in check.missing
+        )
+    )
+
+
+def supported(assessment: Assessment, evidence: EvidenceSource) -> tuple[ClaimResult, ...]:
+    """The claims, as far as the evidence supports them."""
+    integrity = Integrity(evidence, Assessed.of(assessment))
+    return tuple(integrity.claim(claim) for claim in assessment.claims)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,63 +126,76 @@ class Assessed:
     agent: AgentVersion
     tools: Mapping[str, str]
     run_ids: frozenset[str]
-    limits_set_at_ms: int
+    policy: Policy
     window: Window | None = None
+
+    @classmethod
+    def of(cls, assessment: Assessment) -> Assessed:
+        a = assessment
+        tools = {tool.name: tool.definition_sha256 for tool in a.tools}
+        policy, runs = Policy.from_dict(a.limits), frozenset(a.run_ids)
+        return cls(a.org_id, a.project_id, a.plane, a.agent, tools, runs, policy, a.window)
 
 
 class Integrity:
     """Checks references against the stored records."""
 
-    def __init__(self, evidence: Evidence, about: Assessed) -> None:
+    def __init__(self, evidence: EvidenceSource, about: Assessed) -> None:
         self._evidence = evidence
         self._about = about
         self._runs: dict[tuple[str, str | None], str | None] = {}
 
-    def claim(self, name: ClaimName, checks: tuple[Check, ...]) -> ClaimResult:
+    def claim(self, claim: ClaimResult) -> ClaimResult:
         """The claim, with every check that its evidence does not support as `not_assessed`."""
-        kept = tuple(self.check(name, check) for check in checks)
-        return ClaimResult(name, combine(check.status for check in kept), kept)
+        about, name = self._about, claim.claim
+        checks = [self._check(name, check) for check in claim.checks]
+        if claim.records:
+            checks += _absent(name, checks, about.tools)
+        elif claim.status is not Status.NOT_ASSESSED:
+            text = "The claim does not say which stored result it comes from."
+            checks.append(gap(name, "record", text, "the stored result"))
+        for ref in claim.records:
+            found = resolve_evidence(ref, self._evidence, about.org_id, about.project_id)
+            if isinstance(found, str):
+                checks.append(gap(name, "record", "A result behind this claim cannot be found.", found))
+                continue
+            for check in self._reported(ref, name, found):
+                same = [c for c in checks if (c.check, c.subject) == (check.check, check.subject)]
+                if check not in claim.checks and all(c.status is not Status.NOT_ASSESSED for c in same):
+                    text = f"The stored result says {check.status} for {check.check}, and the claim does not."
+                    checks.append(gap(name, "record", text, "a claim that says what its result says"))
+        return replace(claim, status=combine(check.status for check in checks), checks=tuple(checks))
 
-    def check(self, name: ClaimName, check: Check) -> Check:
+    def _reported(self, ref: RecordRef, name: ClaimName, record: dict[str, Any]) -> list[Check]:
+        """The checks that a stored result holds, or gives."""
+        if ref.record_type is RecordType.ECONOMICS and name is ClaimName.ECONOMICS:
+            return list(cost_checks(OutcomeEconomics.from_dict(record), self._about.policy))
+        if ref.record_type in (RecordType.CLAIM_REPORT, RecordType.RECEIPT_REPORT, RecordType.DRIFT):
+            return [Check.from_dict(check) for check in record["checks"]]
+        return []
+
+    def _check(self, name: ClaimName, check: Check) -> Check:
         if check.status is Status.NOT_ASSESSED:
             return check
         tool = check.subject if name is ClaimName.TOOLCERT else None
-        broken = [(ref, self.problem(ref, name, tool)) for ref in check.evidence]
-        problems = tuple(dict.fromkeys(why for _, why in broken if why is not None))
+        found = [(ref, self.problem(ref, name, tool)) for ref in check.evidence]
+        problems = tuple(dict.fromkeys(why for _, why in found if why is not None))
         if name is not ClaimName.TOOLCERT and check.status is Status.NOT_APPLICABLE:
             problems += ("a result: only a tool check can be declared not applicable",)
         if not problems:
             return check
-        kept = tuple(ref for ref, why in broken if why is None)
+        kept = tuple(ref for ref, why in found if why is None)
         summary = f"The evidence does not support this result. It was: {check.summary}"
-        return replace(
-            check, status=Status.NOT_ASSESSED, summary=summary, evidence=kept, missing=problems
-        )
+        return replace(check, status=Status.NOT_ASSESSED, summary=summary, evidence=kept, missing=problems)
 
     def problem(self, ref: EvidenceRef, name: ClaimName, tool: str | None = None) -> str | None:
         """What is wrong with a reference, or None. `tool` is the tool that a tool check is about."""
-        what = f"{ref.record_type} {ref.record_id}"
-        if ref.record_type is RecordType.EVENT:
-            if ref.run_id is None or not _is_seq(ref.record_id):
-                return f"{what}, which names no event of a run"
-            what = f"event {ref.record_id} of {ref.run_id}"
-            record = self._evidence.event(ref.run_id, int(ref.record_id))
-        else:
-            record = self._evidence.record(ref.record_type, ref.record_id)
-        if record is None:
-            return f"{what}, which is not stored"
-        if record_id(ref.record_type, record) != ref.record_id or record.get("run_id") != ref.run_id:
-            return f"{what}, because another record is stored in its place"
-        if scope_of(ref.record_type, record) not in (None, (self._about.org_id, self._about.project_id)):
-            return f"{what}, which is not stored"  # the same words as for a record that is not there
-        try:
-            ref.verify(record)
-        except ContractError as exc:
-            return f"{what}, because {exc}"
+        found = resolve_evidence(ref, self._evidence, self._about.org_id, self._about.project_id)
+        if isinstance(found, str):
+            return found
         if ref.record_type is RecordType.TOOL_DEFINITION and ref.record_id not in self._about.tools.values():
-            return f"{what}, which is not one of the assessed tools"
-        about = [ref.run_id] if ref.run_id is not None else record.get("run_ids", [])
-        for run_id in about:
+            return f"tool_definition {ref.record_id}, which is not one of the assessed tools"
+        for run_id in [ref.run_id] if ref.run_id is not None else found.get("run_ids", []):
             if why := self._run_problem(run_id, name, tool):
                 return why
         return None
@@ -177,43 +208,46 @@ class Integrity:
             self._runs[key] = self._find_run_problem(run_id, toolcert, tool)
         return self._runs[key]
 
-    def _find_run_problem(self, run_id: str, toolcert: bool, tool: str | None) -> str | None:
-        about = self._about
+    def _start(self, run_id: str) -> tuple[Event, RunStarted] | None:
         first = self._evidence.event(run_id, 1)
         if first is None:
-            return f"the start of {run_id}, without which nobody knows what ran"
+            return None
         event = Event.from_dict(first)
         assert isinstance(event.body, RunStarted)  # an event 1 is always the start
-        context = event.body.context
+        return event, event.body
+
+    def _find_run_problem(self, run_id: str, toolcert: bool, tool: str | None) -> str | None:
+        about, start = self._about, self._start(run_id)
+        if start is None:
+            return f"the start of {run_id}, without which nobody knows what ran"
+        event, body = start
+        context = body.context
+        if (context.org_id, context.project_id) != (about.org_id, about.project_id):
+            return f"the start of {run_id}, without which nobody knows what ran"
         if run_id not in about.run_ids and context.root_run_id not in about.run_ids:
             return f"{run_id} in the list of assessed runs"
         if context.plane is not about.plane:
             return f"a {about.plane} run: {run_id} is from {context.plane}"
         if toolcert:
-            had = {item.name: item.digest() for item in event.body.tools}
+            had = {item.name: item.digest() for item in body.tools}
             if tool is not None and had.get(tool) != about.tools.get(tool):
                 return f"a test of this definition of {tool}: {run_id} used another one"
             return None
-        if event.at_ms < about.limits_set_at_ms:
+        if event.at_ms < about.policy.set_at_ms:
             return f"limits that were set before {run_id} started"
         # In production other tools are drift, which has its own check.
-        used = {(item.name, item.digest()) for item in event.body.tools}
+        used = {(item.name, item.digest()) for item in body.tools}
         if about.plane is Plane.BUILD and not used <= set(about.tools.items()):
             return f"a run with the assessed tools: {run_id} had other ones"
         if context.root_run_id is not None:  # a sub-agent: the first run has the assessed version
-            return self._first_run_problem(context.root_run_id)
-        return self._version_problem(run_id, event, context.agent)
+            root = self._start(context.root_run_id)
+            if root is None:
+                return f"the start of {context.root_run_id}, without which nobody knows what ran"
+            return self._version_problem(context.root_run_id, *root)
+        return self._version_problem(run_id, event, body)
 
-    def _first_run_problem(self, run_id: str) -> str | None:
-        first = self._evidence.event(run_id, 1)
-        if first is None:
-            return f"the start of {run_id}, without which nobody knows what ran"
-        event = Event.from_dict(first)
-        assert isinstance(event.body, RunStarted)
-        return self._version_problem(run_id, event, event.body.context.agent)
-
-    def _version_problem(self, run_id: str, event: Event, agent: AgentVersion) -> str | None:
-        about = self._about
+    def _version_problem(self, run_id: str, event: Event, body: RunStarted) -> str | None:
+        about, agent = self._about, body.context.agent
         if about.window and not about.window.from_ms <= event.at_ms < about.window.to_ms:
             return f"a run in the window: {run_id} started outside it"
         # In production another model or prompt under the same version is drift, not a wrong run.
@@ -221,7 +255,3 @@ class Integrity:
         if about.plane is Plane.PRODUCTION:
             same = (agent.name, agent.version) == (about.agent.name, about.agent.version)
         return None if same else f"a run of this agent version: {run_id} ran another one"
-
-
-def _is_seq(text: str) -> bool:
-    return re.fullmatch(r"[1-9][0-9]{0,15}", text) is not None

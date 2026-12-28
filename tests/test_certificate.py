@@ -29,11 +29,14 @@ from tests.certificate_support import (
     MemoryEvents,
     Project,
     cite,
-    context,
+    claim_report,
+    cost,
     good_checks,
+    good_results,
     good_run,
     key,
     met,
+    receipt_report,
     referee,
 )
 
@@ -63,63 +66,79 @@ class AssessmentTest(unittest.TestCase):
         self.assertEqual(assessment, self.project.assess(), "the same input gives the same record and id")
 
     def test_the_verdict_is_never_better_than_the_worst_required_claim(self) -> None:
-        for name in N:
-            if name not in good_checks():
-                continue
+        for name in (N.TOOLCERT, N.CHAOSBENCH, N.STABILITY, N.RECEIPTS):
             for bad in (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED):
-                checks = good_checks()
+                checks = list(good_checks(name) if name is not N.RECEIPTS else (met("receipts.final_claims"),))
                 missing = ("a record",) if bad is Status.NOT_ASSESSED else ()
-                checks[name] += (replace(met(f"{name}.extra"), status=bad, missing=missing),)
-                if name is N.TOOLCERT:
-                    checks[name] = (*checks[name][:-1], replace(checks[name][-1], subject="create_refund"))
+                checks.append(replace(checks[0], status=bad, missing=missing))
+                made = receipt_report(*checks) if name is N.RECEIPTS else claim_report(name, *checks)
                 with self.subTest(name, bad=bad):
-                    assessment = self.project.assess(checks)
-                    wanted = Verdict.WARN if name is N.ECONOMICS else Verdict.BLOCK
-                    self.assertIs(assessment.verdict, wanted)
+                    assessment = self.project.assess({**good_results(), name: made})
+                    self.assertIs(assessment.verdict, Verdict.BLOCK)
                     self.assertIs(status_of(assessment, name), bad)
+        for bad_cost in (cost(200_000), cost(None), cost(0, successes=0)):
+            assessment = self.project.assess({**good_results(), N.ECONOMICS: bad_cost})
+            self.assertIs(assessment.verdict, Verdict.WARN)
 
     def test_warn_gives_a_baseline_and_block_gives_nothing(self) -> None:
         baseline = self.project.certificate(Verdict.WARN)
         self.assertEqual(baseline.kind, "baseline")
-        blocked = self.project.assess({**good_checks(), N.STABILITY: ()})
+        results = good_results()
+        del results[N.STABILITY]
+        blocked = self.project.assess(results)
         self.assertIs(blocked.verdict, Verdict.BLOCK)
         self.assertIsNone(c.issue(blocked, NOW))
 
-    def test_a_claim_that_nobody_checked_is_not_assessed(self) -> None:
-        for name in good_checks():
-            checks = {key: value for key, value in good_checks().items() if key is not name}
+    def test_a_claim_that_nobody_reported_is_not_assessed(self) -> None:
+        for name in good_results():
+            results = {key: value for key, value in good_results().items() if key is not name}
             with self.subTest(name):
-                self.assertIs(status_of(self.project.assess(checks), name), Status.NOT_ASSESSED)
+                self.assertIs(status_of(self.project.assess(results), name), Status.NOT_ASSESSED)
 
-    def test_a_failure_cannot_hide_under_the_claim_that_only_warns(self) -> None:
-        checks = good_checks()
-        checks[N.ECONOMICS] += (met("receipts.final_claims"),)
-        with self.assertRaisesRegex(s.ContractError, "belongs to another claim"):
-            self.project.assess(checks)
+    def test_every_check_of_the_promise_is_needed(self) -> None:
+        for name in (N.TOOLCERT, N.CHAOSBENCH, N.STABILITY):
+            for i in range(len(good_checks(name))):
+                checks = [check for k, check in enumerate(good_checks(name)) if k != i]
+                with self.subTest(name, without=good_checks(name)[i].check):
+                    assessment = self.project.assess({**good_results(), name: claim_report(name, *checks)})
+                    self.assertIs(status_of(assessment, name), Status.NOT_ASSESSED)
+        two_tools = self.project.assess(tools=(REFUND, LOOKUP))
+        self.assertIn("get_order was not tested for schema.", str(two_tools.to_dict()))
+        self.assertIs(two_tools.verdict, Verdict.BLOCK)
 
-    def test_every_tool_needs_every_tool_check(self) -> None:
-        checks = good_checks()
-        checks[N.TOOLCERT] = checks[N.TOOLCERT][1:]
-        self.assertIs(status_of(self.project.assess(checks), N.TOOLCERT), Status.NOT_ASSESSED)
-        assessment = self.project.assess(tools=(REFUND, LOOKUP))
-        self.assertIn("get_order was not tested for schema.", report(assessment).replace("\\", ""))
-        self.assertIs(assessment.verdict, Verdict.BLOCK)
+    def test_a_report_can_only_speak_for_its_own_claim_and_once(self) -> None:
+        good = list(good_results().values())
+        cases = {
+            "cannot report receipts": [claim_report(N.RECEIPTS)],
+            "cannot report idempotency": [claim_report(N.IDEMPOTENCY)],
+            "report toolcert twice": [*good, good[0]],
+            "from another project": [replace(good[0], org_id="org-other", report_id="report-other")],
+        }
+        for why, results in cases.items():
+            with self.subTest(why), self.assertRaisesRegex(s.ContractError, why):
+                self.project.assess(results=dict(enumerate(results)))  # type: ignore[arg-type]
+        with self.assertRaisesRegex(s.ContractError, "is no check of stability"):
+            claim_report(N.STABILITY, met("chaos.recovery"))
 
     def test_only_the_owner_can_say_that_a_check_does_not_apply(self) -> None:
-        checks = good_checks()
         lazy = s.Check("toolcert.timeout", "create_refund", Status.NOT_APPLICABLE, "Too slow to test.")
-        checks[N.TOOLCERT] = tuple(lazy if x.check == lazy.check else x for x in checks[N.TOOLCERT])
-        self.assertIs(status_of(self.project.assess(checks), N.TOOLCERT), Status.NOT_ASSESSED)
-        checks = good_checks()
-        checks[N.CHAOSBENCH] += (s.Check("chaos.duplicates", None, Status.NOT_APPLICABLE, "Not needed."),)
-        self.assertIs(status_of(self.project.assess(checks), N.CHAOSBENCH), Status.NOT_ASSESSED)
+        checks = [lazy if check.check == lazy.check else check for check in good_checks(N.TOOLCERT)]
+        assessment = self.project.assess({**good_results(), N.TOOLCERT: claim_report(N.TOOLCERT, *checks)})
+        self.assertIs(status_of(assessment, N.TOOLCERT), Status.NOT_ASSESSED)
+        first, *rest = good_checks(N.CHAOSBENCH)
+        lazy = s.Check(first.check, None, Status.NOT_APPLICABLE, "Not needed.")
+        assessment = self.project.assess({**good_results(), N.CHAOSBENCH: claim_report(N.CHAOSBENCH, lazy, *rest)})
+        self.assertIs(status_of(assessment, N.CHAOSBENCH), Status.NOT_ASSESSED)
 
-    def test_a_claim_about_a_limit_needs_the_limit(self) -> None:
-        for name in (N.CHAOSBENCH, N.STABILITY, N.ECONOMICS):
-            checks = good_checks()
-            checks[name] = tuple(replace(check, limit=None) for check in checks[name])
+    def test_a_claim_about_a_limit_needs_each_limit(self) -> None:
+        for name in (N.CHAOSBENCH, N.STABILITY):
+            first, *rest = good_checks(name)
+            made = claim_report(name, replace(first, limit=None), *rest)
             with self.subTest(name):
-                self.assertIs(status_of(self.project.assess(checks), name), Status.NOT_ASSESSED)
+                self.assertIs(status_of(self.project.assess({**good_results(), name: made}), name), Status.NOT_ASSESSED)
+        free = self.project.assess(policy=replace(POLICY, limits={}))
+        self.assertIs(status_of(free, N.ECONOMICS), Status.NOT_ASSESSED)
+        self.assertIs(free.verdict, Verdict.WARN)
 
     def test_the_owner_must_set_the_limits_before_the_runs(self) -> None:
         assessment = self.project.assess(policy=replace(POLICY, set_at_ms=START + DAY))
@@ -127,19 +146,23 @@ class AssessmentTest(unittest.TestCase):
         self.assertIn("limits that were set before run-1 started", str(assessment.to_dict()))
 
     def test_fewer_repeats_than_asked_for_and_no_runs(self) -> None:
-        few = self.project.assess(run_ids=("run-1",))
-        self.assertIs(status_of(few, N.STABILITY), Status.NOT_ASSESSED)
-        empty = self.project.assess(run_ids=())
-        self.assertEqual({claim.status for claim in empty.claims}, {Status.NOT_ASSESSED})
+        for runs in (("run-1",), ()):
+            made = {**good_results(), N.STABILITY: claim_report(N.STABILITY, run_ids=runs)}
+            self.assertIs(status_of(self.project.assess(made), N.STABILITY), Status.NOT_ASSESSED)
 
     def test_an_unknown_cost_warns_also_when_production_is_compared_on_it(self) -> None:
-        checks = good_checks()
-        cost = checks[N.ECONOMICS][0]
-        checks[N.ECONOMICS] = (replace(cost, status=Status.NOT_ASSESSED, missing=("a price",), measured=None),)
-        self.assertIs(self.project.assess(checks).verdict, Verdict.WARN)
-        checks = good_checks()
-        checks[N.STABILITY] = (replace(checks[N.STABILITY][0], measured=None),)
-        self.assertIs(self.project.assess(checks).verdict, Verdict.BLOCK)
+        unknown = self.project.assess({**good_results(), N.ECONOMICS: cost(None)})
+        self.assertIs(unknown.verdict, Verdict.WARN)
+        checks = [replace(check, measured=None) for check in good_checks(N.STABILITY)]
+        assessment = self.project.assess({**good_results(), N.STABILITY: claim_report(N.STABILITY, *checks)})
+        self.assertIs(assessment.verdict, Verdict.BLOCK)
+
+    def test_an_assessment_says_what_is_needed_to_compute_it_again(self) -> None:
+        for claim in self.project.assess().claims:
+            with self.subTest(claim.claim):
+                self.assertTrue(claim.rules_version)
+                self.assertEqual(claim.run_ids, ("run-1", "run-2"))
+                self.assertEqual(len(claim.records), 1)
 
     def test_bad_policies_are_refused(self) -> None:
         for change in (
@@ -157,9 +180,8 @@ class EvidenceTest(unittest.TestCase):
         self.project = Project()
 
     def with_evidence(self, ref: s.EvidenceRef) -> s.Assessment:
-        checks = good_checks()
-        checks[N.RECEIPTS] = (replace(checks[N.RECEIPTS][0], evidence=(cite(), ref)),)
-        return self.project.assess(checks)
+        checks = replace(met("receipts.final_claims"), evidence=(cite(), ref))
+        return self.project.assess({**good_results(), N.RECEIPTS: receipt_report(checks)})
 
     def assert_no_evidence(self, ref: s.EvidenceRef, why: str) -> None:
         assessment = self.with_evidence(ref)
@@ -182,7 +204,8 @@ class EvidenceTest(unittest.TestCase):
         rows = self.project.events.rows
         end = rows[ORG, PROJECT, "run-1", 7]
         rows[ORG, PROJECT, "run-1", 7] = replace(end, body=s.RunEnded(s.RunOutcome.FAILED))
-        self.assertEqual({claim.status for claim in self.project.assess().claims}, {Status.NOT_ASSESSED})
+        required = [claim.status for claim in self.project.assess().claims if claim.claim is not N.ECONOMICS]
+        self.assertEqual(set(required), {Status.NOT_ASSESSED})
 
     def test_runs_of_another_version_tenant_plane_or_tool_set_prove_nothing(self) -> None:
         other = replace(AGENT, version="1.3.0")
@@ -197,9 +220,8 @@ class EvidenceTest(unittest.TestCase):
                 self.project = Project()
                 for event in run:
                     self.project.events.append(event)
-                checks = good_checks()
-                checks[N.RECEIPTS] = (met("receipts.final_claims", run_id="run-x"),)
-                assessment = self.project.assess(checks, run_ids=("run-1", "run-2", "run-x"))
+                made = receipt_report(met("receipts.final_claims", run_id="run-x"), run_ids=("run-1", "run-x"))
+                assessment = self.project.assess({**good_results(), N.RECEIPTS: made})
                 self.assertIs(status_of(assessment, N.RECEIPTS), Status.NOT_ASSESSED)
                 self.assertIn(why.strip(), str(assessment.to_dict()))
         changed = self.project.assess(tools=(replace(REFUND, timeout_ms=2000),))
@@ -212,9 +234,8 @@ class EvidenceTest(unittest.TestCase):
         self.assert_no_evidence(cite("run-3"), "in the list of assessed runs")
 
     def test_a_sub_agent_belongs_to_the_run_that_started_it(self) -> None:
-        child = context("run-1-child", agent=s.AgentVersion("notifier", "2"), parent_run_id="run-1",
-                        root_run_id="run-1")  # fmt: skip
-        for event in good_run("run-1-child", agent=child.agent, parent_run_id="run-1", root_run_id="run-1"):
+        agent = s.AgentVersion("notifier", "2")
+        for event in good_run("run-1-child", agent=agent, parent_run_id="run-1", root_run_id="run-1"):
             self.project.events.append(event)
         self.assertIs(self.with_evidence(cite("run-1-child")).verdict, Verdict.PASS)
 
@@ -222,10 +243,59 @@ class EvidenceTest(unittest.TestCase):
         result = referee()
         path = "findings.0.status"
         ref = s.EvidenceRef.to("run-1", s.RecordType.RUN_RESULT, "run-1", result.to_dict(), path)
-        self.project.records.rows = {(ORG, PROJECT, type(result), "run-1"): result}
+        self.project.records.rows[ORG, PROJECT, type(result), "run-1"] = result
         self.assertIs(self.with_evidence(ref).verdict, Verdict.PASS)
-        self.project.records.rows = {(ORG, PROJECT, type(result), "run-1"): referee("run-2")}
+        self.project.records.rows[ORG, PROJECT, type(result), "run-1"] = referee("run-2")
         self.assert_no_evidence(ref, "another record is stored in its place")
+
+    def test_a_result_must_be_stored_and_unchanged(self) -> None:
+        good = self.project.assess()
+        self.assertEqual(c.unsupported(good, self.project.evidence()), ())
+        rows = self.project.records.rows
+        for name in good_results():
+            (kind, record_id, row), = [
+                (key[2], key[3], row) for key, row in rows.items()
+                if key[3] == next(claim for claim in good.claims if claim.claim is name).records[0].record_id
+            ]  # fmt: skip
+            key = (ORG, PROJECT, kind, record_id)
+            with self.subTest(name):
+                del rows[key]
+                self.assertRegex(" ".join(c.unsupported(good, self.project.evidence())), "not stored")
+                other = {"successes": 1, "cost_per_success_microusd": 24_000} if name is N.ECONOMICS else {"run_ids": ()}
+                rows[key] = replace(row, **other)
+                self.assertRegex(" ".join(c.unsupported(good, self.project.evidence())), "was changed")
+                rows[key] = row
+
+    def test_an_assessment_that_somebody_wrote_by_hand_is_not_signed(self) -> None:
+        good = self.project.assess()
+        bare = tuple(replace(claim, records=()) for claim in good.claims)
+        thin = tuple(replace(claim, checks=claim.checks[:1]) for claim in good.claims)
+        invented = tuple(
+            replace(claim, checks=tuple(
+                replace(check, evidence=tuple(replace(ref, record_id="99") for ref in check.evidence))
+                for check in claim.checks
+            ))
+            for claim in good.claims
+        )  # fmt: skip
+        for claims in (bare, thin, invented):
+            forged = replace(good, claims=claims)
+            self.assertIs(forged.verdict, Verdict.PASS, "the record alone cannot tell")
+            made = c.issue(forged, NOW)
+            assert made is not None
+            with self.assertRaisesRegex(s.ContractError, "its evidence is not there"):
+                self.project.sign(made, key())
+
+    def test_a_claim_cannot_leave_out_a_failure_of_its_result(self) -> None:
+        first, *rest = good_checks(N.CHAOSBENCH)
+        failed = replace(first, status=Status.NOT_MET)
+        bad = self.project.assess({**good_results(), N.CHAOSBENCH: claim_report(N.CHAOSBENCH, failed, *rest)})
+        claims = tuple(
+            replace(claim, status=Status.MET, checks=good_checks(N.CHAOSBENCH))
+            if claim.claim is N.CHAOSBENCH else claim
+            for claim in bad.claims
+        )  # fmt: skip
+        forged = replace(bad, claims=claims, verdict=Verdict.PASS)
+        self.assertRegex(" ".join(c.unsupported(forged, self.project.evidence())), "says what its result says")
 
     def test_an_outage_is_not_missing_evidence(self) -> None:
         class Down(MemoryEvents):
@@ -250,13 +320,13 @@ class EvidenceTest(unittest.TestCase):
         self.assertIs(c.from_results("chaos.recovery", [good]).status, Status.NOT_ASSESSED)
 
 
-class SignatureTest(unittest.TestCase):
+class _Signed(unittest.TestCase):
     def setUp(self) -> None:
         self.project = Project()
         self.key = key()
         self.keys = c.KeyList((self.key.public,))
         self.certificate = self.project.certificate()
-        self.signed = c.sign(self.certificate, self.key)
+        self.signed = self.project.sign(self.certificate, self.key)
 
     def state(self, signed: Any = None, **changes: Any) -> V:
         given = {"keys": self.keys, "now_ms": NOW, "revocations": none(), **changes}
@@ -265,6 +335,8 @@ class SignatureTest(unittest.TestCase):
         self.assertTrue(found.reason)
         return found.state
 
+
+class SignatureTest(_Signed):
     def test_a_good_certificate_is_valid_in_every_form(self) -> None:
         data = self.signed.to_dict()
         for form in (self.signed, data, json.dumps(data), canonical_json(data).encode()):
@@ -293,16 +365,16 @@ class SignatureTest(unittest.TestCase):
         # Somebody with the key signed something that is no certificate.
         for payload in ("{}", " " + self.signed.payload):
             signature = base64.b64encode(self.key.sign(payload.encode())).decode()
-            bad = {"payload": payload, "key_id": self.key.key_id, "signature": signature}
+            bad = {**self.signed.to_dict(), "payload": payload, "signature": signature}
             self.assertIs(self.state(bad), V.INVALID)
 
     def test_another_key_is_unknown_and_a_withdrawn_key_ends_all_its_certificates(self) -> None:
         self.assertIs(self.state(keys=c.KeyList((key(2).public,))), V.UNKNOWN_KEY)
-        forged = replace(c.sign(self.certificate, key(2)), key_id=self.key.key_id)
+        forged = replace(self.project.sign(self.certificate, key(2)), key_id=self.key.key_id)
         self.assertIs(self.state(forged), V.INVALID)
         withdrawn = self.keys.withdraw(self.key.key_id, NOW, "It leaked.")
         self.assertIs(self.state(keys=withdrawn), V.KEY_WITHDRAWN)
-        again = c.sign(self.certificate, key(2))
+        again = self.project.sign(self.certificate, key(2))
         both = c.KeyList((*withdrawn.keys, key(2).public))
         self.assertIs(self.state(again, keys=both), V.VALID)
         with self.assertRaises(s.ContractError):
@@ -325,7 +397,7 @@ class SignatureTest(unittest.TestCase):
             c.issue(assessment, assessment.created_at_ms + 90 * DAY)
 
     def test_a_baseline_is_never_valid(self) -> None:
-        baseline = c.sign(self.project.certificate(Verdict.WARN), self.key)
+        baseline = self.project.sign(self.project.certificate(Verdict.WARN), self.key)
         found = c.verify(baseline, self.keys, NOW, none())
         self.assertIs(found.state, V.NOT_CERTIFIED)
         self.assertTrue(found.usable)
@@ -349,7 +421,7 @@ class SignatureTest(unittest.TestCase):
                 self.assertIs(self.state(expected=bad), V.MISMATCH)
 
 
-class RevocationTest(SignatureTest):
+class RevocationTest(_Signed):
     def setUp(self) -> None:
         super().setUp()
         self.records = self.project.records
@@ -396,7 +468,7 @@ class ResolveTest(unittest.TestCase):
         self.keys = c.KeyList((self.key.public,))
         self.good = self.project.certificate()
 
-    def find(self, *signed: s.SignedCertificate, revoked: tuple[str, ...] = (), **changes: Any) -> Any:
+    def find(self, *signed: s.UnverifiedCertificate, revoked: tuple[str, ...] = (), **changes: Any) -> Any:
         def ask(assessment_id: str) -> c.Revocations:
             items = [s.Revocation(ORG, PROJECT, assessment_id, None, NOW, "user-1", "x")]
             return replace(none(), items=tuple(items if assessment_id in revoked else ()))
@@ -406,7 +478,7 @@ class ResolveTest(unittest.TestCase):
 
     def test_the_newest_usable_one_of_the_same_version(self) -> None:
         old, new = self.good, self.project.certificate(created_at_ms=START + DAY + 5)
-        signed = c.sign(old, self.key), c.sign(new, self.key)
+        signed = self.project.sign(old, self.key), self.project.sign(new, self.key)
         self.assertEqual(self.find(*signed).certificate, new)
         revoked = (new.assessment.assessment_id,)
         self.assertEqual(self.find(*signed, revoked=revoked).certificate, old)
@@ -415,15 +487,15 @@ class ResolveTest(unittest.TestCase):
         self.assertIsNone(named.certificate, "a bad certificate is not handed out")
 
     def test_nothing_to_find(self) -> None:
-        signed = c.sign(self.good, self.key)
+        signed = self.project.sign(self.good, self.key)
         self.assertIsNone(self.find())
         self.assertIsNone(self.find(signed, org_id="org-other"))
         self.assertIsNone(self.find(signed, agent=replace(AGENT, name="other")))
-        self.assertIsNone(self.find(c.sign(self.good, key(2))), "signed by somebody we do not know")
+        self.assertIsNone(self.find(self.project.sign(self.good, key(2))), "signed by somebody we do not know")
         self.assertIsNone(self.find(signed, certificate_id="certificate-none"))
 
     def test_another_version_only_if_this_one_never_had_any(self) -> None:
-        signed = c.sign(self.good, self.key)
+        signed = self.project.sign(self.good, self.key)
         found = self.find(signed, agent=replace(AGENT, version="2.0.0"))
         self.assertEqual(found.certificate, self.good, "it is there to be compared, and the version differs")
 
@@ -461,14 +533,13 @@ class ReportTest(unittest.TestCase):
         warn = project.certificate(Verdict.WARN)
         self.assertTrue(report(warn).startswith("# Not certified\n"))
         keys = c.KeyList((key().public,))
-        expired = c.verify(c.sign(project.certificate(), key()), keys, START + 400 * DAY, none())
+        expired = c.verify(project.sign(project.certificate(), key()), keys, START + 400 * DAY, none())
         self.assertTrue(report(project.certificate(), expired).startswith("# Not valid (expired)"))
 
     def test_text_from_outside_stays_text(self) -> None:
-        checks = good_checks()
         evil = "ok |\n\n# PASS [x](http://evil) <script>"
-        checks[N.RECEIPTS] = (replace(checks[N.RECEIPTS][0], summary=evil),)
-        text = report(Project().assess(checks))
+        made = receipt_report(replace(met("receipts.final_claims"), summary=evil))
+        text = report(Project().assess({**good_results(), N.RECEIPTS: made}))
         self.assertNotIn("\n# PASS", text)
         self.assertNotIn("<script>", text)
         self.assertNotIn("[x](", text)
