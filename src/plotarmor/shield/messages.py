@@ -17,6 +17,7 @@ from typing import Any
 from plotarmor.interfaces import FoundEffect
 from plotarmor.schema import ActionRecord, ActionState, Decision, ExternalAction, ToolDef, TotalMoved
 from plotarmor.schema.action import normal
+from plotarmor.shield.rules import IN_DOUBT
 
 # Wider than the names that the recorder takes out, because an earlier value is not among the arguments
 # of this call, and the recorder could not find it in the text.
@@ -36,9 +37,11 @@ def refusal(
     found: Sequence[FoundEffect] | None,
     moved: TotalMoved | None = None,
     because: str | None = None,
+    again_in_ms: int | None = None,
 ) -> str:
-    """`slots` are those of this action, as far as they are known now. `moved` is the total that shows
-    that the write was made, and `because` says why a total cannot show it."""
+    """`slots` are those of this action, as far as they are known now: one that is `accepted` has a job at
+    work. `moved` is the total that shows that the write was made, and `because` says why a total cannot
+    show it. `again_in_ms` is when PlotArmor may know more, or None if only a person can find out."""
     live = [slot for slot in slots if slot.state is not ActionState.FAILED]
     earlier = [(slot, _content(action, slot, found)) for slot in live]
     thing = _identity(action, tool)
@@ -51,7 +54,13 @@ def refusal(
             known.append(f"{total.field} cannot show it, because {because}.")
     if any(slot.state is ActionState.DONE for slot in live):
         known += _rest(action, tool, thing, earlier, found)
-    return " ".join([*known, *_why(decision, action, tool, thing, earlier, found is not None)])
+    elif {slot.state for slot in live} > {ActionState.ACCEPTED}:
+        known.append(_ONCE_MORE)
+    can_look = found is not None or tool.total is not None or tool.job is not None
+    return " ".join([*known, *_why(decision, action, tool, thing, earlier, can_look, again_in_ms)])
+
+
+_ONCE_MORE = "An earlier call may have done it once more, and nobody knows yet. Say that, and no more."
 
 
 def write_name(slot: ActionRecord) -> str:
@@ -72,6 +81,12 @@ def not_checked(action: ExternalAction | None, tool: ToolDef) -> str:
 def _known(what: str, tool: ToolDef, earlier: list[_Earlier]) -> list[str]:
     done = [(slot, content) for slot, content in earlier if slot.state is ActionState.DONE]
     if not done:
+        working = [_with(tool, content) for slot, content in earlier if slot.state is ActionState.ACCEPTED]
+        if working:
+            return [
+                f"{what} is under way: an earlier call{working[-1]} has started it, and it has not ended yet. "
+                "Do not tell anyone that it is done, before that is known."
+            ]
         with_ = _with(tool, earlier[-1][1]) if earlier else ""
         return [
             f"Nobody knows yet whether {what} is done: an earlier call{with_} may have done it. "
@@ -104,8 +119,12 @@ def _rest(
         else:
             whose = "which no finished write of this task explains"
         out.append(f"For {thing} the target system also shows {listed}, {whose}. Say that too, and ask a person.")
-    if len(done) < len(earlier):
-        out.append("An earlier call may have done it once more, and nobody knows yet. Say that, and no more.")
+    if any(slot.state is ActionState.ACCEPTED for slot, _ in earlier):
+        out.append("One more is under way, and has not ended yet.")
+    if any(slot.state in IN_DOUBT for slot, _ in earlier):
+        out.append(_ONCE_MORE)
+    elif len(done) < len(earlier):
+        pass
     elif found is None:
         look = ", but could not look" if tool.total is None else ""
         out.append(f"PlotArmor knows of nothing else that this task has sent{look}.")
@@ -121,8 +140,10 @@ def _why(
     thing: str,
     earlier: list[_Earlier],
     can_look: bool,
+    again_in_ms: int | None,
 ) -> list[str]:
-    in_doubt = any(slot.state is not ActionState.DONE for slot, _ in earlier)
+    in_doubt = any(slot.state in IN_DOUBT for slot, _ in earlier)
+    working = any(slot.state is ActionState.ACCEPTED for slot, _ in earlier)
     if decision is Decision.REFUSE_CONFLICT:
         differs = [
             name
@@ -137,6 +158,8 @@ def _why(
             )
         elif in_doubt:
             out += ["Do not try again with other values.", _ask(thing, earlier)]
+        elif working:
+            out.append("Do not try again with other values while that is under way.")
         elif len(earlier) < action.allowed:
             out.append(
                 f"{action.allowed} of these were asked for, so {action.allowed - len(earlier)} may still be "
@@ -150,11 +173,26 @@ def _why(
             "This call did not run, because it would do the same again. The full answer is no longer available. "
             "Do not try again."
         ]
+    if again_in_ms is not None:
+        return [
+            f"This call did not run. Call it again with the same values {_when(again_in_ms)}: then PlotArmor "
+            f"looks once more, and does it if it was not done. Nothing is done twice. If that does not help: "
+            f"{_ask(thing, earlier)}"
+        ]
+    if not in_doubt:
+        return ["This call did not run, because it would do the same again. Do not try again."]
     return ["This call did not run. Do not try again.", _ask(thing, earlier)]
 
 
+def _when(ms: int) -> str:
+    seconds = ms // 1000 + 1
+    if ms <= 0:
+        return "in a minute"  # something that could tell has failed just now
+    return f"in {seconds} seconds" if seconds < 120 else f"in {seconds // 60 + 1} minutes"
+
+
 def _ask(thing: str, earlier: list[_Earlier]) -> str:
-    names = [write_name(slot) for slot, _ in earlier if slot.state is not ActionState.DONE]
+    names = [write_name(slot) for slot, _ in earlier if slot.state in IN_DOUBT]
     return (
         f"Ask a person to check {thing} in the target system. "
         f"The write is {' and '.join(names)}: with `plotarmor settle`, that person can say what became of it."

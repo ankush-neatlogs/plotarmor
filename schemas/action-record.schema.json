@@ -30,6 +30,7 @@
       "enum": [
         "claimed",
         "uncertain",
+        "accepted",
         "done",
         "failed"
       ]
@@ -73,6 +74,7 @@
             "response",
             "read_back",
             "person",
+            "job",
             "total"
           ]
         },
@@ -105,6 +107,16 @@
       "items": {
         "$ref": "#/$defs/Settlement"
       }
+    },
+    "job": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AcceptedJob"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -119,6 +131,23 @@
     "attempt"
   ],
   "$defs": {
+    "AcceptedJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "answer": {
+          "$ref": "#/$defs/Payload"
+        }
+      },
+      "required": [
+        "job_id",
+        "answer"
+      ]
+    },
     "Attempt": {
       "type": "object",
       "additionalProperties": false,

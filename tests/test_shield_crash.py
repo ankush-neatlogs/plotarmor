@@ -115,6 +115,30 @@ class KilledAtEveryStepTest(unittest.TestCase):
 
         self.each(steps, check)
 
+    def test_a_job(self) -> None:
+        """The first process starts a job and may die. The second finds out what became of it, and dies."""
+        first = [step for step in STEPS if step.startswith(("write", "finish"))]
+        asks = [f"{name}:{when}" for name in ("job_status", "finish") for when in ("before", "after")]
+
+        def check(folder: Path, case: tuple[str, str, str]) -> None:
+            state, one, two = case
+            if one == "":
+                self.assertIsNotNone(finish(start(folder, job=state)))
+            else:
+                self.killed(folder, die=one, job=state)
+            if two:
+                self.killed(folder, die=two, call="call-2", later_ms=LATER, job="succeeded")
+            answers = [
+                finish(start(folder, call=f"end-{i}", later_ms=(i + 2) * LATER, job="succeeded"))["answers"]
+                for i in (1, 2)
+            ]
+            made = [refund for refund in ledger(folder) if refund["state"] == "succeeded"]
+            self.assertEqual((len(made), answers), (1, [made] * 2))
+
+        cases = [(state, step, "") for state in ("succeeded", "failed") for step in first]
+        cases += [(state, "", step) for state in ("succeeded", "failed") for step in asks]
+        self.each(cases, check)
+
     def test_without_a_read_back_it_is_refused_and_never_repeated(self) -> None:
         steps = [step for step in STEPS if not step.startswith("read_back")]
 

@@ -21,13 +21,14 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from plotarmor.interfaces import Next
+from plotarmor.interfaces import JobState, Next
 from plotarmor.schema import ActionRecord, ActionState, Attempt, Claim, ClaimOutcome, ExternalAction
 from plotarmor.shield import SqliteActionStore, layer, rules, sqlite
 from tests.action_store import MemoryActionStore
 from tests.shield_model import SETTLE_MS, Kind, Scenario
 
 COMMITTED = 5_000  # scenarios in each run of the tests
+JOBS = Kind(job=True, works=3, allowed=2)
 TOTALS = Kind(total=True, works=2, orders=2, mixed=True)  # several tickets and two tools that move one number
 
 
@@ -51,6 +52,11 @@ class ModelTest(unittest.TestCase):
                 Kind(total=True, behind=True, coarse=seed % 2 == 0),
                 replace(TOTALS, allowed=1 + seed % 3 // 2, behind=seed % 2 == 0, coarse=seed % 5 < 2, odd_numbers=seed % 7 == 0),
             ):
+                self.assertEqual(Scenario(seed, kind).run(), [], f"seed {seed}: {kind}")
+
+    def test_the_same_when_the_tool_only_starts_a_job(self) -> None:
+        for seed in range(500):
+            for kind in (Kind(job=True), JOBS, replace(JOBS, crashes=False, named=False)):
                 self.assertEqual(Scenario(seed, kind).run(), [], f"seed {seed}: {kind}")
 
     def test_the_same_with_the_sqlite_store(self) -> None:
@@ -161,6 +167,40 @@ class ModelTest(unittest.TestCase):
         )
         with later:
             self.assertIn("1 allowed, and there are", self.found(Kind(total=True)))
+
+    def test_notices_an_accepted_job_taken_for_done(self) -> None:
+        def accepted(tool: Any, result: Any) -> rules.Ending:
+            return rules.Ending(ActionState.DONE, result=rules.to_store(tool, result))
+
+        with mock.patch.object(rules, "after_answer", accepted):
+            self.assertIn("as done", self.found(Kind(job=True)))
+
+    def test_notices_a_job_that_is_not_found_taken_for_failed(self) -> None:
+        status = layer._job_status
+
+        def not_found(*args: Any) -> Any:
+            said = yield from status(*args)
+            return replace(said, state=JobState.FAILED) if said.state is JobState.UNKNOWN else said
+
+        with mock.patch.object(layer, "_job_status", not_found):
+            self.assertIn("1 allowed, and there are", self.found(Kind(job=True, status_forgets=True)))
+
+    def test_notices_a_job_that_is_taken_for_lost_too_early(self) -> None:
+        """The rule was: the write is over when the call is."""
+        with mock.patch.object(rules, "_after_call_ms", rules._settle_ms):
+            self.assertIn("1 allowed, and there are", self.found(Kind(job=True)))
+
+    def test_notices_the_answer_of_a_job_while_another_write_is_in_doubt(self) -> None:
+        after_asking = rules.after_asking
+
+        def first(action: ExternalAction, claim: Claim, asked: Any) -> Claim:
+            slot = asked.get(claim.record.slot, claim.record)
+            if slot.state is ActionState.ACCEPTED:
+                return replace(claim, outcome=ClaimOutcome.REPLAY, record=slot)
+            return after_asking(action, claim, asked)
+
+        with mock.patch.object(rules, "after_asking", first):
+            self.assertIn("and got an old one", self.found(Kind(job=True, allowed=2, crashes=False)))
 
     def test_notices_a_retry_with_an_amount_that_nobody_asked_for(self) -> None:
         class Store(MemoryActionStore):

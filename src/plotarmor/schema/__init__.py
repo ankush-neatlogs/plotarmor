@@ -5,6 +5,7 @@
 
 from plotarmor.contract import ContractError, Request
 from plotarmor.schema.action import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -105,6 +106,7 @@ from plotarmor.schema.run import AgentVersion, Mode, Plane, RunContext
 from plotarmor.schema.tool import (
     ErrorMeaning,
     Idempotency,
+    Job,
     OnFailure,
     OtherWriters,
     Pagination,
@@ -116,6 +118,7 @@ from plotarmor.schema.tool import (
 
 __all__ = [
     "FAULT_ERRORS",
+    "AcceptedJob",
     "ActionReceipt",
     "ActionRecord",
     "ActionState",
@@ -158,6 +161,7 @@ __all__ = [
     "ForbiddenCall",
     "Grader",
     "Idempotency",
+    "Job",
     "JudgeCost",
     "JudgeInput",
     "JudgeOutput",

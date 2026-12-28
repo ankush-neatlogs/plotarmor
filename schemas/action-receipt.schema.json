@@ -24,6 +24,7 @@
       "enum": [
         "claimed",
         "uncertain",
+        "accepted",
         "done",
         "failed"
       ]
@@ -65,6 +66,7 @@
             "response",
             "read_back",
             "person",
+            "job",
             "total"
           ]
         },

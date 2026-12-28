@@ -22,6 +22,7 @@ from pathlib import Path
 from plotarmor.canonical import canonical_json
 from plotarmor.contract import ContractError
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -141,6 +142,7 @@ class SqliteActionStore:
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
+        job: AcceptedJob | None = None,
     ) -> bool:
         rules.check_open(record)
         with self._transaction() as connection:
@@ -157,6 +159,7 @@ class SqliteActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
+                job=job or record.job,
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
@@ -183,7 +186,7 @@ class SqliteActionStore:
         with self._transaction() as connection:
             now = self._now(connection)
             maybe = 'record LIKE \'%"state":"claimed"%\' OR record LIKE \'%"state":"uncertain"%\''
-            found = [r for r in self._read(connection, maybe, ()) if r.state in rules.OPEN]
+            found = [r for r in self._read(connection, maybe, ()) if r.state in rules.IN_DOUBT]
         over = [(r, now - (r.finished_at_ms or r.attempt.at_ms)) for r in found if r.attempt.settles_at_ms <= now]
         return sorted(over, key=lambda item: -item[1])
 

@@ -99,7 +99,7 @@ A tool with `idempotency: natural` has no second effect when it is repeated with
 | Slots of this action | Outcome | What the Shield does in guard mode |
 |---|---|---|
 | A new write is permitted | RUN | Makes the write, in a `failed` slot if there is one, or else in a new one |
-| One has the same content and is `uncertain`, or `claimed` and past its settle time | RESOLVE | Reads back first (below) |
+| One has the same content and is `uncertain` or `accepted`, or `claimed` and past its settle time | RESOLVE | Asks about its job, if it has one, and then reads back (below) |
 | One has the same content and is `claimed` | WAIT | Asks again until that write ends or its settle time passes. Then it is one of the other rows |
 | One has the same content and is `done` | REPLAY | Returns the stored result, and rather one that a read-back found, because the agent may not have seen it yet. If that is no longer stored or was not JSON, it refuses and says that the action was done |
 | None of these | CONFLICT | Refuses: the same action with other content. If the earlier write is in doubt, it looks for it in the effects that it has just read, without waiting, so that the agent can be told |
@@ -120,7 +120,7 @@ The Shield calls `read_back` before it claims. This one read serves two purposes
 
 The target system does not say which call made an effect, so all slots that write to the same thing count: with the same tool and identity, also those of other tickets. `Claim.others` holds them. An effect is **ours** if it has all identity and content fields, the same content, and a result that fits the output schema. A content field that the call left out may have any value.
 
-Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt and those that another slot holds in `effect_id`. Another slot with other content, which does not say what it made, explains one effect with that content: remove that one too. A **rival** is another slot with our content that may have made one of the rest and does not say which: it is claimed, uncertain, or done without an `effect_id`. The first row that applies wins.
+Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt and those that another slot holds in `effect_id`. Another slot with other content, which does not say what it made, explains one effect with that content: remove that one too. A **rival** is another slot with our content that may have made one of the rest and does not say which: it is claimed, uncertain, accepted, or done without an `effect_id`. One that was over before our attempt is not a rival, because `known_effect_ids` has what it made. The first row that applies wins.
 
 | What is left | Meaning | Next |
 |---|---|---|
@@ -165,18 +165,39 @@ Why this is right, if the owner's declaration is: what other writes did is in bo
 - Equal means equal but for the rounding of binary fractions.
 - **It proves less than a record.** `confirmed_by: total` says so, the decision holds the number before and after, and an action receipt stays `uncertain`. Somebody whom PlotArmor does not know can move the number too: [shield.md](shield.md#when-only-a-number-can-be-read) says what that can cause.
 
+### Asking about a job (IDEM-020)
+
+With `ToolDef.job`, an answer that names a job proves only that the job has started. The slot is `accepted` and keeps the id and the answer. Its settle time has the `timeout_ms` of the job in it, also if the answer got lost.
+
+After every `claim` that is not RUN, the Shield asks `job_status` about the jobs of this action, whatever their content. The order does not matter here: a status is about one attempt, and `finish` changes nothing if the slot has moved on.
+
+| The status | The slot | Next |
+|---|---|---|
+| `failed` | `failed` | Claim again. The slot is free, also for other content |
+| `succeeded` | `done`, confirmed by `job`, with the effect that the status names, or without one. Nobody guesses it | Claim again, and answer the repeat with the result of the status, or else with the answer that accepted the job |
+| `running` | stays `accepted` | Nothing is to be found out about it, so look on as if it were `done`: another equal write may be in doubt, and this call may be for that one. If there is none, give the answer that accepted the job |
+| `unknown`, or it fails | `uncertain`, so that `plotarmor settle` lists it. It is asked about again next time | The read-back or the total decides |
+
+- One job is one write. If two slots have the same job id, because the system took the second call for a repeat or uses its ids again, the status says nothing about either.
+- **A job need not name its effect.** So if a rival has a job or is still `claimed`, and there are not more effects of ours than rivals, the outcome is unknown: it could hear later that it succeeded, and then both would have the same effect.
+- If the slot in doubt is not the one that `claim` named, a total says nothing about it: the job that is at work overlaps with it.
+- If the store cannot keep what the system said, nothing runs, and the call is refused as `shield_failed`.
+- `Job.wait_ms` limits how long a call waits for all of this. After that it is refused as uncertain, and the text says when the job must be over.
+- An action receipt is made from the record of the run, which has no status of the job. So it stays `uncertain`, unless the effects of the run were read.
+
 ### How a write ends
 
 | The tool | State | Note |
 |---|---|---|
 | Returns a value that matches its output schema and has its `effect_id_field`, as far as it declares them | `done`, by response | The result is stored for a replay, without the fields in `redact`. A result with such a field is refused as done, not returned in part |
+| Has a `job`, and returns an answer with its id that matches the output schema | `accepted`, with the id and the answer | Without an id nobody knows whether a job was started: `uncertain` |
 | Returns something else, such as an error text | `uncertain` | A strange answer is no proof of a write. A schema with a keyword that PlotArmor cannot check proves nothing either |
 | Raises a code that `errors` marks `no_effect` | `failed` | A later call may run it |
 | Raises anything else, times out or is cancelled | `uncertain` | The agent gets the error as it is. `settles_at_ms` becomes now + `settle_ms`, but never earlier than the claim said: the target system does not know that the agent gave up, and may go on until `timeout_ms` |
 
 Which writes need this: every tool that is not a `read`, also one whose side effect is `unknown`. Destructive and irreversible tools follow the same rules; the kinds differ in reports and in what an owner should choose for `on_shield_failure`.
 
-At the claim, `settles_at_ms` is now + `timeout_ms` + `settle_ms` + 2 seconds. **`timeout_ms` must be the longest time that the tool can still be writing.** If a tool writes later than that, a repeat is possible. ToolCert tests it.
+At the claim, `settles_at_ms` is now + `timeout_ms` + `settle_ms` + 2 seconds, and + the `timeout_ms` of a job. **`timeout_ms` must be the longest time that the tool can still be writing.** If a tool writes later than that, a repeat is possible. ToolCert tests it.
 
 The 2 seconds are for the time from the claim to the start of the write. If the store or the log was so slow that less than 1 second of them is left, the Shield claims again before it writes.
 
@@ -188,6 +209,7 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 | Between the claim and the write | `claimed` | RESOLVE after the settle time: read-back finds nothing, so it runs once |
 | During the write, or before `finish` | `claimed` | RESOLVE: read-back finds it and returns it, or finds nothing and runs it once |
 | After `finish`, before the agent gets the answer | `done` | REPLAY |
+| Any time after a job was accepted | `accepted` | RESOLVE: the system says what became of the job |
 | While resolving | `uncertain` or `claimed` | RESOLVE again. Two at once cannot both run: `retry` succeeds for one |
 | In any of these, without a read-back | `claimed` | Refused as uncertain. A person decides |
 
@@ -212,7 +234,7 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 |---|---|---|
 | The stored result of a `done` slot | 30 days, set per project | A repeat is refused as done, not run again |
 | The slot itself: hashes, state, effect id | 400 days, and never less than the work can be started again | A repeat is new work |
-| A `claimed` or `uncertain` slot | Until someone resolves it | It never expires by itself |
+| A `claimed`, `uncertain` or `accepted` slot | Until someone resolves it | It never expires by itself |
 
 ### When PlotArmor fails
 

@@ -17,6 +17,7 @@ Owner: the Shield lane.
 | `timeout_ms` | What is the longest time that one call can still be writing, also after the agent gave up? | The tool cannot be protected. **If it is too short, a write can happen twice** |
 | `effect_id_field` | Which field of the result names the new record? | If the same thing was written before, PlotArmor often cannot tell after a timeout, and a person decides |
 | `read_back` and `settle_ms` | How are all effects with this identity listed, and how long after a write can one still be missing from that list? | After a timeout or a crash the write is never repeated: a person decides |
+| `job` and `job_status` | Does the tool only start a job, and write later? Then: how long can such a job take, and who knows what became of it? | An accepted job counts as done, also if it fails later |
 | `total` and `read_total` | If nothing lists the records: which number does the write move, and how far? | As without a `read_back` |
 | `errors` | Which error codes guarantee that nothing was written? | Such an error counts as unknown |
 | `redact` | Which result fields must never be stored? | They are stored. With them, a repeat is refused as done instead of answered |
@@ -58,6 +59,31 @@ What somebody else can cause who moves the number by the same step in that time:
 - **In the same direction: a write is never made.** The top-up of 10 got lost, and somebody else put 10 on the card. The agent is told that it is done.
 
 So use a number that changes for few other reasons, such as the total of all refunds of one order rather than the balance of an account. A write that PlotArmor let through without protection counts as somebody else, and so does one of a tool that does not declare this number. The record of a decision has the number before and after it, unless its name or that of `step_field` is in `redact`; the claims file always has it.
+
+### When the tool only starts a job
+
+Some tools answer at once with the id of a job, and the write happens later, or never. Then "accepted" is not "done". Declare the job, and a function that asks the system about it:
+
+```py
+def packing_status(job_id):
+    return warehouse.job(job_id).state     # "running", "succeeded", "failed" or "unknown"
+
+@armor.tool(..., identity_fields="order", content_fields="boxes", timeout_ms=5_000, read_back=find_parcels,
+            job=Job("job_id", timeout_ms=600_000, wait_ms=30_000), job_status=packing_status)
+```
+
+`Job` names the field of the answer that holds the id, and `timeout_ms` is **the longest time that a job can still be at work after it was accepted. If it is too short, a write can happen twice.** When the agent calls again, PlotArmor asks the system first:
+
+| The system says | The repeat |
+|---|---|
+| `running` | Gets the first answer again, with the same job id. No second job is started |
+| `succeeded` | The same, or the result that the status gives: `JobStatus("succeeded", effect_id=..., result=...)` |
+| `failed` | Starts the job again. Say `failed` only if nothing was written and nothing will be |
+| `unknown`, or the function fails | Proves nothing. If there is a `read_back` or a `total`, that decides, and "not there" counts only when the job must be over |
+
+If the answer that names the job got lost, nobody can ask for it, and only a `read_back` or a `total` can tell. A repeat then waits until the job must be over. With `wait_ms` it waits no longer than that: it is refused, and the text says when to call again. Without `wait_ms` it waits as long as it takes, so set it if your agent gives up on a slow call.
+
+If neither the status nor a read can tell, the write is in doubt, and a person decides.
 
 ## Try it
 
@@ -154,12 +180,12 @@ So `requests` must say what is still wanted from the agent. If a person has alre
 
 ## When the Shield refuses
 
-The agent gets a text that begins with what is known about the refund itself, such as "create_refund for order_id order-1 is already done: refund-1 with amount_minor 5000", and only then says that this call did not run and why. If nobody knows, it tells the agent to say neither yes nor no. It holds the values that the agents of this task have sent, but no field in `redact`, no name that looks like a secret, and no long text.
+The agent gets a text that begins with what is known about the refund itself, such as "create_refund for order_id order-1 is already done: refund-1 with amount_minor 5000", and only then says that this call did not run and why. If nobody knows, it tells the agent to say neither yes nor no. Then it says what to do next: call again with the same values after some seconds, if PlotArmor may know more by then, or ask a person. It holds the values that the agents of this task have sent, but no field in `redact`, no name that looks like a secret, and no long text.
 
 | Code | What is known | What a person does |
 |---|---|---|
 | `refuse_conflict` | The task already used this action with other content | Decide which amount is right. If both are, put both in the requests of the run |
-| `refuse_uncertain` | An earlier call may have written, and nothing can tell | Look in the target system, and settle the write (below). Until then every repeat is refused |
+| `refuse_uncertain` | An earlier call may have written, and nothing can tell yet | If the text says when to call again, nothing. Else look in the target system, and settle the write (below). Until then every repeat is refused |
 | `refuse_done` | It was done, and the result is not stored | Nothing. The message names the effect |
 | `shield_failed` | PlotArmor could not use its store | Fix the store, then start the task again |
 

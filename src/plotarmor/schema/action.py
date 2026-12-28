@@ -118,6 +118,7 @@ def normal(value: Any) -> Any:
 class ActionState(StrEnum):
     CLAIMED = "claimed"  # stored before the write. After `settles_at_ms` nobody is working on it any more
     UNCERTAIN = "uncertain"  # the call ended without saying whether the write happened
+    ACCEPTED = "accepted"  # the tool has started a job, and nobody knows yet how that ended
     DONE = "done"
     FAILED = "failed"  # known to have had no effect, so it may run again
 
@@ -126,6 +127,7 @@ class ConfirmedBy(StrEnum):
     RESPONSE = "response"
     READ_BACK = "read_back"
     PERSON = "person"  # `ActionRecord.settlements` says who
+    JOB = "job"  # the status of the job that the tool has started
     TOTAL = "total"  # a number moved by exactly one write. Weaker than a record: it does not say whose
 
 
@@ -182,6 +184,14 @@ class Settlement(Record):
 
 
 @dataclass(frozen=True, slots=True)
+class AcceptedJob(Record):
+    """`answer` is what the tool said when it accepted the job. A repeat gets it again while the job runs."""
+
+    job_id: str
+    answer: Payload
+
+
+@dataclass(frozen=True, slots=True)
 class ActionRecord(Record):
     """The stored state of one permitted write. An action that may happen n times has n slots.
 
@@ -206,8 +216,11 @@ class ActionRecord(Record):
     finished_at_ms: int | None = None
     extra_effect_ids: tuple[str, ...] = added(())
     settlements: tuple[Settlement, ...] = added(())
+    job: AcceptedJob | None = added(None)
 
     def validate(self) -> None:
+        if self.state is ActionState.ACCEPTED and self.job is None:
+            raise ContractError("job", "is needed for an accepted action")
         if (self.state is ActionState.DONE) != (self.confirmed_by is not None):
             raise ContractError("confirmed_by", "is for a done action, and only for it")
         if (self.state is ActionState.CLAIMED) != (self.finished_at_ms is None):

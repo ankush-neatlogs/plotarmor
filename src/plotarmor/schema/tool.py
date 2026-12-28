@@ -80,6 +80,21 @@ class Total(Record):
 
 
 @dataclass(frozen=True, slots=True)
+class Job(Record):
+    """The tool only accepts a job, and the write happens later.
+
+    `id_field` is the field of the answer that holds the id of the job. `timeout_ms` is the longest time
+    that a job can still be at work after it was accepted. When nobody can tell what became of a job, a
+    repeated call waits until that time has passed, but for `wait_ms` at most: if it would take longer, the
+    call is refused and says when to come back. None waits as long as it takes.
+    """
+
+    id_field: str
+    timeout_ms: Positive
+    wait_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Pagination(Record):
     cursor_argument: str
     next_cursor_field: str
@@ -117,6 +132,7 @@ class ToolDef(Record):
     redact: tuple[str, ...] = ()  # argument and result fields that are never stored in events
     not_applicable: dict[str, str] = field(default_factory=dict)  # ToolCert check -> reason
     total: Total | None = added(None)
+    job: Job | None = added(None)
 
     @property
     def writes(self) -> bool:
@@ -151,6 +167,8 @@ class ToolDef(Record):
             raise ContractError("timeout_ms", "is needed to protect a write")
         if self.read_back is not None and not self.identity_fields:
             raise ContractError("read_back", "needs identity_fields")
+        if self.job is not None and not self.identity_fields:
+            raise ContractError("job", "needs identity_fields")
         if self.total is not None:
             if not self.identity_fields or self.read_back is not None:
                 raise ContractError("total", "needs identity_fields, and no read_back: records prove more")

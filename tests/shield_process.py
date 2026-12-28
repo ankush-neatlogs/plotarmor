@@ -22,7 +22,7 @@ from unittest import mock
 
 from plotarmor.chain import Chain
 from plotarmor.interfaces import FoundEffect, FoundTotal, Invocation, Tool, WriteRefused
-from plotarmor.schema import AgentVersion, Mode, OtherWriters, Plane, RunContext, Total
+from plotarmor.schema import AgentVersion, Job, Mode, OtherWriters, Plane, RunContext, Total
 from plotarmor.shield import Shield, SqliteActionStore, rules, sqlite
 from tests.test_shield import REFUND, PassThrough
 
@@ -30,7 +30,7 @@ from tests.test_shield import REFUND, PassThrough
 class Process:
     def __init__(
         self, folder: str, call: str = "call-1", die: str = "", later_ms: int = 0, orders: int = 1,
-        read_back: bool = True, total: bool = False, start_at: float = 0.0, tool_takes: float = 0.0,
+        read_back: bool = True, total: bool = False, job: str = "", start_at: float = 0.0, tool_takes: float = 0.0,
     ) -> None:  # fmt: skip
         self.ledger = Path(folder, "ledger.jsonl")
         self.name, self.die, self.orders, self.tool_takes = call, die, orders, tool_takes
@@ -39,7 +39,12 @@ class Process:
         mock.patch.object(rules, "START_MS", 50_000).start()  # so a slow machine changes no steps
         mock.patch.object(sqlite, "_steady_ms", lambda: steady() + later_ms).start()
         definition = REFUND if read_back and not total else replace(REFUND, read_back=None)
-        if total:
+        self.job = job  # what becomes of the job that this process starts. Blank: the tool starts none
+        if job:
+            answer = {"type": "object", "required": ["job_id"]}
+            definition = replace(REFUND, job=Job("job_id", 1_000), effect_id_field=None, output_schema=answer)
+            self.tool = Tool(definition, self.write, self.read_back, job_status=self.job_status)
+        elif total:
             shown = Total("refunded", 200, OtherWriters.NONE, step_field="amount_minor")
             definition = replace(definition, total=shown)
             self.tool = Tool(definition, self.write, read_total=self.read_total)
@@ -70,6 +75,8 @@ class Process:
         self.step("write:before")
         time.sleep(self.tool_takes)
         refund = {"refund_id": f"refund-{os.getpid()}-{time.monotonic_ns()}", "currency": "USD", **arguments}
+        if self.job:
+            refund |= {"job_id": refund["refund_id"], "state": self.job}
         file = os.open(self.ledger, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         os.write(file, json.dumps(refund).encode() + b"\n")
         os.close(file)
@@ -81,10 +88,16 @@ class Process:
         found = [
             FoundEffect(refund["refund_id"], refund, refund)
             for refund in self.refunds()
-            if refund["order_id"] == identity["order_id"]
+            if refund["order_id"] == identity["order_id"] and refund.get("state") != "failed"
         ]
         self.step("read_back:after")
         return found
+
+    def job_status(self, job_id: str) -> str:
+        self.step("job_status:before")
+        [state] = [refund["state"] for refund in self.refunds() if refund["job_id"] == job_id]
+        self.step("job_status:after")
+        return str(state)
 
     def read_total(self, _: Any) -> FoundTotal:
         self.step("read_total:before")

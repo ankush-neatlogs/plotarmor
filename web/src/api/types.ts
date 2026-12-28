@@ -1,5 +1,10 @@
 // Generated from ../schemas by scripts/make-types.ts. Do not edit it: run `npm run types`.
 
+export type AcceptedJob = {
+  readonly job_id: string;
+  readonly answer: Payload;
+};
+
 export type Action = {
   readonly tool: string;
   readonly identity: Readonly<Record<string, unknown>>;
@@ -15,12 +20,12 @@ export type ActionReceipt = {
   readonly run_id: string;
   readonly action: ExternalAction;
   readonly slot: number;
-  readonly state: "claimed" | "uncertain" | "done" | "failed";
+  readonly state: "claimed" | "uncertain" | "accepted" | "done" | "failed";
   readonly call_ids: readonly (string)[];
   readonly stopped_call_ids: readonly (string)[];
   readonly issued_at_ms: number;
   readonly effect_id: string | null;
-  readonly confirmed_by: "response" | "read_back" | "person" | "total" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | "job" | "total" | null;
   readonly result_expires_at_ms: number | null;
   readonly evidence: readonly (EvidenceRef)[];
   readonly schema_version: "plotarmor.action-receipt/v1";
@@ -32,16 +37,17 @@ export type ActionRecord = {
   readonly action_key: string;
   readonly slot: number;
   readonly attempt_number: number;
-  readonly state: "claimed" | "uncertain" | "done" | "failed";
+  readonly state: "claimed" | "uncertain" | "accepted" | "done" | "failed";
   readonly tool: string;
   readonly content_sha256: string;
   readonly attempt: Attempt;
   readonly effect_id: string | null;
   readonly result: Payload | null;
-  readonly confirmed_by: "response" | "read_back" | "person" | "total" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | "job" | "total" | null;
   readonly finished_at_ms: number | null;
   readonly extra_effect_ids: readonly (string)[];
   readonly settlements: readonly (Settlement)[];
+  readonly job: AcceptedJob | null;
 };
 
 export type Agent = {
@@ -365,6 +371,12 @@ export type Finding = {
 export type ForbiddenCall = {
   readonly tool: string;
   readonly where: Readonly<Record<string, unknown>>;
+};
+
+export type Job = {
+  readonly id_field: string;
+  readonly timeout_ms: number;
+  readonly wait_ms: number | null;
 };
 
 export type JudgeCost = {
@@ -750,6 +762,7 @@ export type ToolDef = {
   readonly redact: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;
   readonly total: Total | null;
+  readonly job: Job | null;
 };
 
 export type ToolPin = {

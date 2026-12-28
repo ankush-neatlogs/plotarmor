@@ -117,5 +117,79 @@
     "result": null,
     "confirmed_by": "total",
     "finished_at_ms": 1767225600950
+  },
+  {
+    "org_id": "org-demo",
+    "project_id": "project-demo",
+    "action_key": "4e1b7b91f01e69ea365d2aa8ffef77f021d4058ab18ad5d98bbf42d5991e2d92",
+    "slot": 1,
+    "attempt_number": 1,
+    "state": "accepted",
+    "tool": "create_refund",
+    "content_sha256": "aae7725d1b6c79249facb54e22e67b946d1a34a80ef9860c0bcefb90d4db19be",
+    "attempt": {
+      "run_id": "run-1",
+      "call_id": "call-1",
+      "at_ms": 1767225600450,
+      "settles_at_ms": 1767225601650,
+      "known_effect_ids": []
+    },
+    "effect_id": null,
+    "result": null,
+    "confirmed_by": null,
+    "finished_at_ms": 1767225600950,
+    "job": {
+      "job_id": "job-7",
+      "answer": {
+        "state": "complete",
+        "value": {
+          "job_id": "job-7",
+          "status": "queued"
+        },
+        "removed": [],
+        "sha256": null
+      }
+    }
+  },
+  {
+    "org_id": "org-demo",
+    "project_id": "project-demo",
+    "action_key": "4e1b7b91f01e69ea365d2aa8ffef77f021d4058ab18ad5d98bbf42d5991e2d92",
+    "slot": 1,
+    "attempt_number": 1,
+    "state": "done",
+    "tool": "create_refund",
+    "content_sha256": "aae7725d1b6c79249facb54e22e67b946d1a34a80ef9860c0bcefb90d4db19be",
+    "attempt": {
+      "run_id": "run-1",
+      "call_id": "call-1",
+      "at_ms": 1767225600450,
+      "settles_at_ms": 1767225601650,
+      "known_effect_ids": []
+    },
+    "effect_id": "refund-9",
+    "result": {
+      "state": "complete",
+      "value": {
+        "job_id": "job-7",
+        "status": "queued"
+      },
+      "removed": [],
+      "sha256": null
+    },
+    "confirmed_by": "job",
+    "finished_at_ms": 1767225600950,
+    "job": {
+      "job_id": "job-7",
+      "answer": {
+        "state": "complete",
+        "value": {
+          "job_id": "job-7",
+          "status": "queued"
+        },
+        "removed": [],
+        "sha256": null
+      }
+    }
   }
 ]
