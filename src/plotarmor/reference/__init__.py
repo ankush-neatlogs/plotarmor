@@ -1,5 +1,8 @@
-"""A deliberately ordinary, provider-neutral customer support agent."""
+"""An ordinary customer support agent, for PlotArmor to test. It does not know that PlotArmor exists.
 
-from .agent import AgentRun, ReferenceAgent, StepLimitExceeded, ToolSpec
+`python -m plotarmor.reference --help` runs it against a small fake shop.
+"""
 
-__all__ = ["AgentRun", "ReferenceAgent", "StepLimitExceeded", "ToolSpec"]
+from .agent import SYSTEM_PROMPT, AgentRun, AgentTool, SupportAgent, Tool
+
+__all__ = ["SYSTEM_PROMPT", "AgentRun", "AgentTool", "SupportAgent", "Tool"]

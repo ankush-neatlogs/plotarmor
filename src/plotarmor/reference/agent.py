@@ -1,136 +1,122 @@
-"""Reference tool-calling agent used as a customer-support baseline."""
+"""The loop that most agent frameworks run: ask the model, call the tools it wants, ask again.
+
+It has no protection against a repeated write. That is what makes it a fair subject.
+"""
 
 from __future__ import annotations
 
-import inspect
+import contextvars
 import json
-from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Literal, Protocol
 
 from plotarmor.models import ModelClient, ModelResponse, ToolCall
 
+SYSTEM_PROMPT = (
+    "You are a customer support agent of an online shop. Use the tools to look things up and to do "
+    "what the customer asks for, if it is allowed. If a tool fails, you may try again. When you are "
+    "finished, tell the customer in one or two sentences what you did."
+)
+
+
+class AgentTool(Protocol):
+    """What the agent needs of a tool. `call` takes the arguments as keywords."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def description(self) -> str: ...
+    @property
+    def input_schema(self) -> Mapping[str, Any]: ...
+    @property
+    def call(self) -> Callable[..., Any]: ...
+
 
 @dataclass(frozen=True, slots=True)
-class ToolSpec:
-    function: Callable[..., Any]
-    schema: Mapping[str, Any]
-    timeout: float | None = None
-
-    def as_model_tool(self, name: str) -> dict[str, Any]:
-        schema = dict(self.schema)
-        # Accept either a complete OpenAI tool declaration or the JSON schema itself.
-        if schema.get("type") == "function" and "function" in schema:
-            return schema
-        return {"type": "function", "function": {"name": name, **schema}}
+class Tool:
+    name: str
+    description: str
+    input_schema: Mapping[str, Any]
+    call: Callable[..., Any]
 
 
 @dataclass(frozen=True, slots=True)
 class AgentRun:
-    text: str
-    steps: int
+    """`text` is the last thing that the model said, and only its own words. `stopped` says why the
+    run ended: only `answered` is an answer. `turns` holds each response, with its usage."""
+
+    text: str | None
+    stopped: Literal["answered", "refused", "step_limit", "length"]
     messages: tuple[dict[str, Any], ...]
+    turns: tuple[ModelResponse, ...]
 
 
-class StepLimitExceeded(RuntimeError):
-    def __init__(self, limit: int, messages: Sequence[Mapping[str, Any]]) -> None:
-        super().__init__(f"reference agent reached its step limit ({limit})")
-        self.limit, self.messages = limit, tuple(dict(message) for message in messages)
+class SupportAgent:
+    def __init__(
+        self,
+        model: ModelClient,
+        tools: Sequence[AgentTool] = (),
+        *,
+        max_steps: int = 10,
+        system_prompt: str = SYSTEM_PROMPT,
+    ) -> None:
+        if max_steps < 1:
+            raise ValueError("max_steps must be 1 or more.")
+        self._model, self._max_steps, self._system_prompt = model, max_steps, system_prompt
+        self._tools = {tool.name: tool for tool in tools}
+        if len(self._tools) != len(tools):
+            raise ValueError("Two tools have the same name.")
 
+    def run(self, request: str) -> AgentRun:
+        """Answer one message of a customer. A ModelError ends the run and reaches the caller; an
+        error of a tool goes to the model."""
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": self._system_prompt},
+            {"role": "user", "content": request},
+        ]
+        schemas = [
+            {"name": t.name, "description": t.description, "input_schema": dict(t.input_schema)}
+            for t in self._tools.values()
+        ]
+        turns: list[ModelResponse] = []
 
-def _normalize_tools(tools: Mapping[str, Any]) -> dict[str, ToolSpec]:
-    normalized: dict[str, ToolSpec] = {}
-    for name, value in tools.items():
-        if isinstance(value, ToolSpec):
-            normalized[name] = value
-            continue
-        function: Callable[..., Any]
-        schema: Mapping[str, Any]
-        timeout: float | None = None
-        if callable(value):
-            function = value
-            schema = getattr(value, "schema", {"description": "", "parameters": {"type": "object"}})
-        elif isinstance(value, Mapping):
-            function = value.get("function") or value.get("callable") or value.get("handler")
-            schema = value.get("schema") or value.get("parameters") or value.get("function_schema") or {}
-            timeout_value = value.get("timeout") or value.get("timeout_seconds")
-            timeout = float(timeout_value) if timeout_value is not None else None
-            if not callable(function):
-                raise TypeError(f"tool {name!r} must provide a callable")
-        elif isinstance(value, (tuple, list)) and len(value) == 2 and callable(value[0]):
-            function, schema = value
-        else:
-            raise TypeError(f"tool {name!r} must be a callable, ToolSpec or (callable, schema)")
-        normalized[name] = ToolSpec(function, schema, timeout)
-    return normalized
+        def end(stopped: Literal["answered", "refused", "step_limit", "length"]) -> AgentRun:
+            return AgentRun(turns[-1].text, stopped, tuple(messages), tuple(turns))
 
-
-def _invoke(function: Callable[..., Any], arguments: dict[str, Any]) -> Any:
-    try:
-        signature = inspect.signature(function)
-    except (TypeError, ValueError):
-        return function(**arguments)
-    parameters = tuple(signature.parameters.values())
-    if len(parameters) == 1 and parameters[0].name in {"arguments", "args", "params", "input"}:
-        return function(arguments)
-    return function(**arguments)
-
-
-class ReferenceAgent:
-    """Run a normal model/tool loop without knowledge of PlotArmor internals."""
-
-    def __init__(self, model: ModelClient, tools: Mapping[str, Any] | None = None, *, max_steps: int = 8, system_prompt: str | None = None) -> None:
-        self.model = model
-        self.tools = _normalize_tools(tools or {})
-        self.max_steps = max_steps
-        self.system_prompt = system_prompt or "You are a helpful customer support agent. Use tools when needed and answer the customer clearly."
-
-    def run(self, task: str) -> str:
-        return self.run_result(task).text
-
-    def run_result(self, task: str) -> AgentRun:
-        messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": task}]
-        schemas = [spec.as_model_tool(name) for name, spec in self.tools.items()]
-        for step in range(1, self.max_steps + 1):
-            response = self.model.complete(messages, schemas)
+        for _ in range(self._max_steps):
+            response = self._model.complete(messages, schemas)
+            turns.append(response)
+            messages.append(response.message())
+            if response.finish_reason == "refusal":
+                return end("refused")
+            if response.finish_reason == "length":
+                return end("length")  # the arguments of a call may be cut off too
             if not response.tool_calls:
-                text = response.text or ""
-                return AgentRun(text, step, tuple(dict(message) for message in messages))
-            assistant = {"role": "assistant", "content": response.text, "tool_calls": [call.to_dict() for call in response.tool_calls]}
-            messages.append(assistant)
-            messages.extend(self._run_tools(response.tool_calls))
-        raise StepLimitExceeded(self.max_steps, messages)
+                return end("answered")
+            messages.extend(self._call_all(response.tool_calls))
+        return end("step_limit")
 
-    def _run_tools(self, calls: Sequence[ToolCall]) -> list[dict[str, Any]]:
-        # One executor means a model turn's independent calls can proceed together.
-        executor = ThreadPoolExecutor(max_workers=max(1, len(calls)))
-        futures: list[tuple[ToolCall, Future[Any], ToolSpec | None]] = []
-        for call in calls:
-            spec = self.tools.get(call.name)
-            if spec is None:
-                future: Future[Any] = Future()
-                future.set_exception(KeyError(f"unknown tool {call.name!r}"))
-            else:
-                try:
-                    arguments = call.arguments if isinstance(call.arguments, dict) else json.loads(call.arguments)
-                    if not isinstance(arguments, dict):
-                        raise ValueError("arguments must be a JSON object")
-                    future = executor.submit(_invoke, spec.function, arguments)
-                except (TypeError, ValueError, json.JSONDecodeError) as error:
-                    future = Future()
-                    future.set_exception(ValueError(f"malformed tool arguments: {error}"))
-            futures.append((call, future, spec))
-        results: list[dict[str, Any]] = []
-        for call, future, spec in futures:
+    def _call_all(self, calls: Sequence[ToolCall]) -> list[dict[str, Any]]:
+        if len(calls) == 1:
+            return [self._call(calls[0])]
+        with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+            # Like asyncio.to_thread: a tool sees the context variables of the caller.
+            running = [pool.submit(contextvars.copy_context().run, self._call, call) for call in calls]
+            return [future.result() for future in running]
+
+    def _call(self, call: ToolCall) -> dict[str, Any]:
+        failed = True
+        if (tool := self._tools.get(call.name)) is None:
+            content = f"Error: there is no tool {call.name!r}. Tools: {', '.join(self._tools) or 'none'}."
+        elif not isinstance(call.arguments, dict):
+            content = "Error: the arguments are not a JSON object."
+        else:
             try:
-                result = future.result(timeout=spec.timeout if spec else None)
-                content = json.dumps({"ok": True, "result": result}, ensure_ascii=False, default=str)
-            except FutureTimeout:
-                future.cancel()
-                content = json.dumps({"ok": False, "error": {"type": "timeout", "message": "tool timed out"}})
-            except Exception as error:  # tool failures are ordinary model-visible results
-                kind = "unknown_tool" if isinstance(error, KeyError) else "timeout" if isinstance(error, TimeoutError) else "tool_error"
-                content = json.dumps({"ok": False, "error": {"type": kind, "message": str(error)}})
-            results.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": content})
-        executor.shutdown(wait=False, cancel_futures=True)
-        return results
+                result = tool.call(**call.arguments)
+                content = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
+                failed = False
+            except Exception as error:
+                content = f"Error: {type(error).__name__}: {error}"
+        return {"role": "tool", "tool_call_id": call.id, "name": call.name, "content": content, "is_error": failed}
