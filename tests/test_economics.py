@@ -471,6 +471,15 @@ class SummarizeTest(unittest.TestCase):
         self.assertIsNone(mixed.limit_microusd)
 
 
+class StatsShapeTest(unittest.TestCase):
+    def test_costs_per_run_is_a_plain_sequence_for_repeat_statistics(self) -> None:
+        runs = [load_sample(name) for name in ("refund-recovered", "refund-duplicate")]
+        summary = summarize(runs)
+        self.assertEqual(summary.costs_per_run, (19000, 19000))
+        self.assertEqual(known_run_costs(summary), (19000, 19000))
+        self.assertTrue(all(isinstance(cost, int) for cost in summary.costs_per_run))
+
+
 class InfrastructureTest(unittest.TestCase):
     def test_equal_split_keeps_every_microusd_and_depends_only_on_sorted_run_ids(self) -> None:
         allocation = allocate_infrastructure(100, ["run-b", "run-a", "run-c"])
