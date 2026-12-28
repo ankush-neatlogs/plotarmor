@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from plotarmor.certificate.evidence import KINDS, supported, unsupported
-from plotarmor.certificate.keys import KeyList, Signer
+from plotarmor.certificate.keys import KeyList, Signer, SigningNotInstalled
 from plotarmor.certificate.report import report
 from plotarmor.certificate.sign import Expected, Revocations, is_signed, verify
 from plotarmor.contract import Verdict, canonical_json, loads
@@ -218,6 +218,8 @@ def _manifest_problems(files: Mapping[str, bytes], keys: KeyList) -> list[str]:
         if not is_signed(envelope["payload"], envelope["signature"], key.raw()):
             raise ContractError(MANIFEST, "is not what was signed")
         manifest = Manifest.from_dict(loads(envelope["payload"]))
+    except SigningNotInstalled as exc:
+        return [f"{MANIFEST}: the signature was not checked. {exc}"]
     except ContractError as exc:
         return [str(exc)]
     found = {name: _sha(data) for name, data in files.items() if name != MANIFEST}

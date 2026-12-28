@@ -1,6 +1,5 @@
 // What a result or a certificate is called, and what an agent's results say together.
-import type { Verification } from "../api/types.ts";
-import type { Assessment, Certificate, ClaimResult, Finding, Passport, RunResult } from "../api/types.ts";
+import type { Assessment, Certificate, ClaimResult, Finding, Passport, RunResult, Verification } from "../api/types.ts";
 import { plural } from "./format.ts";
 import type { Mark } from "./words.ts";
 import { CLAIM } from "./words.ts";
@@ -18,6 +17,7 @@ export function certificateMark(certificate: Certificate, verification: Verifica
   if (wrong) return { text: wrong, icon: "cross", tone: "bad" };
   if (certificate.kind !== "certificate") return { text: "Not certified", icon: "bang", tone: "care" };
   if (verification?.state === "expired" || certificate.expires_at_ms <= now) return { text: "Expired", icon: "clock", tone: "bad" };
+  if (verification?.state === "not_checked") return { text: "Signature not checked", icon: "missing", tone: "missing" };
   if (verification?.state !== "valid") return { text: "Not verified", icon: "missing", tone: "missing" };
   return { text: "Certified", icon: "check", tone: "good" };
 }
@@ -125,16 +125,17 @@ export function agentStates(
   return states.sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
-export type Need = "production" | "certificate" | "build" | "warning" | "untested" | "none";
+export type Need = "production" | "certificate" | "unchecked" | "build" | "warning" | "untested" | "none";
 
 /** What needs a look first. The order of this list is the order on the page. */
-const NEEDS: readonly Need[] = ["production", "certificate", "build", "warning", "untested", "none"];
+const NEEDS: readonly Need[] = ["production", "certificate", "build", "warning", "unchecked", "untested", "none"];
 
 export function needOf({ build, certificate, production }: AgentState, verification: Verification | undefined, now: number): Need {
   if (production?.verdict === "BLOCK") return "production";
   if (certificate && certificateMark(certificate, verification, now).tone === "bad") return "certificate";
   if (build?.verdict === "BLOCK") return "build";
   if (build?.verdict === "WARN" || production?.verdict === "WARN") return "warning";
+  if (certificate && certificateMark(certificate, verification, now).tone === "missing") return "unchecked";
   return build || certificate || production ? "none" : "untested";
 }
 
@@ -148,6 +149,7 @@ export function summary(needs: readonly Need[]): string {
     [count("certificate"), "lost its certificate", "lost their certificates"],
     [count("build"), "has a new version that is blocked", "have a new version that is blocked"],
     [count("warning"), "has a warning", "have a warning"],
+    [count("unchecked"), "has a certificate that nobody could check", "have a certificate that nobody could check"],
     [count("untested"), "was never tested", "were never tested"],
   ] as const;
   const said = parts.filter(([n]) => n > 0).map(([n, one, many], index) => `${n}${index === 0 ? (n === 1 ? " agent" : " agents") : ""} ${n === 1 ? one : many}`);

@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
-from plotarmor.cli.assess import TOOL_TESTER, as_json, load, verify
+from plotarmor.cli.assess import TOOL_TESTER, as_json, given, load, title, verify
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
 from plotarmor.contract import ContractError, RunResult
 from plotarmor.schema import (
@@ -131,19 +131,27 @@ def create_server(directory: str | os.PathLike[str], port: int = 0, web: Path = 
         timeout = 10
 
         def _handle(self) -> None:
+            try:
+                answer = self._answer()
+            except Exception as exc:  # noqa: BLE001 - a dropped connection would tell nobody what is wrong
+                detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+                said = f"PlotArmor could not answer because of an error in itself or in this directory. {detail}"
+                answer = 500, "application/json", _error(said)
+            self._send(*answer)
+
+        def _answer(self) -> tuple[int, str, bytes]:
             url = urlsplit(self.path)
             # A page on another site can make its own name lead to this machine.
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
             if not is_loopback(host):
-                self._send(403, "application/json", _error("Open this page by its address on this machine."))
-            elif url.path.startswith("/v1/"):
-                self._send(*self._api(url.path, dict(parse_qsl(url.query))))
-            elif self.command == "GET" and "/index.html" in files:
+                return 403, "application/json", _error("Open this page by its address on this machine.")
+            if url.path.startswith("/v1/"):
+                return self._api(url.path, dict(parse_qsl(url.query)))
+            if self.command == "GET" and "/index.html" in files:
                 file = files.get(unquote(url.path), files["/index.html"])  # every other address is a page
                 kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-                self._send(200, kind, file.read_bytes())
-            else:
-                self._send(404, "application/json", _error("There is no such address."))
+                return 200, kind, file.read_bytes()
+            return 404, "application/json", _error("There is no such address.")
 
         def _api(self, path: str, query: dict[str, str]) -> tuple[int, str, bytes]:
             try:
@@ -155,6 +163,12 @@ def create_server(directory: str | os.PathLike[str], port: int = 0, web: Path = 
             return 200, "application/json", json.dumps(body, allow_nan=False).encode()
 
         def _send(self, status: int, kind: str, body: bytes) -> None:
+            try:
+                self._write(status, kind, body)
+            except ConnectionError:
+                pass  # the browser went to another page before it had everything
+
+        def _write(self, status: int, kind: str, body: bytes) -> None:
             self.send_response(status)
             self.send_header("Content-Type", f"{kind}; charset=utf-8" if kind.startswith("text/") else kind)
             self.send_header("Content-Length", str(len(body)))
@@ -180,6 +194,13 @@ def newest_page(directory: str | os.PathLike[str]) -> str:
     """The address of the newest report, so that whoever opens it lands there. Empty: the start page."""
     found = DirectoryRecords(directory).list(*SCOPE, Assessment, limit=1).records
     return f"results/{found[0].assessment_id}" if found else ""
+
+
+def newest_text(directory: str | os.PathLike[str]) -> str:
+    """What the page at `newest_page` says first, and what its certificate is worth now."""
+    found = DirectoryRecords(directory).list(*SCOPE, Assessment, limit=1).records
+    done = load(directory, found[0].assessment_id) if found else None
+    return "" if done is None else f"{done.assessment.verdict}: {title(done)}\n{given(done)}\n"
 
 
 def built(web: Path = WEB) -> bool:

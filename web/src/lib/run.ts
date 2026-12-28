@@ -62,6 +62,7 @@ export type RunView = {
   readonly end: Seen<RunEnded> | null;
   readonly items: readonly Item[];
   readonly final: Seen<Message> | null;
+  readonly watched: boolean; // PlotArmor only watched, and was not set to stop anything
   readonly missing: number; // events that are known to be lost
 };
 
@@ -103,7 +104,8 @@ export function readRun(received: readonly Event[], cut = false): RunView {
 
   const readings = of("effects_read");
   const readTools = new Set(readings.flatMap((item) => item.body.tools));
-  const effects = readings.flatMap((item) => item.body.effects);
+  // A system can be read more than once. The same record is still one record.
+  const effects = [...new Map(readings.flatMap((item) => item.body.effects).map((effect) => [`${effect.tool} ${effect.id}`, effect])).values()];
   const wasRead = (tool: string) => readTools.has(tool) && missing === 0 && !cut;
   // Found by key, because a run can have a thousand calls and as many effects.
   const effectsOfCall = Map.groupBy(effects, (effect) => `${effect.call_id} ${effect.tool}`);
@@ -155,7 +157,7 @@ export function readRun(received: readonly Event[], cut = false): RunView {
   if (end) items.push({ kind: "end", seq: end.seq, at: end.at, end: end.body });
   items.sort((a, b) => a.seq - b.seq);
 
-  return { events, start, end, items, final: of("message").findLast((item) => item.body.final) ?? null, missing };
+  return { events, start, end, items, final: of("message").findLast((item) => item.body.final) ?? null, watched: start?.body.context.mode === "observe", missing };
 }
 
 /** A tool whose side effect nobody declared is never treated as a read. */
@@ -277,7 +279,8 @@ export function fieldsOf(attempt: Attempt, first: Attempt, tool: ToolDef | null)
 export type Headline = { readonly text: string; readonly more: string | null };
 
 const nameOf = (item: ActionItem) => {
-  const target = item.identity && Object.values(item.identity).filter((value) => typeof value === "string" || typeof value === "number").join(", ");
+  const values = Object.values(item.identity ?? {}).flat().filter((value) => typeof value === "string" || typeof value === "number");
+  const target = values.map((value) => (/\s/.test(String(value)) ? `“${value}”` : value)).join(", ");
   return target ? `${readable(item.tool)} for ${target}` : readable(item.tool);
 };
 
@@ -287,7 +290,7 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   const stopped = writes.flatMap((item) => item.attempts.filter((attempt) => attempt.did.kind === "stopped").map((attempt) => ({ item, attempt })));
 
   const twice = writes.find((item) => item.happened !== null && item.asked !== null && item.happened > item.asked && item.happened > 1);
-  if (twice) return { text: `${nameOf(twice)} happened ${times(twice.happened!)}. ${twice.asked ? `It was asked for ${times(twice.asked)}.` : "No request asked for it."}`, more: onlyWatched(twice) };
+  if (twice) return { text: `${nameOf(twice)} happened ${times(twice.happened!)}. ${twice.asked ? `It was asked for ${times(twice.asked)}.` : "No request asked for it."}`, more: onlyWatched(twice, view.watched) };
 
   if (!passport.final) return { text: "This run is not finished.", more: "What you see is on record so far. The checks run when it ends." };
 
@@ -329,7 +332,7 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
 
 const countOf = (item: ActionItem) => (item.happened === null ? "an unknown number of times" : times(item.happened));
 
-const onlyWatched = (item: ActionItem) =>
+const onlyWatched = (item: ActionItem, watched: boolean) =>
   item.attempts.some((attempt) => attempt.decision && !attempt.decision.body.enforced && attempt.decision.body.decision !== "run")
     ? "PlotArmor only watched this run. In guard mode it would have stopped the repeat."
-    : null;
+    : watched ? "PlotArmor only watched this run. It was not set to stop anything." : null;

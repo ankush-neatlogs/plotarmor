@@ -4,6 +4,12 @@ export const UNKNOWN = "unknown";
 
 export const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 6 });
 
+/** Rounded towards the middle, so that 99.6% never reads as all, and 0.4% never as none. */
+export function percent(share: number): string {
+  const rounded = Math.round(share * 100);
+  return `${share < 1 ? Math.min(rounded, 99) : rounded}%`.replace(/^0%$/, share > 0 ? "under 1%" : "0%");
+}
+
 export const plural = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
 
 export const times = (n: number) => (n === 0 ? "not at all" : n === 1 ? "once" : n === 2 ? "twice" : `${number(n)} times`);
@@ -19,6 +25,9 @@ export function money(microusd: number | null | undefined): string {
 /** The time between two records. An imported record may have no time. */
 export const between = (from: number | null | undefined, to: number | null | undefined): number | null =>
   from === null || from === undefined || to === null || to === undefined ? null : to - from;
+
+/** The same as the sentences of a report write it, so that one number does not look like two. */
+export const dollars = (microusd: number) => (microusd / 1e6).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 4, maximumFractionDigits: 4 });
 
 export function duration(ms: number | null | undefined): string {
   // A clock can be set back while a run goes on. Such a length is not known.

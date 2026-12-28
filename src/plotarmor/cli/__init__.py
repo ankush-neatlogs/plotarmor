@@ -296,7 +296,13 @@ def _show(directory: str, port: int, out: TextIO, page: str = "") -> int:
         raise _InputError(f"show: {directory} holds no records. `plotarmor assess --dir DIR` makes them")
     if not show.built():
         raise _InputError(_NO_PAGES)
-    page = page or show.newest_page(directory)
+    if not page:  # `assess --serve` has just printed the whole report
+        try:
+            page = show.newest_page(directory)
+            print(show.newest_text(directory), end="", file=out)
+        except Exception:  # noqa: BLE001 - the pages open all the same, and say what is wrong
+            page = ""
+            print("The newest report cannot be read. The page says why.", file=out)
     try:
         httpd = show.create_server(directory, port)
     except (OSError, ContractError) as exc:

@@ -149,5 +149,5 @@ test("everything works with the keyboard", async ({ app }) => {
   await expect(app.getByRole("main")).toBeFocused();
   await app.getByText("All 20 checks were met or do not apply").focus();
   await app.keyboard.press("Enter");
-  await expect(app.getByRole("heading", { name: "No duplicate writes" })).toBeVisible();
+  await expect(app.getByRole("heading", { name: "Everything that was done was asked for." })).toBeVisible();
 });

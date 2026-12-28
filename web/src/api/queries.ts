@@ -48,9 +48,18 @@ export const queries = {
   result: (run: string) => queryOptions({ queryKey: ["run", run, "result"], queryFn: ({ signal }) => api.result(run, signal) }),
   receipts: (run: string) =>
     queryOptions({ queryKey: ["run", run, "receipts"], queryFn: ({ signal }) => api.receipts(run, signal) }),
+  newestActions: () => queryOptions({ queryKey: ["actions"], queryFn: ({ signal }) => api.actions(signal) }),
   assessments: (cursor?: string, limit = MOST) =>
     queryOptions({ queryKey: ["assessments", cursor, limit], queryFn: ({ signal }) => api.assessments(cursor, limit, signal) }),
   assessment: (id: string) => queryOptions({ queryKey: ["assessment", id], queryFn: ({ signal }) => api.assessment(id, signal) }),
+  /** Null: this result has no joined report, such as one about production. */
+  report: (id: string) => queryOptions({
+    queryKey: ["report", id],
+    queryFn: ({ signal }) => api.report(id, signal).catch((error: unknown) => {
+      if (error instanceof ApiError && error.kind === "not_found") return null;
+      throw error;
+    }),
+  }),
   certificates: () => queryOptions({ queryKey: ["certificates"], queryFn: ({ signal }) => api.certificates(signal) }),
   certificate: (id: string) =>
     queryOptions({ queryKey: ["certificate", id], queryFn: ({ signal }) => api.certificate(id, signal) }),

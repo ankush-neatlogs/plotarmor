@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { serveApi } from "./mock/server.ts";
 
@@ -19,6 +20,8 @@ export default defineConfig({
   ],
   server: { host: "127.0.0.1", ...(service && { proxy: { "/v1": service } }) },
   build: {
+    outDir: fileURLToPath(new URL("../src/plotarmor/webapp", import.meta.url)), // a part of the Python package
+    emptyOutDir: true,
     assetsInlineLimit: 0, // a font inside the style sheet would break `default-src 'self'`
     target: "es2023",
   },

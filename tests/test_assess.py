@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -209,9 +211,7 @@ class ReportTest(AssessCase):
             self.assess()
 
 
-class SamePlacesTest(AssessCase):
-    """The command line, `--json`, the files and the web page show one result."""
-
+class ServedCase(AssessCase):
     def serve(self, directory: Path, web: Path) -> str:
         server = show.create_server(directory, 0, web)
         thread = threading.Thread(target=server.serve_forever)
@@ -229,6 +229,10 @@ class SamePlacesTest(AssessCase):
         except urllib.error.HTTPError as error:
             with error:
                 return error.code, error.read()
+
+
+class SamePlacesTest(ServedCase):
+    """The command line, `--json`, the files and the web page show one result."""
 
     def test_the_numbers_are_the_same_everywhere(self) -> None:
         done = self.assess()
@@ -417,6 +421,84 @@ class ClaimTest(unittest.TestCase):
         self.assertEqual({claim for _, claim in assess.NAMES if claim is not None},
                          {ClaimName.TOOLCERT, ClaimName.CHAOSBENCH, ClaimName.RECEIPTS, ClaimName.STABILITY,
                           ClaimName.ECONOMICS})  # fmt: skip
+
+
+
+NOT_INSTALLED = (
+    "The signature was not checked. Signatures need the cryptography package. In your PlotArmor checkout, run: "
+    "uv pip install -e '.[sign]'"
+)
+
+
+def without_signatures() -> Any:
+    """As in a plain install: importing the package fails."""
+    names = {name for name in sys.modules if name.split(".")[0] == "cryptography"}
+    names |= {"cryptography", "cryptography.hazmat.primitives.asymmetric", "cryptography.exceptions"}
+    return mock.patch.dict(sys.modules, dict.fromkeys(names))
+
+
+class PlainInstallTest(ServedCase):
+    """Without the `sign` extra, a signed directory still opens, and nobody calls it certified."""
+
+    def signed(self) -> assess.Done:
+        key = certificate.LocalKey.create(self.folder / "key.pem")
+        return self.assess(guard=True, key=key)
+
+    def test_the_server_answers_everything_and_says_that_the_signature_was_not_checked(self) -> None:
+        done = self.signed()
+        assert done.certificate is not None
+        about, given = done.assessment.assessment_id, done.certificate.certificate_id
+        base = self.serve(done.directory, self.folder)
+        with without_signatures():
+            for path in ("assessments", f"assessments/{about}", "certificates", "passports"):
+                self.assertEqual(self.fetch(f"{base}/v1/{path}")[0], 200, path)
+            status, body = self.fetch(f"{base}/v1/certificates/{given}:verify", "POST")
+            answer, report = json.loads(body), json.loads(self.fetch(f"{base}/v1/assessments/{about}/report")[1])
+        self.assertEqual((status, answer["state"], answer["reason"]), (200, "not_checked", NOT_INSTALLED))
+        self.assertIsNone(answer["kind"], "nothing in it can be believed yet")
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertEqual({area["status"] for area in report["areas"]}, {"met"})
+        self.assertEqual((report["certificate"]["signed"], report["certificate"]["state"]), (False, "not_checked"))
+        self.assertEqual(report["certificate"]["reason"], NOT_INSTALLED)
+
+    def test_the_command_line_says_the_same(self) -> None:
+        done = self.signed()
+        block = "import sys; sys.modules['cryptography'] = None; from plotarmor.cli import main; sys.exit(main())"
+        shown = subprocess.Popen([sys.executable, "-c", block, "show", str(done.directory)], stdout=subprocess.PIPE, text=True)
+        assert shown.stdout is not None
+        lines = [shown.stdout.readline().strip() for _ in range(3)]
+        shown.terminate()
+        shown.communicate(timeout=60)
+        self.assertEqual(lines[0], f"PASS: {assess.title(done)}")
+        self.assertEqual(lines[1], f"The certificate cannot be relied on yet. {NOT_INSTALLED}")
+        self.assertRegex(lines[2], f"^Open http://127.0.0.1:[0-9]+/results/{done.assessment.assessment_id} ")
+        with without_signatures():
+            again = assess.load(done.directory, done.assessment.assessment_id)
+            assert again is not None
+            self.assertIn(NOT_INSTALLED, assess.text(again))
+            self.assertFalse(again.signed)
+
+    def test_a_certificate_that_was_taken_back_is_not_only_unchecked(self) -> None:
+        done = self.signed()
+        assert done.certificate is not None
+        certificate.revoke(assess.DirectoryRecords(done.directory), *assess.SCOPE, done.assessment.assessment_id,
+                           at_ms=1, actor="somebody", reason="The tool changed.")  # fmt: skip
+        with without_signatures():
+            answer = assess.verify(done.directory, done.certificate.certificate_id)
+        assert answer is not None
+        self.assertEqual((answer.state, answer.usable), ("revoked", False))
+        self.assertIn("The tool changed.", answer.reason)
+
+    def test_any_other_error_is_an_answer_with_a_sentence(self) -> None:
+        done = self.assess()
+        base = self.serve(done.directory, self.folder)
+        with mock.patch.object(show.Shown, "answer", side_effect=RuntimeError("the disk is\non fire")):
+            status, body = self.fetch(f"{base}/v1/assessments")
+        self.assertEqual(status, 500)
+        said = json.loads(body)["error"]["message"]
+        self.assertEqual(said, "PlotArmor could not answer because of an error in itself or in this directory. "
+                               "RuntimeError: the disk is on fire")  # fmt: skip
+        self.assertEqual(self.fetch(f"{base}/v1/assessments")[0], 200, "the server goes on")
 
 
 if __name__ == "__main__":

@@ -636,6 +636,7 @@ class VerificationState(StrEnum):
 
     INVALID = "invalid"  # unreadable, or not what was signed
     UNKNOWN_KEY = "unknown_key"  # signed with a key that the reader does not have
+    NOT_CHECKED = "not_checked"  # this machine cannot check signatures. It says nothing about this one
     KEY_WITHDRAWN = "key_withdrawn"
     REVOKED = "revoked"
     MISMATCH = "mismatch"  # for another tenant, agent version or tool set than was asked about

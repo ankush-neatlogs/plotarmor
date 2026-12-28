@@ -53,6 +53,7 @@ test("a fault that was followed by no other attempt is still shown", async ({ ap
 });
 
 test("a run with a thousand calls opens, and its last record can be reached", async ({ app }) => {
+  test.setTimeout(90_000); // recording a trace of so large a page is slow, not the page
   const [start, , , call, result] = events;
   const calls = Array.from({ length: 1_000 }, (_, i) => [
     { ...call!, body: { ...call!.body, call_id: `c${i}`, arguments: { state: "complete", value: { order_id: `order-${i}` }, removed: [], sha256: null } } },
@@ -61,7 +62,7 @@ test("a run with a thousand calls opens, and its last record can be reached", as
   const all = [start!, ...calls, events.at(-1)!].map((event, index) => ({ ...event, seq: index + 1, at_ms: start!.at_ms! + index })) as Event[];
   await serve(app, all);
   await app.goto(`/runs/${RUN}#event-2002`);
-  await expect(app.locator("#event-2002")).toHaveAttribute("open", "");
+  await expect(app.locator("#event-2002")).toHaveAttribute("open", "", { timeout: 60_000 });
   await expect(app.locator("#event-2002")).toBeInViewport();
   await expect(app.getByText("Call 1000", { exact: true })).toBeAttached();
 });

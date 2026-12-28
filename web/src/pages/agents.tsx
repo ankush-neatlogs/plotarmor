@@ -1,8 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { Verification } from "../api/types.ts";
 import { queries } from "../api/queries.ts";
-import type { Assessment } from "../api/types.ts";
+import type { Assessment, Verification } from "../api/types.ts";
 import { date, plural } from "../lib/format.ts";
 import { agentStates, byNeed, cause, certificateMark, needOf, summary, verdictMark, type AgentState } from "../lib/results.ts";
 import { Async, Empty, Loading, MarkView, Missing, Problem, Text, useTitle } from "../ui/parts.ts";
@@ -110,6 +109,7 @@ function Certified({ certificate, verification, now }: { certificate: NonNullabl
       <p><Link className="step-link" to="/certificates/$certificateId" params={{ certificateId: certificate.certificate_id }}>
         <span className="version"><Text>{certificate.assessment.agent.version}</Text></span> <MarkView mark={mark} /></Link></p>
       <p>{verification?.revocation ? <Text>{verification.revocation.reason}</Text>
+        : mark.tone === "missing" ? <Text>{verification?.reason ?? "Nobody could check it."}</Text>
         : certificate.kind === "baseline" ? "A baseline to compare with. It is not a certificate."
         : left > 0 ? `Valid until ${date(certificate.expires_at_ms)}, ${plural(left, "more day")}.` : `Ended on ${date(certificate.expires_at_ms)}.`}</p>
     </>

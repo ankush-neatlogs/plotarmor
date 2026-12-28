@@ -2,7 +2,7 @@
 
 A **certificate** says that one version of an agent passed all required checks, on recorded runs, with limits that you set before. A **passport** lists which evidence exists for one run. **Drift** is a difference between production and what was certified.
 
-You need `pip install 'plotarmor[sign]'`.
+Signatures need an extra package. In your PlotArmor checkout, run `uv pip install -e '.[sign]'`. Without it everything can be read, and a certificate is `not_checked`.
 
 ## Certify a version
 
@@ -40,6 +40,7 @@ answer.certified, answer.state, answer.reason
 | `not_certified` | A sound baseline from a WARN |
 | `invalid` | Not readable, or not what was signed |
 | `unknown_key` | Not in your list of keys. Get the list from the issuer, never from the one who shows you the certificate |
+| `not_checked` | This machine has no package for signatures, so nobody knows if it is good. The reason has the command that installs it |
 | `key_withdrawn`, `revoked` | Taken back for good |
 | `mismatch` | For another project, agent version or tool set than in `Expected` |
 | `expired`, `not_yet_valid` | Outside its time: 90 days from the assessment, at most 365 |

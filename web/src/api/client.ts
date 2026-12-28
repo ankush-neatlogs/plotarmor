@@ -3,6 +3,7 @@ import type {
   ActionReceipt, Assessment, Certificate, ClaimReceipt, DriftReport, Event, Passport, RunResult,
   UnverifiedCertificate, Verification,
 } from "./types.ts";
+import type { Report } from "../lib/report.ts";
 
 export const EVENTS_PER_PAGE = 200; // the most that the service gives at once
 export const MOST = 200;
@@ -108,11 +109,11 @@ export const api = {
     send<Page<Event>>("GET", `/runs/${id(run)}/events`, { cursor, limit: EVENTS_PER_PAGE }, signal),
   result: (run: string, signal?: AbortSignal) => send<RunResult>("GET", `/runs/${id(run)}/result`, {}, signal),
   receipts: (run: string, signal?: AbortSignal) => send<Page<ClaimReceipt>>("GET", `/runs/${id(run)}/receipts`, {}, signal),
-  actions: (run: string, signal?: AbortSignal) =>
-    send<Page<ActionReceipt>>("GET", "/action-receipts", { run_id: run, limit: MOST }, signal),
+  actions: (signal?: AbortSignal) => send<Page<ActionReceipt>>("GET", "/action-receipts", { limit: MOST }, signal),
   assessments: (cursor: string | undefined, limit: number, signal?: AbortSignal) =>
     send<Page<Assessment>>("GET", "/assessments", { cursor, limit }, signal),
   assessment: (assessment: string, signal?: AbortSignal) => send<Assessment>("GET", `/assessments/${id(assessment)}`, {}, signal),
+  report: (assessment: string, signal?: AbortSignal) => send<Report>("GET", `/assessments/${id(assessment)}/report`, {}, signal),
   certificates: async (signal?: AbortSignal): Promise<Page<Certificate>> => {
     const page = await send<Page<UnverifiedCertificate>>("GET", "/certificates", { limit: MOST }, signal);
     return { ...page, records: page.records.map(read) };
