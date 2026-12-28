@@ -6,7 +6,7 @@
 
 const MAX_FILE_BYTES = 1024 * 1024; // the server's limit
 const MAX_REASONS = 4; // per group in the verdict; the rest are one click away
-const MAX_TOKENS = 24; // per action
+const MAX_TOKENS = 12; // per action, only for the times that were asked for
 
 const STATUS = {
   not_met: { label: "Failed", icon: "cross" },
@@ -154,8 +154,9 @@ function badge(entry, tone) {
 }
 
 // Beside an action, "Failed" would read as "the refund failed".
-function actionBadge(action) {
-  const words = { met: "As asked", not_met: action.surplus.length ? "Not as asked" : "Duplicated" };
+function actionBadge(action, run) {
+  if (action.lost) return badge({ label: "Not as asked", icon: "cross" }, "not_met");
+  const words = { met: "As asked", not_met: run.requests === null ? "Duplicated" : "Not as asked" };
   return badge({ ...STATUS[action.status], label: lookup(words, action.status, STATUS[action.status].label) }, action.status);
 }
 
@@ -224,38 +225,107 @@ function indexRun(run) {
   return records;
 }
 
-// The contract matches requests to effects in file order, so the effects of one action beyond
-// `requested` are the ones nobody asked for.
-function readActions(run, result) {
-  const order = new Map((run.effects || []).map((effect, i) => [effect.id, i]));
-  return result.actions.map((action) => {
-    const effects = [...action.effect_ids].sort((a, b) => order.get(a) - order.get(b));
-    const asked = action.requested === null ? null : count(action.requested);
-    return { ...action, effects, asked, surplus: asked === null ? [] : effects.slice(asked) };
-  });
+const recorded = (record, name) => Object.hasOwn(record, name) && record[name] !== null;
+
+// The same text for the same value, whatever the order of its keys.
+function canonical(value) {
+  if (typeof value !== "object") return value; // most values, and a run can hold thousands
+  return JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item) && !JSON.isRawJSON?.(item)
+      ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]))
+      : item,
+  );
 }
 
-// What was asked for but has no matching effect. `actions` only lists things that happened, so a
-// refund that never arrived would otherwise be invisible.
-function readUnfulfilled(run, actions) {
-  const rows = [];
-  for (const tool of new Set((run.requests || []).map((request) => request.tool))) {
-    const requests = run.requests.filter((request) => request.tool === tool);
-    if (!run.effects || !run.effects.some((effect) => effect.tool === tool)) {
-      for (const request of requests) {
-        rows.push({ tool, fields: request.fields, asked: count(request.count), known: Boolean(run.effects), requests: [request] });
-      }
-      continue;
-    }
-    const seen = actions.filter((action) => action.tool === tool);
-    if (seen.some((action) => action.asked === null)) continue;
-    const total = requests.reduce((sum, request) => sum + count(request.count), 0);
-    const gap = total - seen.reduce((sum, action) => sum + action.asked, 0);
-    if (gap > 0) {
-      rows.push({ tool, fields: requests.length === 1 ? requests[0].fields : null, asked: gap, known: true, requests });
+// Whether a request asks for this effect: "yes", "no", or "maybe" when a record lacks a field.
+function fit(request, effect, identity) {
+  if (request.tool !== effect.tool) return "no";
+  let sure =
+    identity.some((name) => Object.hasOwn(request.fields, name)) &&
+    identity.every((name) => recorded(effect.fields, name));
+  for (const [name, wanted] of Object.entries(request.fields)) {
+    if (wanted === null) sure = sure && !identity.includes(name);
+    else if (!recorded(effect.fields, name)) sure = false;
+    else if (canonical(wanted) !== canonical(effect.fields[name])) return "no";
+  }
+  return sure ? "yes" : "maybe";
+}
+
+// The engine decides how many effects of an action were asked for, and lists those first. It does
+// not say which request each one belongs to, or what never happened, so that is worked out here
+// with the contract's matching rule. Whatever the records do not settle stays unknown.
+function readActions(run, result) {
+  const effects = new Map((run.effects || []).map((effect) => [effect.id, effect]));
+  const identity = (tool) => lookup(run.policy.identity_fields, tool, []);
+  const actions = result.actions.map((action) => ({
+    ...action,
+    asked: action.effect_ids.slice(0, action.requested === null ? 0 : count(action.requested)),
+    unknown: [],
+    surplus: [],
+    lost: 0, // asked for, and did not happen
+    lostBy: [],
+    maybe: [], // open requests that may have asked for an unknown effect
+  }));
+
+  const supported = new Set(actions.flatMap((action) => action.asked));
+  const taken = new Set();
+  const rows = (run.requests || []).map((request) => ({
+    requests: [request],
+    tool: request.tool,
+    fields: request.fields,
+    asked: count(request.count),
+    done: [],
+  }));
+  const size = (row) => identity(row.tool).filter((name) => recorded(row.fields, name)).length;
+  for (const row of [...rows].sort((a, b) => size(b) - size(a))) {
+    for (const effect of run.effects || []) {
+      if (row.done.length === row.asked) break;
+      if (!supported.has(effect.id) || taken.has(effect.id)) continue;
+      if (fit(row.requests[0], effect, identity(row.tool)) !== "yes") continue;
+      row.done.push(effect.id);
+      taken.add(effect.id);
     }
   }
-  return rows;
+  const open = (row) => row.asked > row.done.length;
+
+  for (const action of actions) {
+    for (const id of action.effect_ids.slice(action.asked.length)) {
+      const unsettled =
+        action.requested === null ||
+        action.status === "not_assessed" ||
+        rows.some((row) => open(row) && fit(row.requests[0], effects.get(id), identity(row.tool)) === "maybe");
+      (unsettled ? action.unknown : action.surplus).push(id);
+    }
+  }
+
+  const unsettledTools = new Set(actions.filter((action) => action.unknown.length).map((action) => action.tool));
+  const unfulfilled = [];
+  for (const tool of new Set(rows.map((row) => row.tool))) {
+    const mine = rows.filter((row) => row.tool === tool);
+    const known = run.effects !== null && !unsettledTools.has(tool);
+    const done = [...supported].filter((id) => effects.get(id).tool === tool);
+    if (!done.every((id) => taken.has(id))) {
+      // The engine matched in a way this page cannot follow, so do not blame one request.
+      const asked = mine.reduce((sum, row) => sum + row.asked, 0);
+      const requests = mine.flatMap((row) => row.requests);
+      if (asked > done.length) unfulfilled.push({ requests, tool, fields: null, asked, done, known });
+      continue;
+    }
+    for (const row of mine.filter(open)) {
+      const homes = known
+        ? actions.filter((action) => row.done.some((id) => action.effect_ids.includes(id)))
+        : actions.filter((action) => action.unknown.some((id) => fit(row.requests[0], effects.get(id), identity(tool)) !== "no"));
+      if (!known && homes.length) {
+        for (const action of homes) action.maybe.push(row.requests[0]);
+      } else if (known && homes.length === 1) {
+        homes[0].lost += row.asked - row.done.length;
+        homes[0].lostBy.push(row.requests[0].id);
+      } else {
+        unfulfilled.push({ ...row, known });
+      }
+    }
+  }
+  return { actions, unfulfilled };
 }
 
 // --- Evidence ----------------------------------------------------------------------------------
@@ -305,30 +375,52 @@ function evidence(items, view) {
 
 function cause(view) {
   const { run, result, actions, unfulfilled } = view;
+  const happened = (action) => action.effect_ids.length;
   const extra = actions.filter((action) => action.surplus.length);
   if (extra.length) {
     const [first] = extra;
-    const asked = first.asked === 0 ? "never asked for" : `asked for ${times(first.asked)}`;
+    const tool = readable(first.tool);
     const more = extra.length - 1;
+    const n = first.surplus.length;
     return [
-      `${readable(first.tool)}: ${asked}, happened ${times(first.effects.length)}.`,
+      first.unknown.length || first.lost
+        ? `${tool}: ${n.toLocaleString("en-US")} of ${happened(first).toLocaleString("en-US")} ${n === 1 ? "was" : "were"} not asked for.`
+        : first.asked.length
+          ? `${tool}: asked for ${times(first.asked.length)}, happened ${times(happened(first))}.`
+          : `${tool}: happened ${times(happened(first))}, but no request asked for it.`,
       more > 0 && ` ${plural(more, "other action")} also happened more often than asked.`,
     ];
   }
   const lie = result.receipts.find((receipt) => receipt.label === "contradicted");
-  if (lie) return [`The agent said “`, el("bdi", null, lie.text), `” The records contradict it.`];
+  if (lie) return ["The records contradict what the agent said: “", el("bdi", null, lie.text), "”"];
   if (run.effects === null) {
     return ["What this run changed is unknown. It was never read back from the target system."];
   }
-  const lost = unfulfilled.find((row) => row.known);
-  if (lost) return [`${readable(lost.tool)}: asked for ${times(lost.asked)}, but it did not happen.`];
+  const short = [
+    ...actions
+      .filter((action) => action.lost)
+      .map((action) => ({ tool: action.tool, by: action.lostBy, asked: action.asked.length + action.lost, done: happened(action) })),
+    ...unfulfilled
+      .filter((row) => row.known)
+      .map((row) => ({ tool: row.tool, by: row.requests.map((request) => request.id), asked: row.asked, done: row.done.length })),
+  ];
+  if (short.length) {
+    const [first] = short;
+    const more = short.length - 1;
+    const which = run.requests.length > 1 ? ` for ${first.by.join(", ")}` : "";
+    return [
+      `${readable(first.tool)}${which}: asked for ${times(first.asked)}, `,
+      first.done ? `happened ${times(first.done)}.` : "but it did not happen.",
+      more > 0 && ` ${plural(more, "other request")} also fell short.`,
+    ];
+  }
   const bad = view.problems[0];
   const { cost_per_success_microusd: cost, limit_microusd: limit } = result.economics;
   if (bad?.check === "economics.cost_per_success" && bad.status === "not_met" && cost !== null && limit !== null) {
     return [`One successful outcome cost ${money(cost)}. The limit is ${money(limit)}.`];
   }
   if (bad) return [`${checkTitle(bad.check)}: ${bad.summary}`];
-  if (actions.length === 1) return [`${readable(actions[0].tool)}: asked for ${times(actions[0].asked)}, happened ${times(actions[0].effects.length)}.`];
+  if (actions.length === 1) return [`${readable(actions[0].tool)}: asked for ${times(actions[0].asked.length)}, happened ${times(happened(actions[0]))}.`];
   return ["Everything that was asked for happened, and nothing more."];
 }
 
@@ -428,12 +520,11 @@ function verdictPanel(view) {
 // --- Actions -----------------------------------------------------------------------------------
 
 function figure(name, value, tone) {
-  const known = value !== null;
   return el(
     "div",
-    { class: "figure", "data-tone": tone, "data-unknown": !known },
+    { class: "figure", "data-tone": tone, "data-words": typeof value !== "number" },
     el("dt", null, name),
-    el("dd", null, known ? value.toLocaleString("en-US") : "Unknown"),
+    el("dd", null, value === null ? "Unknown" : value.toLocaleString("en-US")),
   );
 }
 
@@ -447,19 +538,33 @@ function token(kind, title, lines) {
   );
 }
 
-function capped(items, draw) {
-  const rest = items.length - MAX_TOKENS;
-  return [items.slice(0, MAX_TOKENS).map(draw), rest > 0 && el("li", { class: "token" }, `and ${rest.toLocaleString("en-US")} more`)];
+const TOKEN_WORDS = { asked: "Asked for", surplus: "Not asked for", unknown: "Not known if asked for" };
+
+function effectToken(kind, id, view, identity = {}) {
+  const effect = view.records.get("effects").get(id);
+  const others = Object.fromEntries(Object.entries(effect.fields).filter(([name]) => !Object.hasOwn(identity, name)));
+  return token(kind, TOKEN_WORDS[kind], [
+    el("span", { class: "value" }, id),
+    Object.keys(others).length > 0 && fields(others),
+    effect.call_id === null ? "no recorded call" : `by call ${view.callNumber.get(effect.call_id)}`,
+    effect.idempotency_key === null ? "no key" : ["key ", el("span", { class: "value" }, effect.idempotency_key)],
+  ]);
+}
+
+// Only the times that were asked for are ever shortened. The others are what the user must see.
+function askedTokens(ids, view, identity) {
+  const rest = ids.length - MAX_TOKENS;
+  return [
+    ids.slice(0, MAX_TOKENS).map((id) => effectToken("asked", id, view, identity)),
+    rest > 0 && token("asked", `${rest.toLocaleString("en-US")} more, asked for`, []),
+  ];
 }
 
 function actionCard(action, view) {
   const effects = view.records.get("effects");
-  const surplus = new Set(action.surplus);
-  const where = (effect) =>
-    effect.call_id === null ? "no recorded call" : `by call ${view.callNumber.get(effect.call_id)}`;
-  const kind = (id) => (action.asked === null ? "unknown" : surplus.has(id) ? "surplus" : "asked");
-  const words = { asked: "Asked for", surplus: "Not asked for", unknown: "Not known if asked for" };
   const requests = (view.run.requests || []).filter((request) => request.tool === action.tool);
+  const asked = action.asked.length;
+  const askedFor = !action.unknown.length ? asked + action.lost : asked ? `${asked} or more` : null;
   return el(
     "li",
     { class: "action" },
@@ -467,35 +572,32 @@ function actionCard(action, view) {
       "div",
       { class: "action-head" },
       el("h3", null, readable(action.tool)),
-      actionBadge(action),
+      actionBadge(action, view.run),
       fields(action.identity),
     ),
     el(
       "dl",
       { class: "figures" },
-      figure("Asked for", action.asked),
-      figure("Happened", action.effects.length, surplus.size ? "not_met" : null),
+      figure("Asked for", askedFor),
+      figure("Happened", action.effect_ids.length, action.surplus.length || action.lost ? "not_met" : null),
     ),
     el(
       "ul",
-      { class: "tokens", "aria-label": "Each time it happened" },
-      capped(action.effects, (id) => {
-        const effect = effects.get(id);
-        return token(kind(id), words[kind(id)], [
-          el("span", { class: "value" }, id),
-          effect && where(effect),
-          effect && (effect.idempotency_key === null ? "no key" : ["key ", el("span", { class: "value" }, effect.idempotency_key)]),
-        ]);
-      }),
+      { class: "tokens", "aria-label": "Each time" },
+      askedTokens(action.asked, view, action.identity),
+      action.surplus.map((id) => effectToken("surplus", id, view, action.identity)),
+      action.unknown.map((id) => effectToken("unknown", id, view, action.identity)),
+      action.lost > 0 && token("lost", "Did not happen", [times(action.lost), `asked for by ${action.lostBy.join(", ")}`]),
     ),
+    action.maybe.length > 0 &&
+      missing(`The records do not settle whether ${action.maybe.map((request) => request.id).join(", ")} asked for this.`),
     disclosure({}, "Evidence for this action", () => [
       el("h4", null, "What happened, read back from the target system"),
       evidence(
-        action.effects.flatMap((id) => {
+        action.effect_ids.flatMap((id) => {
           const effect = effects.get(id);
-          if (!effect) return [];
           return [
-            ...Object.keys(action.identity).map((key) => ({ source: "effects", id, path: `fields.${key}`, value: effect.fields[key] })),
+            ...Object.entries(effect.fields).map(([name, value]) => ({ source: "effects", id, path: `fields.${name}`, value })),
             { source: "effects", id, path: "idempotency_key", value: effect.idempotency_key },
             { source: "effects", id, path: "call_id", value: effect.call_id },
           ];
@@ -518,7 +620,11 @@ const requestEvidence = (requests) =>
     ["source", "fields", "count"].map((path) => ({ source: "requests", id: request.id, path, value: request[path] })),
   );
 
-function unfulfilledCard(row, view) {
+// A request that no single action answers in full.
+function requestCard(row, view) {
+  const done = row.done.length;
+  const gap = row.asked - done;
+  const label = !row.known ? "Unknown" : done ? "Not as asked" : "Did not happen";
   return el(
     "li",
     { class: "action" },
@@ -526,16 +632,26 @@ function unfulfilledCard(row, view) {
       "div",
       { class: "action-head" },
       el("h3", null, readable(row.tool)),
-      badge(row.known ? { label: "Did not happen", icon: "cross" } : { label: "Unknown", icon: "question" }, row.known ? "not_met" : "not_assessed"),
-      row.fields ? fields(row.fields) : el("span", { class: "note" }, "Requests for this tool with no matching change"),
+      badge({ label, icon: row.known ? "cross" : "question" }, row.known ? "not_met" : "not_assessed"),
+      row.fields && fields(row.fields),
+      el("span", { class: "note" }, `asked for by ${row.requests.map((request) => request.id).join(", ")}`),
     ),
-    el("dl", { class: "figures" }, figure("Asked for", row.asked), figure("Happened", row.known ? 0 : null, "not_met")),
+    el(
+      "dl",
+      { class: "figures" },
+      figure("Asked for", row.asked),
+      figure("Happened", row.known ? done : done ? `${done} or more` : null, row.known ? "not_met" : null),
+    ),
     el(
       "ul",
-      { class: "tokens", "aria-label": "Each time it was asked for" },
+      { class: "tokens", "aria-label": "Each time" },
+      askedTokens(row.done, view),
       row.known
-        ? token("lost", "Did not happen", [row.asked > 1 && times(row.asked), "no matching change was read back"])
-        : token("absent", "Not known if it happened", [row.asked > 1 && times(row.asked), "changes were never read back"]),
+        ? token("lost", "Did not happen", [gap > 1 && times(gap), "no matching change was read back"])
+        : token("absent", "Not known if it happened", [
+            gap > 1 && times(gap),
+            view.run.effects === null ? "changes were never read back" : "the records do not settle it",
+          ]),
     ),
     disclosure({}, "Evidence for this request", () => evidence(requestEvidence(row.requests), view)),
   );
@@ -543,7 +659,7 @@ function unfulfilledCard(row, view) {
 
 function actionsPanel(view) {
   const { run, actions, unfulfilled } = view;
-  const cards = [...actions.map((action) => actionCard(action, view)), ...unfulfilled.map((row) => unfulfilledCard(row, view))];
+  const cards = [...actions.map((action) => actionCard(action, view)), ...unfulfilled.map((row) => requestCard(row, view))];
   return section(
     "actions",
     "Asked for and happened",
@@ -575,6 +691,12 @@ function relation(call, view) {
     );
   }
   return lines;
+}
+
+// Says beside an effect when nobody asked for it, or when that is not known.
+function askedMark(effect, view) {
+  if (view.surplus.has(effect.id)) return el("strong", { class: "alarm" }, " (not asked for)");
+  return view.unknown.has(effect.id) && " (not known if asked for)";
 }
 
 function faultLines(call, view, written) {
@@ -625,7 +747,7 @@ function callEvent(call, number, view) {
           { class: "wrote" },
           "Changed the target system: ",
           el("span", { class: "value" }, effect.id),
-          view.surplus.has(effect.id) && el("strong", { class: "alarm" }, " (not asked for)"),
+          askedMark(effect, view),
         ),
       ),
       faultLines(call, view, written),
@@ -667,7 +789,7 @@ function eventsPanel(view) {
       el("h3", null, "Changes with no recorded call"),
       el("ul", { class: "steps" }, loose.map((effect) =>
         el("li", null, el("span", { class: "value" }, effect.id), " ", fields(effect.fields),
-          view.surplus.has(effect.id) && el("strong", { class: "alarm" }, " (not asked for)")),
+          askedMark(effect, view)),
       )),
     ],
   );
@@ -765,11 +887,11 @@ function costPanel(view) {
   const finding = view.result.findings.find((item) => item.check === "economics.cost_per_success");
   const total = cost.total_microusd === null ? null : count(cost.total_microusd);
   // The contract counts duplicates as 0 when there is nothing to compare with. That is not a zero.
-  const blind = view.run.requests === null || view.run.effects === null;
+  const blind = total !== null && (view.run.requests === null || view.run.effects === null || view.unknown.size > 0);
   const parts = [
     ["useful", "Useful", cost.useful_microusd],
     ["retry", "Retry", cost.retry_microusd],
-    ["duplicate", "Duplicate", blind ? null : cost.duplicate_microusd],
+    ["duplicate", "Duplicate", blind && count(cost.duplicate_microusd) === 0 ? null : cost.duplicate_microusd],
     ["fallback", "Fallback", cost.fallback_microusd],
   ];
   return section(
@@ -806,7 +928,7 @@ function costPanel(view) {
       ),
     ),
     total === null && missing(view.run.usage === null ? "Usage was not recorded." : "The usage list is empty."),
-    total !== null && blind && el("p", { class: "note" }, "Duplicates cannot be told apart here. Their cost, if any, is inside the other parts."),
+    blind && el("p", { class: "note" }, "Not every duplicate can be told apart here. Its cost, if any, is inside the other parts."),
     finding && el("p", null, statusBadge(finding.status), " ", jump(finding.anchor, "See the cost check")),
   );
 }
@@ -912,10 +1034,10 @@ function showReport(data) {
       .filter((finding) => !["met", "not_applicable"].includes(finding.status))
       // Required first, then failures, then checks on the whole run before checks on one tool.
       .sort((a, b) => b.required - a.required || rank.indexOf(a.status) - rank.indexOf(b.status) || Boolean(a.subject) - Boolean(b.subject)),
-    actions: readActions(run, result),
+    ...readActions(run, result),
   };
   view.surplus = new Set(view.actions.flatMap((action) => action.surplus));
-  view.unfulfilled = readUnfulfilled(run, view.actions);
+  view.unknown = new Set(view.actions.flatMap((action) => action.unknown));
   byId("report").replaceChildren(
     verdictPanel(view),
     actionsPanel(view),

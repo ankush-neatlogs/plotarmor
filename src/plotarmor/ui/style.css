@@ -240,13 +240,13 @@ bdi, .value, .cause { unicode-bidi: isolate; }
 .action:last-child { padding-bottom: 0; }
 .action-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
 .action-head h3 { font-size: 1.125rem; }
-.action > details { grid-column: 1 / -1; }
+.action > details, .action > .missing { grid-column: 1 / -1; }
 
 .figures { display: flex; gap: 1.5rem; }
 .figure dt { color: var(--soft); font-size: 0.875rem; }
 .figure dd { margin-top: 0.5rem; font: 700 3.25rem/1 var(--display); }
 .figure[data-tone="not_met"] dd { color: var(--not_met); }
-.figure[data-unknown] dd { color: var(--ink); font-size: 1.75rem; }
+.figure[data-words] dd { color: var(--ink); font-size: 1.75rem; }
 
 .tokens { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .token {
