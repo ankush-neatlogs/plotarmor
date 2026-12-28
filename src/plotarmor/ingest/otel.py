@@ -227,6 +227,22 @@ def _first_attr(attrs: dict[str, Any], *names: str) -> tuple[str | None, Any]:
     return None, None
 
 
+def _payload_marked(attrs: dict[str, Any], names: tuple[str, ...]) -> bool:
+    for name in names:
+        if name not in attrs:
+            continue
+        value = attrs[name]
+        if contains_clipped_marker(value):
+            return True
+        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+            try:
+                if contains_clipped_marker(loads(value)):
+                    return True
+            except ContractError:
+                pass  # The payload parser reports invalid JSON on the selected span.
+    return False
+
+
 def _event_attrs(event: Any, ref: Ref, col: Collector) -> dict[str, Any]:
     if not isinstance(event, dict):
         col.problem("malformed_event", "span event must be an object", ref)
@@ -254,18 +270,19 @@ class _SpanEntry:
     end_ms: int | None = None
     clipped: bool = False
 
-    def copy_order(self) -> tuple[bool, bool, str]:
+    def clipped_payloads(self) -> tuple[bool, bool]:
+        # Check every supported alias, both as raw text and as parsed JSON.
+        if self.clipped:
+            return True, True
+        return (
+            _payload_marked(self.attrs, _ARGUMENT_KEYS),
+            _payload_marked(self.attrs, _RESULT_KEYS),
+        )
+
+    def copy_order(self) -> tuple[bool, int, str]:
         # Keep the less complete evidence with its own source, never a flag from a different copy.
-        for keys in (_ARGUMENT_KEYS, _RESULT_KEYS):
-            _, value = _first_attr(self.attrs, *keys)
-            if isinstance(value, str) and "\\" in value and value.lstrip().startswith(("{", "[")):
-                try:
-                    value = loads(value)
-                except ContractError:
-                    pass  # The payload parser reports invalid JSON on the selected span.
-            if contains_clipped_marker(value):
-                return not self.clipped, False, self.signature
-        return not self.clipped, True, self.signature
+        args, result = self.clipped_payloads()
+        return not self.clipped, -(int(args) + int(result)), self.signature
 
 
 def _time_field(span: dict[str, Any], names: tuple[str, ...], ref: Ref, col: Collector) -> int | None:
@@ -718,6 +735,18 @@ def read_otel(source: SourceText, context: Any) -> Collector:
         if len(group) > 1:
             group.sort(key=_SpanEntry.copy_order)
         first = group[0]
+        if len(group) > 1:
+            needed_args = any(item.clipped_payloads()[0] for item in group)
+            needed_result = any(item.clipped_payloads()[1] for item in group)
+            kept_args, kept_result = first.clipped_payloads()
+            if (needed_args and not kept_args) or (needed_result and not kept_result):
+                for item in group:
+                    col.problem(
+                        "conflicting_duplicate_span",
+                        "span copies have clipped evidence in different tool payloads; no copy is imported",
+                        item.ref,
+                    )
+                continue
         entries.append(first)
         for extra in group[1:]:
             if extra.signature == first.signature:

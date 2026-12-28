@@ -569,6 +569,65 @@ class MissingAndDamageTest(unittest.TestCase):
                     self.assertEqual(call.source_ref.sha256, digest)
                     self.assertEqual(reply.source_ref.sha256, digest)
 
+    def test_duplicate_spans_keep_the_copy_with_more_clipped_payloads(self) -> None:
+        marker = '{"z":"[clipped]"}'
+        args_only = tool_span("s1", arguments=marker)
+        both = tool_span("s1", arguments=marker, result=marker)
+        digest = hashlib.sha256(json.dumps(both).encode()).hexdigest()
+        for spans in ([args_only, both], [both, args_only]):
+            result = read(otel(spans), context("span.json"))
+            self.assertIn("conflicting_duplicate_span", codes(result))
+            self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
+            _, call, reply = result.events
+            self.assertEqual(call.body.arguments.state, PayloadState.CLIPPED)
+            self.assertEqual(reply.body.result.state, PayloadState.CLIPPED)
+            self.assertEqual(call.source_ref.sha256, digest)
+            self.assertEqual(reply.source_ref.sha256, digest)
+
+    def test_duplicate_spans_detect_clipped_marker_hidden_from_parsed_limit(self) -> None:
+        complete = tool_span("s1")
+        hidden = tool_span("s1", result=json.dumps({"z": [0] * 200 + ["\n[clipped]"]}))
+        digest = hashlib.sha256(json.dumps(hidden).encode()).hexdigest()
+        for spans in ([complete, hidden], [hidden, complete]):
+            result = read(otel(spans), context("span.json"))
+            self.assertIn("conflicting_duplicate_span", codes(result))
+            self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
+            _, call, reply = result.events
+            self.assertEqual(call.body.arguments.state, PayloadState.COMPLETE)
+            self.assertEqual(reply.body.result.state, PayloadState.CLIPPED)
+            self.assertEqual(reply.source_ref.sha256, digest)
+
+    def test_duplicate_spans_check_raw_and_parsed_markers_on_supported_aliases(self) -> None:
+        complete = tool_span("s1")
+        for result in ('{"zzz":"[clipped]"}', r'{"zzz":"\u005bclipped]"}'):
+            clipped = span(
+                "s1",
+                [
+                    attr("gen_ai.operation.name", "execute_tool"),
+                    attr("gen_ai.tool.name", "refund"),
+                    attr("gen_ai.tool.call.id", "call-1"),
+                    attr("gen_ai.tool.arguments", '{"order":"o1"}'),
+                    attr("gen_ai.tool.result", result),
+                ],
+            )
+            digest = hashlib.sha256(json.dumps(clipped).encode()).hexdigest()
+            for spans in ([complete, clipped], [clipped, complete]):
+                with self.subTest(result=result, first=spans[0] is clipped):
+                    result_data = read(otel(spans), context("span.json"))
+                    self.assertIn("conflicting_duplicate_span", codes(result_data))
+                    _, call, reply = result_data.events
+                    self.assertEqual(reply.body.result.state, PayloadState.CLIPPED)
+                    self.assertEqual(reply.source_ref.sha256, digest)
+
+    def test_duplicate_spans_with_disjoint_clipped_payloads_are_refused(self) -> None:
+        args_clipped = tool_span("s1", arguments='{"z":"[clipped]"}')
+        result_clipped = tool_span("s1", result='{"z":"[clipped]"}')
+        for spans in ([args_clipped, result_clipped], [result_clipped, args_clipped]):
+            result = read(otel(spans), context("span.json"))
+            self.assertIn("conflicting_duplicate_span", codes(result))
+            self.assertNotIn("tool_call", kinds(result))
+            self.assertNotIn("tool_result", kinds(result))
+
     def test_conflicting_duplicate_spans_choose_the_same_content_in_either_order(self) -> None:
         first = tool_span("s1", call_id="call-1", arguments='{"order":"aaa"}')
         second = tool_span("s1", call_id="call-1", arguments='{"order":"zzz"}')
