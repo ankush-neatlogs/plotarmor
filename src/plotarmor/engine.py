@@ -147,22 +147,20 @@ def _read_back(facts: Facts, call: Call) -> tuple[Part, Effect | None]:
         summary = f"{said} and wrote {show(effect_id)}, but {effect.tool} made that record."
         return Part(Status.INCONCLUSIVE, summary, evidence), effect
     differs = []
-    for name, value in result.items():
-        if name == "effect_id":
-            continue
-        evidence += facts.cite(Source.CALLS, call.id, f"result.{name}")
-        if name in effect.fields:
+    for part, verb, values in (("arguments", "asked for", call.arguments), ("result", "reports", result)):
+        for name, value in values.items():
+            if name not in effect.fields:
+                continue  # the target system does not record this, so there is nothing to compare
+            evidence += facts.cite(Source.CALLS, call.id, f"{part}.{name}")
             evidence += facts.cite(Source.EFFECTS, effect.id, f"fields.{name}")
-        else:
-            evidence += facts.cite(Source.EFFECTS, effect.id, "fields")
-        if name not in effect.fields or not same(value, effect.fields[name]):
-            differs.append(name)
-    if not differs:
-        return Part(Status.MET, "", evidence), effect
-    name = differs[0]
-    found = f"has {show(effect.fields[name])}" if name in effect.fields else "does not have it"
-    summary = f"{show(call.id)} reports {name} {show(result[name])}, but {show(effect.id)} {found}."
-    return Part(Status.INCONCLUSIVE, summary, evidence), effect
+            if not same(value, effect.fields[name]):
+                differs.append(
+                    f"{show(call.id)} {verb} {name} {show(value)}, "
+                    f"but {show(effect.id)} has {show(effect.fields[name])}."
+                )
+    if differs:
+        return Part(Status.INCONCLUSIVE, differs[0], unique(evidence)), effect
+    return Part(Status.MET, "", unique(evidence)), effect
 
 
 # --- Receipts --------------------------------------------------------------------------------

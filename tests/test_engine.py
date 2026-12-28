@@ -336,6 +336,7 @@ class DuplicateTest(EngineTest):
         data["requests"] = [request(1, order_id="order-100"), request(2, **REFUND)]
         data["effects"][1]["fields"] = REFUND | {"amount_minor": 700}
         data["calls"][1]["result"]["amount_minor"] = 700
+        data["calls"][1]["arguments"] = REFUND | {"amount_minor": 700}
         self.duplicates(data, "met", [(1, 1, "met"), (1, 1, "met")], "All 2 recorded writes")
 
     def test_request_field_outside_the_identity_still_counts(self) -> None:
@@ -406,7 +407,6 @@ class ReadbackTest(EngineTest):
             ({"effect_id": None}, "does not say which record"),
             (REFUND, "does not say which record"),
             ({"effect_id": "refund-1", "amount_minor": 1}, "amount_minor 1, but refund-1 has 5000"),
-            ({"effect_id": "refund-1", "state": "sent"}, "state sent, but refund-1 does not have it"),
         ]
         for value, text in cases:
             with self.subTest(text):
@@ -416,6 +416,21 @@ class ReadbackTest(EngineTest):
                 self.assertEqual(result.verdict, "BLOCK")
                 self.assertEqual(result.receipts[0].label, "unproven")
                 self.finding(result, CLAIMS, "inconclusive")
+
+    def test_result_field_the_target_does_not_record_is_not_a_conflict(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = {"effect_id": "refund-1", "state": "sent"}
+        self.assertEqual(self.readback(data, "met").verdict, "PASS")
+
+    def test_target_wrote_another_amount_than_the_call_asked_for(self) -> None:
+        # The request names no amount and the result does not echo one, so only this check sees it.
+        data = run_dict()
+        data["requests"][0]["fields"] = {"order_id": "order-100"}
+        data["calls"][0]["result"] = {"effect_id": "refund-1"}
+        data["effects"][0]["fields"] = REFUND | {"amount_minor": 9000}
+        data["claims"][0]["asserts"] = {}
+        text = "call-1 asked for amount_minor 5000, but refund-1 has 9000"
+        self.assertEqual(self.readback(data, "inconclusive", text).verdict, "BLOCK")
 
     def test_effect_of_another_tool(self) -> None:
         data = run_dict()

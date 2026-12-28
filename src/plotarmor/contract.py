@@ -95,6 +95,9 @@ CHECKS: dict[str, bool] = {
 # Every result reports these once. toolcert checks are reported once per tool the run used.
 RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
 
+# Deeper data overflows the stack when it is copied or hashed.
+MAX_DEPTH = 100
+
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
@@ -223,7 +226,14 @@ class Run:
 
     @classmethod
     def from_dict(cls, data: Any) -> Run:
-        return _parse_run(data)
+        _check_depth(data)
+        run = _parse_run(data)
+        try:
+            run.sha256()
+        except UnicodeEncodeError as exc:
+            # JSON can escape half of a surrogate pair, which has no UTF-8 form and so no hash.
+            raise ContractError("run", "contains text that is not valid Unicode") from exc
+        return run
 
     def to_dict(self) -> dict[str, Any]:
         return _plain(self)
@@ -406,6 +416,20 @@ def _resolve(run: dict[str, Any], item: Evidence, where: str) -> Any:
         else:
             raise ContractError(f"{where}.path", f"{item.path!r} is not in the record")
     return node
+
+
+def _check_depth(data: Any) -> None:
+    level = [data]
+    for _ in range(MAX_DEPTH):
+        level = [
+            child
+            for node in level
+            if isinstance(node, (dict, list))
+            for child in (node.values() if isinstance(node, dict) else node)
+        ]
+        if not level:
+            return
+    raise ContractError("json", f"is nested more than {MAX_DEPTH} levels deep")
 
 
 def _obj(value: Any, where: str, cls: type) -> dict[str, Any]:

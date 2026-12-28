@@ -18,7 +18,6 @@ from plotarmor import engine, fixtures
 from plotarmor.contract import ContractError, Run, loads
 
 MAX_BODY_BYTES = 1024 * 1024
-MAX_DEPTH = 100
 
 JSON_TYPE = "application/json; charset=utf-8"
 # The only files that can be served. A request path is looked up here and never joined to a folder.
@@ -32,27 +31,7 @@ _HOST = re.compile(r"(?:\[([^\[\]]+)\]|([^:\[\]]+))(?::[0-9]{1,5})?")
 
 def parse_run(raw: bytes) -> Run:
     """Read a run from untrusted bytes. Raises ContractError for anything that is not a valid run."""
-    data = loads(raw)
-    # Without a limit, deep nesting passes loads() and then overflows the stack in the engine.
-    level = [data]
-    for _ in range(MAX_DEPTH):
-        level = [
-            child
-            for node in level
-            if isinstance(node, (dict, list))
-            for child in (node.values() if isinstance(node, dict) else node)
-        ]
-        if not level:
-            break
-    else:
-        raise ContractError("json", f"is nested more than {MAX_DEPTH} levels deep")
-    run = Run.from_dict(data)
-    try:
-        run.sha256()
-    except UnicodeEncodeError as exc:
-        # JSON can escape half of a surrogate pair, which has no UTF-8 form and so no hash.
-        raise ContractError("run", "contains text that is not valid Unicode") from exc
-    return run
+    return Run.from_dict(loads(raw))
 
 
 def is_loopback(host: str) -> bool:

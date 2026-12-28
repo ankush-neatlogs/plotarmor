@@ -89,6 +89,15 @@ class RunTest(unittest.TestCase):
         data["effects"] *= 2
         self.rejects("run.effects", data)
 
+    def test_rejects_data_that_cannot_be_hashed(self) -> None:
+        self.rejects("run", run_dict() | {"title": "\ud800"})
+        deep: Any = 1
+        for _ in range(500):
+            deep = [deep]
+        data = run_dict()
+        data["calls"][0]["arguments"]["order_id"] = deep
+        self.rejects("json", data)
+
     def test_loads_refuses_ambiguous_json(self) -> None:
         for text in ('{"a":1,"a":2}', '{"a":NaN}', "{", "[" * 200_000):
             with self.subTest(text[:12]), self.assertRaises(ContractError):
