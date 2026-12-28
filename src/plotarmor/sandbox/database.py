@@ -132,7 +132,6 @@ class DatabasePack(Pack):
                 "table": table,
                 "where": stable_json(where),
                 "values": stable_json(values),
-                "updated_ids": updated_ids,
             }
             self._record(f"update-{len(self._ledger) + 1}", "update_row", fields, result)
         return result
@@ -192,7 +191,7 @@ class DatabasePack(Pack):
             deleted_ids = [row["id"] for row in deleted]
             if deleted_ids:
                 self._tables[table] = [row for row in rows if not self._matches(row, where)]
-                fields = {"table": table, "where": stable_json(where), "deleted_ids": deleted_ids}
+                fields = {"table": table, "where": stable_json(where)}
                 self._record(f"delete-{len(self._ledger) + 1}", "delete_row", fields, {"deleted_ids": deleted_ids})
             return {"deleted_ids": deleted_ids}
 

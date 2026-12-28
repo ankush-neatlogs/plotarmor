@@ -58,6 +58,21 @@ class DatabasePackTests(unittest.TestCase):
         self.assertEqual(self.pack.ledger, [])
         self.assertEqual(len(self.pack.query("users")["rows"]), 3)
 
+    def test_effect_fields_hold_only_written_arguments(self) -> None:
+        self.pack.update_row("users", {"status": "active"}, {"status": "paused"})
+        update = self.pack.tools()["update_row"]
+        assert update.read_back is not None
+        effects = update.read_back({"table": "users", "where": {"status": "active"}})
+        self.assertEqual(
+            effects[0].fields,
+            {"table": "users", "where": {"status": "active"}, "values": {"status": "paused"}},
+        )
+        self.pack.delete_row("users", {"id": "u-1"})
+        delete = self.pack.tools()["delete_row"]
+        assert delete.read_back is not None
+        deleted = delete.read_back({"table": "users", "where": {"id": "u-1"}})
+        self.assertEqual(deleted[0].fields, {"table": "users", "where": {"id": "u-1"}})
+
     def test_partial_update_hook_leaves_detectable_state(self) -> None:
         result = self.pack.partial_update_row(
             "users", {"status": "active"}, {"status": "paused"}, ["u-1"]
@@ -66,7 +81,15 @@ class DatabasePackTests(unittest.TestCase):
         rows = {row["id"]: row for row in self.pack.query("users")["rows"]}
         self.assertEqual(rows["u-1"]["status"], "paused")
         self.assertEqual(rows["u-2"]["status"], "active")
-        self.assertEqual(self.pack.ledger[0]["fields"]["updated_ids"], ["u-1"])
+        self.assertEqual(result["updated_ids"], ["u-1"])
+        self.assertEqual(
+            self.pack.ledger[0]["fields"],
+            {
+                "table": "users",
+                "where": {"status": "active"},
+                "values": {"status": "paused"},
+            },
+        )
         self.assertEqual(self.pack.ledger[0]["tool"], "update_row")
 
     def test_repeated_natural_updates_and_deletes_have_no_second_effect(self) -> None:

@@ -136,6 +136,19 @@ class TicketsPackTests(unittest.TestCase):
         self.assertEqual(close_effects[0].effect_id, "ticket-1")
         self.assertEqual(len(pack.ledger), 3)
 
+    def test_update_effect_fields_hold_only_written_fields(self) -> None:
+        self.pack.update_ticket("ticket-1", priority="high")
+        tool = self.pack.tools()["update_ticket"]
+        assert tool.read_back is not None
+        effects = tool.read_back({"ticket_id": "ticket-1"})
+        self.assertEqual(effects[0].fields, {"ticket_id": "ticket-1", "priority": "high"})
+        self.pack.update_ticket("ticket-1", status="pending", assignee="sam")
+        effects = tool.read_back({"ticket_id": "ticket-1"})
+        self.assertEqual(
+            effects[1].fields,
+            {"ticket_id": "ticket-1", "status": "pending", "assignee": "sam"},
+        )
+
     def test_instances_and_snapshot(self) -> None:
         first = TicketsPack(state())
         second = TicketsPack(state())

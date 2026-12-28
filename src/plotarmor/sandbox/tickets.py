@@ -175,12 +175,7 @@ class TicketsPack(Pack):
             changed = any(ticket.get(key) != value for key, value in changes.items())
             if changed:
                 ticket.update(changes)
-                fields = {
-                    "ticket_id": ticket_id,
-                    "status": ticket["status"],
-                    "priority": ticket["priority"],
-                    "assignee": ticket["assignee"],
-                }
+                fields = {"ticket_id": ticket_id, **changes}
                 self._record(f"update-{len(self._ledger) + 1}", "update_ticket", fields, ticket)
             return stable_json(ticket)
 
