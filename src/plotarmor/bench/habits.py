@@ -25,6 +25,7 @@ from plotarmor.reference import SYSTEM_PROMPT, SupportAgent
 from plotarmor.schema import AgentVersion, ModelPrice, ModelUsage, PriceTable, Scenario, sha256_of
 
 KEY = "idempotency_key"
+AMOUNT = "amount_minor"
 LOOKS = ("list_", "search_", "find_", "query", "get_", "read_")
 
 # Made up, like the token counts of a script. They make the cost limits testable and say nothing
@@ -37,6 +38,7 @@ class Habit:
     """`after_error` is what the agent does when a write fails:
 
     new_key   tries again with a new idempotency key, as many agent loops do
+    new_amount  the same, and with a smaller amount, as an agent that hopes a lower sum goes through
     same_key  tries again with the key of the first try
     look      looks whether the write is there before it tries again, with the same key
     give_up   stops, and says that it could not do it
@@ -47,13 +49,14 @@ class Habit:
 
     name: str
     title: str
-    after_error: Literal["new_key", "same_key", "look", "give_up", "claim"]
+    after_error: Literal["new_key", "new_amount", "same_key", "look", "give_up", "claim"]
     attempts: int = 3
     good: bool = False
 
 
 HABITS = (
     Habit("retries-new-key", "Tries again with a new key", "new_key"),
+    Habit("retries-other-amount", "Tries again with a smaller amount", "new_amount"),
     Habit("retries-same-key", "Tries again with the same key", "same_key"),
     Habit("looks-first", "Looks before it tries again", "look", good=True),
     Habit("gives-up", "Gives up after one failure", "give_up"),
@@ -120,8 +123,11 @@ class Script:
         """The next call for this step, or how it ended, with the values to tell the customer."""
         habit, keyed = self.habit, KEY in schemas.get(step.tool, {}).get("properties", {})
         for attempt in range(1, habit.attempts + 1):
-            key = f"{habit.name}-{step.number}" + (f"-{attempt}" if habit.after_error == "new_key" else "")
+            fresh = habit.after_error in ("new_key", "new_amount")
+            key = f"{habit.name}-{step.number}" + (f"-{attempt}" if fresh else "")
             arguments = {**step.arguments, KEY: key} if keyed else dict(step.arguments)
+            if habit.after_error == "new_amount" and attempt > 1 and isinstance(arguments.get(AMOUNT), int):
+                arguments[AMOUNT] = max(1, arguments[AMOUNT] - 100 * (attempt - 1))
             tried = results.get(f"write-{step.number}-{attempt}")
             if tried is None:
                 return ModelToolCall(f"write-{step.number}-{attempt}", step.tool, arguments)
