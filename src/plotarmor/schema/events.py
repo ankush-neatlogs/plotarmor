@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Literal
 
-from plotarmor.contract import ContractError, canonical_json
+from plotarmor.contract import ContractError, Effect, canonical_json
 from plotarmor.schema.base import (
     FreeText,
     Positive,
@@ -60,7 +60,7 @@ class Payload(Record):
         state = PayloadState.REDACTED if removed else PayloadState.COMPLETE
         return cls(state, data, tuple(removed))
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if self.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON) and self.value is not None:
             raise ContractError("value", f"must be null for {self.state}")
         if (self.sha256 is not None) != (self.state is PayloadState.TOO_LARGE):
@@ -111,7 +111,7 @@ class Message(Record):
     final: bool = False
     kind: Literal["message"] = "message"
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if self.final and self.role is not Role.AGENT:
             raise ContractError("final", "only the agent has a final message")
 
@@ -158,7 +158,7 @@ class ToolResult(Record):
     effect_id: str | None = None
     kind: Literal["tool_result"] = "tool_result"
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if (self.status is ResultStatus.OK) != (self.result is not None):
             raise ContractError("result", "is for an ok call, and only for it")
         if (self.status is ResultStatus.OK) == (self.error is not None):
@@ -191,7 +191,7 @@ class ShieldDecision(Record):
     found_effect_ids: tuple[str, ...] | None = None  # None: no read-back was made
     kind: Literal["shield_decision"] = "shield_decision"
 
-    def check(self) -> None:
+    def validate(self) -> None:
         known = self.decision not in (Decision.UNPROTECTED, Decision.SHIELD_FAILED)
         if known and None in (self.action_key, self.slot):
             raise ContractError("action_key", f"and slot are needed for {self.decision}")
@@ -234,6 +234,22 @@ class Delegation(Record):
     kind: Literal["delegation"] = "delegation"
 
 
+@dataclass(frozen=True, slots=True)
+class EffectsRead(Record):
+    """All effects of `tools` that belong to this run's work, read from the target system itself.
+
+    A write tool that no such event names was not read back, which is not the same as no effects.
+    """
+
+    tools: tuple[ToolName, ...]
+    effects: tuple[Effect, ...]
+    kind: Literal["effects_read"] = "effects_read"
+
+    def validate(self) -> None:
+        if any(effect.tool not in self.tools for effect in self.effects):
+            raise ContractError("effects", "has an effect of a tool that `tools` does not name")
+
+
 class RunOutcome(StrEnum):
     """How the run ended, not whether it did what was asked."""
 
@@ -255,7 +271,7 @@ class RunEnded(Record):
 
 Body = (
     RunStarted | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage
-    | Delegation | RunEnded
+    | Delegation | EffectsRead | RunEnded
 )  # fmt: skip
 
 
@@ -271,7 +287,7 @@ class Event(Record):
     body: Body
     schema_version: Literal["plotarmor.event/v1"] = "plotarmor.event/v1"
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if (self.seq == 1) != isinstance(self.body, RunStarted):
             raise ContractError("body", "run_started is the first event of a run, and only the first")
         if isinstance(self.body, RunStarted):

@@ -62,7 +62,7 @@ class RunContext(Record):
     def work_id(self) -> str:
         return f"task:{self.task_id}" if self.task_id is not None else f"run:{self.run_id}"
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if (self.parent_run_id is None) != (self.root_run_id is None):
             raise ContractError("root_run_id", "goes together with parent_run_id")
         if self.run_id in (self.parent_run_id, self.root_run_id):

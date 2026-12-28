@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExternalAction",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "org_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "work_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "tool": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "content": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "allowed": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.action/v1"
+      ]
+    }
+  },
+  "required": [
+    "org_id",
+    "project_id",
+    "work_id",
+    "tool",
+    "identity",
+    "content"
+  ]
+}
