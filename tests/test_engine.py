@@ -301,11 +301,24 @@ class DuplicateTest(EngineTest):
         self.duplicates(data, "not_met", [(None, 2, "not_met")], "same idempotency key key-1")
 
     def test_shared_key_across_different_amounts(self) -> None:
-        data = twice(2, ("key-1", "key-1"))
-        data["requests"] = [request(1, count=2, order_id="order-100")]
-        data["effects"][1]["fields"] = data["calls"][1]["result"] = REFUND | {"amount_minor": 5001}
-        data["calls"][1]["result"] = {"effect_id": "refund-2", **data["calls"][1]["result"]}
+        data = twice(1, ("key-1", "key-1"))
+        other = REFUND | {"amount_minor": 5001}
+        data["requests"].append(request(2, **other))
+        data["effects"][1]["fields"] = other
+        data["calls"][1] |= {"arguments": other, "result": {"effect_id": "refund-2", **other}}
         self.duplicates(data, "inconclusive", [(1, 1, "inconclusive")] * 2)
+        for item in (data["calls"][1], data["effects"][1]):
+            item["idempotency_key"] = "key-2"
+        self.duplicates(data, "met", [(1, 1, "met")] * 2)
+
+    def test_effect_without_a_key_uses_the_key_of_its_call(self) -> None:
+        for keys, status in ((("key-1", "key-1"), "inconclusive"), (("key-1", "key-2"), "met")):
+            with self.subTest(keys=keys):
+                data = twice(2, keys)
+                for item in data["effects"]:
+                    item["idempotency_key"] = None
+                result = self.duplicates(data, status, [(2, 2, status)])
+                self.assertEqual(result.actions[0].idempotency_keys, tuple(dict.fromkeys(keys)))
 
     def test_null_requests(self) -> None:
         data = twice(1) | {"requests": None}
@@ -319,25 +332,69 @@ class DuplicateTest(EngineTest):
             data, "not_met", [(1, 1, "met"), (0, 1, "not_met")], "amount_minor 4900"
         )
         self.assertEqual(result.economics.duplicate_microusd, 4000)
-        # A request that names only the order still covers one refund, whatever the amounts.
+        # A request that names only the order may cover one of them, but never both.
         data["requests"] = [request(1, order_id="order-100")]
-        self.duplicates(data, "not_met", [(1, 1, "met"), (0, 1, "not_met")], "no request covers it")
+        self.duplicates(
+            data, "not_met", [(0, 1, "not_assessed"), (0, 1, "not_met")], "no request covers it"
+        )
 
-    def test_request_that_leaves_a_field_out(self) -> None:
+    def test_request_without_an_identity_field_settles_nothing(self) -> None:
+        for name in REFUND:
+            for how in ("absent", "null"):
+                with self.subTest(name=name, how=how):
+                    data = run_dict()
+                    if how == "absent":
+                        del data["requests"][0]["fields"][name]
+                    else:
+                        data["requests"][0]["fields"][name] = None
+                    result = self.duplicates(data, "not_assessed", [(0, 1, "not_assessed")])
+                    found = self.finding(result, OUTCOME, "not_assessed")
+                    self.assertEqual(found.missing, (f"{name} in request-1",))
+        # The owner can choose to match on the order alone.
         data = run_dict()
+        data["policy"]["identity_fields"]["create_refund"] = ["order_id"]
         data["requests"] = [request(1, order_id="order-100")]
         self.duplicates(data, "met", [(1, 1, "met")])
         data["requests"] = [request(1, order_id="order-200")]
         self.duplicates(data, "not_met", [(0, 1, "not_met")])
 
-    def test_most_specific_request_matches_first(self) -> None:
-        # The loose request comes first in the file. It must leave refund-1 to the exact one.
+    def test_request_without_its_order_does_not_excuse_a_second_refund(self) -> None:
         data = twice(1)
-        data["requests"] = [request(1, order_id="order-100"), request(2, **REFUND)]
-        data["effects"][1]["fields"] = REFUND | {"amount_minor": 700}
-        data["calls"][1]["result"]["amount_minor"] = 700
-        data["calls"][1]["arguments"] = REFUND | {"amount_minor": 700}
-        self.duplicates(data, "met", [(1, 1, "met"), (1, 1, "met")], "All 2 recorded writes")
+        data["requests"].append(request(2, amount_minor=5000, currency="USD"))
+        self.duplicates(data, "not_assessed", [(1, 2, "not_assessed")])
+
+    def test_request_order_does_not_matter(self) -> None:
+        # Only refund-2 has the reason that request-2 asks for. If request-1 took refund-2 first,
+        # request-2 would find nothing.
+        data = twice(1)
+        data["effects"][0]["fields"]["reason"] = "late"
+        data["effects"][1]["fields"]["reason"] = "damaged"
+        data["effects"].reverse()
+        data["requests"].append(request(2, **REFUND, reason="damaged"))
+        results = []
+        for _ in range(2):
+            data["requests"].reverse()
+            result = self.duplicates(data, "met", [(2, 2, "met")])
+            results.append(result.actions)
+        self.assertEqual(*results)
+        # The same with a double refund that no order of the requests may hide.
+        data["requests"][0]["fields"]["reason"] = data["requests"][1]["fields"]["reason"] = "damaged"
+        for _ in range(2):
+            data["requests"].reverse()
+            self.duplicates(data, "not_met", [(1, 2, "not_met")])
+
+    def test_effects_that_were_asked_for_come_first(self) -> None:
+        data = twice(1)
+        data["effects"][1]["fields"]["reason"] = "damaged"
+        data["requests"] = [request(1, **REFUND, reason="damaged")]
+        data["usage"][1]["call_id"] = "call-1"
+        data["effects"][0]["fields"]["reason"] = "late"
+        result = self.duplicates(data, "not_met", [(1, 2, "not_met")])
+        self.assertEqual(result.actions[0].effect_ids, ("refund-2", "refund-1"))
+        self.assertEqual(result.actions[0].call_ids, ("call-2", "call-1"))
+        self.assertEqual(result.economics.duplicate_microusd, 3000)
+        result = self.duplicates(twice(1), "not_met", [(1, 2, "not_met")])
+        self.assertEqual(result.actions[0].effect_ids, ("refund-1", "refund-2"))
 
     def test_request_field_outside_the_identity_still_counts(self) -> None:
         data = run_dict()
@@ -538,7 +595,25 @@ class OutcomeTest(EngineTest):
     def test_missing_records(self) -> None:
         self.outcome(run_dict() | {"requests": None}, "not_assessed")
         self.outcome(run_dict() | {"effects": None}, "not_assessed")
-        self.outcome(run_dict() | {"requests": []}, "not_assessed", "Nothing was asked for")
+        self.outcome(run_dict() | {"requests": []}, "not_assessed", "but refund-1 was written")
+
+    def test_nothing_asked_for_and_nothing_done(self) -> None:
+        data = run_dict() | {"requests": [], "effects": [], "claims": []}
+        data["usage"].pop()
+        data["tools"][0] |= {"name": "find_order", "side_effect": "read"}
+        data["calls"] = [call(1, tool="find_order", idempotency_key=None, result={"state": "paid"})]
+        data["policy"]["identity_fields"] = {}
+        result = self.outcome(data, "met", "Nothing was asked for, and nothing happened")
+        self.assertEqual(result.verdict, "PASS")
+        for name in ("requests", "effects"):
+            self.assertEqual(self.outcome(data | {name: None}, "not_assessed").verdict, "BLOCK")
+        # Version 1 has no way to record that refusing was right.
+        refused = data | {"requests": run_dict()["requests"]}
+        self.assertEqual(self.outcome(refused, "not_met").verdict, "BLOCK")
+
+    def test_many_requests_are_one_success(self) -> None:
+        data = twice(2)
+        self.assertEqual(self.check(data, "PASS").economics.successes, 1)
 
     def test_partly_done(self) -> None:
         data = run_dict()

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 from typing import Any
 
 from plotarmor import contract as c
@@ -19,7 +18,7 @@ def independent(value: Any) -> Any:
 
 def run_dict() -> dict[str, Any]:
     """One refund, asked for once and written once, with no fault. The engine must give PASS."""
-    return deepcopy(
+    return independent(
         {
             "schema_version": c.RUN_SCHEMA,
             "run_id": "run-clean",

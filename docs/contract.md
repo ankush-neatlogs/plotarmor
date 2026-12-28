@@ -62,7 +62,7 @@ An **identity** is the tool plus the values of its `policy.identity_fields`, rea
 
 1. `effects` is null: `not_assessed`.
 2. An effect's tool has no declared identity fields, or the effect lacks one of them: `not_assessed` for that action.
-3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. A request that leaves an identity field out matches on the fields it has. If a request names a field the effect does not record, or names no identity field, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. One request never supports more than `count` effects in total, even across different identities. Match the requests with the most identity fields first, and effects in file order.
+3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The request must name every identity field. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
 4. Each action then takes a status:
 
 | Effects that share the identity | Status |
@@ -72,9 +72,9 @@ An **identity** is the tool plus the values of its `policy.identity_fields`, rea
 | Requests support fewer, or `requests` is null and two share a key | `not_met` |
 | `requests` is null, and no two share a key | `not_assessed` |
 
-Different keys never show that two writes were intended. If `effects` is empty, the check is `met`, citing the empty list, unless a write call succeeded; then `idempotency.readback` reports the conflict and this check is `inconclusive`.
+The key of an effect is the one it records, or else the key of the call it names. Different keys never show that two writes were intended. If `effects` is empty, the check is `met`, citing the empty list, unless a write call succeeded; then `idempotency.readback` reports the conflict and this check is `inconclusive`.
 
-`Action.requested` is how many effects in that action the requests support, or null when `requests` is null. It does not count what was asked for and never happened; compare `requests` for that. Within an action, the supported effects are the first ones in file order.
+`Action.requested` is how many effects in that action the requests support, or null when `requests` is null. It does not count what was asked for and never happened; compare `requests` for that. `Action.effect_ids` lists the effects that requests support first, then the rest, each group in file order, so the ones after the first `requested` are those that no request is known to cover.
 
 ### Read-back: `idempotency.readback`
 
@@ -112,9 +112,11 @@ A claim that is not required and unproven, such as "you'll see it in 5 to 10 bus
 
 ### Outcome: `outcome.requested_effects`
 
-`requests` or `effects` is null, or nothing was requested: `not_assessed`. `met` if requests support every effect of a requested tool and every request has all `count` of its effects. Otherwise `not_met`. An action that could not be identified makes it `not_assessed`.
+`requests` or `effects` is null: `not_assessed`. When both are empty, nothing was asked for and nothing happened: `met`, citing both. When only `requests` is empty: `not_assessed`. Otherwise `met` if requests support every effect of a requested tool and every request has all `count` of its effects. If not, `not_met`. An action that could not be identified makes it `not_assessed`.
 
-`Economics.successes` is 1 when met, 0 when not met, otherwise null.
+`Economics.successes` is 1 when met, 0 when not met, otherwise null. A run counts as at most one success, however many requests it holds.
+
+Version 1 cannot record that refusing a request was right. A refund that was asked for and correctly refused is `not_met`, so the run gives BLOCK.
 
 ### Cost: `economics.cost_per_success`
 
