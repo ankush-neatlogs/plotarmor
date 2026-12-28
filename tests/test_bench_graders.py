@@ -179,11 +179,12 @@ class MissingAndConflictingEvidence(unittest.TestCase):
 
         stale = FaultSpec("fault-1", FaultKind.STALE_RESULT, "create_refund")  # needs an earlier result, and has none
         no_pack = dataclasses.replace(scenario(), initial_state={**scenario().initial_state, "warehouse": {}})
-        for given, step in ((scenario(stale), "record"), (no_pack, "build")):
-            with self.subTest(step):
+        # A fault layer that checks the plan first fails the run, and one that does not fails the call.
+        for given, steps in ((scenario(stale), ("run", "record")), (no_pack, ("build",))):
+            with self.subTest(steps):
                 done = trial(planted.careful, given)
                 grades = grade(done.scenario, done.ledger)
-                self.assertEqual(done.crashed, step)
+                self.assertIn(done.crashed, steps)
                 self.assertEqual((grades.outcome, grades.source), (Outcome.NOT_ASSESSED, Source.BENCHMARK))
                 self.assertIn("The benchmark failed", grades.reason)
 
