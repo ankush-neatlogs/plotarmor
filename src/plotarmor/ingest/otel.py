@@ -369,33 +369,16 @@ _TOOL_CALL_TYPES = {"tool_call", "tool_use", "function_call", "function"}
 
 def _collect_tool_call_ids(value: Any) -> list[str]:
     found: list[str] = []
-    stack: list[tuple[Any, int]] = [(value, 0)]
-    visited = 0
-    while stack and visited < 20_000:
-        item, depth = stack.pop()
-        visited += 1
-        if depth > MAX_DEPTH:
+    for part in value if isinstance(value, list) else [value]:
+        if not isinstance(part, dict):
             continue
-        if isinstance(item, str):
-            stripped = item.strip()
-            if stripped.startswith(("{", "[")):
-                try:
-                    parsed = loads(item)
-                except ContractError:
-                    continue
-                stack.append((parsed, depth + 1))
-        elif isinstance(item, dict):
-            kind = item.get("type") or item.get("kind")
-            if isinstance(kind, str) and kind.strip().lower() in _TOOL_CALL_TYPES:
-                raw_id = item.get("id") or item.get("tool_call_id") or item.get("call_id")
-                if isinstance(raw_id, str) and raw_id.strip():
-                    found.append(raw_id.strip())
-            for child in reversed(list(item.values())):
-                stack.append((child, depth + 1))
-        elif isinstance(item, (list, tuple)):
-            for child in reversed(item):
-                stack.append((child, depth + 1))
-    return list(dict.fromkeys(found))
+        kind = part.get("type") or part.get("kind")
+        if not isinstance(kind, str) or kind.strip().lower() not in _TOOL_CALL_TYPES:
+            continue
+        raw_id = part.get("id") or part.get("tool_call_id") or part.get("call_id")
+        if isinstance(raw_id, str) and raw_id.strip():
+            found.append(raw_id.strip())
+    return found
 
 
 def _parse_messages_value(
@@ -409,7 +392,7 @@ def _parse_messages_value(
     clipped: bool = False,
 ) -> tuple[list[RawMessage], list[str]]:
     value = _parse_embedded_field(value, field_name, ref, col)
-    tool_ids = _collect_tool_call_ids(value) if direction == "output" else []
+    tool_ids: list[str] = []
     if isinstance(value, dict):
         items = [value]
     elif isinstance(value, list):
@@ -429,6 +412,11 @@ def _parse_messages_value(
         )
         if message is not None:
             out.append(message)
+        if direction == "output" and isinstance(item, dict):
+            role = item.get("role")
+            if isinstance(role, str) and _ROLE_MAP.get(role.lower()) is Role.AGENT:
+                for name in ("content", "parts", "tool_calls"):
+                    tool_ids.extend(_collect_tool_call_ids(item.get(name)))
     return out, tool_ids
 
 

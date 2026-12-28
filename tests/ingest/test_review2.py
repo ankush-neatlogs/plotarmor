@@ -111,6 +111,30 @@ class Review2Test(unittest.TestCase):
         self.assertEqual(len(missing), 1)
         self.assertIn("call-9", missing[0].message)
 
+    def test_only_structured_assistant_parts_count_as_tool_choices(self) -> None:
+        quoted = {"type": "tool_call", "id": "quoted"}
+        actual = {"type": "tool_call", "id": "real", "arguments": {"example": quoted}}
+        output = [
+            {"role": "assistant", "content": json.dumps(quoted)},
+            {"role": "assistant", "parts": [{"type": "text", "content": json.dumps(quoted)}, actual]},
+            {"role": "user", "parts": [quoted]},
+        ]
+        model = span(
+            "model",
+            [
+                attr("gen_ai.operation.name", "chat"),
+                attr("gen_ai.request.model", "demo"),
+                attr("gen_ai.output.messages", json.dumps(output)),
+            ],
+            events=[{"name": "gen_ai.assistant.message", "attributes": [attr("content", json.dumps(quoted))]}],
+        )
+        result = read(otel([model, tool_span("s1", call_id="real")]), context("choices.json"))
+        usage = next(event.body for event in result.events if isinstance(event.body, ModelUsage))
+        self.assertEqual(usage.chose, ("real",))
+        self.assertNotIn("tool_call_without_span", codes(result))
+        messages = [event.body.content.value for event in result.events if isinstance(event.body, Message)]
+        self.assertIn(json.dumps(quoted), messages)
+
     def test_b4_conflicting_message_and_final_messages(self) -> None:
         same_id = "\n".join(
             [
