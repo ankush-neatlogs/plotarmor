@@ -200,8 +200,11 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor check --sample NAME` | The same for a built-in sample |
 | `plotarmor samples` | List the sample names and titles |
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
+| `plotarmor demo [--json] [--dir DIR]` | Run the same agent, request and fault without PlotArmor, in observe mode and in guard mode, and count the refunds in the ledger of a fake payment system. `--json` prints `plotarmor.demo/v1` in place of the text. The evidence of each run is kept in `DIR`, which must be new or empty; without it, in a new temporary directory that the output names |
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
+
+Exit codes for `demo`: 0 if every line of its proof holds, 1 if one does not, 2 when nothing could be proven: the runs differ in more than PlotArmor's switches, PlotArmor's reading of the payment system is not what its ledger holds, the directory is in use, or the demo itself failed.
 
 ## Local HTTP API
 

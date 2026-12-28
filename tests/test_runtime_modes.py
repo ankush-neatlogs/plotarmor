@@ -39,7 +39,7 @@ class FakeClaims:
         self.done: dict[str, list[Any]] = {}
         self.before: Callable[[str], None] = lambda method: None
 
-    def claim(self, action: ExternalAction, attempt: Any) -> Any:
+    def claim(self, action: ExternalAction, attempt: Any, now_ms: int) -> Any:
         self.before("claim")
         earlier = self.done.get(action.key)
         self.done.setdefault(action.key, [attempt, None])
@@ -57,7 +57,7 @@ class FakeShield:
 
     def handle(self, call: Invocation) -> Flow:
         action = ExternalAction.of(call.context, call.tool.definition, dict(call.arguments))
-        earlier = self.store.claim(action, call.call_id)
+        earlier = self.store.claim(action, call.call_id, 0)
         enforced = call.context.mode is Mode.GUARD
         decision = Decision.REPLAY if earlier else Decision.RUN
         self.log.record(ShieldDecision(call.call_id, decision, enforced, "fake", action.key, 1))
