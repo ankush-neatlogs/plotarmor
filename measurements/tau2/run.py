@@ -3,10 +3,11 @@
     python measurements/tau2/run.py --repo CHECKOUT --out FOLDER [--guard] [--chosen [SHARE]] run [any option of `tau2 run`]
     python measurements/tau2/run.py --repo CHECKOUT --tasks
     python measurements/tau2/run.py --repo CHECKOUT --replay expected|published [--findings FILE]
+    python measurements/tau2/run.py --repo CHECKOUT --compare RAW_FOLDER GUARD_FOLDER [...]
 
 Use the Python of the benchmark's environment. Without `--guard` a run is their `tau2` and nothing else.
 `--chosen` adds the committed tasks of the `--domain` as `--task-ids`, or with a share such as 0.5 that
-part from the front of the list. `--tasks` and `--replay` call no model.
+part from the front of the list. `--tasks`, `--replay` and `--compare` call no model.
 
 A run with a model costs money and is started through `measurements.tau2.gate`, which holds the key and
 decides which model may be called. Their code makes every model call, and none is made here.
@@ -29,7 +30,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
-from measurements.tau2 import replay, tasks  # noqa: E402
+from measurements.tau2 import replay, report, tasks  # noqa: E402
 from measurements.tau2.guard import put_in_front, sha256_of  # noqa: E402
 
 COMMIT = "9daa383b5fe51615248e320759c86a9e100ba5fa"
@@ -46,10 +47,14 @@ def main() -> int:
     parser.add_argument("--tasks", action="store_true", help="check the committed tasks and say what they can show")
     parser.add_argument("--replay", choices=("expected", "published"), help="play calls again, without a model")
     parser.add_argument("--findings", type=Path, help="with --replay: write every finding to this file")
+    parser.add_argument("--compare", nargs="+", type=Path, metavar="FOLDER", help="finished runs in pairs: without guard, with guard")
     ours, theirs = parser.parse_known_args()
     repo = checked(ours.repo)
     if ours.tasks:
         print(tasks.report(repo))
+        return 0
+    if ours.compare:
+        print(report.compare(ours.compare))
         return 0
     declared = declarations(ours.declarations)
     if ours.replay:
