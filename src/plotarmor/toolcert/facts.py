@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import takewhile
 from typing import Any
 
 from plotarmor.contract import ContractError, Effect
@@ -13,12 +14,14 @@ from plotarmor.schema import (
     EffectsRead,
     Event,
     EvidenceRef,
+    Idempotency,
     Message,
     RecordType,
     ResultStatus,
     Role,
     RunContext,
     RunEnded,
+    RunOutcome,
     RunStarted,
     ToolCall,
     ToolDef,
@@ -108,6 +111,28 @@ class Step:
         listing = all(effect.id in old and newer(old[effect.id], effect.fields) for effect in self.new or ())
         return not (listing and all(newer(i.get("before"), i.get("after")) for i in self.changed or ()))
 
+    def complete(self, tool: ToolDef) -> bool:
+        if not {"identity_number", "changed_before", "read_back_problem"} <= self.facts.keys():
+            return False
+        has_identity = self.facts["identity_number"] is not None or self.probe == Probe.OTHER_IDENTITY
+        lookup = tool.read_back is not None and has_identity
+        if lookup and self.before is None and not self.facts["read_back_problem"]:
+            return False
+        if self.probe in (Probe.OTHER_IDENTITY, Probe.LATE):
+            return not self.calls
+        if not {"answers", "changed", "ran", "found", "read_back_problem"} <= self.seen.keys():
+            return False
+        if lookup and self.after is None and not self.seen["read_back_problem"]:
+            return False
+        answers = {answer["call_id"]: answer for answer in self.seen["answers"]}
+        if not self.calls or len(self.calls) != len(answers) or (self.probe == Probe.PARALLEL and len(self.calls) != 2):
+            return False
+        for call in self.calls:
+            answer = answers.get(call.made.call_id)
+            if not answer or (call.ended is None and not answer.get("unfinished") and not call.hung):
+                return False
+        return True
+
     def restores(self, first: Step, intervening: Step) -> bool:
         """A shared setting may return to its first value after another call changed it."""
         original = {item["record"]: item.get("after") for item in first.changed or ()}
@@ -157,10 +182,14 @@ class Facts:
         self.left_out: list[tuple[Event, dict[str, Any]]] = []
         self.left_behind: list[str] | None = None
         self.effects = 0
-        self.lost: Event | None = None  # the end of a test in which something could not be recorded
+        self.events_before: int | None = None
+        self.stopped: Event | None = None
         self._cache: dict[int, dict[str, Any]] = {}
         calls: dict[str, Call] = {}
+        scope = self.context.org_id, self.context.project_id, self.context.run_id
         for event in self.events[1:]:
+            if (event.org_id, event.project_id, event.run_id) != scope:
+                raise ContractError("events", "include another run")
             body = event.body
             step = self.steps[-1] if self.steps else None
             if isinstance(body, Message) and body.role is Role.SYSTEM and isinstance(body.content.value, dict):
@@ -174,10 +203,41 @@ class Facts:
                 step.before = event
             elif isinstance(body, EffectsRead) and step is not None:
                 step.after = event
-            elif isinstance(body, RunEnded):
-                self.lost = event if body.lost_events else None
-        if self.opening.get("format") != NOTE:
+            elif isinstance(body, RunEnded) and body.outcome is not RunOutcome.COMPLETED:
+                self.stopped = event
+        if self.opening.get("format") not in (NOTE, "plotarmor.toolcert-events/v1"):
             raise ContractError("events", "are not those of a ToolCert test")
+        self.gap = self._gap()
+
+    def _gap(self) -> str:
+        """Check the record before a partial step can be mistaken for a complete one."""
+        if self.opening["format"] != NOTE:
+            return "This older record cannot prove which probes ran. Run ToolCert again."
+        end = self.events[-1].body
+        if not isinstance(end, RunEnded) or self.events_before != len(self.events) - 2:
+            return "The record lacks events or the end of the test."
+        if end.lost_events or any(event.seq != i for i, event in enumerate(self.events, 1)):
+            return "The record lacks events."
+        if self.stopped or self.left_out:
+            return ""  # The checks report what stopped the test and any defects they already saw.
+        planned = self.opening.get("planned", {})
+        probes = [s.probe for s in self.steps if s.probe not in (Probe.ODD_KEY, Probe.LATE)]
+        if [*probes, Probe.LATE] != planned.get("probes"):
+            return "The recorded probes do not match the plan."
+        if self.tool.idempotency is Idempotency.KEY:
+            waits = [s.facts.get("wait_ms") for s in self.of(Probe.AGAIN_LATER)]
+            expected = [None, planned["key_lasts_ms"]] if planned.get("key_lasts_ms") else [None]
+            if waits != expected:
+                return "The record lacks the old-key test."
+        for step in self.steps:
+            if not step.complete(self.tool):
+                return f"The record lacks calls or observations for {step.about}."
+        identities = {s.facts["identity_number"] for s in self.steps if s.probe != Probe.LATE}
+        last = takewhile(lambda s: s.probe == Probe.LATE, reversed(self.steps))
+        final = {s.facts["identity_number"] for s in last}
+        if final != (identities - {None} or {None}):
+            return "The record lacks the final state of the test."
+        return ""
 
     def _note(self, event: Event, note: dict[str, Any]) -> None:
         if "format" in note:
@@ -187,7 +247,10 @@ class Facts:
         elif "observed" in note and self.steps:
             step = self.steps[-1]
             step.seen_note, step.seen = event, note["observed"]
-            for answer in step.seen["answers"]:
+            for answer in step.seen.get("answers", ()):
+                if not {"call_id", "ended", "retry", "problems"} <= answer.keys():
+                    step.seen = {}
+                    return
                 for call in step.calls:
                     if call.made.call_id == answer["call_id"]:
                         call.hung, call.retry = not answer["ended"], answer["retry"]
@@ -196,6 +259,7 @@ class Facts:
             self.left_out.append((event, note))
         elif "left_behind" in note:
             self.left_behind, self.effects = note["left_behind"], note["effects"]
+            self.events_before = note.get("events_before")
 
     def of(self, *probes: Probe) -> list[Step]:
         return [step for step in self.steps if step.probe in probes]

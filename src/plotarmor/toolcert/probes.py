@@ -21,6 +21,7 @@ from typing import Any
 
 from plotarmor.contract import Effect, canonical_json
 from plotarmor.interfaces import FoundEffect
+from plotarmor.runtime.layers import is_unfinished
 from plotarmor.runtime.payloads import payload
 from plotarmor.runtime.tools import input_schema
 from plotarmor.schema import (
@@ -46,7 +47,7 @@ from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere
 from plotarmor.toolcert.recording import Answer, Caller, Clock, Log, retry_hint
 from plotarmor.toolcert.setup import ToolTest
 
-NOTE = "plotarmor.toolcert-events/v1"
+NOTE = "plotarmor.toolcert-events/v2"
 MAX_PAGES = 50
 MAX_ACCEPTED = 3  # so many bad calls that went through are proof enough, and each may have written
 MAX_LATE_MS = 5_000  # nobody waits for the 30 seconds of a slow tool when all of its calls were fast
@@ -106,11 +107,12 @@ class Probes:
         outcome, reason, todo = RunOutcome.COMPLETED, "", list(self._plan.steps)
         try:
             while todo:
-                self._run_step(todo.pop(0))
+                self._run_step(todo[0])
+                todo.pop(0)
         except _Stop as stop:
             outcome, reason = RunOutcome.FAILED, str(stop)
             self._note({"left_out": sorted({step.probe for step in todo}), "why": reason})
-        self._note({"left_behind": self._left_behind(start), "effects": self._made})
+        self._note({"left_behind": self._left_behind(start), "effects": self._made, "events_before": len(self._log.events)})
         self._log.record(RunEnded(outcome, self._log.lost, reason))
         self._log.close()
         self._caller.close()
@@ -121,7 +123,13 @@ class Probes:
         return {
             "format": NOTE,
             "environment": test.environment,
-            "planned": {"calls": plan.calls, "effects": plan.effects, "max_effects": plan.max_effects},
+            "planned": {
+                "calls": plan.calls,
+                "effects": plan.effects,
+                "max_effects": plan.max_effects,
+                "probes": [step.probe for step in plan.steps],
+                "key_lasts_ms": test.key_lasts_ms,
+            },
             "example_given": not plan.generated,
             "policy": test.policy.to_dict() if test.policy else None,
             "patience_ms": self._patience_ms,
@@ -293,7 +301,13 @@ class Probes:
     def _answer(self, call_id: str, answer: Answer) -> dict[str, Any]:
         problems = self._problems(answer.result) if answer.ended and answer.error is None else []
         hint = retry_hint(answer.error)
-        return {"call_id": call_id, "ended": answer.ended, "problems": problems, "retry": hint}
+        return {
+            "call_id": call_id,
+            "ended": answer.ended,
+            "unfinished": is_unfinished(answer.result),
+            "problems": problems,
+            "retry": hint,
+        }
 
     def _problems(self, result: Any) -> list[str]:
         """What breaks the output schema. It is worked out here, from the whole answer: the stored one

@@ -148,7 +148,7 @@ def _writes(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
         candidate = {**first, loose: _new_key()}
         first = candidate if not mismatches(tool.input_schema, candidate) else first
     yield Planned(Probe.FIRST, "the example call", (first,), 1)
-    if tool.identity_fields:
+    if tool.identity_fields and tool.read_back is not None:
         yield Planned(Probe.OTHER_IDENTITY, "read_back for something that does not exist")
     again = "the same call again" + (", with the same key" if keyed else "")
     repeats = 0 if keyed or natural else 1

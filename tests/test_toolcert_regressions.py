@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from plotarmor.interfaces import ToolError
 from plotarmor.runtime.tools import describe
-from plotarmor.schema import ReadBack
-from plotarmor.toolcert import ToolCertResult, certify
+from plotarmor.schema import ContractError, Event, Message, Payload, ReadBack, RunEnded, RunOutcome
+from plotarmor.toolcert import ToolCertResult, assess, certify
 from tests.toolcert_support import NOT_HERE, REFUND_DEF, Shop, schema
 
 
@@ -206,3 +207,133 @@ class InterfaceTest(unittest.TestCase):
                 for value in bad:
                     with self.assertRaises(ValueError):
                         namespace["repaired"](value)
+
+
+def note(event: Event) -> dict[str, Any]:
+    return event.body.content.value if isinstance(event.body, Message) else {}
+
+
+class EvidenceTest(unittest.TestCase):
+    def assert_incomplete(self, result: ToolCertResult, events: tuple[Event, ...]) -> None:
+        replay = ToolCertResult.of(events)
+        self.assertEqual(replay.status, "not_assessed", replay.text())
+        self.assertEqual(assess(events), replay.checks)
+        ToolCertResult.from_dict(replay.to_dict()).verify()
+        with self.assertRaises(ContractError):
+            replace(result, events=events).verify()
+
+    def test_the_final_look_fails_before_it_can_report_state(self) -> None:
+        shop = Shop()
+
+        def state() -> Any:
+            if shop.now:
+                raise RuntimeError("no state after the wait")
+            return shop.state()
+
+        result = shop.certify(state=state)
+        end = result.events[-1].body
+        self.assertIsInstance(end, RunEnded)
+        self.assertEqual(end.outcome, "failed")
+        self.assertEqual(result.check("timeout").status, "not_assessed", result.text())
+        self.assertIn("state", result.check("timeout").summary)
+        self.assertFalse(result.certified)
+        self.assertEqual(assess(result.events), result.checks)
+
+    def test_a_cancelled_run_cannot_pass_even_with_every_call(self) -> None:
+        result = Shop().certify()
+        end = replace(result.events[-1], body=RunEnded(RunOutcome.CANCELLED))
+        self.assert_incomplete(result, (*result.events[:-1], end))
+
+    def test_a_prefix_cannot_prove_the_old_key_or_the_last_look(self) -> None:
+        result = Shop().certify(key_lasts_ms=100)
+        self.assertTrue(result.certified, result.text())
+        events = result.events
+        cuts = [i for i, event in enumerate(events) if note(event).get("probe") in ("again_later", "late")]
+        self.assertGreaterEqual(len(cuts), 3)
+        for cut in (*cuts, len(events) - 1):
+            with self.subTest(cut=cut):
+                self.assert_incomplete(result, events[:cut])
+
+    def test_a_slow_hook_that_never_ran_proves_nothing(self) -> None:
+        result = Shop().certify(slow=lambda: True)
+        self.assertEqual(result.check("timeout").status, "not_assessed", result.text())
+
+    def test_a_repeat_with_other_content_needs_a_second_allowed_value(self) -> None:
+        rules = REFUND_DEF.input_schema
+        amount = {"anyOf": [{"const": 100}, {"const": 200}]}
+        fields = {**rules["properties"], "amount": amount}
+        result = Shop().certify(define={"input_schema": {**rules, "properties": fields}})
+        self.assertEqual(result.check("idempotency").status, "not_assessed", result.text())
+        self.assertIn("other content", result.check("idempotency").summary)
+
+    def renumber(self, events: tuple[Event, ...]) -> tuple[Event, ...]:
+        summary = events[-2]
+        facts = {**note(summary), "events_before": len(events) - 2}
+        summary = replace(summary, body=replace(summary.body, content=Payload.of(facts)))
+        kept = (*events[:-2], summary, events[-1])
+        return tuple(replace(event, seq=i) for i, event in enumerate(kept, 1))
+
+    def test_a_missing_probe_is_still_missing_after_events_get_new_sequence_numbers(self) -> None:
+        result = Shop().certify(key_lasts_ms=100)
+        events = result.events
+        steps = [i for i, event in enumerate(events) if "probe" in note(event)]
+        for start, stop in zip(steps, [*steps[1:], len(events) - 2], strict=True):
+            with self.subTest(probe=note(events[start])["probe"], start=start):
+                partial = events[:start] + events[stop:]
+                self.assert_incomplete(result, self.renumber(partial))
+
+    def test_a_probe_needs_its_call_answer_and_observations(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        start = next(i for i, event in enumerate(events) if note(event).get("probe") == "again_later")
+        stop = next(i for i, event in enumerate(events) if i > start and "probe" in note(event))
+        for index in range(start + 1, stop):
+            with self.subTest(kind=events[index].body.kind):
+                partial = events[:index] + events[index + 1 :]
+                self.assert_incomplete(result, self.renumber(partial))
+
+    def test_a_partial_observation_cannot_prove_what_the_call_did(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        start = next(i for i, event in enumerate(events) if note(event).get("probe") == "again_later")
+        index = next(i for i, event in enumerate(events) if i > start and "observed" in note(event))
+        event = events[index]
+        observed = note(event)["observed"]
+        for field in ("answers", "changed", "ran", "found"):
+            with self.subTest(field=field):
+                kept = {k: v for k, v in observed.items() if k != field}
+                partial = replace(event, body=replace(event.body, content=Payload.of({"observed": kept})))
+                self.assert_incomplete(result, (*events[:index], partial, *events[index + 1 :]))
+
+    def test_a_skipped_edge_cannot_pass_even_when_the_other_calls_work(self) -> None:
+        shop = Shop()
+        rules = REFUND_DEF.input_schema
+        fields = {**rules["properties"], "amount": {"type": "integer", "minimum": 1, "maximum": 1000}}
+
+        def refund(order_id: str, amount: int, key: Any = None) -> Any:
+            if isinstance(amount, int) and amount > 1000:
+                raise ToolError("bad_input", "too much")
+            return shop.create_refund(order_id, amount, str(key) if key is not None else None)
+
+        result = shop.certify(refund, define={"input_schema": {**rules, "properties": fields}}, max_effects=6)
+        self.assertTrue(any("edge" in note(e).get("left_out", []) for e in result.events))
+        self.assertFalse(result.certified, result.text())
+        self.assertEqual(result.check("schema").status, "not_assessed", result.text())
+
+    def test_an_old_reader_must_not_accept_the_new_probes(self) -> None:
+        shop = Shop()
+
+        def forget(order_id: str, amount: int, key: str | None = None) -> Any:
+            if len(shop.keys) > 1:
+                del shop.keys[next(iter(shop.keys))]
+            return shop.create_refund(order_id, amount, key)
+
+        result = shop.certify(forget)
+        self.assertEqual(result.check("idempotency").status, "not_met", result.text())
+        events = result.events
+        opening = events[1].body
+        self.assertNotEqual(note(events[1])["format"], "plotarmor.toolcert-events/v1")
+        old = {**note(events[1]), "format": "plotarmor.toolcert-events/v1"}
+        old["planned"] = {k: old["planned"][k] for k in ("calls", "effects", "max_effects")}
+        prior = replace(events[1], body=replace(opening, content=Payload.of(old)))
+        self.assert_incomplete(result, (events[0], prior, *events[2:]))
