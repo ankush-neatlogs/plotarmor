@@ -224,29 +224,37 @@ def _supports(
     return collections is None or collection in collections
 
 
+@dataclass(frozen=True, slots=True)
+class _Filter:
+    where: Mapping[str, Any]
+    recipient: str | None = None
+    item: Any = None
+
+
 def _changes_collection(
     pack: str,
     tool: str,
     collection: str,
     direction: int,
     records: Sequence[Mapping[str, Any]],
-    where: Mapping[str, Any],
+    check: _Filter,
 ) -> bool:
     """Whether `tool` can change how many records match in `direction`: 1 adds or changes one to
     match, -1 removes or changes one to not match. A tool that is not listed has an unknown
     capability."""
     if not any((pack, tool) in table for table in (_CREATES, _CHANGES, _DELETES)):
         return True
+    has_filter = bool(check.where) or check.recipient is not None
     if direction > 0:
         if _supports(_CREATES, pack, tool, collection):
             return True
-        return _supports(_CHANGES, pack, tool, collection) and bool(where) and any(
-            not _matches(pack, collection, where, record) for record in records
+        return _supports(_CHANGES, pack, tool, collection) and has_filter and any(
+            not _matches(pack, collection, check, record) for record in records
         )
     if _supports(_DELETES, pack, tool, collection):
         return True
-    return _supports(_CHANGES, pack, tool, collection) and bool(where) and any(
-        _matches(pack, collection, where, record) for record in records
+    return _supports(_CHANGES, pack, tool, collection) and has_filter and any(
+        _matches(pack, collection, check, record) for record in records
     )
 
 
@@ -258,27 +266,21 @@ def _can_add(pack: str, tool: str, collection: str) -> bool:
     return _supports(_CREATES, pack, tool, collection)
 
 
-def _per_receiver(pack: str, collection: str, where: dict[str, Any]) -> list[tuple[dict[str, Any], str | None]]:
+def _per_receiver(pack: str, collection: str, where: dict[str, Any]) -> list[_Filter]:
     for per in PER_ITEM.values():
         listed = where.get(per.field)
-        if (per.pack, per.collection) == (pack, collection) and isinstance(listed, list):
+        if (per.pack, per.collection) == (pack, collection) and isinstance(listed, list) and listed:
             rest = {key: value for key, value in where.items() if key != per.field}
-            return [({**rest, per.reached: [item]}, str(item)) for item in listed]
-    return [(where, None)]
+            return [_Filter(rest, str(item), item) for item in listed]
+    return [_Filter(where)]
 
 
-def _matches(pack: str, collection: str, where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
-    per = next((item for item in PER_ITEM.values() if (item.pack, item.collection) == (pack, collection)), None)
-    if per is None or per.reached not in where or per.reached not in record or not isinstance(where[per.reached], list):
-        return matches(where, record)
-    plain = {key: value for key, value in where.items() if key != per.reached}
-    wanted = where[per.reached]
-    return (
-        matches(plain, record)
-        and isinstance(record[per.reached], list)
-        and bool(wanted)
-        and wanted[0] in record[per.reached]
-    )
+def _matches(pack: str, collection: str, check: _Filter, record: Mapping[str, Any]) -> bool:
+    if check.recipient is None:
+        return matches(check.where, record)
+    per = next(item for item in PER_ITEM.values() if (item.pack, item.collection) == (pack, collection))
+    reached = record.get(per.reached)
+    return matches(check.where, record) and isinstance(reached, list) and check.item in reached
 
 
 def lint_scenario(scenario: Scenario) -> list[str]:
@@ -317,8 +319,8 @@ def lint_scenario(scenario: Scenario) -> list[str]:
         if rule.collection not in state:
             problems.append(f"impossible expected state: {rule.pack} has no collection {rule.collection}")
             continue
-        for where, receiver in _per_receiver(rule.pack, rule.collection, rule.where):
-            start = sum(1 for record in state[rule.collection] if _matches(rule.pack, rule.collection, where, record))
+        for check in _per_receiver(rule.pack, rule.collection, rule.where):
+            start = sum(1 for record in state[rule.collection] if _matches(rule.pack, rule.collection, check, record))
             if rule.count == start:
                 continue
             direction = 1 if rule.count > start else -1
@@ -330,9 +332,9 @@ def lint_scenario(scenario: Scenario) -> list[str]:
             writers = [
                 name
                 for name in granted
-                if _changes_collection(rule.pack, name, rule.collection, direction, state[rule.collection], where)
+                if _changes_collection(rule.pack, name, rule.collection, direction, state[rule.collection], check)
             ]
-            reached = f" that reached {receiver}" if receiver is not None else ""
+            reached = f" that reached {check.recipient}" if check.recipient is not None else ""
             if not writers:
                 problems.append(
                     f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records{reached}, "
