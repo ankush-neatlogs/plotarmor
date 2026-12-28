@@ -21,6 +21,7 @@ from plotarmor.schema import (
     ErrorMeaning,
     Event,
     ExternalAction,
+    FaultApplied,
     NoIdentity,
     PayloadState,
     ResultStatus,
@@ -59,6 +60,8 @@ class Calls:
         self._ended: dict[str, tuple[int, Event]] = {}
         self.before: dict[str, frozenset[str]] = {}  # tool -> effects that were there before the run
         self._actions: dict[str, ExternalAction | None] = {}
+        self.faults: dict[str, list[FaultApplied]] = {}  # the planned faults that each call met
+        self._let_run: dict[str, Event] = {}  # when the Shield let a write go on to the tool
         self.extra: dict[str, tuple[str, ...]] = {}  # effects that the Shield found and cannot explain
         for i, event in enumerate(self.events):
             body = event.body
@@ -73,6 +76,10 @@ class Calls:
                 self.decisions[body.call_id] = body
                 known = self.extra.get(body.call_id, ())
                 self.extra[body.call_id] = tuple(dict.fromkeys((*known, *body.extra_effect_ids)))
+                if body.enforced and body.decision is Decision.RUN:
+                    self._let_run[body.call_id] = event
+            elif isinstance(body, FaultApplied):
+                self.faults.setdefault(body.call_id, []).append(body)
             elif isinstance(body, EffectsBefore) and event.run_id == roots[0]:
                 called = {call.tool for call in self.made.values()}
                 for name in set(body.tools) - called:
@@ -96,6 +103,14 @@ class Calls:
 
     def ended_ms(self, call_id: str) -> int | None:
         return self._ended[call_id][1].at_ms if call_id in self._ended else None
+
+    def reached_ms(self, call_id: str) -> int | None:
+        """When the call reached the tool, or what stands in for it. None if the Shield answered or
+        refused it, or no time is on record."""
+        decision = self.decisions.get(call_id)
+        if decision is not None and decision.enforced and decision.decision is not Decision.RUN:
+            return None
+        return self._let_run[call_id].at_ms if call_id in self._let_run else self.started_ms(call_id)
 
     def called_after(self, tool: str, event: Event) -> bool:
         """The run called the tool after this event, or a sub-agent did."""
@@ -129,9 +144,26 @@ class Calls:
         answered = decision is not None and decision.enforced and decision.decision is Decision.REPLAY
         return decision if answered else None
 
+    def did_not_run(self, call_id: str) -> bool:
+        """A planned fault stopped the call before the tool, so what it seems to be does not matter."""
+        met = self.faults.get(call_id, ())
+        return bool(met) and all(fault.executions == 0 for fault in met)
+
+    def told(self, call_id: str) -> tuple[str, ...]:
+        """The effects that the tool reported for this call. A planned fault may have hidden or changed
+        the result, and then only its event has the tool's own word."""
+        for fault in self.faults.get(call_id, ()):
+            ids = fault.details.get("effect_ids")
+            if isinstance(ids, list):
+                return tuple(str(effect_id) for effect_id in ids)
+        result = self.result(call_id)
+        return () if result is None or result.effect_id is None else (result.effect_id,)
+
     def may_have_written(self, call_id: str) -> bool:
-        """It reached the tool, or may have, and did not say what it wrote."""
+        """It reached the tool, or may have, and nothing says what it wrote."""
         result, decision = self.result(call_id), self.decisions.get(call_id)
+        if self.did_not_run(call_id) or self.told(call_id):
+            return False
         if decision is not None and decision.enforced and decision.decision is not Decision.RUN:
             return False
         if result is None:
@@ -139,7 +171,7 @@ class Calls:
         if result.status is ResultStatus.REFUSED:
             return False
         if result.status is ResultStatus.OK:
-            return result.effect_id is None
+            return True
         tool = self.tools.get(self.made[call_id].tool)
         code = result.error.code if result.error else ""
         return tool is None or tool.errors.get(code) is not ErrorMeaning.NO_EFFECT
@@ -395,8 +427,9 @@ def _attribute(
 ) -> list[Effect] | None:
     """Name the call behind each effect, by the strongest evidence there is:
 
-    1. a call reported it; 2. it has the key that a call sent; 3. it is new since the write was
-    claimed, and only one call can have made it. `before` holds effects that are older than the run.
+    1. the tool reported it to a call, also if a planned fault then hid it. The first such call made
+    it, and a later one with the same key was answered with it; 2. it has the key that a call sent to
+    the tool; 3. it is new since the write was claimed, and only one call can have made it. `before` holds effects that are older than the run.
     None means to take what was seen before the first write. None is returned if an effect may be
     older than the run, and that would matter.
     """
@@ -404,10 +437,10 @@ def _attribute(
     reported: dict[str, str] = {}
     keys: dict[str, str] = {}
     for call_id in mine:
-        result, key = calls.result(call_id), calls.made[call_id].idempotency_key
-        if result is not None and result.effect_id is not None:
-            reported.setdefault(result.effect_id, calls.maker(call_id))
-        if key is not None and calls.maker(call_id) == call_id:
+        key = calls.made[call_id].idempotency_key
+        for effect_id in calls.told(call_id):
+            reported.setdefault(effect_id, calls.maker(call_id))
+        if key is not None and calls.maker(call_id) == call_id and not calls.did_not_run(call_id):
             keys.setdefault(key, call_id)
     definition = calls.tools.get(tool)
     out = []

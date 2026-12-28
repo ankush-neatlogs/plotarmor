@@ -498,6 +498,60 @@
         "call_id": {
           "type": "string",
           "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "executions": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effect_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
+        "hidden_error": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retry_after_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retried_after_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

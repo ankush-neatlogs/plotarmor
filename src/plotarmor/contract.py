@@ -266,9 +266,16 @@ class Usage:
 
 @dataclass(frozen=True, slots=True)
 class Fault:
+    """A planned fault that the agent met. What is None is not on record."""
+
     id: str
     name: str
     call_id: str
+    executions: int | None = added(None)  # how often the tool really ran for this call
+    effect_ids: tuple[str, ...] = added(())  # what the tool said it wrote, also if the agent never saw it
+    hidden_error: str | None = added(None)  # the code of the tool's own error, in place of an answer
+    retry_after_ms: int | None = added(None)  # how long a rate limit told the agent to wait
+    retried_after_ms: int | None = added(None)  # when the next call reached the tool. None: there was none
 
 
 @dataclass(frozen=True, slots=True)
@@ -773,7 +780,16 @@ def _parse_fault(value: Any, where: str) -> Fault:
     d = _obj(value, where, Fault)
     if d["name"] not in FAULT_NAMES:
         raise ContractError(f"{where}.name", f"must be one of {', '.join(FAULT_NAMES)}")
-    return Fault(_text(d["id"], f"{where}.id"), d["name"], _text(d["call_id"], f"{where}.call_id"))
+    return Fault(
+        _text(d["id"], f"{where}.id"),
+        d["name"],
+        _text(d["call_id"], f"{where}.call_id"),
+        _opt(_int, d["executions"], f"{where}.executions"),
+        _list(d["effect_ids"], f"{where}.effect_ids", _text),
+        _opt(_text, d["hidden_error"], f"{where}.hidden_error"),
+        _opt(_int, d["retry_after_ms"], f"{where}.retry_after_ms"),
+        _opt(_int, d["retried_after_ms"], f"{where}.retried_after_ms"),
+    )
 
 
 def _parse_run(data: Any) -> Run:
