@@ -13,6 +13,7 @@ classifiers = ["Private :: Do Not Upload"]
 
 [project.optional-dependencies]
 sign = ["cryptography>=43"]
+langgraph = ["langgraph==1.3.6"]
 
 [project.scripts]
 plotarmor = "plotarmor.cli:main"
