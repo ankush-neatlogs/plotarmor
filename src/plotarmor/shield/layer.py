@@ -7,11 +7,14 @@ does what they say, one call at a time.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import logging
 import math
+import threading
 import time
 from collections.abc import Callable, Generator, Iterable
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -508,16 +511,30 @@ def _job_status(job: _Job, job_id: str) -> Generator[Step, Any, JobStatus]:
 
 def _limited_status(status: Callable[[str], Any], seconds: float) -> Callable[[str], Any]:
     """The owner can block before returning an awaitable, or while we await it."""
-    from plotarmor.runtime.patience import Patience
+
+    async def ask_async(job_id: str) -> Any:
+        async with asyncio.timeout(seconds):
+            return await status(job_id)
 
     def ask(job_id: str) -> Any:
         end = time.monotonic() + seconds
-        answer = status(job_id) if inspect.iscoroutinefunction(status) else Patience(seconds).call(status, job_id)
+        result: Future[Any] = Future()
+        context = contextvars.copy_context()
+
+        def run() -> None:
+            try:
+                result.set_result(context.run(status, job_id))
+            except BaseException as exc:  # noqa: BLE001 - the caller receives the owner's exception
+                result.set_exception(exc)
+
+        # A blocked lookup must not keep the process alive. Only the caller can update the slot.
+        threading.Thread(target=run, daemon=True, name="plotarmor-status").start()
+        answer = result.result(timeout=max(0, end - time.monotonic()))
         if inspect.isawaitable(answer):
             return asyncio.wait_for(answer, max(0, end - time.monotonic()))
         return answer
 
-    return ask
+    return ask_async if inspect.iscoroutinefunction(status) else ask
 
 
 def _meaning(

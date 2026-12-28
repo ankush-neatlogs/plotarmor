@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import tempfile
 import threading
@@ -430,6 +431,18 @@ class JobEvidenceTest(unittest.TestCase):
         self.assertEqual((w.last.decision, w.calls, w.asked), (UNCERTAIN, 1, []))
         w.tool = PACK
         self.assertEqual(w.call("later")["job"], "J-2")
+
+    def test_a_status_with_a_deadline_has_the_callers_context(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, job=Job("job", 60_000, wait_ms=10_000))
+        account = contextvars.ContextVar[str]("account")
+        token = account.set("warehouse-1")
+        self.addCleanup(account.reset, token)
+        w.call()
+        w.ends("J-1", JobState.FAILED)
+        w.job_status = lambda job: w.status(job) if account.get() == "warehouse-1" else "unknown"
+        self.assertEqual(w.call("r")["job"], "J-2")
+        self.assertEqual(w.asked, ["J-1"])
 
     def test_the_wait_limit_includes_a_blocked_status_call(self) -> None:
         w = self.world
