@@ -95,7 +95,7 @@ describe("marks", () => {
 
   it("never says that a call was stopped when PlotArmor only watched", () => {
     for (const [name, { would }] of Object.entries(DECISION)) {
-      if (!["run", "unprotected", "shield_failed"].includes(name)) expect(would.text).toMatch(/^Only watched/);
+      if (!["run", "not_needed", "unprotected", "shield_failed"].includes(name)) expect(would.text).toMatch(/^Only watched/);
     }
   });
 });

@@ -69,6 +69,8 @@ agent -> recorder -> Shield -> faults -> tool
 
 ## 4. The Shield (IDEM-001, 002, 009, 010)
 
+[shield.md](shield.md) says how to set it up and what to do when it refuses. These are its rules.
+
 ### Which write is it
 
 The owner names two kinds of arguments for each write tool:
@@ -84,48 +86,73 @@ The piece of work is `RunContext.task_id`. Without one it is the first run of th
 
 An action may happen as often as `RunContext.requests` ask for it, and once when nothing says so. Each permitted write is a **slot**. Two intended identical refunds are two slots, so both happen and a third does not.
 
+A request that names a content field covers only that content. If a ticket asks for 50 and for 30 on one order, each may happen once: a second 50 is a repeat and does not take the slot of the 30. If it asks for 50 twice and the agent tries again with 60, that is a conflict.
+
+### Writes that need no protection
+
+A tool with `idempotency: natural` has no second effect when it is repeated with the same arguments: it sets a status, writes a file or cancels an event. The Shield lets every call through and records `not_needed`. It claims nothing, reads nothing back and never answers with an old result. Open, closed and open again are three wanted writes, and the third must reach the tool. The owner answers for this declaration, and ToolCert tests it.
+
 ### What a call may do
 
-`ActionStore.claim` decides in one atomic step. The first row that applies wins.
+`ActionStore.claim` decides in one atomic step. A slot is live unless it is `failed`. **A new write is permitted** if no slot is live, or if there are fewer live slots than `allowed`, and fewer with this content than the requests cover (`allowed_same`). So the first write of anything goes through: the Shield stops repeats, and the referee judges what was asked for. The first row that applies wins.
 
 | Slots of this action | Outcome | What the Shield does in guard mode |
 |---|---|---|
-| One is `failed`: it is known to have had no effect | RUN | Makes the write in that slot |
+| One is `failed`, so it had no effect, and a new write is permitted | RUN | Makes the write in that slot |
 | One has the same content and is `uncertain`, or `claimed` and past its settle time | RESOLVE | Reads back first (below) |
-| Fewer than allowed | RUN | Makes the write in a new slot |
+| A new write is permitted | RUN | Makes the write in a new slot |
 | One has the same content and is `claimed` | WAIT | Asks again until that write ends or its settle time passes. Then it is one of the other rows |
 | One has the same content and is `done` | REPLAY | Returns the stored result. If that is no longer stored or was not JSON, it refuses and says that the action was done |
 | None of these | CONFLICT | Refuses: the same action with other content |
 
-In observe mode the Shield makes the same decision, records it with `enforced: false`, and lets the call through. It does not wait, and it makes no extra read. Only a RUN changes the store. In both modes a write without a full identity is `unprotected`: it goes through and is recorded as such.
+In observe mode the Shield makes the same decision, records it with `enforced: false`, and lets the call through. It does not wait for another call, and it makes no extra read, so it records RESOLVE and WAIT as `refuse_uncertain`. Only a RUN changes the store. In both modes a write without a full identity is `unprotected`: it goes through and is recorded as such.
+
+**Observe mode does wait for the claim store**, since the claim must be stored before the write. `Armor` ends each call to the store after `store_timeout` (2 seconds unless the owner sets it) and then goes on without it. There is normally one such call before the write and one after it, and one more if the claim took over a second. After a timeout, later calls do not wait until the store answers again. A `Shield` that is used without `Armor` waits as long as its store does: `SqliteActionStore` waits 5 seconds for a lock (`busy_seconds`).
+
+A call has one `shield_decision`. There are more when a claim took too long and was made again, and then the last one counts. A call that was cancelled while it waited has none, and its tool did not run.
 
 ### Reading back
 
 The Shield calls `read_back` before it claims. This one read serves two purposes. For a new write it gives `known_effect_ids`, the effects that were there before. For RESOLVE it is the check itself.
 
-Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt and those that another slot holds in `effect_id`. Of the rest:
+**`read_back` must read with the tenant's own access**, the same that the write uses. PlotArmor passes it only the identity, and cannot see whose data comes back. With wider access, an equal effect of another tenant could be taken for ours: the write would not be made, and the agent would get the other tenant's result.
+
+The target system does not say which call made an effect, so all slots that write to the same thing count: with the same tool and identity, also those of other tickets. `Claim.others` holds them. An effect is **ours** if it has all identity and content fields, the same content, and a result that fits the output schema. A content field that the call left out may have any value.
+
+Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt and those that another slot holds in `effect_id`. Another slot with other content, which does not say what it made, explains one effect with that content: remove that one too. A **rival** is another slot with our content that may have made one of the rest and does not say which: it is claimed, uncertain, or done without an `effect_id`. The first row that applies wins.
 
 | What is left | Meaning | Next |
 |---|---|---|
-| More effects with the same content than there are other slots that are claimed, uncertain or done without an `effect_id` | It happened | `finish(DONE, read_back)`, and return the effect's `result`. If it has none, refuse as done |
-| Nothing at all, read at or after `settles_at_ms` | It did not happen | `retry`, then make the write. If `retry` returns None, ask `claim` again |
-| Nothing at all, read earlier | Too early to say | Wait until `settles_at_ms` and read again |
-| Anything else, such as an effect with other content (a partial write) | Unknown | Refuse as uncertain |
+| Nothing, read at or after `settles_at_ms` | It did not happen | `retry`, then make the write. If `retry` returns None, ask `claim` again |
+| Nothing, read earlier | Too early to say | Wait until `settles_at_ms` and start again |
+| Nothing of ours, but something else, such as a partial write | Unknown | Refuse as uncertain |
+| Ours, and a rival is still running | Too early to say: its answer will name its effect | Wait until it ends and start again |
+| More of ours than there are rivals | It happened | `finish(DONE, read_back)`, and return the effect's `result`. If it has none, refuse as done |
+| Ours, and this or an open rival is not past its settle time | Too early to say | Wait until all are and start again |
+| Ours, no rival is `done`, and nothing else is left | One of these equal writes happened, and it does not matter which | As if this one happened. The others are then resolved without that effect, and made again if nothing is left for them |
+| Anything else | Unknown | Refuse as uncertain |
 
-If the tool has no `read_back`, it raises, or `known_effect_ids` is None and something was found, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
+- If the tool has no `read_back`, it raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
+- The same holds for a read-back that contradicts itself: it returns an effect of another identity, lists one `effect_id` twice, or gives an effect a `result` that names another id in `effect_id_field`. Then none of its effects count, and neither does an effect that is missing from it.
+- The result that a read-back has just returned goes to the agent also if the store may not keep it, because of `redact` or its size. It is true and complete at that moment. The next repeat is refused as done.
+- "Start again" means a new read and then a new `claim`. A read that is newer than the claim can show the effect of a slot that the claim does not know. A read that is older than another slot's `read_back` finish is too old for the same reason.
+- One effect never belongs to two slots. `finish` checks this in the same atomic step. If the answer of a tool names an effect that a read-back gave to another slot, the answer wins and the other slot is uncertain again. A tool without an `effect_id_field` cannot do that, so for such a tool the last row applies as long as a rival is `claimed`.
+- If effects are left that no slot explains, for example because a proxy below the Shield delivered one call twice, the Shield cannot undo them. The slot is finished with `extra_effect_ids`, and the decision says so.
 
 ### How a write ends
 
 | The tool | State | Note |
 |---|---|---|
-| Returns a value that matches its output schema, or it has none | `done`, by response | The result is stored for a replay |
-| Returns something else, such as an error text | `uncertain` | A strange answer is no proof of a write |
+| Returns a value that matches its output schema and has its `effect_id_field`, as far as it declares them | `done`, by response | The result is stored for a replay, without the fields in `redact`. A result with such a field is refused as done, not returned in part |
+| Returns something else, such as an error text | `uncertain` | A strange answer is no proof of a write. A schema with a keyword that PlotArmor cannot check proves nothing either |
 | Raises a code that `errors` marks `no_effect` | `failed` | A later call may run it |
-| Raises anything else, times out or is cancelled | `uncertain` | The agent gets the error as it is. `settles_at_ms` is now + `settle_ms` |
+| Raises anything else, times out or is cancelled | `uncertain` | The agent gets the error as it is. `settles_at_ms` becomes now + `settle_ms`, but never earlier than the claim said: the target system does not know that the agent gave up, and may go on until `timeout_ms` |
 
 Which writes need this: every tool that is not a `read`, also one whose side effect is `unknown`. Destructive and irreversible tools follow the same rules; the kinds differ in reports and in what an owner should choose for `on_shield_failure`.
 
-At the claim, `settles_at_ms` is now + `timeout_ms` + `settle_ms`. **`timeout_ms` must be the longest time that the tool can still be writing.** If a tool writes later than that, a repeat is possible. ToolCert tests it.
+At the claim, `settles_at_ms` is now + `timeout_ms` + `settle_ms` + 2 seconds. **`timeout_ms` must be the longest time that the tool can still be writing.** If a tool writes later than that, a repeat is possible. ToolCert tests it.
+
+The 2 seconds are for the time from the claim to the start of the write. If the store or the log was so slow that less than 1 second of them is left, the Shield claims again before it writes.
 
 ### Every crash point
 
@@ -138,7 +165,18 @@ At the claim, `settles_at_ms` is now + `timeout_ms` + `settle_ms`. **`timeout_ms
 | While resolving | `uncertain` or `claimed` | RESOLVE again. Two at once cannot both run: `retry` succeeds for one |
 | In any of these, without a read-back | `claimed` | Refused as uncertain. A person decides |
 
-A shared store uses its own clock: it takes the lengths of time from the attempt, not the caller's time of day.
+### Clocks
+
+"Did not happen" rests on time: a write that is still running must not be taken for lost. So the time of day of an agent's machine is used for nothing. The Shield measures lengths of time on a steady clock. The store adds them to its own clock, and says in `Claim.now_ms` what that clock shows.
+
+| What happens | What it can do |
+|---|---|
+| Two machines show a different time of day | Nothing. Only the clock of the store counts |
+| The clock of the machine is set, forward or back | Nothing to `SqliteActionStore`. Its time follows the steady clock that all processes of the machine share, and is kept in the file |
+| The machine sleeps, or is started again | The store counts too little time. A repeat waits longer, at most until the longest attempt is over |
+| The clock of a shared database server jumps forward | A write that is running then can be taken for lost, and be made twice. Keep that clock slewed, not stepped |
+| The file of the store is moved to another machine while a write is running | The same. Stop the agents first, and wait for the longest `timeout_ms` |
+| A process stands still for more than 1 second after its last check, and just before the tool writes | If a repeat is resolved in that time, both write. Only a target system that accepts an idempotency key can stop this |
 
 ### How long it is remembered
 
@@ -152,12 +190,20 @@ A shared store uses its own clock: it takes the lengths of time from the attempt
 
 | What fails | Guard mode |
 |---|---|
-| The action store, before the write | The tool's `on_shield_failure` applies: `refuse` (default) or `allow`. Recorded as `shield_failed` |
+| The action store, before the write | The tool's `on_shield_failure` applies: `refuse` (default) or `allow`. Recorded as `shield_failed`. `allow` is only for a write that nothing is known about: if the store has already said that an earlier call may have made it, it is refused. A write that was let through has no slot, so a later repeat is a new write |
 | The action store, after the write | The agent gets the tool's answer. The slot stays `claimed`, so a repeat is resolved by read-back |
 | The read-back before a new write | The write goes on, with `known_effect_ids` None |
+| The action store, after a read-back found the effect | The agent gets the effect's result. A later call finds it again |
 | Recording an event | The call goes on. The loss is counted |
 
 In observe mode no failure of PlotArmor reaches the agent. A refusal is a `WriteRefused` whose code is the decision. Its message tells the agent what is known and not to try again.
+
+### What the Shield does not do
+
+- An equal effect that a person or another system made after the read before a write is taken for ours when that write is resolved. The customer then has one refund, which is the safe side. The same holds for a write by another tool, and for one that the Shield let through without a slot.
+- The number of requests comes from the owner, not from the agent. If it is another one after a restart, the new one counts.
+- A write without a full identity is not stopped. Guard mode stops repeats, and this one cannot be recognized as one. It is recorded as `unprotected`.
+- `read_back` gets the identity in its normal form: text without spaces around it, 50 for 50.0. If the target system keeps `"order-1 "` as another order than `"order-1"`, the read-back must look for both.
 
 ## 5. Modules and lanes
 
@@ -246,7 +292,7 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 ## 8. Evidence, retention and redaction
 
 - An `EvidenceRef` names a stored record, a path in it and the hash of the value there, with exact offsets for a quote.
-- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `password`, `token` and `authorization`. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored tool result of an action is not redacted, because a replay must return it. It is kept for a shorter time and is never served by the API.
+- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `password`, `token` and `authorization`. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored result of an action is redacted too, but only by `ToolDef.redact`, not by names such as `token`: name every field there that must not be stored. A replay needs the whole result, so a repeat of such a write is refused as done instead of answered (section 4). The stored result is kept for a shorter time than events and is never served by the API.
 - Payloads over 256 KiB are not stored in the event, only their hash. The service may keep them in object storage under that hash.
 
 | Data | Kept by default | Erasure |
