@@ -1,0 +1,167 @@
+"""The Shield in thousands of small worlds, and proof that these worlds find a Shield that is wrong.
+
+    python -m tests.test_shield_model 0 2000000      # the long run: seeds from, to
+
+A failing seed is a scenario that can be run again: `Scenario(seed).run()`, and `world.trace` tells
+what happened in it.
+"""
+
+from __future__ import annotations
+
+import logging
+import multiprocessing
+import sys
+import tempfile
+import time
+import unittest
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from plotarmor.interfaces import Next
+from plotarmor.schema import ActionRecord, ActionState, Attempt, Claim, ExternalAction
+from plotarmor.shield import SqliteActionStore, rules, sqlite
+from tests.action_store import MemoryActionStore
+from tests.shield_model import SETTLE_MS, Kind, Scenario
+
+COMMITTED = 5_000  # scenarios in each run of the tests
+
+
+class ModelTest(unittest.TestCase):
+    def setUp(self) -> None:
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, logging.NOTSET)
+
+    def test_no_second_effect_and_no_refusal_without_a_reason(self) -> None:
+        for seed in range(COMMITTED):
+            scenario = Scenario(seed)
+            problems = scenario.run()
+            if problems:
+                self.fail(
+                    f"seed {seed}: {problems}\n{scenario.world.kind}\n" + "\n".join(scenario.world.trace)
+                )
+
+    def test_the_same_with_the_sqlite_store(self) -> None:
+        self.assertEqual(run_with_sqlite(range(30)), [])
+
+    def found(self, kind: Kind, **scenario: Any) -> list[str]:
+        """The problems of the first scenario of this kind that has any."""
+        for seed in range(3_000):
+            problems = Scenario(seed, kind, **scenario).run()
+            if problems:
+                return problems
+        return []
+
+    # Each of these is a rule that sounds right and is not. If the model did not notice it, a run
+    # without problems would prove nothing.
+
+    def test_notices_a_missing_shield(self) -> None:
+        class Nothing:
+            def __init__(self, *_: Any, **__: Any) -> None: ...
+
+            def handle(self, call: Any) -> Any:
+                return (yield Next(call))
+
+        self.assertIn("1 allowed, and there are", self.found(Kind(), shield=Nothing)[0])
+
+    def test_notices_that_a_cancelled_call_settles_too_early(self) -> None:
+        """The rule was: an uncertain write settles `settle_ms` after the call ended. But the target
+        system does not know that the agent gave up."""
+
+        class Store(MemoryActionStore):
+            def finish(self, record: ActionRecord, state: ActionState, now_ms: int, **more: Any) -> bool:
+                if state is ActionState.UNCERTAIN:
+                    attempt = replace(record.attempt, settles_at_ms=self.now() + SETTLE_MS)
+                    self._put(replace(record, state=state, attempt=attempt, finished_at_ms=self.now()))
+                    return True
+                return super().finish(record, state, now_ms, **more)
+
+        self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False), store=Store)[0])
+
+    def test_notices_a_write_that_starts_after_its_claim_ran_out(self) -> None:
+        with mock.patch.object(rules, "may_start", lambda *_: True):
+            self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False))[0])
+
+    def test_notices_a_read_that_started_too_early(self) -> None:
+        meaning = rules.meaning
+        with mock.patch.object(rules, "meaning", lambda a, t, c, f, _: meaning(a, t, c, f, c.now_ms)):
+            self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False))[0])
+
+    def test_notices_a_refund_of_another_ticket_taken_for_ours(self) -> None:
+        """The rule was: only the other slots of the same action explain an effect."""
+
+        class Store(MemoryActionStore):
+            def _others(self, record: ActionRecord) -> list[ActionRecord]:
+                return [o for o in super()._others(record) if o.action_key == record.action_key]
+
+        self.assertTrue(self.found(Kind(works=2), store=Store))
+
+    def test_notices_one_effect_in_two_slots(self) -> None:
+        class Store(MemoryActionStore):
+            def finish(self, record: ActionRecord, *args: Any, **more: Any) -> bool:
+                with mock.patch.object(self, "_others", return_value=[]):
+                    return super().finish(record, *args, **more)
+
+        self.assertIn("the store counts", self.found(Kind(works=2), store=Store)[0])
+
+    def test_notices_a_retry_with_an_amount_that_nobody_asked_for(self) -> None:
+        class Store(MemoryActionStore):
+            def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
+                return super().claim(replace(action, allowed_same=action.allowed), attempt, now_ms)
+
+        kind = Kind(allowed=2, other_amounts=True)
+        self.assertIn("refunded too often", " ".join(self.found(kind, store=Store)))
+
+
+def run_with_sqlite(seeds: range) -> list[Any]:
+    """A few of the scenarios on a file, because each of its writes is flushed to the disk."""
+    bad = []
+    for seed in seeds:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(sqlite, "_steady_ms") as steady:
+
+            def store(clock: Callable[[], float], path: Path = Path(folder, "actions.db")) -> Any:
+                steady.side_effect = lambda: int(clock() * 1000)
+                return SqliteActionStore(path)
+
+            scenario = Scenario(seed, store=store)
+            if problems := scenario.run():
+                bad.append((seed, problems, scenario.world.trace))
+            scenario.world.store.close()  # type: ignore[attr-defined]
+    return bad
+
+
+def _run(seeds: range) -> tuple[Counter[str], list[int]]:
+    logging.disable(logging.CRITICAL)
+    counts: Counter[str] = Counter()
+    bad = []
+    for seed in seeds:
+        scenario = Scenario(seed)
+        if scenario.run():
+            bad.append(seed)
+        world = scenario.world
+        counts.update(calls=len(world.flows), effects=len(world.effects), crashes=world.crashes)
+        counts.update(world.decisions)
+    return counts, bad
+
+
+def main(start: int, end: int) -> int:
+    began, size = time.monotonic(), 500
+    counts: Counter[str] = Counter()
+    bad: list[int] = []
+    parts = [range(seed, min(end, seed + size)) for seed in range(start, end, size)]
+    with multiprocessing.Pool(4) as pool:
+        for part, failed in pool.imap_unordered(_run, parts):
+            counts += part
+            bad += failed
+    print(
+        f"{end - start} scenarios in {time.monotonic() - began:.0f} s: {len(bad)} with problems {sorted(bad)[:20]}"
+    )
+    print(", ".join(f"{count} {name}" for name, count in counts.most_common()))
+    return bool(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main(int(sys.argv[1]), int(sys.argv[2])) if len(sys.argv) == 3 else unittest.main())

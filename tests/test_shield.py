@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import tempfile
 import threading
 import unittest
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -39,7 +42,7 @@ from plotarmor.schema import (
     SideEffectKind,
     ToolDef,
 )
-from plotarmor.shield import Shield
+from plotarmor.shield import Shield, SqliteActionStore
 from tests.action_store import MemoryActionStore
 
 SETTLE_S, TIMEOUT_S = 0.2, 1.0
@@ -201,6 +204,45 @@ class ShieldCase(unittest.TestCase):
 
     def assert_decided(self, *decisions: Decision) -> None:
         self.assertEqual([d.decision for d in self.world.log.decisions], list(decisions))
+
+
+class SecondRefundTest(ShieldCase):
+    """IDEM-014. The agent tries again after a timeout, with the real store."""
+
+    def agent(self, chain: Chain, mode: Mode = Mode.GUARD) -> tuple[list[Any], Any]:
+        self.world = World()
+        self.world.mode = mode
+        answers = iter([times_out, lambda refund: refund])
+        self.world.behavior = lambda refund: next(answers)(refund)
+        with self.assertRaises(ToolTimeout):
+            chain.call(self.world.invocation("call-1", {}, "ticket-1"))
+        return self.world.ledger, chain.call(self.world.invocation("call-2", {"note": "again"}, "ticket-1"))
+
+    def test_two_refunds_without_the_shield_and_one_with_it(self) -> None:
+        ledger, _ = self.agent(Chain(PassThrough()))
+        self.assertEqual(len(ledger), 2)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            closing(SqliteActionStore(Path(folder, "a.db"))) as store,
+        ):
+            log = Log()
+            ledger, answer = self.agent(Chain(PassThrough(), Shield(store, log, clock=lambda: 0.0)))
+            self.assertEqual(ledger, [answer])
+            decision = log.decisions[-1]
+            self.assertEqual((decision.decision, decision.ran_as), (REPLAY, "call-1"))
+            self.assertEqual(decision.found_effect_ids, ("refund-1",))
+
+    def test_observe_mode_only_says_so(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            closing(SqliteActionStore(Path(folder, "a.db"))) as store,
+        ):
+            log = Log()
+            ledger, _ = self.agent(Chain(PassThrough(), Shield(store, log, clock=lambda: 0.0)), Mode.OBSERVE)
+        self.assertEqual(len(ledger), 2)
+        self.assertEqual([d.decision for d in log.decisions], [RUN, UNCERTAIN])
+        self.assertEqual([d.enforced for d in log.decisions], [False, False])
 
 
 class DecisionTest(ShieldCase):
