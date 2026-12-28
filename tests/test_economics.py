@@ -396,7 +396,7 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(summary.unknown_runs, 1)
         self.assertEqual(summary.unknown_cost_runs, 0)
 
-    def test_missing_usage_is_an_unknown_lower_bound(self) -> None:
+    def test_missing_usage_stays_unknown_not_zero(self) -> None:
         data = run_dict()
         data["usage"] = None
         summary = summarize(Run.from_dict(data))
@@ -404,15 +404,45 @@ class SummarizeTest(unittest.TestCase):
         self.assertIsNone(one.total_microusd)
         self.assertIsNone(one.useful_microusd)
         self.assertIsNone(one.cost_per_success_microusd)
-        self.assertTrue(summary.total_is_lower_bound)
+        self.assertIsNone(summary.total_microusd)
+        self.assertIsNone(summary.useful_microusd)
+        self.assertIsNone(summary.retry_microusd)
+        self.assertIsNone(summary.duplicate_microusd)
+        self.assertIsNone(summary.fallback_microusd)
+        self.assertFalse(summary.total_is_lower_bound)
         self.assertEqual(summary.unknown_run_ids, ("run-clean",))
         self.assertEqual(summary.unknown_cost_run_ids, ("run-clean",))
         self.assertEqual(summary.unknown_cost_runs, 1)
-        self.assertEqual(summary.total_microusd, 0)
         self.assertIsNone(summary.cost_per_success_microusd)
         self.assertEqual(summary.successes, 1)
         with self.assertRaises(ContractError):
             known_run_costs(summary)
+        with self.assertRaises(ContractError):
+            summary.to_outcome_economics("economics-1", "org-demo", "project-demo")
+
+    def test_partial_known_window_is_a_lower_bound_with_the_unknown_count(self) -> None:
+        data = run_dict()
+        data["usage"] = None
+        summary = summarize([load_sample("refund-recovered"), Run.from_dict(data)])
+        self.assertEqual(summary.total_microusd, 19000)
+        self.assertEqual(summary.useful_microusd, 12500)
+        self.assertEqual(summary.retry_microusd, 6500)
+        self.assertEqual(summary.duplicate_microusd, 0)
+        self.assertEqual(summary.fallback_microusd, 0)
+        self.assertTrue(summary.total_is_lower_bound)
+        self.assertEqual(summary.unknown_cost_run_ids, ("run-clean",))
+        self.assertEqual(summary.unknown_cost_runs, 1)
+        self.assertEqual(summary.unknown_run_ids, ("run-clean",))
+        self.assertEqual(summary.successes, 2)
+        self.assertEqual(summary.attempts, 2)
+        self.assertIsNone(summary.cost_per_success_microusd)
+        exported = json.loads(export_json(summary))
+        self.assertEqual(exported["total_microusd"], 19000)
+        self.assertTrue(exported["total_is_lower_bound"])
+        self.assertEqual(exported["unknown_cost_runs"], 1)
+        row = dict(zip(*list(csv.reader(io.StringIO(export_csv(summary)))), strict=True))
+        self.assertEqual(row["total_microusd"], "19000")
+        self.assertEqual(row["total_is_lower_bound"], "true")
 
     def test_no_success_has_no_cost_per_success(self) -> None:
         summary = summarize(load_sample("refund-duplicate"))
@@ -646,13 +676,17 @@ class ExportTest(unittest.TestCase):
         data["usage"] = None
         summary = summarize(Run.from_dict(data))
         exported = json.loads(export_json(summary))
-        self.assertTrue(exported["total_is_lower_bound"])
+        self.assertIsNone(exported["total_microusd"])
+        self.assertIsNone(exported["useful_microusd"])
+        self.assertFalse(exported["total_is_lower_bound"])
         self.assertEqual(exported["unknown_runs"], 1)
         self.assertEqual(exported["unknown_cost_runs"], 1)
         self.assertEqual(exported["unknown_run_ids"], ["run-clean"])
         self.assertIsNone(exported["runs"][0]["total_microusd"])
         row = dict(zip(*list(csv.reader(io.StringIO(export_csv(summary)))), strict=True))
-        self.assertEqual(row["total_is_lower_bound"], "true")
+        self.assertEqual(row["total_is_lower_bound"], "false")
+        self.assertEqual(row["total_microusd"], "")
+        self.assertEqual(row["useful_microusd"], "")
         self.assertEqual(row["unknown_cost_run_ids"], "run-clean")
         self.assertEqual(row["cost_per_success_microusd"], "")
 
@@ -698,13 +732,19 @@ class ReconciliationTest(unittest.TestCase):
         ]
         for summary in summaries:
             with self.subTest(runs=summary.attempts):
-                self.assertEqual(
-                    summary.useful_microusd
-                    + summary.retry_microusd
-                    + summary.duplicate_microusd
-                    + summary.fallback_microusd,
-                    summary.total_microusd,
-                )
+                if summary.total_microusd is None:
+                    self.assertIsNone(summary.useful_microusd)
+                    self.assertIsNone(summary.retry_microusd)
+                    self.assertIsNone(summary.duplicate_microusd)
+                    self.assertIsNone(summary.fallback_microusd)
+                else:
+                    self.assertEqual(
+                        summary.useful_microusd
+                        + summary.retry_microusd
+                        + summary.duplicate_microusd
+                        + summary.fallback_microusd,
+                        summary.total_microusd,
+                    )
                 for item in summary.runs:
                     if item.total_microusd is not None:
                         self.assertEqual(
@@ -788,12 +828,16 @@ class ReconciliationTest(unittest.TestCase):
                 data["usage"] = usage
                 summary = summarize(Run.from_dict(data))
                 self.assertIsNone(summary.runs[0].total_microusd)
-                self.assertTrue(summary.total_is_lower_bound)
+                self.assertIsNone(summary.total_microusd)
+                self.assertIsNone(summary.useful_microusd)
+                self.assertFalse(summary.total_is_lower_bound)
                 self.assertEqual(summary.unknown_cost_run_ids, ("run-clean",))
                 self.assertEqual(summary.unknown_cost_runs, 1)
                 self.assertIsNone(summary.cost_per_success_microusd)
-                self.assertEqual(summary.total_microusd, 0)
-                self.assertTrue(json.loads(export_json(summary))["total_is_lower_bound"])
+                exported = json.loads(export_json(summary))
+                self.assertIsNone(exported["total_microusd"])
+                self.assertFalse(exported["total_is_lower_bound"])
+                self.assertEqual(exported["unknown_cost_runs"], 1)
 
     def test_unknown_price_gives_unknown_cost_never_zero(self) -> None:
         table = load_synthetic_prices().entries[0].table
@@ -807,7 +851,8 @@ class ReconciliationTest(unittest.TestCase):
         data["usage"] = None
         summary = summarize(Run.from_dict(data))
         self.assertIsNone(summary.runs[0].total_microusd)
-        self.assertTrue(summary.total_is_lower_bound)
+        self.assertIsNone(summary.total_microusd)
+        self.assertFalse(summary.total_is_lower_bound)
         self.assertIsNone(summary.cost_per_success_microusd)
 
     def test_no_success_gives_no_cost_per_success(self) -> None:

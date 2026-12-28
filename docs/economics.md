@@ -65,18 +65,18 @@ Thus the summary groups match the referee on every sample in `src/plotarmor/fixt
 `summarize(runs, limit_microusd=..., price_table_sha256=..., infrastructure=...)` accepts one `Run` or many `Run` objects.
 The result is `EconomicsSummary`:
 
-- `total_microusd`: sum of the four groups.
-- `useful_microusd`, `retry_microusd`, `duplicate_microusd`, `fallback_microusd`: group sums.
+- `total_microusd`: sum of the four groups. It is `null` when no run in the set has a known cost. When some runs have a known cost and others do not, it is the sum of the known runs and `total_is_lower_bound` is `true`.
+- `useful_microusd`, `retry_microusd`, `duplicate_microusd`, `fallback_microusd`: group sums. Every group is `null` when `total_microusd` is `null`.
 - `successes`: number of runs with `successes == 1`.
 - `attempts`: number of runs in the set.
 - `cost_per_success_microusd`: `ceil(total_microusd / successes)`. It is `null` when `successes` is 0 or when any run is unknown. It is never 0 or infinity.
 - `unknown_run_ids`: runs with unknown cost or unknown outcome. This list makes `cost_per_success_microusd` `null`.
 - `unknown_cost_run_ids` and `unknown_cost_runs`: runs with unknown cost.
 - `unknown_runs`: number of runs with unknown cost or outcome.
-- `total_is_lower_bound`: `true` when `unknown_cost_run_ids` is not empty. Then `total_microusd` is a lower bound, not a plain total.
+- `total_is_lower_bound`: `true` when `total_microusd` is a number and `unknown_cost_run_ids` is not empty. Then `total_microusd` is a lower bound, not a plain total.
 - `costs_per_run`: per-run total in `run_id` order. `known_run_costs(summary)` returns whole numbers only and raises if a cost is unknown.
 
-`to_outcome_economics(...)` produces the stored `plotarmor.schema.OutcomeEconomics` record for a scope.
+`to_outcome_economics(...)` produces the stored `plotarmor.schema.OutcomeEconomics` record for a scope. It refuses when `total_microusd` is `null`, because that schema record needs whole numbers.
 `to_dict()` is the data shape for the UI and exports.
 
 ECON-008: variance over repeats belongs to `stats/` on branch `task/stats`. `economics` gives `costs_per_run` and `known_run_costs(summary)` for `stats.summarize_repeats`.

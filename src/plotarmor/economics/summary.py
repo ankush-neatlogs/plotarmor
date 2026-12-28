@@ -85,11 +85,11 @@ class EconomicsSummary:
     runs: tuple[RunCost, ...]
     attempts: int
     successes: int
-    useful_microusd: int
-    retry_microusd: int
-    duplicate_microusd: int
-    fallback_microusd: int
-    total_microusd: int
+    useful_microusd: int | None
+    retry_microusd: int | None
+    duplicate_microusd: int | None
+    fallback_microusd: int | None
+    total_microusd: int | None
     cost_per_success_microusd: int | None
     unknown_run_ids: tuple[str, ...]
     limit_microusd: int | None = None
@@ -110,16 +110,40 @@ class EconomicsSummary:
         successes = whole_money(self.successes, "EconomicsSummary.successes")
         if successes != sum(item.successes == 1 for item in self.runs):
             raise ContractError("EconomicsSummary.successes", "must count the runs that succeeded")
-        totals = {}
-        for name in _GROUPS:
-            value = whole_money(getattr(self, name), f"EconomicsSummary.{name}")
-            expected = sum(getattr(item, name) or 0 for item in self.runs)
-            if value != expected:
-                raise ContractError(f"EconomicsSummary.{name}", "must be the sum of the runs")
-            totals[name] = value
-        total = whole_money(self.total_microusd, "EconomicsSummary.total_microusd")
-        if sum(totals.values()) != total:
-            raise ContractError("EconomicsSummary.total_microusd", "must be the sum of the four groups")
+        known_costs = [item for item in self.runs if item.cost_known]
+        if self.total_microusd is None:
+            for name in _GROUPS:
+                if getattr(self, name) is not None:
+                    raise ContractError(
+                        f"EconomicsSummary.{name}", "must be None when the total is unknown"
+                    )
+            if known_costs:
+                raise ContractError(
+                    "EconomicsSummary.total_microusd", "must be known when a run has a known cost"
+                )
+        else:
+            if self.runs and not known_costs:
+                raise ContractError(
+                    "EconomicsSummary.total_microusd",
+                    "must be None when no run has a known cost",
+                )
+            totals = {}
+            for name in _GROUPS:
+                value = getattr(self, name)
+                if value is None:
+                    raise ContractError(
+                        f"EconomicsSummary.{name}", "must be known when the total is known"
+                    )
+                value = whole_money(value, f"EconomicsSummary.{name}")
+                expected = sum(getattr(item, name) or 0 for item in self.runs)
+                if value != expected:
+                    raise ContractError(f"EconomicsSummary.{name}", "must be the sum of the runs")
+                totals[name] = value
+            total = whole_money(self.total_microusd, "EconomicsSummary.total_microusd")
+            if sum(totals.values()) != total:
+                raise ContractError(
+                    "EconomicsSummary.total_microusd", "must be the sum of the four groups"
+                )
         unknown = tuple(item.run_id for item in self.runs if not item.known)
         if self.unknown_run_ids != unknown:
             raise ContractError(
@@ -128,8 +152,8 @@ class EconomicsSummary:
             )
         optional_money(self.cost_per_success_microusd, "EconomicsSummary.cost_per_success_microusd")
         expected_cost = None
-        if successes and not unknown:
-            expected_cost = -(-total // successes)
+        if successes and not unknown and self.total_microusd is not None:
+            expected_cost = -(-self.total_microusd // successes)
         if self.cost_per_success_microusd != expected_cost:
             raise ContractError(
                 "EconomicsSummary.cost_per_success_microusd",
@@ -168,7 +192,7 @@ class EconomicsSummary:
 
     @property
     def total_is_lower_bound(self) -> bool:
-        return bool(self.unknown_cost_run_ids)
+        return self.total_microusd is not None and bool(self.unknown_cost_run_ids)
 
     @property
     def costs_per_run(self) -> tuple[int | None, ...]:
@@ -230,6 +254,13 @@ class EconomicsSummary:
         *,
         price_table_sha256: str | None = None,
     ) -> OutcomeEconomics:
+        if self.total_microusd is None or any(
+            getattr(self, name) is None for name in _GROUPS
+        ):
+            raise ContractError(
+                "EconomicsSummary",
+                "OutcomeEconomics needs a known total; the contract cannot store an unknown total",
+            )
         return OutcomeEconomics(
             economics_id=economics_id,
             org_id=org_id,
@@ -282,8 +313,13 @@ def summarize(
         raise ContractError("summarize", "repeats a run_id")
     successes = sum(item.successes == 1 for item in costs)
     unknown = tuple(item.run_id for item in costs if not item.known)
-    groups = {name: sum(getattr(item, name) or 0 for item in costs) for name in _GROUPS}
-    total = sum(groups.values())
+    known_costs = [item for item in costs if item.cost_known]
+    if costs and not known_costs:
+        groups: dict[str, int | None] = dict.fromkeys(_GROUPS)
+        total: int | None = None
+    else:
+        groups = {name: sum(getattr(item, name) or 0 for item in costs) for name in _GROUPS}
+        total = sum(value or 0 for value in groups.values())
     if limit_microusd is None:
         limits = {item.limit_microusd for item in costs}
         if len(limits) == 1:
@@ -291,7 +327,7 @@ def summarize(
     else:
         whole_money(limit_microusd, "summarize.limit_microusd")
     cost_per_success = None
-    if successes and not unknown:
+    if successes and not unknown and total is not None:
         cost_per_success = -(-total // successes)
     allocation = None
     if infrastructure is not None:
