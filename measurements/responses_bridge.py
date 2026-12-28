@@ -24,6 +24,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,6 +52,24 @@ _path_locks_guard = threading.Lock()
 def _lock_for(path: Path) -> threading.RLock:
     with _path_locks_guard:
         return _path_locks.setdefault(path, threading.RLock())
+
+
+def exact_price(text: str) -> float:
+    """Reject numbers that would change value when stored by this ledger."""
+    try:
+        value = float(text)
+        if math.isfinite(value) and value >= 0 and Decimal(text) == Decimal(str(value)):
+            return value
+    except (ValueError, InvalidOperation):
+        pass
+    raise ValueError("use a finite non-negative decimal that the ledger can represent exactly")
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("duplicate field in budget evidence")
+    return record
 
 
 def _amount(value: Any, name: str) -> float:
@@ -96,7 +115,7 @@ class Ledger:
 
     @contextmanager
     def _locked(self) -> Iterator[Any]:
-        with self._lock, self._path.open("a+", encoding="utf-8") as file:
+        with self._lock, self._path.open("a+", encoding="utf-8", newline="\n") as file:
             fcntl.flock(file.fileno(), fcntl.LOCK_EX)
             try:
                 if self._binding is not None:
@@ -117,7 +136,9 @@ class Ledger:
         for number, line in enumerate(file, 1):
             if not line.endswith("\n"):
                 raise ValueError(f"incomplete ledger record on line {number}")
-            record = json.loads(line)
+            record = json.loads(
+                line, parse_float=exact_price, parse_constant=exact_price, object_pairs_hook=_unique_fields
+            )
             if not isinstance(record, dict):
                 raise ValueError(f"invalid ledger evidence on line {number}")
             usd = Fraction(str(_amount(record.get("usd"), f"ledger usd on line {number}")))
@@ -246,7 +267,12 @@ class _RunBudget:
                     info = os.stat(path)
                     current[path] = [budget, info.st_dev, info.st_ino, info.st_size]
                 if marker.exists():
-                    saved = json.loads(marker.read_text(encoding="utf-8"))
+                    saved = json.loads(
+                        marker.read_bytes().decode("utf-8"),
+                        parse_float=exact_price,
+                        parse_constant=exact_price,
+                        object_pairs_hook=_unique_fields,
+                    )
                     if saved == current:
                         return
                     if saved.keys() != current.keys() or any(
@@ -376,7 +402,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--model", required=True, choices=["gpt-6.3-astra"])
     parser.add_argument("--ledger", type=Path, required=True)
     for name in ("--cap-usd", "--price-in", "--price-out"):
-        parser.add_argument(name, type=float, required=True)
+        parser.add_argument(name, type=exact_price, required=True)
     parser.add_argument("--max-output", type=int, required=True, help="the longest answer of the model, in tokens")
     parser.add_argument("script")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
