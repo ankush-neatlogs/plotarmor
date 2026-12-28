@@ -1,0 +1,66 @@
+{
+  "report_id": "report-chaosbench-1",
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "claim": "chaosbench",
+  "rules_version": "chaos/1",
+  "run_ids": [
+    "run-1",
+    "run-3",
+    "run-4"
+  ],
+  "checks": [
+    {
+      "check": "chaos.recovery",
+      "subject": null,
+      "status": "met",
+      "summary": "As declared.",
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "10",
+          "path": "body.status",
+          "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+          "quote": null
+        }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+    },
+    {
+      "check": "chaos.duplicate_writes",
+      "subject": null,
+      "status": "met",
+      "summary": "As declared.",
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "10",
+          "path": "body.status",
+          "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+          "quote": null
+        }
+      ],
+      "missing": [],
+      "measured": 0,
+      "limit": 0
+    }
+  ],
+  "created_at_ms": 1767225608000,
+  "records": [
+    {
+      "record_type": "run_result",
+      "record_id": "run-1",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "details": {
+    "faults": [
+      "timeout_after_effect"
+    ]
+  },
+  "schema_version": "plotarmor.claim-report/v1"
+}

@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+import hashlib
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar, cast
 
-from plotarmor.contract import Claim, ContractError, Label, Status, Verdict, canonical_json, loads
+from plotarmor.contract import (
+    TOOL_CHECKS,
+    Claim,
+    ContractError,
+    Label,
+    Status,
+    Verdict,
+    canonical_json,
+    loads,
+)
 from plotarmor.schema.action import ActionState, ConfirmedBy, ExternalAction
-from plotarmor.schema.base import Positive, Record, Sha256, ToolName
-from plotarmor.schema.evidence import Check, EvidenceRef, Quote, combine
+from plotarmor.schema.base import Positive, Record, Sha256, ToolName, sha256_of
+from plotarmor.schema.evidence import Check, EvidenceRef, Quote, RecordRef, RecordType, combine, id_of
 from plotarmor.schema.run import AgentVersion, Plane
+
+R = TypeVar("R", bound=Record)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +100,122 @@ class ClaimReceipt(Record):
             raise ContractError("claim.text", "must be the quoted text")
 
 
+@dataclass(frozen=True, slots=True)
+class SamplingRule(Record):
+    """Which production runs get receipts. Set by the owner before the window opens. `salt` is any text
+    that the agent cannot see, so nobody can choose a run id that is never checked.
+
+    The runs of a window are put in the order of sha256(salt, newline, run id). The sample is the
+    first `per_10000` of the range of the hash, and at least the first `minimum` runs.
+    """
+
+    salt: str
+    per_10000: int
+    minimum: Positive
+
+    def validate(self) -> None:
+        if self.per_10000 > 10_000:
+            raise ContractError("per_10000", "must be at most 10000")
+
+    def _place(self, run_id: str) -> str:
+        return hashlib.sha256(f"{self.salt}\n{run_id}".encode()).hexdigest()
+
+    def due(self, run_id: str) -> bool:
+        """Known as soon as the run ends. `sample` may add runs when the window closes, to reach the
+        minimum, and never takes one away."""
+        return int(self._place(run_id), 16) * 10_000 < self.per_10000 << 256
+
+    def sample(self, run_ids: Iterable[str], high_risk: Iterable[str] = ()) -> Sample:
+        """`run_ids` are all covered runs of the window. `high_risk` are those in which a tool of a
+        high risk claim type was called. They are checked too, and listed apart, because they would
+        make the sample look worse or better than the window."""
+        covered = sorted(set(run_ids), key=lambda run_id: (self._place(run_id), run_id))
+        count = max(sum(map(self.due, covered)), min(self.minimum, len(covered)))
+        chosen, risky = covered[:count], set(high_risk)
+        if not risky <= set(covered):
+            raise ContractError("high_risk", "names a run that is not covered")
+        return Sample(
+            self, len(covered), sha256_of(sorted(covered)), tuple(chosen), tuple(sorted(risky - set(chosen)))
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Sample(Record):
+    """Which runs were due. To check it, call `rule.sample` with the same runs and compare."""
+
+    rule: SamplingRule
+    covered_runs: int
+    covered_sha256: Sha256  # of the sorted list of run ids
+    run_ids: tuple[str, ...]
+    high_risk_run_ids: tuple[str, ...] = ()
+
+    def validate(self) -> None:
+        if len(self.run_ids) < min(self.rule.minimum, self.covered_runs):
+            raise ContractError("run_ids", "are fewer than the minimum")
+
+    @property
+    def due(self) -> tuple[str, ...]:
+        return (*self.run_ids, *self.high_risk_run_ids)
+
+    def coverage(self, total_runs: int | None) -> Coverage:
+        """For an Assessment. `total_runs` comes from a source other than PlotArmor."""
+        rule = self.rule
+        text = f"runs/1: {rule.per_10000} of 10000 by sha256, at least {rule.minimum}. Rule {rule.digest()}"
+        return Coverage(total_runs, self.covered_runs, len(self.run_ids), rule.minimum, text)
+
+
+@dataclass(frozen=True, slots=True)
+class TypeCount(Record):
+    type: str
+    required: bool
+    proven: int
+    contradicted: int
+    unproven: int
+
+
+@dataclass(frozen=True, slots=True)
+class OpenText(Record):
+    """Text that may hide a claim, and why nobody could read it."""
+
+    run_id: str
+    quote: Quote
+    why: str
+
+
+@dataclass(frozen=True, slots=True)
+class JudgeCost(Record):
+    """What the judge used for one run. PlotArmor's own cost: it is no part of the agent's economics."""
+
+    run_id: str
+    model: str | None  # None: no model was called
+    failed: bool
+    cost_microusd: int | None  # None is unknown, never zero
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptReport(Record):
+    """The receipts of many runs. `checks` holds the finding of each run, and one that is
+    not_assessed for what is missing."""
+
+    report_id: str
+    org_id: str
+    project_id: str
+    rules_version: str
+    run_ids: tuple[str, ...]
+    counts: tuple[TypeCount, ...]
+    contradicted: tuple[str, ...]  # receipt ids
+    open_texts: tuple[OpenText, ...]
+    judge_costs: tuple[JudgeCost, ...]
+    judge_microusd: int | None  # None if the cost of any run is unknown
+    checks: tuple[Check, ...]
+    sample: Sample | None = None
+    not_sampled: int = 0
+    schema_version: Literal["plotarmor.receipt-report/v1"] = "plotarmor.receipt-report/v1"
+
+    def validate(self) -> None:
+        _check_names(ClaimName.RECEIPTS, self.checks)
+
+
 # --- Economics ---------------------------------------------------------------------------------
 
 
@@ -95,8 +223,10 @@ class ClaimReceipt(Record):
 class OutcomeEconomics(Record):
     """Money of a set of runs, in millionths of a US dollar. None is unknown, never zero.
 
-    The four groups are those of the referee. If any run has an unknown cost or outcome, the cost per
-    success is unknown too, and `unknown_run_ids` names those runs.
+    The four groups are those of the referee. They and the total are sums over the runs with a known
+    cost, so with an unknown run the total is a lower bound. If no run has a known cost, all five are
+    None. If any run has an unknown cost or outcome, the cost per success is unknown too, and
+    `unknown_run_ids` names those runs.
     """
 
     economics_id: str
@@ -106,26 +236,33 @@ class OutcomeEconomics(Record):
     unknown_run_ids: tuple[str, ...]
     price_table_sha256: Sha256 | None
     successes: int
-    useful_microusd: int
-    retry_microusd: int
-    duplicate_microusd: int
-    fallback_microusd: int
-    total_microusd: int
+    useful_microusd: int | None
+    retry_microusd: int | None
+    duplicate_microusd: int | None
+    fallback_microusd: int | None
+    total_microusd: int | None
     cost_per_success_microusd: int | None
     limit_microusd: int | None
     schema_version: Literal["plotarmor.economics/v1"] = "plotarmor.economics/v1"
 
     def validate(self) -> None:
-        parts = self.useful_microusd + self.retry_microusd + self.duplicate_microusd
-        if parts + self.fallback_microusd != self.total_microusd:
+        parts = (self.useful_microusd, self.retry_microusd, self.duplicate_microusd, self.fallback_microusd)
+        if self.total_microusd is None:
+            if any(part is not None for part in parts):
+                raise ContractError("total_microusd", "is unknown, so the four groups are too")
+            if not self.run_ids or set(self.unknown_run_ids) != set(self.run_ids):
+                raise ContractError("unknown_run_ids", "must name every run when the total is unknown")
+        elif None in parts or sum(part or 0 for part in parts) != self.total_microusd:
             raise ContractError("total_microusd", "must be the sum of the four groups")
         if not set(self.unknown_run_ids) <= set(self.run_ids):
             raise ContractError("unknown_run_ids", "names a run that is not in run_ids")
-        known = self.successes > 0 and not self.unknown_run_ids
-        if (self.cost_per_success_microusd is not None) != known:
+        cost = None
+        if self.total_microusd is not None and self.successes > 0 and not self.unknown_run_ids:
+            # Rounded up, so that a cost never looks lower than it is.
+            cost = -(-self.total_microusd // self.successes)
+        if (self.cost_per_success_microusd is None) != (cost is None):
             raise ContractError("cost_per_success_microusd", "exists only with a success and no unknown run")
-        # Rounded up, so that a cost never looks lower than it is.
-        if known and self.cost_per_success_microusd != -(-self.total_microusd // self.successes):
+        if self.cost_per_success_microusd != cost:
             raise ContractError("cost_per_success_microusd", "must be total / successes, rounded up")
 
 
@@ -236,15 +373,85 @@ PLANE_CLAIMS: dict[Plane, tuple[ClaimName, ...]] = {
 NOT_REQUIRED = frozenset({ClaimName.ECONOMICS})
 
 
+# The checks that each claim is made of, without the name of the claim in front. The promise names
+# them, so a claim that lacks one was assessed only in part.
+NEEDED_CHECKS: dict[ClaimName, tuple[str, ...]] = {
+    _C.TOOLCERT: TOOL_CHECKS,  # for each tool
+    _C.CHAOSBENCH: ("recovery", "retries", "task_success", "duplicate_writes"),
+    _C.STABILITY: ("tools", "outputs", "side_effects", "completion", "cost"),
+    _C.RECEIPTS: ("final_claims",),
+    _C.ECONOMICS: ("cost_per_success",),
+    _C.PASSPORT: ("final", *(name.value for name in SectionName)),
+    _C.IDEMPOTENCY: ("no_duplicate_actions", "readback"),
+    _C.DRIFT: ("version", "model", "prompt", "config", "tools", "behavior", "side_effects"),
+}
+_MORE_CHECKS: dict[ClaimName, tuple[str, ...]] = {
+    _C.STABILITY: ("latency",),
+    _C.RECEIPTS: ("sample",),
+    _C.ECONOMICS: ("cost_drift",),
+    _C.DRIFT: ("baseline",),
+}
+# What an assessment adds to any claim, always as not_assessed.
+GAP_CHECKS = ("result", "record", "runs", "limit", "comparable")
+
+
+def check_name(claim: ClaimName, name: str) -> str:
+    """The full name of a check, such as `chaos.recovery`."""
+    return f"{'chaos' if claim is ClaimName.CHAOSBENCH else claim.value}.{name}"
+
+
+def _check_names(claim: ClaimName, checks: Sequence[Check]) -> None:
+    known = (*NEEDED_CHECKS[claim], *_MORE_CHECKS.get(claim, ()), *GAP_CHECKS)
+    names = {check_name(claim, name) for name in known}
+    for i, check in enumerate(checks):
+        if check.check not in names:
+            raise ContractError(f"checks[{i}].check", f"{check.check!r} is no check of {claim}")
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimReport(Record):
+    """What a lane found for one claim: ToolCert, ChaosBench, Stability, the Shield or passports.
+    Receipts have a `ReceiptReport`, economics has `OutcomeEconomics` and drift a `DriftReport`.
+
+    `run_ids` are all runs that count, also those that failed. `records` are the stored records that
+    the checks were made from. `details` holds what only this lane reads.
+    """
+
+    report_id: str
+    org_id: str
+    project_id: str
+    claim: ClaimName
+    rules_version: str
+    run_ids: tuple[str, ...]
+    checks: tuple[Check, ...]
+    created_at_ms: int
+    records: tuple[RecordRef, ...] = ()
+    details: dict[str, Any] = field(default_factory=dict)
+    schema_version: Literal["plotarmor.claim-report/v1"] = "plotarmor.claim-report/v1"
+
+    def validate(self) -> None:
+        _check_names(self.claim, self.checks)
+        if len(set(self.run_ids)) != len(self.run_ids):
+            raise ContractError("run_ids", "repeat a run")
+
+
 @dataclass(frozen=True, slots=True)
 class ClaimResult(Record):
-    """The status follows from the checks: the first of not_met, inconclusive, not_assessed, met."""
+    """The status follows from the checks: the first of not_met, inconclusive, not_assessed, met.
+
+    To compute it again, take `records`, the results that the checks come from, with the rules of
+    `rules_version`. `run_ids` are the runs behind them, and their number is the sample size.
+    """
 
     claim: ClaimName
     status: Status
     checks: tuple[Check, ...]
+    rules_version: str | None = None
+    run_ids: tuple[str, ...] = ()
+    records: tuple[RecordRef, ...] = ()
 
     def validate(self) -> None:
+        _check_names(self.claim, self.checks)
         expected = combine(check.status for check in self.checks)
         if self.status is not expected:
             raise ContractError("status", f"must be {expected} for these checks")
@@ -288,6 +495,9 @@ class Assessment(Record):
 
     Build: PASS gives a certificate, WARN an uncertified baseline, BLOCK this report only.
     Production: one window, measured against a baseline. `limits` are the owner's, set beforehand.
+
+    A record only has the right shape. `certificate.unsupported` says whether its evidence is there,
+    and nothing is stored as a result or signed before that.
     """
 
     assessment_id: str
@@ -305,6 +515,7 @@ class Assessment(Record):
     window: Window | None = None
     coverage: Coverage | None = None
     baseline_id: str | None = None
+    baseline_sha256: Sha256 | None = None  # of the signed payload of that certificate
     schema_version: Literal["plotarmor.assessment/v1"] = "plotarmor.assessment/v1"
 
     def validate(self) -> None:
@@ -315,6 +526,8 @@ class Assessment(Record):
         production = self.plane is Plane.PRODUCTION
         if (self.window is not None) != production or (self.coverage is not None) != production:
             raise ContractError("window", "and coverage are for production, and needed there")
+        if (self.baseline_id is None) != (self.baseline_sha256 is None):
+            raise ContractError("baseline_sha256", "goes together with baseline_id")
         if self.baseline_id is None and production and self.verdict is not Verdict.BLOCK:
             raise ContractError("baseline_id", "without a baseline the result is BLOCK")
 
@@ -357,25 +570,35 @@ class Certificate(Record):
 
 
 @dataclass(frozen=True, slots=True)
-class SignedCertificate(Record):
-    """`payload` is the canonical JSON of a Certificate. The signature covers exactly its bytes, so
-    a reader checks the signature before it reads the payload."""
+class UnverifiedCertificate(Record):
+    """A certificate as it is stored and sent. Anyone can write one, so it proves nothing by itself:
+    `certificate.verify` checks it, and only its answer may be shown as a result.
 
+    `payload` is the canonical JSON of a Certificate. The signature covers exactly its bytes, so a
+    reader checks the signature before it reads the payload. `certificate_id` repeats the id in it.
+    """
+
+    certificate_id: str
     payload: str
     key_id: str
     signature: str  # base64
     algorithm: Literal["ed25519"] = "ed25519"
 
-    def certificate(self) -> Certificate:
+    def read_unverified(self) -> Certificate:
+        """What the payload says. Use it to look for a certificate, never to trust one."""
         return Certificate.from_dict(loads(self.payload))
 
     def validate(self) -> None:
         try:
-            certificate = self.certificate()
+            certificate = self.read_unverified()
         except ContractError as exc:
             raise ContractError("payload", f"is not a certificate: {exc}") from None
-        if canonical_json(certificate.to_dict()) != self.payload:
+        # Not compared with `certificate`: one that was signed before an optional field was added must
+        # stay readable.
+        if canonical_json(loads(self.payload)) != self.payload:
             raise ContractError("payload", "must be canonical JSON")
+        if certificate.certificate_id != self.certificate_id:
+            raise ContractError("certificate_id", "is not the one in the payload")
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,7 +678,8 @@ class DriftReport(Record):
     """The running version against its baseline: `drift.version`, `drift.model`, `drift.prompt`,
     `drift.config`, `drift.tools` and one `drift.behavior` for each comparable behavior.
 
-    A check that is not met is drift. A part that either side did not report is not_assessed.
+    A check that is not met is drift. A part that either side did not report is not_assessed. All
+    `run_ids` were compared.
     """
 
     report_id: str
@@ -465,14 +689,38 @@ class DriftReport(Record):
     running: AgentVersion
     window: Window
     checks: tuple[Check, ...] = field(default_factory=tuple)
+    run_ids: tuple[str, ...] = ()
     schema_version: Literal["plotarmor.drift/v1"] = "plotarmor.drift/v1"
 
     def validate(self) -> None:
         if not any(check.check == "drift.version" for check in self.checks):
             raise ContractError("checks", "must hold drift.version")
-        if any(not check.check.startswith("drift.") for check in self.checks):
-            raise ContractError("checks", "holds a check that is not about drift")
+        _check_names(ClaimName.DRIFT, self.checks)
 
     @property
     def drifted(self) -> bool:
         return any(check.status is Status.NOT_MET for check in self.checks)
+
+
+RESULTS: dict[RecordType, type[Record]] = {
+    RecordType.ACTION_RECEIPT: ActionReceipt,
+    RecordType.CLAIM_RECEIPT: ClaimReceipt,
+    RecordType.ECONOMICS: OutcomeEconomics,
+    RecordType.PASSPORT: Passport,
+    RecordType.CLAIM_REPORT: ClaimReport,
+    RecordType.RECEIPT_REPORT: ReceiptReport,
+    RecordType.DRIFT: DriftReport,
+}
+
+
+def link(record: Record) -> RecordRef:
+    """A link to a result that is stored, or will be."""
+    kind = next(kind for kind, cls in RESULTS.items() if type(record) is cls)
+    data = record.to_dict()
+    return RecordRef(kind, id_of(kind, data), sha256_of(data))
+
+
+def named(record: R, field_name: str, prefix: str) -> R:
+    """The record with an id made from its content, so that the same content is never stored twice."""
+    draft = replace(cast(Any, record), **{field_name: "none"})
+    return cast(R, replace(draft, **{field_name: f"{prefix}-{draft.digest()[:32]}"}))

@@ -205,6 +205,17 @@
             }
           ]
         },
+        "baseline_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "schema_version": {
           "enum": [
             "plotarmor.assessment/v1"
@@ -348,6 +359,30 @@
           "items": {
             "$ref": "#/$defs/Check"
           }
+        },
+        "rules_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          }
         }
       },
       "required": [
@@ -423,7 +458,11 @@
             "claim_receipt",
             "economics",
             "price_table",
-            "tool_definition"
+            "tool_definition",
+            "passport",
+            "claim_report",
+            "receipt_report",
+            "drift"
           ]
         },
         "record_id": {
@@ -479,6 +518,40 @@
         "start",
         "end",
         "text"
+      ]
+    },
+    "RecordRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_type": {
+          "enum": [
+            "event",
+            "run_result",
+            "action_receipt",
+            "claim_receipt",
+            "economics",
+            "price_table",
+            "tool_definition",
+            "passport",
+            "claim_report",
+            "receipt_report",
+            "drift"
+          ]
+        },
+        "record_id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})$"
+        }
+      },
+      "required": [
+        "record_type",
+        "record_id",
+        "sha256"
       ]
     },
     "ToolPin": {

@@ -32,8 +32,8 @@
   {"record": "assessment", "item": 0, "why": "a claim is left out", "set": {"claims.4": null}, "error_at": "Assessment.claims[4]", "caught_by": "schema"},
   {"record": "certificate", "item": 0, "why": "a certificate for a WARN", "set": {"kind": "baseline"}, "error_at": "Certificate.assessment.verdict", "caught_by": "rules"},
   {"record": "certificate", "item": 0, "why": "it expires before it is issued", "set": {"expires_at_ms": 1}, "error_at": "Certificate.expires_at_ms", "caught_by": "rules"},
-  {"record": "signed-certificate", "item": 0, "why": "another algorithm", "set": {"algorithm": "none"}, "error_at": "SignedCertificate.algorithm", "caught_by": "schema"},
-  {"record": "signed-certificate", "item": 0, "why": "a payload that is no certificate", "set": {"payload": "{}"}, "error_at": "SignedCertificate.payload", "caught_by": "rules"},
+  {"record": "signed-certificate", "item": 0, "why": "another algorithm", "set": {"algorithm": "none"}, "error_at": "UnverifiedCertificate.algorithm", "caught_by": "schema"},
+  {"record": "signed-certificate", "item": 0, "why": "a payload that is no certificate", "set": {"payload": "{}"}, "error_at": "UnverifiedCertificate.payload", "caught_by": "rules"},
   {"record": "revocation", "item": 0, "why": "no reason", "set": {"reason": ""}, "error_at": "Revocation.reason", "caught_by": "schema"},
   {"record": "drift", "item": 0, "why": "no version check", "set": {"checks": []}, "error_at": "DriftReport.checks", "caught_by": "rules"},
   {"record": "fault-plan", "item": 0, "why": "a fault that does not exist", "set": {"faults.0.fault": "gremlins"}, "error_at": "FaultPlan.faults[0].fault", "caught_by": "schema"},
@@ -49,5 +49,14 @@
   {"record": "verification", "item": 0, "why": "valid, but nobody checked the revocations", "set": {"revocations_at_ms": null}, "error_at": "Verification.revocations_at_ms", "caught_by": "rules"},
   {"record": "verification", "item": 0, "why": "valid after it expired", "set": {"expires_at_ms": 1}, "error_at": "Verification.expires_at_ms", "caught_by": "rules"},
   {"record": "verification", "item": 1, "why": "revoked is called valid", "set": {"state": "valid"}, "error_at": "Verification.revocation", "caught_by": "rules"},
-  {"record": "verification", "item": 0, "why": "an unknown state", "set": {"state": "ok"}, "error_at": "Verification.state", "caught_by": "schema"}
+  {"record": "verification", "item": 0, "why": "an unknown state", "set": {"state": "ok"}, "error_at": "Verification.state", "caught_by": "schema"},
+  {"record": "signed-certificate", "item": 0, "why": "another id than in the payload", "set": {"certificate_id": "certificate-2"}, "error_at": "UnverifiedCertificate.certificate_id", "caught_by": "rules"},
+  {"record": "economics", "item": 1, "why": "an unknown total shown as zero for one group", "set": {"retry_microusd": 0}, "error_at": "OutcomeEconomics.total_microusd", "caught_by": "rules"},
+  {"record": "economics", "item": 1, "why": "an unknown total although no run is unknown", "set": {"unknown_run_ids": []}, "error_at": "OutcomeEconomics.unknown_run_ids", "caught_by": "rules"},
+  {"record": "assessment", "item": 0, "why": "a check that nobody knows", "set": {"claims.2.checks.0.check": "stability.perfect"}, "error_at": "Assessment.claims[2].checks[0].check", "caught_by": "rules"},
+  {"record": "assessment", "item": 0, "why": "a check of another claim", "set": {"claims.4.checks.0.check": "receipts.final_claims"}, "error_at": "Assessment.claims[4].checks[0].check", "caught_by": "rules"},
+  {"record": "assessment", "item": 0, "why": "a baseline without its hash", "set": {"baseline_id": "certificate-1"}, "error_at": "Assessment.baseline_sha256", "caught_by": "rules"},
+  {"record": "claim-report", "item": 0, "why": "a check of another claim", "set": {"claim": "stability"}, "error_at": "ClaimReport.checks[0].check", "caught_by": "rules"},
+  {"record": "receipt-report", "item": 0, "why": "fewer sampled runs than the minimum", "set": {"sample.run_ids": []}, "error_at": "ReceiptReport.sample.run_ids", "caught_by": "rules"},
+  {"record": "drift", "item": 0, "why": "a check that is not about drift", "set": {"checks.1.check": "chaos.recovery"}, "error_at": "DriftReport.checks[1].check", "caught_by": "rules"}
 ]

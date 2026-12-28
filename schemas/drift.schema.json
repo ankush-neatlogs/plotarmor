@@ -32,6 +32,13 @@
         "$ref": "#/$defs/Check"
       }
     },
+    "run_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
     "schema_version": {
       "enum": [
         "plotarmor.drift/v1"
@@ -187,7 +194,11 @@
             "claim_receipt",
             "economics",
             "price_table",
-            "tool_definition"
+            "tool_definition",
+            "passport",
+            "claim_report",
+            "receipt_report",
+            "drift"
           ]
         },
         "record_id": {
