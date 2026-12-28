@@ -66,7 +66,12 @@
         ],
         "kind": "run_started"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_good.jsonl",
+        "position": "line 1",
+        "sha256": "a2b351d3567debf627deb59b75cf874b411991ecd719d7bafe58de90638a80ae"
+      }
     },
     {
       "org_id": "org-demo",
@@ -86,7 +91,12 @@
         ],
         "kind": "model_usage"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_good.jsonl",
+        "position": "line 2",
+        "sha256": "3b71315f4694a0520b2cfc77279e62e092eedf16b9d47ae8c102e227835c60a9"
+      }
     },
     {
       "org_id": "org-demo",
@@ -113,7 +123,12 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_good.jsonl",
+        "position": "line 3",
+        "sha256": "8a02f1101eedc0954752b9764b52c911299c6a04ea40effa5349a51047447f09"
+      }
     },
     {
       "org_id": "org-demo",
@@ -137,7 +152,12 @@
         "effect_id": null,
         "kind": "tool_result"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_good.jsonl",
+        "position": "line 4",
+        "sha256": "6688d851f13d46edf221c0d0a897cd9750769d69d6f2e3c5f1d24b795450e180"
+      }
     },
     {
       "org_id": "org-demo",
@@ -157,7 +177,12 @@
         "final": true,
         "kind": "message"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_good.jsonl",
+        "position": "line 5",
+        "sha256": "d6941267fcfa898e819bd31b6efe0cb7f838ee243f75571a07a8d15eb939a7cb"
+      }
     },
     {
       "org_id": "org-demo",
@@ -177,51 +202,12 @@
         "final": false,
         "kind": "message"
       },
-      "schema_version": "plotarmor.event/v1"
-    }
-  ],
-  "refs": [
-    {
-      "source": "logs_good.jsonl",
-      "line": 1,
-      "column": 1,
-      "path": "$",
-      "sha256": "a2b351d3567debf627deb59b75cf874b411991ecd719d7bafe58de90638a80ae"
-    },
-    {
-      "source": "logs_good.jsonl",
-      "line": 2,
-      "column": 1,
-      "path": "line[2]",
-      "sha256": "3b71315f4694a0520b2cfc77279e62e092eedf16b9d47ae8c102e227835c60a9"
-    },
-    {
-      "source": "logs_good.jsonl",
-      "line": 3,
-      "column": 1,
-      "path": "line[3]",
-      "sha256": "8a02f1101eedc0954752b9764b52c911299c6a04ea40effa5349a51047447f09"
-    },
-    {
-      "source": "logs_good.jsonl",
-      "line": 4,
-      "column": 1,
-      "path": "line[4]",
-      "sha256": "6688d851f13d46edf221c0d0a897cd9750769d69d6f2e3c5f1d24b795450e180"
-    },
-    {
-      "source": "logs_good.jsonl",
-      "line": 5,
-      "column": 1,
-      "path": "line[5]",
-      "sha256": "d6941267fcfa898e819bd31b6efe0cb7f838ee243f75571a07a8d15eb939a7cb"
-    },
-    {
-      "source": "logs_good.jsonl",
-      "line": 6,
-      "column": 1,
-      "path": "line[6]",
-      "sha256": "7217af45a0136cc2f49f2c7537c717e821223b8f587bff514e6086658fef7af0"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "logs_good.jsonl",
+        "position": "line 6",
+        "sha256": "7217af45a0136cc2f49f2c7537c717e821223b8f587bff514e6086658fef7af0"
+      }
     }
   ],
   "problems": [],

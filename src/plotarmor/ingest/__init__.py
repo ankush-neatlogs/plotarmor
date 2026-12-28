@@ -1,7 +1,7 @@
 """Import traces and structured logs from other systems as PlotArmor events.
 
-The public seam is `read(source, context) -> ImportResult`. The result keeps events in order, one
-raw source reference for each event, every damaged part as a problem, and a capability report that
+The public seam is `read(source, context) -> ImportResult`. The result keeps events in order, each
+with its contract `source_ref`, every damaged part as a problem, and a capability report that
 separates a gap of the format from a gap of this run.
 """
 
@@ -10,12 +10,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from plotarmor.contract import Status
+from plotarmor.schema import SourceRef
 
 from .custom import CUSTOM_TARGETS, read_custom, validate_mapping
 from .detect import detect
+from .logs import read_logs
 from .model import build
 from .otel import read_otel
-from .logs import read_logs
 from .source import SourceEncodingError, read_source
 from .types import (
     ALL_CAPABILITIES,
@@ -27,7 +28,7 @@ from .types import (
     ImportResult,
     Place,
     Problem,
-    SourceRef,
+    Ref,
     make_capability_report,
 )
 
@@ -57,14 +58,14 @@ def read(source: bytes | str | Iterable[str | bytes], context: ImportContext) ->
     try:
         source_text = read_source(source, context.source_name)
     except SourceEncodingError as exc:
-        reference = SourceRef(
+        reference = Ref(
             context.source_name,
             Place(max(1, exc.line), max(1, exc.column), "$"),
             exc.sha256,
         )
         problem = Problem("invalid_encoding", str(exc), reference)
         report = make_capability_report(None, set(), set())
-        return ImportResult(None, "source is not UTF-8 text", (), (), (problem,), report)
+        return ImportResult(None, "source is not UTF-8 text", (), (problem,), report)
 
     detection = detect(source_text.text, has_mapping=context.mapping is not None)
     if detection.format is None:
@@ -74,7 +75,7 @@ def read(source: bytes | str | Iterable[str | bytes], context: ImportContext) ->
             source_text.ref,
         )
         report = make_capability_report(None, set(), set())
-        return ImportResult(None, detection.reason, (), (), (problem,), report)
+        return ImportResult(None, detection.reason, (), (problem,), report)
 
     if detection.format is Format.OTEL:
         collector = read_otel(source_text, context)

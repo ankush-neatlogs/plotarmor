@@ -6,7 +6,6 @@ import unittest
 
 from plotarmor.ingest import Format, Status, read
 from plotarmor.schema import ResultStatus, Role, RunStarted
-
 from tests.ingest.support import (
     context,
     expected_fixture,
@@ -14,7 +13,6 @@ from tests.ingest.support import (
     fixture_text,
     problem_dict,
     read_fixture,
-    ref_dict,
 )
 
 
@@ -68,7 +66,6 @@ class FixtureTest(unittest.TestCase):
         expected = expected_fixture(name)
         self.assertEqual(result.format, fmt)
         self.assertEqual([event.to_dict() for event in result.events], expected["events"])
-        self.assertEqual([ref_dict(ref) for ref in result.refs], expected["refs"])
         self.assertEqual([problem_dict(problem) for problem in result.problems], expected["problems"])
         self.assertEqual(
             sorted(cap.value for cap in result.capabilities.supported),
@@ -89,8 +86,8 @@ class FixtureTest(unittest.TestCase):
             ],
             expected["gaps"],
         )
-        self.assertEqual(len(result.events), len(result.refs))
-        self.assertTrue(all(ref.source == name for ref in result.refs))
+        self.assertTrue(all(event.source_ref is not None for event in result.events))
+        self.assertTrue(all(event.source_ref.source == name for event in result.events))
         self.assertTrue(all(gap.status is Status.NOT_ASSESSED for gap in result.capabilities.gaps))
 
     def test_good_and_bad_fixture_pack(self) -> None:
@@ -166,10 +163,14 @@ class FixtureTest(unittest.TestCase):
     def test_raw_ref_hashes_match_original_parts(self) -> None:
         logs = fixture_text("logs_good.jsonl").splitlines()
         result = read_fixture("logs_good.jsonl")
-        for ref in result.refs:
-            if ref.position.path.startswith("line["):
-                number = int(ref.position.path.removeprefix("line[").removesuffix("]"))
-                self.assertEqual(ref.sha256, hashlib.sha256(logs[number - 1].encode()).hexdigest())
+        self.assertEqual(
+            result.events[0].source_ref.sha256,
+            hashlib.sha256(fixture_bytes("logs_good.jsonl")).hexdigest(),
+        )
+        for event in result.events[1:]:
+            position = event.source_ref.position
+            number = int(position.split()[1].rstrip(","))
+            self.assertEqual(event.source_ref.sha256, hashlib.sha256(logs[number - 1].encode()).hexdigest())
 
         custom_text = fixture_text("custom_good.json")
         custom = json.loads(custom_text)
@@ -177,8 +178,11 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual([json.loads(item) for item in raw_items], custom)
         result = read_fixture("custom_good.json")
         order = [1, 0, 2, 3]
-        for ref, index in zip(result.refs[1:], order):
-            self.assertEqual(ref.sha256, hashlib.sha256(raw_items[index].encode()).hexdigest())
+        for event, index in zip(result.events[1:], order):
+            self.assertEqual(
+                event.source_ref.sha256,
+                hashlib.sha256(raw_items[index].encode()).hexdigest(),
+            )
 
         otel_text = fixture_text("otel_good.json")
         otel = json.loads(otel_text)
@@ -214,20 +218,29 @@ class FixtureTest(unittest.TestCase):
             self.assertEqual(json.loads(raw_span), span)
             raw_spans.append(raw_span)
         result = read_fixture("otel_good.json")
-        for ref in result.refs:
-            if ".spans[" in ref.position.path:
-                number = int(ref.position.path.split(".spans[", 1)[1].split("]", 1)[0])
-                self.assertEqual(ref.sha256, hashlib.sha256(raw_spans[number].encode()).hexdigest())
+        span_indexes = [1, 1, 1, 2, 2, 3]
+        for event, number in zip(result.events[1:], span_indexes):
+            self.assertIn(f".spans[{number}]", event.source_ref.position)
+            self.assertEqual(
+                event.source_ref.sha256,
+                hashlib.sha256(raw_spans[number].encode()).hexdigest(),
+            )
 
     def test_lines_input_is_accepted(self) -> None:
         source = fixture_text("logs_good.jsonl")
         from_bytes = read(fixture_bytes("logs_good.jsonl"), context("logs_good.jsonl"))
         from_lines = read(source.splitlines(), context("logs_good.jsonl"))
         self.assertEqual(
-            [event.to_dict() for event in from_bytes.events],
-            [event.to_dict() for event in from_lines.events],
+            [event.body.to_dict() for event in from_bytes.events],
+            [event.body.to_dict() for event in from_lines.events],
         )
-        self.assertEqual([ref.position for ref in from_bytes.refs], [ref.position for ref in from_lines.refs])
+        self.assertEqual(
+            [(event.seq, event.at_ms) for event in from_bytes.events],
+            [(event.seq, event.at_ms) for event in from_lines.events],
+        )
+        for left, right in zip(from_bytes.events[1:], from_lines.events[1:]):
+            self.assertEqual(left.source_ref, right.source_ref)
+        self.assertEqual(from_lines.events[0].source_ref.source, "logs_good.jsonl")
 
 
 if __name__ == "__main__":

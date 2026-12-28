@@ -20,15 +20,17 @@ from .model import (
     RawUsage,
     contains_clipped_marker,
     content_signature,
+    is_simulated_record,
     maybe_embedded_json,
     normalize_tool_name,
     parse_effect,
     parse_int,
+    parse_metric,
     parse_request,
     parse_timestamp_ms,
 )
-from .source import SourceLine, SourceText, line_ref, sha256_text
-from .types import ALL_CAPABILITIES, Place, SourceRef
+from .source import SourceLine, SourceText, sha256_text
+from .types import ALL_CAPABILITIES, Place, Ref
 
 _KIND_KEYS = ("kind", "type", "event", "event_type")
 _TOOL_CALL_KINDS = {"tool_call", "tool_call_started", "tool_start"}
@@ -94,9 +96,9 @@ def _recognized_kind(kind: str | None) -> bool:
     )
 
 
-def _record_ref(line: SourceLine, source_name: str) -> SourceRef:
+def _record_ref(line: SourceLine, source_name: str) -> Ref:
     stripped = len(line.text) - len(line.text.lstrip())
-    return SourceRef(
+    return Ref(
         source_name,
         Place(line.number, stripped + 1, f"line[{line.number}]"),
         line.sha256,
@@ -106,7 +108,7 @@ def _record_ref(line: SourceLine, source_name: str) -> SourceRef:
 def _timestamp(
     record: dict[str, Any],
     line: SourceLine,
-    ref: SourceRef,
+    ref: Ref,
     col: Collector,
     timeline: list[tuple[int, int]],
 ) -> int | None:
@@ -117,10 +119,10 @@ def _timestamp(
     if error or milliseconds is None:
         col.problem(
             "invalid_timestamp",
-            f"{key} {error or 'is invalid'}; at_ms is 0",
+            f"{key} {error or 'is invalid'}; at_ms is null",
             ref.with_path(key),
         )
-        return 0
+        return None
     if timeline:
         previous_ms, previous_line = timeline[-1]
         if milliseconds < previous_ms:
@@ -151,11 +153,12 @@ def _field_str(record: dict[str, Any], *names: str) -> tuple[str | None, str | N
     return key, value if isinstance(value, str) and value.strip() else None
 
 
-def _parse_clipped_flag(record: dict[str, Any], ref: SourceRef, col: Collector) -> None:
+def _parse_clipped_flag(record: dict[str, Any], ref: Ref, col: Collector) -> bool:
     for key in ("clipped", "truncated"):
         if record.get(key) is True:
             col.problem("clipped_value", f"record is marked {key}; values may be incomplete", ref)
-            return
+            return True
+    return False
 
 
 def read_logs(source: SourceText, context: Any) -> Collector:
@@ -176,7 +179,7 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                 json.loads(line.text)
             except json.JSONDecodeError as json_error:
                 column = json_error.colno
-            ref = SourceRef(
+            ref = Ref(
                 source.source_name,
                 Place(line.number, column, f"line[{line.number}]"),
                 line.sha256,
@@ -218,19 +221,24 @@ def read_logs(source: SourceText, context: Any) -> Collector:
         if kind is None:
             col.problem("missing_kind", "log record has no kind or type field; not imported", ref)
             continue
-        _parse_clipped_flag(record, ref, col)
+        record_clipped = _parse_clipped_flag(record, ref, col)
         at_ms = _timestamp(record, line, ref, col, timeline)
 
         if kind in _TOOL_CALL_KINDS:
             call_id_key, call_id_raw = _get(record, "call_id", "tool_call_id", "toolCallId")
             call_id = _nonempty_str(call_id_raw) if isinstance(call_id_raw, str) else None
             del call_id_key
+            if is_simulated_record(record):
+                col.simulated(f"id:{call_id}" if call_id else None, ref)
+                continue
             args_key, args_raw = _get(record, "arguments", "args", "input")
             arguments_present = args_key is not None
             arguments: Any = None
+            arguments_clipped = record_clipped
             if arguments_present:
                 arguments = maybe_embedded_json(args_raw, args_key or "arguments", ref, col)
-                if contains_clipped_marker(arguments):
+                if contains_clipped_marker(args_raw) or contains_clipped_marker(arguments):
+                    arguments_clipped = True
                     col.problem("clipped_value", "tool arguments contain a clipping marker", ref.with_path("arguments"))
             tool_key, tool_raw = _get(record, "tool", "tool_name", "name")
             del tool_key
@@ -258,6 +266,7 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                     tool_version=version,
                     arguments=arguments,
                     arguments_present=arguments_present,
+                    arguments_clipped=arguments_clipped,
                     idempotency_key=idempotency,
                     model_call_id=model_call_id,
                     retry_of=retry_of,
@@ -270,6 +279,9 @@ def read_logs(source: SourceText, context: Any) -> Collector:
         if kind in _TOOL_RESULT_KINDS:
             call_key_name, call_id_raw = _get(record, "call_id", "tool_call_id", "toolCallId")
             call_id = _nonempty_str(call_id_raw) if isinstance(call_id_raw, str) else None
+            if is_simulated_record(record):
+                col.simulated(f"id:{call_id}" if call_id else None, ref)
+                continue
             if call_id is None:
                 col.problem(
                     "missing_tool_call_id",
@@ -298,9 +310,11 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                 continue
             result_value: Any = None
             result_present = result_key is not None
+            result_clipped = record_clipped
             if result_present:
                 result_value = maybe_embedded_json(result_raw, result_key or "result", ref, col)
-                if contains_clipped_marker(result_value):
+                if contains_clipped_marker(result_raw) or contains_clipped_marker(result_value):
+                    result_clipped = True
                     col.problem("clipped_value", "tool result contains a clipping marker", ref.with_path("result"))
             error_code: Any = None
             error_message: Any = None
@@ -337,6 +351,7 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                     status=status,
                     result=result_value if status is ResultStatus.OK else None,
                     result_present=result_present,
+                    result_clipped=result_clipped,
                     error_code=error_code,
                     error_message=error_message,
                     duration_ms=duration,
@@ -352,18 +367,22 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                 col.problem("missing_message_content", "message record has no content; not imported", ref)
                 continue
             content = maybe_embedded_json(content_raw, content_key, ref, col)
-            raw_for_marker = content_raw
-            if contains_clipped_marker(raw_for_marker):
+            content_clipped = record_clipped
+            if contains_clipped_marker(content_raw) or contains_clipped_marker(content):
+                content_clipped = True
                 col.problem("clipped_value", "message content contains a clipping marker", ref.with_path("content"))
             if kind == "final_message":
                 role = Role.AGENT
                 final = True
             else:
                 role_key, role_raw = _get(record, "role")
-                role = _ROLE_MAP.get(role_raw.strip().lower()) if isinstance(role_raw, str) else None
-                if role is None:
+                parsed_role = (
+                    _ROLE_MAP.get(role_raw.strip().lower()) if isinstance(role_raw, str) else None
+                )
+                if parsed_role is None:
                     col.problem("invalid_role", f"message role {role_raw!r} is not supported; not imported", ref)
                     continue
+                role = parsed_role
                 final = False
                 if "final" in record or "is_final" in record:
                     final_raw = record.get("final", record.get("is_final"))
@@ -379,6 +398,7 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                     role=role.value,
                     content=content,
                     content_present=True,
+                    content_clipped=content_clipped,
                     final=final,
                     at_ms=at_ms,
                     ref=ref,
@@ -400,20 +420,20 @@ def read_logs(source: SourceText, context: Any) -> Collector:
                 token_key, token_raw = _get(record, *names)
                 if token_key is None or token_raw is None:
                     continue
-                number, error = parse_int(token_raw, minimum=0)
-                if error or number is None:
+                number, error = parse_metric(token_raw)
+                if error is not None:
                     col.problem(
                         "invalid_token_count",
                         f"{token_key} {error or 'is invalid'}; treated as unknown",
                         ref.with_path(token_key),
                     )
-                else:
+                elif number is not None:
                     tokens[slot] = number
             cost_key, cost_raw = _get(record, "cost_microusd", "costMicrousd")
             cost: int | None = None
             if cost_key is not None and cost_raw is not None:
-                cost, error = parse_int(cost_raw, minimum=0)
-                if error or cost is None:
+                cost, error = parse_metric(cost_raw)
+                if error is not None:
                     col.problem("invalid_cost", f"{cost_key} {error or 'is invalid'}; treated as unknown", ref.with_path(cost_key))
                     cost = None
             chose_key, chose_raw = _get(record, "chose", "tool_call_ids", "requested_calls")
@@ -527,4 +547,7 @@ def read_logs(source: SourceText, context: Any) -> Collector:
 
         col.problem("unknown_kind", f"log record kind {kind!r} is not supported; not imported", ref)
 
+    if col.simulated_keys:
+        col.calls = [call for call in col.calls if call.key not in col.simulated_keys]
+        col.results = [result for result in col.results if result.call_key not in col.simulated_keys]
     return col

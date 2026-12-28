@@ -43,16 +43,6 @@ def expected_fixture(name: str) -> dict:
     return json.loads(fixture_text(base + ".expected.json"))
 
 
-def ref_dict(ref) -> dict:
-    return {
-        "source": ref.source,
-        "line": ref.position.line,
-        "column": ref.position.column,
-        "path": ref.position.path,
-        "sha256": ref.sha256,
-    }
-
-
 def problem_dict(problem) -> dict:
     return {
         "code": problem.code,

@@ -22,12 +22,10 @@ from plotarmor.schema import (
     PayloadState,
     ResultStatus,
     Role,
-    RunStarted,
     ToolCall,
     ToolResult,
 )
-
-from tests.ingest.support import RUN_CONTEXT, context, fixture_mapping
+from tests.ingest.support import RUN_CONTEXT, context
 
 
 def otel(spans: list[dict]) -> str:
@@ -113,6 +111,15 @@ def codes(result) -> list[str]:
     return [problem.code for problem in result.problems]
 
 
+def events_without_source(events) -> list[dict]:
+    out = []
+    for event in events:
+        data = event.to_dict()
+        data.pop("source_ref", None)
+        out.append(data)
+    return out
+
+
 class DetectionAndMappingTest(unittest.TestCase):
     def test_detection_refuses_unclear_source_with_reason_and_place(self) -> None:
         cases = [
@@ -128,7 +135,6 @@ class DetectionAndMappingTest(unittest.TestCase):
                 self.assertIsNone(result.format)
                 self.assertIn(text, result.reason)
                 self.assertEqual(result.events, ())
-                self.assertEqual(result.refs, ())
                 self.assertEqual([problem.code for problem in result.problems], ["unclear_format"])
                 problem = result.problems[0]
                 self.assertEqual(problem.place, Place(1, 1, "$"))
@@ -360,16 +366,12 @@ class MissingAndDamageTest(unittest.TestCase):
         self.assertNotIn("tool_call", kinds(result))
         self.assertNotIn("tool_result", kinds(result))
 
-    def test_partial_tool_span_keeps_result_but_flags_missing_values(self) -> None:
+    def test_open_tool_span_has_no_tool_result(self) -> None:
         source = otel([tool_span("s1", end=None, result='{"ok":true}')])
         result = read(source, context("x.json"))
         self.assertIn("partial_span", codes(result))
-        self.assertIn("missing_duration", codes(result))
-        self.assertIn("missing_timestamp", codes(result))
-        self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
-        tool_result = next(event.body for event in result.events if isinstance(event.body, ToolResult))
-        self.assertEqual(tool_result.duration_ms, 0)
-        self.assertEqual(result.events[1].at_ms, result.events[2].at_ms)
+        self.assertIn("call_without_result", codes(result))
+        self.assertEqual(kinds(result), ["run_started", "tool_call"])
 
     def test_clipped_value_is_a_problem_and_the_visible_value_is_kept(self) -> None:
         source = "\n".join(
@@ -396,8 +398,10 @@ class MissingAndDamageTest(unittest.TestCase):
         self.assertTrue(any("arguments" in problem.place.path for problem in clipped))
         call = next(event.body for event in result.events if isinstance(event.body, ToolCall))
         self.assertEqual(call.arguments.value, {"order": "o1 [truncated]"})
+        self.assertEqual(call.arguments.state, PayloadState.CLIPPED)
         tool_result = next(event.body for event in result.events if isinstance(event.body, ToolResult))
         self.assertEqual(tool_result.result.value, {"note": "clipped [clipped]"})
+        self.assertEqual(tool_result.result.state, PayloadState.CLIPPED)
 
     def test_duplicate_spans_are_reported_once_and_events_are_stable(self) -> None:
         good = tool_span("s1", call_id="call-1")
@@ -406,8 +410,8 @@ class MissingAndDamageTest(unittest.TestCase):
         self.assertEqual(codes(result).count("duplicate_span"), 1)
         single = read(otel([good]), context("x.json"))
         self.assertEqual(
-            [event.to_dict() for event in result.events],
-            [event.to_dict() for event in single.events],
+            events_without_source(result.events),
+            events_without_source(single.events),
         )
 
     def test_conflicting_duplicate_spans_choose_the_same_content_in_either_order(self) -> None:
@@ -418,8 +422,8 @@ class MissingAndDamageTest(unittest.TestCase):
         self.assertIn("conflicting_duplicate_span", codes(one))
         self.assertIn("conflicting_duplicate_span", codes(two))
         self.assertEqual(
-            [event.to_dict() for event in one.events],
-            [event.to_dict() for event in two.events],
+            events_without_source(one.events),
+            events_without_source(two.events),
         )
 
     def test_result_time_before_call_is_reordered_and_flagged(self) -> None:
@@ -442,7 +446,7 @@ class MissingAndDamageTest(unittest.TestCase):
         call_event = next(event for event in result.events if isinstance(event.body, ToolCall))
         result_event = next(event for event in result.events if isinstance(event.body, ToolResult))
         self.assertLess(call_event.seq, result_event.seq)
-        self.assertGreaterEqual(result_event.at_ms, call_event.at_ms)
+        self.assertEqual((call_event.at_ms, result_event.at_ms), (100, 50))
 
     def test_custom_clock_runs_backwards_between_records(self) -> None:
         mapping = {
@@ -503,7 +507,7 @@ class PayloadAndCapabilityTest(unittest.TestCase):
             hashlib.sha256(canonical_json(big_result).encode()).hexdigest(),
         )
 
-    def test_unknown_tokens_stay_none_and_zero_is_explicit(self) -> None:
+    def test_unknown_tokens_stay_none_and_zero_means_unknown(self) -> None:
         source = "\n".join(
             [
                 log_line(ts=0, kind="model_usage", model="gpt-unknown"),
@@ -514,7 +518,7 @@ class PayloadAndCapabilityTest(unittest.TestCase):
         usages = [event.body for event in result.events if isinstance(event.body, ModelUsage)]
         self.assertEqual([(u.model, u.input_tokens, u.output_tokens) for u in usages], [
             ("gpt-unknown", None, None),
-            ("gpt-zero", 0, 1),
+            ("gpt-zero", None, 1),
         ])
         self.assertTrue(result.capabilities.has(Capability.TOKENS))
 

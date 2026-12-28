@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Literal, Mapping
 
 from plotarmor.contract import Status
-from plotarmor.schema import Event, RunContext
+from plotarmor.schema import Event, RunContext, SourceRef
 
 
 class Format(StrEnum):
@@ -41,17 +41,39 @@ class Place:
 
 
 @dataclass(frozen=True, slots=True)
-class SourceRef:
-    """A part of the raw source: its name, place and SHA-256 of the original text."""
+class Ref:
+    """An internal part of the raw source with a structured place and SHA-256."""
 
     source: str
     position: Place
     sha256: str
 
-    def with_path(self, suffix: str) -> SourceRef:
+    def with_path(self, suffix: str) -> Ref:
         base = self.position.path
         path = f"{base}.{suffix}" if base else suffix
-        return SourceRef(self.source, Place(self.position.line, self.position.column, path), self.sha256)
+        return Ref(self.source, Place(self.position.line, self.position.column, path), self.sha256)
+
+
+def position_text(place: Place) -> str:
+    """The contract position text for a place in the source."""
+    path = place.path or "$"
+    if path.startswith("line["):
+        line_text = f"line {place.line}" if place.line is not None else path.partition("]")[0]
+        if place.column is not None and place.column != 1:
+            line_text += f", column {place.column}"
+        rest = path.partition("]")[2].lstrip(".")
+        if rest:
+            line_text += f", {rest}"
+        return line_text
+    if path == "$" and place.line == 1 and place.column in (None, 1):
+        return "line 1"
+    if place.line is not None:
+        return f"{path}, line {place.line}, column {place.column or 1}"
+    return path
+
+
+def event_source_ref(ref: Ref) -> SourceRef:
+    return SourceRef(ref.source, position_text(ref.position), ref.sha256)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +82,7 @@ class Problem:
 
     code: str
     message: str
-    ref: SourceRef
+    ref: Ref
 
     @property
     def place(self) -> Place:
@@ -148,19 +170,10 @@ def make_capability_report(
 
 @dataclass(frozen=True, slots=True)
 class ImportResult:
-    """The events in order, one source reference per event, problems, and capabilities."""
+    """The events in order, problems, and capabilities. Each event carries its own source_ref."""
 
     format: Format | None
     reason: str
     events: tuple[Event, ...]
-    refs: tuple[SourceRef, ...]
     problems: tuple[Problem, ...]
     capabilities: CapabilityReport
-
-    def __post_init__(self) -> None:
-        if len(self.events) != len(self.refs):
-            raise ValueError("refs must have one entry for each event")
-
-    @property
-    def event_refs(self) -> tuple[SourceRef, ...]:
-        return self.refs

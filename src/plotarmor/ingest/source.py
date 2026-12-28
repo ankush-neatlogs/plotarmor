@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from .types import Place, SourceRef
+from .types import Place, Ref
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,8 +18,8 @@ class SourceLine:
     text: str
     sha256: str
 
-    def ref(self, source_name: str, column: int | None = None) -> SourceRef:
-        return SourceRef(
+    def ref(self, source_name: str, column: int | None = None) -> Ref:
+        return Ref(
             source_name,
             Place(self.number, column if column is not None else 1, f"line[{self.number}]"),
             self.sha256,
@@ -32,7 +32,7 @@ class SourceText:
     whole_hash: str
     lines: tuple[SourceLine, ...]
     source_name: str
-    ref: SourceRef
+    ref: Ref
 
 
 class SourceEncodingError(Exception):
@@ -97,7 +97,7 @@ def read_source(source: bytes | str | Iterable[str | bytes], source_name: str) -
     lines = tuple(
         SourceLine(number, line, sha256_text(line)) for number, line in enumerate(physical, start=1)
     )
-    ref = SourceRef(source_name, Place(1, 1, "$"), whole_hash)
+    ref = Ref(source_name, Place(1, 1, "$"), whole_hash)
     return SourceText(text, whole_hash, lines, source_name, ref)
 
 
@@ -234,20 +234,20 @@ def json_spans(text: str) -> dict[str, tuple[int, int]]:
         return {}
 
 
-def raw_ref(text: str, spans: dict[str, tuple[int, int]], path: str, source: SourceText) -> SourceRef:
+def raw_ref(text: str, spans: dict[str, tuple[int, int]], path: str, source: SourceText) -> Ref:
     span = spans.get(path)
     if span is None:
-        return SourceRef(source.source_name, place_for_offset(text, 0, path), source.whole_hash)
+        return Ref(source.source_name, place_for_offset(text, 0, path), source.whole_hash)
     start, end = span
-    return SourceRef(source.source_name, place_for_offset(text, start, path), sha256_text(text[start:end]))
+    return Ref(source.source_name, place_for_offset(text, start, path), sha256_text(text[start:end]))
 
 
-def ref_from_value(source: SourceText, value: Any, path: str) -> SourceRef:
+def ref_from_value(source: SourceText, value: Any, path: str) -> Ref:
     raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    return SourceRef(source.source_name, Place(1, 1, path), sha256_text(raw))
+    return Ref(source.source_name, Place(1, 1, path), sha256_text(raw))
 
 
-def line_ref(line: SourceLine, source_name: str, suffix: str | None = None) -> SourceRef:
+def line_ref(line: SourceLine, source_name: str, suffix: str | None = None) -> Ref:
     path = f"line[{line.number}]"
     if suffix:
         path = f"{path}.{suffix}"
@@ -255,4 +255,4 @@ def line_ref(line: SourceLine, source_name: str, suffix: str | None = None) -> S
     if line.text:
         stripped = len(line.text) - len(line.text.lstrip())
         column = stripped + 1
-    return SourceRef(source_name, Place(line.number, column, path), line.sha256)
+    return Ref(source_name, Place(line.number, column, path), line.sha256)

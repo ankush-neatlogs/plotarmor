@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from plotarmor.contract import ContractError, MAX_INT, loads
+from plotarmor.contract import MAX_INT, ContractError, loads
 from plotarmor.schema import ResultStatus, Role
 
 from .model import (
@@ -18,13 +18,15 @@ from .model import (
     RawUsage,
     contains_clipped_marker,
     content_signature,
+    is_simulated_record,
     maybe_embedded_json,
-    parse_int,
-    parse_otlp_ns,
     ns_to_ms,
+    parse_int,
+    parse_metric,
+    parse_otlp_ns,
 )
 from .source import SourceText, json_spans, raw_ref, sha256_text
-from .types import Capability, SourceRef
+from .types import Capability, Ref
 
 _OTLP_KEYS = ("resourceSpans", "resource_spans")
 _SCOPE_KEYS = (
@@ -69,14 +71,24 @@ def _nonempty_str(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _ref_for(source: SourceText, spans: dict[str, tuple[int, int]], path: str) -> SourceRef:
+def _clipped_flag(attrs: dict[str, Any]) -> bool:
+    for key in ("plotarmor.clipped", "clipped", "truncated", "gen_ai.content.truncated"):
+        value = attrs.get(key)
+        if value is True:
+            return True
+        if isinstance(value, str) and value.strip().lower() in {"true", "yes", "1"}:
+            return True
+    return False
+
+
+def _ref_for(source: SourceText, spans: dict[str, tuple[int, int]], path: str) -> Ref:
     span = spans.get(path)
     if span is None:
         return source.ref.with_path(path.removeprefix("$."))
     return raw_ref(source.text, spans, path, source)
 
 
-def _any_value(value: Any, ref: SourceRef, col: Collector) -> Any:
+def _any_value(value: Any, ref: Ref, col: Collector) -> Any:
     if not isinstance(value, dict):
         col.problem("malformed_attribute", "attribute value must be an object", ref)
         return _INVALID
@@ -139,20 +151,20 @@ def _any_value(value: Any, ref: SourceRef, col: Collector) -> Any:
             if not isinstance(values, list):
                 col.problem("malformed_attribute", "kvlistValue.values must be a list", ref)
                 return _INVALID
-            out: dict[str, Any] = {}
+            mapping: dict[str, Any] = {}
             for index, item in enumerate(values):
                 if not isinstance(item, dict) or not isinstance(item.get("key"), str):
                     col.problem("malformed_attribute", "attribute list entry needs a text key", ref)
                     continue
                 parsed = _any_value(item.get("value"), ref.with_path(f"{name}.values[{index}]"), col)
                 if parsed is not _INVALID:
-                    out[item["key"]] = parsed
-            return out
+                    mapping[item["key"]] = parsed
+            return mapping
     col.problem("malformed_attribute", "attribute value has an unknown shape", ref)
     return _INVALID
 
 
-def _attributes(raw: Any, ref: SourceRef, col: Collector) -> dict[str, Any]:
+def _attributes(raw: Any, ref: Ref, col: Collector) -> dict[str, Any]:
     if raw is None:
         return {}
     if isinstance(raw, dict):
@@ -209,7 +221,7 @@ def _first_attr(attrs: dict[str, Any], *names: str) -> tuple[str | None, Any]:
     return None, None
 
 
-def _event_attrs(event: Any, ref: SourceRef, col: Collector) -> dict[str, Any]:
+def _event_attrs(event: Any, ref: Ref, col: Collector) -> dict[str, Any]:
     if not isinstance(event, dict):
         col.problem("malformed_event", "span event must be an object", ref)
         return {}
@@ -219,7 +231,7 @@ def _event_attrs(event: Any, ref: SourceRef, col: Collector) -> dict[str, Any]:
 @dataclass(slots=True)
 class _SpanEntry:
     span: dict[str, Any]
-    ref: SourceRef
+    ref: Ref
     path: str
     trace_id: str | None
     span_id: str | None
@@ -234,9 +246,10 @@ class _SpanEntry:
     end_ns: int | None = None
     start_ms: int | None = None
     end_ms: int | None = None
+    clipped: bool = False
 
 
-def _time_field(span: dict[str, Any], names: tuple[str, ...], ref: SourceRef, col: Collector) -> int | None:
+def _time_field(span: dict[str, Any], names: tuple[str, ...], ref: Ref, col: Collector) -> int | None:
     for name in names:
         if name in span and span[name] is not None:
             nanoseconds, error = parse_otlp_ns(span[name])
@@ -292,7 +305,7 @@ def _classify(attrs: dict[str, Any], op: str | None) -> str:
     return "unknown"
 
 
-def _parse_embedded_field(value: Any, field_name: str, ref: SourceRef, col: Collector) -> Any:
+def _parse_embedded_field(value: Any, field_name: str, ref: Ref, col: Collector) -> Any:
     return maybe_embedded_json(value, field_name, ref, col)
 
 
@@ -308,8 +321,9 @@ def _parse_message_object(
     item: Any,
     message_id: str,
     at_ms: int | None,
-    ref: SourceRef,
+    ref: Ref,
     col: Collector,
+    clipped: bool = False,
 ) -> RawMessage | None:
     if not isinstance(item, dict):
         col.problem("malformed_message", "message must be an object", ref)
@@ -328,13 +342,15 @@ def _parse_message_object(
     if content is _INVALID:
         col.problem("missing_message_content", "message has no content or parts; not imported", ref)
         return None
-    if contains_clipped_marker(content):
+    marker = contains_clipped_marker(content)
+    if marker and not clipped:
         col.problem("clipped_value", "message content contains a clipping marker", ref)
     return RawMessage(
         message_id=_nonempty_str(item.get("id")) or message_id,
         role=role.value,
         content=content,
         content_present=True,
+        content_clipped=clipped or marker,
         final=False,
         at_ms=at_ms,
         ref=ref,
@@ -347,8 +363,9 @@ def _parse_messages_value(
     span_key: str,
     at_ms: int | None,
     field_name: str,
-    ref: SourceRef,
+    ref: Ref,
     col: Collector,
+    clipped: bool = False,
 ) -> list[RawMessage]:
     value = _parse_embedded_field(value, field_name, ref, col)
     if isinstance(value, dict):
@@ -366,13 +383,14 @@ def _parse_messages_value(
             at_ms,
             ref.with_path(f"{field_name}[{index}]"),
             col,
+            clipped,
         )
         if message is not None:
             out.append(message)
     return out
 
 
-def _event_time(event: dict[str, Any], ref: SourceRef, col: Collector) -> int | None:
+def _event_time(event: dict[str, Any], ref: Ref, col: Collector) -> int | None:
     name, _ = _get(event, "timeUnixNano", "time_unix_nano")
     if name is None or event.get(name) is None:
         return None
@@ -397,11 +415,12 @@ def _span_messages(entry: _SpanEntry, col: Collector) -> None:
                 name,
                 entry.ref,
                 col,
+                entry.clipped,
             )
         )
     name, value = _first_attr(attrs, "gen_ai.output.messages", "gen_ai.output_messages")
     if name is not None:
-        at_ms = entry.end_ms if entry.end_ms is not None else entry.start_ms
+        at_ms = entry.end_ms
         col.messages.extend(
             _parse_messages_value(
                 value,
@@ -411,6 +430,7 @@ def _span_messages(entry: _SpanEntry, col: Collector) -> None:
                 name,
                 entry.ref,
                 col,
+                entry.clipped,
             )
         )
     if raw_events is None:
@@ -452,17 +472,17 @@ def _span_messages(entry: _SpanEntry, col: Collector) -> None:
             content = item["content"]
         else:
             item = {"role": role.value, "content": content}
-        if contains_clipped_marker(content):
+        marker = contains_clipped_marker(content)
+        if marker and not entry.clipped:
             col.problem("clipped_value", "message content contains a clipping marker", event_ref)
         at_ms = _event_time(event, event_ref, col)
-        if at_ms is None:
-            at_ms = entry.start_ms if role in (Role.USER, Role.SYSTEM) else (entry.end_ms or entry.start_ms)
         col.messages.append(
             RawMessage(
                 message_id=f"{entry.span_key}:event:{index}",
                 role=role.value,
                 content=content,
                 content_present=True,
+                content_clipped=entry.clipped or marker,
                 final=False,
                 at_ms=at_ms,
                 ref=event_ref,
@@ -532,15 +552,15 @@ def _result_status(failed: bool, code: str) -> ResultStatus:
 def _parse_usage_attr(
     attrs: dict[str, Any],
     names: tuple[str, ...],
-    ref: SourceRef,
+    ref: Ref,
     col: Collector,
     label: str,
 ) -> int | None:
     name, value = _first_attr(attrs, *names)
     if name is None or value is None:
         return None
-    number, error = parse_int(value, minimum=0)
-    if error or number is None:
+    number, error = parse_metric(value)
+    if error is not None:
         col.problem("invalid_token_count", f"{label} {error or 'is invalid'}; treated as unknown", ref.with_path(name))
         return None
     return number
@@ -656,6 +676,9 @@ def read_otel(source: SourceText, context: Any) -> Collector:
         if operation_name is not None and operation_raw is not None and not isinstance(operation_raw, str):
             col.problem("invalid_operation", f"{operation_name} must be text", entry.ref.with_path(operation_name))
         entry.kind = _classify(entry.attrs, operation)
+        entry.clipped = _clipped_flag(entry.attrs)
+        if entry.clipped:
+            col.problem("clipped_value", "span is marked clipped or truncated; payloads are clipped", entry.ref)
         entry.start_ns = _time_field(
             entry.span, ("startTimeUnixNano", "start_time_unix_nano"), entry.ref, col
         )
@@ -717,13 +740,13 @@ def read_otel(source: SourceText, context: Any) -> Collector:
         nested = False
         while ancestor is not None and ancestor not in seen:
             seen.add(ancestor)
-            parent = by_key.get(ancestor)
-            if parent is None:
+            parent_entry = by_key.get(ancestor)
+            if parent_entry is None:
                 break
-            if parent.kind == "agent":
+            if parent_entry.kind == "agent":
                 nested = True
                 break
-            ancestor = parent.parent_key
+            ancestor = parent_entry.parent_key
         if nested:
             delegation_agent_keys.add(entry.span_key)
         else:
@@ -744,6 +767,13 @@ def read_otel(source: SourceText, context: Any) -> Collector:
 
 def _process_tool(entry: _SpanEntry, col: Collector) -> None:
     attrs = entry.attrs
+    if is_simulated_record(attrs):
+        col.problem(
+            "simulated_tool_call",
+            "tool call is marked simulated or replayed; not imported as a real call",
+            entry.ref,
+        )
+        return
     tool = _nonempty_str(attrs.get("gen_ai.tool.name")) or _nonempty_str(
         attrs.get("gen_ai.tool.call.name")
     )
@@ -752,10 +782,17 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
     )
     arguments_present = args_key is not None
     arguments: Any = None
+    arguments_clipped = entry.clipped
     if arguments_present:
         arguments = _parse_embedded_field(args_raw, args_key or "arguments", entry.ref, col)
-        if contains_clipped_marker(arguments):
-            col.problem("clipped_value", "tool arguments contain a clipping marker", entry.ref.with_path("arguments"))
+        if contains_clipped_marker(args_raw) or contains_clipped_marker(arguments):
+            arguments_clipped = True
+            if not entry.clipped:
+                col.problem(
+                    "clipped_value",
+                    "tool arguments contain a clipping marker",
+                    entry.ref.with_path("arguments"),
+                )
     call_id_key, call_id_raw = _first_attr(attrs, "gen_ai.tool.call.id")
     raw_call_id = _nonempty_str(call_id_raw) if isinstance(call_id_raw, str) else None
     del call_id_key
@@ -772,6 +809,7 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
         tool_version=tool_version,
         arguments=arguments,
         arguments_present=arguments_present,
+        arguments_clipped=arguments_clipped,
         idempotency_key=None,
         model_call_id=raw_call_id,
         retry_of=None,
@@ -780,17 +818,24 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
     )
     col.calls.append(call)
 
+    if entry.end_ns is None:
+        col.problem(
+            "partial_span",
+            "tool span has no end time; no tool result is imported",
+            entry.ref,
+        )
+        return
     span_status_error, status_message = _status_info(entry.span)
     failed, error_code, error_message = _error_from_span(entry, span_status_error, status_message, col)
     duration_ms: int | None = None
     end_ms = entry.end_ms
-    if entry.end_ns is None:
-        col.problem("partial_span", "tool span has no end time; duration and result time are missing", entry.ref)
-    elif entry.start_ns is not None and entry.end_ns is not None:
+    if entry.start_ns is not None:
         if entry.end_ns < entry.start_ns:
-            col.problem("clock_backwards", "span end time is before start time; duration_ms is 0", entry.ref)
-            end_ms = entry.start_ms
-            duration_ms = 0
+            col.problem(
+                "clock_backwards",
+                "span end time is before start time; duration_ms is null",
+                entry.ref,
+            )
         else:
             difference = (entry.end_ns - entry.start_ns) // 1_000_000
             if difference > MAX_INT:
@@ -813,16 +858,23 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
             )
             return
         result_value = _parse_embedded_field(result_raw, result_key_name or "result", entry.ref, col)
-        if contains_clipped_marker(result_value):
-            col.problem("clipped_value", "tool result contains a clipping marker", entry.ref.with_path("result"))
-        status = ResultStatus.OK
+        result_clipped = entry.clipped
+        if contains_clipped_marker(result_raw) or contains_clipped_marker(result_value):
+            result_clipped = True
+            if not entry.clipped:
+                col.problem(
+                    "clipped_value",
+                    "tool result contains a clipping marker",
+                    entry.ref.with_path("result"),
+                )
         col.results.append(
             RawResult(
                 call_key=entry.span_key,
                 call_id=raw_call_id,
-                status=status,
+                status=ResultStatus.OK,
                 result=result_value,
                 result_present=True,
+                result_clipped=result_clipped,
                 duration_ms=duration_ms,
                 at_ms=end_ms,
                 ref=entry.ref,
@@ -887,8 +939,8 @@ def _process_model(
     cost_key, cost_raw = _first_attr(attrs, "gen_ai.usage.cost_microusd")
     cost: int | None = None
     if cost_key is not None and cost_raw is not None:
-        cost, error = parse_int(cost_raw, minimum=0)
-        if error or cost is None:
+        cost, error = parse_metric(cost_raw)
+        if error is not None:
             col.problem("invalid_cost", f"{cost_key} {error or 'is invalid'}; treated as unknown", entry.ref.with_path(cost_key))
             cost = None
     usage_id = (

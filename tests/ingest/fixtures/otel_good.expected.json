@@ -55,7 +55,12 @@
         ],
         "kind": "run_started"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "line 1",
+        "sha256": "dccaddccd3f1da911e71a259090a15611a19744cb484c0ee6b20c923295edc76"
+      }
     },
     {
       "org_id": "org-demo",
@@ -75,7 +80,12 @@
         "final": false,
         "kind": "message"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1].gen_ai.input.messages[0], line 25, column 13",
+        "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
+      }
     },
     {
       "org_id": "org-demo",
@@ -95,7 +105,12 @@
         ],
         "kind": "model_usage"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1], line 25, column 13",
+        "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
+      }
     },
     {
       "org_id": "org-demo",
@@ -115,7 +130,12 @@
         "final": false,
         "kind": "message"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1].gen_ai.output.messages[0], line 25, column 13",
+        "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
+      }
     },
     {
       "org_id": "org-demo",
@@ -142,7 +162,12 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[2], line 42, column 13",
+        "sha256": "2c3f309b9352766b7106abc0cfc86c25822e3da3076e4b1e19593b91b6f8da49"
+      }
     },
     {
       "org_id": "org-demo",
@@ -166,7 +191,12 @@
         "effect_id": null,
         "kind": "tool_result"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[2], line 42, column 13",
+        "sha256": "2c3f309b9352766b7106abc0cfc86c25822e3da3076e4b1e19593b91b6f8da49"
+      }
     },
     {
       "org_id": "org-demo",
@@ -180,58 +210,12 @@
         "call_id": "call-1",
         "kind": "delegation"
       },
-      "schema_version": "plotarmor.event/v1"
-    }
-  ],
-  "refs": [
-    {
-      "source": "otel_good.json",
-      "line": 1,
-      "column": 1,
-      "path": "$",
-      "sha256": "dccaddccd3f1da911e71a259090a15611a19744cb484c0ee6b20c923295edc76"
-    },
-    {
-      "source": "otel_good.json",
-      "line": 25,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[1].gen_ai.input.messages[0]",
-      "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
-    },
-    {
-      "source": "otel_good.json",
-      "line": 25,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
-      "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
-    },
-    {
-      "source": "otel_good.json",
-      "line": 25,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[1].gen_ai.output.messages[0]",
-      "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
-    },
-    {
-      "source": "otel_good.json",
-      "line": 42,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[2]",
-      "sha256": "2c3f309b9352766b7106abc0cfc86c25822e3da3076e4b1e19593b91b6f8da49"
-    },
-    {
-      "source": "otel_good.json",
-      "line": 42,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[2]",
-      "sha256": "2c3f309b9352766b7106abc0cfc86c25822e3da3076e4b1e19593b91b6f8da49"
-    },
-    {
-      "source": "otel_good.json",
-      "line": 59,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[3]",
-      "sha256": "c1cba3603938353af5d6da9562a5db2dead4689521cfcf3d833706f9cb3ff9fe"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[3], line 59, column 13",
+        "sha256": "c1cba3603938353af5d6da9562a5db2dead4689521cfcf3d833706f9cb3ff9fe"
+      }
     }
   ],
   "problems": [],

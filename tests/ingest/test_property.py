@@ -6,8 +6,7 @@ import random
 import unittest
 
 from plotarmor.ingest import read
-from plotarmor.schema import Delegation, RunStarted, ToolCall, ToolResult
-
+from plotarmor.schema import Delegation, RunStarted, SourceRef, ToolCall, ToolResult
 from tests.ingest.support import context, fixture_bytes, fixture_mapping, fixture_text, read_fixture
 
 FORMATS = (
@@ -29,9 +28,15 @@ def body_key(event) -> str:
     return json.dumps(event.body.to_dict(), sort_keys=True, ensure_ascii=False)
 
 
+def event_core(event) -> dict:
+    data = event.to_dict()
+    data.pop("source_ref", None)
+    return data
+
+
 class PropertyTest(unittest.TestCase):
     def event_dicts(self, name: str):
-        return [event.to_dict() for event in read_fixture(name).events]
+        return [event_core(event) for event in read_fixture(name).events]
 
     def test_shuffling_records_gives_the_same_events(self) -> None:
         rng = random.Random(17)
@@ -53,7 +58,13 @@ class PropertyTest(unittest.TestCase):
                     rng.shuffle(records)
                     shuffled = json.dumps(records)
                 result = read_text(name, shuffled, has_mapping)
-                self.assertEqual([event.to_dict() for event in result.events], baseline)
+                self.assertEqual([event_core(event) for event in result.events], baseline)
+                self.assertTrue(
+                    all(
+                        isinstance(event.source_ref, SourceRef) and event.source_ref.source == name
+                        for event in result.events
+                    )
+                )
 
     def test_duplicating_records_gives_the_same_events(self) -> None:
         for name, has_mapping in FORMATS:
@@ -73,7 +84,8 @@ class PropertyTest(unittest.TestCase):
                     duplicated_records = [copy.deepcopy(record) for record in records for _ in range(2)]
                     duplicated = json.dumps(duplicated_records)
                 result = read_text(name, duplicated, has_mapping)
-                self.assertEqual([event.to_dict() for event in result.events], baseline)
+                self.assertEqual([event_core(event) for event in result.events], baseline)
+                self.assertTrue(all(isinstance(event.source_ref, SourceRef) for event in result.events))
                 self.assertTrue(
                     any(
                         problem.code.startswith("duplicate")
@@ -98,9 +110,15 @@ class PropertyTest(unittest.TestCase):
                 positions = range(len(raw) + 1)
                 for cut in positions:
                     result = read(raw[:cut], context(name, fixture_mapping(name) if has_mapping else None))
-                    self.assertEqual(len(result.events), len(result.refs))
                     if not result.events:
                         continue
+                    self.assertTrue(
+                        all(
+                            isinstance(event.source_ref, SourceRef)
+                            and event.source_ref.source == name
+                            for event in result.events
+                        )
+                    )
                     self.assertEqual(
                         [event.seq for event in result.events],
                         list(range(1, len(result.events) + 1)),

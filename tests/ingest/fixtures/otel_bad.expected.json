@@ -55,7 +55,12 @@
         ],
         "kind": "run_started"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "line 1",
+        "sha256": "57c749a1bff790ef4d58ec59e47d9b14151c23cb6abb8605542f6ce00507b047"
+      }
     },
     {
       "org_id": "org-demo",
@@ -73,7 +78,12 @@
         "chose": [],
         "kind": "model_usage"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[5], line 80, column 13",
+        "sha256": "113d2cd2de88e04e87c3e4d91716bd161e4380d447bd6bfa03d4677131a97a47"
+      }
     },
     {
       "org_id": "org-demo",
@@ -99,20 +109,25 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1], line 20, column 13",
+        "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+      }
     },
     {
       "org_id": "org-demo",
       "project_id": "project-demo",
       "run_id": "run-1",
       "seq": 4,
-      "at_ms": 1700000002000,
+      "at_ms": 1700000001000,
       "body": {
         "call_id": "call-56e1eee17c7991b8",
         "status": "ok",
-        "duration_ms": 0,
+        "duration_ms": null,
         "result": {
-          "state": "complete",
+          "state": "clipped",
           "value": {
             "ok": true,
             "note": "[truncated]"
@@ -124,7 +139,12 @@
         "effect_id": null,
         "kind": "tool_result"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1], line 20, column 13",
+        "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+      }
     },
     {
       "org_id": "org-demo",
@@ -150,49 +170,24 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
-    }
-  ],
-  "refs": [
-    {
-      "source": "otel_bad.json",
-      "line": 1,
-      "column": 1,
-      "path": "$",
-      "sha256": "57c749a1bff790ef4d58ec59e47d9b14151c23cb6abb8605542f6ce00507b047"
-    },
-    {
-      "source": "otel_bad.json",
-      "line": 80,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[5]",
-      "sha256": "113d2cd2de88e04e87c3e4d91716bd161e4380d447bd6bfa03d4677131a97a47"
-    },
-    {
-      "source": "otel_bad.json",
-      "line": 20,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
-      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
-    },
-    {
-      "source": "otel_bad.json",
-      "line": 20,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
-      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
-    },
-    {
-      "source": "otel_bad.json",
-      "line": 65,
-      "column": 13,
-      "path": "$.resourceSpans[0].scopeSpans[0].spans[4]",
-      "sha256": "024e8bc00c15cc3082685961bf0feed814ece1844a185b6bdcf879e01a86e71a"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[4], line 65, column 13",
+        "sha256": "024e8bc00c15cc3082685961bf0feed814ece1844a185b6bdcf879e01a86e71a"
+      }
     }
   ],
   "problems": [
     {
       "code": "clock_backwards",
+      "line": 20,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
+      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+    },
+    {
+      "code": "missing_duration",
       "line": 20,
       "column": 13,
       "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
@@ -271,13 +266,17 @@
   ],
   "present": [
     "results",
-    "timings",
     "tokens",
     "tool_calls"
   ],
   "gaps": [
     {
       "capability": "errors",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "timings",
       "cause": "run",
       "status": "not_assessed"
     },

@@ -22,15 +22,17 @@ from .model import (
     RawUsage,
     contains_clipped_marker,
     content_signature,
+    is_simulated_record,
     maybe_embedded_json,
     normalize_tool_name,
     parse_effect,
     parse_int,
+    parse_metric,
     parse_request,
     parse_timestamp_ms,
 )
 from .source import SourceText, json_spans, raw_ref, sha256_text
-from .types import Capability, Place, SourceRef
+from .types import Capability, Place, Ref
 
 CUSTOM_TARGETS = frozenset(
     {
@@ -49,6 +51,8 @@ CUSTOM_TARGETS = frozenset(
         "model_call_id",
         "retry_of",
         "clipped",
+        "simulated",
+        "replayed",
         "model",
         "usage_id",
         "input_tokens",
@@ -141,12 +145,33 @@ def _lookup(record: Any, path: str) -> Any:
     return current
 
 
-def _field_ref(ref: SourceRef, paths: dict[str, str], target: str) -> SourceRef:
+def _field_ref(ref: Ref, paths: dict[str, str], target: str) -> Ref:
     return ref.with_path(paths.get(target, target))
 
 
 def _nonempty_str(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
+
+
+def _simulated(record: dict[str, Any], get: Any) -> bool:
+    if is_simulated_record(record):
+        return True
+    for target in ("simulated", "replayed"):
+        value = get(target)
+        if value is _MISSING:
+            continue
+        if value is True:
+            return True
+        if isinstance(value, str) and value.strip().lower() in {
+            "true",
+            "yes",
+            "1",
+            "simulated",
+            "replayed",
+            "replay",
+        }:
+            return True
+    return False
 
 
 def _duration_ms(value: Any) -> int | None:
@@ -198,12 +223,12 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
         col.problem(
             "malformed_json",
             f"custom JSON is not valid JSON: {exc.message.removeprefix('not valid JSON: ')}",
-            SourceRef(source.source_name, place, source.whole_hash),
+            Ref(source.source_name, place, source.whole_hash),
         )
         return col
     spans = json_spans(source.text)
     if isinstance(document, list):
-        records: list[tuple[Any, str, SourceRef]] = []
+        records: list[tuple[Any, str, Ref]] = []
         for index, item in enumerate(document):
             path = f"$[{index}]"
             records.append((item, path, raw_ref(source.text, spans, path, source)))
@@ -231,7 +256,8 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
             continue
         kind = kind_raw.strip().lower()
         clipped_raw = get("clipped")
-        if clipped_raw is True:
+        record_clipped = clipped_raw is True
+        if record_clipped:
             col.problem("clipped_value", "record is marked clipped; values may be incomplete", ref)
         at_ms: int | None = None
         timestamp_raw = get("timestamp")
@@ -240,10 +266,10 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
             if error or milliseconds is None:
                 col.problem(
                     "invalid_timestamp",
-                    f"timestamp {error or 'is invalid'}; at_ms is 0",
+                    f"timestamp {error or 'is invalid'}; at_ms is null",
                     _field_ref(ref, paths, "timestamp"),
                 )
-                at_ms = 0
+                at_ms = None
             else:
                 at_ms = milliseconds
                 if timeline:
@@ -259,6 +285,9 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
         if kind == "tool_call":
             call_id_raw = get("call_id")
             call_id = _nonempty_str(call_id_raw) if isinstance(call_id_raw, str) else None
+            if _simulated(record, get):
+                col.simulated(f"id:{call_id}" if call_id else None, ref)
+                continue
             tool_raw = get("tool")
             tool = None if tool_raw is _MISSING else tool_raw
             if isinstance(tool, str) and contains_clipped_marker(tool):
@@ -266,11 +295,13 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
             arguments_raw = get("arguments")
             arguments_present = arguments_raw is not _MISSING
             arguments: Any = None
+            arguments_clipped = record_clipped
             if arguments_present:
                 arguments = maybe_embedded_json(
                     arguments_raw, paths.get("arguments", "arguments"), ref, col
                 )
-                if contains_clipped_marker(arguments):
+                if contains_clipped_marker(arguments_raw) or contains_clipped_marker(arguments):
+                    arguments_clipped = True
                     col.problem(
                         "clipped_value",
                         "tool arguments contain a clipping marker",
@@ -311,6 +342,7 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                     tool_version=tool_version,
                     arguments=arguments,
                     arguments_present=arguments_present,
+                    arguments_clipped=arguments_clipped,
                     idempotency_key=idempotency,
                     model_call_id=model_call_id,
                     retry_of=retry_of,
@@ -323,6 +355,9 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
         if kind == "tool_result":
             call_id_raw = get("call_id")
             call_id = _nonempty_str(call_id_raw) if isinstance(call_id_raw, str) else None
+            if _simulated(record, get):
+                col.simulated(f"id:{call_id}" if call_id else None, ref)
+                continue
             if call_id is None:
                 col.problem(
                     "missing_tool_call_id",
@@ -354,9 +389,11 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                 continue
             result_present = result_raw is not _MISSING
             result_value: Any = None
+            result_clipped = record_clipped
             if result_present:
                 result_value = maybe_embedded_json(result_raw, paths.get("result", "result"), ref, col)
-                if contains_clipped_marker(result_value):
+                if contains_clipped_marker(result_raw) or contains_clipped_marker(result_value):
+                    result_clipped = True
                     col.problem(
                         "clipped_value",
                         "tool result contains a clipping marker",
@@ -389,6 +426,7 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                     status=status,
                     result=result_value if status is ResultStatus.OK else None,
                     result_present=result_present,
+                    result_clipped=result_clipped,
                     error_code=error_code,
                     error_message=error_message,
                     duration_ms=duration,
@@ -404,7 +442,9 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                 col.problem("missing_message_content", "message has no content; not imported", ref)
                 continue
             content = maybe_embedded_json(content_raw, paths.get("message", "message"), ref, col)
-            if contains_clipped_marker(content_raw):
+            content_clipped = record_clipped
+            if contains_clipped_marker(content_raw) or contains_clipped_marker(content):
+                content_clipped = True
                 col.problem(
                     "clipped_value",
                     "message content contains a clipping marker",
@@ -415,10 +455,13 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                 final = True
             else:
                 role_raw = get("role")
-                role = _ROLE_MAP.get(role_raw.strip().lower()) if isinstance(role_raw, str) else None
-                if role is None:
+                parsed_role = (
+                    _ROLE_MAP.get(role_raw.strip().lower()) if isinstance(role_raw, str) else None
+                )
+                if parsed_role is None:
                     col.problem("invalid_role", f"message role {role_raw!r} is not supported; not imported", ref)
                     continue
+                role = parsed_role
                 final = False
                 final_raw = get("final")
                 if final_raw is not _MISSING:
@@ -435,6 +478,7 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                     role=role.value,
                     content=content,
                     content_present=True,
+                    content_clipped=content_clipped,
                     final=final,
                     at_ms=at_ms,
                     ref=ref,
@@ -454,20 +498,20 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
                 token_raw = get(target)
                 if token_raw is _MISSING or token_raw is None:
                     continue
-                number, error = parse_int(token_raw, minimum=0)
-                if error or number is None:
+                number, error = parse_metric(token_raw)
+                if error is not None:
                     col.problem(
                         "invalid_token_count",
                         f"{target} {error or 'is invalid'}; treated as unknown",
                         _field_ref(ref, paths, target),
                     )
-                else:
+                elif number is not None:
                     tokens[slot] = number
             cost_raw = get("cost_microusd")
             cost: int | None = None
             if cost_raw is not _MISSING and cost_raw is not None:
-                cost, error = parse_int(cost_raw, minimum=0)
-                if error or cost is None:
+                cost, error = parse_metric(cost_raw)
+                if error is not None:
                     col.problem(
                         "invalid_cost",
                         f"cost_microusd {error or 'is invalid'}; treated as unknown",
@@ -626,4 +670,7 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
 
         col.problem("unknown_kind", f"record kind {kind!r} is not supported; not imported", ref)
 
+    if col.simulated_keys:
+        col.calls = [call for call in col.calls if call.key not in col.simulated_keys]
+        col.results = [result for result in col.results if result.call_key not in col.simulated_keys]
     return col

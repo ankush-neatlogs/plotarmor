@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
-from plotarmor.contract import ContractError, Effect, MAX_INT, Request, canonical_json, loads
+from plotarmor.contract import MAX_INT, ContractError, Effect, Request, canonical_json, loads
 from plotarmor.schema import (
     Body,
     Delegation,
@@ -19,9 +18,9 @@ from plotarmor.schema import (
     Message,
     ModelUsage,
     Payload,
+    PayloadState,
     ResultStatus,
     Role,
-    RunContext,
     RunStarted,
     SideEffectKind,
     ToolCall,
@@ -33,12 +32,11 @@ from plotarmor.schema.base import copy_json
 from .source import sha256_text
 from .types import (
     Capability,
-    CapabilityReport,
     ImportContext,
     ImportResult,
-    Place,
     Problem,
-    SourceRef,
+    Ref,
+    event_source_ref,
     make_capability_report,
 )
 
@@ -68,11 +66,12 @@ class RawCall:
     tool_version: Any = None
     arguments: Any = None
     arguments_present: bool = True
+    arguments_clipped: bool = False
     idempotency_key: Any = None
     model_call_id: Any = None
     retry_of: Any = None
     at_ms: int | None = None
-    ref: SourceRef | None = None
+    ref: Ref | None = None
 
 
 @dataclass(slots=True)
@@ -82,11 +81,12 @@ class RawResult:
     status: ResultStatus
     result: Any = None
     result_present: bool = False
+    result_clipped: bool = False
     error_code: Any = None
     error_message: Any = None
     duration_ms: int | None = None
     at_ms: int | None = None
-    ref: SourceRef | None = None
+    ref: Ref | None = None
 
 
 @dataclass(slots=True)
@@ -95,9 +95,10 @@ class RawMessage:
     role: Any
     content: Any
     content_present: bool
+    content_clipped: bool = False
     final: bool = False
     at_ms: int | None = None
-    ref: SourceRef | None = None
+    ref: Ref | None = None
 
 
 @dataclass(slots=True)
@@ -111,7 +112,7 @@ class RawUsage:
     chose: tuple[str, ...] = ()
     child_call_keys: tuple[str, ...] = ()
     at_ms: int | None = None
-    ref: SourceRef | None = None
+    ref: Ref | None = None
 
 
 @dataclass(slots=True)
@@ -121,7 +122,7 @@ class RawDelegation:
     call_id: str | None = None
     parent_call_key: str | None = None
     at_ms: int | None = None
-    ref: SourceRef | None = None
+    ref: Ref | None = None
 
 
 @dataclass(slots=True)
@@ -129,19 +130,19 @@ class RawEffects:
     tools: tuple[str, ...]
     effects: tuple[Effect, ...]
     at_ms: int | None = None
-    ref: SourceRef | None = None
+    ref: Ref | None = None
 
 
 @dataclass(slots=True)
 class RawRequests:
     requests: tuple[Request, ...]
-    ref: SourceRef | None = None
+    ref: Ref | None = None
 
 
 @dataclass(slots=True)
 class Collector:
     source_name: str
-    whole_ref: SourceRef
+    whole_ref: Ref
     calls: list[RawCall] = field(default_factory=list)
     results: list[RawResult] = field(default_factory=list)
     messages: list[RawMessage] = field(default_factory=list)
@@ -153,9 +154,21 @@ class Collector:
     problems: list[Problem] = field(default_factory=list)
     supported: set[Capability] = field(default_factory=set)
     present: set[Capability] = field(default_factory=set)
+    simulated_keys: set[str] = field(default_factory=set)
 
-    def problem(self, code: str, message: str, ref: SourceRef | None) -> None:
+    def problem(self, code: str, message: str, ref: Ref | None) -> None:
         self.problems.append(Problem(code, message, ref or self.whole_ref))
+
+    def simulated(self, key: str | None, ref: Ref | None) -> None:
+        if key is not None and key in self.simulated_keys:
+            return
+        if key is not None:
+            self.simulated_keys.add(key)
+        self.problem(
+            "simulated_tool_call",
+            "tool call is marked simulated or replayed; not imported as a real call",
+            ref,
+        )
 
 
 def content_signature(value: Any) -> str:
@@ -205,6 +218,62 @@ def parse_int(value: Any, minimum: int = 0) -> tuple[int | None, str | None]:
         return None, "must be a whole number"
     if number < minimum or number > MAX_INT:
         return None, f"must be from {minimum} to {MAX_INT}"
+    return number, None
+
+
+_SIMULATED_KEYS = {
+    "simulated",
+    "is_simulated",
+    "was_simulated",
+    "replayed",
+    "is_replayed",
+    "was_replayed",
+    "replay",
+}
+
+
+def _truthy_flag(value: Any) -> bool:
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "yes", "1", "simulated", "replayed", "replay"}
+    return False
+
+
+def is_simulated_record(mapping: Any) -> bool:
+    """Whether a source record says that its tool call was simulated or replayed."""
+    if not isinstance(mapping, dict):
+        return False
+    for key, value in mapping.items():
+        lower = str(key).lower()
+        if lower in _SIMULATED_KEYS or lower.endswith(
+            (".simulated", ".replayed", ".replay", ".simulation")
+        ):
+            if _truthy_flag(value):
+                return True
+        if lower in {"mode", "execution", "call_mode", "status", "outcome", "type"} or lower.endswith(
+            (".mode", ".execution", ".call_mode", ".status", ".outcome", ".type")
+        ):
+            if isinstance(value, str) and value.strip().lower() in {
+                "simulated",
+                "replayed",
+                "replay",
+                "simulation",
+            }:
+                return True
+        if lower in {"executed", "ran"} or lower.endswith((".executed", ".ran")):
+            if value is False:
+                return True
+    return False
+
+
+def parse_metric(value: Any) -> tuple[int | None, str | None]:
+    """Parse a token count or cost. A zero from an interface means unknown, never zero."""
+    number, error = parse_int(value, minimum=0)
+    if error is not None or number is None:
+        return None, error
+    if number == 0:
+        return None, None
     return number, None
 
 
@@ -315,7 +384,7 @@ def parse_effect(value: Any) -> Effect:
     return Effect(effect_id, tool, call_id, idempotency_key, fields)
 
 
-def maybe_embedded_json(value: Any, field_name: str, ref: SourceRef, col: Collector) -> Any:
+def maybe_embedded_json(value: Any, field_name: str, ref: Ref, col: Collector) -> Any:
     if isinstance(value, str):
         stripped = value.strip()
         if stripped.startswith(("{", "[")):
@@ -330,8 +399,8 @@ def maybe_embedded_json(value: Any, field_name: str, ref: SourceRef, col: Collec
     return value
 
 
-def payload(value: Any) -> Payload:
-    return Payload.of(value)
+def payload(value: Any, clipped: bool = False) -> Payload:
+    return Payload.clipped(value) if clipped else Payload.of(value)
 
 
 def _call_signature(raw: RawCall) -> str:
@@ -370,17 +439,61 @@ class _AcceptedCall:
     body: ToolCall
 
 
-def _time_of(at_ms: int | None, ref: SourceRef, col: Collector, fallback: int | None = None) -> int:
+def _time_of(at_ms: int | None, ref: Ref, col: Collector) -> int | None:
     if at_ms is None:
-        if fallback is not None:
-            col.problem("missing_timestamp", "timestamp is missing; using the paired call time", ref)
-            return fallback
-        col.problem("missing_timestamp", "timestamp is missing; at_ms is 0", ref)
-        return 0
+        already_invalid = any(
+            problem.code == "invalid_timestamp"
+            and problem.ref.source == ref.source
+            and problem.ref.sha256 == ref.sha256
+            for problem in col.problems
+        )
+        if not already_invalid:
+            col.problem("missing_timestamp", "timestamp is missing; at_ms is null", ref)
+        return None
     if isinstance(at_ms, bool) or not isinstance(at_ms, int) or at_ms < 0 or at_ms > MAX_INT:
-        col.problem("invalid_timestamp", "timestamp is out of range; at_ms is 0", ref)
-        return 0
+        col.problem("invalid_timestamp", "timestamp is out of range; at_ms is null", ref)
+        return None
     return at_ms
+
+
+@dataclass(slots=True)
+class _Draft:
+    at_ms: int | None
+    order_ms: int | None
+    priority: int
+    stable: str
+    ref: Ref
+    body: Body
+
+    def sort_key(self) -> tuple[int, int, int, str, str]:
+        return (
+            0 if self.order_ms is None else 1,
+            self.order_ms if self.order_ms is not None else 0,
+            self.priority,
+            self.stable,
+            self.body.digest(),
+        )
+
+
+def _values_equal(left: Any, right: Any) -> bool:
+    if isinstance(left, str) and isinstance(right, str):
+        return left.strip() == right.strip()
+    if isinstance(left, str):
+        return left.strip() == content_signature(right)
+    if isinstance(right, str):
+        return content_signature(left) == right.strip()
+    return content_signature(left) == content_signature(right)
+
+
+def _matches_tool_result(value: Any, drafts: list[_Draft]) -> bool:
+    for draft in drafts:
+        if isinstance(draft.body, ToolResult) and draft.body.result is not None:
+            result = draft.body.result
+            if result.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON):
+                continue
+            if result.value is not None and _values_equal(value, result.value):
+                return True
+    return False
 
 
 def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _AcceptedCall]]:
@@ -392,7 +505,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
     for key in sorted(by_key):
         groups: dict[str, list[RawCall]] = {}
         for raw in by_key[key]:
-            if not isinstance(raw.ref, SourceRef):
+            if not isinstance(raw.ref, Ref):
                 raise ValueError("ingest adapter produced a call without a source reference")
             groups.setdefault(_call_signature(raw), []).append(raw)
         for signature in sorted(groups):
@@ -407,6 +520,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
 
     prepared: list[tuple[RawCall, str, str | None]] = []
     for raw in unique_calls:
+        assert raw.ref is not None
         signature = _call_signature(raw)
         tool, changed = normalize_tool_name(raw.tool)
         if tool is None:
@@ -475,7 +589,7 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
                     resolved_id,
                     tool,  # type: ignore[arg-type]
                     tool_version,
-                    payload(raw.arguments),
+                    payload(raw.arguments, raw.arguments_clipped),
                     idempotency_key=idempotency,
                     model_call_id=model_call_id,
                     retry_of=retry_of,
@@ -493,21 +607,21 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
     for entry in accepted:
         by_key_accepted.setdefault(entry.key, []).append(entry)
     chosen_by_key: dict[str, _AcceptedCall] = {}
-    for key, entries in by_key_accepted.items():
-        chosen_by_key[key] = sorted(entries, key=lambda item: item.signature)[0]
+    for key, key_entries in by_key_accepted.items():
+        chosen_by_key[key] = sorted(key_entries, key=lambda item: item.signature)[0]
     return accepted, chosen_by_key
 
 
 def _build_drafts(
     col: Collector,
     context: ImportContext,
-) -> tuple[list[tuple[int, int, str, SourceRef, Body]], tuple[Request, ...] | None, bool, set[Capability]]:
+) -> tuple[list[_Draft], tuple[Request, ...] | None, bool, set[Capability]]:
     accepted, chosen_by_key = _resolve_calls(col)
     accepted_by_key = chosen_by_key
 
-    drafts: list[tuple[int, int, str, SourceRef, Body]] = []
+    drafts: list[_Draft] = []
     result_call_ids: set[str] = set()
-    call_times: dict[str, int] = {}
+    call_times: dict[str, int | None] = {}
     present: set[Capability] = set(col.present)
 
     for entry in accepted:
@@ -517,9 +631,7 @@ def _build_drafts(
             present.add(Capability.IDEMPOTENCY_KEYS)
         at_ms = _time_of(entry.raw.at_ms, entry.raw.ref, col)
         call_times[entry.resolved_id] = at_ms
-        drafts.append(
-            (at_ms, 30, entry.resolved_id, entry.raw.ref, entry.body)
-        )
+        drafts.append(_Draft(at_ms, at_ms, 30, entry.resolved_id, entry.raw.ref, entry.body))
 
     results_by_key: dict[str, list[RawResult]] = {}
     for raw in col.results:
@@ -561,7 +673,13 @@ def _build_drafts(
                     "duplicate tool result with the same content; one kept",
                     extra.ref,
                 )
-        kept.sort(key=lambda item: (0 if item.at_ms is None else item.at_ms, _result_signature(item)))
+        kept.sort(
+            key=lambda item: (
+                1 if item.at_ms is None else 0,
+                item.at_ms if item.at_ms is not None else 0,
+                _result_signature(item),
+            )
+        )
         for extra in kept[1:]:
             col.problem(
                 "conflicting_results",
@@ -573,29 +691,45 @@ def _build_drafts(
         raw = kept[0]
         assert raw.ref is not None
         call_time = call_times[call_entry.resolved_id]
-        result_time = _time_of(raw.at_ms, raw.ref, col, fallback=call_time)
-        if result_time < call_time:
-            col.problem(
-                "clock_backwards",
-                "tool result time is before its call time; ordered after the call",
-                raw.ref,
+        result_time = _time_of(raw.at_ms, raw.ref, col)
+        if result_time is not None and call_time is not None and result_time < call_time:
+            already_flagged = any(
+                problem.code == "clock_backwards"
+                and problem.ref.source == raw.ref.source
+                and problem.ref.sha256 == raw.ref.sha256
+                for problem in col.problems
             )
-            result_time = call_time
-        duration_known = raw.duration_ms is not None
-        duration = raw.duration_ms if raw.duration_ms is not None else 0
+            if not already_flagged:
+                col.problem(
+                    "clock_backwards",
+                    "tool result time is before its call time; ordered after the call",
+                    raw.ref,
+                )
+        order_ms = result_time
+        if result_time is None:
+            order_ms = call_time
+        elif call_time is not None:
+            order_ms = max(result_time, call_time)
+        duration = raw.duration_ms
+        duration_known = duration is not None
+        if duration is not None and (
+            isinstance(duration, bool)
+            or not isinstance(duration, int)
+            or duration < 0
+            or duration > MAX_INT
+        ):
+            col.problem("invalid_duration", "duration is out of range; duration_ms is null", raw.ref)
+            duration = None
+            duration_known = False
         if not duration_known:
-            col.problem(
-                "missing_duration",
-                "tool result duration is missing or invalid; duration_ms is 0",
-                raw.ref,
-            )
+            col.problem("missing_duration", "duration is missing; duration_ms is null", raw.ref)
         try:
             if raw.status is ResultStatus.OK:
                 body: Body = ToolResult(
                     call_entry.resolved_id,
                     raw.status,
                     duration,
-                    result=payload(raw.result),
+                    result=payload(raw.result, raw.result_clipped),
                 )
             else:
                 error_code = raw.error_code if isinstance(raw.error_code, str) else ""
@@ -619,7 +753,7 @@ def _build_drafts(
         if raw.status is not ResultStatus.OK:
             present.add(Capability.ERRORS)
         result_call_ids.add(call_entry.resolved_id)
-        drafts.append((result_time, 50, call_entry.resolved_id, raw.ref, body))
+        drafts.append(_Draft(result_time, order_ms, 50, call_entry.resolved_id, raw.ref, body))
 
     for entry in accepted:
         if entry.resolved_id not in result_call_ids:
@@ -634,22 +768,22 @@ def _build_drafts(
     _build_usages(col, drafts, present, chosen_by_key)
     _build_delegations(col, context, drafts, chosen_by_key)
 
-    for raw in col.effects:
-        if raw.ref is None:
+    for effect_raw in col.effects:
+        if effect_raw.ref is None:
             raise ValueError("ingest adapter produced effects without a source reference")
-        if not raw.tools or not raw.effects:
-            col.problem("missing_effects", "effects record has no tools or effects; not imported", raw.ref)
+        if not effect_raw.tools or not effect_raw.effects:
+            col.problem("missing_effects", "effects record has no tools or effects; not imported", effect_raw.ref)
             continue
-        at_ms = _time_of(raw.at_ms, raw.ref, col)
-        tools = tuple(sorted(set(raw.tools)))
-        effects = tuple(effect for effect in raw.effects if effect.tool in tools)
+        at_ms = _time_of(effect_raw.at_ms, effect_raw.ref, col)
+        tools = tuple(sorted(set(effect_raw.tools)))
+        effects = tuple(effect for effect in effect_raw.effects if effect.tool in tools)
         if not effects:
-            col.problem("missing_effects", "effects record has no valid effects; not imported", raw.ref)
+            col.problem("missing_effects", "effects record has no valid effects; not imported", effect_raw.ref)
             continue
         try:
             body = EffectsRead(tools, effects)  # type: ignore[arg-type]
         except ContractError as exc:
-            col.problem("invalid_effects", f"effects record cannot be built: {exc.message}", raw.ref)
+            col.problem("invalid_effects", f"effects record cannot be built: {exc.message}", effect_raw.ref)
             continue
         signature = content_signature(
             {
@@ -668,11 +802,11 @@ def _build_drafts(
             }
         )
         key = "effects:" + sha256_text(signature)[:16]
-        if any(d[2] == key and isinstance(d[4], EffectsRead) for d in drafts):
-            col.problem("duplicate_record", "duplicate effects record; one kept", raw.ref)
+        if any(draft.stable == key and isinstance(draft.body, EffectsRead) for draft in drafts):
+            col.problem("duplicate_record", "duplicate effects record; one kept", effect_raw.ref)
             continue
         present.add(Capability.EFFECTS)
-        drafts.append((at_ms, 70, key, raw.ref, body))
+        drafts.append(_Draft(at_ms, at_ms, 70, key, effect_raw.ref, body))
 
     requests, requests_changed, requests_present = _resolve_requests(col, context)
     if requests_present:
@@ -682,7 +816,7 @@ def _build_drafts(
 
 def _build_messages(
     col: Collector,
-    drafts: list[tuple[int, int, str, SourceRef, Body]],
+    drafts: list[_Draft],
     present: set[Capability],
 ) -> None:
     seen: dict[tuple[str, str], RawMessage] = {}
@@ -704,11 +838,21 @@ def _build_messages(
         if final and role is not Role.AGENT:
             col.problem("final_not_agent", "only an agent message can be final; stored as not final", raw.ref)
             final = False
+        if final and _matches_tool_result(raw.content, drafts):
+            col.problem(
+                "final_message_is_tool_result",
+                "final message equals a tool result; stored as not final",
+                raw.ref,
+            )
+            final = False
         at_ms = _time_of(raw.at_ms, raw.ref, col)
         message_id = (
             raw.message_id
             if isinstance(raw.message_id, str) and raw.message_id.strip()
-            else "msg-" + sha256_text(content_signature({"role": role.value, "content": raw.content, "final": final, "at": at_ms}))[:16]
+            else "msg-"
+            + sha256_text(
+                content_signature({"role": role.value, "content": raw.content, "final": final, "at": at_ms})
+            )[:16]
         )
         signature = content_signature(
             {"role": role.value, "content": raw.content, "final": final, "at": at_ms}
@@ -719,19 +863,19 @@ def _build_messages(
             continue
         seen[dedupe_key] = raw
         try:
-            body = Message(message_id, role, payload(raw.content), final)
+            body = Message(message_id, role, payload(raw.content, raw.content_clipped), final)
         except ContractError as exc:
             col.problem("invalid_message", f"message cannot be built: {exc.message}", raw.ref)
             continue
         if final:
             present.add(Capability.FINAL_MESSAGE)
         priority = 10 if role in (Role.USER, Role.SYSTEM) else (65 if final else 25)
-        drafts.append((at_ms, priority, message_id, raw.ref, body))
+        drafts.append(_Draft(at_ms, at_ms, priority, message_id, raw.ref, body))
 
 
 def _build_usages(
     col: Collector,
-    drafts: list[tuple[int, int, str, SourceRef, Body]],
+    drafts: list[_Draft],
     present: set[Capability],
     chosen_by_key: dict[str, _AcceptedCall],
 ) -> None:
@@ -791,13 +935,13 @@ def _build_usages(
             for value in (raw.input_tokens, raw.output_tokens, raw.cached_input_tokens)
         ):
             present.add(Capability.TOKENS)
-        drafts.append((at_ms, 20, usage_id, raw.ref, body))
+        drafts.append(_Draft(at_ms, at_ms, 20, usage_id, raw.ref, body))
 
 
 def _build_delegations(
     col: Collector,
     context: ImportContext,
-    drafts: list[tuple[int, int, str, SourceRef, Body]],
+    drafts: list[_Draft],
     chosen_by_key: dict[str, _AcceptedCall],
 ) -> None:
     seen: set[tuple[str, str]] = set()
@@ -830,7 +974,7 @@ def _build_delegations(
         except ContractError as exc:
             col.problem("invalid_delegation", f"delegation cannot be built: {exc.message}", raw.ref)
             continue
-        drafts.append((at_ms, 40, child_run_id, raw.ref, body))
+        drafts.append(_Draft(at_ms, at_ms, 40, child_run_id, raw.ref, body))
 
 
 def _resolve_requests(
@@ -838,7 +982,7 @@ def _resolve_requests(
 ) -> tuple[tuple[Request, ...] | None, bool, bool]:
     if not col.requests_seen and not col.requests:
         return context.run.requests, False, False
-    items: dict[str, list[tuple[str, Request, SourceRef]]] = {}
+    items: dict[str, list[tuple[str, Request, Ref]]] = {}
     for record in col.requests:
         assert record.ref is not None
         for request in record.requests:
@@ -911,11 +1055,11 @@ def build(
             col.problem("no_events", "source has no importable events", col.whole_ref)
         report = make_capability_report(format_name, col.supported, col.present)
         problems = _sorted_problems(col.problems)
-        return ImportResult(format_name, reason, (), (), problems, report)
+        return ImportResult(format_name, reason, (), problems, report)
 
-    # Validate all bodies passed through the schema already. Build the run start event first.
     tool_defs: dict[str, ToolDef] = {}
-    for _, _, _, _, body in drafts:
+    for draft in drafts:
+        body = draft.body
         if isinstance(body, ToolCall) and body.tool not in tool_defs:
             tool_defs[body.tool] = ToolDef(
                 name=body.tool,
@@ -924,10 +1068,10 @@ def build(
                 side_effect=SideEffectKind.UNKNOWN,
             )
     tools = tuple(tool_defs[name] for name in sorted(tool_defs))
-    run_at = min((draft[0] for draft in drafts), default=0)
-    drafts.sort(key=lambda item: (item[0], item[1], item[2], item[4].digest()))
+    known_times = [draft.at_ms for draft in drafts if draft.at_ms is not None]
+    run_at = min(known_times) if known_times else None
+    drafts.sort(key=lambda draft: draft.sort_key())
     events: list[Event] = []
-    refs: list[SourceRef] = []
     try:
         start_body = RunStarted(run_context, tools)
         start_event = Event(
@@ -937,30 +1081,29 @@ def build(
             1,
             run_at,
             start_body,
+            source_ref=event_source_ref(col.whole_ref),
         )
     except ContractError as exc:
         col.problem("invalid_run_started", f"run cannot be started: {exc.message}", col.whole_ref)
         report = make_capability_report(format_name, col.supported, set())
-        return ImportResult(format_name, reason, (), (), _sorted_problems(col.problems), report)
+        return ImportResult(format_name, reason, (), _sorted_problems(col.problems), report)
     events.append(start_event)
-    refs.append(col.whole_ref)
-    for at_ms, _, _, ref, body in drafts:
+    for draft in drafts:
         try:
             event = Event(
                 run_context.org_id,
                 run_context.project_id,
                 run_context.run_id,
                 len(events) + 1,
-                at_ms,
-                body,
+                draft.at_ms,
+                draft.body,
+                source_ref=event_source_ref(draft.ref),
             )
         except ContractError as exc:
-            col.problem("invalid_event", f"event cannot be built: {exc.message}", ref)
+            col.problem("invalid_event", f"event cannot be built: {exc.message}", draft.ref)
             continue
         events.append(event)
-        refs.append(ref)
 
-    # Renumber if an event was skipped. A one-by-one recheck keeps seq dense.
     if any(event.seq != index for index, event in enumerate(events, start=1)):
         rebuilt: list[Event] = []
         for index, event in enumerate(events, start=1):
@@ -972,6 +1115,7 @@ def build(
                     index,
                     event.at_ms,
                     event.body,
+                    source_ref=event.source_ref,
                 )
             )
         events = rebuilt
@@ -999,14 +1143,13 @@ def build(
     if col.requests_seen:
         present.add(Capability.REQUESTS)
 
-    report: CapabilityReport = make_capability_report(format_name, col.supported, present)
+    capability_report = make_capability_report(format_name, col.supported, present)
     return ImportResult(
         format_name,
         reason,
         tuple(events),
-        tuple(refs),
         _sorted_problems(col.problems),
-        report,
+        capability_report,
     )
 
 

@@ -6,7 +6,7 @@
       "project_id": "project-demo",
       "run_id": "run-1",
       "seq": 1,
-      "at_ms": 0,
+      "at_ms": 1700000000000,
       "body": {
         "context": {
           "org_id": "org-demo",
@@ -77,14 +77,19 @@
         ],
         "kind": "run_started"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "custom_bad.json",
+        "position": "line 1",
+        "sha256": "8aa10a0c405556c8cd0b320f4bd9cecd7a1c62aac1fbae666e4a7c093ee95a9e"
+      }
     },
     {
       "org_id": "org-demo",
       "project_id": "project-demo",
       "run_id": "run-1",
       "seq": 2,
-      "at_ms": 0,
+      "at_ms": null,
       "body": {
         "call_id": "c3",
         "tool": "refund",
@@ -101,7 +106,12 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "custom_bad.json",
+        "position": "$[8], line 10, column 3",
+        "sha256": "e6a54b4e4feee3214e14ba16fcdd24c614cf5bdc2b46face36ff8171b506e633"
+      }
     },
     {
       "org_id": "org-demo",
@@ -127,7 +137,12 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "custom_bad.json",
+        "position": "$[1], line 3, column 3",
+        "sha256": "6be352935e6209c8847f8d3dcde76ff18dff516ad8a4bd7001d97ca77c5a2f30"
+      }
     },
     {
       "org_id": "org-demo",
@@ -151,7 +166,12 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "custom_bad.json",
+        "position": "$[3], line 5, column 3",
+        "sha256": "ecea439a3500e2a7a05f641738ed70eab695c1b3c5e8b12b904a47942dbfde85"
+      }
     },
     {
       "org_id": "org-demo",
@@ -169,7 +189,12 @@
         "chose": [],
         "kind": "model_usage"
       },
-      "schema_version": "plotarmor.event/v1"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "custom_bad.json",
+        "position": "$[7], line 9, column 3",
+        "sha256": "eee5276a4d9fc57db52ea0b412944f20e6f3304feafb4a4fcb5070ea17173830"
+      }
     },
     {
       "org_id": "org-demo",
@@ -182,7 +207,7 @@
         "tool": "refund",
         "tool_version": "unknown",
         "arguments": {
-          "state": "complete",
+          "state": "clipped",
           "value": {
             "order": "o4"
           },
@@ -195,51 +220,12 @@
         "fallback_for": null,
         "kind": "tool_call"
       },
-      "schema_version": "plotarmor.event/v1"
-    }
-  ],
-  "refs": [
-    {
-      "source": "custom_bad.json",
-      "line": 1,
-      "column": 1,
-      "path": "$",
-      "sha256": "8aa10a0c405556c8cd0b320f4bd9cecd7a1c62aac1fbae666e4a7c093ee95a9e"
-    },
-    {
-      "source": "custom_bad.json",
-      "line": 10,
-      "column": 3,
-      "path": "$[8]",
-      "sha256": "e6a54b4e4feee3214e14ba16fcdd24c614cf5bdc2b46face36ff8171b506e633"
-    },
-    {
-      "source": "custom_bad.json",
-      "line": 3,
-      "column": 3,
-      "path": "$[1]",
-      "sha256": "6be352935e6209c8847f8d3dcde76ff18dff516ad8a4bd7001d97ca77c5a2f30"
-    },
-    {
-      "source": "custom_bad.json",
-      "line": 5,
-      "column": 3,
-      "path": "$[3]",
-      "sha256": "ecea439a3500e2a7a05f641738ed70eab695c1b3c5e8b12b904a47942dbfde85"
-    },
-    {
-      "source": "custom_bad.json",
-      "line": 9,
-      "column": 3,
-      "path": "$[7]",
-      "sha256": "eee5276a4d9fc57db52ea0b412944f20e6f3304feafb4a4fcb5070ea17173830"
-    },
-    {
-      "source": "custom_bad.json",
-      "line": 12,
-      "column": 3,
-      "path": "$[10]",
-      "sha256": "c086cfd6a5f64ffab09aae50b15af8dee041da57139b4c3f530bb2bc1f4a7849"
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "custom_bad.json",
+        "position": "$[10], line 12, column 3",
+        "sha256": "c086cfd6a5f64ffab09aae50b15af8dee041da57139b4c3f530bb2bc1f4a7849"
+      }
     }
   ],
   "problems": [
