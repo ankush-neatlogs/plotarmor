@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -197,7 +197,7 @@ def lint_scenario(scenario: Scenario) -> list[str]:
         packs = {name: PACKS[name](state) for name, state in scenario.initial_state.items()}  # type: ignore[abstract]
     except Exception as error:  # noqa: BLE001 - each pack checks its own state in its own way
         return [f"the initial state cannot be loaded: {error}"]
-    tools = {tool.definition.name: (name, tool.definition) for name, pack in packs.items() for tool in _tools(pack)}
+    tools = {tool.definition.name: (name, tool.definition) for name, pack in packs.items() for tool in pack.tools().values()}
 
     named = [*scenario.tools, *(request.tool for request in scenario.requests)]
     for tool in sorted(set(named) - tools.keys()):
@@ -276,11 +276,6 @@ def _unknown_faults(document: Any) -> list[str]:
         return []
     known = {kind.value for kind in FaultKind}
     return [f"unknown fault: {fault}" for fault in faults if fault not in known]
-
-
-def _tools(pack: Any) -> list[Any]:
-    mine = pack.tools()
-    return list(mine.values() if isinstance(mine, Mapping) else mine)
 
 
 def _split(key: str) -> tuple[str, int]:

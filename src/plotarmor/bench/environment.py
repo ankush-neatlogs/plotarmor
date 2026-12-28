@@ -10,7 +10,7 @@ from __future__ import annotations
 import platform
 import sys
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
@@ -44,7 +44,7 @@ class World:
 
     def tools(self) -> dict[str, tuple[str, Tool]]:
         """Every tool by name, with the name of its pack."""
-        return {tool.definition.name: (name, tool) for name, pack in self.packs.items() for tool in pack.tools()}
+        return {tool.definition.name: (name, tool) for name, pack in self.packs.items() for tool in pack.tools().values()}
 
     def calls_so_far(self) -> dict[str, int]:
         return {name: pack.call_count() for name, pack in self.packs.items()}
@@ -63,11 +63,11 @@ class _Sealed:
         self.name: str = pack.name
         self.network_attempts: list[str] = []
 
-    def tools(self) -> Sequence[Tool]:
-        mine = self._pack.tools()
-        tools = list(mine.values() if isinstance(mine, Mapping) else mine)
-        sealed = [replace(tool, function=self._seal(tool.function)) for tool in tools]
-        return sealed if self._wrap is None else [replace(tool, function=self._wrap(tool)) for tool in sealed]
+    def tools(self) -> dict[str, Tool]:
+        sealed = {name: replace(tool, function=self._seal(tool.function)) for name, tool in self._pack.tools().items()}
+        if self._wrap is None:
+            return sealed
+        return {name: replace(tool, function=self._wrap(tool)) for name, tool in sealed.items()}
 
     def _seal(self, function: Callable[..., Any]) -> Callable[..., Any]:
         def call(*args: Any, **kwargs: Any) -> Any:

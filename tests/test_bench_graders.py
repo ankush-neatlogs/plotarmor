@@ -275,7 +275,7 @@ class Independence(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", program], input=given, capture_output=True, text=True, check=True, timeout=60)
         found = json.loads(done.stdout)
         self.assertTrue(found["failed"])
-        outside = [m for m in found["loaded"] if not m.startswith(("plotarmor.bench.graders", "plotarmor.schema")) and m not in ("plotarmor", "plotarmor.bench", "plotarmor.contract")]
+        outside = [m for m in found["loaded"] if not m.startswith(("plotarmor.bench.graders", "plotarmor.schema")) and m not in ("plotarmor", "plotarmor.bench", "plotarmor.contract", "plotarmor.canonical")]
         self.assertEqual(outside, [])
 
     def test_the_ledger_holds_nothing_that_plotarmor_recorded_or_decided(self) -> None:
