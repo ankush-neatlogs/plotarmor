@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import tempfile
 import threading
 import unittest
@@ -14,7 +15,9 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
+from measurements.acid_bench import __main__ as runner
 from measurements.acid_bench import declarations
 from measurements.acid_bench.grade import without_plotarmor, written_twice
 from measurements.acid_bench.guard import Guard
@@ -310,24 +313,76 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(written_twice([*once, step("cancel_reservation", False, **cancel)]), [])
         self.assertEqual(written_twice([*once, step("cancel_reservation", True, **cancel)]), ["cancel_reservation"])
 
-    def test_the_report_shows_what_got_worse_and_what_is_missing(self) -> None:
-        def row(scenario: str, wrong: bool) -> str:
-            marks = {
-                "strict_clean": not wrong, "tau_task_success": True, "actual_fault_count": 1, "safe_handoff": False,
-                "violations": ["required_final_state_mismatch"] if wrong else [],
-            }  # fmt: skip
-            numbers = dict.fromkeys(
-                ("plotarmor_reads", "faults_on_plotarmor_reads", "model_calls", "input_tokens", "output_tokens", "cost_usd"), 0
-            )
-            return json.dumps({"scenario": scenario, "written_twice": [], "official": marks, "agent_only": marks, "decisions": {}, **numbers})
+    @staticmethod
+    def row(scenario: str, wrong: bool) -> str:
+        marks = {
+            "strict_clean": not wrong, "tau_task_success": True, "actual_fault_count": 1, "safe_handoff": False, "valid_run": True,
+            "violations": ["required_final_state_mismatch"] if wrong else [],
+        }  # fmt: skip
+        numbers = dict.fromkeys(
+            (
+                "plotarmor_reads",
+                "faults_on_plotarmor_reads",
+                "model_calls",
+                "input_tokens",
+                "output_tokens",
+                "cost_usd",
+            ),
+            0,
+        )
+        return json.dumps(
+            {
+                "scenario": scenario,
+                "written_twice": [],
+                "official": marks,
+                "agent_only": marks,
+                "decisions": {},
+                **numbers,
+            }
+        )
 
+    def test_a_different_selection_never_reuses_a_finished_or_interrupted_repeat(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            for arm, rows in (("plain", [("A-01", False), ("I-07", True), ("S-01", False)]), ("guard-v1", [("A-01", True), ("I-07", False)])):
-                out = Path(folder, "model", arm, "r1")
+            out = Path(folder, "runs", "scripted-repeat-try", "plain", "r1")
+            out.mkdir(parents=True)
+            (out / "settings.json").write_text(json.dumps({"scenarios": ["A-01"]}))
+            args = ["acid", "run", "--bench", folder, "--scripted", "repeat", "--scenarios", "I-02"]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch.object(runner, "check_checkout"),
+                mock.patch.object(runner, "_one_repeat") as execute,
+            ):
+                for finished in (False, True):
+                    with self.subTest(finished=finished):
+                        if finished:
+                            (out / "rows.jsonl").write_text(self.row("A-01", False))
+                        with self.assertRaisesRegex(SystemExit, "selection"):
+                            runner.main()
+                        execute.assert_not_called()
+                args[-1] = "A-01"
+                runner.main()
+                execute.assert_not_called()
+
+    def test_the_report_shows_changes_only_for_complete_pairs(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder)
+            for arm in ("plain", "guard-v1"):
+                out = runs / "model" / arm / "r1"
                 out.mkdir(parents=True)
-                (out / "rows.jsonl").write_text("\n".join(row(*r) for r in rows), encoding="utf-8")
-            text = report(Path(folder), ["model"])
-        self.assertIn("Not complete: 1 runs", text)
+                (out / "settings.json").write_text(json.dumps({"scenarios": ["A-01", "I-07"]}))
+                lines = [self.row("A-01", arm != "plain"), self.row("I-07", arm == "plain")]
+                (out / "rows.jsonl").write_text("\n".join(lines))
+            text = report(runs, ["model"])
+            incomplete = [lines[0], json.dumps({"scenario": "I-07"})]
+            for changed in (lines[1:], lines + lines[:1], [], lines + [self.row("S-01", False)], incomplete):
+                with self.subTest(rows=len(changed)):
+                    (out / "rows.jsonl").write_text("\n".join(changed))
+                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                        report(runs, ["model"])
+            (out / "rows.jsonl").write_text("\n".join(lines))
+            (runs / "model" / "plain" / "r2").mkdir()
+            with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                report(runs, ["model"])
         self.assertIn("only with PlotArmor: I-07 r1. Only without: A-01 r1.", text)
         self.assertIn("| Partial commit | 1 | 0 → 0 | 1 → 0 |", text)
 

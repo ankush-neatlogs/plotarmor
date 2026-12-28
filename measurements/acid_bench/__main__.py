@@ -29,7 +29,7 @@ from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.declarations import VERSION
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.relay import Relay, openrouter, responses
-from measurements.acid_bench.report import report
+from measurements.acid_bench.report import read_repeat, report, selection
 from measurements.responses_bridge import Ledger
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,15 +71,33 @@ def run(args: argparse.Namespace) -> None:
     check_checkout(bench / "repo")
     name = (args.model or f"scripted-{args.scripted}") + ("-try" if args.scenarios else "")
     spec = _models()[args.model] if args.model else {"model": "scripted", "route": "openrouter"}
+    if args.repeats < 1:
+        raise SystemExit("Give at least one repeat.")
+    if args.scenarios and len(set(args.scenarios)) != len(args.scenarios):
+        raise SystemExit("Give each scenario only once.")
+    # The upstream suite reuses partial logs. Check even the other arm before opening a paid relay.
+    root = bench / "runs" / name
+    for existing in root.glob("*/r[0-9]*"):
+        if existing.is_dir() and selection(existing) != args.scenarios:
+            raise SystemExit(
+                f"Different scenario selection in {existing}. Use the original list or a separate --bench."
+            )
+    pending = []
+    for repeat, guard in product(range(1, args.repeats + 1), (False, True) if args.both else (args.guard,)):
+        arm = f"guard-v{VERSION}" if guard else "plain"
+        out = root / arm / f"r{repeat}"
+        if (out / "rows.jsonl").exists():
+            read_repeat(out, bench)
+            print(f"{out} is done")
+        else:
+            pending.append((out, f"{name}-{arm}-r{repeat}", guard))
+    if not pending:
+        return
     with _relay(args, spec) as relay:
-        for repeat, guard in product(range(1, args.repeats + 1), (False, True) if args.both else (args.guard,)):
-            arm = f"guard-v{VERSION}" if guard else "plain"
-            out = bench / "runs" / name / arm / f"r{repeat}"
-            if (out / "rows.jsonl").exists():
-                print(f"{out} is done")
-                continue
+        for out, label, guard in pending:
             print(f"{out} ...", flush=True)
-            _one_repeat(bench, out, f"{name}-{arm}-r{repeat}", guard, args, spec, relay)
+            _one_repeat(bench, out, label, guard, args, spec, relay)
+            read_repeat(out, bench)
 
 
 def check_checkout(repo: Path) -> None:

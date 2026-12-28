@@ -24,6 +24,8 @@ A fault hits between PlotArmor and the shop, as a real failure would. The graded
 
 ## Run it
 
+Do not start a paid run until the request limits pass independent review (BENCH-093).
+
 `$BENCH` is a folder with the checkout as `repo` and its Python environment as `env`. Results go to `$BENCH/runs`.
 
 ```sh
@@ -43,7 +45,8 @@ $RUN report --bench $BENCH deepseek-1214
 
 - `--both` runs each repeat without PlotArmor and then with it. That is the better way: a provider can change from one hour to the next.
 - The runner stops if the checkout is another commit or was changed. A finished repeat is not run again, and a command that was interrupted goes on where it stopped.
-- `--scenarios ID...` runs only some, and keeps them apart as `NAME-try`.
+- `--scenarios ID...` uses the folder `NAME-try`. A resume requires the same list in the same order, even after an interruption. Use a separate `--bench` for another list.
+- The report needs the original selection in each `settings.json`. For the full set it checks the 52 scenario files in `$BENCH/repo`. It refuses missing, extra or duplicate rows and unmatched repeats. It never drops a pair.
 - **Only the agent costs money.** The customer is a script, and rules do the grading. The tools of the benchmark name `gpt-4o` as the default for a customer with a model, but the scripted customer never calls it.
 - A model needs its key in `OPENAI_API_KEY`. litellm, which the benchmark uses, does not go through `openai.OpenAI`, so the gate is [`relay.py`](../measurements/acid_bench/relay.py): the benchmark gets the address of a small server on this machine and no key at all. That server asks the [list of allowed models](../measurements/openrouter.py) and the spending cap before each request. Two commands must not share one ledger at the same time.
 - `gpt-6.3-astra` also needs `--base-url` and `--prices`, and goes through the [Responses client](../measurements/responses_bridge.py).
