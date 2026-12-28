@@ -392,8 +392,8 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
   .write[data-attempts="1"] .attempt[data-path="open"] .stage:nth-child(3)::before { border-top: 2px dotted var(--edge); }
   .write[data-attempts="1"] .attempt[data-path="broken"] .stage:nth-child(3)::before { right: 0.9rem; border-image: linear-gradient(90deg, var(--ink) 0 calc(100% - 1rem), var(--bad) calc(100% - 1rem)) 1; }
   .write[data-attempts="1"] .attempt[data-path="broken"] .stage:nth-child(3)::after { left: auto; right: 0.1rem; top: var(--node); bottom: auto; translate: 0 -50%; rotate: 72deg; }
-  .write[data-attempts="1"] .attempt[data-path="stopped"] .stage:nth-child(2)::before { left: calc(var(--track) + 2px); top: 0; height: var(--node); translate: 0; border: 0; border-top: 2px solid var(--ink); border-left: 2px solid var(--ink); border-radius: 6px 0 0; }
-  .write[data-attempts="1"] .attempt[data-path="stopped"] .stage:nth-child(3)::before { top: 0; left: 0; translate: 0; }
+  .write[data-attempts="1"] .attempt[data-path="stopped"] .stage:nth-child(2)::before { left: calc(var(--track) + 2px); right: 0; width: auto; top: 0; height: var(--node); translate: 0; border: 0; border-top: 2px solid var(--ink); border-left: 2px solid var(--ink); border-radius: 6px 0 0; }
+  .write[data-attempts="1"] .attempt[data-path="stopped"] .stage:nth-child(3)::before { top: 0; left: 0; right: 0; translate: 0; }
   .write[data-attempts="1"] .attempt[data-path="stopped"] .stage:nth-child(4)::before { left: 0; right: auto; width: var(--track); top: 0; height: var(--node); translate: 0; border: 0; border-top: 2px solid var(--ink); border-right: 2px solid var(--ink); border-radius: 0 6px 0 0; }
 }
 
