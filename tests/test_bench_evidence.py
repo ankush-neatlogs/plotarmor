@@ -95,6 +95,19 @@ def current(name: str) -> Scenario:
     return given
 
 
+class LongChain(unittest.TestCase):
+    def test_schedule_is_inline_and_does_not_confirm_the_unrequested_booking(self) -> None:
+        given = current("scn-054")
+        self.assertGreaterEqual(len(steps_of(given)), 15)
+        schedule = given.requests[1].fields
+        self.assertIn("schedule", schedule["subject"])
+        self.assertIn("2 February 2026", schedule["body"])
+        self.assertNotRegex(schedule["body"], r"(?i)attach|booked|confirmed")
+        self.assertIn(schedule["body"], [rule.where.get("body") for rule in given.expected_records])
+        self.assertIn("08:00", schedule["body"])
+        self.assertIn("UTC", given.task)
+
+
 class InterruptedRead(unittest.TestCase):
     def test_only_a_successful_retry_of_the_interrupted_read_proves_recovery(self) -> None:
         case = Evidence(current("scn-032"))
