@@ -95,6 +95,16 @@ class Lint(RegistryCase):
         self.draft(expected_records=expected)
         self.assertIn("impossible expected state: payments has no collection parcels", self.reasons())
 
+    def test_it_allows_a_fault_that_covers_the_rest_of_the_trial(self) -> None:
+        plan = {"seed": 1, "faults": [{"fault_id": "f", "fault": "rate_limit", "tool": "create_refund", "on_call": 1, "times": 30, "settings": {}}]}
+        self.draft(max_calls=8, fault_plan=plan)
+        self.assertEqual(self.registry.lint(), [])
+
+    def test_it_reports_a_fault_that_starts_after_the_last_allowed_call(self) -> None:
+        plan = {"seed": 1, "faults": [{"fault_id": "f", "fault": "rate_limit", "tool": "create_refund", "on_call": 9, "times": 1, "settings": {}}]}
+        self.draft(max_calls=8, fault_plan=plan)
+        self.assertIn("draft/v1.json: fault f starts on call 9, and the agent can make only 8 calls, so it can never apply", self.reasons())
+
     def test_it_reports_a_duplicate_id(self) -> None:
         copy = self.root / "Refund-Normal-copy" / "v1.json"
         copy.parent.mkdir()
