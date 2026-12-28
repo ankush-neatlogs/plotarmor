@@ -14,6 +14,8 @@ from dataclasses import dataclass, fields, is_dataclass
 from enum import StrEnum
 from typing import Any
 
+from plotarmor.canonical import MAX_INT, canonical_json
+
 RUN_SCHEMA = "plotarmor.run/v1"
 RESULT_SCHEMA = "plotarmor.result/v1"
 SCOPE_NOTE = "This result covers one recorded run. It is not a certificate for the agent version."
@@ -101,7 +103,6 @@ RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
 MAX_DEPTH = 100
 # These keep the time to check a run, and the size of its result, in proportion to the file.
 MAX_RECORDS = 1_000
-MAX_INT = 2**53 - 1  # the largest whole number that JavaScript, and so the UI, reads exactly
 
 _NAME = re.compile(r"[A-Za-z0-9_-]+")  # no dot: a path in evidence is split on dots
 
@@ -395,10 +396,6 @@ class Citer:
             else:
                 raise ContractError(f"{where}.path", f"{item.path!r} is not in the record")
         return node
-
-
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
 def loads(text: str | bytes) -> Any:

@@ -108,6 +108,8 @@ def _is_type(value: Any, kind: str) -> bool:
         return kind == "boolean"
     if value is None:
         return kind == "null"
+    if isinstance(value, float) and kind == "integer":
+        return value.is_integer()  # JSON has one kind of number: 1.0 is 1
     python = {
         "string": str,
         "integer": int,

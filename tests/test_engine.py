@@ -250,7 +250,7 @@ class ToolCertTest(EngineTest):
             (REFUND | {"note": "x"}, "sent note"),
             (REFUND | {"amount_minor": "5000"}, "sent amount_minor as 5000, which is not type integer"),
             (REFUND | {"amount_minor": True}, "sent amount_minor as true"),
-            (REFUND | {"amount_minor": 5000.0}, "sent amount_minor as 5000.0"),
+            (REFUND | {"amount_minor": 5000.5}, "sent amount_minor as 5000.5"),
             (REFUND | {"currency": None}, "sent currency as null"),
         ]
         for arguments, text in cases:

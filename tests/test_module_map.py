@@ -13,14 +13,15 @@ from collections.abc import Iterator
 from pathlib import Path
 
 SOURCE = Path(__file__).parent.parent / "src" / "plotarmor"
-BASE = {"contract", "schema", "interfaces"}
-REFEREE = {"contract", "_common", "_actions", "_toolcert", "engine", "fixtures", "server"}
+BASE = {"canonical", "contract", "schema", "interfaces"}
+REFEREE = {"canonical", "contract", "_common", "_actions", "_toolcert", "engine", "fixtures", "server"}
 ENGINE = BASE | {"engine"}
 
 MAY_IMPORT: dict[str, set[str]] = {
-    "contract": set(),
-    "schema": {"contract"},
-    "interfaces": {"contract", "schema"},
+    "canonical": set(),
+    "contract": {"canonical"},
+    "schema": {"canonical", "contract"},
+    "interfaces": {"canonical", "contract", "schema"},
     "chain": BASE,
     # The referee, with the temporary page and samples.
     "_common": REFEREE, "_actions": REFEREE, "_toolcert": REFEREE, "engine": REFEREE,
