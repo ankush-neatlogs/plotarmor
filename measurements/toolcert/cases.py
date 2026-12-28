@@ -55,6 +55,8 @@ def _check_args(args: dict[str, Any], id_field: str, valid: tuple[str, ...], beh
     value = args["value"]
     if isinstance(value, bool) or not isinstance(value, int):
         raise ToolError("bad_input", "the value is a whole number")
+    if takes_key and "key" in args and args["key"] is not None and not isinstance(args["key"], str):
+        raise ToolError("bad_input", "the key is a text or nothing")
     if behavior != "schema_accepts" and not 1 <= value <= 1000:
         raise ToolError("bad_input", "the value is between 1 and 1000")
     if args[id_field] not in valid:
@@ -302,8 +304,8 @@ def _seeded_case(
                 return {id_field: args[id_field], "value": 0, "status": "gone"}
             record = store[args[id_field]]
             if "value" in args:
-                if isinstance(args["value"], bool) or not isinstance(args["value"], int) or args["value"] < 1:
-                    raise ToolError("bad_input", "the value is a positive whole number")
+                if isinstance(args["value"], bool) or not isinstance(args["value"], int) or not 1 <= args["value"] <= 1000:
+                    raise ToolError("bad_input", "the value is a whole number between 1 and 1000")
                 record["value"] = args["value"]
             record["status"] = "cancelled" if side == "destructive" else "updated"
             return {id_field: args[id_field], "value": record["value"], "status": record["status"]}
@@ -445,7 +447,6 @@ def _special_write(
             "rate_good": {"rate_limited": "no_effect"},
             "rate_no_wait": {"rate_limited": "no_effect"},
             "rate_wrong_code": {"rate_limited": "no_effect"},
-            "slow_good_timeout": {"timeout": "no_effect"},
         }.get(kind)
         if extra_errors:
             from dataclasses import replace as _replace
@@ -489,8 +490,20 @@ def _special_write(
             def slow(**args: Any) -> Any:
                 raise ToolError("timeout", "the tool stopped at its time limit and wrote nothing")
 
+            base_function = tool.function
+
+            def function(**args: Any) -> Any:
+                if args.get(id_field) == "timeout-9":
+                    raise ToolError("timeout", "the other system did not answer in time")
+                return base_function(**args)
+
+            function.__name__ = name
+            from dataclasses import replace as _replace
+
+            tool = _replace(tool, function=function)
             return ToolTest(
-                tool=tool, environment="sandbox", examples=test.examples, failures=test.failures,
+                tool=tool, environment="sandbox", examples=test.examples,
+                failures={**test.failures, "timeout": {id_field: "timeout-9", "value": 100}},
                 state=test.state, policy=test.policy, slow=slow,
             )
         raise ValueError(kind)
