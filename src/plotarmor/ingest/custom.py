@@ -215,11 +215,13 @@ def read_custom(source: SourceText, context: Any, paths: dict[str, str]) -> Coll
     try:
         document = loads(source.text)
     except ContractError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, RecursionError):
+            col.problem("too_deep", "custom JSON exceeds the decoder depth limit; not imported", source.ref)
+            return col
         place = Place(1, 1, "$")
-        try:
-            json.loads(source.text)
-        except json.JSONDecodeError as json_error:
-            place = Place(json_error.lineno, json_error.colno, "$")
+        if isinstance(cause, json.JSONDecodeError):
+            place = Place(cause.lineno, cause.colno, "$")
         col.problem(
             "malformed_json",
             f"custom JSON is not valid JSON: {exc.message.removeprefix('not valid JSON: ')}",

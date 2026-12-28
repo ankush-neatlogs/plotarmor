@@ -298,6 +298,20 @@ class EmbeddedJsonTest(unittest.TestCase):
 
 
 class MissingAndDamageTest(unittest.TestCase):
+    def test_decoder_depth_limit_is_a_problem_and_later_lines_still_import(self) -> None:
+        nested = "[" * 1100 + "0" + "]" * 1100
+        deep = '{"kind":"tool_call","tool":"refund","arguments":' + nested + "}"
+        good = log_line(ts=1, kind="tool_call", call_id="next", tool="refund", arguments={})
+        mapping = {key: key for key in ("kind", "tool", "arguments")}
+        for name, source, paths in (("jsonl", [deep, good], None), ("custom", deep, mapping)):
+            with self.subTest(name=name):
+                result = read(source, context(name, paths))
+                problems = [problem for problem in result.problems if problem.code == "too_deep"]
+                self.assertIn(hashlib.sha256(deep.encode()).hexdigest(), [p.sha256 for p in problems])
+                if paths is None:
+                    calls = [e.body.call_id for e in result.events if isinstance(e.body, ToolCall)]
+                    self.assertIn("next", calls)
+
     def test_result_without_call_never_invents_a_call(self) -> None:
         source = log_line(
             ts=10,

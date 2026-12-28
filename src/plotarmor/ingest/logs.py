@@ -174,11 +174,11 @@ def read_logs(source: SourceText, context: Any) -> Collector:
         try:
             parsed = loads(line.text)
         except ContractError as exc:
-            column = ref.position.column
-            try:
-                json.loads(line.text)
-            except json.JSONDecodeError as json_error:
-                column = json_error.colno
+            cause = exc.__cause__
+            if isinstance(cause, RecursionError):
+                col.problem("too_deep", "JSON line exceeds the decoder depth limit; not imported", ref)
+                continue
+            column = cause.colno if isinstance(cause, json.JSONDecodeError) else ref.position.column
             ref = Ref(
                 source.source_name,
                 Place(line.number, column, f"line[{line.number}]"),
