@@ -107,3 +107,14 @@ The tool checks these conditions after it validates both files:
 Each failed condition gives a finding and code 1. Duplicate or unmatched records fail the run.
 An open reservation, an unknown settlement, or a legacy record fails the run too.
 Missing evidence is never a pass. Only a provider invoice can establish the final charge.
+
+## Cap checks
+
+The tool replays the ledger records in file order with exact decimal amounts. A reserve record adds its reserved amount to outstanding holds. A settle record removes that hold and adds the full settled amount to spent cost. A legacy record adds its amount to spent cost. An unknown settlement adds its full amount to spent cost.
+
+The tool compares the committed cost, which is spent cost plus outstanding holds, with the authorized cap.
+A committed cost above the cap gives `cap_exceeded`.
+A settled amount above the reserved maximum of its reservation gives `settlement_above_reserved`.
+The tool keeps the full settled amount in later cap checks after an excess debit.
+These checks run even when the provider usage record matches the settlement exactly.
+They use only the input files and do not prove that no other spend exists.

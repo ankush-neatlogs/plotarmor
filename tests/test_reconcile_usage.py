@@ -427,6 +427,96 @@ class ReconcileUsageTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("invalid_ledger_file", self.codes(report))
 
+    def test_over_cap_settlement_with_matched_usage_fails(self) -> None:
+        budget = {"model": MODEL, "cap": 1.0, "in": 1.0, "out": 2.0, "max": 250_000}
+        ledger = [
+            reserve("r1", usd=0.6, request_bytes=100_000, budget=budget),
+            settle("r1", usd=2.0, input_tokens=500_000, output_tokens=750_000),
+        ]
+        provider = [usage("response-1", "r1", input_tokens=500_000, output_tokens=750_000)]
+        code, report, _ = self.run_tool(ledger, provider)
+        self.assertEqual(code, 1)
+        self.assertIs(report["ok"], False)
+        self.assertIn("cap_exceeded", self.codes(report))
+        self.assertIn("settlement_above_reserved", self.codes(report))
+        self.assertEqual(report["counts"]["matched"], 1)
+
+    def test_settlement_above_reserved_maximum_under_cap_fails(self) -> None:
+        budget = {"model": MODEL, "cap": 10.0, "in": 1.0, "out": 2.0, "max": 250_000}
+        ledger = [
+            reserve("r1", usd=0.6, request_bytes=100_000, budget=budget),
+            settle("r1", usd=2.0, input_tokens=500_000, output_tokens=750_000),
+        ]
+        provider = [usage("response-1", "r1", input_tokens=500_000, output_tokens=750_000)]
+        code, report, _ = self.run_tool(ledger, provider)
+        self.assertEqual(code, 1)
+        self.assertIn("settlement_above_reserved", self.codes(report))
+        self.assertNotIn("cap_exceeded", self.codes(report))
+        self.assertEqual(report["counts"]["matched"], 1)
+
+    def test_exact_fractional_amounts_at_the_cap_pass(self) -> None:
+        budget = {"model": MODEL, "cap": 0.3, "in": 0.1, "out": 0.0, "max": 1}
+        ledger: list[dict[str, Any]] = []
+        provider: list[dict[str, Any]] = []
+        for index in range(1, 4):
+            reservation = f"r{index}"
+            ledger += [
+                reserve(reservation, usd=0.1, request_bytes=1_000_000, budget=budget),
+                settle(reservation, usd=0.1, input_tokens=1_000_000, output_tokens=0),
+            ]
+            provider.append(usage(f"response-{index}", reservation, input_tokens=1_000_000, output_tokens=0))
+        code, report, _ = self.run_tool(ledger, provider)
+        self.assertEqual(code, 0)
+        self.assertIs(report["ok"], True)
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["counts"]["matched"], 3)
+
+    def test_outstanding_holds_exceeding_cap_fail(self) -> None:
+        budget = {"model": MODEL, "cap": 1.0, "in": 1.0, "out": 2.0, "max": 250_000}
+        ledger = [
+            reserve("r1", usd=0.6, request_bytes=100_000, budget=budget),
+            reserve("r2", usd=0.6, request_bytes=100_000, budget=budget),
+            settle("r1", usd=0.6, input_tokens=600_000, output_tokens=0),
+            settle("r2", usd=0.6, input_tokens=600_000, output_tokens=0),
+        ]
+        provider = [
+            usage("response-1", "r1", input_tokens=600_000, output_tokens=0),
+            usage("response-2", "r2", input_tokens=600_000, output_tokens=0),
+        ]
+        code, report, _ = self.run_tool(ledger, provider)
+        self.assertEqual(code, 1)
+        self.assertIn("cap_exceeded", self.codes(report))
+
+    def test_prior_legacy_debit_counts_toward_cap(self) -> None:
+        budget = {"model": MODEL, "cap": 1.0, "in": 1.0, "out": 2.0, "max": 250_000}
+        ledger = [
+            {"at": 0, "usd": 0.5, "known": True, "note": "old"},
+            reserve("r1", usd=0.6, request_bytes=100_000, budget=budget),
+            settle("r1", usd=0.6, input_tokens=600_000, output_tokens=0),
+        ]
+        provider = [usage("response-1", "r1", input_tokens=600_000, output_tokens=0)]
+        code, report, _ = self.run_tool(ledger, provider)
+        self.assertEqual(code, 1)
+        self.assertIn("cap_exceeded", self.codes(report))
+        self.assertIn("legacy_ledger_record", self.codes(report))
+
+    def test_excess_settlement_debit_is_not_lost_from_cap_accounting(self) -> None:
+        budget = {"model": MODEL, "cap": 3.0, "in": 1.0, "out": 2.0, "max": 250_000}
+        ledger = [
+            reserve("r1", usd=0.6, request_bytes=100_000, budget=budget),
+            settle("r1", usd=2.0, input_tokens=500_000, output_tokens=750_000),
+            reserve("r2", usd=1.1, request_bytes=600_000, budget=budget),
+            settle("r2", usd=1.1, input_tokens=600_000, output_tokens=250_000),
+        ]
+        provider = [
+            usage("response-1", "r1", input_tokens=500_000, output_tokens=750_000),
+            usage("response-2", "r2", input_tokens=600_000, output_tokens=250_000),
+        ]
+        code, report, _ = self.run_tool(ledger, provider)
+        self.assertEqual(code, 1)
+        self.assertIn("settlement_above_reserved", self.codes(report))
+        self.assertIn("cap_exceeded", self.codes(report))
+
     def test_deterministic_read_only_and_module_exit_code(self) -> None:
         ledger = [
             {"at": 0, "usd": 1.25, "known": True, "note": "old"},

@@ -279,6 +279,22 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
     reserves: dict[str, Reserve] = {}
     settles: dict[str, Settle] = {}
     first_budget: Budget | None = None
+    cap: Fraction | None = None
+    spent = Fraction(0)
+    held = Fraction(0)
+
+    def check_cap(source: str, line: int, reservation: str | None) -> None:
+        if cap is None:
+            return
+        committed = spent + held
+        if committed > cap:
+            fail(
+                "cap_exceeded",
+                f"committed cost {_money(committed)} exceeds the authorized cap {_money(cap)}",
+                source=source,
+                line=line,
+                reservation=reservation,
+            )
 
     for number, line in enumerate(ledger_lines, 1):
         try:
@@ -290,15 +306,18 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
             kind = record.get("kind")
             if kind is None:
                 usd_amount = _amount(record.get("usd"), "usd")
+                usd_fraction = _fraction(usd_amount)
                 counts["ledger_records"] += 1
                 counts["legacy_records"] += 1
+                spent += usd_fraction
                 fail(
                     "legacy_ledger_record",
                     "legacy ledger record has no reserve or settle identity",
                     source="ledger",
                     line=number,
-                    unknown={"kind": "legacy_ledger_record", "line": number, "amount_usd": _money(_fraction(usd_amount))},
+                    unknown={"kind": "legacy_ledger_record", "line": number, "amount_usd": _money(usd_fraction)},
                 )
+                check_cap("ledger", number, None)
                 continue
             if kind == "reserve":
                 raw_reservation = record.get("reservation")
@@ -321,9 +340,11 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                     continue
                 if first_budget is None:
                     first_budget = budget
+                    cap = _fraction(budget.cap)
                 elif budget.key() != first_budget.key():
                     fail("budget_mismatch", "reserve budget differs from the first reserve budget", source="ledger", line=number, reservation=reservation)
-                if _fraction(usd_amount) != _fraction(expected):
+                usd_fraction = _fraction(usd_amount)
+                if usd_fraction != _fraction(expected):
                     fail(
                         "reserve_cost_mismatch",
                         f"reserve usd {usd_amount} does not match the budget cost {expected}",
@@ -331,9 +352,11 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                         line=number,
                         reservation=reservation,
                     )
-                reserves[reservation] = Reserve(number, reservation, _fraction(usd_amount), request_bytes, budget)
+                reserves[reservation] = Reserve(number, reservation, usd_fraction, request_bytes, budget)
+                held += usd_fraction
                 counts["ledger_records"] += 1
                 counts["reservations"] += 1
+                check_cap("ledger", number, reservation)
                 continue
             if kind == "settle":
                 raw_reservation = record.get("reservation")
@@ -374,10 +397,19 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                     fail("duplicate_ledger_settlement", "settle ID appears more than once", source="ledger", line=number, reservation=reservation)
                     continue
                 reserve = reserves[reservation]
+                settled_usd = _fraction(usd_amount)
+                if settled_usd > reserve.usd:
+                    fail(
+                        "settlement_above_reserved",
+                        f"settlement usd {_money(settled_usd)} exceeds the reserved maximum {_money(reserve.usd)}",
+                        source="ledger",
+                        line=number,
+                        reservation=reservation,
+                    )
                 if known:
                     assert input_tokens is not None and output_tokens is not None
                     expected = _cost(input_tokens, output_tokens, reserve.budget.price_in, reserve.budget.price_out)
-                    if _fraction(usd_amount) != _fraction(expected):
+                    if settled_usd != _fraction(expected):
                         fail(
                             "settlement_cost_mismatch",
                             f"settlement usd {usd_amount} does not match the budget cost {expected}",
@@ -386,7 +418,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                             reservation=reservation,
                         )
                 else:
-                    if _fraction(usd_amount) != reserve.usd:
+                    if settled_usd != reserve.usd:
                         fail(
                             "settlement_cost_mismatch",
                             "unknown settlement does not keep the reserved amount",
@@ -405,19 +437,22 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                             "kind": "unknown_settlement",
                             "line": number,
                             "reservation": reservation,
-                            "amount_usd": _money(_fraction(usd_amount)),
+                            "amount_usd": _money(settled_usd),
                         },
                     )
                 settles[reservation] = Settle(
                     number,
                     reservation,
-                    _fraction(usd_amount),
+                    settled_usd,
                     known,
                     input_tokens,
                     output_tokens,
                 )
+                held -= reserve.usd
+                spent += settled_usd
                 counts["ledger_records"] += 1
                 counts["settlements"] += 1
+                check_cap("ledger", number, reservation)
                 continue
             raise _Invalid("kind must be reserve or settle")
         except (_Invalid, json.JSONDecodeError) as exc:
