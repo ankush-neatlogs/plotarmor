@@ -351,7 +351,7 @@ class SafetyTest(unittest.TestCase):
 
         certify(shop.refund_test(), announce=announce)
         self.assertIn("4 effects will stay there", said[0])
-        self.assertIn("stops before it could pass 10", said[0])
+        self.assertIn("starts no call after 10 effects", said[0])
         self.assertEqual(make_plan(shop.refund_test()).effects, 4)
 
     def test_the_number_of_effects_is_limited(self) -> None:
