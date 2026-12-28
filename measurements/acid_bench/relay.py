@@ -22,17 +22,24 @@ from typing import Any
 from measurements.openrouter import NotAllowed, check
 from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError
 from plotarmor.models import ModelResponse, TokenUsage
+from plotarmor.models.http import _hide
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+_FOR_ALL = {401, 402, 403, 404}  # the key, the money or the model, and never one conversation alone
+_PASSING = {408, 409, 429}
 Answer = tuple[int, dict[str, Any]]
 Send = Callable[[dict[str, Any]], Answer]
 
 
 class Relay:
-    """`send` passes one chat request on and returns the status and the answer."""
+    """`send` passes one chat request on and returns the status and the answer.
+
+    `stopped` says why nothing more is sent: the cap, a model that is not allowed, or a refusal of the
+    provider that every other conversation would get as well."""
 
     def __init__(self, send: Send) -> None:
-        self.stopped: str | None = None  # why nothing more is sent
+        self.stopped: str | None = None
+        self._has_worked = False
         word = self.word = secrets.token_hex(16)
         relay = self
 
@@ -59,7 +66,11 @@ class Relay:
     def _pass_on(self, send: Send, body: dict[str, Any]) -> Answer:
         if self.stopped is None:
             try:
-                return send(body)
+                status, answer = send(body)
+                self._has_worked |= status == 200
+                if status in _FOR_ALL or (not self._has_worked and 400 <= status < 500 and status not in _PASSING):
+                    self.stopped = answer["error"]["message"]
+                return status, answer
             except (CapReached, NotAllowed) as reason:
                 self.stopped = str(reason)
             except Exception as error:  # noqa: BLE001 - the benchmark must get an answer, or it waits
@@ -93,8 +104,7 @@ def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, u
             with _direct.open(request, timeout=600) as response:
                 status, answer = response.status, json.loads(response.read())
         except urllib.error.HTTPError as error:
-            # The text of the provider can quote the key, so only its status is passed on.
-            status, answer = error.code, _error(f"the provider answered HTTP {error.code}")
+            status, answer = error.code, _error(f"the provider answered HTTP {error.code}{_said(error, key)}")
         except (OSError, ValueError):
             pass
         finally:
@@ -138,6 +148,17 @@ def responses(model: str, reasoning: Mapping[str, Any] | None, base_url: str, le
         }
 
     return send
+
+
+def _said(error: urllib.error.HTTPError, key: str) -> str:
+    """The provider's own words without the key. After 401 and 403 they are left out: providers quote
+    parts of the key there."""
+    if error.code in (401, 403):
+        return ""
+    try:
+        return f": {_hide(key, error.read(1 << 16).decode(errors='replace'))}"[:2000]
+    except OSError:
+        return ""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

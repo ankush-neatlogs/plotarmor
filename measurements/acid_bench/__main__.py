@@ -18,6 +18,8 @@ import lzma
 import os
 import shutil
 import subprocess
+import sys
+import time
 from collections.abc import Iterator, Mapping
 from itertools import product
 from pathlib import Path
@@ -88,7 +90,7 @@ def check_checkout(repo: Path) -> None:
     if commit != COMMIT or changed.strip():
         raise SystemExit(f"{repo} is not the unchanged commit {COMMIT[:7]}. Clone it again.")
     made = subprocess.run(
-        ["python3", "-I", str(repo / "scripts/bootstrap_tau_bench.py"), "--tau-root", str(repo / "tau-bench")],
+        [sys.executable, "-I", str(repo / "scripts/bootstrap_tau_bench.py"), "--tau-root", str(repo / "tau-bench")],
         capture_output=True,
         text=True,
     )
@@ -142,7 +144,8 @@ def _one_repeat(
         "name": spec["model"],
         "provider": provider,
         "agent_strategy": "tool-calling",
-        "strict_tools": True,
+        # The published runs had strict tools. OpenRouter now finds no provider for them at our pins.
+        "strict_tools": False,
         "max_concurrency": 1,
         "user_model": "scripted-user",
         "user_provider": "local",
@@ -162,12 +165,25 @@ def _one_repeat(
         },
     )
     env = _environment(relay, guard, args.scripted)
-    subprocess.run([python, "-m", "measurements.acid_bench.suite", out / "settings.json"], env=env, cwd=out, check=True)
+    _run_suite([python, "-m", "measurements.acid_bench.suite", out / "settings.json"], env, out, relay)
     states = {file.parent.name: json.loads(file.read_text())["status"] for file in out.glob("logs/*/*/acid-suite-status.json")}
     if broken := sorted(scenario for scenario, state in states.items() if state != "completed"):
-        why = relay.stopped if relay and relay.stopped else "see the logs"
-        raise SystemExit(f"NOT GRADED: {len(broken)} runs did not end ({why}): {broken}. The same command goes on from here.")
+        raise SystemExit(f"NOT GRADED: {len(broken)} runs did not end, see {out}/logs: {broken}. The same command goes on from here.")
     grade(repo, out, env, python)
+
+
+def _run_suite(command: list[Any], env: Mapping[str, str], out: Path, relay: Relay | None) -> None:
+    """Ends it as soon as the relay sends nothing more, so that the other scenarios are not tried in vain."""
+    with subprocess.Popen(command, env=dict(env), cwd=out) as suite:
+        try:
+            while suite.poll() is None and not (relay and relay.stopped):
+                time.sleep(0.2)
+        finally:
+            suite.terminate()  # its own handler ends the processes of the scenarios
+    if relay and relay.stopped:
+        raise SystemExit(f"STOPPED, not graded. {relay.stopped}\nThe same command goes on from here.")
+    if suite.returncode:
+        raise SystemExit(f"the suite of the benchmark ended with {suite.returncode}")
 
 
 def _environment(relay: Relay | None, guard: bool, habit: str | None) -> dict[str, str]:

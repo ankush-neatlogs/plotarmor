@@ -200,7 +200,7 @@ class Provider(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.seen.append((self.headers["Authorization"], body))  # type: ignore[attr-defined]
         usage = {"prompt_tokens": 1000, "completion_tokens": 100}
-        data = json.dumps({"choices": [], "usage": usage, "error": {"message": "key sk-secret"}}).encode()
+        data = json.dumps({"choices": [], "usage": usage, "error": {"message": "key sk-secret, why it failed"}}).encode()
         self.send_response(self.status)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -270,12 +270,28 @@ class RelayTest(unittest.TestCase):
         self.assertLess(self.ledger.spent, 1.0)
         self.assertEqual(len(self.seen), answers.count(200))
 
-    def test_an_error_of_the_provider_does_not_carry_the_key(self) -> None:
-        Provider.status = 401
+    def test_an_error_of_the_provider_is_passed_on_without_the_key(self) -> None:
         self.addCleanup(setattr, Provider, "status", 200)
-        status, text = self.ask(self.relay())
-        self.assertEqual(status, 401)
-        self.assertNotIn("sk-secret", text)
+        for Provider.status, says in ((404, "why it failed"), (401, "HTTP 401")):
+            status, text = self.ask(self.relay())
+            self.assertEqual(status, Provider.status)
+            self.assertIn(says, text)
+            self.assertNotIn("sk-secret", text)
+
+    def test_a_refusal_that_all_would_get_ends_the_run_and_a_passing_one_does_not(self) -> None:
+        self.addCleanup(setattr, Provider, "status", 200)
+        for Provider.status, ends in ((404, True), (400, True), (429, False), (500, False)):
+            relay = self.relay()
+            self.ask(relay)
+            self.assertEqual("why it failed" in (relay.stopped or ""), ends, Provider.status)
+
+    def test_one_conversation_that_the_provider_refuses_does_not_end_the_others(self) -> None:
+        self.addCleanup(setattr, Provider, "status", 200)
+        relay = self.relay()
+        self.ask(relay)
+        Provider.status = 400
+        self.assertEqual(self.ask(relay)[0], 400)
+        self.assertIsNone(relay.stopped)
 
 
 class GradeTest(unittest.TestCase):
