@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import io
@@ -119,6 +120,22 @@ class LoopTest(unittest.TestCase):
                 self.assertRegex(run.messages[3]["content"], expected)
                 self.assertTrue(run.messages[3]["is_error"])
                 self.assertEqual(run.text, "Sorry.")
+
+    def test_a_cancellation_ends_the_run_and_is_no_tool_error(self) -> None:
+        for number in (1, 2):  # one call runs in the thread of the caller, two run in a pool
+            with self.subTest(calls=number):
+                ledger: list[int] = []
+
+                def act(n: int) -> None:
+                    ledger.append(n)
+                    if n == 0:
+                        raise asyncio.CancelledError
+
+                model = ScriptedClient([calls(*(ToolCall(f"c{n}", "act", {"n": n}) for n in range(number)))])
+                with self.assertRaises(asyncio.CancelledError):
+                    SupportAgent(model, [tool(act)]).run("Go")
+                # The writes that began are done when the caller hears of it, and the model is not asked again.
+                self.assertEqual((sorted(ledger), len(model.requests)), (list(range(number)), 1))
 
     def test_an_error_of_the_model_reaches_the_caller(self) -> None:
         with self.assertRaises(ModelError):
