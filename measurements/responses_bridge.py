@@ -72,6 +72,18 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return record
 
 
+def budget_object(text: str) -> dict[str, Any]:
+    value = json.loads(text, parse_float=exact_price, parse_constant=exact_price, object_pairs_hook=_unique_fields)
+    if not isinstance(value, dict):
+        raise ValueError("the budget record must be a JSON object")
+    return value
+
+
+def same_settings(left: Any, right: Any) -> bool:
+    # Python considers True equal to 1. The provider and the ledger require different JSON types.
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
 def _amount(value: Any, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a finite non-negative number")
@@ -136,11 +148,7 @@ class Ledger:
         for number, line in enumerate(file, 1):
             if not line.endswith("\n"):
                 raise ValueError(f"incomplete ledger record on line {number}")
-            record = json.loads(
-                line, parse_float=exact_price, parse_constant=exact_price, object_pairs_hook=_unique_fields
-            )
-            if not isinstance(record, dict):
-                raise ValueError(f"invalid ledger evidence on line {number}")
+            record = budget_object(line)
             usd = Fraction(str(_amount(record.get("usd"), f"ledger usd on line {number}")))
             kind = record.get("kind")
             if kind is None:
@@ -152,7 +160,7 @@ class Ledger:
             if not isinstance(reservation, str) or not reservation:
                 raise ValueError(f"invalid ledger reservation on line {number}")
             if kind == "reserve" and reservation not in issued:
-                if record.get("budget") != self._budget:
+                if not same_settings(record.get("budget"), self._budget):
                     raise CapReached("the ledger belongs to a different or unknown budget")
                 if usd != Fraction(str(self._cost(record.get("request_bytes"), self._max))):
                     raise ValueError(f"wrong reservation amount on line {number}")
@@ -267,16 +275,15 @@ class _RunBudget:
                     info = os.stat(path)
                     current[path] = [budget, info.st_dev, info.st_ino, info.st_size]
                 if marker.exists():
-                    saved = json.loads(
-                        marker.read_bytes().decode("utf-8"),
-                        parse_float=exact_price,
-                        parse_constant=exact_price,
-                        object_pairs_hook=_unique_fields,
-                    )
-                    if saved == current:
+                    saved = budget_object(marker.read_bytes().decode("utf-8"))
+                    if same_settings(saved, current):
                         return
                     if saved.keys() != current.keys() or any(
-                        saved[p][:3] != state[:3] or type(saved[p][3]) is not int or saved[p][3] > state[3]
+                        not isinstance(saved[p], list)
+                        or len(saved[p]) != 4
+                        or not same_settings(saved[p][:3], state[:3])
+                        or type(saved[p][3]) is not int
+                        or not 0 <= saved[p][3] <= state[3]
                         for p, state in current.items()
                     ):
                         raise CapReached("the run budget changed; restore the original ledgers")

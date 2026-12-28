@@ -47,7 +47,16 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
 from measurements import openrouter  # noqa: E402
-from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError, bind_run, exact_price  # noqa: E402
+from measurements.responses_bridge import (  # noqa: E402
+    CapReached,
+    ChatClient,
+    Ledger,
+    ProviderError,
+    bind_run,
+    budget_object,
+    exact_price,
+    same_settings,
+)
 from plotarmor.models.http import _hide  # noqa: E402
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
@@ -287,8 +296,11 @@ def run(gate: Gate, command: Sequence[str]) -> int:
 
 def models(file: Path, folder: Path, caps: Sequence[str]) -> dict[str, Model]:
     """The models of this run, by the name that the benchmark sends. `caps` are lines of `short=dollars`."""
-    known = json.loads(file.read_text(encoding="utf-8"))
-    pinned = json.loads(MODELS.read_text(encoding="utf-8"))
+    try:
+        known = budget_object(file.read_text(encoding="utf-8"))
+        pinned = budget_object(MODELS.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
+        raise SystemExit("gate: invalid model settings. Use the pinned models file.") from error
     folder.mkdir(parents=True, exist_ok=True)
     made = {}
     for line in caps:
@@ -296,7 +308,7 @@ def models(file: Path, folder: Path, caps: Sequence[str]) -> dict[str, Model]:
         if short not in known or short == "about":
             raise SystemExit(f"gate: {short} is not in {file.name}")
         about = known[short]
-        if short not in pinned or about != pinned[short] or about["model"] in made:
+        if short not in pinned or not same_settings(about, pinned[short]) or about["model"] in made:
             raise SystemExit("gate: use one cap per model and the pinned model settings")
         if about["route"] == "openrouter":
             try:

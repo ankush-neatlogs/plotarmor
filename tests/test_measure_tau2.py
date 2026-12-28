@@ -637,6 +637,22 @@ class GateTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "cap"):
             gate.models(gate.MODELS, self.folder, ["deepseek-1214=15.9999999999999999"])
 
+    def test_model_file_must_not_coerce_flags_or_collapse_duplicate_keys(self) -> None:
+        original = gate.MODELS.read_text()
+        other = self.folder / "other.json"
+        for before, after in (
+            ('"allow_fallbacks": false', '"allow_fallbacks": 0'),
+            ('"allow_fallbacks": false', '"allow_fallbacks": 1e-400'),
+            ('"price_in": 0.15', '"price_in": 0.15000000000000000001'),
+            ('"price_in": 0.15', '"price_in": 1, "price_in": 0.15'),
+            ('"model": "deepseek/', '"model": "another", "model": "deepseek/'),
+        ):
+            with self.subTest(value=after):
+                self.assertIn(before, original)
+                other.write_text(original.replace(before, after, 1))
+                with self.assertRaises(SystemExit):
+                    gate.models(other, self.folder, ["deepseek-1214=3"])
+
     def test_reject_a_changed_price_or_model_and_duplicate_cap(self) -> None:
         for field, value in (("price_in", 0), ("model", DEEPSEEK), ("route", "responses"), ("max_output", 1)):
             with self.subTest(field=field):

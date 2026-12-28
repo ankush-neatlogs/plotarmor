@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,28 @@ os._exit(0)
         for ending in (b"\n", b"\r\n"):
             path.write_bytes(raw.replace(b"\n", ending))
             self.assertEqual(self.ledger().spent, 1)
+
+    def test_boolean_policy_fields_do_not_match_equal_numbers(self) -> None:
+        ledger = self.ledger(cap=1)
+        bind_run(self.run, [ledger])
+        ticket = ledger.hold(0)
+        ledger.settle(ticket, SimpleNamespace(usage=SimpleNamespace(input_tokens=0, output_tokens=0)))
+        marker = self.run / ".plotarmor-budget.json"
+        binding = marker.read_bytes()
+        for file in (self.root / "spent", marker):
+            original = file.read_text()
+            for field, value in (("cap", True), ("max", True), ("in", False)):
+                with self.subTest(file=file.name, field=field):
+                    records = list(map(json.loads, original.splitlines()))
+                    policy = records[0]["budget"] if file.name == "spent" else next(iter(records[0].values()))[0]
+                    policy[field] = value
+                    file.write_text("".join(json.dumps(item) + "\n" for item in records))
+                    try:
+                        with self.assertRaises(CapReached):
+                            bind_run(self.run, [self.ledger(cap=1)])
+                    finally:
+                        file.write_text(original)
+                        marker.write_bytes(binding)
 
     def test_two_processes_cannot_choose_different_ledgers_for_one_run(self) -> None:
         program = """
