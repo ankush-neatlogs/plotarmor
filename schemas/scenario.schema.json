@@ -104,6 +104,21 @@
       "enum": [
         "plotarmor.scenario/v1"
       ]
+    },
+    "not_graded": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "state",
+          "calls",
+          "answer",
+          "limits"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      }
     }
   },
   "required": [

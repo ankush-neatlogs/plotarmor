@@ -2,7 +2,6 @@
 
 from plotarmor.economics.prices import (
     SYNTHETIC_PRICES,
-    PriceEntry,
     PriceSchedule,
     load_price_schedule,
     load_synthetic_prices,
@@ -46,7 +45,6 @@ __all__ = [
     "InfrastructureAllocation",
     "InfrastructureCost",
     "InfrastructureRule",
-    "PriceEntry",
     "PriceSchedule",
     "RunCost",
     "allocate_infrastructure",

@@ -73,17 +73,17 @@ TABLE = {
 def schedule_dict(*entries: tuple[str, dict]) -> dict:
     return {
         "schema_version": "plotarmor.price-schedule/v1",
-        "entries": [{"effective_from": day, "table": table} for day, table in entries],
+        "tables": [{**table, "applies_from": day} for day, table in entries],
     }
 
 
 class PriceScheduleTest(unittest.TestCase):
     def test_shipped_schedule_uses_synthetic_names_and_chooses_after_start(self) -> None:
         schedule = load_synthetic_prices()
-        self.assertEqual(len(schedule.entries), 1)
-        table = schedule.entries[0].table
+        self.assertEqual(len(schedule.tables), 1)
+        table = schedule.tables[0]
         self.assertTrue(all(name.startswith("synthetic-model-") for name in table.models))
-        started = schedule.entries[0].effective_from_ms
+        started = table.applies_from_ms
         self.assertIsNone(schedule.at(started - 1))
         self.assertIs(schedule.at(started), table)
         self.assertIs(schedule.at(started + 86_400_000), table)
@@ -95,19 +95,22 @@ class PriceScheduleTest(unittest.TestCase):
             path = Path(folder, "prices.json")
             path.write_text(json.dumps(data), encoding="utf-8")
             schedule = load_price_schedule(path)
-        first, second = schedule.entries
-        first_ms, second_ms = first.effective_from_ms, second.effective_from_ms
-        self.assertIs(schedule.at(first_ms), first.table)
-        self.assertIs(schedule.at(second_ms - 1), first.table)
-        self.assertIs(schedule.at(second_ms), second.table)
-        self.assertEqual(second.table.version, "synthetic-2026-06-01")
+        first, second = schedule.tables
+        self.assertEqual(first.applies_from_ms, 1_767_225_600_000)  # 2026-01-01T00:00:00Z
+        self.assertIs(schedule.at(first.applies_from_ms), first)
+        self.assertIs(schedule.at(second.applies_from_ms - 1), first)
+        self.assertIs(schedule.at(second.applies_from_ms), second)
+        self.assertEqual(second.version, "synthetic-2026-06-01")
+
+    def test_an_unknown_time_has_no_price(self) -> None:
+        self.assertIsNone(load_synthetic_prices().at(None))
 
     def test_entries_are_sorted_and_duplicate_dates_are_refused(self) -> None:
         later = dict(TABLE, version="synthetic-2026-06-01")
         schedule = parse_price_schedule(
             schedule_dict(("2026-06-01", later), ("2026-01-01", TABLE))
         )
-        self.assertEqual([entry.table.version for entry in schedule.entries], [
+        self.assertEqual([table.version for table in schedule.tables], [
             "synthetic-2026-01-01",
             "synthetic-2026-06-01",
         ])
@@ -115,7 +118,7 @@ class PriceScheduleTest(unittest.TestCase):
             parse_price_schedule(schedule_dict(("2026-01-01", TABLE), ("2026-01-01", later)))
 
     def test_unknown_model_and_missing_tokens_are_unknown_not_zero(self) -> None:
-        table = load_synthetic_prices().entries[0].table
+        table = load_synthetic_prices().tables[0]
         self.assertIsNone(table.cost_of(ModelUsage("u", "not-in-table", 100, 100)))
         self.assertIsNone(table.cost_of(ModelUsage("u", "synthetic-model-small", None, 100)))
         self.assertIsNone(table.cost_of(ModelUsage("u", "synthetic-model-small", 100, None)))
@@ -133,8 +136,9 @@ class PriceScheduleTest(unittest.TestCase):
 
     def test_invalid_files_are_refused_at_the_boundary(self) -> None:
         bad_cases = [
-            {"schema_version": "plotarmor.price-schedule/v2", "entries": []},
-            {"schema_version": "plotarmor.price-schedule/v1", "entries": []},
+            {"schema_version": "plotarmor.price-schedule/v2", "tables": []},
+            {"schema_version": "plotarmor.price-schedule/v1", "tables": []},
+            {"schema_version": "plotarmor.price-schedule/v1", "tables": [TABLE]},
             schedule_dict(("2026-01-01", TABLE)) | {"extra": 1},
             schedule_dict(("2026-1-1", TABLE)),
             schedule_dict(("2026-02-30", TABLE)),
@@ -193,7 +197,7 @@ def model_usage(usage_id: str, model: str, chose: tuple[str, ...] = (), **cost: 
 
 def table_at_start() -> PriceTable | None:
     schedule = load_synthetic_prices()
-    return schedule.at(schedule.entries[0].effective_from_ms)
+    return schedule.at(schedule.tables[0].applies_from_ms)
 
 
 class UsageEventsTest(unittest.TestCase):
@@ -1003,7 +1007,7 @@ class ReconciliationTest(unittest.TestCase):
                 self.assertEqual(exported["unknown_cost_runs"], 1)
 
     def test_unknown_price_gives_unknown_cost_never_zero(self) -> None:
-        table = load_synthetic_prices().entries[0].table
+        table = load_synthetic_prices().tables[0]
         self.assertIsNone(table.cost_of(ModelUsage("u", "unknown-model", 100, 100)))
         events = events_of(
             tool_call("call-1"),
@@ -1082,7 +1086,7 @@ class DocsWorkedExampleTest(unittest.TestCase):
         budgets = evaluate_budgets(summary, per_run_limit_microusd=50000, window_limit_microusd=110000)
         self.assertEqual(budgets.per_run, BudgetState.OVER)
         self.assertEqual(budgets.window, BudgetState.NEAR)
-        table = load_synthetic_prices().entries[0].table
+        table = load_synthetic_prices().tables[0]
         self.assertEqual(
             table.cost_of(ModelUsage("u", "synthetic-model-small", 1000, 200, cached_input_tokens=400)),
             1040,
