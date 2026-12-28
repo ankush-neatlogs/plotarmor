@@ -163,6 +163,16 @@
         "type": "string",
         "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
+    },
+    "total": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Total"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -207,6 +217,46 @@
       },
       "required": [
         "settle_ms"
+      ]
+    },
+    "Total": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "settle_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "other_writers": {
+          "enum": [
+            "none",
+            "accepted"
+          ]
+        },
+        "step": {
+          "type": "number"
+        },
+        "step_field": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "field",
+        "settle_ms",
+        "other_writers"
       ]
     }
   }

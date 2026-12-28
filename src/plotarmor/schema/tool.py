@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from plotarmor.contract import TOOL_CHECKS, ContractError
+from plotarmor.contract import TOOL_CHECKS, ContractError, added
 from plotarmor.schema.base import Positive, Record, ToolName
 
 
@@ -50,6 +50,35 @@ class ReadBack(Record):
     settle_ms: int
 
 
+class OtherWriters(StrEnum):
+    """Who else moves a total while it is not known whether a write of ours has moved it."""
+
+    NONE = "none"  # nobody
+    ACCEPTED = "accepted"  # somebody may, and the owner accepts what docs/shield.md says about that
+
+
+@dataclass(frozen=True, slots=True)
+class Total(Record):
+    """The target system shows no record of a write, only a number that the write moves, such as a balance
+    or a count. The Shield reads it before the write, and compares when it is not known what happened.
+
+    This is weaker than `read_back`: a number does not say who moved it. `field` is its name, such as
+    `balance`. One write moves it by `step`, or by `step` times the argument `step_field`: a refund of 40
+    with `step=-1` and `step_field="amount"` takes 40 off. `settle_ms` is how long after the end of a
+    write the number may still be the old one.
+    """
+
+    field: str
+    settle_ms: int
+    other_writers: OtherWriters
+    step: float = 1.0
+    step_field: str | None = None
+
+    def validate(self) -> None:
+        if self.step == 0:
+            raise ContractError("step", "must not be 0: then the number says nothing")
+
+
 @dataclass(frozen=True, slots=True)
 class Pagination(Record):
     cursor_argument: str
@@ -87,6 +116,7 @@ class ToolDef(Record):
     pagination: Pagination | None = None
     redact: tuple[str, ...] = ()  # argument and result fields that are never stored in events
     not_applicable: dict[str, str] = field(default_factory=dict)  # ToolCert check -> reason
+    total: Total | None = added(None)
 
     @property
     def writes(self) -> bool:
@@ -121,6 +151,11 @@ class ToolDef(Record):
             raise ContractError("timeout_ms", "is needed to protect a write")
         if self.read_back is not None and not self.identity_fields:
             raise ContractError("read_back", "needs identity_fields")
+        if self.total is not None:
+            if not self.identity_fields or self.read_back is not None:
+                raise ContractError("total", "needs identity_fields, and no read_back: records prove more")
+            if self.total.step_field is not None and self.total.step_field not in named:
+                raise ContractError("total.step_field", "must be an identity or a content field")
         for name in self.not_applicable:
             if name not in TOOL_CHECKS:
                 raise ContractError("not_applicable", f"unknown check {name!r}")

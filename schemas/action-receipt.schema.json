@@ -64,7 +64,8 @@
           "enum": [
             "response",
             "read_back",
-            "person"
+            "person",
+            "total"
           ]
         },
         {

@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from plotarmor.interfaces import FoundEffect
-from plotarmor.schema import ActionRecord, ActionState, Decision, ExternalAction, ToolDef
+from plotarmor.schema import ActionRecord, ActionState, Decision, ExternalAction, ToolDef, TotalMoved
 from plotarmor.schema.action import normal
 
 # Wider than the names that the recorder takes out, because an earlier value is not among the arguments
@@ -34,12 +34,16 @@ def refusal(
     tool: ToolDef,
     slots: Iterable[ActionRecord],
     found: Sequence[FoundEffect] | None,
+    moved: TotalMoved | None = None,
 ) -> str:
-    """`slots` are those of this action, as far as they are known now."""
+    """`slots` are those of this action, as far as they are known now. `moved` is the total that shows
+    that the write was made."""
     live = [slot for slot in slots if slot.state is not ActionState.FAILED]
     earlier = [(slot, _content(action, slot, found)) for slot in live]
     thing = _identity(action, tool)
     known = _known(f"{tool.name} for {thing}", tool, earlier)
+    if moved is not None and _shows(tool, moved.field):
+        known.append(f"{moved.field} went from {moved.before:g} to {moved.after:g}, which shows it.")
     if any(slot.state is ActionState.DONE for slot in live):
         known += _rest(action, tool, thing, earlier, found)
     return " ".join([*known, *_why(decision, action, tool, thing, earlier, found is not None)])
@@ -98,7 +102,8 @@ def _rest(
     if len(done) < len(earlier):
         out.append("An earlier call may have done it once more, and nobody knows yet. Say that, and no more.")
     elif found is None:
-        out.append("PlotArmor knows of nothing else that this task has sent, but could not look.")
+        look = "" if tool.read_back is None else ", but could not look"
+        out.append(f"PlotArmor knows of nothing else that this task has sent{look}.")
     elif not out:
         out.append("Nothing else was sent. Say exactly that to whoever asked for it.")
     return out

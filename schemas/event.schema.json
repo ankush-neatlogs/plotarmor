@@ -975,6 +975,16 @@
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TotalMoved"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "enum": [
             "shield_decision"
@@ -1267,6 +1277,16 @@
             "type": "string",
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Total"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1346,6 +1366,75 @@
         "call_id",
         "status",
         "duration_ms"
+      ]
+    },
+    "Total": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "settle_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "other_writers": {
+          "enum": [
+            "none",
+            "accepted"
+          ]
+        },
+        "step": {
+          "type": "number"
+        },
+        "step_field": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "field",
+        "settle_ms",
+        "other_writers"
+      ]
+    },
+    "TotalMoved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "before": {
+          "type": "number"
+        },
+        "after": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "by_others": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "field",
+        "before",
+        "after",
+        "step",
+        "by_others"
       ]
     }
   }

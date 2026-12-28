@@ -98,6 +98,23 @@ class KilledAtEveryStepTest(unittest.TestCase):
 
         self.each(cases, check)
 
+    def test_with_only_a_total_to_read(self) -> None:
+        """A second refund of the same amount, for another order, moves the total in between."""
+        before = [f"{name}:{when}" for name in ("now_ms", "read_total") for when in ("before", "after")]
+        steps = [*before, *(step for step in STEPS if not step.startswith("read_back"))]
+
+        def check(folder: Path, step: str) -> None:
+            self.killed(folder, die=step, total=True)
+            both = [
+                finish(start(folder, call=f"end-{i}", later_ms=i * LATER, total=True, orders=2))["answers"]
+                for i in (1, 2)
+            ]
+            self.assertEqual(Counter(r["order_id"] for r in ledger(folder)), {"order-0": 1, "order-1": 1})
+            answered = [ledger(folder)[0], "refuse_done"][step in ("write:after", "finish:before")]
+            self.assertEqual([answers[0] for answers in both], [answered] * 2)
+
+        self.each(steps, check)
+
     def test_without_a_read_back_it_is_refused_and_never_repeated(self) -> None:
         steps = [step for step in STEPS if not step.startswith("read_back")]
 

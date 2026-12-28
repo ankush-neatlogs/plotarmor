@@ -35,7 +35,7 @@ from plotarmor.schema import (
 from plotarmor.shield import rules
 
 APPLICATION_ID = 0x504C4152  # "PLAR"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _CREATE = (
     # The rows live in the primary key itself, so there is no index of it that could miss one.
     """CREATE TABLE slots (
@@ -46,13 +46,23 @@ _CREATE = (
         target_key TEXT NOT NULL,
         effect_id TEXT,
         record TEXT NOT NULL,
+        total_key TEXT,
+        settles_at_ms INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (org_id, project_id, action_key, slot)
     ) WITHOUT ROWID""",
     "CREATE INDEX slots_by_target ON slots (org_id, project_id, target_key, effect_id)",
+    "CREATE INDEX slots_by_total ON slots (org_id, project_id, total_key, settles_at_ms)",
     # One row. The time of the store is offset_ms + the steady clock, and never earlier than last_ms.
     "CREATE TABLE clock (offset_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL)",
     f"PRAGMA application_id = {APPLICATION_ID}",
     f"PRAGMA user_version = {SCHEMA_VERSION}",
+)
+# From version 1, which knew no totals. Its slots can have moved none that version 2 has read.
+_FROM_1 = (
+    "ALTER TABLE slots ADD COLUMN total_key TEXT",
+    "ALTER TABLE slots ADD COLUMN settles_at_ms INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX slots_by_total ON slots (org_id, project_id, total_key, settles_at_ms)",
+    "PRAGMA user_version = 2",
 )
 _ACTION = "org_id = ? AND project_id = ? AND action_key = ?"
 _TARGET = "org_id = ? AND project_id = ? AND target_key = ?"
@@ -92,6 +102,10 @@ class SqliteActionStore:
             self._disconnect(self._own)
 
     # --- The interface ---
+
+    def now_ms(self) -> int:
+        with self._transaction() as connection:
+            return self._now(connection)
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         with self._transaction() as connection:
@@ -212,8 +226,16 @@ class SqliteActionStore:
     def _others(
         self, connection: sqlite3.Connection, record: ActionRecord, target_key: str
     ) -> tuple[ActionRecord, ...]:
-        same_target = self._read(connection, _TARGET, (record.org_id, record.project_id, target_key))
-        return tuple(other for other in same_target if _place(other) != _place(record))
+        scope = (record.org_id, record.project_id)
+        others = {_place(other): other for other in self._read(connection, _TARGET, (*scope, target_key))}
+        if (total := record.attempt.total) is not None and total.key:
+            where = "org_id = ? AND project_id = ? AND total_key IN (?, '') AND settles_at_ms > ?"
+            overlap = self._read(connection, where, (*scope, total.key, total.at_ms))
+            since = rules.looks_back_to(total, overlap)
+            moved = self._read(connection, where, (*scope, total.key, since)) if since < total.at_ms else overlap
+            others |= {_place(other): other for other in moved}
+        others.pop(_place(record), None)
+        return tuple(others[place] for place in sorted(others))
 
     def _stored(
         self, connection: sqlite3.Connection, record: ActionRecord
@@ -227,9 +249,11 @@ class SqliteActionStore:
         return stored[0], str(row[0])
 
     def _save(self, connection: sqlite3.Connection, record: ActionRecord, target_key: str) -> None:
-        row = (*_place(record), target_key, record.effect_id, canonical_json(record.to_dict()))
-        connection.execute("INSERT OR REPLACE INTO slots VALUES (?, ?, ?, ?, ?, ?, ?)", row)
-        latest = record.finished_at_ms or record.attempt.at_ms
+        attempt, text = record.attempt, canonical_json(record.to_dict())
+        total_key = None if attempt.total is None else attempt.total.key
+        row = (*_place(record), target_key, record.effect_id, text, total_key, attempt.settles_at_ms)
+        connection.execute("INSERT OR REPLACE INTO slots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+        latest = max(record.finished_at_ms or 0, attempt.at_ms, attempt.total.claimed_at_ms if attempt.total else 0)
         connection.execute("UPDATE clock SET last_ms = max(last_ms, ?)", (latest,))
 
     # --- The file ---
@@ -305,13 +329,16 @@ class SqliteActionStore:
             connection.execute("INSERT INTO clock VALUES (?, ?)", (wall - _steady_ms(), wall))
         elif found[0] != APPLICATION_ID:
             raise ActionStoreError(f"{self._path} is not an action store. Give the store a file of its own")
-        elif found[1] != SCHEMA_VERSION:
+        elif found[1] not in (1, SCHEMA_VERSION):
             raise ActionStoreError(
                 f"the action store {self._path} has schema version {found[1]}, and this PlotArmor reads "
                 f"{SCHEMA_VERSION}. Use the PlotArmor version that wrote it"
             )
         elif (problem := one("PRAGMA integrity_check(1)")) != "ok":
             raise self._damaged(str(problem))
+        elif found[1] == 1:
+            for statement in _FROM_1:
+                connection.execute(statement)
 
     def _damaged(self, what: str) -> ActionStoreError:
         return ActionStoreError(

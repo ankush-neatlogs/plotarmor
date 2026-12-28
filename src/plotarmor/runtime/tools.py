@@ -24,6 +24,7 @@ from plotarmor.schema import (
     ReadBack,
     SideEffectKind,
     ToolDef,
+    Total,
 )
 
 logger = logging.getLogger("plotarmor")
@@ -44,6 +45,9 @@ class Declared(TypedDict, total=False):
     returns each one as the tool does, with the names of the arguments and the `effect_id_field`, or
     as a FoundEffect if the tool answers in another form. `settle_ms` is how long after a write it may
     still miss it. One field name may be given as plain text.
+
+    `total` with `read_total` is for a system that lists no records, only a number such as a balance.
+    `read_total` gets the identity fields too, and returns a FoundTotal.
     """
 
     name: str
@@ -60,6 +64,8 @@ class Declared(TypedDict, total=False):
     effect_id_field: str | None
     read_back: Callable[[Mapping[str, Any]], Any] | None
     settle_ms: int
+    total: Total | None
+    read_total: Callable[[Mapping[str, Any]], Any] | None
     errors: Mapping[str, ErrorMeaning | Literal["no_effect", "unknown"]]
     on_shield_failure: OnFailure | Literal["refuse", "allow"]
     pagination: Pagination | None
@@ -77,6 +83,7 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
     name = given.pop("name", None) or _name(function)
     read_back = given.pop("read_back", None)
     settle_ms = given.pop("settle_ms", None)
+    read_total = given.pop("read_total", None)
     if settle_ms is not None and read_back is None:
         raise ValueError(f"{name}: settle_ms needs read_back")
     if given.get("key_argument") is not None:
@@ -109,7 +116,8 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
         definition = ToolDef(name=name, read_back=ReadBack(settle_ms or 0) if read_back else None, **given)
     except ContractError as exc:
         raise ContractError(f"{name}: {exc.path.removeprefix('ToolDef.')}", exc.message) from None
-    return Tool(definition, function, None if read_back is None else _finder(definition, function, read_back))
+    finder = None if read_back is None else _finder(definition, function, read_back)
+    return Tool(definition, function, finder, read_total=read_total)
 
 
 def advice(tool: Tool) -> str | None:

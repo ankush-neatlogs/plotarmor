@@ -72,7 +72,8 @@
           "enum": [
             "response",
             "read_back",
-            "person"
+            "person",
+            "total"
           ]
         },
         {
@@ -153,6 +154,16 @@
               "type": "null"
             }
           ]
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TotalRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -226,6 +237,51 @@
         "person",
         "reason",
         "happened",
+        "at_ms"
+      ]
+    },
+    "TotalRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "claimed_at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "step",
         "at_ms"
       ]
     }

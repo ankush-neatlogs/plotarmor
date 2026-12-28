@@ -28,6 +28,7 @@ from tests.action_store import MemoryActionStore
 from tests.shield_model import SETTLE_MS, Kind, Scenario
 
 COMMITTED = 5_000  # scenarios in each run of the tests
+TOTALS = Kind(total=True, works=3, orders=2, allowed=2)  # several tickets that move one number
 
 
 class ModelTest(unittest.TestCase):
@@ -43,6 +44,11 @@ class ModelTest(unittest.TestCase):
                 self.fail(
                     f"seed {seed}: {problems}\n{scenario.world.kind}\n" + "\n".join(scenario.world.trace)
                 )
+
+    def test_the_same_when_only_a_total_can_be_read(self) -> None:
+        for seed in range(1_000):
+            for kind in (Kind(total=True), TOTALS):
+                self.assertEqual(Scenario(seed, kind).run(), [], f"seed {seed}: {kind}")
 
     def test_the_same_with_the_sqlite_store(self) -> None:
         self.assertEqual(run_with_sqlite(range(30)), [])
@@ -124,6 +130,22 @@ class ModelTest(unittest.TestCase):
         more. The Shield finds the first, and must go on to the second before it answers."""
         with mock.patch.object(layer, "_in_doubt", lambda *_: False):
             self.assertIn("and got an old one", self.found(Kind(allowed=2)))
+
+    def test_notices_a_step_of_another_write_taken_for_ours(self) -> None:
+        """The rule was: the total moved by our step, so our write happened."""
+        meaning = rules.total_meaning
+        alone = mock.patch.object(rules, "total_meaning", lambda t, c, now: meaning(t, replace(c, others=()), now))
+        with alone:
+            self.assertIn("as done", self.found(Kind(total=True, works=2, orders=2)))
+
+    def test_notices_a_total_that_was_read_too_early(self) -> None:
+        """The rule was: the total did not move, so our write did not happen."""
+        meaning = rules.total_meaning
+        later = mock.patch.object(
+            rules, "total_meaning", lambda t, c, now: meaning(t, c, now and replace(now, at_ms=now.at_ms + 5_000))
+        )
+        with later:
+            self.assertIn("1 allowed, and there are", self.found(Kind(total=True)))
 
     def test_notices_a_retry_with_an_amount_that_nobody_asked_for(self) -> None:
         class Store(MemoryActionStore):

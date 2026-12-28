@@ -50,6 +50,15 @@ class FoundEffect:
 
 
 @dataclass(frozen=True, slots=True)
+class FoundTotal:
+    """The number that `ToolDef.total` names. `of` says whose it is, such as the customer, and is blank if
+    there is only one. Two tools that move the same number must give it the same `field` and `of`."""
+
+    value: float
+    of: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class Tool:
     """A tool definition with the code behind it.
 
@@ -59,6 +68,8 @@ class Tool:
     effect that was written with another form of it. It must read with the tenant's own access:
     PlotArmor cannot see whose effects it returns.
 
+    `read_total` takes the identity fields too, and returns the FoundTotal for `ToolDef.total`, or raises.
+
     `write_part` is for sandbox tools: make some of the write and raise. The `partial_write` fault
     calls it with the arguments in place of the tool.
     """
@@ -67,8 +78,11 @@ class Tool:
     function: Callable[..., Any]
     read_back: Callable[[Mapping[str, Any]], Any] | None = None
     write_part: Callable[[Mapping[str, Any], random.Random], Any] | None = None
+    read_total: Callable[[Mapping[str, Any]], Any] | None = None
 
     def __post_init__(self) -> None:
+        if (self.read_total is None) != (self.definition.total is None):
+            raise ValueError(f"{self.definition.name}: declare total and give read_total, or neither")
         if (self.read_back is None) != (self.definition.read_back is None):
             raise ValueError(f"{self.definition.name}: declare read_back and give its function, or neither")
 
@@ -195,6 +209,9 @@ class ActionStore(Protocol):
 
     `plotarmor.shield.rules` has these tables as functions without I/O.
     """
+
+    def now_ms(self) -> int:
+        """The time of the store. No later call gives an earlier time."""
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         """Decide what this call may do and, if it may write, store the claim first.

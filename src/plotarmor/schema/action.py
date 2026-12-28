@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from plotarmor.contract import ContractError, added
-from plotarmor.schema.base import Positive, Record, Sha256, ToolName, copy_json, sha256_of
+from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName, copy_json, sha256_of
 from plotarmor.schema.events import Payload
 from plotarmor.schema.run import RunContext
 from plotarmor.schema.tool import ToolDef
@@ -126,6 +126,29 @@ class ConfirmedBy(StrEnum):
     RESPONSE = "response"
     READ_BACK = "read_back"
     PERSON = "person"  # `ActionRecord.settlements` says who
+    TOTAL = "total"  # a number moved by exactly one write. Weaker than a record: it does not say whose
+
+
+@dataclass(frozen=True, slots=True)
+class TotalRead(Record):
+    """The number that `ToolDef.total` names, read before an attempt, and how far the write moves it.
+
+    `key` is the hash of which number it is. It is blank, and `value` is None, if it could not be read:
+    then nobody knows which number this write moves. `at_ms` is just before the reading started, and
+    `claimed_at_ms` when the attempt was claimed, which is after the reading and before the write. The
+    caller takes `at_ms` from `ActionStore.now_ms`, so no store moves it to another clock, and the store
+    fills in `claimed_at_ms`.
+    """
+
+    key: FreeText
+    value: float | None
+    step: float | None
+    at_ms: int
+    claimed_at_ms: int = 0
+
+    def validate(self) -> None:
+        if (self.value is None) != (self.key == ""):
+            raise ContractError("value", "goes together with key")
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +168,7 @@ class Attempt(Record):
     at_ms: int
     settles_at_ms: int
     known_effect_ids: tuple[str, ...] | None = None
+    total: TotalRead | None = added(None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,7 +232,10 @@ class Claim(Record):
     """`record` is the slot that the outcome is about, and `now_ms` the time of the store.
 
     `others` is empty for RUN, and else every other slot with the same `target_key`, also those of other
-    pieces of work. A read-back finds the effects of all of them, and needs to know whose it found.
+    pieces of work. A read-back finds the effects of all of them, and needs to know whose it found. If the
+    attempt of `record` has a total, `others` also has the slots with the same `total.key` or a blank one
+    that can explain how it moved: all that were not past their settle time when this total was read, or
+    when the first of those had read it.
     """
 
     outcome: ClaimOutcome

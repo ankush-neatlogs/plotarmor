@@ -142,6 +142,25 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 - **A system may start its ids again**, such as a fake one in memory after a restart. If an effect was not there at our first read, but another slot has its id and had ended before that read, the effect is a new one with an old id, and may be ours: refuse as uncertain. Real payment systems do not do this. In one rare case it refuses for no reason: the claim took over 1 second to reach the store, the process died right then, and an equal write of another ticket ended in that second.
 - If effects are left that no slot explains, for example because a proxy below the Shield delivered one call twice, the Shield cannot undo them. The slot is finished with `extra_effect_ids`, and the decision says so.
 
+### Reading a total (IDEM-019)
+
+If the system lists no records, `ToolDef.total` names a number that the write moves, and the Shield reads it where it would call `read_back`. The claim keeps the number, how far this write moves it, and two times of the store: just before the reading started, and when the attempt was claimed. The reading lies between them, and the write comes after both.
+
+Every attempt has read the number before it wrote. So there is a row of readings, and between two of them the number moved by the steps of the writes that landed there. Which ones can have landed is known: not before their claim, and not after their settle time. A write that is `done` must have. The Shield goes through all ways in which the known writes explain every change:
+
+| Our write is | Meaning |
+|---|---|
+| In every way | It happened: `finish(DONE, total)`. There is no result, so a repeat is refused as done |
+| In no way, and the last reading was made after its settle time | It did not happen: `retry`, then make the write |
+| In some, or in none but it may still land, and some write is not past its settle time | Too early to say |
+| One of several equal writes of this action, and their number is certain | The first slots happened, and the others did not. Not if one of them is still `claimed`: its answer could come late and say otherwise |
+| Anything else, also if no way explains the changes | Unknown: refuse as uncertain |
+
+- `Claim.others` has every slot with the same number that was not past its settle time at our first reading, or at the first reading of such a slot. A write whose number could not be read counts with every number, since nobody knows which it moved.
+- With more than 8 open writes on one number at the same time it says nothing.
+- Equal means equal but for the rounding of binary fractions.
+- **It proves less than a record.** `confirmed_by: total` says so, the decision holds the number before and after, and an action receipt stays `uncertain`. Somebody whom PlotArmor does not know can move the number too: [shield.md](shield.md#when-only-a-number-can-be-read) says what that can cause.
+
 ### How a write ends
 
 | The tool | State | Note |

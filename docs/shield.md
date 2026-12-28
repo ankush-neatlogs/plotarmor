@@ -17,12 +17,43 @@ Owner: the Shield lane.
 | `timeout_ms` | What is the longest time that one call can still be writing, also after the agent gave up? | The tool cannot be protected. **If it is too short, a write can happen twice** |
 | `effect_id_field` | Which field of the result names the new record? | If the same thing was written before, PlotArmor often cannot tell after a timeout, and a person decides |
 | `read_back` and `settle_ms` | How are all effects with this identity listed, and how long after a write can one still be missing from that list? | After a timeout or a crash the write is never repeated: a person decides |
+| `total` and `read_total` | If nothing lists the records: which number does the write move, and how far? | As without a `read_back` |
 | `errors` | Which error codes guarantee that nothing was written? | Such an error counts as unknown |
 | `redact` | Which result fields must never be stored? | They are stored. With them, a repeat is refused as done instead of answered |
 
 `read_back` must read the target system itself, with the same access as the write, and raise if it cannot. An empty list means "it did not happen", and the refund is then made. With access to other tenants' data, their refund could be taken for this one.
 
 A tool that only sets a state, such as a status or the content of a file, needs none of this. Declare `idempotency: natural`, and every call goes through. Do not declare it for a tool that adds something or sends something.
+
+### When only a number can be read
+
+Some systems list no records and show only a number, such as the credit on a telephone card or the free places in a course. Then declare that number in place of a `read_back`:
+
+```py
+def read_credit(identity):
+    return FoundTotal(credit_of(identity["phone"]), of=identity["phone"])
+
+@armor.tool(..., identity_fields="phone", content_fields="amount", read_total=read_credit,
+            total=Total("credit", settle_ms=500, other_writers="none", step_field="amount"))
+```
+
+`step_field` is the argument that says how far one write moves the number, and `step` a factor: `step=-1` for a write that takes something off. Without `step_field`, one write moves it by `step`, which is 1 for a count. `of` says whose number it is. If two tools move the same number, both must give the same name and the same `of`.
+
+PlotArmor reads the number before each write. If the answer is lost, it reads it again. Unchanged means that the write did not happen, but only when the tool can no longer be at work. Changed by exactly this step means that it happened. All other writes that PlotArmor knows of are counted in. Any other change means that nobody knows, and the repeat is refused.
+
+**This is weaker than a record, because a number does not say who moved it.** `other_writers` makes you say so:
+
+| You say | It means |
+|---|---|
+| `"none"` | While it is not known whether a write of ours happened, nobody else moves this number |
+| `"accepted"` | Somebody may, and you accept both mistakes that this can cause |
+
+What somebody else can cause who moves the number by the same step in that time:
+
+- **In the other direction: a write is made twice.** The top-up of 10 happened, and somebody made calls for 10. The credit is what it was before, so the top-up looks lost and is made again.
+- **In the same direction: a write is never made.** The top-up of 10 got lost, and somebody else put 10 on the card. The agent is told that it is done.
+
+So use a number that changes for few other reasons, such as the total of all refunds of one order rather than the balance of an account. A write that PlotArmor let through without protection counts as somebody else. The record of a decision has the number before and after it, unless its name is in `redact`; the claims file always has it.
 
 ## Try it
 

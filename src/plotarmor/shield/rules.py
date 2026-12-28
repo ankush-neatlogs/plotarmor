@@ -9,11 +9,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from itertools import chain, combinations, islice
+from itertools import chain, combinations, islice, pairwise
 from typing import Any
 
 from plotarmor.contract import ContractError
-from plotarmor.interfaces import FoundEffect, error_code
+from plotarmor.interfaces import FoundEffect, FoundTotal, error_code
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
@@ -27,6 +27,8 @@ from plotarmor.schema import (
     PayloadState,
     Settlement,
     ToolDef,
+    TotalMoved,
+    TotalRead,
     sha256_of,
 )
 from plotarmor.schema.action import normal
@@ -34,6 +36,8 @@ from plotarmor.schema.base import copy_json
 from plotarmor.schema.jsonschema import mismatches, unsupported
 
 OPEN = (ActionState.CLAIMED, ActionState.UNCERTAIN)
+TOTAL_SCHEMA = "plotarmor.total/v1"
+_MOST_OPEN = 8  # writes on one total that are open at the same time. With more, it says nothing
 
 # --- For a store: what a call may do -----------------------------------------------------------
 
@@ -48,6 +52,7 @@ def on_store_clock(attempt: Attempt, caller_now_ms: int, store_now_ms: int) -> A
         attempt,
         at_ms=moved(attempt.at_ms, caller_now_ms, store_now_ms),
         settles_at_ms=moved(attempt.settles_at_ms, caller_now_ms, store_now_ms),
+        total=None if attempt.total is None else replace(attempt.total, claimed_at_ms=store_now_ms),
     )
 
 
@@ -158,7 +163,8 @@ PAUSE_MS = 1_000
 
 
 def _settle_ms(tool: ToolDef) -> int:
-    return tool.read_back.settle_ms if tool.read_back else 0
+    shown_by = tool.read_back or tool.total
+    return shown_by.settle_ms if shown_by else 0
 
 
 def _writing_ms(tool: ToolDef) -> int:
@@ -248,12 +254,13 @@ class Meaning(StrEnum):
 @dataclass(frozen=True, slots=True)
 class Reading:
     """`effect` is the one to give to the slot, and `extra_effect_ids` are those that no slot explains.
-    `settled_at_ms` is when a read can say more, by the clock of the store."""
+    `settled_at_ms` is when a read can say more, by the clock of the store. `moved` is what a total says."""
 
     meaning: Meaning
     effect: FoundEffect | None = None
     extra_effect_ids: tuple[str, ...] = ()
     settled_at_ms: int = 0
+    moved: TotalMoved | None = None
 
 
 def meaning(
@@ -343,6 +350,153 @@ def _without_their_own(
         else:
             contents.remove(content)
     return out
+
+
+# --- Reading a total ---------------------------------------------------------------------------
+
+
+def total_read(action: ExternalAction, tool: ToolDef, answer: FoundTotal | None, at_ms: int) -> TotalRead | None:
+    """What an attempt remembers of the total before it. `answer` is None if it could not be read. `at_ms`
+    is the time of the store just before the reading started."""
+    if tool.total is None:
+        return None
+    given = {**action.identity, **action.content}.get(tool.total.step_field or "", 1)
+    step = tool.total.step * given if isinstance(given, (int, float)) and not isinstance(given, bool) else None
+    if answer is None:
+        return TotalRead("", None, step, at_ms)
+    if isinstance(answer.value, bool) or not isinstance(answer.value, (int, float)):
+        raise TypeError("read_total must return a FoundTotal with a number")
+    which = [TOTAL_SCHEMA, action.org_id, action.project_id, tool.total.field, normal(answer.of)]
+    return TotalRead(sha256_of(which), answer.value, step, at_ms)
+
+
+def total_meaning(tool: ToolDef, claim: Claim, now: TotalRead | None) -> Reading:
+    """What the total says about the attempt in `claim.record`. `now` was read before the claim was made.
+
+    Every attempt has read the number before it wrote, so there is a row of readings, and between two of
+    them it moved by the steps of the writes that landed there. This goes through all ways in which the
+    known writes can explain every change. If ours is in all of them, it happened. If it is in none, it did
+    not, but only once it can no longer be under way. If no way explains the changes, somebody else moved
+    the number, and then it says nothing.
+    """
+    mine, first = claim.record, claim.record.attempt.total
+    if tool.total is None or first is None or first.value is None or not first.step:
+        return Reading(Meaning.UNKNOWN)
+    since = looks_back_to(first, claim.others)
+    writes = [_Moves(mine, first, first.step, mine.attempt.settles_at_ms, sure=False)]
+    for slot in claim.others:
+        if slot.state is ActionState.FAILED or _shown_at(slot, tool) <= since:
+            continue
+        total = slot.attempt.total
+        if total is None or total.step is None:
+            return Reading(Meaning.UNKNOWN)  # it moved some number, and nobody knows how far
+        # If its number could not be read, it can have moved this one or another.
+        sure = slot.state is ActionState.DONE and total.key == first.key
+        writes.append(_Moves(slot, total, total.step, _shown_at(slot, tool), sure))
+    others = [write.before for write in writes if write.before.at_ms >= since and write.before.key == first.key]
+    readings = _one_after_another(first, now, claim.now_ms, others)
+    ways = _ways(writes, readings)
+    clear_at = max(write.shown_at_ms for write in writes)
+    if ways and all(0 in way for way in ways):
+        happened = True
+    elif ways and not any(0 in way for way in ways) and writes[0].shown_at_ms <= readings[-1].at_ms:
+        happened = False
+    elif ways and clear_at > readings[-1].at_ms:
+        early = now is not None and now.key == first.key
+        return Reading(Meaning.TOO_EARLY, settled_at_ms=clear_at) if early else Reading(Meaning.UNKNOWN)
+    else:
+        # Of equal writes of one action it does not matter which ones happened, only how many did. But one
+        # that is still claimed can get its answer very late, and then it did.
+        equal = [i for i, write in enumerate(writes) if write.is_like(writes[0])]
+        counts = {sum(i in way for i in equal) for way in ways}
+        if len(counts) != 1 or any(writes[i].slot.state is ActionState.CLAIMED for i in equal):
+            return Reading(Meaning.UNKNOWN)
+        happened = sorted(equal, key=lambda i: writes[i].slot.slot).index(0) < counts.pop()
+    after = readings[-1].value or 0.0
+    by_others = after - first.value - (first.step if happened else 0.0)
+    moved = TotalMoved(tool.total.field, first.value, after, first.step, by_others)
+    return Reading(Meaning.HAPPENED if happened else Meaning.DID_NOT_HAPPEN, moved=moved)
+
+
+def looks_back_to(first: TotalRead, others: Iterable[ActionRecord]) -> int:
+    """The time of the earliest reading that helps to explain the total: `first`, or that of a write that
+    was not over yet when `first` was made. A store must name every write that was not over by then."""
+    overlap = (o.attempt.total for o in others if o.attempt.settles_at_ms > first.at_ms)
+    return min([first.at_ms, *(total.at_ms for total in overlap if total and total.key == first.key)])
+
+
+def _shown_at(slot: ActionRecord, tool: ToolDef) -> int:
+    """From then on the total shows what this write did, if it did anything."""
+    if slot.state is ActionState.DONE and slot.finished_at_ms is not None:
+        return min(slot.finished_at_ms + _settle_ms(tool), slot.attempt.settles_at_ms)
+    return slot.attempt.settles_at_ms
+
+
+@dataclass(frozen=True, slots=True)
+class _Moves:
+    """A write that moved the number, or may have. `sure`: it did."""
+
+    slot: ActionRecord
+    before: TotalRead
+    step: float
+    shown_at_ms: int
+    sure: bool
+
+    def can_show_in(self, reading: TotalRead) -> bool:
+        return self.before is not reading and self.before.claimed_at_ms <= reading.claimed_at_ms
+
+    def is_like(self, other: _Moves) -> bool:
+        a, b = self.slot, other.slot
+        same = (a.action_key, a.content_sha256, self.step) == (b.action_key, b.content_sha256, other.step)
+        return same and a.state in OPEN
+
+
+def _one_after_another(
+    first: TotalRead, now: TotalRead | None, now_ms: int, others: list[TotalRead]
+) -> list[TotalRead]:
+    """The readings of this number in order. Each took place between its `at_ms` and `claimed_at_ms`. Of two
+    that overlap nobody knows which was first, so only one is used: rather `first` and `now` than others."""
+    chosen = [first]
+    for one in ([] if now is None else [replace(now, claimed_at_ms=now_ms)]) + others:
+        apart = all(one.claimed_at_ms <= o.at_ms or o.claimed_at_ms <= one.at_ms for o in chosen)
+        if one.key == first.key and apart and one is not first:
+            chosen.append(one)
+    return sorted(chosen, key=lambda reading: reading.at_ms)
+
+
+def _ways(writes: list[_Moves], readings: list[TotalRead]) -> list[frozenset[int]]:
+    """The sets of writes that can have moved the number by the last reading, so that every change between
+    two readings is explained. Empty if there is none, or if there are too many to look at."""
+    size = sum(abs(write.step) for write in writes) + max(abs(reading.value or 0) for reading in readings)
+    # Money is often counted in binary fractions, so equal means equal but for their rounding.
+    rounding = 1e-9 * max(1.0, size)
+    if any(0 < abs(write.step) <= 2 * rounding for write in writes):
+        return []
+    start = readings[0]
+    # What was over by the first reading is in its value. What was not may be in it, or come later.
+    open_then = [i for i, w in enumerate(writes) if w.can_show_in(start) and w.shown_at_ms > start.at_ms]
+    if len(open_then) > _MOST_OPEN:
+        return []
+    ways = {way for way, _ in _subsets(writes, open_then)}
+    for last, reading in pairwise(readings):
+        change = (reading.value or 0) - (last.value or 0)
+        here = [i for i, w in enumerate(writes) if w.can_show_in(reading) and w.shown_at_ms > last.at_ms]
+        must = {i for i in here if writes[i].sure and writes[i].shown_at_ms <= reading.at_ms}
+        if len(here) > _MOST_OPEN:
+            return []
+        ways = {
+            way | new
+            for way in ways
+            for new, moved in _subsets(writes, [i for i in here if i not in way])
+            if abs(moved - change) <= rounding and must <= way | new
+        }
+    return list(ways)
+
+
+def _subsets(writes: list[_Moves], indexes: list[int]) -> Iterable[tuple[frozenset[int], float]]:
+    for count in range(len(indexes) + 1):
+        for some in combinations(indexes, count):
+            yield frozenset(some), sum(writes[i].step for i in some)
 
 
 # --- How a write ends --------------------------------------------------------------------------

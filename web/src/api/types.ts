@@ -20,7 +20,7 @@ export type ActionReceipt = {
   readonly stopped_call_ids: readonly (string)[];
   readonly issued_at_ms: number;
   readonly effect_id: string | null;
-  readonly confirmed_by: "response" | "read_back" | "person" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | "total" | null;
   readonly result_expires_at_ms: number | null;
   readonly evidence: readonly (EvidenceRef)[];
   readonly schema_version: "plotarmor.action-receipt/v1";
@@ -38,7 +38,7 @@ export type ActionRecord = {
   readonly attempt: Attempt;
   readonly effect_id: string | null;
   readonly result: Payload | null;
-  readonly confirmed_by: "response" | "read_back" | "person" | null;
+  readonly confirmed_by: "response" | "read_back" | "person" | "total" | null;
   readonly finished_at_ms: number | null;
   readonly extra_effect_ids: readonly (string)[];
   readonly settlements: readonly (Settlement)[];
@@ -84,6 +84,7 @@ export type Attempt = {
   readonly at_ms: number;
   readonly settles_at_ms: number;
   readonly known_effect_ids: readonly (string)[] | null;
+  readonly total: TotalRead | null;
 };
 
 export type Behavior = {
@@ -692,6 +693,7 @@ export type ShieldDecision = {
   readonly found_effect_ids: readonly (string)[] | null;
   readonly ran_in_run: string | null;
   readonly extra_effect_ids: readonly (string)[];
+  readonly total: TotalMoved | null;
   readonly kind: "shield_decision";
 };
 
@@ -747,6 +749,7 @@ export type ToolDef = {
   readonly pagination: Pagination | null;
   readonly redact: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;
+  readonly total: Total | null;
 };
 
 export type ToolPin = {
@@ -763,6 +766,30 @@ export type ToolResult = {
   readonly error: ErrorInfo | null;
   readonly effect_id: string | null;
   readonly kind: "tool_result";
+};
+
+export type Total = {
+  readonly field: string;
+  readonly settle_ms: number;
+  readonly other_writers: "none" | "accepted";
+  readonly step: number;
+  readonly step_field: string | null;
+};
+
+export type TotalMoved = {
+  readonly field: string;
+  readonly before: number;
+  readonly after: number;
+  readonly step: number;
+  readonly by_others: number;
+};
+
+export type TotalRead = {
+  readonly key: string;
+  readonly value: number | null;
+  readonly step: number | null;
+  readonly at_ms: number;
+  readonly claimed_at_ms: number;
 };
 
 export type TypeCount = {

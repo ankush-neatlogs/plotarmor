@@ -41,6 +41,8 @@ from plotarmor.schema import (
     PayloadState,
     ShieldDecision,
     ToolDef,
+    TotalMoved,
+    TotalRead,
 )
 from plotarmor.schema.base import copy_json
 from plotarmor.shield import messages, rules
@@ -98,7 +100,7 @@ class Shield:
             return (yield Next(call))
         if verdict.decision is Decision.REPLAY:
             return verdict.result
-        text = messages.refusal(verdict.decision, action, tool, verdict.slots, verdict.found)
+        text = messages.refusal(verdict.decision, action, tool, verdict.slots, verdict.found, verdict.moved)
         raise WriteRefused(verdict.decision.value, text)
 
     # --- Deciding ---
@@ -111,13 +113,14 @@ class Shield:
         while True:
             read_at = job.read_at = job.now()
             found = yield from _read_back(job)
-            attempt = job.attempt(found)
+            total = yield from self._read_total(job)
+            attempt = job.attempt(found, total)
             claim = self._store.claim(job.action, attempt, job.now())
             # Never too much: time has passed since the claim, and both clocks are cut to milliseconds.
             to_store_time = claim.now_ms - job.now() - 1
             read_at += to_store_time
             if claim.outcome is ClaimOutcome.CONFLICT:
-                return _conflict(claim, found, self._look_up(job, claim, found, read_at))
+                return _conflict(claim, found, self._look_up(job, claim, found, total, read_at))
             if claim.outcome is ClaimOutcome.REPLAY:
                 return answer or _replay(claim, found)
             if claim.outcome is ClaimOutcome.RUN:
@@ -129,19 +132,20 @@ class Shield:
                     job, claim.record, claim.record.attempt.settles_at_ms - to_store_time
                 )
                 continue
-            reading = rules.meaning(job.action, job.tool, claim, found, read_at)
-            if reading.meaning is Meaning.HAPPENED and reading.effect is not None:
-                stored = self._confirm(job, claim.record, reading.effect, reading.extra_effect_ids)
+            reading = _meaning(job, claim, found, total, read_at)
+            if reading.meaning is Meaning.HAPPENED:
+                stored = self._confirm(job, claim.record, reading)
                 if stored is False:
                     continue
-                answer = _found(claim, found, reading.effect, reading.extra_effect_ids)
+                answer = _found(claim, found, reading)
                 # If another write of these is in doubt too, it may be the one that this call is for.
                 if stored is None or not any(_in_doubt(slot, claim.record) for slot in claim.others):
                     return answer
             elif reading.meaning is Meaning.DID_NOT_HAPPEN:
                 again = self._store.retry(claim.record, attempt, job.now())
                 if again is not None:
-                    return _Verdict(Decision.RUN, f"{_by(claim.record)} had no effect.", again, found)
+                    reason = f"{_by(claim.record)} had no effect{_as_shown(reading.moved)}."
+                    return _Verdict(Decision.RUN, reason, again, found, moved=reading.moved)
             elif reading.meaning is Meaning.UNKNOWN:
                 return _uncertain(claim, found, "nothing can tell")
             else:
@@ -159,8 +163,27 @@ class Shield:
             if rules.has_moved_on(next((slot for slot in slots if slot.slot == record.slot), None), record):
                 return
 
+    def _read_total(self, job: _Job) -> Generator[Step, Any, TotalRead | None]:
+        """The total that this write moves. The time of the store comes first: what was over by then is
+        in the number."""
+        if job.tool.total is None:
+            return None
+        at_ms, answer = self._store.now_ms(), None
+        if job.call.tool.read_total is not None:
+            try:
+                answer = yield Do(job.call.tool.read_total, (copy_json(job.action.identity),))
+                return rules.total_read(job.action, job.tool, answer, at_ms)
+            except Exception as exc:  # noqa: BLE001 - it is the owner's code
+                _logger.warning("the total of %s could not be read: %s", job.tool.name, type(exc).__name__)
+        return rules.total_read(job.action, job.tool, None, at_ms)
+
     def _look_up(
-        self, job: _Job, claim: Claim, found: tuple[FoundEffect, ...] | None, read_at: int
+        self,
+        job: _Job,
+        claim: Claim,
+        found: tuple[FoundEffect, ...] | None,
+        total: TotalRead | None,
+        read_at: int,
     ) -> tuple[ActionRecord, ...]:
         """The slots of this action, with what this one read says about those that were in doubt. An agent
         that is refused must be told what has happened, but it does not wait for that."""
@@ -169,27 +192,25 @@ class Shield:
             over = slot.state is ActionState.UNCERTAIN or slot.attempt.settles_at_ms <= read_at
             if slot.action_key != claim.record.action_key or slot.state not in rules.OPEN or not over:
                 continue
-            others = (*slots[:i], *slots[i + 1 :])
-            reading = rules.meaning(job.action, job.tool, replace(claim, record=slot, others=others), found, read_at)
-            if reading.effect is not None:
-                if self._confirm(job, slot, reading.effect, reading.extra_effect_ids) is not False:
-                    slots[i] = _done(slot, reading.effect, reading.extra_effect_ids, read_at - 1)
+            about = replace(claim, record=slot, others=(*slots[:i], *slots[i + 1 :]))
+            reading = _meaning(job, about, found, total, read_at)
+            if reading.meaning is Meaning.HAPPENED and self._confirm(job, slot, reading) is not False:
+                slots[i] = _done(slot, reading, read_at - 1)
         return _of_this_action(claim, slots)
 
-    def _confirm(
-        self, job: _Job, record: ActionRecord, effect: FoundEffect, extra: tuple[str, ...]
-    ) -> bool | None:
+    def _confirm(self, job: _Job, record: ActionRecord, reading: rules.Reading) -> bool | None:
         """False if the slot has moved on or the effect has another slot. None if the store fails: the
         effect is there all the same, and a later call finds it again."""
+        effect = reading.effect
         try:
             return self._store.finish(
                 record,
                 ActionState.DONE,
                 job.now(),
-                effect_id=effect.effect_id,
-                extra_effect_ids=extra,
-                result=None if effect.result is None else rules.to_store(job.tool, effect.result),
-                confirmed_by=ConfirmedBy.READ_BACK,
+                effect_id=effect.effect_id if effect else None,
+                extra_effect_ids=reading.extra_effect_ids,
+                result=rules.to_store(job.tool, effect.result) if effect and effect.result is not None else None,
+                confirmed_by=ConfirmedBy.READ_BACK if effect else ConfirmedBy.TOTAL,
             )
         except Exception as exc:  # noqa: BLE001
             _logger.warning("the result of a read-back was not stored: %s", exc)
@@ -198,7 +219,9 @@ class Shield:
     def _look(self, job: _Job) -> _Verdict:
         """Observe mode: the same decision, as far as it can be made without a read and without waiting."""
         job.read_at = job.now()
-        claim = self._store.claim(job.action, job.attempt(None), job.now())
+        # A total is not read here. But the write moves one, and others that compare it must know.
+        total = rules.total_read(job.action, job.tool, None, 0)
+        claim = self._store.claim(job.action, job.attempt(None, total), job.now())
         if claim.outcome is ClaimOutcome.RUN:
             return _run(claim, None)
         if claim.outcome is ClaimOutcome.REPLAY:
@@ -221,7 +244,7 @@ class Shield:
             if rules.may_start(job.tool, job.claimed, job.now()):
                 return slot
             start_ms *= 2  # a slow store gets more time in each round
-            again = job.attempt_with(slot.attempt.known_effect_ids, start_ms)
+            again = job.attempt_with(slot.attempt.known_effect_ids, slot.attempt.total, start_ms)
             renewed = self._store.retry(slot, again, job.now())
             if renewed is None:
                 return None
@@ -285,6 +308,7 @@ class Shield:
             record=verdict.record,
             found=verdict.found,
             extra=verdict.extra,
+            moved=None if job.tool.total and job.tool.total.field in job.tool.redact else verdict.moved,
         )
 
     def _record(
@@ -297,6 +321,7 @@ class Shield:
         record: ActionRecord | None = None,
         found: tuple[FoundEffect, ...] | None = None,
         extra: tuple[str, ...] = (),
+        moved: TotalMoved | None = None,
     ) -> None:
         """An event that cannot be stored never stops a call. The log counts it."""
         relies_on_earlier = record is not None and decision is not Decision.RUN
@@ -316,6 +341,7 @@ class Shield:
                     found_effect_ids=seen,
                     ran_in_run=None if its_run == call.context.run_id else its_run,
                     extra_effect_ids=tuple(effect_id for effect_id in extra if effect_id in (seen or ())),
+                    total=moved,
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -339,11 +365,11 @@ class _Job:
     def now(self) -> int:
         return int(self.clock() * 1000)
 
-    def attempt(self, found: tuple[FoundEffect, ...] | None) -> Attempt:
+    def attempt(self, found: tuple[FoundEffect, ...] | None, total: TotalRead | None) -> Attempt:
         known = None if found is None else tuple(effect.effect_id for effect in found)
-        return self.attempt_with(known, rules.START_MS)
+        return self.attempt_with(known, total, rules.START_MS)
 
-    def attempt_with(self, known: tuple[str, ...] | None, start_ms: int) -> Attempt:
+    def attempt_with(self, known: tuple[str, ...] | None, total: TotalRead | None, start_ms: int) -> Attempt:
         now = self.now()
         self.claimed = Attempt(
             run_id=self.call.context.run_id,
@@ -353,6 +379,7 @@ class _Job:
             at_ms=max(0, self.read_at - start_ms),
             settles_at_ms=rules.settles_at(self.tool, now, start_ms),
             known_effect_ids=known,
+            total=total,
         )
         return self.claimed
 
@@ -367,6 +394,14 @@ def _read_back(job: _Job) -> Generator[Step, Any, tuple[FoundEffect, ...] | None
     except Exception as exc:  # noqa: BLE001 - it is the owner's code
         _logger.warning("the read-back of %s failed: %s", job.tool.name, type(exc).__name__)
         return None
+
+
+def _meaning(
+    job: _Job, claim: Claim, found: tuple[FoundEffect, ...] | None, total: TotalRead | None, read_at: int
+) -> rules.Reading:
+    if job.tool.total is not None:
+        return rules.total_meaning(job.tool, claim, total)
+    return rules.meaning(job.action, job.tool, claim, found, read_at)
 
 
 # --- What is decided ------------------------------------------------------------------------------
@@ -384,6 +419,7 @@ class _Verdict:
     result: Any = None
     extra: tuple[str, ...] = ()
     slots: tuple[ActionRecord, ...] = ()
+    moved: TotalMoved | None = None
 
 
 _Found = tuple[FoundEffect, ...] | None
@@ -402,13 +438,17 @@ def _in_doubt(slot: ActionRecord, like: ActionRecord) -> bool:
     return same and slot.state in rules.OPEN
 
 
-def _done(record: ActionRecord, effect: FoundEffect, extra: tuple[str, ...], at_ms: int) -> ActionRecord:
+def _as_shown(moved: TotalMoved | None) -> str:
+    return f", as far as {moved.field} shows" if moved else ""
+
+
+def _done(record: ActionRecord, reading: rules.Reading, at_ms: int) -> ActionRecord:
     return replace(
         record,
         state=ActionState.DONE,
-        effect_id=effect.effect_id,
-        extra_effect_ids=extra,
-        confirmed_by=ConfirmedBy.READ_BACK,
+        effect_id=reading.effect.effect_id if reading.effect else None,
+        extra_effect_ids=reading.extra_effect_ids,
+        confirmed_by=ConfirmedBy.READ_BACK if reading.effect else ConfirmedBy.TOTAL,
         finished_at_ms=max(at_ms, 0),
     )
 
@@ -425,7 +465,9 @@ def _run(claim: Claim, found: _Found) -> _Verdict:
 
 def _replay(claim: Claim, found: _Found) -> _Verdict:
     record = claim.record
-    says = ", as a person has confirmed" if record.confirmed_by is ConfirmedBy.PERSON else ""
+    says = {ConfirmedBy.PERSON: ", as a person has confirmed", ConfirmedBy.TOTAL: ", as a total has shown"}.get(
+        record.confirmed_by or ConfirmedBy.RESPONSE, ""
+    )
     reason, extra = f"{_by(record)} made this write{says}.", record.extra_effect_ids
     if record.result is not None and rules.can_replay(record.result):
         return _Verdict(Decision.REPLAY, reason, record, found, copy_json(record.result.value), extra)
@@ -434,14 +476,17 @@ def _replay(claim: Claim, found: _Found) -> _Verdict:
     return _Verdict(Decision.REFUSE_DONE, reason, record, found, None, extra, slots)
 
 
-def _found(claim: Claim, found: _Found, effect: FoundEffect, extra: tuple[str, ...]) -> _Verdict:
-    record = claim.record
+def _found(claim: Claim, found: _Found, reading: rules.Reading) -> _Verdict:
+    record, effect, extra = claim.record, reading.effect, reading.extra_effect_ids
+    slots = _of_this_action(claim, (_done(record, reading, claim.now_ms), *claim.others))
+    if effect is None:
+        reason = f"{_by(record)} made this write{_as_shown(reading.moved)}: it moved by exactly this one."
+        return _Verdict(Decision.REFUSE_DONE, reason, record, found, slots=slots, moved=reading.moved)
     reason = f"{_by(record)} made this write: effect {effect.effect_id} is in the target system."
     if extra:
         reason += f" There are more effects than writes: nobody asked for {', '.join(extra)}."
     if effect.result is None:
         reason += " Its result cannot be rebuilt."
-        slots = _of_this_action(claim, (_done(record, effect, extra, claim.now_ms), *claim.others))
         return _Verdict(Decision.REFUSE_DONE, reason, record, found, None, extra, slots)
     return _Verdict(Decision.REPLAY, reason, record, found, effect.result, extra)
 

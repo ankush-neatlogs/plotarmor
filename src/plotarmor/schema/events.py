@@ -264,6 +264,18 @@ class Decision(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class TotalMoved(Record):
+    """The number `field` before an attempt and now. One write moves it by `step`, and `by_others` is what
+    other writes that PlotArmor knows of have moved it since. It proves less than a record."""
+
+    field: str
+    before: float
+    after: float
+    step: float
+    by_others: float
+
+
+@dataclass(frozen=True, slots=True)
 class ShieldDecision(Record):
     """`enforced` is False when the call went on regardless: in observe mode, or by the setting for
     failures. `ran_as` is the call that made the write which this decision relies on, and `ran_in_run`
@@ -283,6 +295,7 @@ class ShieldDecision(Record):
     found_effect_ids: tuple[str, ...] | None = None  # None: no read-back was made
     ran_in_run: str | None = added(None)
     extra_effect_ids: tuple[str, ...] = added(())
+    total: TotalMoved | None = added(None)  # what the decision rests on, if it rests on a total
     kind: Literal["shield_decision"] = "shield_decision"
 
     def validate(self) -> None:

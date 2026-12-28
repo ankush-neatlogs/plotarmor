@@ -127,9 +127,22 @@ class SqliteFileTest(StoreCase, unittest.TestCase):
         self.path.unlink()
         self.open().close()
         with contextlib.closing(sqlite3.connect(self.path)) as other, other:
-            other.execute("PRAGMA user_version = 2")
-        with self.assertRaisesRegex(ActionStoreError, "has schema version 2"):
+            other.execute("PRAGMA user_version = 3")
+        with self.assertRaisesRegex(ActionStoreError, "has schema version 3"):
             self.open()
+
+    def test_a_file_of_version_1_keeps_its_claims(self) -> None:
+        store = self.open()
+        record = store.claim(action(), attempt(), NOW).record
+        store.close()
+        with contextlib.closing(sqlite3.connect(self.path)) as other, other:
+            other.execute("DROP INDEX slots_by_total")
+            for column in ("total_key", "settles_at_ms"):
+                other.execute(f"ALTER TABLE slots DROP COLUMN {column}")
+            other.execute("PRAGMA user_version = 1")
+        for _ in range(2):  # the second time it is of version 2
+            claim = self.open().claim(action(), attempt("call-2"), NOW)
+            self.assertEqual((claim.outcome, claim.record), (ClaimOutcome.WAIT, record))
 
     def test_a_path_that_cannot_be_opened_raises(self) -> None:
         for path in (self.path.parent, self.path.parent / "nowhere" / "actions.db"):

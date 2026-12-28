@@ -24,6 +24,7 @@ from plotarmor.interfaces import (
     Do,
     Flow,
     FoundEffect,
+    FoundTotal,
     Invocation,
     Next,
     Sleep,
@@ -39,6 +40,7 @@ from plotarmor.schema import (
     ErrorMeaning,
     ExternalAction,
     Mode,
+    OtherWriters,
     Plane,
     ReadBack,
     Request,
@@ -46,6 +48,7 @@ from plotarmor.schema import (
     ShieldDecision,
     SideEffectKind,
     ToolDef,
+    Total,
 )
 from plotarmor.shield import Shield, rules
 from tests.action_store import MemoryActionStore
@@ -124,12 +127,19 @@ class Kind:
     partial_writes: bool = False
     other_amounts: bool = False
     named: bool = True  # whether the answer of the tool names the new refund
+    total: bool = False  # nothing lists the refunds. Only a number shows how much was refunded in all
+    orders: int = 1  # that the tickets are about, and that move the same total
 
     @property
     def can_always_tell(self) -> bool:
         """Then no write may be refused as uncertain, and every ticket gets its refund in the end."""
         fails = self.reads_fail or self.partial_writes or self.store_fails
+        if self.total:  # with several writes at a time, a number does not always say whose it was
+            return not fails and self.works == 1 and self.allowed == 1
         return self.read_back and self.named and not fails
+
+    def order(self, work: int) -> str:
+        return f"order-{work % self.orders + 1}"
 
     def asked(self, amount: int) -> int:
         if not self.other_amounts:
@@ -156,7 +166,8 @@ class World:
         self.decisions: list[str] = []
         self.crashes = 0
         self.tool = refund_tool(
-            read_back=kind.read_back,
+            read_back=kind.read_back and not kind.total,
+            total=Total("refunded", SETTLE_MS, OtherWriters.NONE, 1, "amount_minor") if kind.total else None,
             effect_id_field="refund_id" if kind.named else None,
             output_schema={"type": "object", "required": ["refund_id"]},
         )
@@ -279,6 +290,9 @@ class World:
             if e.order == identity["order_id"] and e.visible_at <= self.now
         ]
 
+    def read_total(self, _: Any) -> FoundTotal:
+        return FoundTotal(7.5 + sum(e.amount for e in self.effects if e.visible_at <= self.now))
+
     # --- Callers ---
 
     def context(self, caller: Caller) -> RunContext:
@@ -323,7 +337,12 @@ class World:
             clock=lambda: self.clock() + process.clock_zero,
         )
         arguments = {"order_id": caller.order, "amount_minor": caller.amount, "note": caller.call_id}
-        tool = Tool(self.tool, lambda **_: None, self.read_back if self.kind.read_back else None)
+        tool = Tool(
+            self.tool,
+            lambda **_: None,
+            self.read_back if self.tool.read_back else None,
+            read_total=self.read_total if self.kind.total else None,
+        )
         invocation = Invocation(self.context(caller), tool, caller.call_id, arguments, lambda: None)
         self.note(f"{caller.call_id} of {caller.work}: {caller.order} {caller.amount}")
         caller.flow = shield.handle(invocation)
@@ -385,14 +404,15 @@ class World:
         excuse = True
         if body.decision is Decision.REFUSE_UNCERTAIN:
             partial = any(e.amount % 10 and e.lands_at <= self.now for e in self.effects)
-            excuse = not self.kind.read_back or not self.kind.named or self.read_failed or partial
+            no_records = not self.kind.read_back or not self.kind.named or self.kind.total
+            excuse = no_records and not self.kind.can_always_tell or self.read_failed or partial
             # If the process died after such a claim, it is not known when it had looked, and an effect
             # of another ticket from that time can look like one with an id that is used again.
             excuse = excuse or body.ran_as in self.late_claims
         elif body.decision is Decision.REFUSE_CONFLICT:
             excuse = self.kind.other_amounts
         elif body.decision is Decision.REFUSE_DONE:
-            excuse = False  # every result here can be stored and rebuilt
+            excuse = self.kind.total  # else every result here can be stored and rebuilt
         elif body.decision is Decision.SHIELD_FAILED:
             excuse = self.store_failed
         if not excuse:
@@ -408,9 +428,14 @@ class World:
         return out
 
     def check_ledger(self) -> None:
-        """Equal refunds of two tickets cannot be told apart from outside, so with several tickets the
-        ledger is held against the slots of all of them."""
-        slots = [slot for slot in self.slots("order-1") if slot.state is not ActionState.FAILED]
+        for number in range(self.kind.orders):
+            self.check_order(self.kind.order(number))
+
+    def check_order(self, order: str) -> None:
+        """Equal refunds of two tickets for one order cannot be told apart from outside, so with several
+        tickets the ledger is held against the slots of all of them."""
+        effects = [effect for effect in self.effects if effect.order == order]
+        slots = [slot for slot in self.slots(order) if slot.state is not ActionState.FAILED]
         for work in range(self.kind.works):
             made = [e.amount for e in self.effects if e.work == f"ticket-{work}"]
             if self.kind.works == 1 and len(made) > self.kind.allowed:
@@ -419,11 +444,11 @@ class World:
                 # The first write of anything is let through, also when nobody asked for it.
                 if made.count(amount) > max(self.kind.asked(amount), 1):
                     self.problems.append(f"{amount} was refunded too often: {made}")
-        if len(self.effects) > len(slots):
-            self.problems.append(f"{len(self.effects)} effects of {len(slots)} permitted writes")
+        if len(effects) > len(slots):
+            self.problems.append(f"{len(effects)} effects of {len(slots)} permitted writes")
         done = [slot.effect_id for slot in slots if slot.state is ActionState.DONE]
         named = [effect_id for effect_id in done if effect_id is not None]
-        made = {e.effect_id for e in self.effects}
+        made = {e.effect_id for e in effects}
         if len(done) > len(made) or len(set(named)) != len(named) or not set(named) <= made:
             self.problems.append(f"the store counts {done} as done")
 
@@ -460,7 +485,8 @@ class Scenario:
 
     def _caller(self, rng: random.Random, kind: Kind, process: Process) -> Caller:
         amount = rng.choice((5_000, 5_000, 3_000, 4_000)) if kind.other_amounts else 5_000
-        return Caller(process, f"ticket-{rng.randrange(kind.works)}", "order-1", amount, rng.randint(1, 3))
+        work = rng.randrange(kind.works)
+        return Caller(process, f"ticket-{work}", kind.order(work), amount, rng.randint(1, 3))
 
     def _crash_and_restart(self, rng: random.Random, world: World, callers: list[Caller]) -> None:
         old = rng.choice(callers)
@@ -501,14 +527,15 @@ class Scenario:
         amounts = [amount for amount in (5_000, 3_000) if kind.other_amounts or amount == 5_000]
         for work in works:
             for amount in amounts:
+                order = next(caller.order for caller in callers if caller.work == work)
                 there = [e for e in world.effects if e.amount == amount]
                 missing = kind.asked(amount) - (len(there) if len(works) == 1 else 0)
                 for _ in range(missing):
                     before = len(world.answers)
                     seen = {effect.effect_id for effect in world.effects}
-                    world.call(Caller(Process(), work, "order-1", amount, 1))
+                    world.call(Caller(Process(), work, order, amount, 1))
                     self._drain(world)
-                    if not kind.can_always_tell or not fits:
+                    if not kind.can_always_tell or not fits or kind.total:
                         continue
                     if len(world.answers) == before:
                         world.problems.append(f"{work} did not get {amount}")
@@ -540,4 +567,6 @@ def random_kind(rng: random.Random) -> Kind:
         partial_writes=rng.random() < 0.2,
         other_amounts=rng.random() < 0.3,
         named=rng.random() < 0.8,
+        total=rng.random() < 0.25,
+        orders=rng.choice((1, 1, 2)),
     )
