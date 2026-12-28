@@ -11,6 +11,7 @@ import os
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent import futures
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
@@ -51,6 +52,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger("plotarmor")
 
 T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class _Running:
+    """A call that has not ended, and the thread that it is on."""
+
+    call_id: str
+    thread: int
+    done: futures.Future[None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +129,7 @@ class Run:
         definitions = tuple(tool.definition for tool in tools.values())
         self._defined = {tool.name: [tool] for tool in definitions}
         self._log = StoredRunLog(events, patience, _without_secrets(context, definitions), definitions)
+        self._running: dict[str, _Running] = {}
         self._call_ids: dict[str, str] = {}  # by the id that the model gave the call
         self._outer: Token[Run | None] | None = None
         self._state = "new"
@@ -170,12 +181,28 @@ class Run:
         if self._state != "started":
             return
         outcome = RunOutcome(outcome)
+        held = self._close()
+        me = threading.get_ident()  # a call on this thread is a task that cannot go on before we return
+        futures.wait([call.done for call in held if call.thread != me], self._log.patience)
+        self._store_end(outcome, reason, held)
+
+    def _close(self) -> list[_Running]:
+        """No more calls belong to the run. Returns those that a planned fault held until now, and
+        that end now: their threads must not stay behind."""
         with self._read_lock:
             self._state = "ended"
         if self._outer is not None:
             _reset(_active, self._outer)
-        unfired = () if self._faults is None else self._faults.finish().unfired
-        self._log.end(outcome, reason, unfired)
+        if self._faults is None:
+            return []
+        with self._read_lock:
+            held = [self._running[call_id] for call_id in self._faults.hanging if call_id in self._running]
+        self._faults.finish()
+        return held
+
+    def _store_end(self, outcome: RunOutcome, reason: str, held: list[_Running]) -> None:
+        unfired = () if self._faults is None else self._faults.report().unfired
+        self._log.end(outcome, reason, unfired, [call.call_id for call in held if not call.done.done()])
 
     async def __aenter__(self) -> Self:
         """Like `with`, and it also waits for an async `read_back`."""
@@ -198,7 +225,15 @@ class Run:
     ) -> None:
         if self._reader is not None:
             self._reader.cancel()
-        self.end(*_outcome(error))
+        if self._state != "started":
+            return
+        held = self._close()
+        try:
+            if held:
+                ends = [asyncio.wrap_future(call.done) for call in held]
+                await asyncio.wait(ends, timeout=self._log.patience)
+        finally:
+            self._store_end(*_outcome(error), held)
 
     def __enter__(self) -> Self:
         for name in self._to_read:
@@ -458,9 +493,16 @@ class OneCall:
     def __enter__(self) -> tuple[Run, Invocation]:
         # What the program said is about this call, and not about those that the tool makes itself.
         self._tokens = _call_id.set(self._call.call_id), _about.set(None)
+        if self._run._faults is not None:
+            running = _Running(self._call.call_id, threading.get_ident(), futures.Future())
+            with self._run._read_lock:
+                self._run._running[running.call_id] = running
         return self._run, self._call
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
+        if self._run._faults is not None:
+            with self._run._read_lock:
+                self._run._running.pop(self._call.call_id).done.set_result(None)
         _reset(_call_id, self._tokens[0])
         _reset(_about, self._tokens[1])
         if self._own:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Iterable
 
 from plotarmor.interfaces import EventStore
 from plotarmor.runtime.patience import Job, Overdue, Patience
@@ -18,6 +19,7 @@ from plotarmor.schema import (
     RunOutcome,
     RunStarted,
     ToolDef,
+    ToolResult,
 )
 
 logger = logging.getLogger("plotarmor")
@@ -46,6 +48,7 @@ class StoredRunLog:
         self._tried = False  # to store the start
         self._taken = False  # the run id belongs to another run
         self._warned = False
+        self._left: frozenset[str] = frozenset()  # calls that had not ended when the run did
 
     @property
     def patience(self) -> float:
@@ -64,10 +67,21 @@ class StoredRunLog:
 
     def record(self, body: Body) -> bool:
         with self._lock:
+            if isinstance(body, ToolResult) and body.call_id in self._left:
+                return False
             return self._record(body)
 
-    def end(self, outcome: RunOutcome, reason: str = "", unfired: tuple[FaultSpec, ...] = ()) -> bool:
+    def end(
+        self,
+        outcome: RunOutcome,
+        reason: str = "",
+        unfired: tuple[FaultSpec, ...] = (),
+        left: Iterable[str] = (),
+    ) -> bool:
+        """`left` are calls that a planned fault held until now. They never ended during the run, so
+        what they give later is not recorded."""
         with self._lock:
+            self._left = frozenset(left)
             self._settle()
             if self._doubt is not None and self._stored(self._doubt):
                 self._found_doubt()

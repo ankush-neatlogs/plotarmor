@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import subprocess
+import sys
+import threading
+from pathlib import Path
 from typing import Any
 
 from plotarmor.faults import FaultPlanError
-from plotarmor.schema import FaultKind, FaultPlan, FaultSpec
+from plotarmor.interfaces import ToolTimeout
+from plotarmor.schema import FaultKind, FaultPlan, FaultSpec, ResultStatus
 from tests.runtime_support import RuntimeCase
 
 SCHEMA = {"type": "object", "properties": {"key": {"type": "string"}, "note": {"type": "string"}}}
@@ -77,3 +83,88 @@ class FaultRunTest(RuntimeCase):
         with self.armor.run() as run:
             run.restart("write")
             run.renew_auth("write")
+
+
+class NeverReturnsTest(RuntimeCase):
+    """The agent gives up. The end of the run ends the call, so no thread and no task stays behind."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.armor = self.make(plane="build", synthetic=True, store_timeout=10.0)
+        self.plan = plan(FaultKind.NEVER_RETURNS, "read")
+
+    def read(self, **_: Any) -> str:
+        self.fail("the tool ran")
+
+    def test_a_sync_tool_on_a_worker_thread(self) -> None:
+        read = self.armor.tool(self.read, name="read", side_effect="read")
+        got: list[BaseException] = []
+
+        def agent() -> None:
+            try:
+                read(key="a")
+            except ToolTimeout as error:
+                got.append(error)
+
+        with self.armor.run(faults=self.plan) as run:
+            worker = threading.Thread(target=run.bind(agent))
+            worker.start()
+            worker.join(0.05)
+            self.assertTrue(worker.is_alive())
+        worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(got), 1)
+        self.assertEqual(self.kinds(), ["run_started", "tool_call", "fault_applied", "tool_result", "run_ended"])
+        self.assertIs(self.bodies("tool_result")[0].status, ResultStatus.TIMEOUT)
+
+    def test_the_interpreter_can_exit(self) -> None:
+        code = """
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from plotarmor.runtime import Armor
+from plotarmor.schema import FaultKind, FaultPlan, FaultSpec
+from tests.runtime_support import MemoryEvents
+armor = Armor("agent", "1", events=MemoryEvents(), plane="build")
+read = armor.tool(lambda: 1, name="read", side_effect="read")
+pool = ThreadPoolExecutor(1)
+with armor.run(faults=FaultPlan(1, (FaultSpec("f", FaultKind.NEVER_RETURNS, "read"),))) as run:
+    try:
+        pool.submit(run.bind(read)).result(0.05)
+    except TimeoutError:
+        print("gave up")
+"""
+        root = Path(__file__).parent.parent
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=root
+        )
+        self.assertEqual((done.stdout, done.stderr, done.returncode), ("gave up\n", "", 0))
+
+    def test_a_task_that_the_agent_leaves_behind(self) -> None:
+        async def later() -> str:
+            return self.read()
+
+        read = self.armor.tool(later, name="read", side_effect="read")
+
+        async def agent(waits: bool) -> str:
+            run = self.armor.run(faults=self.plan)
+            if waits:
+                async with run:
+                    task = asyncio.create_task(read())
+                    await asyncio.wait([task], timeout=0.01)
+            else:
+                with run:
+                    task = asyncio.create_task(read())
+                    await asyncio.wait([task], timeout=0.01)
+            with self.assertRaises(ToolTimeout):
+                await task
+            return run.id
+
+        start = ["run_started", "tool_call", "fault_applied"]
+        self.assertEqual(self.kinds(asyncio.run(agent(True))), [*start, "tool_result", "run_ended"])
+        # Nobody can wait for the task here. The call never ended during the run, and the record says so.
+        self.assertEqual(self.kinds(asyncio.run(agent(False))), [*start, "run_ended"])
+
+    def test_an_agent_with_one_thread(self) -> None:
+        read = self.armor.tool(self.read, name="read", side_effect="read")
+        with self.armor.run(faults=plan(FaultKind.NEVER_RETURNS, "read", settings={"wait_ms": 10})):
+            with self.assertRaises(ToolTimeout):
+                read(key="a")

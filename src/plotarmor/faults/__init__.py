@@ -133,11 +133,12 @@ def _tell(future: Future[Any], value: Any) -> bool:
     return True
 
 
-def _wait(future: Future[Any]) -> Generator[Do, Any, None]:
-    """Wait in the way of the caller: an async tool awaits, and a sync one blocks its own thread."""
+def _wait(future: Future[Any], seconds: float | None = None) -> Generator[Do, Any, None]:
+    """Wait in the way of the caller: an async tool awaits, and a sync one blocks its own thread.
+    Raises TimeoutError after `seconds`."""
 
     async def wait() -> None:
-        await asyncio.wrap_future(future)
+        await asyncio.wait_for(asyncio.wrap_future(future), seconds)
 
     if _on_event_loop():
         try:
@@ -145,7 +146,7 @@ def _wait(future: Future[Any]) -> Generator[Do, Any, None]:
             return
         except TypeError:
             pass  # a sync tool that was called on the thread of an event loop
-    yield Do(future.result)
+    yield Do(future.result, (seconds,))
 
 
 def _on_event_loop() -> bool:
@@ -318,6 +319,8 @@ def _planned(fault_id: str, fault: FaultKind, tool: ToolDef) -> FaultSpec:
         settings["delay_ms"] = max(1, min(100, (tool.timeout_ms or 1_000) // 2))
     if fault is FaultKind.RATE_LIMIT:
         settings["retry_after_ms"] = 1_000
+    if fault is FaultKind.NEVER_RETURNS:  # so that no plan can hold an agent for ever
+        settings["wait_ms"] = 1_000
     on_call = 2 if fault is FaultKind.STALE_RESULT else 1
     return FaultSpec(fault_id, fault, tool.name, on_call, 2 if fault is FaultKind.OUT_OF_ORDER else 1, settings)
 
@@ -342,6 +345,8 @@ class FaultLayer:
         self._results: dict[str, list[tuple[str, Any]]] = {}
         # Tools that stay broken until the program repairs them, with the fault and the call that did it.
         self._broken: dict[str, tuple[FaultSpec, str]] = {}
+        self._hanging: dict[str, Future[None]] = {}  # by call
+        self._over = False
         self._open: dict[tuple[str, int], _Side] = {}  # calls that run and may still get a partner
         self._handlers: dict[FaultKind, Callable[[FaultSpec, Invocation, int], Flow]] = {
             **dict.fromkeys(_HIDDEN, self._hide),
@@ -388,8 +393,20 @@ class FaultLayer:
         return FaultReport(applied, tuple(spec for spec in self.plan.faults if spec.fault_id not in fired))
 
     def finish(self) -> FaultReport:
-        """The run is over. Call it at the end: `Run` does."""
+        """The run is over. This also ends every call that `never_returns` holds, or its thread would
+        stay behind. `Run` calls it. Without a `Run`, call it yourself."""
+        with self._lock:
+            self._over = True
+            hanging = list(self._hanging.values())
+        for over in hanging:
+            _tell(over, None)
         return self.report()
+
+    @property
+    def hanging(self) -> tuple[str, ...]:
+        """The ids of the calls that `never_returns` holds now."""
+        with self._lock:
+            return tuple(self._hanging)
 
     def handle(self, call: Invocation) -> Flow:
         name = call.tool.definition.name
@@ -502,9 +519,23 @@ class FaultLayer:
         yield Do(sleeper, (seconds,))
 
     def _never_returns(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        self._mark(spec, call, 0, {"hidden": "result", "state": "never_returns"})
-        while True:
-            yield Sleep(0.01)
+        """The call hangs until the caller cancels it, the run ends, or `wait_ms` has passed. The last
+        is for an agent that has one thread: nobody could end its run."""
+        over: Future[None] = Future()
+        with self._lock:
+            if self._over:
+                over.set_result(None)
+            self._hanging[call.call_id] = over
+        self._mark(spec, call, 0, {"hidden": "tool", "state": "never_returns"})
+        wait_ms = spec.settings.get("wait_ms")
+        try:
+            yield from _wait(over, None if wait_ms is None else wait_ms / 1_000)
+        except TimeoutError:
+            pass
+        finally:
+            with self._lock:
+                self._hanging.pop(call.call_id, None)
+        raise _error(spec, call.tool.definition.name)
 
     def _slow(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
         delay_ms = spec.settings.get("delay_ms", 100)
