@@ -180,6 +180,9 @@ def _is_cut(calls: Calls, call_id: str, effects: list[dict[str, Any]] | None) ->
     sent, cut = _fields(call.arguments)
     if call.arguments.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON) or cut & known.keys():
         return True
+    # The referee knows one type for each argument, so it would call an allowed null wrong.
+    if any(value is None for value in sent.values()):
+        return True
     # The referee refuses every argument that is not listed. An open schema allows it.
     if sent.keys() - known.keys() and tool.input_schema.get("additionalProperties", True) is not False:
         return True
@@ -208,14 +211,21 @@ def _tool(tool: ToolDef) -> dict[str, Any] | None:
 
 
 def _type(schema: Any) -> str | None:
+    """The one type of an argument besides null, or None if the schema does not name one."""
     if not isinstance(schema, Mapping):
         return None
-    kind = schema.get("type")
-    if kind is None and schema.get("enum"):
-        names = {bool: "boolean", int: "integer", str: "string"}
-        kinds = {names.get(type(value)) for value in schema["enum"]}
-        kind = kinds.pop() if len(kinds) == 1 else None
-    return kind if isinstance(kind, str) else None
+    options = schema.get("anyOf") or [schema]
+    kinds: set[str | None] = set()
+    for option in options:
+        kind = option.get("type")
+        if kind is None and option.get("enum"):
+            names = {bool: "boolean", int: "integer", str: "string"}
+            kinds |= {names.get(type(value)) for value in option["enum"]}
+        else:
+            kinds |= {kind} if isinstance(kind, str) or kind is None else set(kind)
+    if len(kinds) > 1:
+        kinds.discard("null")
+    return kinds.pop() if len(kinds) == 1 else None
 
 
 # --- The rest ----------------------------------------------------------------------------------------

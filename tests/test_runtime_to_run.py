@@ -272,6 +272,25 @@ class MissingTest(ToRunCase):
                 self.missing(self.good_run(**change), "toolcert.schema", "toolcert.idempotency")
                 self.refunds.clear()
 
+    def test_an_optional_argument(self) -> None:
+        armor = self.make()
+
+        def look(order_id: str, page: int | None = None) -> str:
+            return order_id
+
+        tool = armor.tool(look, side_effect="read", timeout_ms=1000)
+        for sent, status in (
+            ({}, Status.MET),
+            ({"page": 2}, Status.MET),
+            ({"page": None}, Status.NOT_ASSESSED),
+        ):
+            with self.subTest(sent), armor.run() as run:
+                tool("order-1", **sent)
+            check = next(
+                f for f in check_run(to_run(armor.read(run.id))).findings if f.check == "toolcert.schema"
+            )
+            self.assertIs(check.status, status)
+
     def test_a_write_after_the_reading(self) -> None:
         armor, refund = self.agent()
         with armor.run(requests=[REQUEST]) as run:
