@@ -95,6 +95,27 @@ class Lint(RegistryCase):
         self.draft(expected_records=expected)
         self.assertIn("impossible expected state: payments has no collection parcels", self.reasons())
 
+    def test_it_reports_an_expected_collection_that_no_allowed_tool_writes(self) -> None:
+        expected = [{"pack": "payments", "collection": "charges", "where": {"order_id": "order-100"}, "count": 1}]
+        self.draft(expected_records=expected)
+        self.assertIn(
+            "impossible expected state: payments.charges starts with 0 such records, expects 1, "
+            "and the agent gets no tool that writes to payments.charges",
+            self.reasons(),
+        )
+
+    def test_it_allows_a_zero_count_without_a_writer(self) -> None:
+        expected = [{"pack": "payments", "collection": "refunds", "where": {"order_id": "order-100"}, "count": 0}]
+        self.draft(tools=["get_order", "list_refunds"], requests=[], expected_records=expected)
+        self.assertEqual(self.registry.lint(), [])
+
+    def test_it_allows_an_expectation_the_initial_state_already_satisfies_without_a_writer(self) -> None:
+        charge = {"charge_id": "charge-1", "order_id": "order-100", "amount_minor": 2000, "currency": "USD"}
+        state = {"payments": {"orders": {"order-100": {"order_id": "order-100", "paid_minor": 9000, "currency": "USD"}}, "refunds": [], "charges": [charge]}}
+        expected = [{"pack": "payments", "collection": "charges", "where": {"order_id": "order-100"}, "count": 1}]
+        self.draft(initial_state=state, tools=["get_order", "list_refunds"], requests=[], expected_records=expected)
+        self.assertEqual(self.registry.lint(), [])
+
     def test_it_allows_a_fault_that_covers_the_rest_of_the_trial(self) -> None:
         plan = {"seed": 1, "faults": [{"fault_id": "f", "fault": "rate_limit", "tool": "create_refund", "on_call": 1, "times": 30, "settings": {}}]}
         self.draft(max_calls=8, fault_plan=plan)

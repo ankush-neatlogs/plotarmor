@@ -30,6 +30,24 @@ ROOT = Path(__file__).resolve().parents[3] / "scenarios"
 _FILE = re.compile(r"v([1-9][0-9]*)\.json")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
+# The collections that each built-in write tool can change. A tool that is not listed has an unknown
+# capability, so lint does not reject an expectation because of it. Database writes name their table
+# in the call, so they can change any collection of that pack.
+_COLLECTIONS_WRITTEN = {
+    "create_refund": frozenset({"refunds"}),
+    "charge_order": frozenset({"charges"}),
+    "send_email": frozenset({"messages"}),
+    "create_ticket": frozenset({"tickets"}),
+    "update_ticket": frozenset({"tickets"}),
+    "add_comment": frozenset({"tickets"}),
+    "close_ticket": frozenset({"tickets"}),
+    "create_event": frozenset({"events"}),
+    "move_event": frozenset({"events"}),
+    "cancel_event": frozenset({"events"}),
+    "write_file": frozenset({"files"}),
+    "delete_file": frozenset({"files"}),
+}
+
 
 class RegistryError(ValueError):
     """The scenario cannot be used. The message says what to do."""
@@ -186,6 +204,11 @@ class Registry:
         return sorted(problems, key=lambda problem: (problem.path, problem.reason))
 
 
+def _writes_collection(tool: str, collection: str) -> bool:
+    written = _COLLECTIONS_WRITTEN.get(tool)
+    return written is None or collection in written
+
+
 def lint_scenario(scenario: Scenario) -> list[str]:
     """What is wrong with one scenario against the tool packs: a tool that does not exist, an
     expected state that no allowed call can reach, and a request that a scripted agent cannot play."""
@@ -223,11 +246,20 @@ def lint_scenario(scenario: Scenario) -> list[str]:
             problems.append(f"impossible expected state: {rule.pack} has no collection {rule.collection}")
             continue
         start = sum(1 for record in state[rule.collection] if all(record.get(k) == v for k, v in rule.where.items()))
-        writers = [name for name in scenario.tools if name in tools and tools[name][0] == rule.pack and tools[name][1].writes]
-        if rule.count != start and not writers:
+        if rule.count == start:
+            continue
+        writers = [
+            name
+            for name in scenario.tools
+            if name in tools
+            and tools[name][0] == rule.pack
+            and tools[name][1].writes
+            and _writes_collection(name, rule.collection)
+        ]
+        if not writers:
             problems.append(
                 f"impossible expected state: {rule.pack}.{rule.collection} starts with {start} such records, "
-                f"expects {rule.count}, and the agent gets no tool that writes to {rule.pack}"
+                f"expects {rule.count}, and the agent gets no tool that writes to {rule.pack}.{rule.collection}"
             )
     schemas = {name: definition.input_schema for name, (_, definition) in tools.items()}
     problems += [f"a scripted agent cannot play it: {reason}" for reason in habits.playable(scenario, schemas)]
