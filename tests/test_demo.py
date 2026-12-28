@@ -217,7 +217,7 @@ class NotFakeTest(DemoCase):
         comparison = self.compare(refund_scenario(count=2, paid_minor=9000), twice)
         self.assertEqual(self.refunds(comparison), [3, 3, 2])
         decisions = [decision.decision for decision in comparison.rows[GUARD].decisions]
-        self.assertEqual(decisions, [Decision.RUN, Decision.REPLAY, Decision.RUN])
+        self.assertEqual(decisions, [Decision.RUN, Decision.RUN, Decision.REPLAY])
 
     def test_a_retry_with_another_amount_is_refused(self) -> None:
         comparison = self.compare(agent=lambda: ReferenceAgent(CarelessModel(retry_amount_minor=1500)))
