@@ -3,8 +3,10 @@
     python -m plotarmor.service migrate      # as the owner of the database: PLOTARMOR_ADMIN_DATABASE_URL
     python -m plotarmor.service create-key --organization acme --project support --scopes ingest,read
     python -m plotarmor.service serve        # as plotarmor_service: PLOTARMOR_DATABASE_URL
+    python -m plotarmor.service setup --organization acme --project support    # the first two together
 
-A password or a key is never an argument, because other users of the machine can read those.
+A password or a key is never an argument, because other users of the machine can read those. Each
+setting can come from a file instead, named in PLOTARMOR_..._FILE, as a container gets its secrets.
 """
 
 from __future__ import annotations
@@ -44,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
     key.add_argument("--label", default="", help="what the key is for")
     key.add_argument("--if-none", action="store_true", help="do nothing if the project has a key already")
 
+    first = commands.add_parser("setup", help="migrate, and make a key if the project has none")
+    first.add_argument("--organization", required=True)
+    first.add_argument("--project", required=True)
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -51,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
             return _serve(args.host, args.port)
         if args.command == "migrate":
             return _migrate(args.to)
+        if args.command == "setup":
+            return _migrate(None) or _create_key(args.organization, args.project, "ingest,read", "first", True)
         return _create_key(args.organization, args.project, args.scopes, args.label, args.if_none)
     except (StorageError, ValueError) as exc:
         print(f"plotarmor: {exc}", file=sys.stderr)

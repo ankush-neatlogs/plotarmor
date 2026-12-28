@@ -1,0 +1,79 @@
+# PlotArmor for a team on one machine: Postgres and the service. docs/service.md has the steps.
+#
+#   docker compose up --detach --wait
+#   docker compose logs setup          # the key of the first project, shown once
+#
+# The service listens on this machine only, on port 8080, or on PLOTARMOR_PORT. Postgres is reachable
+# by the service alone. The passwords of the database are made up at the first start and kept in the
+# volume `secrets`. No password is in this file or in the environment.
+name: plotarmor
+
+services:
+  secrets:
+    image: postgres:16-alpine
+    network_mode: none
+    volumes: [secrets:/secrets]
+    entrypoint: ["sh", "-eu", "-c"]
+    command:
+      - |
+        cd /secrets
+        if [ ! -s service_url ]; then
+          admin=$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          service=$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          printf %s "$$admin" > admin_password
+          printf %s "$$service" > service_password
+          printf 'postgresql://postgres:%s@db:5432/plotarmor' "$$admin" > admin_url
+          printf 'postgresql://plotarmor_service:%s@db:5432/plotarmor' "$$service" > service_url
+        fi
+        chmod 444 admin_password service_password admin_url service_url
+
+  db:
+    image: postgres:16-alpine
+    depends_on:
+      secrets: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_DB: plotarmor
+      POSTGRES_PASSWORD_FILE: /secrets/admin_password
+    volumes:
+      - data:/var/lib/postgresql/data
+      - secrets:/secrets:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=postgres", "--dbname=plotarmor"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # Migrates the database, lets the service log in, and makes a key for the first project if it has none.
+  setup:
+    build: .
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      PLOTARMOR_ADMIN_DATABASE_URL_FILE: /secrets/admin_url
+      PLOTARMOR_DATABASE_URL_FILE: /secrets/service_url
+      PLOTARMOR_SERVICE_PASSWORD_FILE: /secrets/service_password
+    volumes: [secrets:/secrets:ro]
+    command: ["setup", "--organization", "${PLOTARMOR_ORGANIZATION:-local}", "--project", "${PLOTARMOR_PROJECT:-default}"]
+
+  api:
+    build: .
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    environment:
+      PLOTARMOR_DATABASE_URL_FILE: /secrets/service_url
+    volumes: [secrets:/secrets:ro]
+    ports: ["127.0.0.1:${PLOTARMOR_PORT:-8080}:8080"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  data:
+  secrets:
