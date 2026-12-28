@@ -173,6 +173,44 @@ class StartingALiveRun(LiveCase):
         self.assertFalse(any((self.root / name).exists() for name in "abcde"))
 
 
+class AServerThatKeepsToNoOutputLimit(LiveCase):
+    """The `responses` style: no limit is sent, so the cap counts the most that the model can write."""
+
+    def responses(self, *extra: str) -> tuple[int, str, str]:
+        return bench(
+            "--suite", "small", "--scenarios", str(self.scenarios), "--out", str(self.root / "run"), "--repeats", "1", "--jobs", "2", "--model", "fake-model",
+            "--model-api", "responses", "--model-url", self.provider.url, "--cap-usd", "1.00", "--prices", str(self.prices), *extra,
+        )  # fmt: skip
+
+    def test_it_needs_the_name_of_the_key_and_the_most_that_the_model_can_write(self) -> None:
+        code, _, errors = self.responses()
+        self.assertEqual(code, 2)
+        self.assertIn("name the variable that holds the key with --key-env", errors)
+        code, _, errors = self.responses("--key-env", "")
+        self.assertEqual(code, 2)
+        self.assertIn("the cap must count the most that fake-model can write in one answer", errors)
+        self.assertEqual(self.provider.requests, 0)
+        self.assertFalse((self.root / "run").exists())
+
+    def test_the_most_comes_from_the_price_file_or_the_option_and_no_limit_is_sent(self) -> None:
+        code, text, errors = self.responses("--key-env", "", "--max-output-tokens", "9000", "--estimate")
+        self.assertEqual((code, errors, self.provider.requests), (0, "", 0))
+        self.assertIn("Estimate: 4 trials", text)
+        with_most = {**PRICES.to_dict(), "max_output_tokens": {"fake-model": 128000}}
+        self.prices.write_text(json.dumps(with_most), encoding="utf-8")
+        args = command._parser().parse_args(
+            ["run", "--model", "fake-model", "--model-api", "responses", "--model-url", self.provider.url, "--key-env", "", "--cap-usd", "1", "--prices", str(self.prices), "--timeout-s", "300", "--total-timeout-s", "1800"]
+        )  # fmt: skip
+        build, _, said, most = command._live(args)
+        self.assertEqual(most, 128000)
+        self.assertIn("not sent: this server keeps to none, and the cap counts the model's most for each request", said["output_limit"])
+        budget = Budget(1_000_000, PRICES)
+        agent = build(budget)[0].build(None, self.root)  # type: ignore[arg-type]
+        self.assertEqual(agent.version().model, "fake-model")
+        # One request sets aside the whole 128000 tokens of output, for each attempt that may be made.
+        self.assertGreater(budget.most("fake-model", 100, most, 4), 4 * 128000)
+
+
 class ALiveRun(LiveCase):
     def test_every_answer_is_recorded_and_the_cost_is_counted_from_the_price_table(self) -> None:
         code, text, errors = self.live("run")
