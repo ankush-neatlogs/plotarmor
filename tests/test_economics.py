@@ -7,12 +7,15 @@ from pathlib import Path
 
 from plotarmor.contract import ContractError, Run
 from plotarmor.economics import (
+    BudgetState,
     EconomicsSummary,
     InfrastructureCost,
     InfrastructureRule,
     PriceSchedule,
     RunCost,
     allocate_infrastructure,
+    budget_state,
+    evaluate_budgets,
     known_run_costs,
     load_price_schedule,
     load_synthetic_prices,
@@ -518,6 +521,69 @@ class InfrastructureTest(unittest.TestCase):
         self.assertEqual(summary.cost_per_success_microusd, 51250)
         with self.assertRaises(ContractError):
             summarize([], infrastructure=InfrastructureCost(9000))
+
+
+class BudgetTest(unittest.TestCase):
+    def test_state_boundaries_without_floats(self) -> None:
+        cases = [
+            ((0, 100), BudgetState.UNDER),
+            ((79, 100), BudgetState.UNDER),
+            ((80, 100), BudgetState.NEAR),
+            ((100, 100), BudgetState.NEAR),
+            ((101, 100), BudgetState.OVER),
+            ((0, 0), BudgetState.UNDER),
+            ((1, 0), BudgetState.OVER),
+            ((None, 100), BudgetState.UNKNOWN),
+            ((50, None), BudgetState.UNKNOWN),
+        ]
+        for (spend, limit), expected in cases:
+            with self.subTest(spend=spend, limit=limit):
+                self.assertEqual(budget_state(spend, limit), expected)
+        self.assertEqual(budget_state(100, 100, lower_bound=True), BudgetState.UNKNOWN)
+        self.assertEqual(budget_state(101, 100, lower_bound=True), BudgetState.OVER)
+        for args in ((-1, 100), (1.5, 100), (10, -1), (True, 100)):
+            with self.subTest(args=args):
+                with self.assertRaises(ContractError):
+                    budget_state(*args)
+
+    def test_run_and_window_states_for_a_window(self) -> None:
+        runs = [load_sample(name) for name in ("refund-recovered", "refund-duplicate", "refund-over-budget")]
+        report = evaluate_budgets(summarize(runs), per_run_limit_microusd=50000, window_limit_microusd=110000)
+        self.assertEqual(
+            report.per_run_states,
+            (
+                ("run-refund-duplicate", BudgetState.UNDER),
+                ("run-refund-over-budget", BudgetState.OVER),
+                ("run-refund-recovered", BudgetState.UNDER),
+            ),
+        )
+        self.assertEqual(report.per_run, BudgetState.OVER)
+        self.assertEqual(report.window, BudgetState.NEAR)
+        unknown = evaluate_budgets(summarize(runs))
+        self.assertEqual(unknown.per_run, BudgetState.UNKNOWN)
+        self.assertEqual(unknown.window, BudgetState.UNKNOWN)
+
+    def test_unknown_cost_is_unknown_unless_the_lower_bound_is_already_over(self) -> None:
+        data = run_dict()
+        data["usage"] = None
+        mixed = summarize([load_sample("refund-recovered"), Run.from_dict(data)])
+        self.assertTrue(mixed.total_is_lower_bound)
+        report = evaluate_budgets(mixed, per_run_limit_microusd=50000, window_limit_microusd=50000)
+        self.assertEqual(report.per_run_states, (
+            ("run-clean", BudgetState.UNKNOWN),
+            ("run-refund-recovered", BudgetState.UNDER),
+        ))
+        self.assertEqual(report.per_run, BudgetState.UNKNOWN)
+        self.assertEqual(report.window, BudgetState.UNKNOWN)
+        over = evaluate_budgets(mixed, window_limit_microusd=10000)
+        self.assertEqual(over.window, BudgetState.OVER)
+
+    def test_empty_window_has_no_spend(self) -> None:
+        empty = summarize([])
+        report = evaluate_budgets(empty, per_run_limit_microusd=100, window_limit_microusd=100)
+        self.assertEqual(report.per_run, BudgetState.UNDER)
+        self.assertEqual(report.window, BudgetState.UNDER)
+        self.assertEqual(report.per_run_states, ())
 
 
 if __name__ == "__main__":

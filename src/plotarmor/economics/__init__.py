@@ -8,6 +8,12 @@ from plotarmor.economics.prices import (
     load_synthetic_prices,
     parse_price_schedule,
 )
+from plotarmor.economics.budgets import (
+    BudgetReport,
+    BudgetState,
+    budget_state,
+    evaluate_budgets,
+)
 from plotarmor.economics.infrastructure import (
     InfrastructureAllocation,
     InfrastructureCost,
@@ -25,6 +31,8 @@ from plotarmor.economics.usage import usage_from_events
 
 __all__ = [
     "SYNTHETIC_PRICES",
+    "BudgetReport",
+    "BudgetState",
     "EconomicsSummary",
     "InfrastructureAllocation",
     "InfrastructureCost",
@@ -33,6 +41,8 @@ __all__ = [
     "PriceSchedule",
     "RunCost",
     "allocate_infrastructure",
+    "budget_state",
+    "evaluate_budgets",
     "known_run_costs",
     "load_price_schedule",
     "load_synthetic_prices",
