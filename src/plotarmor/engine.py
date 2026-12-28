@@ -12,7 +12,7 @@ from typing import Any
 from plotarmor import __version__
 from plotarmor._actions import Matching, check_duplicates, check_outcome, match
 from plotarmor._common import SHOWN, Facts, Part, dollars, finding, names, same, show, unique
-from plotarmor._toolcert import check_tool
+from plotarmor._toolcert import check_tools
 from plotarmor.contract import (
     RESULT_SCHEMA,
     SCOPE_NOTE,
@@ -37,9 +37,7 @@ def check_run(run: Run) -> RunResult:
     """Check one recorded run. The same run always gives the same result."""
     facts = Facts(run)
     matching = match(facts)
-    findings: list[Finding] = []
-    for name in sorted(set(facts.tools) | {call.tool for call in run.calls}):
-        findings += check_tool(facts, name)
+    findings = check_tools(facts)
     duplicates, actions = check_duplicates(facts, matching)
     readback, conflicts = _check_readback(facts)
     claims, receipts = _check_claims(facts, conflicts)

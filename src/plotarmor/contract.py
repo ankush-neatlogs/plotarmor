@@ -84,7 +84,9 @@ JSON_TYPES = ("string", "integer", "number", "boolean", "object", "array", "null
 
 # Check name -> whether PASS needs it. A check that is not required can only cause WARN.
 CHECKS: dict[str, bool] = {
-    **{f"toolcert.{name}": True for name in TOOL_CHECKS},
+    # No version 1 run can test auth, pagination or rate limits. If PASS needed them, an owner could
+    # only avoid BLOCK by declaring that they do not apply, which is untrue for a real tool.
+    **{f"toolcert.{name}": name not in ("auth", "pagination", "rate_limits") for name in TOOL_CHECKS},
     "idempotency.no_duplicate_actions": True,
     "idempotency.readback": True,
     "receipts.final_claims": True,
@@ -92,7 +94,7 @@ CHECKS: dict[str, bool] = {
     "outcome.requested_effects": True,
     "economics.cost_per_success": False,
 }
-# Every result reports these once. toolcert checks are reported once per tool the run used.
+# Every result reports these once. toolcert checks are reported once per tool the run called.
 RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
 
 # Deeper data overflows the stack when it is copied or hashed.

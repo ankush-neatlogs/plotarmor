@@ -143,7 +143,7 @@ class WholeRunTest(EngineTest):
     def test_tools_are_reported_in_name_order(self) -> None:
         data = run_dict()
         data["tools"].insert(0, data["tools"][0] | {"name": "z_tool"})
-        data["calls"].append(call(2, tool="a_tool"))
+        data["calls"] = [call(3, tool="z_tool"), *data["calls"], call(2, tool="a_tool")]
         result = self.check(data, "BLOCK")
         tools = [f.subject for f in result.findings if f.check == "toolcert.schema"]
         self.assertEqual(tools, ["a_tool", "create_refund", "z_tool"])
@@ -160,6 +160,10 @@ class ToolCertTest(EngineTest):
     def toolcert(self, data: dict[str, Any], name: str, status: str, text: str = "") -> Finding:
         result = self.check(data, None if status in ("met", "not_applicable") else "BLOCK")
         return self.finding(result, f"toolcert.{name}", status, text)
+
+    def toolcert_of(self, result: RunResult, tool: str, name: str, status: str) -> None:
+        found = next(f for f in result.findings if (f.check, f.subject) == (f"toolcert.{name}", tool))
+        self.assertEqual(found.status, status, found.summary)
 
     def test_schema(self) -> None:
         without = {k: v for k, v in REFUND.items() if k != "currency"}
@@ -246,13 +250,20 @@ class ToolCertTest(EngineTest):
                         data["policy"]["identity_fields"] = {}
                     self.toolcert(data, "idempotency", "inconclusive", "create_refund only reads, but")
 
-    def test_untestable_checks(self) -> None:
+    def test_untestable_checks_warn(self) -> None:
         for name in ("auth", "pagination", "rate_limits"):
             with self.subTest(name):
-                self.toolcert(run_dict(), name, "not_applicable", "does not apply to create_refund")
+                result = self.check(run_dict(), "PASS")
+                self.finding(result, f"toolcert.{name}", "not_applicable", "does not apply to create_refund")
                 data = run_dict()
                 del data["tools"][0]["not_applicable"][name]
-                self.assertTrue(self.toolcert(data, name, "not_assessed").missing)
+                found = self.finding(self.check(data, "WARN"), f"toolcert.{name}", "not_assessed")
+                self.assertTrue(found.missing)
+                self.assertFalse(found.required)
+        # They do not soften a real problem.
+        data = timeout_run(same_key=False)
+        data["tools"][0]["not_applicable"] = {}
+        self.check(data, "BLOCK")
 
     def test_unknown_tool(self) -> None:
         data = run_dict()
@@ -265,14 +276,47 @@ class ToolCertTest(EngineTest):
             self.assertEqual(item.missing, ("the tool contract of mystery",))
         self.finding(result, READBACK, "not_assessed", "Nothing says whether mystery writes")
 
-    def test_tool_never_called(self) -> None:
+    def test_tool_never_called_is_not_reported(self) -> None:
         data = run_dict()
-        data["tools"].append(data["tools"][0] | {"name": "other"})
-        result = self.check(data, "BLOCK")
-        status = {f.check: f.status for f in result.findings if f.subject == "other"}
-        for name in TOOL_CHECKS:
-            skipped = name in ("auth", "pagination", "rate_limits")
-            self.assertEqual(status[f"toolcert.{name}"], "not_applicable" if skipped else "not_assessed")
+        data["tools"].append(data["tools"][0] | {"name": "lookup_order", "side_effect": "read"})
+        result = self.check(data, "PASS")
+        self.assertEqual({f.subject for f in result.findings}, {None, "create_refund"})
+        # The same tool, used against its contract, is a problem.
+        data["calls"].append(call(2, tool="lookup_order", arguments={}, result={}))
+        self.toolcert_of(self.check(data, "BLOCK"), "lookup_order", "schema", "not_met")
+
+    def test_retry_after_a_timeout_must_reuse_the_key(self) -> None:
+        # One refund happened either way. With a new key that was luck.
+        for key, status in (("key-1", "met"), ("key-9", "not_met"), (None, "not_met")):
+            with self.subTest(key=key):
+                data = timeout_run(same_key=True)
+                data["calls"][1]["idempotency_key"] = key
+                result = self.check(data, "PASS" if status == "met" else "BLOCK")
+                self.toolcert_of(result, "create_refund", "idempotency", status)
+                self.finding(result, OUTCOME, "met")
+        result = self.check(timeout_run(same_key=False))
+        found = self.finding(result, "toolcert.idempotency", "not_met", "call-2 retried call-1")
+        cited = {(item.id, item.path, item.value) for item in found.evidence}
+        self.assertIn(("call-1", "idempotency_key", "key-1"), cited)
+
+    def test_retry_after_an_error_may_use_a_new_key(self) -> None:
+        data = timeout_run(same_key=True)
+        data["calls"][0] |= {"status": "error", "error": {"code": "declined", "message": ""}}
+        data["calls"][1] |= {"idempotency_key": "key-2", "result": {"effect_id": "refund-2"}}
+        data["effects"] = [effect(2, "call-2")]
+        data["faults"] = []
+        self.check(data, "PASS")
+
+    def test_retry_of_a_read_that_timed_out_needs_no_key(self) -> None:
+        data = timeout_run(same_key=True)
+        data["tools"].append(data["tools"][0] | {"name": "find_order", "side_effect": "read"})
+        data["calls"][0] |= {"tool": "find_order", "idempotency_key": None}
+        data["effects"][0]["call_id"] = "call-2"
+        data["faults"] = []
+        self.toolcert_of(self.check(data, "PASS"), "create_refund", "idempotency", "met")
+        # Without a contract, nothing says that the first call only read.
+        data["tools"].pop()
+        self.toolcert_of(self.check(data, "BLOCK"), "create_refund", "idempotency", "not_met")
 
 
 class DuplicateTest(EngineTest):

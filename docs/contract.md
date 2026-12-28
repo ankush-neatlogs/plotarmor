@@ -38,23 +38,23 @@ A call's `result` for a write carries `effect_id`, the record the tool says it c
 | A check that is not required has one of those statuses | WARN |
 | Otherwise | PASS |
 
-Only `economics.cost_per_success` is not required.
+Not required: `economics.cost_per_success`, and `toolcert.auth`, `toolcert.pagination` and `toolcert.rate_limits`, which version 1 cannot test.
 
 ## Checks
 
-Report the toolcert checks once for each tool that has a contract in `tools` or is called, in name order, and the other checks once each. Where several calls or records are involved, a check takes the first of these that occurs: `not_met`, `inconclusive`, `not_assessed`, `met`.
+Report the toolcert checks once for each tool that the run called, in name order, and the other checks once each. Where several calls or records are involved, a check takes the first of these that occurs: `not_met`, `inconclusive`, `not_assessed`, `met`.
 
 ### ToolCert
 
-If the tool's contract lists the check in `not_applicable`, the status is `not_applicable`, citing that entry. If a called tool has no contract, all seven are `not_assessed`. If a tool with a contract was never called, the checks that remain are `not_assessed`.
+If the tool's contract lists the check in `not_applicable`, the status is `not_applicable`, citing that entry. If a called tool has no contract, all seven are `not_assessed`. A tool that was not called is not reported.
 
 | Check | Met when |
 |---|---|
 | `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number |
 | `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met` |
 | `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met` |
-| `toolcert.idempotency` | Every call to a write tool has an idempotency key. A read tool needs none: `met` |
-| `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable |
+| `toolcert.idempotency` | Every call to a write tool has an idempotency key, and a retry of a write that timed out reuses the key of that call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. A retry after an `error` may use a new key. A read tool needs none: `met` |
+| `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable. That gives WARN, never PASS and never BLOCK |
 
 ### Duplicate actions: `idempotency.no_duplicate_actions`
 
