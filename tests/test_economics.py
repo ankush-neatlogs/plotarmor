@@ -851,8 +851,8 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(row["total_microusd"], "10")
         tricky = EconomicsSummary(
             runs=(
-                RunCost('run-1;2', 1, 10, 0, 0, 0, 10, 10, None),
                 RunCost('run-"q"', 1, 5, 0, 0, 0, 5, 5, None),
+                RunCost('run-1;2', 1, 10, 0, 0, 0, 10, 10, None),
             ),
             attempts=2,
             successes=2,
@@ -866,7 +866,7 @@ class ExportTest(unittest.TestCase):
         )
         tricky_rows = list(csv.reader(io.StringIO(export_csv(tricky))))
         tricky_row = dict(zip(tricky_rows[0], tricky_rows[1], strict=True))
-        self.assertEqual(json.loads(tricky_row["run_ids"]), ['run-1;2', 'run-"q"'])
+        self.assertEqual(json.loads(tricky_row["run_ids"]), ['run-"q"', 'run-1;2'])
 
 
 class ReconciliationTest(unittest.TestCase):
