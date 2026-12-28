@@ -122,6 +122,6 @@ If the look fails or takes too long, the run goes on without it. A write that fi
 
 ## What it costs
 
-A wrapped read takes 0.08 ms more without storage (p95 0.10 ms), 0.12 ms with SQLite (p95 0.15 ms) and 0.15 ms when each event waits for the disk (`SqliteEventStore(path, synchronous="FULL")`, p95 0.21 ms). Measured on an Apple M5 Pro with small arguments, by `python -m tests.measure_runtime_overhead`. macOS does not flush the cache of the drive, so expect some milliseconds for `FULL` on other systems. By default an event survives the end of the process, but the last ones may be lost with the power.
+A wrapped read takes 0.09 ms more without storage (p95 0.10 ms), 0.13 ms with SQLite (p95 0.16 ms) and 0.15 ms when each event waits for the disk (`SqliteEventStore(path, synchronous="FULL")`, p95 0.21 ms). Measured on an Apple M5 Pro with small arguments, by `python -m tests.measure_runtime_overhead`. macOS does not flush the cache of the drive, so expect some milliseconds for `FULL` on other systems. By default an event survives the end of the process, but the last ones may be lost with the power.
 
 Owner of this page: the runtime lane.
