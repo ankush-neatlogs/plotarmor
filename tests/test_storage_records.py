@@ -10,8 +10,10 @@ from unittest.mock import MagicMock
 import psycopg
 
 from plotarmor.contract import ContractError
+from plotarmor.engine import check_run
 from plotarmor.interfaces import Conflict
-from plotarmor.passport import open_passport
+from plotarmor.passport import finalize, open_passport
+from plotarmor.runtime import to_run
 from plotarmor.schema import AgentVersion, Event, Mode, Passport, Plane, PriceTable, RunContext, RunStarted
 from plotarmor.storage import PostgresEventStore, PostgresRecordStore, StorageError
 from plotarmor.storage.records import fields_of, record_id
@@ -63,6 +65,23 @@ class StoredIdentityTest(unittest.TestCase):
                 with self.assertRaises(StorageError):
                     records.get(ORG, PROJECT, Passport, "run-1")
 
+    def test_a_final_passport_cannot_hide_a_lost_result(self) -> None:
+        run = good_run()
+        passport = finalize(run, "run-1", result=check_run(to_run(run)))
+        database = MagicMock()
+        cursor = database.project.return_value.__enter__.return_value
+        cursor.fetchone.return_value = (passport.digest(), json.dumps(passport.to_dict()))
+        result = check_run(to_run(run))
+        cursor.fetchall.side_effect = [
+            [("RunResult", passport.run_id, passport.result_sha256, json.dumps(result.to_dict()))],
+            [],
+        ]
+        records = PostgresRecordStore(database)
+        scope = (passport.org_id, passport.project_id)
+        self.assertEqual(records.get(*scope, Passport, passport.run_id), passport)
+        with self.assertRaises(StorageError):
+            records.get(*scope, Passport, passport.run_id)
+
     def test_events_must_match_the_project_run_and_sequence_of_the_row(self) -> None:
         event = started("run-1")
         for org, run, seq in (("org-2", "run-1", 1), (ORG, "run-2", 1), (ORG, "run-1", 2)):
@@ -91,6 +110,19 @@ class EventStoreTest(StoreCase):
         self.assertEqual(list(self.events.read("org-other", *scope[1:])), [])
         with self.assertRaisesRegex(ContractError, "already has event 2"):
             self.events.append(run[1])
+
+    def test_one_snapshot_sees_no_later_commit_on_any_page_or_run(self) -> None:
+        run = good_run()
+        scope = (run[0].org_id, run[0].project_id)
+        self.events.add(*scope, "run-1", run[:-1])
+        with self.events.snapshot(*scope) as snapshot:
+            self.assertEqual(list(snapshot.read(*scope, "run-1")), run[:-1])
+            self.events.append(run[-1])
+            self.events.append(good_run("run-2")[0])
+            self.assertEqual(list(snapshot.read(*scope, "run-1", run[-2].seq)), [])
+            self.assertEqual(list(snapshot.read(*scope, "run-2")), [])
+        self.assertEqual(list(self.events.read(*scope, "run-1")), run)
+        self.assertEqual(len(self.events.read(*scope, "run-2")), 1)
 
     def test_text_that_a_database_could_change_is_kept_exactly(self) -> None:
         strange = started("run-\u00e9\U0001f600 \\u0000 '\"; DROP TABLE plotarmor.events; --")
@@ -180,8 +212,6 @@ class RecordStoreTest(StoreCase):
 
 
 def _final(opened: Passport) -> Passport:
-    from plotarmor.passport import finalize
-
     return finalize([started(opened.run_id)], opened.run_id)
 
 

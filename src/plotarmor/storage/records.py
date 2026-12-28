@@ -4,14 +4,24 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, TypeVar
 
 from plotarmor.canonical import canonical_json
 from plotarmor.contract import ContractError, RunResult
 from plotarmor.interfaces import Conflict, Page, check_scope
-from plotarmor.schema import Passport, PriceTable, Record, Scenario, UnverifiedCertificate, sha256_of
-from plotarmor.storage.database import Database, StorageError
+from plotarmor.schema import (
+    ActionReceipt,
+    ClaimReceipt,
+    Passport,
+    PriceTable,
+    Record,
+    Scenario,
+    SectionName,
+    UnverifiedCertificate,
+    sha256_of,
+)
+from plotarmor.storage.database import Cursor, Database, StorageError
 
 R = TypeVar("R", bound="Record | RunResult")
 MOST = 200
@@ -72,42 +82,87 @@ def _record(org_id: str, project_id: str, kind: type[R], id: str, sha256: str, t
     return record  # type: ignore[return-value]
 
 
+def _check_evidence(cursor: Cursor, org_id: str, project_id: str, records: Sequence[Record | RunResult]) -> None:
+    """Older installations could commit a final passport before its evidence. Check a page in one query."""
+    required: dict[tuple[str, str], tuple[str, str | None]] = {}
+    for item in records:
+        if not isinstance(item, Passport) or not item.final:
+            continue
+        if item.result_sha256 is not None:
+            required[("RunResult", item.run_id)] = item.run_id, item.result_sha256
+        for section in item.sections:
+            kind = "ActionReceipt" if section.name is SectionName.ACTIONS else "ClaimReceipt"
+            for id in section.receipt_ids:
+                if (kind, id) in required:
+                    raise StorageError("two passports cite the same receipt. Check the database before use")
+                required[(kind, id)] = item.run_id, None
+    if not required:
+        return
+    kinds, ids = zip(*required)
+    cursor.execute(
+        "SELECT kind, record_id, sha256, record FROM plotarmor.records "
+        "WHERE org_id = %s AND project_id = %s AND (kind, record_id) IN "
+        "(SELECT * FROM unnest(%s::text[], %s::text[]))",
+        (org_id, project_id, list(kinds), list(ids)),
+    )
+    types: dict[str, type[ActionReceipt | ClaimReceipt | RunResult]] = {
+        "ActionReceipt": ActionReceipt,
+        "ClaimReceipt": ClaimReceipt,
+        "RunResult": RunResult,
+    }
+    for kind, id, digest, text in cursor.fetchall():
+        found = _record(org_id, project_id, types[kind], id, digest, text)
+        run_id, expected = required[kind, id]
+        if found.run_id == run_id and (expected is None or digest == expected):
+            del required[kind, id]
+    if required:
+        raise StorageError("a final passport lacks its evidence. Check the database before use")
+
+
 class PostgresRecordStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
     def put(self, org_id: str, project_id: str, record: Record | RunResult) -> None:
+        self.put_all(org_id, project_id, [record])
+
+    def put_all(self, org_id: str, project_id: str, records: Sequence[Record | RunResult]) -> None:
+        """Publish the whole set or none of it, including on conflict."""
+        with self._database.project(org_id, project_id) as cursor:
+            for record in records:
+                self._put(cursor, org_id, project_id, record)
+
+    def _put(self, cursor: Cursor, org_id: str, project_id: str, record: Record | RunResult) -> None:
         check_scope(org_id, project_id, record)
         kind, id, data = type(record).__name__, record_id(record), record.to_dict()
         sha256, final = sha256_of(data), bool(data.get("final", True))
         run_id = data.get("run_id") if isinstance(data.get("run_id"), str) else None
         place = (org_id, project_id, kind, id)
-        with self._database.project(org_id, project_id) as cursor:
-            cursor.execute(
-                "INSERT INTO plotarmor.records "
-                "(org_id, project_id, kind, record_id, run_id, final, sha256, fields, record) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s) "
-                "ON CONFLICT (org_id, project_id, kind, record_id) DO NOTHING",
-                (*place, run_id, final, sha256, json.dumps(fields_of(record)), canonical_json(data)),
-            )
-            if cursor.rowcount == 1:
-                return
-            cursor.execute(
-                "SELECT sha256, final FROM plotarmor.records "
-                "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s FOR UPDATE",
-                place,
-            )
-            stored = cursor.fetchone()
-            if stored is not None and stored[0] == sha256:
-                return
-            if not (isinstance(record, Passport) and final and stored is not None and not stored[1]):
-                raise Conflict(f"another {kind} is stored as {id!r}")
-            cursor.execute(
-                "UPDATE plotarmor.records SET final = true, sha256 = %s, fields = %s::jsonb, record = %s, "
-                "stored_at = clock_timestamp() "
-                "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s",
-                (sha256, json.dumps(fields_of(record)), canonical_json(data), *place),
-            )
+        cursor.execute(
+            "INSERT INTO plotarmor.records "
+            "(org_id, project_id, kind, record_id, run_id, final, sha256, fields, record) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s) "
+            "ON CONFLICT (org_id, project_id, kind, record_id) DO NOTHING",
+            (*place, run_id, final, sha256, json.dumps(fields_of(record)), canonical_json(data)),
+        )
+        if cursor.rowcount == 1:
+            return
+        cursor.execute(
+            "SELECT sha256, final FROM plotarmor.records "
+            "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s FOR UPDATE",
+            place,
+        )
+        stored = cursor.fetchone()
+        if stored is not None and stored[0] == sha256:
+            return
+        if not (isinstance(record, Passport) and final and stored is not None and not stored[1]):
+            raise Conflict(f"another {kind} is stored as {id!r}")
+        cursor.execute(
+            "UPDATE plotarmor.records SET final = true, sha256 = %s, fields = %s::jsonb, record = %s, "
+            "stored_at = clock_timestamp() "
+            "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s",
+            (sha256, json.dumps(fields_of(record)), canonical_json(data), *place),
+        )
 
     def get(self, org_id: str, project_id: str, kind: type[R], id: str) -> R | None:
         with self._database.project(org_id, project_id) as cursor:
@@ -117,7 +172,11 @@ class PostgresRecordStore:
                 (org_id, project_id, kind.__name__, id),
             )
             row = cursor.fetchone()
-        return None if row is None else _record(org_id, project_id, kind, id, *row)
+            if row is None:
+                return None
+            record = _record(org_id, project_id, kind, id, *row)
+            _check_evidence(cursor, org_id, project_id, [record])
+            return record
 
     def list(
         self,
@@ -140,7 +199,8 @@ class PostgresRecordStore:
                 (org_id, project_id, kind.__name__, json.dumps(dict(where or {})), before, before, limit + 1),
             )
             rows = db.fetchall()
-        records = tuple(_record(org_id, project_id, kind, *row[1:]) for row in rows[:limit])
+            records = tuple(_record(org_id, project_id, kind, *row[1:]) for row in rows[:limit])
+            _check_evidence(db, org_id, project_id, records)
         return Page(records, _cursor(rows[limit - 1][0]) if len(rows) > limit else None)
 
 

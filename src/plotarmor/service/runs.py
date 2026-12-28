@@ -11,14 +11,13 @@ import base64
 import logging
 import time
 from collections.abc import Sequence
-from typing import Any
 
 from plotarmor import passport
 from plotarmor.contract import ContractError, RunResult
 from plotarmor.engine import check_run
 from plotarmor.interfaces import Conflict, check_scope
-from plotarmor.runtime import read_earlier, read_work, to_run
-from plotarmor.schema import ActionReceipt, Event, Passport, sha256_of
+from plotarmor.runtime import read_earlier, to_run
+from plotarmor.schema import ActionReceipt, Delegation, Event, Passport, Record, sha256_of
 from plotarmor.storage import Database, PostgresEventStore, PostgresRecordStore
 
 logger = logging.getLogger("plotarmor.service")
@@ -30,7 +29,10 @@ def opened(records: PostgresRecordStore, batch: Sequence[Event]) -> None:
     """A run that starts gets its open passport, so that it is listed while it runs."""
     for event in batch:
         if event.seq == 1:
-            _keep(records, passport.open_passport(event))
+            try:
+                records.put(event.org_id, event.project_id, passport.open_passport(event))
+            except Conflict:
+                pass  # a retry of the first batch after the passport became final
 
 
 def settle(
@@ -42,21 +44,47 @@ def settle(
     run_id: str,
 ) -> Passport | None:
     """The passport of a run, made final if the run is over. None if no such run has started here."""
-    made: dict[str, Any] = {}
+    stored = records.get(org_id, project_id, Passport, run_id)
+    if stored is not None and stored.final:
+        return stored
 
-    def conclude(_: Sequence[Event]) -> tuple[RunResult | None, passport.Receipts]:
-        made["result"], made["actions"] = judge(events, org_id, project_id, run_id)
-        return made["result"], passport.Receipts(made["actions"], None)
+    with events.snapshot(org_id, project_id) as snapshot:
+        work = tuple(passport.read_work(snapshot, org_id, project_id, run_id))
+        if not work or work[0].seq != 1:
+            return None
+        due = passport.is_due(work, _now_ms(database))
+        branch = _branch(work, run_id) if due else ()
+        earlier = tuple(read_earlier(snapshot, branch))
 
-    found = passport.settle(events, records, org_id, project_id, run_id, _now_ms(database), conclude)
-    result = made.get("result")
-    # Another request may have made the passport final at the same moment, from fewer events. Only what
-    # the stored passport was made of is kept beside it.
-    if found is not None and result is not None and found.result_sha256 == sha256_of(result.to_dict()):
-        _keep(records, result)
-        for receipt in made["actions"] or ():
-            _keep(records, receipt)
+    evidence: list[Record | RunResult] = []
+    if due:
+        result, actions = judge(branch, earlier, run_id)
+        found = passport.finalize(work, run_id, result=result, receipts=passport.Receipts(actions))
+        if result is not None:
+            evidence.append(result)
+        evidence.extend(actions or ())
+    elif stored is not None:
+        return stored
+    else:
+        found = passport.open_passport(work[0])
+    try:
+        records.put_all(org_id, project_id, [found, *evidence])
+    except Conflict:
+        # A concurrent final passport wins. A conflict with its evidence must not disappear.
+        winner = records.get(org_id, project_id, Passport, run_id)
+        if winner is None or not winner.final or winner == found:
+            raise
+        return winner
     return found
+
+
+def _branch(work: Sequence[Event], run_id: str) -> Sequence[Event]:
+    """The referee judges the requested run and its descendants, not its parents or siblings."""
+    selected = {run_id}
+    for event in work:
+        if event.run_id in selected and isinstance(event.body, Delegation):
+            selected.add(event.body.child_run_id)
+    return tuple(event for event in work if event.run_id in selected)
 
 
 def settle_open(
@@ -73,42 +101,35 @@ def settle_open(
 
 
 def result_of(
-    events: PostgresEventStore, records: PostgresRecordStore, org_id: str, project_id: str, run_id: str, found: Passport
+    records: PostgresRecordStore, org_id: str, project_id: str, run_id: str, found: Passport
 ) -> RunResult | None:
-    """The referee's result that a final passport names, or None if it names none, or if the events no
-    longer give that result."""
+    """Only the result that the passport names. Later events cannot replace missing evidence."""
     if found.result_sha256 is None:
         return None
     check_scope(org_id, project_id, found)
     if found.run_id != run_id:
         raise ContractError("run_id", "does not match the passport")
     stored = records.get(org_id, project_id, RunResult, run_id)
-    if stored is None:
-        stored, _ = judge(events, org_id, project_id, run_id)
-        if stored is not None and sha256_of(stored.to_dict()) == found.result_sha256:
-            _keep(records, stored)
     if stored is None or sha256_of(stored.to_dict()) != found.result_sha256:
         return None
     return stored
 
 
 def judge(
-    events: PostgresEventStore, org_id: str, project_id: str, run_id: str
+    work: Sequence[Event], earlier: Sequence[Event], run_id: str
 ) -> tuple[RunResult | None, tuple[ActionReceipt, ...] | None]:
-    """The referee's result for a run with its sub-agents, and the receipts of the writes of the run.
-    None for what the events do not give: that is a gap, and never a pass.
+    """The referee's result and write receipts from one snapshot. Missing evidence is never a pass.
 
     The owner's prices and claim types are not stored in the service yet, so the checks that need them
     are `not_assessed`.
     """
-    work = list(read_work(events, org_id, project_id, run_id))
     result = actions = None
     try:
-        result = check_run(to_run(work, earlier=read_earlier(events, work)))
+        result = check_run(to_run(work, earlier=earlier))
     except (ContractError, LookupError) as exc:
         logger.warning("a run cannot be judged: %s", getattr(exc, "path", type(exc).__name__))
     try:
-        actions = passport.action_receipts([event for event in work if event.run_id == run_id])
+        actions = passport.action_receipts(event for event in work if event.run_id == run_id)
     except ContractError as exc:
         logger.warning("the writes of a run cannot be listed: %s", exc.path)
     return result, actions
@@ -128,15 +149,6 @@ def seq_of(cursor: str | None) -> int:
         return int(number)
     except ValueError as exc:
         raise ContractError("cursor", "is not valid. Start again from the first page") from exc
-
-
-def _keep(records: PostgresRecordStore, record: Any) -> None:
-    """Store a record that follows from the events. If one is there already, that one stands."""
-    scope = record.scope if isinstance(record, RunResult) else getattr(record, "action", record)
-    try:
-        records.put(scope.org_id, scope.project_id, record)
-    except Conflict:
-        pass
 
 
 def _now_ms(database: Database) -> int:

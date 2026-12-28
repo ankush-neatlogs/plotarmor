@@ -53,6 +53,14 @@ A list is filtered with `fields @> ...` on the rows that `records_newest` gives.
 
 The lock is `pg_advisory_xact_lock` on a number that is made of the project and the `target_key`. Two things with the same number only wait for each other. Every method of the action store is one transaction, and one that returns has been flushed to the disk of the server (`synchronous_commit=on`).
 
+### Final passports (PASS-012, API-009, API-010)
+
+The service reads the run, its sub-agents and earlier writes in one read-only Postgres snapshot (`REPEATABLE READ`). The result and action receipts use those events. Later events do not change a final passport.
+
+The record store commits the final passport, result and receipts in one transaction. If a receipt fails, the transaction rolls back. The next request can try again. A concurrent request that loses the race uses the winner's passport, not its own evidence.
+
+The store checks the project, record identity and digest on each read. A final passport without its cited result or receipt causes a storage error, including on list requests. Restore the missing evidence from a consistent backup. Do not compute a replacement from later events.
+
 ## Limits (DATA-009, API-012)
 
 | What | Limit | Beyond it |

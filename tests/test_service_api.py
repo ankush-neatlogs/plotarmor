@@ -207,6 +207,35 @@ class RunTest(ServiceCase):
             status, closed = self.call("GET", f"/v1/runs/{going}/passport", key)
         self.assertEqual((status, closed["final"], closed["ended_at_ms"]), (200, True, None))
 
+    def test_a_failed_receipt_insert_rolls_back_the_passport_and_result(self) -> None:
+        run, key = self.refund_run(), self.key()
+        with psycopg.connect(self.admin_url, autocommit=True) as db, later():
+            db.execute("ALTER TABLE plotarmor.records ADD CONSTRAINT stop_receipts CHECK (kind <> 'ActionReceipt')")
+            try:
+                status, _ = self.call("GET", f"/v1/runs/{run}/passport", key)
+                self.assertEqual(status, 500)
+                rows = db.execute("SELECT kind, final FROM plotarmor.records WHERE run_id = %s", (run,))
+                self.assertEqual(rows.fetchall(), [("Passport", False)])
+            finally:
+                db.execute("ALTER TABLE plotarmor.records DROP CONSTRAINT stop_receipts")
+            status, found = self.call("GET", f"/v1/runs/{run}/passport", key)
+            self.assertEqual((status, found["final"]), (200, True))
+            self.assertEqual(self.call("GET", f"/v1/runs/{run}/result", key)[0], 200)
+            cited = [id for section in found["sections"] for id in section["receipt_ids"]]
+            self.assertEqual(len(cited), 1)
+            page = self.call("GET", f"/v1/action-receipts?run_id={run}", key)[1]
+            self.assertEqual([r["receipt_id"] for r in page["records"]], cited)
+
+    def test_an_existing_passport_with_a_missing_receipt_fails_closed(self) -> None:
+        run, key = self.refund_run(), self.key()
+        with later():
+            self.assertTrue(self.call("GET", f"/v1/runs/{run}/passport", key)[1]["final"])
+        with psycopg.connect(self.admin_url) as db:
+            removed = db.execute("DELETE FROM plotarmor.records WHERE kind = 'ActionReceipt' AND run_id = %s", (run,))
+            self.assertEqual(removed.rowcount, 1)
+        for path in ("/v1/passports", f"/v1/runs/{run}/passport", f"/v1/runs/{run}/result"):
+            self.assertEqual(self.call("GET", path, key)[0], 503)
+
     def test_the_receipt_of_a_write_names_its_evidence_and_holds_no_result(self) -> None:
         key = self.key()
         run = self.refund_run()

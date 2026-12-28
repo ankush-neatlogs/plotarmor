@@ -69,9 +69,11 @@ class Database:
             raise StorageError(f"the database did not answer within {seconds:g} seconds") from exc
 
     @contextmanager
-    def project(self, org_id: str, project_id: str) -> Iterator[Cursor]:
-        """One transaction that sees and writes only the rows of this project."""
+    def project(self, org_id: str, project_id: str, *, snapshot: bool = False) -> Iterator[Cursor]:
+        """One transaction for this project. A read-only snapshot keeps every page at the same commit."""
         with self._transaction() as cursor:
+            if snapshot:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             cursor.execute(
                 "SELECT set_config('plotarmor.org_id', %s, true), set_config('plotarmor.project_id', %s, true)",
                 (org_id, project_id),

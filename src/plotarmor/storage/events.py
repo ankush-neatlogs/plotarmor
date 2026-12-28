@@ -3,15 +3,44 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 
 from plotarmor.canonical import canonical_json
 from plotarmor.contract import ContractError
-from plotarmor.interfaces import Conflict
+from plotarmor.interfaces import Conflict, EventStore
 from plotarmor.schema import Event, sha256_of
-from plotarmor.storage.database import Database, StorageError
+from plotarmor.storage.database import Cursor, Database, StorageError
 
 PAGE = 1_000
+
+
+class _Snapshot:
+    def __init__(self, cursor: Cursor) -> None:
+        self._cursor = cursor
+
+    def append(self, event: Event) -> None:
+        raise StorageError("an event snapshot is read-only. Append to the event store instead")
+
+    def read(self, org_id: str, project_id: str, run_id: str, after_seq: int = 0, limit: int = PAGE) -> Sequence[Event]:
+        self._cursor.execute(
+            "SELECT seq, sha256, event FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = %s "
+            "AND seq > %s ORDER BY seq LIMIT %s",
+            (org_id, project_id, run_id, after_seq, min(limit, PAGE)),
+        )
+        rows = self._cursor.fetchall()
+        events = []
+        for seq, sha256, text in rows:
+            try:
+                event = Event.from_dict(json.loads(text))
+                if (event.org_id, event.project_id, event.run_id, event.seq) != (org_id, project_id, run_id, seq):
+                    raise ValueError("wrong event identity")
+                if event.digest() != sha256:
+                    raise ValueError("wrong event digest")
+            except ValueError as exc:
+                raise StorageError("the event store is damaged. Check the database before use") from exc
+            events.append(event)
+        return events
 
 
 class PostgresEventStore:
@@ -33,26 +62,14 @@ class PostgresEventStore:
             raise ContractError("events", "holds one seq twice")
         return self._insert(org_id, project_id, run_id, events, same_is_fine=True)
 
+    @contextmanager
+    def snapshot(self, org_id: str, project_id: str) -> Iterator[EventStore]:
+        with self._database.project(org_id, project_id, snapshot=True) as cursor:
+            yield _Snapshot(cursor)
+
     def read(self, org_id: str, project_id: str, run_id: str, after_seq: int = 0, limit: int = PAGE) -> Sequence[Event]:
         with self._database.project(org_id, project_id) as cursor:
-            cursor.execute(
-                "SELECT seq, sha256, event FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = %s "
-                "AND seq > %s ORDER BY seq LIMIT %s",
-                (org_id, project_id, run_id, after_seq, min(limit, PAGE)),
-            )
-            rows = cursor.fetchall()
-        events = []
-        for seq, sha256, text in rows:
-            try:
-                event = Event.from_dict(json.loads(text))
-                if (event.org_id, event.project_id, event.run_id, event.seq) != (org_id, project_id, run_id, seq):
-                    raise ValueError("wrong event identity")
-                if event.digest() != sha256:
-                    raise ValueError("wrong event digest")
-            except ValueError as exc:
-                raise StorageError("the event store is damaged. Check the database before use") from exc
-            events.append(event)
-        return events
+            return _Snapshot(cursor).read(org_id, project_id, run_id, after_seq, limit)
 
     def _insert(
         self, org_id: str, project_id: str, run_id: str, events: Sequence[Event], same_is_fine: bool = False
