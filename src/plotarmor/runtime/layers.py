@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from plotarmor.interfaces import Flow, Invocation, Layer, Next, WriteRefused, error_code
+from plotarmor.interfaces import Flow, Invocation, Layer, Next, WriteRefused
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.payloads import arguments_payload, error_info, parse_record, payload
 from plotarmor.schema import (
@@ -111,7 +111,7 @@ def _success(call: Invocation, result: Any, ms: int) -> ToolResult:
 
 
 def _failure(call: Invocation, error: BaseException, ms: int) -> ToolResult:
-    info = error_info(error, call.arguments, call.tool.definition.redact)
+    info = error_info(error, call.arguments, call.tool.definition)
     if isinstance(error, WriteRefused) and not getattr(call.execute, "ran", False):
         status = ResultStatus.REFUSED
     elif not isinstance(error, Exception):  # a cancelled task, Ctrl-C, the end of the program
@@ -207,7 +207,7 @@ class ShieldGuard:
 
     def _report(self, call: Invocation, broken: Exception, goes_on: bool) -> None:
         allow = call.tool.definition.on_shield_failure is OnFailure.ALLOW
-        reason = f"the Shield failed: {_code(broken)}"
+        reason = f"the Shield failed: {type(broken).__name__}"
         enforced = not goes_on and not allow
         self._log.record(ShieldDecision(call.call_id, Decision.SHIELD_FAILED, enforced, reason))
 
@@ -232,10 +232,3 @@ class Unprotected:
             reason = "the call was outside a run, so a repeat of it cannot be recognized"
             self._log.record(ShieldDecision(call.call_id, Decision.UNPROTECTED, False, reason))
         return (yield Next(call))
-
-
-def _code(error: BaseException) -> str:
-    try:
-        return error_code(error)
-    except Exception:  # noqa: BLE001
-        return type(error).__name__

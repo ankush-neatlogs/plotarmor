@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import inspect
 import json
@@ -13,12 +14,40 @@ import time
 import traceback
 import typing
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from decimal import Decimal
+from enum import Enum
+from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import quote
+from uuid import UUID
 
-from plotarmor.interfaces import Tool, ToolTimeout
+from plotarmor.interfaces import Tool, ToolError, ToolTimeout
 from plotarmor.runtime import read_run
-from plotarmor.schema import PayloadState, Request, ResultStatus, RunOutcome, SideEffectKind, ToolDef
+from plotarmor.schema import (
+    PayloadState,
+    Request,
+    ResultStatus,
+    RunOutcome,
+    SideEffectKind,
+    ToolDef,
+    sha256_of,
+)
 from tests.runtime_support import RuntimeCase
+
+
+class Shade(Enum):
+    RED = "red-value"
+
+
+class Holder:
+    """An object that shows a value in its own way."""
+
+    def __init__(self, value: str, pin: bool = False) -> None:
+        setattr(self, "pin" if pin else "value", value)
+
+    def __str__(self) -> str:
+        return f"<{'-'.join(vars(self).values())}>"
 
 
 def search(query: str, limit: int = 10, *, tags: list[str] | None = None) -> dict[str, Any]:
@@ -295,6 +324,99 @@ class RedactionTest(RuntimeCase):
         self.assertEqual(first.result.value, {"customer": {"id": 1}, "next_page_token": "p2"})
         self.assertEqual(json.loads(second.result.value), first.result.value)
         self.assertEqual(third.error.message, "no customer [redacted]")
+
+    def test_no_form_of_a_redacted_value_is_in_an_error(self) -> None:
+        text = 's3cr\u00e9t "it\'s"\nline'
+        raw = b"secret-\x00-bytes"
+        when = datetime(2026, 3, 4, 5, 6, tzinfo=UTC)
+        number = Decimal("12345.678")
+        values: list[tuple[Any, list[str]]] = [
+            (text, [text, repr(text), json.dumps(text), repr(text.encode()), quote(text), text.upper()]),
+            ("abc", ["abc", "xabcx", "'abc'"]),
+            ("x" * 40 + "tail-9", ["xxxxxxxxxx...ail-9x", "x" * 39]),
+            (raw, [repr(raw), str(raw), raw.hex(), base64.b64encode(raw).decode(), repr(bytearray(raw))]),
+            (bytearray(b"secret-bytes"), ["bytearray(b'secret-bytes')", "secret-bytes"]),
+            (memoryview(b"secret-bytes"), ["secret-bytes"]),
+            (4242, ["4242", "4,242", "4242.0"]),
+            (4242.5, ["4242.5", "4,242.5", "4242.50"]),
+            (number, [str(number), repr(number), "12,345.678", "12345.68"]),
+            (3 + 4j, ["(3+4j)"]),
+            (UUID(int=2**127 + 5), [str(UUID(int=2**127 + 5)), UUID(int=2**127 + 5).hex]),
+            (when, [str(when), repr(when), when.isoformat()]),
+            (PurePosixPath("/home/ana"), ["/home/ana", "PurePosixPath('/home/ana')"]),
+            (Shade.RED, ["Shade.RED", "red-value", "<Shade.RED: 'red-value'>"]),
+            (
+                {"ana@example.com": [raw, {"n": ("tuple-value", {"set-value"})}]},
+                ["ana@example.com", repr(raw)],
+            ),
+            ({"n": ("tuple-value", {"set-value"})}, ["tuple-value", "{'set-value'}"]),
+            (Holder("hidden-value"), ["hidden-value"]),
+        ]
+        said = ""
+
+        def fails(secret: Any) -> None:
+            raise ValueError(f"before {said} after")
+
+        tool = self.armor.tool(fails, redact=("secret",))
+        with self.armor.run():
+            for value, forms in values:
+                for said in [*forms, str(value), repr(value)]:
+                    with self.subTest(value=value, said=said):
+                        with self.assertRaises(ValueError):
+                            tool(value)
+                        error = self.bodies("tool_result")[-1].error
+                        self.assertEqual(error.code, "ValueError")
+                        if isinstance(value, Holder):  # nobody can list its forms
+                            self.assertEqual(error.message, "[redacted]")
+                        rest = error.message.removeprefix("before ").removesuffix(" after")
+                        rest = rest.replace("[redacted]", "|").replace("bytearray(", "")
+                        pieces = {form[i : i + 4] for form in forms for i in range(max(1, len(form) - 3))}
+                        self.assertEqual([piece for piece in pieces if piece in rest], [])
+
+    def test_a_secret_below_the_top_or_in_an_object(self) -> None:
+        def fails(body: Any) -> None:
+            raise ToolError("declined-hunter2-x", f"cannot send {body}")
+
+        tool = self.armor.tool(fails, redact=("pin",), errors={"declined": "no_effect"})
+        nested = json.dumps(json.dumps({"password": "hunter2-x", "id": 1}))
+        with self.armor.run():
+            for body in (
+                {"a": [{"pin": "hunter2-x"}]},
+                nested,
+                Holder("hunter2-x", pin=True),
+                {"list": [nested]},
+            ):
+                with self.assertRaises(ToolError):
+                    tool(body)
+        self.assertNotIn("hunter2", json.dumps([event.to_dict() for event in self.store.events]))
+        self.assertEqual(self.bodies("tool_result")[0].error.code, "declined-[redacted]")
+        self.assertIn("body", self.bodies("tool_call")[1].arguments.removed[0])
+        self.assertEqual(self.bodies("run_ended")[0].lost_events, 0)
+
+    def test_a_declared_code_is_kept(self) -> None:
+        """The referee and the Shield need it, and it comes from the owner."""
+
+        def fails(note: str) -> None:
+            raise ToolError("timeout" if note == "timeout" else "declined", "no")
+
+        tool = self.armor.tool(fails, redact=("note",), errors={"declined": "no_effect"})
+        with self.armor.run():
+            for note in ("declined", "timeout"):
+                with self.assertRaises(ToolError):
+                    tool(note)
+        self.assertEqual([r.error.code for r in self.bodies("tool_result")], ["declined", "timeout"])
+
+    def test_the_hash_of_a_large_value_is_made_after_redaction(self) -> None:
+        """Otherwise anyone who knows the rest could try short secrets until the hash fits."""
+        echo = self.armor.tool(lambda text, pin: {"text": text, "pin": pin}, name="echo", redact=("pin",))
+        with self.armor.run():
+            for pin in ("1234", "9876"):
+                echo("x" * 300_000, pin)
+        for kind, field in (("tool_call", "arguments"), ("tool_result", "result")):
+            first, second = (getattr(body, field) for body in self.bodies(kind))
+            self.assertIs(first.state, PayloadState.TOO_LARGE)
+            self.assertEqual((first.sha256, first.removed), (second.sha256, ("pin",)))
+            self.assertEqual(first.sha256, sha256_of({"text": "x" * 300_000}))
 
     def test_odd_values_are_recorded_too(self) -> None:
         loop: list[Any] = []

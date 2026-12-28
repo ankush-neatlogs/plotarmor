@@ -68,7 +68,7 @@ A store that hangs holds up a call for at most `store_timeout` (2 seconds). Whil
 - **Tasks and `asyncio.to_thread`:** the run follows by itself.
 - **Thread pools and plain threads:** Python does not pass the run on. Use `pool.submit(run.bind(tool), ...)`, or `run.bind(tools)` for all.
 - **Sub-agents:** `armor.run()` inside a run makes a sub-agent with the same task, requests and mode. For another process, send `run.delegate("mail-agent").to_dict()` and start it there with `armor.run(handoff=Handoff.from_dict(data))`.
-- **No run:** the call goes through and is recorded as a run of its own, with a warning in the log. In guard mode it is `unprotected`, because nobody knows which work it repeats.
+- **No run:** the call goes through and is recorded as a run of its own, with a warning in the log. In guard mode it is `unprotected`, because nobody knows which work it repeats. The same goes for a call after the run has ended, such as one from a task that is still going, also through `run.bind`.
 
 Use the same `task_id` when work is started again. Otherwise a repeated write looks like new work.
 
@@ -106,7 +106,9 @@ It prints `met`. `requests` must come from outside the agent, such as the ticket
 | A tool object of a framework | It is refused when you wrap it. Wrap the function, and make the tool object from it |
 | A write without `identity_fields`, or outside a run | It goes through. With `actions` set, it is recorded as `unprotected` |
 | A result that is not JSON, or is over 256 KiB | The agent gets it. The record says `not_json` or `too_large` |
-| A value under a secret name such as `password`, `token` or `authorization` | It is removed before storage. A secret in free text is not found: name its field in `redact` |
+| A value under a secret name such as `password`, `token` or `authorization` | It is removed before storage, also inside JSON text |
+| A redacted value that comes back elsewhere | It is taken out of error texts, also in part. A result is searched by field names only: name every field that holds it. A piece of 3 characters or fewer is not found |
+| The hash of a payload that is `too_large` | It covers the value without the redacted fields, so nobody can use it to try out short secrets |
 
 ## What it costs
 
