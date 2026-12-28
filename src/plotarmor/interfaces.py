@@ -28,8 +28,8 @@ from plotarmor.schema import (
     RunContext,
     SandboxCall,
     Scenario,
-    SignedCertificate,
     ToolDef,
+    UnverifiedCertificate,
 )
 
 R = TypeVar("R", bound=Record)
@@ -256,8 +256,8 @@ class RecordStore(Protocol):
 def check_scope(org_id: str, project_id: str, record: Record | RunResult) -> None:
     """Raise ContractError unless the record belongs to this project, or names no project at all as a
     price table does. A record that can name one, and does not, is refused."""
-    if isinstance(record, SignedCertificate):
-        record = record.certificate()
+    if isinstance(record, UnverifiedCertificate):
+        record = record.read_unverified()  # whose it is, not whether it is good
     owner: Any = record
     for part in ("assessment", "action", "scope"):
         owner = getattr(owner, part, owner)

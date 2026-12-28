@@ -10,7 +10,7 @@ from plotarmor import certificate as c
 from plotarmor import schema as s
 from plotarmor.contract import TOOL_CHECKS, Effect, RunResult, Status, Verdict
 from plotarmor.engine import check_run
-from plotarmor.interfaces import Conflict, Page
+from plotarmor.interfaces import Conflict, Page, check_scope
 from plotarmor.schema.results import NEEDED_CHECKS, check_name, named
 from tests.support import run_dict
 
@@ -66,6 +66,7 @@ class MemoryRecords:
         return record.digest()
 
     def put(self, org_id: str, project_id: str, record: Any) -> None:
+        check_scope(org_id, project_id, record)
         key = (org_id, project_id, type(record), self.id_of(record))
         old = self.rows.get(key)
         if old is not None and old != record and not (isinstance(old, s.Passport) and not old.final):
@@ -213,7 +214,7 @@ class Project:
 
     def assess(self, results: Results | None = None, **changes: Any) -> s.Assessment:
         used = list((results or good_results()).values())
-        self.store(*used)
+        self.store(*(record for record in used if record.org_id == ORG))
         given: dict[str, Any] = {
             "org_id": ORG, "project_id": PROJECT, "agent": AGENT, "tools": (REFUND,),
             "policy": POLICY, "results": used, "evidence": self.evidence(), "created_at_ms": START + DAY,

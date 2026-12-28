@@ -26,6 +26,7 @@ from plotarmor.schema import (
     ModelUsage,
     Passport,
     PassportSection,
+    Payload,
     PayloadState,
     RecordType,
     RunEnded,
@@ -33,6 +34,7 @@ from plotarmor.schema import (
     SectionName,
     SectionState,
     ShieldDecision,
+    ToolAdded,
     ToolCall,
     ToolDef,
     ToolResult,
@@ -142,7 +144,12 @@ class _Work:
         self.ends = [event for event in self.mine if isinstance(event.body, RunEnded)]
         self.end = self.ends[0] if self.ends else None
         self.lost = _lost(self.mine)
-        self.tools: dict[str, ToolDef] = {tool.name: tool for tool in self.start.tools}
+        added = [event.body.tool for event in self.mine if isinstance(event.body, ToolAdded)]
+        self.tools: dict[str, ToolDef] = {}
+        self.ambiguous: set[str] = set()  # with two definitions, nobody knows which one a call used
+        for tool in (*self.start.tools, *added):
+            if self.tools.setdefault(tool.name, tool) != tool:
+                self.ambiguous.add(tool.name)
         self.calls = [(e, e.body) for e in self.mine if isinstance(e.body, ToolCall)]
         self.all_calls = {
             e.body.call_id for found in self.runs.values() for e in found if isinstance(e.body, ToolCall)
@@ -252,16 +259,17 @@ def _tools(work: _Work) -> _Section:
         out.cite(event, "body")
         if call.tool not in work.tools:
             out.missing.append(f"the definition of {call.tool}")
-        if call.arguments.state is PayloadState.NOT_JSON:
-            out.missing.append(f"the arguments of {call.call_id}, which are not JSON")
+        if call.tool in work.ambiguous:
+            out.missing.append(f"which of two definitions of {call.tool} was used")
+        out.missing += _cut(call.arguments, f"the arguments of {call.call_id}")
         if call.call_id not in work.results:
             out.missing.append(f"the end of {call.call_id}")
     for call_id, (event, result) in work.results.items():
         out.cite(event, "body")
         if call_id not in made:
             out.missing.append(f"the start of {call_id}")
-        if result.result is not None and result.result.state is PayloadState.NOT_JSON:
-            out.missing.append(f"the result of {call_id}, which is not JSON")
+        if result.result is not None:
+            out.missing += _cut(result.result, f"the result of {call_id}")
     for event in work.mine:
         about = getattr(event.body, "call_id", None)
         if isinstance(event.body, (ShieldDecision, FaultApplied)) and about not in made:
@@ -270,6 +278,16 @@ def _tools(work: _Work) -> _Section:
     if not work.calls and work.end:
         out.cite(work.end, "body.lost_events")
     return out
+
+
+def _cut(payload: Payload, what: str) -> list[str]:
+    """What was not stored although nobody asked for that. A redacted value is on record as redacted,
+    and one that is too large still has its hash."""
+    if payload.state is PayloadState.NOT_JSON:
+        return [f"{what}, which has no JSON form"]
+    if payload.state in (PayloadState.PARTIAL, PayloadState.CLIPPED):
+        return [f"parts of {what}: {', '.join(payload.removed[:5]) or 'nobody knows which'}"]
+    return []
 
 
 def _actions(work: _Work, receipts: Receipts) -> _Section:
@@ -329,7 +347,8 @@ def _readings(work: _Work) -> dict[str, tuple[Event, EffectsRead]]:
 def _is_after(event: Event, other: Event) -> bool:
     if event.run_id == other.run_id:
         return event.seq > other.seq
-    return event.at_ms > other.at_ms
+    # Without a time nobody knows, and then a reading does not count as the later one.
+    return event.at_ms is None or other.at_ms is None or event.at_ms > other.at_ms
 
 
 def _action_receipts(
@@ -373,7 +392,7 @@ def _claims(work: _Work, receipts: Receipts) -> _Section:
             raise ContractError("receipts.claims", "are for a sampled run only")
         out.not_sampled = True
         return out
-    if message.content.state is not PayloadState.COMPLETE:
+    if not message.content.has():
         out.missing.append(f"the whole final message, which was stored as {message.content.state}")
         return out
     if receipts.claims is None:

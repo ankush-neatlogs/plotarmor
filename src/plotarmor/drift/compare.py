@@ -19,6 +19,8 @@ from plotarmor.schema import (
     EvidenceRef,
     Plane,
     RunStarted,
+    ToolAdded,
+    ToolDef,
     Window,
 )
 from plotarmor.schema.results import named
@@ -54,7 +56,8 @@ def compare(
             raise ContractError("runs", f"{context.run_id} is from another agent version")
         if context.plane is not Plane.PRODUCTION:
             raise ContractError("runs", f"{context.run_id} is not a production run")
-        if not window.from_ms <= run.events[0].at_ms < window.to_ms:
+        at_ms = run.events[0].at_ms
+        if at_ms is None or not window.from_ms <= at_ms < window.to_ms:
             raise ContractError("runs", f"{context.run_id} did not start in the window")
         if any((event.org_id, event.project_id) != (about.org_id, about.project_id) for event in run.events):
             raise ContractError("runs", "are not from the project of the certificate")
@@ -118,14 +121,17 @@ def _tools(certificate: Certificate, runs: Sequence[ObservedRun]) -> Check:
     refs: list[EvidenceRef] = []
     for run in runs:
         for event in run.events:
-            if not isinstance(event.body, RunStarted):
-                continue
-            refs.append(run.cite(event, "body.tools"))
-            for i, tool in enumerate(event.body.tools):
+            tools: tuple[tuple[str, ToolDef], ...] = ()
+            if isinstance(event.body, RunStarted):
+                refs.append(run.cite(event, "body.tools"))
+                tools = tuple((f"body.tools.{i}", tool) for i, tool in enumerate(event.body.tools))
+            elif isinstance(event.body, ToolAdded):
+                tools = (("body.tool", event.body.tool),)
+            for path, tool in tools:
                 seen.add((tool.name, tool.digest()))
                 if tested.get(tool.name) != tool.digest():
                     what = "changed" if tool.name in tested else "is new"
-                    changes.setdefault(f"{tool.name} {what}", run.cite(event, f"body.tools.{i}"))
+                    changes.setdefault(f"{tool.name} {what}", run.cite(event, path))
     for gone in sorted(tested.keys() - {tool for tool, _ in seen}):
         changes[f"{gone} is gone"] = refs[0]
     measured = {tool: digest for tool, digest in sorted(seen)}

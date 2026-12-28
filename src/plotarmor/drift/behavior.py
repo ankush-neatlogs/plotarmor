@@ -22,6 +22,7 @@ from plotarmor.schema import (
     RunEnded,
     RunOutcome,
     RunStarted,
+    ToolAdded,
     ToolCall,
     ToolDef,
     ToolResult,
@@ -64,13 +65,19 @@ class ObservedRun:
     @cached_property
     def tools(self) -> dict[str, ToolDef]:
         """Also those of the sub-agents. If two of them define one tool differently, both are here."""
-        starts = [event.body for event in self.events if isinstance(event.body, RunStarted)]
-        return {f"{tool.name}@{tool.digest()}": tool for start in starts for tool in start.tools}
+        found: list[ToolDef] = []
+        for event in self.events:
+            if isinstance(event.body, RunStarted):
+                found += event.body.tools
+            elif isinstance(event.body, ToolAdded):
+                found.append(event.body.tool)
+        return {f"{tool.name}@{tool.digest()}": tool for tool in found}
 
     @cached_property
     def writers(self) -> frozenset[str]:
         """Every tool that was called and is not declared as a read."""
-        reads = {tool.name for tool in self.tools.values() if not tool.writes}
+        writes = {tool.name for tool in self.tools.values() if tool.writes}
+        reads = {tool.name for tool in self.tools.values()} - writes
         called = {event.body.tool for event in self.events if isinstance(event.body, ToolCall)}
         return frozenset(called - reads)
 

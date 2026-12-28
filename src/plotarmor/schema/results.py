@@ -324,7 +324,7 @@ class Passport(Record):
     run_id: str
     agent: AgentVersion
     plane: Plane
-    started_at_ms: int
+    started_at_ms: int | None  # None: an imported record does not say
     final: bool
     sections: tuple[PassportSection, ...] = ()
     ended_at_ms: int | None = None

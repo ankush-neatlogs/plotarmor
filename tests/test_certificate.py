@@ -24,13 +24,21 @@ from tests.certificate_support import (
     ORG,
     POLICY,
     PROJECT,
+    READ,
     REFUND,
     START,
+    USAGE,
     MemoryEvents,
     Project,
+    answer,
+    call,
     cite,
     claim_report,
+    context,
     cost,
+    ended,
+    events,
+    final,
     good_checks,
     good_results,
     good_run,
@@ -227,6 +235,18 @@ class EvidenceTest(unittest.TestCase):
         changed = self.project.assess(tools=(replace(REFUND, timeout_ms=2000),))
         self.assertIs(status_of(changed, N.TOOLCERT), Status.NOT_ASSESSED)
         self.assertIs(status_of(changed, N.RECEIPTS), Status.NOT_ASSESSED)
+
+    def test_a_tool_that_was_added_during_a_run_must_be_an_assessed_one_too(self) -> None:
+        added = events(context("run-2"), s.ToolAdded(LOOKUP), USAGE, call(), answer(), final(), READ, ended())
+        self.project.events = MemoryEvents(good_run("run-1"), added)
+        seen = s.EvidenceRef.to("run-2", s.RecordType.EVENT, "8", added[7].to_dict(), "body.outcome")
+        self.assert_no_evidence(seen, "run-2 had other ones")
+
+    def test_a_run_without_a_time_cannot_show_that_the_limits_came_first(self) -> None:
+        source = s.SourceRef("traces.json", "1", "e" * 64)
+        self.project.events = MemoryEvents([replace(e, at_ms=None, source_ref=source) for e in good_run("run-1")])
+        required = [claim.status for claim in self.project.assess().claims[1:4]]
+        self.assertEqual(set(required), {Status.NOT_ASSESSED})
 
     def test_a_run_that_the_assessment_does_not_name_proves_nothing(self) -> None:
         for event in good_run("run-3"):

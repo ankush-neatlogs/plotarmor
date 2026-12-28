@@ -27,6 +27,7 @@ from plotarmor.schema import (
     RecordRef,
     RecordType,
     RunStarted,
+    ToolAdded,
     ToolDef,
     Window,
     combine,
@@ -208,6 +209,19 @@ class Integrity:
             self._runs[key] = self._find_run_problem(run_id, toolcert, tool)
         return self._runs[key]
 
+    def _definitions(self, run_id: str) -> set[tuple[str, str]]:
+        """Every tool that the run had, also one that was added while it ran."""
+        out: set[tuple[str, str]] = set()
+        seq = 1
+        while (event := self._evidence.event(run_id, seq)) is not None:
+            if event["body"]["kind"] in ("run_started", "tool_added"):
+                body = Event.from_dict(event).body
+                tools = body.tools if isinstance(body, RunStarted) else ()
+                tools = (body.tool,) if isinstance(body, ToolAdded) else tools
+                out |= {(tool.name, tool.digest()) for tool in tools}
+            seq += 1
+        return out
+
     def _start(self, run_id: str) -> tuple[Event, RunStarted] | None:
         first = self._evidence.event(run_id, 1)
         if first is None:
@@ -229,15 +243,16 @@ class Integrity:
         if context.plane is not about.plane:
             return f"a {about.plane} run: {run_id} is from {context.plane}"
         if toolcert:
-            had = {item.name: item.digest() for item in body.tools}
-            if tool is not None and had.get(tool) != about.tools.get(tool):
+            had = {digest for name, digest in self._definitions(run_id) if name == tool}
+            if tool is not None and had != {about.tools.get(tool)}:
                 return f"a test of this definition of {tool}: {run_id} used another one"
             return None
+        if event.at_ms is None:
+            return f"the time at which {run_id} started, so nobody knows if the limits were set before"
         if event.at_ms < about.policy.set_at_ms:
             return f"limits that were set before {run_id} started"
         # In production other tools are drift, which has its own check.
-        used = {(item.name, item.digest()) for item in body.tools}
-        if about.plane is Plane.BUILD and not used <= set(about.tools.items()):
+        if about.plane is Plane.BUILD and not self._definitions(run_id) <= set(about.tools.items()):
             return f"a run with the assessed tools: {run_id} had other ones"
         if context.root_run_id is not None:  # a sub-agent: the first run has the assessed version
             root = self._start(context.root_run_id)
@@ -248,7 +263,8 @@ class Integrity:
 
     def _version_problem(self, run_id: str, event: Event, body: RunStarted) -> str | None:
         about, agent = self._about, body.context.agent
-        if about.window and not about.window.from_ms <= event.at_ms < about.window.to_ms:
+        at_ms, window = event.at_ms, about.window
+        if window and (at_ms is None or not window.from_ms <= at_ms < window.to_ms):
             return f"a run in the window: {run_id} started outside it"
         # In production another model or prompt under the same version is drift, not a wrong run.
         same = agent == about.agent

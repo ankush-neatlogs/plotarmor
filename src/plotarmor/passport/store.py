@@ -40,13 +40,18 @@ def is_due(work: Iterable[Event], now_ms: int, quiet_ms: int = QUIET_MS) -> bool
     """Whether the passports of this work can become final: every run has ended and it has been quiet
     since, or nothing at all has happened for a day."""
     work = list(work)
-    quiet = now_ms - max((event.at_ms for event in work), default=now_ms)
+    if not work:
+        return False
+    times = [event.at_ms for event in work if event.at_ms is not None]
+    if not times:
+        return True  # an imported record without times. It was whole when it came
+    quiet = now_ms - max(times)
     if quiet >= CLOSE_AFTER_MS:
         return True
     ended = {event.run_id for event in work if isinstance(event.body, RunEnded)}
     started = {event.run_id for event in work}
     named = {event.body.child_run_id for event in work if isinstance(event.body, Delegation)}
-    return bool(work) and started | named <= ended and quiet >= quiet_ms
+    return started | named <= ended and quiet >= quiet_ms
 
 
 def settle(

@@ -136,6 +136,28 @@ class FinalizeTest(unittest.TestCase):
         self.assertIn("the tokens of model turn usage-1", missing(passport, N.COST))
         self.assertIn("the referee's result", missing(passport, N.OUTCOME))
 
+    def test_a_tool_that_was_added_later(self) -> None:
+        def run(*tools: s.ToolDef) -> list[s.Event]:
+            added = [s.ToolAdded(tool) for tool in tools]
+            return events(context(), *added, USAGE, call(), answer(), final(), READ, ended(), tools=())
+
+        self.assertIs(section(make(run(REFUND)), N.TOOLS).state, S.RECORDED)
+        twice = make(run(REFUND, replace(REFUND, timeout_ms=5)))
+        self.assertIn("which of two definitions of create_refund was used", missing(twice, N.TOOLS))
+
+    def test_values_that_were_cut_are_named(self) -> None:
+        cut = s.Payload.clipped({"text": "abc"}, ("text",))
+        run = events(context(), USAGE, s.ToolCall("call-1", "create_refund", "1", cut), answer(), READ, ended())
+        self.assertIn("parts of the arguments of call-1: text", missing(make(run), N.TOOLS))
+
+    def test_an_imported_run_without_times(self) -> None:
+        source = s.SourceRef("traces.json", "1", "e" * 64)
+        run = [replace(event, at_ms=None, source_ref=source) for event in good_run()]
+        passport = make(run)
+        self.assertEqual((passport.started_at_ms, passport.ended_at_ms), (None, None))
+        self.assertIs(section(passport, N.OUTCOME).state, S.RECORDED)
+        self.assertTrue(p.is_due(run, START))
+
     def test_conflicts(self) -> None:
         nothing = s.EffectsRead(("create_refund",), ())
         cases: list[tuple[N, list[s.Event]]] = [

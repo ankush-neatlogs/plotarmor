@@ -113,6 +113,11 @@ class CompareTest(unittest.TestCase):
                 self.assertIs(check.status, Status.NOT_MET)
                 self.assertIn(text, check.summary)
 
+    def test_a_tool_that_was_added_later_counts(self) -> None:
+        about = context("live-1", plane=s.Plane.PRODUCTION)
+        run = events(about, s.ToolAdded(LOOKUP), USAGE, call(), answer(), READ, ended(), at=OPEN)
+        self.assertIn("get_order is new", self.checks(observed(run))["drift.tools"].summary)
+
     def test_a_tool_of_a_sub_agent_counts(self) -> None:
         start = s.Delegation("live-1c", "helper", None)
         about = context("live-1", plane=s.Plane.PRODUCTION)
