@@ -25,9 +25,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
-from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
-
 from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
+from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
 COMMENT_SCHEMA = object_schema(
     {
@@ -114,7 +113,7 @@ class TicketsPack(Pack):
             while f"ticket-{number}" in self._tickets:
                 number += 1
             ticket_id = f"ticket-{number}"
-            ticket = {
+            ticket: dict[str, Any] = {
                 "ticket_id": ticket_id,
                 "request_id": request_id,
                 "subject": subject,

@@ -26,9 +26,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
-from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
-
 from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
+from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
 EVENT_SCHEMA = object_schema(
     {

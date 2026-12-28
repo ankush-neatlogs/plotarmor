@@ -6,12 +6,14 @@ import copy
 import functools
 import inspect
 import threading
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Any, TypeVar
 
 from plotarmor.contract import Effect
 from plotarmor.interfaces import FoundEffect, error_code
 from plotarmor.schema import ErrorInfo, SandboxCall
+
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 def stable_json(value: Any) -> Any:
@@ -35,12 +37,12 @@ def object_schema(
     }
 
 
-def tool_call(function):
+def tool_call(function: F) -> F:
     """Log one tool call, its result or error, and whether it changed the ledger."""
     signature = inspect.signature(function)
 
     @functools.wraps(function)
-    def wrapped(self, *args, **kwargs):
+    def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
         bound = signature.bind(self, *args, **kwargs)
         arguments = {
             name: stable_json(value)
@@ -53,7 +55,7 @@ def tool_call(function):
             lambda: function(self, *args, **kwargs),
         )
 
-    return wrapped
+    return wrapped  # type: ignore[return-value]
 
 
 class Pack:
@@ -186,7 +188,7 @@ class Pack:
             }
             return stable_json(document)
 
-    def _run_tool(self, name: str, arguments: dict[str, Any], call) -> Any:
+    def _run_tool(self, name: str, arguments: dict[str, Any], call: Callable[[], Any]) -> Any:
         with self._lock:
             number = len(self._calls) + 1
             previous = self._current_call_number

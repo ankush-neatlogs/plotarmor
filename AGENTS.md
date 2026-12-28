@@ -74,3 +74,5 @@ No other model is used. Fable and Opus are one family, so neither reviews the ot
 ## Handoff
 
 At most 15 lines: cards, base and head SHA, what works now, checks run with their results, decisions made, what is still open.
+
+The local CI-equivalent check is `scripts/check.sh`. Run `uv sync --locked --group dev` first to install its pinned tools. It runs the test suite, Ruff, mypy on `src`, the tracked-tree secret scan, workflow rules, the dependency audit, and the leftover process/port check.

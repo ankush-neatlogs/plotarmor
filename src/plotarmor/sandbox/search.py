@@ -20,10 +20,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from plotarmor.interfaces import Tool, ToolError
+from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 from plotarmor.schema import ErrorMeaning, Pagination, SideEffectKind, ToolDef
 from plotarmor.schema.jsonschema import mismatches
-
-from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
 DOC_SCHEMA = object_schema(
     {

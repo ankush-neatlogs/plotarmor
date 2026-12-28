@@ -473,7 +473,7 @@ def passport(tape: Tape, result: contract.RunResult | None, receipts: list[Any],
 
 # --- The runs that tell a story ----------------------------------------------------------------------
 
-D, RS, G, O = Decision, ResultStatus, Mode.GUARD, Mode.OBSERVE
+D, RS, G, O = Decision, ResultStatus, Mode.GUARD, Mode.OBSERVE  # noqa: E741
 BUILD, LIVE = Plane.BUILD, Plane.PRODUCTION
 CERT_REFUND, CERT_BOOKING, BASE_INVOICE, CERT_OUTREACH = (
     "certificate-refund-1.4.0", "certificate-booking-2.1.0", "baseline-invoice-0.9.2", "certificate-outreach-3.0.1",

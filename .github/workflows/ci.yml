@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'task/**'
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(github.ref == 'refs/heads/main' && '["3.11", "3.13", "3.14"]' || '["3.13"]') }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y chromium
+          command -v chromium
+      - name: Install project and tools
+        run: uv sync --locked --group dev
+      - name: Run repository checks
+        run: scripts/check.sh
+
+  # Add the Postgres service job here when the storage lane lands.
+  # Add the web and TypeScript jobs here when those lanes land.

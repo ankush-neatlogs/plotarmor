@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import unittest
 
-from plotarmor.schema.jsonschema import mismatches, unsupported
 from plotarmor.sandbox import PACKS
 from plotarmor.sandbox.calendar import CalendarPack
 from plotarmor.sandbox.database import DatabasePack
@@ -14,6 +13,7 @@ from plotarmor.sandbox.files import FilesPack
 from plotarmor.sandbox.payments import PaymentsPack
 from plotarmor.sandbox.search import SearchPack
 from plotarmor.sandbox.tickets import TicketsPack
+from plotarmor.schema.jsonschema import mismatches, unsupported
 
 PAYMENTS_STATE = {
     "orders": {
