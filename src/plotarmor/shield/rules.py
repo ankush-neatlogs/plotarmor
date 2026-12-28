@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from itertools import chain, combinations, islice
 from typing import Any
 
 from plotarmor.contract import ContractError
@@ -31,7 +32,7 @@ from plotarmor.schema.action import normal
 from plotarmor.schema.base import copy_json
 from plotarmor.schema.jsonschema import mismatches, unsupported
 
-_OPEN = (ActionState.CLAIMED, ActionState.UNCERTAIN)
+OPEN = (ActionState.CLAIMED, ActionState.UNCERTAIN)
 
 # --- For a store: what a call may do -----------------------------------------------------------
 
@@ -51,8 +52,7 @@ def on_store_clock(attempt: Attempt, caller_now_ms: int, store_now_ms: int) -> A
 
 def decide(action: ExternalAction, attempt: Attempt, slots: Sequence[ActionRecord], now_ms: int) -> Claim:
     """The table of `ActionStore.claim`. All times are the store's, and `slots` are all slots of the
-    action in order. For RUN, save `record` before you return the claim. For RESOLVE and WAIT, fill in
-    `others`."""
+    action in order. For RUN, save `record` before you return the claim. Otherwise fill in `others`."""
     live = [slot for slot in slots if slot.state is not ActionState.FAILED]
     same = [slot for slot in live if slot.content_sha256 == action.content_sha256]
     permitted = not live or (len(live) < action.allowed and len(same) < action.allowed_same)
@@ -61,18 +61,19 @@ def decide(action: ExternalAction, attempt: Attempt, slots: Sequence[ActionRecor
             if slot.state is ActionState.FAILED:
                 again = _claimed(action, attempt, slot.slot, slot.attempt_number + 1)
                 return Claim(ClaimOutcome.RUN, again, now_ms)
+        return Claim(ClaimOutcome.RUN, _claimed(action, attempt, len(slots) + 1, 1), now_ms)
     for slot in same:
         if slot.state is ActionState.UNCERTAIN or (
             slot.state is ActionState.CLAIMED and slot.attempt.settles_at_ms <= now_ms
         ):
             return Claim(ClaimOutcome.RESOLVE, slot, now_ms)
-    if permitted:
-        return Claim(ClaimOutcome.RUN, _claimed(action, attempt, len(slots) + 1, 1), now_ms)
     for slot in same:
         if slot.state is ActionState.CLAIMED:
             return Claim(ClaimOutcome.WAIT, slot, now_ms)
     if same:
-        last = max(same, key=lambda slot: (slot.finished_at_ms or 0, slot.slot))
+        # The agent has not yet seen a result that a read-back found while another write was made.
+        by_read_back = ConfirmedBy.READ_BACK
+        last = max(same, key=lambda s: (s.confirmed_by is by_read_back, s.finished_at_ms or 0, s.slot))
         return Claim(ClaimOutcome.REPLAY, last, now_ms)
     return Claim(ClaimOutcome.CONFLICT, live[-1], now_ms)
 
@@ -95,7 +96,7 @@ def _claimed(action: ExternalAction, attempt: Attempt, slot: int, attempt_number
 
 
 def check_open(record: ActionRecord) -> None:
-    if record.state not in _OPEN:
+    if record.state not in OPEN:
         raise ValueError(f"the write has ended: it is {record.state}")
 
 
@@ -184,7 +185,8 @@ def check_effects(action: ExternalAction, tool: ToolDef, answer: Any) -> tuple[F
             raise TypeError(f"read_back must return FoundEffect items, not {type(effect).__name__}")
         if not isinstance(effect.effect_id, str) or not effect.effect_id.strip():
             raise ValueError("read_back returned an effect without an id")
-        if _content_sha256(effect, action.identity) != sha256_of(action.identity):
+        identity = _values(effect, action.identity)
+        if identity is None or sha256_of(identity) != sha256_of(action.identity):
             raise ValueError("read_back returned an effect with another identity")
         if effect.effect_id in found:
             raise ValueError("read_back returned one effect twice")
@@ -195,23 +197,31 @@ def check_effects(action: ExternalAction, tool: ToolDef, answer: Any) -> tuple[F
     return tuple(found.values())
 
 
-def _content_sha256(effect: FoundEffect, names: Iterable[str]) -> str | None:
-    """The hash of these fields of the effect, or None if one is missing or is not JSON."""
+def _values(effect: FoundEffect, names: Iterable[str]) -> dict[str, Any] | None:
+    """These fields of the effect, or None if one is missing or is not JSON."""
     try:
-        return sha256_of({name: normal(effect.fields[name]) for name in names})
+        return {name: normal(effect.fields[name]) for name in names}
     except (KeyError, ContractError):
         return None
 
 
-def _is_the_write(action: ExternalAction, tool: ToolDef, effect: FoundEffect) -> bool:
-    """Whether the effect is the whole of this write. A content field that the call left out was chosen
-    by the tool, so it may have any value, but it must be there."""
-    if any(name not in effect.fields for name in action.content):
+def _has_content(action: ExternalAction, effect: FoundEffect, content_sha256: str) -> bool:
+    """Whether a write with this content can have made the effect. A content field that the call left
+    out was chosen by the tool, so it may have any value, but it must be there. Of an earlier call only
+    the hash is known, so this tries which fields it may have left out."""
+    values = _values(effect, action.content)
+    if values is None:
         return False
-    given = {name: value for name, value in action.content.items() if value is not None}
-    if _content_sha256(effect, given) != sha256_of(given):
-        return False
-    return effect.result is None or _fits(tool, effect.result)
+    left_out = chain.from_iterable(combinations(values, count) for count in range(len(values) + 1))
+    return any(
+        sha256_of(values | dict.fromkeys(names)) == content_sha256 for names in islice(left_out, 256)
+    )
+
+
+def _is_the_write(action: ExternalAction, tool: ToolDef, effect: FoundEffect, content_sha256: str) -> bool:
+    """Whether the effect is the whole of a write with this content."""
+    fits = effect.result is None or _fits(tool, effect.result)
+    return fits and _has_content(action, effect, content_sha256)
 
 
 class Meaning(StrEnum):
@@ -242,7 +252,8 @@ def meaning(
     """What the effects in the target system say about the attempt in `claim.record`.
 
     The read started at `read_at_ms` by the clock of the store, and before the claim was made: only
-    then does `claim.others` have the slot of every effect that was found.
+    then does `claim.others` have the slot of every effect that was found. The attempt may be one with
+    other content than `action`.
     """
     mine = claim.record
     known = mine.attempt.known_effect_ids
@@ -262,7 +273,7 @@ def meaning(
 
     # The slots that may have made one of these, and do not say which.
     unnamed = [o for o in claim.others if o.state is not ActionState.FAILED and o.effect_id is None]
-    same = [effect for effect in left if _is_the_write(action, tool, effect)]
+    same = [effect for effect in left if _is_the_write(action, tool, effect, mine.content_sha256)]
     strange = _without_their_own(action, [effect for effect in left if effect not in same], unnamed)
 
     def until(slots: list[ActionRecord]) -> Reading | None:
@@ -285,7 +296,7 @@ def meaning(
         # Any of the open slots may have made them. When all are past their settle time, no more will
         # come, and it does not matter which of these equal writes gets which effect. But if there is a
         # strange effect too, one of the slots made that one, and nothing says which.
-        still_open = [other for other in rivals if other.state in _OPEN]
+        still_open = [other for other in rivals if other.state in OPEN]
         if early := until([mine, *still_open]):
             return early
         if strange or len(still_open) < len(rivals):
@@ -306,11 +317,11 @@ def _without_their_own(
     contents = [slot.content_sha256 for slot in slots]
     out = []
     for effect in effects:
-        content = _content_sha256(effect, action.content)
-        if content in contents:
-            contents.remove(content)
-        else:
+        content = next((content for content in contents if _has_content(action, effect, content)), None)
+        if content is None:
             out.append(effect)
+        else:
+            contents.remove(content)
     return out
 
 

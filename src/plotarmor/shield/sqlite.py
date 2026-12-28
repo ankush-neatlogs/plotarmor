@@ -19,7 +19,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from plotarmor.contract import ContractError, canonical_json
+from plotarmor.canonical import canonical_json
+from plotarmor.contract import ContractError
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
@@ -98,7 +99,7 @@ class SqliteActionStore:
             claim = rules.decide(action, rules.on_store_clock(attempt, now_ms, now), slots, now)
             if claim.outcome is ClaimOutcome.RUN:
                 self._save(connection, claim.record, action.target_key)
-            elif claim.outcome in (ClaimOutcome.RESOLVE, ClaimOutcome.WAIT):
+            else:
                 claim = replace(claim, others=self._others(connection, claim.record, action.target_key))
             return claim
 

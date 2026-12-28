@@ -481,18 +481,35 @@ class Scenario:
 
     def _last_call(self, world: World, callers: list[Caller]) -> None:
         """Later, when nothing fails any more, the work is started once more. If the tables have no
-        reason to refuse, the customer must get the refund now, once."""
-        world.trouble = False
+        reason to refuse, every customer has in the end what was asked for, no more and no less.
+
+        With one ticket, the agent is a careful one: it looks which refunds are there, and asks only for
+        those that are missing. It must get new ones, and never be answered with one that it has seen.
+        """
+        kind, world.trouble = world.kind, False
         world.now += 60_000
-        for work in sorted({caller.work for caller in callers}):
-            first = next(caller for caller in callers if caller.work == work)
-            last = Caller(Process(), work, first.order, first.amount, 1)
-            before = len(world.answers)
-            world.call(last)
-            self._drain(world)
-            sure = world.kind.can_always_tell and not world.kind.other_amounts
-            if sure and len(world.answers) == before:
-                world.problems.append(f"{work} was never paid")
+        works = sorted({caller.work for caller in callers})
+        # With an amount that nobody asked for in a slot, there is no room for all that were.
+        fits = not kind.other_amounts or (kind.allowed > 1 and all(kind.asked(c.amount) for c in callers))
+        amounts = [amount for amount in (5_000, 3_000) if kind.other_amounts or amount == 5_000]
+        for work in works:
+            for amount in amounts:
+                there = [e for e in world.effects if e.amount == amount]
+                missing = kind.asked(amount) - (len(there) if len(works) == 1 else 0)
+                for _ in range(missing):
+                    before = len(world.answers)
+                    seen = {effect.effect_id for effect in world.effects}
+                    world.call(Caller(Process(), work, "order-1", amount, 1))
+                    self._drain(world)
+                    if not kind.can_always_tell or not fits:
+                        continue
+                    if len(world.answers) == before:
+                        world.problems.append(f"{work} did not get {amount}")
+                    elif len(works) == 1 and world.answers[-1][1]["refund_id"] in seen:
+                        world.problems.append(f"{work} wanted another {amount} and got an old one")
+        wanted = len(works) * sum(kind.asked(amount) for amount in amounts)
+        if kind.can_always_tell and fits and len(world.effects) != wanted:
+            world.problems.append(f"{wanted} refunds were asked for, and there are {len(world.effects)}")
 
     def _stop(self, world: World) -> None:
         """Close what is still open, without letting it write to the store."""

@@ -202,13 +202,13 @@ class ActionStore(Protocol):
         are fewer live slots than `action.allowed` and fewer with this content than
         `action.allowed_same`. The first row that applies wins:
 
-        1. a slot is `failed`, and a new write is permitted: RUN in that slot, with the next attempt
-           number;
+        1. a new write is permitted: RUN in a `failed` slot, with the next attempt number, or else in a
+           new slot;
         2. a slot with this content is `uncertain`, or `claimed` and past settles_at_ms: RESOLVE;
-        3. a new write is permitted: RUN in a new slot;
-        4. a slot with this content is `claimed`: WAIT;
-        5. a slot with this content is `done`: REPLAY, with the one that finished last;
-        6. otherwise CONFLICT.
+        3. a slot with this content is `claimed`: WAIT;
+        4. a slot with this content is `done`: REPLAY, with the one that finished last, and rather one
+           that a read-back confirmed, because the agent may not have seen its result yet;
+        5. otherwise CONFLICT, with the live slot that was made last.
         """
 
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:

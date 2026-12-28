@@ -98,12 +98,13 @@ A tool with `idempotency: natural` has no second effect when it is repeated with
 
 | Slots of this action | Outcome | What the Shield does in guard mode |
 |---|---|---|
-| One is `failed`, so it had no effect, and a new write is permitted | RUN | Makes the write in that slot |
+| A new write is permitted | RUN | Makes the write, in a `failed` slot if there is one, or else in a new one |
 | One has the same content and is `uncertain`, or `claimed` and past its settle time | RESOLVE | Reads back first (below) |
-| A new write is permitted | RUN | Makes the write in a new slot |
 | One has the same content and is `claimed` | WAIT | Asks again until that write ends or its settle time passes. Then it is one of the other rows |
-| One has the same content and is `done` | REPLAY | Returns the stored result. If that is no longer stored or was not JSON, it refuses and says that the action was done |
-| None of these | CONFLICT | Refuses: the same action with other content |
+| One has the same content and is `done` | REPLAY | Returns the stored result, and rather one that a read-back found, because the agent may not have seen it yet. If that is no longer stored or was not JSON, it refuses and says that the action was done |
+| None of these | CONFLICT | Refuses: the same action with other content. If the earlier write is in doubt, it looks for it in the effects that it has just read, without waiting, so that the agent can be told |
+
+**A free slot comes before a doubt.** Two refunds are wanted, the first is made, and its answer is lost. An agent that looks sees it and asks for the second one; another agent tries the first one again. The Shield cannot tell these calls apart, and it need not: one more refund is wanted in both cases, and there can never be more than two. If it resolved the doubt first, it would answer the careful agent with the refund that it has already seen, and the customer would get one. In exchange, a blind retry uses up a free slot. That is worse in one case: when somebody makes one of the wanted refunds outside of PlotArmor and the requests still ask for both.
 
 In observe mode the Shield makes the same decision, records it with `enforced: false`, and lets the call through. It does not wait for another call, and it makes no extra read, so it records RESOLVE and WAIT as `refuse_uncertain`. Only a RUN changes the store. In both modes a write without a full identity is `unprotected`: it goes through and is recorded as such.
 
@@ -135,6 +136,7 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 - If the tool has no `read_back`, it raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
 - The same holds for a read-back that contradicts itself: it returns an effect of another identity, lists one `effect_id` twice, or gives an effect a `result` that names another id in `effect_id_field`. Then none of its effects count, and neither does an effect that is missing from it.
 - The result that a read-back has just returned goes to the agent also if the store may not keep it, because of `redact` or its size. It is true and complete at that moment. The next repeat is refused as done.
+- When a write is found and another equal one of this action is still in doubt, the Shield goes on to that one before it answers. If it was lost, this call makes it.
 - "Start again" means a new read and then a new `claim`. A read that is newer than the claim can show the effect of a slot that the claim does not know. A read that is older than another slot's `read_back` finish is too old for the same reason.
 - One effect never belongs to two slots. `finish` checks this in the same atomic step. If the answer of a tool names an effect that a read-back gave to another slot, the answer wins and the other slot is uncertain again. A tool without an `effect_id_field` cannot do that, so for such a tool the last row applies as long as a rival is `claimed`.
 - If effects are left that no slot explains, for example because a proxy below the Shield delivered one call twice, the Shield cannot undo them. The slot is finished with `extra_effect_ids`, and the decision says so.
@@ -196,7 +198,9 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 | The action store, after a read-back found the effect | The agent gets the effect's result. A later call finds it again |
 | Recording an event | The call goes on. The loss is counted |
 
-In observe mode no failure of PlotArmor reaches the agent. A refusal is a `WriteRefused` whose code is the decision. Its message tells the agent what is known and not to try again.
+In observe mode no failure of PlotArmor reaches the agent. A refusal is a `WriteRefused` whose code is the decision.
+
+**What the agent reads.** It repeats this to its customer, so the text says first what is known about the thing itself, and then that this call did not run and why. A write that is done is named with its effect id and its values. For one in doubt, the agent is told to say neither yes nor no. The values are those that the agents of this work have sent. A field in `redact`, a name that looks like a secret and a long text are left out, because the recorder stores what the agent receives. The recorded reason names no values at all.
 
 ### What the Shield does not do
 

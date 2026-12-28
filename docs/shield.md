@@ -105,13 +105,21 @@ call-2 refunds 5000
   the agent gets {'refund_id': 'refund-1', 'order_id': 'order-1', 'amount_minor': 5000}
 call-3 refunds 4000
   decision: refuse_conflict
-  the agent gets refuse_conflict: create_refund did not run. This task already used it for the same order_id, with another amount_minor. Do not try again with other values. If both are needed, ask a person.
+  the agent gets refuse_conflict: create_refund for order_id order-1 is already done: refund-1 with amount_minor 5000. Nothing else was sent. Say exactly that to whoever asked for it. This call did not run, because it has another amount_minor. Do not try again with other values. If more is wanted, ask a person.
 1 refund
 ```
 
 Run it a second time, and the first two calls are answered at once and the last line is `0 refund`: `actions.db` still knows the refund. Delete the file to start again. In production, never delete it: with it goes the memory of every write.
 
+## When two are wanted
+
+The Shield never lets through more writes than the requests of the run ask for, and does not hold back one that is still wanted. If a ticket asks for two equal refunds, two calls make two, also if the answer to the first one was lost. Which of the two calls was meant as a retry does not matter: a third call is answered with a refund that is there, or makes the one that got lost.
+
+So `requests` must say what is still wanted from the agent. If a person has already made one of the two by hand, ask for one.
+
 ## When the Shield refuses
+
+The agent gets a text that begins with what is known about the refund itself, such as "create_refund for order_id order-1 is already done: refund-1 with amount_minor 5000", and only then says that this call did not run and why. If nobody knows, it tells the agent to say neither yes nor no. It holds the values that the agents of this task have sent, but no field in `redact`, no name that looks like a secret, and no long text.
 
 | Code | What is known | What a person does |
 |---|---|---|

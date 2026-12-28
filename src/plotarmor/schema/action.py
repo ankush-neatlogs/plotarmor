@@ -192,7 +192,7 @@ class ClaimOutcome(StrEnum):
 class Claim(Record):
     """`record` is the slot that the outcome is about, and `now_ms` the time of the store.
 
-    `others` is for RESOLVE and WAIT: every other slot with the same `target_key`, also those of other
+    `others` is empty for RUN, and else every other slot with the same `target_key`, also those of other
     pieces of work. A read-back finds the effects of all of them, and needs to know whose it found.
     """
 

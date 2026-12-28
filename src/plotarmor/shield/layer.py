@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Generator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Generator, Iterable
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from plotarmor.interfaces import (
@@ -28,6 +28,7 @@ from plotarmor.schema import (
     ActionRecord,
     ActionState,
     Attempt,
+    Claim,
     ClaimOutcome,
     ConfirmedBy,
     Decision,
@@ -42,7 +43,7 @@ from plotarmor.schema import (
     ToolDef,
 )
 from plotarmor.schema.base import copy_json
-from plotarmor.shield import rules
+from plotarmor.shield import messages, rules
 from plotarmor.shield.rules import Meaning
 
 _logger = logging.getLogger("plotarmor.shield")
@@ -97,7 +98,8 @@ class Shield:
             return (yield Next(call))
         if verdict.decision is Decision.REPLAY:
             return verdict.result
-        raise WriteRefused(verdict.decision.value, _refusal(verdict, tool))
+        text = messages.refusal(verdict.decision, action, tool, verdict.slots, verdict.found)
+        raise WriteRefused(verdict.decision.value, text)
 
     # --- Deciding ---
 
@@ -105,6 +107,7 @@ class Shield:
         """Guard mode. Each round reads first and claims then, so the claim knows the slot of every
         effect that the read found."""
         pause = FIRST_PAUSE
+        answer: _Verdict | None = None  # to a repeat, when nothing is left to be made
         while True:
             read_at = job.now()
             found = yield from _read_back(job)
@@ -112,25 +115,35 @@ class Shield:
             claim = self._store.claim(job.action, attempt, job.now())
             # Never too much: time has passed since the claim, and both clocks are cut to milliseconds.
             to_store_time = claim.now_ms - job.now() - 1
-            if claim.outcome in _VERDICTS:
-                return _VERDICTS[claim.outcome](claim.record, found)
+            read_at += to_store_time
+            if claim.outcome is ClaimOutcome.CONFLICT:
+                return _conflict(claim, found, self._look_up(job, claim, found, read_at))
+            if claim.outcome is ClaimOutcome.REPLAY:
+                return answer or _replay(claim, found)
+            if claim.outcome is ClaimOutcome.RUN:
+                return _run(claim, found)
             job.earlier = claim.record
             running = claim.record.state is ActionState.CLAIMED
-            if running and claim.record.attempt.settles_at_ms > read_at + to_store_time:
+            if running and claim.record.attempt.settles_at_ms > read_at:
                 yield from self._wait_for(
                     job, claim.record, claim.record.attempt.settles_at_ms - to_store_time
                 )
                 continue
-            reading = rules.meaning(job.action, job.tool, claim, found, read_at + to_store_time)
+            reading = rules.meaning(job.action, job.tool, claim, found, read_at)
             if reading.meaning is Meaning.HAPPENED and reading.effect is not None:
-                if self._confirm(job, claim.record, reading.effect, reading.extra_effect_ids):
-                    return _found(claim.record, found, reading.effect, reading.extra_effect_ids)
+                stored = self._confirm(job, claim.record, reading.effect, reading.extra_effect_ids)
+                if stored is False:
+                    continue
+                answer = _found(claim, found, reading.effect, reading.extra_effect_ids)
+                # If another write of these is in doubt too, it may be the one that this call is for.
+                if stored is None or not any(_in_doubt(slot, claim.record) for slot in claim.others):
+                    return answer
             elif reading.meaning is Meaning.DID_NOT_HAPPEN:
                 again = self._store.retry(claim.record, attempt, job.now())
                 if again is not None:
                     return _Verdict(Decision.RUN, f"{_by(claim.record)} had no effect.", again, found)
             elif reading.meaning is Meaning.UNKNOWN:
-                return _uncertain(claim.record, found, "nothing can tell")
+                return _uncertain(claim, found, "nothing can tell")
             else:
                 left = (reading.settled_at_ms - to_store_time - job.now()) / 1000
                 yield Sleep(max(0.001, min(pause, left)))
@@ -146,9 +159,28 @@ class Shield:
             if rules.has_moved_on(next((slot for slot in slots if slot.slot == record.slot), None), record):
                 return
 
-    def _confirm(self, job: _Job, record: ActionRecord, effect: FoundEffect, extra: tuple[str, ...]) -> bool:
-        """False if the slot has moved on or the effect has another slot. If the store fails, the effect
-        is there all the same, and a later call finds it again."""
+    def _look_up(
+        self, job: _Job, claim: Claim, found: tuple[FoundEffect, ...] | None, read_at: int
+    ) -> tuple[ActionRecord, ...]:
+        """The slots of this action, with what this one read says about those that were in doubt. An agent
+        that is refused must be told what has happened, but it does not wait for that."""
+        slots = [claim.record, *claim.others]
+        for i, slot in enumerate(slots):
+            over = slot.state is ActionState.UNCERTAIN or slot.attempt.settles_at_ms <= read_at
+            if slot.action_key != claim.record.action_key or slot.state not in rules.OPEN or not over:
+                continue
+            others = (*slots[:i], *slots[i + 1 :])
+            reading = rules.meaning(job.action, job.tool, replace(claim, record=slot, others=others), found, read_at)
+            if reading.effect is not None:
+                if self._confirm(job, slot, reading.effect, reading.extra_effect_ids) is not False:
+                    slots[i] = _done(slot, reading.effect, reading.extra_effect_ids, read_at - 1)
+        return _of_this_action(claim, slots)
+
+    def _confirm(
+        self, job: _Job, record: ActionRecord, effect: FoundEffect, extra: tuple[str, ...]
+    ) -> bool | None:
+        """False if the slot has moved on or the effect has another slot. None if the store fails: the
+        effect is there all the same, and a later call finds it again."""
         try:
             return self._store.finish(
                 record,
@@ -161,16 +193,20 @@ class Shield:
             )
         except Exception as exc:  # noqa: BLE001
             _logger.warning("the result of a read-back was not stored: %s", exc)
-            return True
+            return None
 
     def _look(self, job: _Job) -> _Verdict:
         """Observe mode: the same decision, as far as it can be made without a read and without waiting."""
         claim = self._store.claim(job.action, job.attempt(None), job.now())
-        if claim.outcome in _VERDICTS:
-            return _VERDICTS[claim.outcome](claim.record, None)
+        if claim.outcome is ClaimOutcome.RUN:
+            return _run(claim, None)
+        if claim.outcome is ClaimOutcome.REPLAY:
+            return _replay(claim, None)
+        if claim.outcome is ClaimOutcome.CONFLICT:
+            return _conflict(claim, None, ())
         if claim.outcome is ClaimOutcome.WAIT:
-            return _uncertain(claim.record, None, "it is still running, and observe mode does not wait")
-        return _uncertain(claim.record, None, "observe mode does not read back")
+            return _uncertain(claim, None, "it is still running, and observe mode does not wait")
+        return _uncertain(claim, None, "observe mode does not read back")
 
     # --- Writing ---
 
@@ -236,11 +272,8 @@ class Shield:
             reason += f" {_by(earlier)} may have made this write."
         self._record(call, Decision.SHIELD_FAILED, reason, enforced=refuse, record=earlier)
         if refuse:
-            raise WriteRefused(
-                Decision.SHIELD_FAILED.value,
-                f"{tool.name} did not run, because PlotArmor could not check if this was already done. "
-                "Do not say that it was done, and do not try another way. Tell the person you work for.",
-            ) from exc
+            text = messages.not_checked(job.action if job else None, tool)
+            raise WriteRefused(Decision.SHIELD_FAILED.value, text) from exc
 
     def _announce(self, job: _Job, verdict: _Verdict) -> None:
         self._record(
@@ -332,19 +365,21 @@ def _read_back(job: _Job) -> Generator[Step, Any, tuple[FoundEffect, ...] | None
         return None
 
 
-# --- What is decided, and how it is said ----------------------------------------------------------
-# Texts name no argument values, because the owner may have asked for them never to be stored.
+# --- What is decided ------------------------------------------------------------------------------
+# The reasons are recorded, so they name no argument values: the owner may have asked never to store them.
 
 
 @dataclass(frozen=True, slots=True)
 class _Verdict:
+    """`slots` are those of this action, for the text that the agent gets with a refusal."""
+
     decision: Decision
     reason: str
     record: ActionRecord
     found: tuple[FoundEffect, ...] | None
-    effect_id: str | None = None
     result: Any = None
     extra: tuple[str, ...] = ()
+    slots: tuple[ActionRecord, ...] = ()
 
 
 _Found = tuple[FoundEffect, ...] | None
@@ -354,49 +389,67 @@ def _by(record: ActionRecord) -> str:
     return f"Call {record.attempt.call_id} in run {record.attempt.run_id}"
 
 
-def _run(record: ActionRecord, found: _Found) -> _Verdict:
-    first = record.attempt_number == 1
-    reason = (
-        "No earlier call made this write." if first else "The earlier try is known to have had no effect."
+def _of_this_action(claim: Claim, slots: Iterable[ActionRecord]) -> tuple[ActionRecord, ...]:
+    return tuple(slot for slot in slots if slot.action_key == claim.record.action_key)
+
+
+def _in_doubt(slot: ActionRecord, like: ActionRecord) -> bool:
+    same = slot.action_key == like.action_key and slot.content_sha256 == like.content_sha256
+    return same and slot.state in rules.OPEN
+
+
+def _done(record: ActionRecord, effect: FoundEffect, extra: tuple[str, ...], at_ms: int) -> ActionRecord:
+    return replace(
+        record,
+        state=ActionState.DONE,
+        effect_id=effect.effect_id,
+        extra_effect_ids=extra,
+        confirmed_by=ConfirmedBy.READ_BACK,
+        finished_at_ms=max(at_ms, 0),
     )
-    return _Verdict(Decision.RUN, reason, record, found)
 
 
-def _replay(record: ActionRecord, found: _Found) -> _Verdict:
+def _run(claim: Claim, found: _Found) -> _Verdict:
+    if claim.record.attempt_number > 1:
+        reason = "The earlier try is known to have had no effect."
+    elif claim.record.slot > 1:
+        reason = "Fewer writes were made or tried than were asked for."
+    else:
+        reason = "No earlier call made this write."
+    return _Verdict(Decision.RUN, reason, claim.record, found)
+
+
+def _replay(claim: Claim, found: _Found) -> _Verdict:
+    record = claim.record
     reason, extra = f"{_by(record)} made this write.", record.extra_effect_ids
     if record.result is not None and rules.can_replay(record.result):
-        result = copy_json(record.result.value)
-        return _Verdict(Decision.REPLAY, reason, record, found, record.effect_id, result, extra)
+        return _Verdict(Decision.REPLAY, reason, record, found, copy_json(record.result.value), extra)
     reason += f" {_lost(record.result)}"
-    return _Verdict(Decision.REFUSE_DONE, reason, record, found, record.effect_id, None, extra)
+    slots = _of_this_action(claim, (record, *claim.others))
+    return _Verdict(Decision.REFUSE_DONE, reason, record, found, None, extra, slots)
 
 
-def _found(record: ActionRecord, found: _Found, effect: FoundEffect, extra: tuple[str, ...]) -> _Verdict:
+def _found(claim: Claim, found: _Found, effect: FoundEffect, extra: tuple[str, ...]) -> _Verdict:
+    record = claim.record
     reason = f"{_by(record)} made this write: effect {effect.effect_id} is in the target system."
     if extra:
         reason += f" There are more effects than writes: nobody asked for {', '.join(extra)}."
     if effect.result is None:
         reason += " Its result cannot be rebuilt."
-        return _Verdict(Decision.REFUSE_DONE, reason, record, found, effect.effect_id, None, extra)
-    return _Verdict(Decision.REPLAY, reason, record, found, effect.effect_id, effect.result, extra)
+        slots = _of_this_action(claim, (_done(record, effect, extra, claim.now_ms), *claim.others))
+        return _Verdict(Decision.REFUSE_DONE, reason, record, found, None, extra, slots)
+    return _Verdict(Decision.REPLAY, reason, record, found, effect.result, extra)
 
 
-def _conflict(record: ActionRecord, found: _Found) -> _Verdict:
-    reason = f"{_by(record)} used this action with other content."
-    return _Verdict(Decision.REFUSE_CONFLICT, reason, record, found)
+def _conflict(claim: Claim, found: _Found, slots: tuple[ActionRecord, ...]) -> _Verdict:
+    reason = f"{_by(claim.record)} used this action with other content."
+    return _Verdict(Decision.REFUSE_CONFLICT, reason, claim.record, found, slots=slots)
 
 
-def _uncertain(record: ActionRecord, found: _Found, why: str) -> _Verdict:
-    return _Verdict(
-        Decision.REFUSE_UNCERTAIN, f"{_by(record)} may have made this write: {why}.", record, found
-    )
-
-
-_VERDICTS: dict[ClaimOutcome, Callable[[ActionRecord, _Found], _Verdict]] = {
-    ClaimOutcome.RUN: _run,
-    ClaimOutcome.REPLAY: _replay,
-    ClaimOutcome.CONFLICT: _conflict,
-}
+def _uncertain(claim: Claim, found: _Found, why: str) -> _Verdict:
+    reason = f"{_by(claim.record)} may have made this write: {why}."
+    slots = _of_this_action(claim, (claim.record, *claim.others))
+    return _Verdict(Decision.REFUSE_UNCERTAIN, reason, claim.record, found, slots=slots)
 
 
 def _lost(result: Payload | None) -> str:
@@ -408,24 +461,3 @@ def _lost(result: Payload | None) -> str:
         PayloadState.NOT_JSON: "Its result is not JSON, so it was not stored.",
     }
     return why.get(result.state, "Its result was not stored.")
-
-
-def _refusal(verdict: _Verdict, tool: ToolDef) -> str:
-    """For the agent: what is known, and what to do instead of trying again."""
-    name, thing = tool.name, " and ".join(tool.identity_fields)
-    if verdict.decision is Decision.REFUSE_CONFLICT:
-        content = " or ".join(tool.content_fields) or "content"
-        return (
-            f"{name} did not run. This task already used it for the same {thing}, with another {content}. "
-            "Do not try again with other values. If both are needed, ask a person."
-        )
-    if verdict.decision is Decision.REFUSE_DONE:
-        effect = f" ({verdict.effect_id})" if verdict.effect_id else ""
-        return (
-            f"{name} did not run, because this was already done{effect}. "
-            f"Its result is no longer available. Do not try again. If you need details, look up the {thing}."
-        )
-    return (
-        f"{name} did not run. An earlier call may have done this already, and nothing can tell. "
-        f"Do not try again. Ask a person to check the {thing} in the target system."
-    )

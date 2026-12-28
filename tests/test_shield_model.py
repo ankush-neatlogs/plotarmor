@@ -22,8 +22,8 @@ from typing import Any
 from unittest import mock
 
 from plotarmor.interfaces import Next
-from plotarmor.schema import ActionRecord, ActionState, Attempt, Claim, ExternalAction
-from plotarmor.shield import SqliteActionStore, rules, sqlite
+from plotarmor.schema import ActionRecord, ActionState, Attempt, Claim, ClaimOutcome, ExternalAction
+from plotarmor.shield import SqliteActionStore, layer, rules, sqlite
 from tests.action_store import MemoryActionStore
 from tests.shield_model import SETTLE_MS, Kind, Scenario
 
@@ -47,13 +47,13 @@ class ModelTest(unittest.TestCase):
     def test_the_same_with_the_sqlite_store(self) -> None:
         self.assertEqual(run_with_sqlite(range(30)), [])
 
-    def found(self, kind: Kind, **scenario: Any) -> list[str]:
+    def found(self, kind: Kind, **scenario: Any) -> str:
         """The problems of the first scenario of this kind that has any."""
         for seed in range(3_000):
             problems = Scenario(seed, kind, **scenario).run()
             if problems:
-                return problems
-        return []
+                return "\n".join(problems)
+        return ""
 
     # Each of these is a rule that sounds right and is not. If the model did not notice it, a run
     # without problems would prove nothing.
@@ -65,7 +65,7 @@ class ModelTest(unittest.TestCase):
             def handle(self, call: Any) -> Any:
                 return (yield Next(call))
 
-        self.assertIn("1 allowed, and there are", self.found(Kind(), shield=Nothing)[0])
+        self.assertIn("1 allowed, and there are", self.found(Kind(), shield=Nothing))
 
     def test_notices_that_a_cancelled_call_settles_too_early(self) -> None:
         """The rule was: an uncertain write settles `settle_ms` after the call ended. But the target
@@ -79,16 +79,16 @@ class ModelTest(unittest.TestCase):
                     return True
                 return super().finish(record, state, now_ms, **more)
 
-        self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False), store=Store)[0])
+        self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False), store=Store))
 
     def test_notices_a_write_that_starts_after_its_claim_ran_out(self) -> None:
         with mock.patch.object(rules, "may_start", lambda *_: True):
-            self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False))[0])
+            self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False)))
 
     def test_notices_a_read_that_started_too_early(self) -> None:
         meaning = rules.meaning
         with mock.patch.object(rules, "meaning", lambda a, t, c, f, _: meaning(a, t, c, f, c.now_ms)):
-            self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False))[0])
+            self.assertIn("1 allowed, and there are", self.found(Kind(crashes=False)))
 
     def test_notices_a_refund_of_another_ticket_taken_for_ours(self) -> None:
         """The rule was: only the other slots of the same action explain an effect."""
@@ -105,7 +105,25 @@ class ModelTest(unittest.TestCase):
                 with mock.patch.object(self, "_others", return_value=[]):
                     return super().finish(record, *args, **more)
 
-        self.assertIn("the store counts", self.found(Kind(works=2), store=Store)[0])
+        self.assertIn("the store counts", self.found(Kind(works=2), store=Store))
+
+    def test_notices_a_wanted_refund_that_is_held_back(self) -> None:
+        """The rule was: an uncertain write is resolved before a free slot is used."""
+
+        class Store(MemoryActionStore):
+            def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
+                for row in self.find(action.org_id, action.project_id, action.key):
+                    if row.state is ActionState.UNCERTAIN:
+                        return Claim(ClaimOutcome.RESOLVE, row, self.now(), tuple(self._others(row)))
+                return super().claim(action, attempt, now_ms)
+
+        self.assertIn("and got an old one", self.found(Kind(allowed=2), store=Store))
+
+    def test_notices_an_answer_while_another_write_is_still_in_doubt(self) -> None:
+        """The first of two happened, and the second got lost. An agent that saw the first asks for one
+        more. The Shield finds the first, and must go on to the second before it answers."""
+        with mock.patch.object(layer, "_in_doubt", lambda *_: False):
+            self.assertIn("and got an old one", self.found(Kind(allowed=2)))
 
     def test_notices_a_retry_with_an_amount_that_nobody_asked_for(self) -> None:
         class Store(MemoryActionStore):
@@ -113,7 +131,7 @@ class ModelTest(unittest.TestCase):
                 return super().claim(replace(action, allowed_same=action.allowed), attempt, now_ms)
 
         kind = Kind(allowed=2, other_amounts=True)
-        self.assertIn("refunded too often", " ".join(self.found(kind, store=Store)))
+        self.assertIn("refunded too often", self.found(kind, store=Store))
 
 
 def run_with_sqlite(seeds: range) -> list[Any]:

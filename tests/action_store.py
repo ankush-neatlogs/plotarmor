@@ -67,18 +67,17 @@ class MemoryActionStore:
                     if row.state is FAILED:
                         rows[i] = replace(new, slot=row.slot, attempt_number=row.attempt_number + 1)
                         return Claim(RUN, rows[i], now)
+                rows.append(replace(new, slot=len(rows) + 1))
+                return Claim(RUN, rows[-1], now)
             for row in same:
                 if row.state is UNCERTAIN or (row.state is CLAIMED and now >= row.attempt.settles_at_ms):
                     return Claim(RESOLVE, row, now, tuple(self._others(row)))
-            if room or not live:
-                rows.append(replace(new, slot=len(rows) + 1))
-                return Claim(RUN, rows[-1], now)
             running = [row for row in same if row.state is CLAIMED]
             if running:
                 return Claim(WAIT, running[0], now, tuple(self._others(running[0])))
-            if same:
-                return Claim(REPLAY, max(same, key=lambda row: (row.finished_at_ms, row.slot)), now)
-            return Claim(CONFLICT, live[-1], now)
+            found = [row for row in same if row.confirmed_by is ConfirmedBy.READ_BACK]
+            last = max(found or same, key=lambda row: (row.finished_at_ms, row.slot)) if same else live[-1]
+            return Claim(REPLAY if same else CONFLICT, last, now, tuple(self._others(last)))
 
     @staticmethod
     def shifted(attempt: Attempt, by: int) -> Attempt:
@@ -238,12 +237,16 @@ class ActionStoreConformance:
         ahead = replace(attempt("call-2"), at_ms=NOW + LONG, settles_at_ms=NOW + LONG + 1_000)
         self.assertIs(self.store.claim(action(), ahead, NOW + LONG).outcome, WAIT)
 
-    def test_an_uncertain_write_is_resolved_before_a_free_slot_is_used(self: Any) -> None:
+    def test_a_free_slot_is_used_before_an_uncertain_write_is_resolved(self: Any) -> None:
+        """Two are wanted, so one more may be made whether or not the first one happened."""
         twice = action(allowed=2, allowed_same=2)
         first = self.claim(twice).record
         self.assertTrue(self.store.finish(first, UNCERTAIN, NOW))
-        claim = self.claim(twice, attempt("call-2"))
+        second = self.claim(twice, attempt("call-2"))
+        self.assertEqual((second.outcome, second.record.slot), (RUN, 2))
+        claim = self.claim(twice, attempt("call-3"))
         self.assertEqual((claim.outcome, claim.record), (RESOLVE, self.slots(twice)[0]))
+        self.assertEqual(claim.others, (second.record,))
         self.assertIs(claim.record.state, UNCERTAIN)
         self.assertGreaterEqual(claim.record.finished_at_ms, first.attempt.at_ms)
 
@@ -296,6 +299,14 @@ class ActionStoreConformance:
         claim = self.claim(twice, attempt("call-3"))
         self.assertEqual((claim.outcome, claim.record.slot, claim.record.effect_id), (REPLAY, 1, "e1"))
         self.assertEqual(claim.record.result.value, {"id": 1, "text": "é ✓", "list": [1, None, 2.5]})
+
+    def test_a_result_that_a_read_back_found_is_replayed_first(self: Any) -> None:
+        twice = action(allowed=2, allowed_same=2)
+        for call, by in (("call-1", ConfirmedBy.READ_BACK), ("call-2", ConfirmedBy.RESPONSE)):
+            record = self.claim(twice, attempt(call)).record
+            self.assertTrue(self.store.finish(record, DONE, NOW, effect_id=call, confirmed_by=by))
+            self.pass_time(5)
+        self.assertEqual(self.claim(twice, attempt("call-3")).record.effect_id, "call-1")
 
     def test_fewer_allowed_than_before_starts_nothing_new(self: Any) -> None:
         for call in ("call-1", "call-2"):
@@ -382,7 +393,12 @@ class ActionStoreConformance:
         for outcome in (WAIT, RESOLVE):
             claim = self.claim(action(), attempt("call-5"))
             self.assertEqual((claim.outcome, claim.others), (outcome, (other_work,)))
+            conflict = self.claim(action(amount=1), attempt("call-6"))
+            self.assertEqual((conflict.outcome, len(conflict.others)), (CONFLICT, 1))
             self.pass_time(self.SHORT)
+        self.assertTrue(self.store.finish(claim.record, DONE, NOW, confirmed_by=ConfirmedBy.RESPONSE))
+        replay = self.claim(action(), attempt("call-7"))
+        self.assertEqual((replay.outcome, replay.others), (REPLAY, (other_work,)))
 
     def test_tenants_projects_tools_work_and_orders_are_apart(self: Any) -> None:
         changes: list[dict[str, Any]] = [
