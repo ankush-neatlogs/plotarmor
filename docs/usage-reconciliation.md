@@ -21,6 +21,8 @@ The report has these fields:
 - `findings` lists each failure with `code`, `message`, `source`, and the source `line` and `reservation` when available.
 - `unknowns` lists each unknown record with its amount or field.
 
+The tool never shows a nonzero amount as zero. It keeps sufficient decimal digits for small amounts.
+
 Findings and unknowns have a stable order. The same input files always give the same output.
 An empty ledger and an empty provider file give the `empty_evidence` unknown and code 1. Missing evidence is not a pass.
 
@@ -28,6 +30,8 @@ An empty ledger and an empty provider file give the `empty_evidence` unknown and
 
 Both files use UTF-8 JSON Lines. Each line is one JSON object and ends with a newline.
 Blank lines, duplicate JSON keys, and non-finite numbers such as `NaN` or `Infinity` are invalid.
+A line break is a newline character only. Other control characters do not divide records.
+A string with an invalid Unicode surrogate is invalid.
 All numeric fields must have the stated unit and type. A boolean is not a number.
 
 ### Ledger file
@@ -51,9 +55,11 @@ The `budget` object has these fields:
 - `out`: the output price in US dollars per million tokens, a finite non-negative number.
 - `max`: the maximum output count in tokens, a positive integer.
 
+The `budget` object has these exact fields. It must not have other fields.
 The tool recomputes the reserve amount from `request_bytes`, `max`, `in`, and `out`.
 It uses the same upward float rounding as `measurements/responses_bridge.py`.
 A mismatch gives `reserve_cost_mismatch`.
+A cost outside the finite numeric range is an invalid record.
 
 A `settle` record has these fields:
 

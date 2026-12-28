@@ -31,9 +31,33 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     record: dict[str, Any] = {}
     for key, value in pairs:
         if key in record:
-            raise _Invalid(f"duplicate JSON key {key!r}")
+            raise _Invalid("duplicate JSON key")
         record[key] = value
     return record
+
+
+def _safe_text(text: str) -> str:
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _validate_strings(value: Any) -> None:
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError:
+                raise _Invalid("record contains an invalid Unicode string") from None
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                try:
+                    key.encode("utf-8")
+                except UnicodeEncodeError:
+                    raise _Invalid("record contains an invalid Unicode string") from None
+                stack.append(child)
+        elif isinstance(item, list):
+            stack.extend(item)
 
 
 def _lines(path: Path) -> list[str]:
@@ -43,7 +67,7 @@ def _lines(path: Path) -> list[str]:
         raise _Invalid(str(exc)) from None
     if text and not text.endswith("\n"):
         raise _Invalid("file does not end with a newline")
-    return text.splitlines()
+    return text[:-1].split("\n") if text else []
 
 
 def _record(line: str) -> dict[str, Any]:
@@ -51,10 +75,13 @@ def _record(line: str) -> dict[str, Any]:
         value = json.loads(line, parse_constant=_reject_constant, object_pairs_hook=_unique_object)
     except _Invalid:
         raise
+    except RecursionError:
+        raise _Invalid("JSON nesting is too deep") from None
     except ValueError as exc:
-        raise _Invalid(str(exc)) from None
+        raise _Invalid(_safe_text(str(exc))) from None
     if not isinstance(value, dict):
         raise _Invalid("record must be a JSON object")
+    _validate_strings(value)
     return value
 
 
@@ -96,14 +123,24 @@ def _cost(inputs: int, outputs: int, price_in: float, price_out: float) -> float
         raise _Invalid("cost is outside the finite numeric range") from None
     if not math.isfinite(amount):
         raise _Invalid("cost is outside the finite numeric range")
-    return math.nextafter(amount, math.inf) if Fraction(str(amount)) < exact else amount
+    if Fraction(str(amount)) < exact:
+        amount = math.nextafter(amount, math.inf)
+        if not math.isfinite(amount):
+            raise _Invalid("cost is outside the finite numeric range")
+    return amount
 
 
 def _money(value: Fraction) -> str:
     with localcontext() as context:
-        context.prec = 400
+        context.prec = 1000
         amount = Decimal(value.numerator) / Decimal(value.denominator)
-        return format(amount.quantize(Decimal("0.000000000001"), rounding=ROUND_HALF_UP), "f")
+        if value == 0:
+            return "0.000000000000"
+        for places in range(12, 400):
+            rounded = amount.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+            if rounded != 0:
+                return format(rounded, "f")
+        return format(amount, "f")
 
 
 @dataclass(frozen=True)
@@ -156,6 +193,8 @@ class Usage:
 def _budget(value: Any) -> Budget:
     if not isinstance(value, dict):
         raise _Invalid("budget must be an object")
+    if set(value) != {"model", "cap", "in", "out", "max"}:
+        raise _Invalid("budget must have exactly the fields model, cap, in, out, and max")
     return Budget(
         model=_identifier(value.get("model"), "budget model"),
         cap=_amount(value.get("cap"), "budget cap"),

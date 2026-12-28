@@ -9,8 +9,10 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from measurements.reconcile_usage import main
 
@@ -128,6 +130,13 @@ class ReconcileUsageTest(unittest.TestCase):
         self.assertEqual(self.unknown_kinds(report), {"legacy_ledger_record"})
         self.assertEqual(report["unknowns"][0]["amount_usd"], "1.250000000000")
 
+    def test_legacy_tiny_debit_is_not_rounded_to_zero(self) -> None:
+        code, report, _ = self.run_tool([{"at": 0, "usd": 1e-13, "known": True, "note": "old"}], [])
+        self.assertEqual(code, 1)
+        amount = report["unknowns"][0]["amount_usd"]
+        self.assertNotEqual(Decimal(amount), 0)
+        self.assertEqual(Decimal(amount), Decimal("1e-13"))
+
     def test_missing_ids_are_explicit_unknowns(self) -> None:
         cases = (
             ("missing_provider_id", [reserve(), settle()], [{key: value for key, value in usage().items() if key != "id"}]),
@@ -224,6 +233,29 @@ class ReconcileUsageTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("invalid_ledger_record", self.codes(report))
 
+    def test_deep_json_and_recursion_error_fail_closed(self) -> None:
+        code, report, _ = self.run_tool([reserve(), settle()], "[" * 10000 + "]" * 10000 + "\n")
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_provider_record", self.codes(report))
+
+        self.write(self.ledger, [reserve(), settle()])
+        self.write(self.usage, [usage()])
+        with patch("measurements.reconcile_usage.json.loads", side_effect=RecursionError("maximum recursion depth exceeded")):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = main(["--ledger", str(self.ledger), "--usage", str(self.usage)])
+        report = json.loads(output.getvalue())
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_ledger_record", self.codes(report))
+        self.assertIn("invalid_provider_record", self.codes(report))
+
+    def test_invalid_unicode_field_produces_encodable_report(self) -> None:
+        code, report, text = self.run_tool([reserve(), settle()], '{"\\ud800":0}\n')
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_provider_record", self.codes(report))
+        self.assertNotIn("\ud800", text)
+        text.encode("utf-8")
+
     def test_duplicate_records_fail(self) -> None:
         cases = (
             ("duplicate_provider_id", [reserve(), settle()], [usage(), usage()]),
@@ -271,6 +303,30 @@ class ReconcileUsageTest(unittest.TestCase):
                 code, report, _ = self.run_tool(ledger, provider)
                 self.assertEqual(code, 1)
                 self.assertIn(expected, self.codes(report))
+
+    def test_budget_with_extra_field_fails_like_ledger(self) -> None:
+        budget = {**BUDGET, "currency": "EUR"}
+        code, report, _ = self.run_tool([reserve(budget=budget), settle()], [usage()])
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_ledger_record", self.codes(report))
+        self.assertEqual(report["counts"]["matched"], 0)
+
+    def test_vertical_tab_does_not_split_ledger_lines(self) -> None:
+        text = "".join(
+            json.dumps(row, separators=(",", ":")) + "\n" for row in (reserve(), settle())
+        ).replace("\n", "\x0b", 1)
+        code, report, _ = self.run_tool(text, [usage()])
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_ledger_record", self.codes(report))
+        self.assertEqual(report["counts"]["matched"], 0)
+
+    def test_cost_outside_finite_range_fails_closed(self) -> None:
+        budget = {**BUDGET, "in": sys.float_info.max}
+        ledger = [reserve(request_bytes=1_000_000, budget=budget)]
+        code, report, _ = self.run_tool(ledger, [])
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_ledger_record", self.codes(report))
+        self.assertEqual(report["counts"]["matched"], 0)
 
     def test_mismatched_budget_between_reserves_fails(self) -> None:
         other_budget = {**BUDGET, "cap": 200.0}
