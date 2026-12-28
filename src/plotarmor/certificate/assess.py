@@ -242,6 +242,8 @@ def _headline(result: Result, checks: Sequence[Check]) -> str:
     total = proven + false + open_
     if not total:
         return f"The final messages of {len(result.run_ids)} runs make no claim that could be checked."
+    if proven == total:
+        return f"All {total} statements in {len(result.run_ids)} final messages are true by the records."
     text = f"{proven} of {total} statements in {len(result.run_ids)} final messages are true by the records"
     return f"{text}, {false} are false and {open_} could not be settled."
 

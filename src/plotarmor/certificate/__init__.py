@@ -8,7 +8,7 @@ from plotarmor.certificate.assess import (
     report_from_results,
 )
 from plotarmor.certificate.cost import COST, COST_LIMIT
-from plotarmor.certificate.evidence import StoredEvidence, supported, unsupported
+from plotarmor.certificate.evidence import KINDS, StoredEvidence, supported, unsupported
 from plotarmor.certificate.issue import issue
 from plotarmor.certificate.keys import (
     KeyList,
@@ -37,6 +37,7 @@ __all__ = [
     "Baseline",
     "Comparable",
     "Expected",
+    "KINDS",
     "KeyList",
     "LocalKey",
     "Policy",

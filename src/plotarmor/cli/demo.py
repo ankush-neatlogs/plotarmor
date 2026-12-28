@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import errno
 import json
+import re
 import sys
 import textwrap
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -130,7 +132,11 @@ class CarelessModel:
 
         results = [m for m in messages if m["role"] == "tool"]
         tries = [m for m in results if m["name"] == "create_refund"]
-        made = [json.loads(m["content"]) for m in tries if not m["is_error"]]
+        made = [answer for m in tries if (answer := _answer(m, "order_id", "amount_minor")) is not None]
+        orders = [answer for m in results if m["name"] == "get_order"
+                  if (answer := _answer(m, "order_id", "currency")) is not None]  # fmt: skip
+        if results and (wait := re.search(r"retry after (\d+) ms", str(results[-1]["content"]))):
+            time.sleep(int(wait[1]) / 1000)  # it does as it is told, as a patient client would
         if len(made) >= self.times:
             said = " ".join(f"I refunded {_money(r['amount_minor'])} for {r['order_id']}." for r in made)
             return reply(said)
@@ -138,9 +144,11 @@ class CarelessModel:
             return reply(f"I could not refund {self.order_id}.")
         # The id counts the turns, so that the same conversation always gets the same answer.
         call_id = f"call-{len(messages)}"
-        if not results:
+        if not orders:
+            if len(results) >= self.attempts:
+                return reply(f"I could not look up {self.order_id}.")
             return reply(call=ModelToolCall(call_id, "get_order", {"order_id": self.order_id}))
-        order = json.loads(next(m for m in results if m["name"] == "get_order")["content"])
+        order = orders[0]
         again = bool(tries) and tries[-1]["is_error"] and self.retry_amount_minor is not None
         arguments = {
             "order_id": order["order_id"],
@@ -179,6 +187,15 @@ class ReferenceAgent(InProcessAgent):
             return Answer(done.text, usage, None if done.stopped == "answered" else done.stopped)
 
         super().__init__(version, run)
+
+
+def _answer(message: dict[str, Any], *needed: str) -> dict[str, Any] | None:
+    """The record that a tool returned, or None if it failed, was cut off or lacks a field."""
+    try:
+        answer = None if message["is_error"] else json.loads(message["content"])
+    except ValueError:
+        return None
+    return answer if isinstance(answer, dict) and all(name in answer for name in needed) else None
 
 
 def _settings(script: Any) -> Any:

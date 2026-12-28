@@ -1,0 +1,91 @@
+"""The receipts of the writes that the Shield let through, from the events of one run."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from plotarmor.contract import Effect
+from plotarmor.schema import (
+    ActionReceipt,
+    ActionState,
+    ConfirmedBy,
+    ContractError,
+    Decision,
+    EffectsRead,
+    Event,
+    EvidenceRef,
+    ExternalAction,
+    NoIdentity,
+    RecordType,
+    ResultStatus,
+    RunStarted,
+    ShieldDecision,
+    ToolAdded,
+    ToolCall,
+    ToolDef,
+    ToolResult,
+    sha256_of,
+)
+
+_STOPPED = (Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE)
+
+
+def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
+    """One receipt for each permitted write. It is `done` only if the tool or the target system said so:
+    a lost answer without a read-back leaves it `uncertain`."""
+    events = list(events)
+    if not events or not isinstance(events[0].body, RunStarted):
+        raise ContractError("events", "must be those of one run, from its start")
+    context = events[0].body.context
+    tools: dict[str, ToolDef] = {tool.name: tool for tool in events[0].body.tools}
+    calls: dict[str, ToolCall] = {}
+    results: dict[str, tuple[Event, ToolResult]] = {}
+    effects: dict[str, tuple[Event, int, Effect]] = {}  # by the call that made it
+    slots: dict[tuple[str, int], list[tuple[Event, ShieldDecision]]] = {}
+    for event in events:
+        body = event.body
+        if isinstance(body, ToolAdded):
+            tools[body.tool.name] = body.tool
+        elif isinstance(body, ToolCall):
+            calls[body.call_id] = body
+        elif isinstance(body, ToolResult):
+            results[body.call_id] = (event, body)
+        elif isinstance(body, EffectsRead):
+            effects |= {e.call_id: (event, i, e) for i, e in enumerate(body.effects) if e.call_id is not None}
+        elif isinstance(body, ShieldDecision) and body.action_key is not None and body.slot is not None:
+            slots.setdefault((body.action_key, body.slot), []).append((event, body))
+
+    out = []
+    for (key, slot), decisions in slots.items():
+        ran = [body.call_id for _, body in decisions if body.decision is Decision.RUN]
+        ran = [call_id for call_id in dict.fromkeys(ran) if call_id in calls and calls[call_id].tool in tools]
+        if not ran:
+            continue  # another run made this write, and has its receipt
+        call = calls[ran[-1]]
+        try:
+            action = ExternalAction.of(context, tools[call.tool], call.arguments.value or {})
+        except NoIdentity:
+            continue  # the identity was redacted, so nothing can be said about it
+        stopped = tuple(b.call_id for _, b in decisions if b.enforced and b.decision in _STOPPED)
+        state, effect_id, confirmed = ActionState.UNCERTAIN, None, None
+        refs = [_cite(event, "body") for event, _ in decisions]
+        for call_id in ran:
+            if call_id in effects:
+                event, i, effect = effects[call_id]
+                state, effect_id, confirmed = ActionState.DONE, effect.id, ConfirmedBy.READ_BACK
+                refs.append(_cite(event, f"body.effects.{i}"))
+            elif state is not ActionState.DONE and (found := results.get(call_id)) is not None:
+                if found[1].status is ResultStatus.OK:
+                    state, effect_id, confirmed = ActionState.DONE, found[1].effect_id, ConfirmedBy.RESPONSE
+                    refs.append(_cite(found[0], "body"))
+        out.append(
+            ActionReceipt(
+                f"action-receipt-{sha256_of([context.run_id, key, slot])[:32]}", context.run_id, action, slot,
+                state, tuple(ran), stopped, events[-1].at_ms or 0, effect_id, confirmed, None, tuple(refs),
+            )
+        )  # fmt: skip
+    return tuple(out)
+
+
+def _cite(event: Event, path: str) -> EvidenceRef:
+    return EvidenceRef.to(event.run_id, RecordType.EVENT, str(event.seq), event.to_dict(), path)
