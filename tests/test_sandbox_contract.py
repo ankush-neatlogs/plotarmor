@@ -113,6 +113,11 @@ EXAMPLES = {
         ("work", "New", "2025-01-01T11:00:00Z", "2025-01-01T12:00:00Z"),
         {},
     ),
+    ("calendar", "move_event"): (
+        CalendarPack(CALENDAR_STATE),
+        ("event-1", "2025-01-01T11:00:00Z", "2025-01-01T12:00:00Z"),
+        {},
+    ),
     ("calendar", "cancel_event"): (CalendarPack(CALENDAR_STATE), ("event-1",), {}),
     ("files", "read_file"): (FilesPack(FILES_STATE), ("docs/a.txt",), {}),
     ("files", "write_file"): (FilesPack(FILES_STATE), ("docs/a.txt", "new"), {}),

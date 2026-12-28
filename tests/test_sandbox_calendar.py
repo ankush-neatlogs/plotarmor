@@ -25,6 +25,30 @@ class CalendarPackTests(unittest.TestCase):
         self.assertEqual(self.pack.list_events("work")["events"][0]["status"], "cancelled")
         self.assertEqual(len(self.pack.ledger), 2)
 
+    def test_move_event_and_read_back(self) -> None:
+        created = self.pack.create_event(
+            "work", "Sync", "2025-01-01T09:00:00Z", "2025-01-01T10:00:00Z"
+        )
+        moved = self.pack.move_event("event-1", "2025-01-01T11:00:00Z", "2025-01-01T12:00:00Z")
+        self.assertEqual(moved["start"], "2025-01-01T11:00:00Z")
+        self.assertEqual(self.pack.list_events("work")["events"][0]["start"], "2025-01-01T11:00:00Z")
+        self.pack.move_event("event-1", "2025-01-01T11:00:00Z", "2025-01-01T12:00:00Z")
+        self.assertEqual(len(self.pack.ledger), 2)
+        self.assertEqual(self.pack.ledger[1]["tool"], "move_event")
+        pack = CalendarPack(visibility_delay_ms=10)
+        created = pack.create_event(
+            "work", "Sync", "2025-01-01T09:00:00Z", "2025-01-01T10:00:00Z"
+        )
+        pack.move_event("event-1", "2025-01-01T11:00:00Z", "2025-01-01T12:00:00Z")
+        read_back = pack.tools()["move_event"].read_back
+        assert read_back is not None
+        self.assertEqual(read_back({"event_id": "event-1"}), ())
+        pack.advance(10)
+        effects = read_back({"event_id": "event-1"})
+        self.assertEqual(len(effects), 1)
+        self.assertEqual(effects[0].result["start"], "2025-01-01T11:00:00Z")
+        self.assertNotEqual(effects[0].result, created)
+
     def test_double_booking_is_visible(self) -> None:
         self.pack.create_event("work", "First", "2025-01-01T09:00:00Z", "2025-01-01T10:00:00Z")
         self.pack.create_event("work", "Second", "2025-01-01T09:30:00Z", "2025-01-01T10:30:00Z")
@@ -38,6 +62,7 @@ class CalendarPackTests(unittest.TestCase):
             (lambda: self.pack.create_event("work", "Sync", "b", "a"), "invalid_time"),
             (lambda: self.pack.create_event("work", "Sync", "a", "b", [" "]), "invalid_event"),
             (lambda: self.pack.cancel_event("missing"), "event_not_found"),
+            (lambda: self.pack.move_event("missing", "a", "b"), "event_not_found"),
         ]
         for call, code in cases:
             with self.subTest(code=code):
@@ -45,6 +70,16 @@ class CalendarPackTests(unittest.TestCase):
                     call()
                 self.assertEqual(caught.exception.code, code)
         self.assertEqual(self.pack.ledger, [])
+        self.pack.create_event("work", "Sync", "2025-01-01T09:00:00Z", "2025-01-01T10:00:00Z")
+        for call, code in [
+            (lambda: self.pack.move_event("event-1", "", "b"), "invalid_event"),
+            (lambda: self.pack.move_event("event-1", "b", "a"), "invalid_time"),
+        ]:
+            with self.subTest(code=code):
+                with self.assertRaises(ToolError) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, code)
+        self.assertEqual(len(self.pack.ledger), 1)
 
     def test_repeated_cancel_has_one_effect(self) -> None:
         self.pack.create_event("work", "Sync", "2025-01-01T09:00:00Z", "2025-01-01T10:00:00Z")

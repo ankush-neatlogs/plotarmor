@@ -130,6 +130,23 @@ class CalendarPack(Pack):
             self._record(event_id, "create_event", fields, event)
             return stable_json(event)
 
+    def move_event(self, event_id: str, start: str, end: str) -> dict[str, Any]:
+        """Move an event to a new start and end."""
+        with self._lock:
+            event = self._events.get(event_id)
+            if event is None:
+                raise ToolError("event_not_found", f"Event {event_id} was not found.")
+            if not all(isinstance(value, str) and value.strip() for value in (start, end)):
+                raise ToolError("invalid_event", "Start and end must be text.")
+            if end <= start:
+                raise ToolError("invalid_time", "The event end must be after its start.")
+            if event["start"] != start or event["end"] != end:
+                event["start"] = start
+                event["end"] = end
+                fields = {"event_id": event_id, "start": start, "end": end}
+                self._record(event_id, "move_event", fields, event)
+            return stable_json(event)
+
     def cancel_event(self, event_id: str) -> dict[str, Any]:
         """Cancel one event. Cancelling an already cancelled event has no second effect."""
         with self._lock:
@@ -143,6 +160,9 @@ class CalendarPack(Pack):
 
     def _read_back_create(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
         return self._effects("create_event", identity)
+
+    def _read_back_move(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
+        return self._effects("move_event", identity)
 
     def _read_back_cancel(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
         return self._effects("cancel_event", identity)
@@ -213,6 +233,37 @@ class CalendarPack(Pack):
                 ),
                 function=self.create_event,
                 read_back=self._read_back_create,
+            ),
+            "move_event": Tool(
+                definition=ToolDef(
+                    name="move_event",
+                    version="1",
+                    input_schema=object_schema(
+                        {
+                            "event_id": {"type": "string"},
+                            "start": {"type": "string"},
+                            "end": {"type": "string"},
+                        },
+                        ("event_id", "start", "end"),
+                    ),
+                    output_schema=EVENT_SCHEMA,
+                    side_effect=SideEffectKind.WRITE,
+                    timeout_ms=1000,
+                    permissions=("calendar:write",),
+                    identity_fields=("event_id",),
+                    content_fields=("start", "end"),
+                    idempotency=Idempotency.NATURAL,
+                    effect_id_field="event_id",
+                    read_back=ReadBack(settle_ms=self._visibility_delay_ms),
+                    errors={
+                        "event_not_found": ErrorMeaning.NO_EFFECT,
+                        "invalid_event": ErrorMeaning.NO_EFFECT,
+                        "invalid_time": ErrorMeaning.NO_EFFECT,
+                    },
+                    not_applicable=no_pagination,
+                ),
+                function=self.move_event,
+                read_back=self._read_back_move,
             ),
             "cancel_event": Tool(
                 definition=ToolDef(
