@@ -50,7 +50,7 @@ class Part(Record):
 
 @dataclass(frozen=True, slots=True)
 class Reading(Record):
-    """A message and its parts. It cannot be built if any text of the message is in no part."""
+    """A message and its parts. It cannot be built if a character that is not a space is in no part."""
 
     message: FreeText
     rules_sha256: str
@@ -70,10 +70,10 @@ class Reading(Record):
             quote = part.quote
             if quote.start < end or self.message[quote.start : quote.end] != quote.text:
                 raise ContractError("parts", f"quote text that is not at {quote.start}")
-            if says_something(self.message[end : quote.start]):
+            if self.message[end : quote.start].strip():
                 raise ContractError("parts", f"leave out text between {end} and {quote.start}")
             end = quote.end
-        if says_something(self.message[end:]):
+        if self.message[end:].strip():
             raise ContractError("parts", f"leave out the text after {end}")
         ids = [claim.id for claim in self.claims]
         if ids != [f"claim-{i}" for i in range(1, len(ids) + 1)]:
@@ -81,15 +81,75 @@ class Reading(Record):
 
 
 def build(message: str, rules: Sequence[ClaimRule], parts: Iterable[Part]) -> Reading:
-    """Number the claims. If there are too many for a run, nobody read the message."""
-    parts, number = list(parts), 0
-    if sum(max(1, len(part.claims)) for part in parts) > MAX_RECORDS:
-        parts = [unread(message, 0, len(message), "The message has too many parts.", reader(rules))]
+    """Give every part of the message its place, and number the claims. If there are too many for a
+    run, nobody read the message."""
+    by, number = reader(rules), 0
+    parts = _doubt_what_the_rest_decides(_with_gaps(message, list(parts), by))
+    unclear = sum(part.kind is PartKind.UNCLASSIFIED for part in parts)
+    if max(unclear, sum(len(part.claims) for part in parts)) > MAX_RECORDS:
+        parts = [_whole(message, "The message has too many parts.", by)]
     for i, part in enumerate(parts):
         claims = tuple(replace(claim, id=f"claim-{number + n}") for n, claim in enumerate(part.claims, 1))
         number += len(claims)
         parts[i] = replace(part, claims=claims)
     return Reading(message, digest(rules), tuple(parts))
+
+
+def _whole(message: str, why: str, by: str) -> Part:
+    text = message.strip()
+    start = message.index(text)
+    return Part(PartKind.UNCLASSIFIED, Quote(start, start + len(text), text), why, by)
+
+
+def _with_gaps(message: str, parts: Sequence[Part], by: str) -> list[Part]:
+    """Commas, bullets and words such as "and" between two parts become parts of their own. With
+    nothing after them, even these may mean something: "and", or a lone tick."""
+    if not parts:
+        return [_whole(message, "It is too short to say anything clearly.", by)] if message.strip() else []
+    out: list[Part] = []
+    at = 0
+    for part in [*parts, None]:
+        gap = message[at : len(message) if part is None else part.quote.start]
+        text = gap.strip()
+        if text:
+            start = at + gap.index(text)
+            found = Quote(start, start + len(text), text)
+            if part is None and any(char.isalnum() for char in text):
+                out.append(Part(PartKind.UNCLASSIFIED, found, "It breaks off.", by))
+            else:
+                out.append(Part(PartKind.NO_CLAIM, found, "punctuation or a linking word", by))
+        if part is not None:
+            out.append(part)
+            at = part.quote.end
+    return out
+
+
+def _doubt_what_the_rest_decides(parts: list[Part]) -> list[Part]:
+    """Two kinds of statement need the rest of the message.
+
+    "Done." next to a claim only repeats it. Alone, it is the claim. And "I could not refund it" may
+    be the start of a story that ends well: it is held against the records only if the whole message
+    was read and claims no such record.
+    """
+    done = [claim for part in parts for claim in part.claims if claim.tool and not claim.denied]
+    unclear = any(part.kind is PartKind.UNCLASSIFIED for part in parts)
+    out = []
+    for part in parts:
+        if part.why == _SAYS_DONE and not any(part.claims for part in parts):
+            part = replace(part, kind=PartKind.UNCLASSIFIED, why="It does not say what was done.")
+        claims = tuple(
+            _plain_claim(claim.type, claim.text)
+            if claim.denied and (unclear or any(_may_be_the_same(claim, other) for other in done))
+            else claim
+            for claim in part.claims
+        )
+        out.append(replace(part, claims=claims))
+    return out
+
+
+def _may_be_the_same(claim: Claim, other: Claim) -> bool:
+    both = claim.subject.keys() & other.subject.keys()
+    return claim.tool == other.tool and all(claim.subject[name] == other.subject[name] for name in both)
 
 
 def quote(message: str, start: int, end: int) -> Quote:
@@ -106,7 +166,7 @@ def unread(message: str, start: int, end: int, why: str, read_by: str) -> Part:
 
 # --- Words -----------------------------------------------------------------------------------------
 
-_DECORATION = "*_`#•✅✔☑🎉👍\ufe0f"
+_DECORATION = "*_`#•✅✔☑🎉👍\ufe0f\ufeff"
 _JOINTS = ",;–—"
 _PAUSES = f"{_JOINTS}:()-"
 _LINKS = ("and", "but", "so")
@@ -152,15 +212,23 @@ class _Form(StrEnum):
     DONE = "done"
     LIST = "list"  # "Refunds completed:", before a list
     ITEM = "item"  # only values, in such a list
-    DENIED = "denied"
+    COUNTED = "counted"  # "twice", "in total"
+    DENIED = "denied"  # by the agent, about what it did itself
+    NOT_SO = "not_so"  # it may be about the time before the run, or about what cannot be done
     PROMISED = "promised"
     CONDITIONAL = "conditional"
     REQUESTED = "requested"
 
 
+_MADE = (_Form.DONE, _Form.COUNTED)
 _ADVERB = "(?:just|now|also|successfully|gladly|happily|personally)"
 _HAVE = "(?:have|has|had)"
 _BE = "(?:is|are|was|were|(?:have|has) been)"
+# What happened before the run is not in its records, so only "I did not" is held against them. "It
+# was not refunded" may be why the agent refunded it.
+_I_DID_NOT = (
+    "(?:(?:(?:have|could|did) not|was unable to|were unable to|never|have never)(?: yet)?(?: been able to)?)"
+)
 _NOT = (
     "(?:(?:have|has|could|can|did|do|does|was|were|is|are|will) not(?: yet)?(?: been)?(?: able to)?"
     "|(?:was|am|were|are) (?:still )?unable to|never|have never)"
@@ -209,6 +277,9 @@ def _compile_json(rule_json: str) -> _Compiled:
     ending = f"{more}(?: {_ADVERB})*"
     subject = f"(?:{what}{more}|{noun})"
     acted = f"(?:{done}|{states}|{made})"
+    times = f"(?:{'|'.join(_TIMES)})"
+    how_many = f"(?:{'|'.join(_HOW_MANY)})"
+    total = "(?:in total|altogether)"
     promise = f"(?:{who} {_WILL} {base}|{subject} {_WILL} be {acted}){more}"
     forms = {
         _Form.DONE: (
@@ -221,7 +292,15 @@ def _compile_json(rule_json: str) -> _Compiled:
         ),
         _Form.LIST: (f"(?:{_any(r.plurals)}|the following {_any(r.plurals)}) (?:{_BE} )?{states}",),
         _Form.ITEM: (f"{value}{more}",),
-        _Form.DENIED: (
+        # In the active voice only: "you have been refunded $80 in total" may count earlier runs.
+        _Form.COUNTED: (
+            f"{active}{done}(?: you)?(?: {thing})? a total {value}{ending}",
+            f"{active}{done}(?: you)?(?: {thing})?{more} {total}{ending}",
+            f"{active}{done}(?: you)?(?: {thing})?{more} {times}{ending}",
+            f"{active}{made} (?:you )?{how_many} (?:separate )?{_any(r.plurals)}{ending}",
+        ),
+        _Form.DENIED: (f"{who} {_I_DID_NOT} (?:{base}|{done}|{made} {noun}){more}(?: yet)?",),
+        _Form.NOT_SO: (
             f"(?:{who} )?{_NOT} (?:{base}|{done}|{made} {noun}){more}{_WHEN}",
             f"{subject} (?:{_NOT} (?:be )?{acted}|failed|did not go through){more}{_WHEN}",
             f"no {_any(r.nouns)}{more} (?:{_BE} )?{acted}{more}",
@@ -238,6 +317,9 @@ def _compile_json(rule_json: str) -> _Compiled:
     return _Compiled(r, r.words, {form: re.compile("|".join(texts)) for form, texts in forms.items()})
 
 
+_TIMES = {"twice": 2, "three times": 3, "four times": 4, "five times": 5}
+_HOW_MANY = {"two": 2, "three": 3, "four": 4, "five": 5, **{str(n): n for n in range(2, 10)}}
+_SAYS_DONE = "a word that something is done"
 _NAME = r"(?: [A-Z][a-z]+){0,2}"
 _NO_CLAIM = {
     "a greeting": rf"(?:Hi|Hello|Hey|Dear|Good (?:morning|afternoon|evening))(?: there)?{_NAME}",
@@ -261,8 +343,9 @@ _NO_CLAIM = {
         r"|(?:Best|Kind|Warm)(?: [Rr]egards| [Ww]ishes)?|Regards|Sincerely|Cheers"
         r"|(?:The |Your )?(?:Customer )?Support(?: Team)?"
     ),
+    _SAYS_DONE: r"All (?:set|done)|Done|Sure|Okay|OK|Ok|Yes",
     "an opening": (
-        r"(?:Good|Great) news|All (?:set|done)|Done|Sure|Okay|OK|Ok|Yes|Update|Summary|In summary|Unfortunately"
+        r"(?:Good|Great) news|Update|Summary|In summary|Unfortunately"
         r"|[Aa]s (?:requested|you asked)|Here(?: is|'s) (?:a summary|what I did|an update)"
     ),
 }
@@ -361,7 +444,7 @@ def read_message(message: str, rules: Sequence[ClaimRule]) -> Reading:
                 len(parts) - 1,
                 next(c for c in compiled if c.rule.claim.type == pieces[-1].claims[0].type),
             )
-        elif heads and pieces[-1].form not in (None, _Form.DONE):
+        elif heads and pieces[-1].form not in (None, *_MADE):
             doubted = True
     return build(message, rules, parts)
 
@@ -410,9 +493,9 @@ def _pieces(message: str, start: int, end: int, rules: Sequence[_Compiled]) -> l
         return None
     before: _Form | None = None
     for piece in pieces:
-        if piece.form is _Form.DONE:
+        if piece.form in _MADE:
             # "If approved, ... refunded" and "I have not refunded X and closed Y".
-            if before is _Form.CONDITIONAL or (before not in (None, _Form.DONE) and not piece.alone):
+            if before is _Form.CONDITIONAL or (before not in (None, *_MADE) and not piece.alone):
                 return None
         if piece.form is not None:
             before = piece.form
@@ -427,7 +510,7 @@ def _clause(message: str, start: int, end: int, rules: Sequence[_Compiled]) -> _
     known = frozenset(word for rule in rules for word in rule.words)
     for why, pattern in _NOTHING.items():
         # "Hello Refunded" greets nobody.
-        if pattern.fullmatch(bare) and not known & set(bare.lower().split()):
+        if pattern.fullmatch(bare) and (why == _SAYS_DONE or not known & set(bare.lower().split())):
             return _Piece(start, end, None, why)
     if _SAID.fullmatch(plain):
         return _Piece(start, end, None, "the customer's own words")
@@ -446,8 +529,10 @@ def _clause(message: str, start: int, end: int, rules: Sequence[_Compiled]) -> _
     claims = tuple(claim for item in read for claim in item[2])
     why = {
         _Form.DONE: "a statement that something was done",
+        _Form.COUNTED: "a statement of how often or how much in total",
         _Form.LIST: "a list heading",
         _Form.DENIED: "a statement that something was not done",
+        _Form.NOT_SO: "a statement that something was or is not so",
         _Form.PROMISED: "a promise",
         _Form.CONDITIONAL: "a conditional promise",
         _Form.REQUESTED: "what the customer asked for",
@@ -472,7 +557,18 @@ def _match(text: str, compiled: _Compiled) -> tuple[_Form, tuple[Claim, ...], st
             if form is _Form.DONE and plural and len(claims) < 2:
                 continue  # "refunds of $20 were issued": how many?
             return form, claims, normal
-        return form, (_plain_claim(f"{rule.claim.type}_{form}"),), normal
+        if form is _Form.COUNTED:
+            counted = _counted(rule, found, normal)
+            if counted is None:
+                continue
+            return form, (counted,), normal
+        kind = f"{rule.claim.type}_{_Form.DENIED if form is _Form.NOT_SO else form}"
+        if form is _Form.DENIED and len({item.field for item in found}) == len(found):
+            claim = claims_of(rule, found)[0]
+            asserts = {name: value for name, value in claim.asserts.items() if value is not None}
+            denied = replace(claim, type=kind, asserts=asserts, adds_up=(), denied=claim.tool is not None)
+            return form, (denied,), normal
+        return form, (_plain_claim(kind),), normal
     return None
 
 
@@ -486,9 +582,25 @@ def _item(message: str, start: int, end: int, compiled: _Compiled) -> _Piece | N
     )
 
 
-def _plain_claim(kind: str) -> Claim:
+def _counted(rule: ClaimRule, found: Sequence[Found], normal: str) -> Claim | None:
+    """The claim that says "twice" or "in total". None if it does not say of what."""
+    if len({item.field for item in found}) < len(found):
+        return None  # "$50 in total for order-7 and order-8"
+    claim = claims_of(rule, found)[0]
+    often = re.search(
+        rf"\b(?:({'|'.join(_TIMES)})|({'|'.join(_HOW_MANY)}) (?:separate )?{_any(rule.plurals)})", normal
+    )
+    if often is None:
+        return replace(claim, total=True) if claim.adds_up else None
+    if claim.tool is None and (rule.claim.tool is None or found or not often[2]):
+        return None  # "your order, twice": which one?
+    count = _TIMES[often[1]] if often[1] else _HOW_MANY[often[2]]
+    return replace(claim, tool=rule.claim.tool, count=count)
+
+
+def _plain_claim(kind: str, text: str = "text") -> Claim:
     """No record can settle it, so the referee shows it as unproven."""
-    return Claim("claim", kind, "text", None, {}, {})
+    return Claim("claim", kind, text, None, {}, {})
 
 
 def claims_of(rule: ClaimRule, found: Sequence[Found], each: bool = False) -> tuple[Claim, ...]:
@@ -500,23 +612,24 @@ def claims_of(rule: ClaimRule, found: Sequence[Found], each: bool = False) -> tu
     by_field: dict[int, list[Found]] = {}
     for item in found:
         by_field.setdefault(item.field, []).append(item)
-    count = max(map(len, by_field.values()), default=1)
+    many = [len(items) for i, items in by_field.items() if not rule.fields[i].as_list]
+    count = max(many, default=1)
     groups: list[dict[str, Any]] = [{} for _ in range(count)]
-    order = [item.field for item in found]
-    paired = order == order[: len(by_field)] * count
+    order = [item.field for item in found if not rule.fields[item.field].as_list]
+    paired = order == order[: len(many)] * count
     for position, items in by_field.items():
-        # One email to two people, or two emails? The record holds one list.
-        unclear = rule.fields[position].as_list and len(items) > 1
+        name = rule.fields[position].names[0]
         for i, group in enumerate(groups):
-            if unclear:
-                group.update(dict.fromkeys(items[0].values))
+            if rule.fields[position].as_list:
+                # The referee looks for each of them, in one record or in several.
+                group[name] = list(dict.fromkeys(x for item in items for x in item.values[name]))
             elif paired:
                 group.update(items[i].values)
             elif len(items) == 1 and each:
                 group.update(items[0].values)
             elif len(items) == count and len(by_field) > 1 and each:
                 group.update(items[i].values)
-            elif len(items) == count and all(len(x) in (1, count) for x in by_field.values()):
+            elif len(items) == count and all(n in (1, count) for n in many):
                 subject = set(items[i].values) <= set(rule.claim.subject_fields)
                 group.update(items[i].values if subject else dict.fromkeys(items[i].values))
             else:
@@ -533,8 +646,9 @@ def to_claim(rule: ClaimRule, values: dict[str, Any], *, complete: bool | None =
     """The claim in the form that the referee compares.
 
     `subject` picks the record and `asserts` is what it must hold. If the text names only one of the
-    two, it is both: "your refund of $50" says that a refund of $50 exists. With `complete`, a field
-    that the text leaves out is null in `asserts`, which the referee cannot prove.
+    two, it is both: "I refunded order-7" says that such a refund exists. Of "I refunded $50" only the
+    currency picks the records, because they may add up to $50. With `complete`, a field that the text
+    leaves out is null in `asserts`, which the referee cannot prove.
     """
     kind = rule.claim
     subject = {name: values[name] for name in kind.subject_fields if values.get(name) is not None}
@@ -544,10 +658,14 @@ def to_claim(rule: ClaimRule, values: dict[str, Any], *, complete: bool | None =
     }
     if rule.high_risk if complete is None else complete:
         unknown |= {name: None for name in rule.names if name not in values}
-    subject = subject or {name: value for name, value in asserts.items() if value is not None}
+    stated = {name: value for name, value in asserts.items() if value is not None}
+    adds_up = tuple(name for name in kind.adds_up if name in stated)
+    subject = subject or {name: value for name, value in stated.items() if name not in adds_up} or stated
     if kind.tool is None or not subject:
         return Claim("claim", kind.type, "text", None, {}, {})
-    return Claim("claim", kind.type, "text", kind.tool, subject, {**(asserts or subject), **unknown})
+    return Claim(
+        "claim", kind.type, "text", kind.tool, subject, {**(asserts or subject), **unknown}, adds_up=adds_up
+    )
 
 
 # --- Why nobody could read it --------------------------------------------------------------------------

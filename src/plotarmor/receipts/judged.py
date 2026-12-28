@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from plotarmor.contract import Claim, ContractError
@@ -168,6 +168,8 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
         rule = rules.get(claim.type)
         if rule is None or claim.tool != rule.claim.tool:
             return "It is not of a declared type."
+        if claim.denied or claim.count is not None or claim.total:
+            return "Only a rule may read a denial, a number of times or a total."
         if not set(claim.subject) <= set(rule.claim.subject_fields):
             return "Its subject has a field that the type does not have."
         if not set(claim.asserts) <= set(rule.names):
@@ -214,7 +216,7 @@ def _split(
         if says_something(message[at:start]):
             yield unread(message, at, start, why, by)
         found = quote(message, start, end)
-        kept = tuple(Claim(c.id, c.type, found.text, c.tool, c.subject, c.asserts) for c in claims)
+        kept = tuple(replace(c, text=found.text) for c in claims)
         yield Part(PartKind.CLAIM, found, "a statement that the judge found and rules checked", by, kept)
         at = end
     if says_something(message[at : part.quote.end]):

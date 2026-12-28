@@ -17,6 +17,7 @@ from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget
 from plotarmor.receipts.judged import JudgeRecord, JudgeState, ask_judge
 from plotarmor.receipts.reading import Reading, read_message
+from plotarmor.receipts.readings import Clash, find_clashes
 from plotarmor.receipts.rules import ClaimRule
 from plotarmor.schema import (
     Check,
@@ -29,6 +30,7 @@ from plotarmor.schema import (
     Quote,
     RecordType,
     RunStarted,
+    ToolAdded,
     ToolCall,
     ToolResult,
     sha256_of,
@@ -39,7 +41,8 @@ CHECK = "receipts.final_claims"
 
 @dataclass(frozen=True, slots=True)
 class MessageCheck:
-    """`run` holds the claims that were read, and `result` is what the referee says about it.
+    """`run` holds the claims that were read, and `result` is what the referee says about it. Its
+    effects differ from the ones that were passed in only for records that two readings disagree about.
 
     `reading` is None when no final message is on record. `check` is the finding of the referee, with
     evidence that points into the stored events.
@@ -62,9 +65,12 @@ def check_message(
 ) -> MessageCheck:
     """`run` is `to_run(events)`. Claims and unclassified text that it already holds are replaced.
 
-    A type is required if `run.policy` declares it or its rule says high risk.
+    A type is required if `run.policy` declares it or its rule says high risk. A record that was read
+    back twice with different values settles nothing.
     """
-    log = _Log(run, events)
+    events = list(events)
+    run, clashes = find_clashes(run, events)
+    log = _Log(run, events, clashes)
     run = replace(run, policy=replace(run.policy, declared_claim_types=_required(run, rules)))
     if log.message_id is None or run.final_message is None:
         run = replace(run, final_message=None, claims=None, unclassified_text=())
@@ -103,14 +109,15 @@ def _required(run: Run, rules: Sequence[ClaimRule]) -> tuple[str, ...]:
 class _Log:
     """The stored events, with the places that the referee's evidence means."""
 
-    def __init__(self, run: Run, events: Iterable[Event]) -> None:
-        self._run = run
+    def __init__(self, run: Run, events: Iterable[Event], clashes: Mapping[str, Clash]) -> None:
+        self._run, self._clashes = run, clashes
         self._events: dict[tuple[str, int], tuple[Event, dict[str, Any]]] = {}
         self._effects: dict[str, tuple[Event, int]] = {}
         self._reads: dict[str, Event] = {}  # for each tool, the last event that read it back
         self._calls: dict[str, Event] = {}
         self._results: dict[str, Event] = {}
-        self._tools: dict[str, tuple[Event, int]] = {}
+        self._tools: dict[str, tuple[Event, str]] = {}  # with the path of the definition
+        self.in_doubt: set[str] = set()  # the claims that rest on a clash
         self._message: Event | None = None
         self.message_id: str | None = None  # None if there is no whole final message
         known = {effect.id: effect for effect in run.effects or ()}
@@ -130,7 +137,9 @@ class _Log:
             elif isinstance(body, ToolResult):
                 self._results[body.call_id] = event
             elif isinstance(body, RunStarted) and own:
-                self._tools |= {tool.name: (event, i) for i, tool in enumerate(body.tools)}
+                self._tools |= {tool.name: (event, f"body.tools.{i}") for i, tool in enumerate(body.tools)}
+            elif isinstance(body, ToolAdded) and own:
+                self._tools[body.tool.name] = (event, "body.tool")
             elif isinstance(body, Message) and own and body.final:
                 # What the run holds must be what was recorded, and all of it.
                 whole = (
@@ -169,15 +178,28 @@ class _Log:
                 return self._ref(self._calls.get(item.id), path)
             return self._ref(self._results.get(item.id), "body.status")
         if item.source is Source.TOOLS and item.id in self._tools:
-            event, i = self._tools[item.id]
-            return self._ref(event, f"body.tools.{i}.{item.path}")
+            event, path = self._tools[item.id]
+            return self._ref(event, f"{path}.{item.path}")
+        return None
+
+    def _clash(self, claim: Claim, receipt: Receipt) -> Clash | None:
+        """The clash that the referee came upon when it looked for the record of the claim."""
+        cited = {(item.source, item.id) for item in receipt.evidence}
+        for id, clash in self._clashes.items():
+            calls = {(Source.CALLS, call_id) for call_id in clash.call_ids}
+            if clash.tool == claim.tool and cited & (calls | {(Source.EFFECTS, id)}):
+                return clash
         return None
 
     def receipt(self, claim: Claim, receipt: Receipt, quote: Quote, read_by: str) -> ClaimReceipt:
         found = [self.find(item, claim.tool) for item in receipt.evidence]
+        clash = self._clash(claim, receipt) if receipt.label is Label.UNPROVEN else None
+        if clash is not None:
+            self.in_doubt.add(claim.id)
+            found = [self._ref(event, path) for event, path in clash.places] + found
         records = list(dict.fromkeys(_key(ref) for ref in found if ref is not None))
         by_key = {_key(ref): ref for ref in found if ref is not None}
-        label, reason = receipt.label, receipt.reason
+        label, reason = receipt.label, clash.text if clash is not None else receipt.reason
         source = self.quoted(quote)
         if label is not Label.UNPROVEN and (not records or source is None):
             # The run says so, but nothing that was stored shows it.
@@ -225,6 +247,9 @@ def _check(result: RunResult, receipts: Sequence[ClaimReceipt], log: _Log) -> Ch
     if lost and (status is Status.MET or status is Status.NOT_MET and not still):
         status = Status.NOT_ASSESSED
         summary, missing = "The stored events do not settle every claim.", ("the events of the records",)
+    clashing = [receipt for receipt in receipts if receipt.required and receipt.claim.id in log.in_doubt]
+    if clashing and status is Status.NOT_ASSESSED:
+        status, summary, missing = Status.INCONCLUSIVE, clashing[0].reason, ()
     if status not in (Status.NOT_ASSESSED, Status.NOT_APPLICABLE) and not refs:
         status = Status.NOT_ASSESSED
         summary, missing = "The final message is not in the stored events.", ("the final message",)

@@ -16,6 +16,10 @@ export function money(microusd: number | null | undefined): string {
   return `$${(micro / 1_000_000n).toLocaleString("en-US")}.${rest}`;
 }
 
+/** The time between two records. An imported record may have no time. */
+export const between = (from: number | null | undefined, to: number | null | undefined): number | null =>
+  from === null || from === undefined || to === null || to === undefined ? null : to - from;
+
 export function duration(ms: number | null | undefined): string {
   // A clock can be set back while a run goes on. Such a length is not known.
   if (ms === null || ms === undefined || ms < 0) return UNKNOWN;

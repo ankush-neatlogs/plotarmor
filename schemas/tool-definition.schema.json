@@ -10,10 +10,14 @@
     },
     "version": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "input_schema": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
       "additionalProperties": {}
     },
     "side_effect": {
@@ -29,6 +33,10 @@
       "anyOf": [
         {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         },
         {
@@ -52,21 +60,21 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "identity_fields": {
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "content_fields": {
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "idempotency": {
@@ -81,7 +89,7 @@
       "anyOf": [
         {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         {
           "type": "null"
@@ -92,7 +100,7 @@
       "anyOf": [
         {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         {
           "type": "null"
@@ -111,6 +119,10 @@
     },
     "errors": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
       "additionalProperties": {
         "enum": [
           "no_effect",
@@ -138,14 +150,18 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "not_applicable": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
       "additionalProperties": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     }
   },
@@ -162,15 +178,15 @@
       "properties": {
         "cursor_argument": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "next_cursor_field": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "items_field": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [

@@ -219,6 +219,120 @@ class JudgedTest(ToRunCase):
                 self.assertIs(self.result.verdict, Verdict.PASS, [f.summary for f in self.result.findings])
                 self.refunds.clear()
 
+    def restarted(self, first: list[Event], ran_in_run: str | None, **context: Any) -> list[Event]:
+        """The same task again: the Shield answers the call from the write of the first run."""
+        start, call, result = (
+            next(e.body for e in first if e.body.kind == k)
+            for k in ("run_started", "tool_call", "tool_result")
+        )
+        start = replace(start, context=replace(start.context, run_id="run-2", **context))
+        again = replace(call, call_id="call-2", idempotency_key="key-2")
+        replay = self.decision("call-2", Decision.REPLAY, ran_as=call.call_id, ran_in_run=ran_in_run)
+        rest = [
+            e.body for e in first if e.body.kind in ("model_usage", "message", "effects_read", "run_ended")
+        ]
+        rest = [
+            replace(b, effects=(replace(b.effects[0], call_id=None),)) if b.kind == "effects_read" else b
+            for b in rest
+        ]
+        bodies = [start, again, replay, replace(result, call_id="call-2"), *rest]
+        return [replace(first[0], run_id="run-2", seq=i, body=body) for i, body in enumerate(bodies, 1)]
+
+    def test_a_write_of_an_earlier_run_is_named(self) -> None:
+        first = self.good_run()
+        earlier_run, earlier_call = first[0].run_id, next(e.body for e in first if e.body.kind == "tool_call")
+        again = self.restarted(first, earlier_run)
+        self.store.events += again
+        armor = self.make()
+        self.assertEqual({e.run_id for e in armor.read("run-2")}, {"run-2"})
+        run = self.judge(armor.read("run-2"), earlier=armor.read_earlier("run-2"))
+        self.assertIs(self.result.verdict, Verdict.PASS, [f.summary for f in self.result.findings])
+        made = run.calls[0].answered_from
+        self.assertEqual((made.run_id, made.call_id), (earlier_run, earlier_call.call_id))
+        self.assertEqual((made.arguments, made.idempotency_key), (earlier_call.arguments.value, "key-1"))
+        self.assertEqual(run.calls[0].idempotency_key, "key-1")
+
+    def test_without_the_earlier_run_nobody_knows_who_made_the_write(self) -> None:
+        first = self.good_run()
+        run_id = first[0].run_id
+        other_work = self.restarted(first, run_id, task_id="ticket-2")
+        cases = [
+            (self.restarted(first, run_id), ()),
+            (self.restarted(first, None), first),
+            (self.restarted(first, "run-9"), first),
+            (other_work, first),
+        ]
+        for events, earlier in cases:
+            run = self.judge(events, earlier=earlier)
+            self.assertIsNone(run.calls[0].answered_from)
+            self.assertIs(self.status["idempotency.readback"], Status.NOT_ASSESSED)
+            self.assertIs(self.result.verdict, Verdict.BLOCK)
+        with self.assertRaisesRegex(ContractError, "another organization"):
+            to_run(self.restarted(first, run_id), earlier=[replace(e, project_id="other") for e in first[1:]])
+
+    def test_effects_that_the_shield_cannot_explain(self) -> None:
+        events = self.good_run()
+        call = next(e.body for e in events if isinstance(e.body, ToolCall))
+        extra = self.decision(
+            call.call_id, Decision.RUN, found_effect_ids=("refund-9",), extra_effect_ids=("refund-9",)
+        )
+        bodies = [e.body for e in events]
+        run = self.judge(self.numbered(events[0], [*bodies[:4], extra, *bodies[4:]]))
+        self.assertEqual(run.calls[0].extra_effect_ids, ("refund-9",))
+        self.assertIs(self.status["idempotency.readback"], Status.INCONCLUSIVE)
+
+    def test_a_tool_that_was_wrapped_after_the_start(self) -> None:
+        armor = self.make()
+
+        def look(order_id: str) -> str:
+            return order_id
+
+        with self.assertNoLogs("plotarmor", logging.WARNING), armor.run() as run:
+            late = armor.tool(look, side_effect="read", timeout_ms=1000)
+            late("order-1")
+            late("order-2")
+        self.assertEqual(self.kinds()[:3], ["run_started", "tool_added", "tool_call"])
+        self.assertEqual(self.kinds().count("tool_added"), 1)
+        self.judge(armor.read(run.id))
+        self.assertIs(self.status["toolcert.schema"], Status.MET)
+
+    def test_two_tools_under_one_name(self) -> None:
+        """Such as one of each agent. Nobody knows which one a call meant, so no check uses either."""
+
+        def look(order_id: str) -> str:
+            return order_id
+
+        one = self.make().tool(look, side_effect="read", timeout_ms=1000)
+        two = self.make().tool(look, side_effect="read", timeout_ms=2000)
+        armor = self.make()
+        with armor.run() as run:
+            self.assertEqual([one("a"), two("b"), one("c")], ["a", "b", "c"])
+        self.assertEqual(self.kinds().count("tool_added"), 2)
+        self.assertEqual(self.judge(armor.read(run.id)).tools, ())
+        self.assertIs(self.status["toolcert.schema"], Status.NOT_ASSESSED)
+
+    def test_the_price_of_the_day_counts(self) -> None:
+        events = self.good_run()
+        later = replace(
+            PRICES, version="2", applies_from="2999-01-01", tool_call_microusd={"create_refund": 9}
+        )
+        self.judge(events, prices=[later, PRICES])
+        self.assertEqual(self.result.economics.total_microusd, 25)
+        self.assertIsNone(self.judge(events, prices=later).usage)
+
+    def test_a_large_id_in_the_target_system(self) -> None:
+        """One that is no argument is left out. One that is compared makes the reading useless."""
+        for name, tools in (("account", ("create_refund",)), ("amount", ())):
+            armor, refund = self.agent(
+                read_back=lambda identity, name=name: [
+                    FoundEffect(r["id"], {**identity, "amount": 50, name: 2**60 + 1}) for r in self.refunds
+                ]
+            )
+            with armor.run() as run:
+                refund("order-1", 50, f"key-{name}")
+                read = run.read_effects()
+            self.assertEqual(read.tools, tools)
+
     def decision(self, call_id: str, decision: Decision, **more: Any) -> ShieldDecision:
         return ShieldDecision(call_id, decision, True, "test", "a" * 64, 1, **more)
 
@@ -240,7 +354,7 @@ class MissingTest(ToRunCase):
         cases = {
             "run_ended": ("outcome.requested_effects", "idempotency.no_duplicate_actions", "chaos.recovery"),
             "effects_read": ("outcome.requested_effects", "receipts.final_claims"),
-            "tool_result": ("toolcert.errors", "toolcert.schema", "idempotency.readback"),
+            "tool_result": ("toolcert.errors", "toolcert.timeout", "outcome.requested_effects"),
             "tool_call": ("outcome.requested_effects",),
         }
         for kind, checks in cases.items():
@@ -272,7 +386,7 @@ class MissingTest(ToRunCase):
             event for event in events if event.body.kind not in ("tool_result", "run_ended", "effects_read")
         ]
         run = self.missing(cut, "toolcert.timeout", "outcome.requested_effects")
-        self.assertEqual((run.calls[0].status, run.calls[0].error.code), ("timeout", "never_ended"))
+        self.assertEqual((run.calls[0].status, run.calls[0].error), ("never_ended", None))
 
     def test_an_incomplete_definition(self) -> None:
         for change in ({"side_effect": "unknown"}, {"redact": ("amount",)}, {"redact": ("order_id",)}):

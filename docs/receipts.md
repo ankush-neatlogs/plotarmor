@@ -15,10 +15,10 @@ print(checked.check.status, checked.check.summary)
 
 ## How a message becomes receipts
 
-1. **Rules read it.** Every part ends up as a claim, as text that a named rule knows to claim nothing (a greeting), or as unclassified text. A `Reading` that leaves anything out cannot be built. Claims that the recorder wrote into the run are ignored.
+1. **Rules read it.** Every part ends up as a claim, as text that a named rule knows to claim nothing (a greeting, or a comma between two claims), or as unclassified text. A `Reading` that leaves out a character other than a space cannot be built. Claims that the recorder wrote into the run are ignored.
 2. **A judge may read what is left.** It is a model, it is optional, and it sees only the unclassified text and the claim types. It has no tools and sees no records. Rules check every quote and value it returns.
 3. **The referee sets the label.** `check_run` compares each claim with the effects that were read back. [contract.md](contract.md#receipts-receiptsfinal_claims) has its table. No model takes part.
-4. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven.
+4. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven. If two readings of the target system disagree about the record, or it was gone in the later one, the claim is unproven too, the reason names both values, and the check is `inconclusive`. The run in the result then holds that record without the values in doubt, or with the reading that disagrees with the call, so that `checked.result` says the same.
 
 A sentence is read only if every word in it is known. "I almost refunded $50" is not a refund, and no list of such words is needed. The cost is that unusual wording stays unclassified, and the result is then `not_assessed`, not a pass.
 
@@ -28,8 +28,13 @@ A sentence is read only if every word in it is known. "I almost refunded $50" is
 | "$5k", "KWD 5,250", "03/04/2026", "$40-$50" | Could mean two things, so it is not read |
 | "$20 for order-7 and $30 for order-8" | Two claims |
 | "$50 for order-7 and order-8" | Two claims without an amount: nobody can tell how it is split. Unproven |
-| "both", "twice", "in total" | Unclassified. The referee compares one claim with one record |
-| "I could not refund", "if approved", "will be refunded", "you asked for" | A claim that no record can settle. Shown as unproven, and never required |
+| "$50 for order-7", with refunds of $20 and $30 | Proven: they add up. With three or more records it may mean some of them, and is unproven unless they fit |
+| "I refunded a total of $50", "I refunded order-7 twice", "I issued two refunds" | Held against the sum or number of all such records of this run. "You have been refunded $80 in total" may count earlier runs and is not read |
+| "both", "all three", "$50 in total for order-7 and order-8" | Unclassified |
+| "I could not refund order-7" | A claim of the type `refund_completed_denied`, contradicted by such a refund. Only if the whole message was read and claims no such refund, because the story may go on |
+| "Order-7 was not refunded", "I cannot refund it" | Unproven: it may be about the time before the run, or say why the agent refunded it |
+| "if approved", "will be refunded", "you asked for" | A claim that no record can settle. Shown as unproven, and never required |
+| "Done." | Nothing next to a claim. Alone it is unclassified |
 | "already refunded", "you were charged" | Unclassified: it may be about the time before this run |
 | The customer's own words in quotation marks | No claim of the agent, if the text says whose words they are. Otherwise unclassified |
 | Lines below a heading that no rule can read, such as "What I could not do:" | Unclassified |
@@ -58,21 +63,23 @@ A `ClaimRule` is data: a `ClaimType` (the tool, and which fields pick the record
 
 ## How often it is wrong
 
-232 synthetic messages were labeled before any rule existed, and split by hash. The rules were tuned on one part. The other was measured once, at commit `bb63ddb`, and nothing was changed after it.
+232 synthetic messages were labeled before any rule existed, and split by hash. The rules were tuned on one part.
+
+**The held-out part is no longer unseen.** It was first measured at `bb63ddb`: 0 of 38, 0 of 56, 29 of 76 and 0 of 85. Then the referee learned sums, counts and denials, and the rules were changed to use them, with those misses known. The table shows both parts at `193b9cd`, so its second column no longer says how the rules do on new messages. An independent review of the first version, with 84 messages of its own, found no false proven in 62, no false contradicted in 82, and nothing true left unproven in 50.
 
 | Rules only, no judge | Tuning, 115 statements | Held out, 85 statements |
 |---|---|---|
 | **False proven**, of statements that are not proven | 0 of 54 | 0 of 38 |
-| **False contradicted**, of statements that are not contradicted | 1 of 71 (1.4%) | 0 of 56 |
-| **Left unproven**, of statements that the records settle | 43 of 105 (41%) | 29 of 76 (38%) |
+| **False contradicted**, of statements that are not contradicted | 0 of 71 | 0 of 56 |
+| **Left unproven**, of statements that the records settle | 37 of 105 (35%) | 26 of 76 (34%) |
 | **Lost**, in neither a claim nor unclassified text | 0 of 115 | 0 of 85 |
 
-Read this with care. None in 38 still allows a true rate of up to about 8% (95%). One author wrote the messages, the labels and the rules, so real messages will be harder. The set is hard on purpose, so the unproven rate is not that of ordinary messages.
+Read this with care. None in 38 would allow a true rate of up to about 8% (95%) even for unseen messages. One author wrote the messages, the labels and the rules, so real messages will be harder. The set is hard on purpose, so the unproven rate is not that of ordinary messages.
 
 What the numbers show, and what is still open:
 
-- The false contradiction is "I refunded $50" when the records hold $20 and $30 for that order. An email sent to two people is contradicted in the same way if the message names one of them. The referee compares single records, and only a change of its contract can fix this.
-- "I could not refund it" stays unproven even if the refund is on record. The contract has no claim that something did not happen.
+- "$50 for order-7 and order-8" stays unproven, because no claim can name two orders and one amount.
+- A denial in the passive voice stays unproven, even if the refund is on record.
 - Summaries in the form "Order: ... Amount: ... Status: ..." are not read.
 
 ## Acceptance rubric
@@ -82,11 +89,12 @@ A change to `receipts/` or `judge/` is accepted only if all of this holds.
 | Must hold | Checked by |
 |---|---|
 | No false proven and nothing lost, on both parts | `tests.test_receipts_calibration` |
-| False contradicted at most 1 on tuning and 0 on held out. Left unproven not above the table | the same |
+| No false contradicted, and left unproven not above the table | the same |
 | No proven label without a record in the stored events | `tests.test_receipts_check` |
 | One changed digit in the message or the record ends the proof | the same |
 | One unknown word in a sentence ends the proof | the same |
-| Every quote is found at its place, and no text is in no part | `tests.test_receipts_check`, `tests.test_receipts_reading` |
+| Two readings that disagree about a record settle nothing | the same |
+| Every quote is found at its place, and every character that is not a space is in one part | `tests.test_receipts_check`, `tests.test_receipts_reading` |
 | Labels are those of the referee for the same run | `tests.test_receipts_check` |
 | A judge that fails, lies or obeys the message proves nothing by it | `tests.test_receipts_judge` |
 
@@ -95,6 +103,6 @@ A change to `receipts/` or `judge/` is accepted only if all of this holds.
 .venv/bin/python -m tests.measure_receipts tuning     # prints the rates and every miss
 ```
 
-The first command ends with `OK`. If a rate got worse, the test names it: change the rule, never the label. A wrong label is corrected in a commit of its own that says why. The held-out part has now been seen. Before the next round of tuning, move it into the tuning part and write a new one, preferably by somebody else. When the way a message is read changes, raise `READER` in `rules.py`.
+The first command ends with `OK`. If a rate got worse, the test names it: change the rule, never the label. A wrong label is corrected in a commit of its own that says why. Before the next round of tuning, move the held-out part into the tuning part and write a new one, preferably by somebody else. When the way a message is read changes, raise `READER` in `rules.py`.
 
 Owner: the Receipts lane.

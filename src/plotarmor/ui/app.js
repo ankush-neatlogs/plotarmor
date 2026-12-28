@@ -26,6 +26,7 @@ const CALL = {
   ok: { label: "OK", icon: "check", tone: "met" },
   error: { label: "Error", icon: "cross", tone: "not_met" },
   timeout: { label: "Timed out", icon: "clock", tone: "not_met" },
+  never_ended: { label: "Never ended", icon: "question", tone: "not_assessed" },
 };
 
 const VERDICT_ICON = { PASS: "check", WARN: "bang", BLOCK: "cross" };
@@ -767,7 +768,7 @@ function callEvent(call, number, view) {
       { class: "event-head" },
       el("h3", null, `Call ${number}: ${readable(call.tool)}`),
       badge(state),
-      el("span", { class: "note" }, `${digits(call.duration_ms)} ms, ${limit}`),
+      el("span", { class: "note" }, `${call.duration_ms === null ? "unknown time" : `${digits(call.duration_ms)} ms`}, ${limit}`),
     ),
     el(
       "ul",

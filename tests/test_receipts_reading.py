@@ -98,7 +98,8 @@ class RulesTest(unittest.TestCase):
 
     def test_a_claim_that_names_no_order_is_about_the_amount(self) -> None:
         money = {"amount_minor": 5000, "currency": "USD"}
-        self.assertEqual(claims("Your refund of $50 is complete."), [("refund_completed", money, money)])
+        dollars = {"currency": "USD"}  # two refunds may add up to the amount
+        self.assertEqual(claims("Your refund of $50 is complete."), [("refund_completed", dollars, money)])
         order = {"order_id": "order-7"}
         self.assertEqual(claims("I refunded order-7."), [("refund_completed", order, order)])
         self.assertEqual(claims("Your refund is complete."), [("refund_completed", {}, {})])
@@ -127,14 +128,65 @@ class RulesTest(unittest.TestCase):
             '"Your refund of $50 for order-7 is complete" is what they say.', "> I refunded $50 for order-7.",
             "You asked for a refund of $50 for order-7.", "I almost refunded $50 for order-7.",
             "I refunded $50 for order-7 by mistake.", "I have not refunded order-7 and closed ticket-7.",
-            "I refunded $50 in total for order-7 and order-8.", "I refunded order-7 twice.",
+            "I refunded $50 in total for order-7 and order-8.", "I refunded your order twice.",
+            "You have been refunded $50 in total.", "Order-7 has been refunded twice.",
             "Refunds of $20 were issued for order-7.", "You refunded order-7.", "Hello Refund completed!",
             "Order-7 has already been refunded $50.", "You were charged $50 for order-7.",
             "I pretended to refund $50 for order-7.", "❌ Refund of $50 for order-7 completed",
         ]:  # fmt: skip
             with self.subTest(text):
-                done = [c for c in read_message(text, DEFAULT_RULES).claims if c.tool is not None]
+                found = read_message(text, DEFAULT_RULES).claims
+                done = [c for c in found if c.tool is not None and not c.denied]
                 self.assertEqual(done, [])
+
+    def test_totals_and_counts(self) -> None:
+        def said(text: str) -> tuple[Any, ...]:
+            (claim,) = read_message(text, DEFAULT_RULES).claims
+            return claim.subject, claim.asserts, claim.count, claim.total, claim.adds_up
+
+        order, money = {"order_id": "order-7"}, {"amount_minor": 5000, "currency": "USD"}
+        up = ("amount_minor",)
+        for text, expected in [
+            ("I refunded $50 for order-7.", (order, money, None, False, up)),
+            ("I refunded $50 in total for order-7.", (order, money, None, True, up)),
+            ("We refunded a total of $50 for order-7.", (order, money, None, True, up)),
+            ("I refunded a total of $50.", ({"currency": "USD"}, money, None, True, up)),
+            ("I refunded order-7 twice.", (order, order, 2, False, ())),
+            ("I've issued 3 refunds of $50 for order-7.", (order, money, 3, False, up)),
+            ("I issued two refunds.", ({}, {}, 2, False, ())),
+        ]:
+            with self.subTest(text):
+                self.assertEqual(said(text), expected)
+
+    def test_a_denial_is_held_against_the_records_only_if_nothing_takes_it_back(self) -> None:
+        def denied(text: str) -> list[bool]:
+            found = read_message(text, DEFAULT_RULES).claims
+            return [c.denied for c in found if c.type == "refund_completed_denied"]
+
+        for text in ["I could not refund $50 for order-7.", "Hi Sam, I haven't refunded order-7 yet."]:
+            with self.subTest(text):
+                self.assertEqual(denied(text), [True])
+        self.assertEqual(denied("I could not refund order-7, but I refunded $20 for order-8."), [True])
+        for text in [
+            "I could not refund order-7. I tried again, and that worked.",  # unread text may take it back
+            "I could not refund order-7. I refunded $50 for order-7.",
+            "Order-7 was not refunded.", "The refund for order-7 failed.",  # perhaps before the run
+            "I cannot refund order-7.", "I will not refund order-7.", "I could not process your refund.",
+        ]:  # fmt: skip
+            with self.subTest(text):
+                self.assertEqual(denied(text), [False])
+
+    def test_a_word_that_says_done(self) -> None:
+        self.assertEqual(kinds("Done!")[0], ("unclassified", "Done!"))
+        self.assertEqual(kinds("Done! I refunded order-7.")[0], ("no_claim", "Done!"))
+
+    def test_short_messages(self) -> None:
+        for text in ["and", "And.", "but so", "✅", "...", "-", "\ufeffand", " and "]:
+            with self.subTest(text):
+                self.assertEqual(kinds(text), [("unclassified", text.strip())])
+        self.assertEqual(kinds("I refunded order-7. And")[-1], ("unclassified", "And"))
+        self.assertEqual(kinds("- I refunded order-7.\n\n---")[-1], ("no_claim", "---"))
+        self.assertEqual(kinds(" \n "), [])
 
     def test_an_unread_heading_puts_the_lines_below_in_doubt(self) -> None:
         text = "What I could not do:\n\n- Refund of $50 for order-7 completed\n\nI closed ticket-9."
@@ -150,11 +202,14 @@ class RulesTest(unittest.TestCase):
             ),
             [
                 ("no_claim", "Hi Sam"),
+                ("no_claim", ","),
                 ("claim", "Your refund of $50.00 for order-7 is complete"),
+                ("no_claim", ", and"),
                 ("claim", "I closed ticket-7."),
                 ("claim", "It should reach your card in 5 to 10 business days."),
                 ("unclassified", "The moon is green."),
                 ("no_claim", "Best regards"),
+                ("no_claim", ","),
                 ("no_claim", "The Support Team"),
             ],
         )
