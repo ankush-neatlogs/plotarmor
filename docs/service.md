@@ -120,7 +120,7 @@ curl --header "Authorization: Bearer $PLOTARMOR_KEY" http://127.0.0.1:8080/v1/pa
 | An event | The local file only | Events are sent in the background, in batches. If the service is down they stay in the file and are sent later |
 | The service is down | No wait: the connection is refused | The same as in the first row. After `refuse`, start the task again when the service is back |
 
-A guarded write costs 12 ms more with the service than without PlotArmor (p95 21 ms), where the budget is 40 ms. Measured on an Apple M5 Pro with the service and Postgres on the same machine, Postgres in Docker, by `python -m tests.measure_service_overhead`. Add the time of two round trips to the service on your network.
+A guarded write takes 8 to 12 ms with the service (p95 10 to 21 ms), where the budget is 40 ms at p95. These are two runs of 500 writes on an Apple M5 Pro that other work shared, with the service and Postgres on the same machine and Postgres in Docker, by `python -m tests.measure_service_overhead`. The tool returns at once, so the time is that of PlotArmor: one call to the service before the write and one after it. Add two round trips on your network. Docker on macOS does not flush each commit to the drive as a server does, so expect some milliseconds more there.
 
 ## Back it up
 
