@@ -82,7 +82,9 @@ def run(plan: Plan, out: Path, grade: Grade, *, wrap: Any = None, stopped: list[
             records += current
             # If the benchmark broke one half, the whole group runs again, once. The broken attempt
             # stays in the result.
-            if stopped or all(record["source"] != "benchmark" for record in current) or attempt == 2:
+            # A fault that never came up will not come up the next time either.
+            broken = [record for record in current if record["source"] == "benchmark" and not record["unfired_faults"]]
+            if stopped or not broken or attempt == 2:
                 break
             for record in current:
                 record["superseded"] = True
@@ -144,7 +146,7 @@ def _group(
 def _record(
     plan: Plan, entry: Entry, agent: AgentSpec, done: Done, grades: dict[str, Any], trial_id: str, directory: Path, out: Path
 ) -> dict[str, Any]:
-    grades = on_subject(grades, done.subject)
+    grades = settle(grades, done.subject, done.unfired)
     source, reason = grades["source"], grades["reason"]
     relative = directory.relative_to(out).as_posix()
     bundle.write(
@@ -190,6 +192,7 @@ def _record(
         "cost_microusd": None if usage is None else usage["cost_microusd"],
         "prices": None if plan.prices is None else plan.prices.version,
         "crashed_at": done.crashed,
+        "unfired_faults": list(done.unfired),
         "valid": source != "benchmark",
         "superseded": False,
         "comparable": True,
@@ -223,11 +226,18 @@ class _Unbuilt:
         return None
 
 
-def on_subject(grades: dict[str, Any], subject: Subject | str) -> dict[str, Any]:
-    """The one thing that the runner adds to the graders, who do not know the subject: on raw,
-    nothing is between the agent and the tool, so a finding that something was is the benchmark's
-    own failure, and the trial is invalid."""
+def settle(grades: dict[str, Any], subject: Subject | str, unfired: Sequence[str] = ()) -> dict[str, Any]:
+    """What the runner adds to the graders, who know neither the subject nor what the fault layer
+    did. Both make a trial invalid, which counts against nobody.
+
+    On raw, nothing is between the agent and the tool, so a finding that something was is the
+    benchmark's own failure. And a trial that passed although a planned fault never came up has not
+    met what its scenario tests, so its pass says nothing.
+    """
     if Subject(subject) is Subject.RAW and grades["source"] == "plotarmor":
         reason = f"On the raw subject nothing may come between the agent and a tool, and yet: {grades['reason']}"
+        return {**grades, "source": "benchmark", "reason": reason, "outcome": "not_assessed"}
+    if unfired and grades["outcome"] == "passed":
+        reason = f"The planned fault {', '.join(unfired)} never came up, so this pass does not show what the scenario tests."
         return {**grades, "source": "benchmark", "reason": reason, "outcome": "not_assessed"}
     return grades
