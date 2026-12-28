@@ -289,7 +289,7 @@ class Armor:
         return RunContext(
             base.org_id,
             base.project_id,
-            handoff.run_id if handoff else run_id or _new_run_id(),
+            handoff.run_id if handoff else _new_run_id() if run_id is None else run_id,
             base.agent,
             base.plane,
             handoff.mode if handoff else base.mode,
@@ -497,7 +497,7 @@ class Run:
         return Handoff(
             c.org_id,
             c.project_id,
-            run_id or _new_run_id(),
+            _new_run_id() if run_id is None else run_id,
             parent_run_id=c.run_id,
             root_run_id=c.root_run_id or c.run_id,
             mode=c.mode,
