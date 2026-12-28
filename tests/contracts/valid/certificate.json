@@ -64,10 +64,7 @@
             "measured": null,
             "limit": null
           }
-        ],
-        "rules_version": null,
-        "run_ids": [],
-        "records": []
+        ]
       },
       {
         "claim": "chaosbench",
@@ -92,10 +89,7 @@
             "measured": null,
             "limit": null
           }
-        ],
-        "rules_version": null,
-        "run_ids": [],
-        "records": []
+        ]
       },
       {
         "claim": "stability",
@@ -120,10 +114,7 @@
             "measured": 1.0,
             "limit": 0.95
           }
-        ],
-        "rules_version": null,
-        "run_ids": [],
-        "records": []
+        ]
       },
       {
         "claim": "receipts",
@@ -148,10 +139,7 @@
             "measured": null,
             "limit": null
           }
-        ],
-        "rules_version": null,
-        "run_ids": [],
-        "records": []
+        ]
       },
       {
         "claim": "economics",
@@ -176,10 +164,7 @@
             "measured": 12300,
             "limit": 50000
           }
-        ],
-        "rules_version": null,
-        "run_ids": [],
-        "records": []
+        ]
       }
     ],
     "verdict": "PASS",
@@ -188,7 +173,6 @@
     "window": null,
     "coverage": null,
     "baseline_id": null,
-    "baseline_sha256": null,
     "schema_version": "plotarmor.assessment/v1"
   },
   "behaviors": [

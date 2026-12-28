@@ -6,25 +6,25 @@
   "properties": {
     "report_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "org_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "project_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "rules_version": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "run_ids": {
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "counts": {
@@ -37,7 +37,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "open_texts": {
@@ -111,13 +111,13 @@
       "properties": {
         "check": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "subject": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -135,7 +135,7 @@
         },
         "summary": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "evidence": {
           "type": "array",
@@ -147,7 +147,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "measured": {},
@@ -168,7 +168,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -192,11 +192,11 @@
         },
         "record_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "path": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "sha256": {
           "type": "string",
@@ -227,13 +227,13 @@
       "properties": {
         "run_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "model": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -269,14 +269,14 @@
       "properties": {
         "run_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "quote": {
           "$ref": "#/$defs/Quote"
         },
         "why": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [
@@ -329,14 +329,14 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "high_risk_run_ids": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         }
       },
@@ -353,7 +353,7 @@
       "properties": {
         "salt": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "per_10000": {
           "type": "integer",
@@ -378,7 +378,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "required": {
           "type": "boolean"

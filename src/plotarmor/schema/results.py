@@ -15,6 +15,7 @@ from plotarmor.contract import (
     Label,
     Status,
     Verdict,
+    added,
     canonical_json,
     loads,
 )
@@ -334,7 +335,7 @@ class Passport(Record):
     parent_run_id: str | None = None
     child_run_ids: tuple[str, ...] = ()
     certificate_id: str | None = None
-    verdict: Verdict | None = None
+    verdict: Verdict | None = added(None)
     schema_version: Literal["plotarmor.passport/v1"] = "plotarmor.passport/v1"
 
     def validate(self) -> None:
@@ -446,9 +447,9 @@ class ClaimResult(Record):
     claim: ClaimName
     status: Status
     checks: tuple[Check, ...]
-    rules_version: str | None = None
-    run_ids: tuple[str, ...] = ()
-    records: tuple[RecordRef, ...] = ()
+    rules_version: str | None = added(None)
+    run_ids: tuple[str, ...] = added(())
+    records: tuple[RecordRef, ...] = added(())
 
     def validate(self) -> None:
         _check_names(self.claim, self.checks)
@@ -515,7 +516,7 @@ class Assessment(Record):
     window: Window | None = None
     coverage: Coverage | None = None
     baseline_id: str | None = None
-    baseline_sha256: Sha256 | None = None  # of the signed payload of that certificate
+    baseline_sha256: Sha256 | None = added(None)  # of the signed payload of that certificate
     schema_version: Literal["plotarmor.assessment/v1"] = "plotarmor.assessment/v1"
 
     def validate(self) -> None:
@@ -689,7 +690,7 @@ class DriftReport(Record):
     running: AgentVersion
     window: Window
     checks: tuple[Check, ...] = field(default_factory=tuple)
-    run_ids: tuple[str, ...] = ()
+    run_ids: tuple[str, ...] = added(())
     schema_version: Literal["plotarmor.drift/v1"] = "plotarmor.drift/v1"
 
     def validate(self) -> None:

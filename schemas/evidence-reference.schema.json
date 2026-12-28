@@ -8,7 +8,7 @@
       "anyOf": [
         {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         {
           "type": "null"
@@ -32,11 +32,11 @@
     },
     "record_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "path": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "sha256": {
       "type": "string",

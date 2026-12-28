@@ -131,10 +131,47 @@ class PayloadTest(unittest.TestCase):
     def test_says_what_is_missing(self) -> None:
         payload = s.Payload.of({"order": {"email": "a@example.com", "id": 1}}, redact=("email",))
         self.assertEqual((payload.value, payload.removed), ({"order": {"id": 1}}, ("order.email",)))
+        self.assertEqual([payload.has(path) for path in ("order.id", "order", "")], [True, False, False])
         self.assertIs(s.Payload.of(object()).state, s.PayloadState.NOT_JSON)
         large = s.Payload.of("x" * 300_000)
-        self.assertEqual((large.state, large.value), (s.PayloadState.TOO_LARGE, None))
+        self.assertEqual((large.state, large.value, large.has()), (s.PayloadState.TOO_LARGE, None, False))
         self.assertIsNotNone(large.sha256)
+
+    def test_stores_what_it_can_and_names_the_rest(self) -> None:
+        value = {"id": 2**53, "ok": 1, "db": object(), "rows": list(range(1_001)), "x": [float("nan"), 2]}
+        payload = s.Payload.of(value | {"secret": 1}, redact=("secret",))
+        self.assertIs(payload.state, s.PayloadState.PARTIAL)
+        self.assertEqual(payload.removed, ("secret", "id", "db", "rows.1000", "x.0"))
+        self.assertEqual(payload.value, {"ok": 1, "rows": list(range(1_000)), "x": [None, 2]})
+        there = {path for path in ("ok", "rows.999", "x.1") if payload.has(path)}
+        self.assertEqual(there, {"ok", "rows.999", "x.1"})
+        gone = [payload.has(path) for path in ("", "id", "rows", "rows.1000", "rows.1500", "x", "x.0")]
+        self.assertEqual(gone, [False] * 7)
+
+    def test_a_record_cannot_hold_more_than_the_limits(self) -> None:
+        for value in (list(range(1_001)), {"a": [[0] * 1_001]}, 2**53, [-(2**53)], 1e300):
+            with self.subTest(str(value)[:20]), self.assertRaises(s.ContractError):
+                s.Payload(s.PayloadState.COMPLETE, value)
+
+    def test_data_without_an_end_is_refused_quickly(self) -> None:
+        loop: list[Any] = []
+        loop.extend([loop, loop])
+        self.assertIs(s.Payload.of(loop).state, s.PayloadState.NOT_JSON)
+
+    def test_a_value_that_the_source_cut(self) -> None:
+        somewhere = s.Payload.clipped({"a": 1, "b": 2})
+        self.assertEqual((somewhere.state, somewhere.has("a")), (s.PayloadState.CLIPPED, False))
+        known = s.Payload.clipped({"a": 1, "b": "cut he", "c": 3}, ("b",), redact=("c",))
+        self.assertEqual([known.has(name) for name in "abc"], [True, False, False])
+
+
+class LaterFieldTest(unittest.TestCase):
+    def test_a_field_that_was_added_later_does_not_change_older_hashes(self) -> None:
+        decision = s.ShieldDecision("call-1", s.Decision.UNPROTECTED, False, "No identity.", ran_as="call-1")
+        self.assertNotIn("ran_in_run", decision.to_dict())
+        linked = replace(decision, ran_in_run="run-1")
+        self.assertEqual(linked.to_dict()["ran_in_run"], "run-1")
+        self.assertEqual(s.ShieldDecision.from_dict(linked.to_dict()), linked)
 
 
 class FaultPlanTest(unittest.TestCase):

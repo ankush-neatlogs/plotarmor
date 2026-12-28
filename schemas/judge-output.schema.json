@@ -40,21 +40,21 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "type": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "text": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "^(?:[A-Za-z0-9_-]+)$"
             },
             {
               "type": "null"
@@ -63,10 +63,18 @@
         },
         "subject": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         },
         "asserts": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         }
       },
@@ -85,11 +93,11 @@
       "properties": {
         "usage_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "model": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "input_tokens": {
           "anyOf": [
@@ -143,7 +151,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "kind": {

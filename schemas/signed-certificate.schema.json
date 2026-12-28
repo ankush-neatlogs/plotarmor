@@ -6,19 +6,19 @@
   "properties": {
     "certificate_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "payload": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "key_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "signature": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "algorithm": {
       "enum": [

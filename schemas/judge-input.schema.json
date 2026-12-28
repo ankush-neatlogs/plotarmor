@@ -6,7 +6,7 @@
   "properties": {
     "message": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "claim_types": {
       "type": "array",
@@ -49,11 +49,11 @@
       "properties": {
         "type": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "description": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "anyOf": [
@@ -70,14 +70,14 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "assert_fields": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         }
       },

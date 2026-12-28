@@ -6,15 +6,15 @@
   "properties": {
     "org_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "project_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "work_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "tool": {
       "type": "string",
@@ -22,10 +22,18 @@
     },
     "identity": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
       "additionalProperties": {}
     },
     "content": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
       "additionalProperties": {}
     },
     "allowed": {

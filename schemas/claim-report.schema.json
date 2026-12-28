@@ -6,15 +6,15 @@
   "properties": {
     "report_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "org_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "project_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "claim": {
       "enum": [
@@ -30,13 +30,13 @@
     },
     "rules_version": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "run_ids": {
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
     "checks": {
@@ -58,6 +58,10 @@
     },
     "details": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
       "additionalProperties": {}
     },
     "schema_version": {
@@ -83,13 +87,13 @@
       "properties": {
         "check": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "subject": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -107,7 +111,7 @@
         },
         "summary": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "evidence": {
           "type": "array",
@@ -119,7 +123,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "measured": {},
@@ -140,7 +144,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -164,11 +168,11 @@
         },
         "record_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "path": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "sha256": {
           "type": "string",
@@ -238,7 +242,7 @@
         },
         "record_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "sha256": {
           "type": "string",

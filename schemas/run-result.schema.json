@@ -5,20 +5,21 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "type": "string",
-      "pattern": "\\S"
+      "enum": [
+        "plotarmor.result/v1"
+      ]
     },
     "engine_version": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "run_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "run_sha256": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "^(?:[0-9a-f]{64})$"
     },
     "scope": {
       "$ref": "#/$defs/Scope"
@@ -34,8 +35,9 @@
       ]
     },
     "scope_note": {
-      "type": "string",
-      "pattern": "\\S"
+      "enum": [
+        "This result covers one recorded run. It is not a certificate for the agent version."
+      ]
     },
     "findings": {
       "type": "array",
@@ -80,10 +82,14 @@
       "properties": {
         "tool": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "identity": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {}
         },
         "requested": {
@@ -102,21 +108,21 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "call_ids": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "idempotency_keys": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "status": {
@@ -145,11 +151,11 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "version": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [
@@ -290,7 +296,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -299,7 +305,7 @@
         },
         "path": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "value": {}
       },
@@ -316,13 +322,13 @@
       "properties": {
         "check": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "subject": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "^(?:[A-Za-z0-9_-]+)$"
             },
             {
               "type": "null"
@@ -343,7 +349,7 @@
         },
         "summary": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "evidence": {
           "type": "array",
@@ -355,7 +361,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         }
       },
@@ -375,15 +381,15 @@
       "properties": {
         "claim_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "type": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "text": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "label": {
           "enum": [
@@ -397,7 +403,7 @@
         },
         "reason": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "evidence": {
           "type": "array",
@@ -422,11 +428,11 @@
       "properties": {
         "org_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "project_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [

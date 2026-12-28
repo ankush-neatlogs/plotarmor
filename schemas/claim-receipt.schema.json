@@ -6,23 +6,23 @@
   "properties": {
     "receipt_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "org_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "project_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "run_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "message_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "quote": {
       "$ref": "#/$defs/Quote"
@@ -42,15 +42,15 @@
     },
     "reason": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "extracted_by": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "decided_by": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "evidence": {
       "type": "array",
@@ -85,21 +85,21 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "type": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "text": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "^(?:[A-Za-z0-9_-]+)$"
             },
             {
               "type": "null"
@@ -108,10 +108,18 @@
         },
         "subject": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         },
         "asserts": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         }
       },
@@ -132,7 +140,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -156,11 +164,11 @@
         },
         "record_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "path": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "sha256": {
           "type": "string",

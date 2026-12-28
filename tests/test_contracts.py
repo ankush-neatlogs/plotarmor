@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,7 +16,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 from plotarmor import schema as s
-from plotarmor.contract import ContractError, Status, Verdict
+from plotarmor.contract import ContractError, Status, Verdict, canonical_json
 from plotarmor.schema.__main__ import PUBLISHED, files, main
 from plotarmor.schema.jsonschema import mismatches, unsupported
 
@@ -65,6 +67,31 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(
             kinds, {f.default for body in get_args(s.Body) for f in fields(body) if f.name == "kind"}
         )
+
+
+class CanonicalJsonTest(unittest.TestCase):
+    """RFC 8785. The same vectors are for the TypeScript side."""
+
+    vectors = json.loads((FIXTURES / "canonical.json").read_text(encoding="utf-8"))
+
+    def test_the_published_vectors(self) -> None:
+        for case in self.vectors["valid"]:
+            with self.subTest(case["why"]):
+                text = canonical_json(json.loads(case["json"]))
+                self.assertEqual(text, case["canonical"])
+                self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), case["sha256"])
+                self.assertEqual(s.sha256_of(json.loads(case["json"])), case["sha256"])
+        for case in self.vectors["numbers"]:
+            number = struct.unpack(">d", bytes.fromhex(case["ieee754"]))[0]
+            self.assertEqual(canonical_json(number), case["canonical"])
+
+    def test_refuses_what_has_no_exact_form(self) -> None:
+        for case in self.vectors["refused"]:
+            with self.subTest(case["why"]), self.assertRaises(ValueError):
+                canonical_json(json.loads(case["json"]))
+        for value in (object(), {1: "a"}):
+            with self.assertRaises(TypeError):
+                canonical_json(value)
 
 
 class SchemaFilesTest(unittest.TestCase):

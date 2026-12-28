@@ -3,8 +3,8 @@
     python -m plotarmor.schema schemas           # write them
     python -m plotarmor.schema schemas --check   # fail if they are out of date
 
-A schema holds the shape. Rules between fields, such as "the parts add up", are only in Python, so
-the service checks every record again.
+A schema refuses only what Python refuses. The other way round there are rules that a schema cannot
+hold: schemas/README.md lists them, so the service checks every record again.
 """
 
 from __future__ import annotations
@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from plotarmor import contract, schema
-from plotarmor.contract import MAX_INT
-from plotarmor.schema.base import AtLeast, Match, MayBeBlank, dict_hints, has_default
+from plotarmor.contract import MAX_INT, NOT_BLANK, AtLeast, Match, MaxItems, MayBeBlank, Name
+from plotarmor.schema.base import dict_hints, has_default
 
 # File name -> record. These are the records that leave the process.
 PUBLISHED: dict[str, type] = {
@@ -51,9 +51,19 @@ PUBLISHED: dict[str, type] = {
 }
 
 
+# The referee cites every field by its name, so in its records each key must be a name. An event also
+# holds what cannot be cited.
+_KEYS_ARE_NAMES = (contract.Run, contract.RunResult)
+
+
 def json_schema(cls: type) -> dict[str, Any]:
     defs: dict[str, Any] = {}
     body = _record(cls, defs)
+    if cls in _KEYS_ARE_NAMES:
+        for record in (body, *defs.values()):
+            for part in record["properties"].values():
+                if "propertyNames" in part:
+                    part["propertyNames"] = _of(Name, defs)
     out: dict[str, Any] = {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": cls.__name__}
     out |= body
     if defs:
@@ -75,7 +85,7 @@ def _of(hint: Any, defs: dict[str, Any]) -> dict[str, Any]:
     if hint is Any:
         return {}
     if hint is str:
-        return {"type": "string", "pattern": r"\S"}
+        return {"type": "string", "pattern": NOT_BLANK}
     if hint is int:
         return {"type": "integer", "minimum": 0, "maximum": MAX_INT}
     if hint is float:
@@ -96,11 +106,20 @@ def _of(hint: Any, defs: dict[str, Any]) -> dict[str, Any]:
     if origin is Literal:
         return {"enum": list(args)}
     if origin in (Union, types.UnionType):
-        return {"anyOf": [{"type": "null"} if a is types.NoneType else _of(a, defs) for a in args]}
+        options: list[dict[str, Any]] = [
+            {"type": "null"} if a is types.NoneType else _of(a, defs) for a in args
+        ]
+        if sum("$ref" in option for option in options) > 1:  # `kind` tells them apart, so it must be there
+            options = [option | {"required": ["kind"]} if "$ref" in option else option for option in options]
+        return {"anyOf": options}
     if origin is tuple:
         return {"type": "array", "items": _of(args[0], defs)}
     if origin is dict:
-        return {"type": "object", "additionalProperties": _of(args[1], defs)}
+        return {
+            "type": "object",
+            "propertyNames": _of(args[0], defs),
+            "additionalProperties": _of(args[1], defs),
+        }
     raise TypeError(f"{hint!r} has no JSON Schema")
 
 
@@ -112,7 +131,9 @@ def _annotated(hint: Any, rules: tuple[Any, ...], defs: dict[str, Any]) -> dict[
         elif isinstance(rule, Match):
             out["pattern"] = f"^(?:{rule.pattern})$"
         elif isinstance(rule, AtLeast):
-            out["minimum"] = rule.least
+            out["minItems" if out["type"] == "array" else "minimum"] = rule.least
+        elif isinstance(rule, MaxItems):
+            out["maxItems"] = rule.most
     return out
 
 

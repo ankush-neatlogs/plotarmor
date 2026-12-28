@@ -6,16 +6,24 @@
   "properties": {
     "version": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "models": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
       "additionalProperties": {
         "$ref": "#/$defs/ModelPrice"
       }
     },
     "tool_call_microusd": {
       "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+      },
       "additionalProperties": {
         "type": "integer",
         "minimum": 0,

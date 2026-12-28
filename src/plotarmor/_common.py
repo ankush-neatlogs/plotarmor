@@ -141,9 +141,7 @@ def positions(records: int) -> Iterator[int]:
         records ^= lowest
 
 
-def finding(
-    check: str, parts: Sequence[Part], subject: str | None = None, met: str | None = None
-) -> Finding:
+def finding(check: str, parts: Sequence[Part], subject: str | None = None, met: str | None = None) -> Finding:
     """Combine the parts. `met` replaces the summary when every part is met."""
     status = min((part.status for part in parts), key=_WORST_FIRST.index)
     chosen = [part for part in parts if part.status is status]
@@ -169,13 +167,7 @@ def unique(items: Iterable[Evidence]) -> tuple[Evidence, ...]:
 
 def same(a: Any, b: Any) -> bool:
     """Equal as JSON. Python alone would say that true equals 1."""
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[key], b[key]) for key in a)
-    if isinstance(a, list):
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
-    return a == b
+    return canonical_json(a) == canonical_json(b)
 
 
 def show(value: Any) -> str:
