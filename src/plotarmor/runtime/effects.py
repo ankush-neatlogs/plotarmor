@@ -458,7 +458,9 @@ def _seen_before(
         decision = calls.decisions.get(call_id)
         if decision is not None and decision.action_key == action.key:
             if decision.decision is Decision.RUN and decision.found_effect_ids is not None:
-                return frozenset(decision.found_effect_ids), True  # the claims know this work's own
+                # In the first slot nothing of this work came before. In a later one, some of these
+                # effects belong to the writes of an earlier run.
+                return frozenset(decision.found_effect_ids), decision.slot == 1
             break
     if action.tool in calls.before and action.key in calls.requested:
         return calls.before[action.tool], calls.context.task_id is None

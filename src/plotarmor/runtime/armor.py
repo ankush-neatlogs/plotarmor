@@ -79,7 +79,9 @@ class Armor:
             synthetic=synthetic,
         )
         self._patience = Patience(store_timeout)
-        self._actions = None if actions is None else PatientActions(_action_store(actions), store_timeout)
+        self._actions: ActionStore | None = None
+        if actions is not None:
+            self._actions = PatientActions(_action_store(actions, store_timeout), store_timeout)
         self._tools: dict[str, Tool] = {}
         self._told: set[str] = set()
 
@@ -312,9 +314,10 @@ def _tool_of(function: Any) -> Tool | None:
 # Imported when it is used: an agent that only records does not need it.
 
 
-def _action_store(actions: ActionStore | StorePath) -> ActionStore:
+def _action_store(actions: ActionStore | StorePath, seconds: float) -> ActionStore:
     if not isinstance(actions, (str, os.PathLike)):
         return actions
     from plotarmor.shield import SqliteActionStore
 
-    return SqliteActionStore(actions)
+    # It gives up first, and so can say what it was waiting for.
+    return SqliteActionStore(actions, busy_seconds=seconds * 0.75)
