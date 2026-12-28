@@ -18,6 +18,7 @@
   {"record": "event", "item": 0, "why": "an unknown time without a source", "set": {"at_ms": null}, "error_at": "Event.source_ref", "caught_by": "rules"},
   {"record": "event", "item": 9, "why": "an unknown duration without a source", "set": {"body.duration_ms": null}, "error_at": "Event.source_ref", "caught_by": "rules"},
   {"record": "event", "item": 17, "why": "another run without its call", "set": {"body.ran_as": null}, "error_at": "Event.body.ran_in_run", "caught_by": "rules"},
+  {"record": "event", "item": 8, "why": "an extra effect that the read-back did not find", "set": {"body.extra_effect_ids": ["refund-9"]}, "error_at": "Event.body.extra_effect_ids", "caught_by": "rules"},
   {"record": "event", "item": 22, "why": "a partial value that does not say what is gone", "set": {"body.result.removed": []}, "error_at": "Event.body.result.removed", "caught_by": "rules"},
   {"record": "event", "item": 20, "why": "a source without a hash", "set": {"source_ref.sha256": null}, "error_at": "Event.source_ref.sha256", "caught_by": "schema"},
   {"record": "external-action", "item": 0, "why": "an identity with a null", "set": {"identity.order_id": null}, "error_at": "ExternalAction.identity", "caught_by": "rules"},

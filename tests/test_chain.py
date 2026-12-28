@@ -168,6 +168,19 @@ class ChainTest(unittest.TestCase):
                 chain.call(self.invocation("call-2", fails))
             self.assertIs(caught.exception, error)
 
+    def test_a_sync_tool_that_stops_an_iteration_in_an_async_agent(self) -> None:
+        """Python turns a StopIteration that leaves a coroutine into a RuntimeError. The layers must see
+        the error of the tool all the same: it can be one that is known to have no effect."""
+        error = StopIteration(3)
+
+        def fails(**_: Any) -> None:
+            raise error
+
+        with self.assertRaises(RuntimeError) as caught:
+            asyncio.run(Chain(self.recorder).acall(self.invocation("call-1", fails)))
+        self.assertIs(caught.exception.__cause__, error)
+        self.assertEqual(self.recorder.events[-1].error.code, "StopIteration")
+
     def test_a_cancelled_call_is_recorded(self) -> None:
         async def cancel() -> None:
             async def hangs(**_: Any) -> None:

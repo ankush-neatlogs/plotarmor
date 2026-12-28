@@ -1,0 +1,519 @@
+"""A small world to test the Shield in: a target system, callers, crashes and one virtual clock.
+
+One seed is one scenario. The real Shield runs in it, and time only passes when the world says so. While
+one caller is inside the store or the log, the others go on, so every order of steps can occur.
+
+`Scenario(seed).run()` returns what went wrong, or nothing. A tool here keeps the promises that a tool
+must make: an effect lands within TIMEOUT_MS of the start of the call and can be read SETTLE_MS later.
+Every process has a clock with another zero, and the clock of the store stands still while the machine
+sleeps.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import heapq
+import itertools
+import random
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from plotarmor.interfaces import (
+    ActionStore,
+    Do,
+    Flow,
+    FoundEffect,
+    Invocation,
+    Next,
+    Sleep,
+    Tool,
+    ToolError,
+    ToolTimeout,
+    WriteRefused,
+)
+from plotarmor.schema import (
+    ActionState,
+    AgentVersion,
+    Decision,
+    ErrorMeaning,
+    ExternalAction,
+    Mode,
+    Plane,
+    ReadBack,
+    Request,
+    RunContext,
+    ShieldDecision,
+    SideEffectKind,
+    ToolDef,
+)
+from plotarmor.shield import Shield
+from tests.action_store import MemoryActionStore
+
+TIMEOUT_MS, SETTLE_MS = 1_000, 200
+FIELDS = {"order_id": {"type": "string"}, "amount_minor": {"type": "integer"}, "note": {"type": "string"}}
+
+
+def refund_tool(*, read_back: bool = True, **changes: Any) -> ToolDef:
+    settings: dict[str, Any] = {
+        "name": "create_refund",
+        "version": "1",
+        "input_schema": {"type": "object", "properties": FIELDS},
+        "side_effect": SideEffectKind.IRREVERSIBLE,
+        "timeout_ms": TIMEOUT_MS,
+        "identity_fields": ("order_id",),
+        "content_fields": ("amount_minor",),
+        "effect_id_field": "refund_id",
+        "read_back": ReadBack(SETTLE_MS) if read_back else None,
+        "errors": {"card_expired": ErrorMeaning.NO_EFFECT},
+    }
+    return ToolDef(**(settings | changes))
+
+
+class Killed(BaseException):
+    """The process of this caller is dead. Nothing that it still does has any effect."""
+
+
+@dataclass
+class Effect:
+    effect_id: str
+    work: str
+    order: str
+    amount: int
+    lands_at: float
+    visible_at: float
+
+    def result(self) -> dict[str, Any]:
+        return {"refund_id": self.effect_id, "order_id": self.order, "amount_minor": self.amount}
+
+
+@dataclass
+class Process:
+    clock_zero: float = 0.0
+    dead: bool = False
+    calls: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Caller:
+    process: Process
+    work: str
+    order: str
+    amount: int
+    calls_left: int
+    flow: Flow = field(init=False)
+    call_id: str = ""
+    turn: int = 0  # events of an older turn are void, such as the answer after a cancellation
+
+
+MakeStore = Callable[[Callable[[], float]], ActionStore]
+MakeShield = Callable[..., Shield]
+
+
+@dataclass(frozen=True)
+class Kind:
+    """What may go wrong in a scenario. `allowed` is how many equal refunds each ticket asks for. With
+    `other_amounts` it asks for one of 3,000 and the rest of 5,000, and an agent may also try 4,000."""
+
+    read_back: bool = True
+    allowed: int = 1
+    works: int = 1
+    crashes: bool = True
+    store_fails: bool = False
+    reads_fail: bool = False
+    partial_writes: bool = False
+    other_amounts: bool = False
+    named: bool = True  # whether the answer of the tool names the new refund
+
+    @property
+    def can_always_tell(self) -> bool:
+        """Then no write may be refused as uncertain, and every ticket gets its refund in the end."""
+        fails = self.reads_fail or self.partial_writes or self.store_fails
+        return self.read_back and self.named and not fails
+
+    def asked(self, amount: int) -> int:
+        if not self.other_amounts:
+            return self.allowed
+        return {5_000: max(self.allowed - 1, 1), 3_000: int(self.allowed > 1)}.get(amount, 0)
+
+
+class World:
+    def __init__(self, seed: int, kind: Kind, make_store: MakeStore, make_shield: MakeShield) -> None:
+        self.rng, self.kind = random.Random(seed), kind
+        self.now = 0.0  # milliseconds
+        self.asleep = 0.0  # how long the machine slept, which its steady clocks do not count
+        self.store, self.make_shield = make_store(self.clock), make_shield
+        self.events: list[tuple[float, int, Callable[[], None]]] = []
+        self.numbers = itertools.count(1)
+        self.effects: list[Effect] = []
+        self.flows: list[Flow] = []
+        self.problems: list[str] = []
+        self.answers: list[tuple[str, dict[str, Any]]] = []
+        self.read_failed = self.store_failed = False
+        self.trouble = True  # False in the last phase, when nothing goes wrong any more
+        self.trace: list[str] = []
+        self.decisions: list[str] = []
+        self.crashes = 0
+        self.tool = refund_tool(
+            read_back=kind.read_back,
+            effect_id_field="refund_id" if kind.named else None,
+            output_schema={"type": "object", "required": ["refund_id"]},
+        )
+
+    # --- Time ---
+
+    def clock(self) -> float:
+        """The steady clock of the machine, in seconds."""
+        return (self.now - self.asleep) / 1000
+
+    def at(self, when: float, do: Callable[[], None]) -> None:
+        heapq.heappush(self.events, (when, next(self.numbers), do))
+
+    def advance(self, by: float) -> None:
+        """Let time pass while the current caller is busy. The others go on meanwhile."""
+        until = self.now + by
+        while self.events and self.events[0][0] <= until:
+            when, _, do = heapq.heappop(self.events)
+            self.now = max(self.now, when)
+            do()
+        self.now = max(self.now, until)
+
+    def note(self, text: str) -> None:
+        self.trace.append(f"{self.now:8.0f}  {text}")
+
+    def chance(self, probability: float) -> bool:
+        return self.trouble and self.rng.random() < probability
+
+    def some_ms(self) -> float:
+        """Mostly short, and sometimes longer than a claim allows."""
+        return (
+            self.rng.choice((0, 1, 5, 20, 20, 60)) if not self.chance(0.04) else self.rng.uniform(500, 4_000)
+        )
+
+    # --- A process and its access to the store and the log ---
+
+    def step(self, process: Process) -> None:
+        """Any step may take time, and the process may die in it."""
+        self.advance(self.some_ms())
+        if self.kind.crashes and self.chance(0.02) and not process.dead:
+            self.kill(process)
+        if process.dead:
+            raise Killed
+
+    def kill(self, process: Process) -> None:
+        if process.dead:
+            return
+        self.note(f"the process of {', '.join(process.calls)} dies")
+        process.dead = True
+        self.crashes += 1
+
+    def call_store(self, process: Process, name: str, *args: Any, **more: Any) -> Any:
+        self.step(process)
+        if self.kind.store_fails and self.chance(0.08):
+            self.store_failed = True
+            if self.chance(0.4):
+                getattr(self.store, name)(*args, **more)  # stored, although it raises
+            raise OSError("disk full")
+        answer = getattr(self.store, name)(*args, **more)
+        self.step(process)
+        return answer
+
+    # --- The target system ---
+
+    def execute(self, caller: Caller) -> None:
+        """Start the tool. What will happen is drawn now, and happens later."""
+        rng, start, turn = self.rng, self.now, caller.turn
+        lands = start + rng.uniform(0, TIMEOUT_MS) if not self.chance(0.4) else start + rng.uniform(0, 30)
+        effect = Effect(
+            f"refund-{next(self.numbers)}",
+            caller.work,
+            caller.order,
+            caller.amount,
+            lands,
+            lands + rng.uniform(0, SETTLE_MS),
+        )
+        what = (
+            rng.choice(("ok", "ok", "late", "lost", "strange", "no_effect", "silent"))
+            if self.trouble
+            else "ok"
+        )
+        if what in ("ok", "late") or (what in ("strange", "silent") and rng.random() < 0.5):
+            if what != "ok" and self.kind.partial_writes and rng.random() < 0.4:
+                effect.amount += 1
+            self.effects.append(effect)
+        self.note(f"{caller.call_id} writes: {what}, {effect.effect_id} lands at {lands:.0f}")
+        ends = rng.uniform(start, start + TIMEOUT_MS)  # an agent may give up at any time
+        if what == "ok":
+            self.resume(caller, turn, rng.uniform(lands, start + TIMEOUT_MS), effect.result())
+        elif what in ("late", "lost"):
+            self.resume(caller, turn, ends, error=ToolTimeout("no response"))
+        elif what == "strange":
+            self.resume(caller, turn, ends, {"message": "something went wrong"})
+        elif what == "no_effect":
+            self.resume(caller, turn, ends, error=ToolError("card_expired", "nothing was written"))
+        else:
+            self.resume(caller, turn, start + rng.uniform(0, 4_000), error=asyncio.CancelledError())
+
+    def read(self, caller: Caller, function: Callable[..., Any], args: tuple[Any, ...]) -> None:
+        """The effects that are visible at one moment between the start and the end of the read."""
+        turn = caller.turn
+        fails = self.kind.reads_fail and self.chance(0.2)
+
+        def look() -> None:
+            if fails:
+                self.read_failed = True
+                self.resume(caller, turn, self.now + self.some_ms(), error=OSError("no connection"))
+            else:
+                self.resume(caller, turn, self.now + self.some_ms(), function(*args))
+
+        self.at(self.now + self.some_ms(), look)
+
+    def read_back(self, identity: Any) -> list[FoundEffect]:
+        return [
+            FoundEffect(e.effect_id, {"order_id": e.order, "amount_minor": e.amount}, e.result())
+            for e in self.effects
+            if e.order == identity["order_id"] and e.visible_at <= self.now
+        ]
+
+    # --- Callers ---
+
+    def context(self, caller: Caller) -> RunContext:
+        requests = tuple(
+            Request(
+                f"request-{amount}",
+                "ticket",
+                "create_refund",
+                {"order_id": caller.order} | ({"amount_minor": amount} if self.kind.other_amounts else {}),
+                self.kind.asked(amount),
+            )
+            for amount in ((5_000, 3_000) if self.kind.other_amounts else (5_000,))
+            if self.kind.asked(amount)
+        )
+        return RunContext(
+            "org-1", "project-1", f"run-of-{caller.call_id}", AgentVersion("agent", "1"), Plane.BUILD,
+            Mode.GUARD, task_id=caller.work, requests=requests if self.kind.allowed > 1 else None,
+        )  # fmt: skip
+
+    def call(self, caller: Caller) -> None:
+        if caller.process.dead or caller.calls_left == 0:
+            return
+        caller.calls_left -= 1
+        caller.call_id = f"call-{next(self.numbers)}"
+        process = caller.process
+        process.calls.append(caller.call_id)
+        world = self
+
+        class Store:
+            def __getattr__(self, name: str) -> Any:
+                return lambda *args, **more: world.call_store(process, name, *args, **more)
+
+        class Log:
+            def record(self, body: ShieldDecision) -> bool:
+                world.step(process)
+                world.decided(caller, body)
+                return not world.chance(0.05)
+
+        shield = self.make_shield(
+            Store(),
+            Log(),
+            clock=lambda: self.clock() + process.clock_zero,
+        )
+        arguments = {"order_id": caller.order, "amount_minor": caller.amount, "note": caller.call_id}
+        tool = Tool(self.tool, lambda **_: None, self.read_back if self.kind.read_back else None)
+        invocation = Invocation(self.context(caller), tool, caller.call_id, arguments, lambda: None)
+        self.note(f"{caller.call_id} of {caller.work}: {caller.order} {caller.amount}")
+        caller.flow = shield.handle(invocation)
+        self.flows.append(caller.flow)
+        self.go_on(caller, caller.turn, None, None)
+
+    def resume(
+        self, caller: Caller, turn: int, when: float, value: Any = None, error: BaseException | None = None
+    ) -> None:
+        self.at(when, lambda: self.go_on(caller, turn, value, error))
+
+    def go_on(self, caller: Caller, turn: int, value: Any, error: BaseException | None) -> None:
+        if caller.process.dead or turn != caller.turn:
+            return
+        caller.turn += 1
+        try:
+            step = caller.flow.send(value) if error is None else caller.flow.throw(error)
+        except StopIteration as done:
+            self.answered(caller, done.value)
+        except Killed:
+            pass
+        except WriteRefused:
+            pass  # `decided` has checked it, and a good agent stops here
+        except BaseException as raised:  # noqa: BLE001 - the agent sees what the tool raised
+            if raised is not error:
+                self.problems.append(f"{caller.call_id} got {raised!r} from PlotArmor")
+            self.call_again(caller, 0.8)
+        else:
+            if caller.process.dead:
+                return
+            if isinstance(step, Next):
+                self.execute(caller)
+            elif isinstance(step, Do):
+                self.read(caller, step.function, step.args)
+            else:
+                assert isinstance(step, Sleep)
+                self.resume(caller, caller.turn, self.now + step.seconds * 1000 + self.rng.uniform(0, 5))
+            if self.chance(0.03):  # the agent's framework cancels the call
+                self.resume(caller, caller.turn, self.now + self.some_ms(), error=asyncio.CancelledError())
+
+    def call_again(self, caller: Caller, probability: float) -> None:
+        if self.chance(probability):
+            self.at(self.now + self.some_ms(), lambda: self.call(caller))
+
+    # --- What must be true ---
+
+    def answered(self, caller: Caller, value: Any) -> None:
+        self.note(f"{caller.call_id} gets {value}")
+        if isinstance(value, dict) and "refund_id" in value:
+            self.answers.append((caller.work, value))
+            effect = next((e for e in self.effects if e.effect_id == value["refund_id"]), None)
+            if effect is None or (effect.order, effect.amount) != (caller.order, caller.amount):
+                self.problems.append(f"{caller.call_id} was told of {value}, which is not its write")
+        self.call_again(caller, 0.3)
+
+    def decided(self, caller: Caller, body: ShieldDecision) -> None:
+        self.note(f"{caller.call_id} {body.decision}: {body.reason} found {body.found_effect_ids}")
+        self.decisions.append(body.decision.value)
+        excuse = True
+        if body.decision is Decision.REFUSE_UNCERTAIN:
+            partial = any(e.amount % 10 and e.lands_at <= self.now for e in self.effects)
+            excuse = not self.kind.read_back or not self.kind.named or self.read_failed or partial
+        elif body.decision is Decision.REFUSE_CONFLICT:
+            excuse = self.kind.other_amounts
+        elif body.decision is Decision.REFUSE_DONE:
+            excuse = False  # every result here can be stored and rebuilt
+        elif body.decision is Decision.SHIELD_FAILED:
+            excuse = self.store_failed
+        if not excuse:
+            self.problems.append(f"{caller.call_id} got {body.decision} without a reason: {body.reason}")
+
+    def slots(self, order: str) -> list[Any]:
+        out: list[Any] = []
+        for work in range(self.kind.works):
+            action = ExternalAction(
+                "org-1", "project-1", f"task:ticket-{work}", "create_refund", {"order_id": order}, {}
+            )
+            out += self.store.find("org-1", "project-1", action.key)
+        return out
+
+    def check_ledger(self) -> None:
+        """Equal refunds of two tickets cannot be told apart from outside, so with several tickets the
+        ledger is held against the slots of all of them."""
+        slots = [slot for slot in self.slots("order-1") if slot.state is not ActionState.FAILED]
+        for work in range(self.kind.works):
+            made = [e.amount for e in self.effects if e.work == f"ticket-{work}"]
+            if self.kind.works == 1 and len(made) > self.kind.allowed:
+                self.problems.append(f"{self.kind.allowed} allowed, and there are {made}")
+            for amount in set(made) if self.kind.works == 1 and not self.kind.partial_writes else ():
+                # The first write of anything is let through, also when nobody asked for it.
+                if made.count(amount) > max(self.kind.asked(amount), 1):
+                    self.problems.append(f"{amount} was refunded too often: {made}")
+        if len(self.effects) > len(slots):
+            self.problems.append(f"{len(self.effects)} effects of {len(slots)} permitted writes")
+        done = [slot.effect_id for slot in slots if slot.state is ActionState.DONE]
+        named = [effect_id for effect_id in done if effect_id is not None]
+        made = {e.effect_id for e in self.effects}
+        if len(done) > len(made) or len(set(named)) != len(named) or not set(named) <= made:
+            self.problems.append(f"the store counts {done} as done")
+
+
+@dataclass
+class Scenario:
+    seed: int
+    kind: Kind | None = None
+    store: MakeStore = MemoryActionStore
+    shield: MakeShield = Shield
+    world: World = field(init=False)
+
+    def run(self) -> list[str]:
+        rng = random.Random(self.seed)
+        kind = self.kind or random_kind(rng)
+        world = self.world = World(self.seed, kind, self.store, self.shield)
+        callers = []
+        for _ in range(rng.randint(1, 3)):
+            process = Process(rng.uniform(0, 1e6))
+            for _ in range(rng.randint(1, 2)):
+                callers.append(self._caller(rng, kind, process))
+        for caller in callers:
+            world.at(world.now + rng.choice((0, 0, 1, 30, 1_500)), lambda caller=caller: world.call(caller))
+        if kind.crashes:
+            for _ in range(rng.randint(0, 2)):
+                self._crash_and_restart(rng, world, callers)
+        if rng.random() < 0.2:
+            world.at(world.now + rng.uniform(0, 3_000), lambda: self._sleep(rng, world))
+        self._drain(world)
+        self._last_call(world, callers)
+        world.check_ledger()
+        self._stop(world)
+        return world.problems
+
+    def _caller(self, rng: random.Random, kind: Kind, process: Process) -> Caller:
+        amount = rng.choice((5_000, 5_000, 3_000, 4_000)) if kind.other_amounts else 5_000
+        return Caller(process, f"ticket-{rng.randrange(kind.works)}", "order-1", amount, rng.randint(1, 3))
+
+    def _crash_and_restart(self, rng: random.Random, world: World, callers: list[Caller]) -> None:
+        old = rng.choice(callers)
+        when = world.now + rng.uniform(0, 2_500)
+        new = Caller(Process(rng.uniform(0, 1e6)), old.work, old.order, old.amount, 2)
+        world.at(when, lambda: world.kill(old.process))
+        world.at(when + rng.choice((1, 50, 1_000, 6_000)), lambda: world.call(new))
+
+    def _sleep(self, rng: random.Random, world: World) -> None:
+        """The machine sleeps. The target system does not."""
+        slept = rng.choice((2_000, 20_000))
+        waiting, world.events = world.events, []
+        world.now += slept
+        world.asleep += slept
+        world.note(f"the machine slept for {slept} ms")
+        for when, number, do in waiting:
+            heapq.heappush(world.events, (max(when, world.now), number, do))
+
+    def _drain(self, world: World) -> None:
+        for _ in range(100_000):
+            if not world.events:
+                return
+            world.advance(world.events[0][0] - world.now)
+        world.problems.append("it does not end")
+
+    def _last_call(self, world: World, callers: list[Caller]) -> None:
+        """Later, when nothing fails any more, the work is started once more. If the tables have no
+        reason to refuse, the customer must get the refund now, once."""
+        world.trouble = False
+        world.now += 60_000
+        for work in sorted({caller.work for caller in callers}):
+            first = next(caller for caller in callers if caller.work == work)
+            last = Caller(Process(), work, first.order, first.amount, 1)
+            before = len(world.answers)
+            world.call(last)
+            self._drain(world)
+            sure = world.kind.can_always_tell and not world.kind.other_amounts
+            if sure and len(world.answers) == before:
+                world.problems.append(f"{work} was never paid")
+
+    def _stop(self, world: World) -> None:
+        """Close what is still open, without letting it write to the store."""
+        for flow in world.flows:
+            try:
+                flow.close()
+            except BaseException:  # noqa: BLE001, S110
+                pass
+
+
+def random_kind(rng: random.Random) -> Kind:
+    if rng.random() < 0.4:
+        return Kind(crashes=rng.random() < 0.8)
+    return Kind(
+        read_back=rng.random() < 0.9,
+        allowed=rng.choice((1, 1, 2, 3)),
+        works=rng.choice((1, 1, 2, 3)),
+        crashes=rng.random() < 0.7,
+        store_fails=rng.random() < 0.2,
+        reads_fail=rng.random() < 0.2,
+        partial_writes=rng.random() < 0.2,
+        other_amounts=rng.random() < 0.3,
+        named=rng.random() < 0.8,
+    )

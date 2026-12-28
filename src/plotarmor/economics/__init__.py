@@ -1,12 +1,5 @@
 """Prices, cost groups and cost per successful outcome."""
 
-from plotarmor.economics.prices import (
-    SYNTHETIC_PRICES,
-    PriceSchedule,
-    load_price_schedule,
-    load_synthetic_prices,
-    parse_price_schedule,
-)
 from plotarmor.economics.budgets import (
     BudgetReport,
     BudgetState,
@@ -25,6 +18,13 @@ from plotarmor.economics.infrastructure import (
     InfrastructureCost,
     InfrastructureRule,
     allocate_infrastructure,
+)
+from plotarmor.economics.prices import (
+    SYNTHETIC_PRICES,
+    PriceSchedule,
+    load_price_schedule,
+    load_synthetic_prices,
+    parse_price_schedule,
 )
 from plotarmor.economics.summary import (
     EconomicsSummary,

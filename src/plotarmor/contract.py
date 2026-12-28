@@ -53,7 +53,8 @@ class Label(StrEnum):
 class CallStatus(StrEnum):
     OK = "ok"
     ERROR = "error"
-    TIMEOUT = "timeout"
+    TIMEOUT = "timeout"  # the agent was told that there is no answer, so the outcome is unknown
+    NEVER_ENDED = "never_ended"  # no end is on record, so nobody knows what the agent was told
 
 
 class SideEffect(StrEnum):
@@ -81,7 +82,12 @@ class Source(StrEnum):
 
 
 TOOL_CHECKS = ("schema", "auth", "timeout", "pagination", "rate_limits", "errors", "idempotency")
-FAULT_NAMES = ("timeout_after_effect",)
+FAULT_NAMES = (
+    "timeout_before_effect", "timeout_after_effect", "disconnect_before_effect", "disconnect_after_effect",
+    "crash_before_effect", "crash_after_effect", "never_returns", "slow", "rate_limit", "auth_expired",
+    "malformed_json", "missing_fields", "stale_result", "partial_write", "duplicate_delivery",
+    "duplicate_result", "out_of_order", "child_agent_failure",
+)
 
 # Check name -> whether PASS needs it. A check that is not required can only cause WARN.
 CHECKS: dict[str, bool] = {
@@ -199,6 +205,17 @@ class CallError:
 
 
 @dataclass(frozen=True, slots=True)
+class EarlierWrite:
+    """The call in another run of the same work, before a restart or by another agent, that made the
+    write which this call was answered with."""
+
+    run_id: str
+    call_id: str
+    arguments: dict[str, Any]
+    idempotency_key: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Call:
     id: str
     tool: Name
@@ -207,9 +224,11 @@ class Call:
     retry_of: str | None
     fallback_for: str | None
     status: CallStatus
-    duration_ms: int
+    duration_ms: int | None  # None: unknown. For a call that never ended, how long it had lasted
     result: dict[str, Any] | None
     error: CallError | None
+    answered_from: EarlierWrite | None = added(None)
+    extra_effect_ids: tuple[str, ...] = added(())  # effects that the Shield found and cannot explain
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +250,10 @@ class Claim:
     tool: Name | None
     subject: dict[str, Any]
     asserts: dict[str, Any]
+    denied: bool = added(False)  # it says that this did not happen
+    count: Positive | None = added(None)  # it says that exactly so many records are like this
+    adds_up: tuple[Name, ...] = added(())  # fields of `asserts` that may be a sum over records
+    total: bool = added(False)  # it says that they are the sum over all records
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,7 +568,7 @@ def _choice(kind: type[StrEnum], value: Any, where: str) -> Any:
 
 
 def _list(value: Any, where: str, parse: Callable[..., Any]) -> tuple[Any, ...]:
-    if not isinstance(value, list):
+    if not isinstance(value, (list, tuple)):  # a tuple is the default of a field
         raise ContractError(where, "must be a list")
     # A result may hold more: it has several pieces of evidence for each record of the run.
     if where.startswith("run.") and len(value) > MAX_RECORDS:
@@ -657,6 +680,15 @@ def _parse_call(value: Any, where: str) -> Call:
                 raise ContractError(f"{at}.{key}", "must be a string")
         return CallError(e["code"], e["message"])  # an empty code is a finding, not bad input
 
+    def earlier(item: Any, at: str) -> EarlierWrite:
+        e = _obj(item, at, EarlierWrite)
+        return EarlierWrite(
+            _text(e["run_id"], f"{at}.run_id"),
+            _text(e["call_id"], f"{at}.call_id"),
+            _map(e["arguments"], f"{at}.arguments"),
+            _opt(_text, e["idempotency_key"], f"{at}.idempotency_key"),
+        )
+
     call = Call(
         _text(d["id"], f"{where}.id"),
         _name(d["tool"], f"{where}.tool"),
@@ -665,14 +697,20 @@ def _parse_call(value: Any, where: str) -> Call:
         _opt(_text, d["retry_of"], f"{where}.retry_of"),
         _opt(_text, d["fallback_for"], f"{where}.fallback_for"),
         _choice(CallStatus, d["status"], f"{where}.status"),
-        _int(d["duration_ms"], f"{where}.duration_ms"),
+        _opt(_int, d["duration_ms"], f"{where}.duration_ms"),
         _opt(_map, d["result"], f"{where}.result"),
         _opt(error, d["error"], f"{where}.error"),
+        _opt(earlier, d["answered_from"], f"{where}.answered_from"),
+        _list(d["extra_effect_ids"], f"{where}.extra_effect_ids", _text),
     )
     if call.status is CallStatus.OK and (call.result is None or call.error is not None):
         raise ContractError(where, "an ok call has a result and no error")
     if call.status is not CallStatus.OK and call.result is not None:
         raise ContractError(where, "a call that did not succeed has no result")
+    if call.status is CallStatus.NEVER_ENDED and call.error is not None:
+        raise ContractError(f"{where}.error", "a call that never ended has no error")
+    if call.status is not CallStatus.OK and call.answered_from is not None:
+        raise ContractError(f"{where}.answered_from", "is for an ok call")
     return call
 
 
@@ -696,10 +734,25 @@ def _parse_claim(value: Any, where: str) -> Claim:
         _opt(_name, d["tool"], f"{where}.tool"),
         _map(d["subject"], f"{where}.subject"),
         _map(d["asserts"], f"{where}.asserts"),
+        _bool(d["denied"], f"{where}.denied"),
+        _opt(lambda v, at: _int(v, at, 1), d["count"], f"{where}.count"),
+        _list(d["adds_up"], f"{where}.adds_up", _name),
+        _bool(d["total"], f"{where}.total"),
     )
-    if claim.tool is not None and not claim.subject:
-        raise ContractError(f"{where}.subject", "a claim about a tool must say which record it means")
+    check_claim(claim, where)
     return claim
+
+
+def check_claim(claim: Claim, where: str) -> None:
+    """The rules between the fields of a claim."""
+    if claim.tool is not None and not claim.subject and claim.count is None:
+        raise ContractError(f"{where}.subject", "a claim about a tool must say which record it means")
+    if not set(claim.adds_up) <= set(claim.asserts):
+        raise ContractError(f"{where}.adds_up", "names a field that is not in asserts")
+    if claim.total and not claim.adds_up:
+        raise ContractError(f"{where}.total", "needs adds_up, the fields that it is the total of")
+    if claim.denied and (claim.count is not None or claim.total):
+        raise ContractError(f"{where}.denied", "cannot be together with count or total")
 
 
 def _parse_usage(value: Any, where: str) -> Usage:

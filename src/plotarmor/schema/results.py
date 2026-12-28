@@ -216,6 +216,11 @@ class ReceiptReport(Record):
     def validate(self) -> None:
         _check_names(ClaimName.RECEIPTS, self.checks)
 
+    @property
+    def result(self) -> ClaimResult:
+        """The claim Receipts, as far as this report alone can say."""
+        return ClaimResult(ClaimName.RECEIPTS, combine(check.status for check in self.checks), self.checks)
+
 
 # --- Economics ---------------------------------------------------------------------------------
 

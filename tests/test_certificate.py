@@ -464,9 +464,9 @@ class RevocationTest(_Signed):
             c.revoke(self.records, ORG, PROJECT, "assessment-none", at_ms=NOW, actor="user-1", reason="x")
 
     def test_no_answer_is_not_a_good_answer(self) -> None:
-        for answer in (None, none(NOW - DAY - 1), none(NOW + DAY), c.Revocations("org-other", PROJECT, NOW)):
-            with self.subTest(str(answer)):
-                self.assertIs(self.state(revocations=answer), V.REVOCATION_UNKNOWN)
+        for given in (None, none(NOW - DAY - 1), none(NOW + DAY), c.Revocations("org-other", PROJECT, NOW)):
+            with self.subTest(str(given)):
+                self.assertIs(self.state(revocations=given), V.REVOCATION_UNKNOWN)
 
         class Down:
             def get(self, *_: Any) -> Any:

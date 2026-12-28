@@ -254,13 +254,6 @@ class EconomicsSummary:
         *,
         price_table_sha256: str | None = None,
     ) -> OutcomeEconomics:
-        if self.total_microusd is None or any(
-            getattr(self, name) is None for name in _GROUPS
-        ):
-            raise ContractError(
-                "EconomicsSummary",
-                "OutcomeEconomics needs a known total; the contract cannot store an unknown total",
-            )
         return OutcomeEconomics(
             economics_id=economics_id,
             org_id=org_id,

@@ -90,6 +90,12 @@
           ]
         },
         {
+          "$ref": "#/$defs/EffectsBefore",
+          "required": [
+            "kind"
+          ]
+        },
+        {
           "$ref": "#/$defs/EffectsRead",
           "required": [
             "kind"
@@ -275,6 +281,34 @@
         "fields"
       ]
     },
+    "EffectsBefore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "kind": {
+          "enum": [
+            "effects_before"
+          ]
+        }
+      },
+      "required": [
+        "tools",
+        "effects"
+      ]
+    },
     "EffectsRead": {
       "type": "object",
       "additionalProperties": false,
@@ -357,6 +391,20 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "phase": {
+          "enum": [
+            "before_effect",
+            "after_effect"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
+          "additionalProperties": {}
         },
         "kind": {
           "enum": [
@@ -765,6 +813,7 @@
             "refuse_conflict",
             "refuse_uncertain",
             "refuse_done",
+            "not_needed",
             "unprotected",
             "shield_failed"
           ]
@@ -846,6 +895,13 @@
               "type": "null"
             }
           ]
+        },
+        "extra_effect_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
         },
         "kind": {
           "enum": [

@@ -121,6 +121,31 @@
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           },
           "additionalProperties": {}
+        },
+        "denied": {
+          "type": "boolean"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "adds_up": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          }
+        },
+        "total": {
+          "type": "boolean"
         }
       },
       "required": [

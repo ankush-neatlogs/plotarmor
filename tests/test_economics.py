@@ -560,8 +560,9 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual(summary.successes, 1)
         with self.assertRaises(ContractError):
             known_run_costs(summary)
-        with self.assertRaises(ContractError):
-            summary.to_outcome_economics("economics-1", "org-demo", "project-demo")
+        record = summary.to_outcome_economics("economics-1", "org-demo", "project-demo")
+        self.assertIsNone(record.total_microusd)
+        self.assertEqual(record.unknown_run_ids, ("run-clean",))
 
     def test_partial_known_window_is_a_lower_bound_with_the_unknown_count(self) -> None:
         data = run_dict()

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -23,7 +23,7 @@ from plotarmor.schema.base import (
     copy_json,
     sha256_of,
 )
-from plotarmor.schema.faults import FaultKind
+from plotarmor.schema.faults import FaultKind, FaultPhase
 from plotarmor.schema.run import RunContext
 from plotarmor.schema.tool import ToolDef
 
@@ -258,6 +258,7 @@ class Decision(StrEnum):
     REFUSE_CONFLICT = "refuse_conflict"  # the same action with other content
     REFUSE_UNCERTAIN = "refuse_uncertain"  # it may have happened, and nothing can tell
     REFUSE_DONE = "refuse_done"  # it happened, but its result is no longer stored
+    NOT_NEEDED = "not_needed"  # the tool declares that a repeat has no second effect
     UNPROTECTED = "unprotected"  # the write has no identity, so a repeat cannot be recognized
     SHIELD_FAILED = "shield_failed"  # PlotArmor failed. `enforced` says if the write was refused
 
@@ -266,7 +267,10 @@ class Decision(StrEnum):
 class ShieldDecision(Record):
     """`enforced` is False when the call went on regardless: in observe mode, or by the setting for
     failures. `ran_as` is the call that made the write which this decision relies on, and `ran_in_run`
-    its run, if that is another one: before a restart, or of a parent or sub-agent."""
+    its run, if that is another one: before a restart, or of a parent or sub-agent.
+
+    `extra_effect_ids` are effects that the read-back found beyond what the permitted writes explain,
+    for example because a proxy below the Shield delivered one call twice. Nobody can undo them."""
 
     call_id: str
     decision: Decision
@@ -278,26 +282,35 @@ class ShieldDecision(Record):
     ran_as: str | None = None
     found_effect_ids: tuple[str, ...] | None = None  # None: no read-back was made
     ran_in_run: str | None = added(None)
+    extra_effect_ids: tuple[str, ...] = added(())
     kind: Literal["shield_decision"] = "shield_decision"
 
     def validate(self) -> None:
-        known = self.decision not in (Decision.UNPROTECTED, Decision.SHIELD_FAILED)
+        known = self.decision not in (Decision.NOT_NEEDED, Decision.UNPROTECTED, Decision.SHIELD_FAILED)
         if known and None in (self.action_key, self.slot):
             raise ContractError("action_key", f"and slot are needed for {self.decision}")
         if self.ran_in_run is not None and self.ran_as is None:
             raise ContractError("ran_in_run", "needs ran_as")
+        if not set(self.extra_effect_ids) <= set(self.found_effect_ids or ()):
+            raise ContractError("extra_effect_ids", "must be among found_effect_ids")
 
 
 @dataclass(frozen=True, slots=True)
 class FaultApplied(Record):
     """Stored before the fault reaches the agent. `executions` is how often the tool has really run
-    for this call."""
+    for this call. `details` says what the fault hid or changed."""
 
     fault_id: str
     call_id: str
     fault: FaultKind
     executions: int
+    phase: FaultPhase = FaultPhase.AFTER_EFFECT
+    details: dict[str, Any] = field(default_factory=dict)
     kind: Literal["fault_applied"] = "fault_applied"
+
+    def validate(self) -> None:
+        if self.executions < 0:
+            raise ContractError("executions", "must be 0 or more")
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,6 +354,21 @@ class EffectsRead(Record):
             raise ContractError("effects", "has an effect of a tool that `tools` does not name")
 
 
+@dataclass(frozen=True, slots=True)
+class EffectsBefore(Record):
+    """What the target system held for the things that were requested, read before the first call to
+    `tools`. None of it is an effect of this run. It shows that an effect which appears later is new.
+    """
+
+    tools: tuple[ToolName, ...]
+    effects: tuple[Effect, ...]
+    kind: Literal["effects_before"] = "effects_before"
+
+    def validate(self) -> None:
+        if any(effect.tool not in self.tools for effect in self.effects):
+            raise ContractError("effects", "has an effect of a tool that `tools` does not name")
+
+
 class RunOutcome(StrEnum):
     """How the run ended, not whether it did what was asked."""
 
@@ -362,7 +390,7 @@ class RunEnded(Record):
 
 Body = (
     RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied
-    | ModelUsage | Delegation | EffectsRead | RunEnded
+    | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded
 )  # fmt: skip
 
 

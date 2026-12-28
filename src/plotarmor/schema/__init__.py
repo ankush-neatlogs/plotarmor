@@ -19,6 +19,7 @@ from plotarmor.schema.events import (
     Body,
     Decision,
     Delegation,
+    EffectsBefore,
     EffectsRead,
     ErrorInfo,
     Event,
@@ -48,7 +49,7 @@ from plotarmor.schema.evidence import (
     combine,
     resolve_evidence,
 )
-from plotarmor.schema.faults import FaultKind, FaultPlan, FaultSpec
+from plotarmor.schema.faults import FaultKind, FaultPhase, FaultPlan, FaultSpec
 from plotarmor.schema.inputs import (
     AgentResult,
     ClaimType,
@@ -133,6 +134,7 @@ __all__ = [
     "Decision",
     "Delegation",
     "DriftReport",
+    "EffectsBefore",
     "EffectsRead",
     "ErrorInfo",
     "ErrorMeaning",
@@ -144,6 +146,7 @@ __all__ = [
     "ExternalAction",
     "FaultApplied",
     "FaultKind",
+    "FaultPhase",
     "FaultPlan",
     "FaultSpec",
     "ForbiddenCall",
