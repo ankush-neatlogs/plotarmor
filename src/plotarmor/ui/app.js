@@ -759,7 +759,7 @@ function callEvent(call, number, view) {
   const written = (view.run.effects || []).filter((effect) => effect.call_id === call.id);
   const faults = (view.run.faults || []).filter((fault) => fault.call_id === call.id);
   const state = CALL[call.status];
-  const limit = tool ? `limit ${digits(tool.timeout_ms)} ms` : "no tool contract";
+  const limit = tool ? (tool.timeout_ms === null ? "no time limit declared" : `limit ${digits(tool.timeout_ms)} ms`) : "no tool contract";
   return el(
     "li",
     { class: "event", id: `call-${number}`, tabindex: "-1" },

@@ -74,7 +74,12 @@ class SqliteEventStore:
         )
         self._reopen_after_fork()
         with self._lock:
-            rows = self._db.execute(query, (org_id, project_id, run_id, after_seq)).fetchall()
+            try:
+                rows = self._db.execute(query, (org_id, project_id, run_id, after_seq)).fetchall()
+            except sqlite3.OperationalError:
+                raise
+            except sqlite3.DatabaseError as exc:
+                raise self._damaged(exc) from exc
         return [Event.from_dict(json.loads(text)) for (text,) in rows]
 
     def close(self) -> None:
@@ -95,12 +100,21 @@ class SqliteEventStore:
                 self._db.execute(f"PRAGMA synchronous = {self._synchronous}")
                 self._db.execute(_TABLE)
                 return
-            except sqlite3.OperationalError as exc:
+            except sqlite3.DatabaseError as exc:
+                if not isinstance(exc, sqlite3.OperationalError):
+                    self._db.close()
+                    raise self._damaged(exc) from exc
                 # SQLite does not wait by itself when two processes turn on WAL at the same time.
                 if "locked" not in str(exc) or time.monotonic() > deadline:
                     self._db.close()
                     raise
                 time.sleep(0.01)
+
+    def _damaged(self, exc: sqlite3.DatabaseError) -> sqlite3.DatabaseError:
+        return sqlite3.DatabaseError(
+            f"{self.path} is damaged, or is no event file of PlotArmor ({exc}). Move it away, and PlotArmor "
+            "makes a new one. The runs in it cannot be checked until you restore it from a backup"
+        )
 
     def _reopen_after_fork(self) -> None:
         """SQLite forbids the use of a connection in a forked process."""

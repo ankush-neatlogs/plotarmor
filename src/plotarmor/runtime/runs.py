@@ -7,6 +7,7 @@ import contextvars
 import functools
 import inspect
 import logging
+import math
 import os
 import threading
 import uuid
@@ -15,6 +16,7 @@ from concurrent import futures
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from plotarmor.chain import Chain
@@ -26,6 +28,7 @@ from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
 from plotarmor.runtime.payloads import payload
 from plotarmor.runtime.store import read_work
+from plotarmor.runtime.tools import trying
 from plotarmor.schema import (
     Body,
     Delegation,
@@ -168,8 +171,12 @@ class Run:
         if self._to_read:  # outside the run: a read-back is not a call of the agent
             self._reading_job = submit(self._look)
             try:
-                if self._waits_for_reading and not self._reading_job.done.wait(self._log.patience):
-                    logger.warning("Run %s goes on without a look at what was there before.", self.id)
+                if self._waits_for_reading:
+                    if not self._reading_job.done.wait(self._log.patience):
+                        logger.warning("Run %s goes on without a look at what was there before.", self.id)
+                    # Many clients, such as an SQLite connection, work only in the thread that made them.
+                    for name in self._reading_job.value or ():
+                        self._look_at(name)
             except BaseException as exc:  # such as Ctrl-C while waiting
                 self.end(*_outcome(exc))
                 raise
@@ -251,14 +258,21 @@ class Run:
         """A test before release needs the evidence. In production the agent never waits for it."""
         return self.context.plane is Plane.BUILD
 
-    def _look(self) -> None:
-        for name, identities in self._to_read.items():
-            read_back = self._tools[name].read_back
-            if not inspect.iscoroutinefunction(read_back):
-                try:
-                    self._keep(name, drive(reading_before(self._tools[name], identities)))
-                except Exception as exc:  # noqa: BLE001 - then nobody knows what was there
-                    self._unseen(name, exc)
+    def _look(self) -> list[str]:
+        """On another thread, so that a target that hangs cannot hold the agent. If the run waits, the
+        tools that failed here are returned, and tried again on the thread of the agent."""
+        trying.set(self._waits_for_reading)  # this thread has a context of its own
+        names = [n for n in self._to_read if not inspect.iscoroutinefunction(self._tools[n].read_back)]
+        return [name for name in names if not self._look_at(name)]
+
+    def _look_at(self, name: str) -> bool:
+        try:
+            self._keep(name, drive(reading_before(self._tools[name], self._to_read[name])))
+        except Exception as exc:  # noqa: BLE001 - then nobody knows what was there
+            if not trying.get():
+                self._unseen(name, exc)
+            return False
+        return True
 
     async def _alook(self) -> None:
         for name, identities in self._to_read.items():
@@ -283,6 +297,14 @@ class Run:
         if self._parent is not None:
             self._parent._calls(name)
 
+    def _must_have_ended(self) -> None:
+        if self._state == "new":
+            raise RuntimeError(
+                f"run {self.id} was never started. Use `with armor.run(...) as run:` around the agent"
+            )
+        if self._state == "started":
+            raise RuntimeError(f"run {self.id} is still going. Call armor.check(run) after the `with` block")
+
     # --- What only the program knows --------------------------------------------------------------
 
     def message(self, content: Any, role: Role | str = Role.USER) -> None:
@@ -301,11 +323,13 @@ class Run:
         output_tokens: int | None = None,
         cached_input_tokens: int | None = None,
         cost_microusd: int | None = None,
+        cost_usd: float | None = None,
         chose: Iterable[str] = (),
     ) -> None:
         """Record one model turn. Leave out what you do not know: it is then unknown, not zero.
 
-        `chose` holds the ids that the model gave the tool calls of this turn.
+        Give the cost in dollars or in millionths of one. `chose` holds the ids that the model gave the
+        tool calls of this turn.
         """
         self._note(
             lambda: ModelUsage(
@@ -314,7 +338,7 @@ class Run:
                 input_tokens,
                 output_tokens,
                 cached_input_tokens,
-                cost_microusd,
+                cost_microusd if cost_usd is None else microusd(cost_usd),
                 tuple(chose),
             )
         )
@@ -534,6 +558,11 @@ def _reset(variable: ContextVar[Any], token: Token[Any]) -> None:
         variable.reset(token)
     except ValueError:  # it ends in another context than it started in, which has its own value
         pass
+
+
+def microusd(dollars: float) -> int:
+    """Rounded up, so that a cost never looks smaller than it is."""
+    return math.ceil(Decimal(str(dollars)) * 1_000_000)
 
 
 def new_id(kind: str) -> str:

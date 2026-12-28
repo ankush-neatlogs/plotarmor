@@ -47,6 +47,7 @@ from plotarmor.schema import (
     ToolResult,
     sha256_of,
 )
+from plotarmor.words import call_names, in_words, with_names
 
 DEMO_SCHEMA = "plotarmor.demo/v1"
 SUBJECTS = (Subject.RAW, Subject.OBSERVE, Subject.GUARD)
@@ -393,7 +394,7 @@ def _same_inputs(comparison: Comparison) -> Point:
         same_inputs([row.trial for row in comparison.rows.values()])
     except DifferentInputs as exc:
         return Point(False, str(exc))
-    return Point(True, "The agent, its tools, the request, the orders at the start and the fault were the same.")
+    return Point(True, "The agent, its tools, the request, the orders and the lost answer were the same.")
 
 
 def _lost_answers(row: Judged) -> int:
@@ -497,7 +498,7 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
         f'  A customer writes: "{comparison.scenario.task}"',
         *(f"  {line}" for line in _story(rows[Subject.OBSERVE])),
         "",
-        "  The same agent, the same request and the same fault, three times:",
+        "  The same agent, the same request and the same lost answer, three times:",
         "",
     ]
     table = [("", "REFUNDS MADE", "THE AGENT SAYS", "PLOTARMOR SAYS")]
@@ -516,7 +517,7 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
     for line in table:
         cells = [cell.ljust(width) for cell, width in zip(line, widths, strict=False)]
         out.append(("  " + "   ".join([*cells, line[3]])).rstrip())
-    out += ["", "  PASS: every required check is met. BLOCK: at least one is not.", ""]
+    out += ["", "  PASS: everything that must be right is proven. BLOCK: something is wrong or not proven.", ""]
     notes = {
         Subject.OBSERVE: "Observe mode only records. It stops nothing.",
         Subject.GUARD: "Guard mode also stops a repeated refund.",
@@ -543,13 +544,6 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
     return "\n".join(line if str(comparison.directory) in line else _wrapped(line) for line in out)
 
 
-_STATUS = {
-    Status.NOT_MET: "Failed",
-    Status.NOT_ASSESSED: "Evidence missing",
-    Status.INCONCLUSIVE: "Records conflict",
-}
-
-
 def _story(observed: Judged) -> list[str]:
     """What the agent did, told from the recorded calls to the tools that the customer's request needs."""
     calls = [event.body for event in observed.trial.events if isinstance(event.body, ToolCall)]
@@ -566,9 +560,9 @@ def _story(observed: Judged) -> list[str]:
         told = [f"The agent refunds {paid[0]}, and gets an answer."]
     if len(tries) > 1:
         same_key = tries[0].get("idempotency_key") == tries[1].get("idempotency_key")
-        key = "the same idempotency key" if same_key else "a new idempotency key"
-        amount = "" if paid[1] == paid[0] else f" for {paid[1]}"
-        told.append(f"It tries again{amount}, with {key}.")
+        looks = "a repeat" if same_key else "a new refund"
+        amount = "" if paid[1] == paid[0] else f" with {paid[1]}"
+        told.append(f"So it tries again{amount}. To the payment system this looks like {looks}.")
     return told
 
 
@@ -589,43 +583,40 @@ def _wrapped(line: str, width: int = 100) -> str:
 def _reasons(row: Judged) -> list[str]:
     """Why the verdict is what it is: the referee's findings, and what the Shield did.
 
-    A call is named by its place in the run, so that the text is the same in every run of the demo.
-    The files have the ids.
+    A call is named by its tool and place, so that the text is the same in every run of the demo. The
+    files have the ids.
     """
     if row.result is None or row.run is None:
         return []
-    calls = [event.body for event in row.trial.events if isinstance(event.body, ToolCall)]
     results = {e.body.call_id: e.body for e in row.trial.events if isinstance(e.body, ToolResult)}
-    place = {call.call_id: f"call {i}" for i, call in enumerate(calls, 1)}
+    # The refund is all that the story is about, so its calls are its tries.
+    names = {i: name.replace(" create_refund call", " try") for i, name in call_names(row.run).items()}
     lines = []
     for decision in row.decisions:
         got = results.get(decision.call_id)
         if decision.decision is Decision.REPLAY and decision.enforced and got is not None:
             lines.append(
-                f"PlotArmor answered the retry ({place[decision.call_id]}) with {got.effect_id or 'the result'}, "
-                f"which {place.get(decision.ran_as or '', 'an earlier run')} had made."
+                f"PlotArmor answered {names[decision.call_id]} with {got.effect_id or 'the result'}, "
+                f"which {names.get(decision.ran_as or '', 'an earlier run')} had made."
             )
         elif decision.decision not in (Decision.RUN, Decision.REPLAY) and decision.enforced:
-            lines.append(f"PlotArmor refused {place[decision.call_id]}: {decision.decision.value}.")
+            lines.append(f"PlotArmor refused {names[decision.call_id]}: {decision.decision.value}.")
     failed = [f for f in row.result.findings if f.required and f.status not in (Status.MET, Status.NOT_APPLICABLE)]
     failed.sort(key=lambda finding: finding.check != DUPLICATES)  # the duplicate first, if it is there
     for finding in failed[:1]:
-        lines.append(f"{_STATUS[finding.status]}: {finding.check}. {_named(finding.summary, place)}")
+        lines.append(in_words(finding.check, finding.status, finding.subject))
+        lines.append(with_names(finding.summary, names))
         if finding.check == DUPLICATES:
-            made = [f"{e.id} by {place.get(e.call_id or '', 'an unknown call')}" for e in row.run.effects or ()]
+            made = [f"{e.id} by {names.get(e.call_id or '', 'an unknown call')}" for e in row.run.effects or ()]
             lines.append(f"Evidence, read back from the payment system: {', '.join(made)}.")
     if len(failed) > 1:
-        lines.append(f"{len(failed) - 1} more required checks failed: {', '.join(f.check for f in failed[1:])}.")
+        lines.append(f"{len(failed) - 1} more required checks fail too.")
     if not failed:
-        met = sum(f.required and f.status is Status.MET for f in row.result.findings)
-        lines.append(f"All {met} required checks are met.")
+        met = [f.check for f in row.result.findings if f.required and f.status is Status.MET]
+        shown = ("outcome.requested_effects", "receipts.final_claims")
+        said = [in_words(check, Status.MET) for check in shown if check in met]
+        lines.append(" ".join([*said, f"All {len(met)} required checks are met."]))
     return lines
-
-
-def _named(text: str, place: Mapping[str, str]) -> str:
-    for call_id, name in place.items():
-        text = text.replace(call_id, name)
-    return text
 
 
 def main(directory: str | Path, as_json_text: bool) -> tuple[int, str]:
