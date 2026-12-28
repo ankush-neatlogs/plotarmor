@@ -70,6 +70,15 @@ The numbers, the verdicts and the story are read from the ledger and the recorde
 
 [Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, what it costs, and what is not covered.
 
+## Check a tool
+
+```sh
+.venv/bin/plotarmor toolcert --sandbox payments --tool create_refund   # certified
+.venv/bin/plotarmor toolcert --sandbox broken-refund                   # refused: it ignores its idempotency key
+```
+
+ToolCert calls a tool on purpose and finds out whether it does what it declares. [docs/toolcert.md](docs/toolcert.md) shows how to test your own.
+
 ## Check a recorded run
 
 ```sh
@@ -102,6 +111,7 @@ Open the address that it prints, normally http://127.0.0.1:8765, and press Ctrl-
 | [Quickstart](docs/quickstart.md) | How do I start? |
 | [Wrapping tools](docs/wrapping-tools.md) | How do I wrap my tools, and what is not covered? |
 | [The Shield](docs/shield.md) | How does guard mode recognize a repeat, and what if it refuses? |
+| [ToolCert](docs/toolcert.md) | Does my tool do what it declares? |
 | [Faults](docs/faults.md) | How can I break a tool on purpose? |
 | [Receipts](docs/receipts.md) | How is the final message of an agent checked? |
 | [Contract](docs/contract.md) | When exactly is each check met? |

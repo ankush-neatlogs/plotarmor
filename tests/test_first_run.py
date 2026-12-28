@@ -92,6 +92,8 @@ class VerdictTest(FirstRunCase):
         report = armor.check(run, says=SAYS, tool_cost_usd=0, max_cost_usd=0.05)
         self.assertIs(report.verdict, Verdict.PASS, str(report))
         self.assertNotIn("->", str(report))
+        # Nobody checked these reasons, so a reader has to see them.
+        self.assertIn("send_voucher with a wrong login: It is a list in memory.", str(report))
         self.assertEqual(report.run.usage[0].cost_microusd, 2_000)
 
     def test_the_verdict_is_that_of_the_referee(self) -> None:

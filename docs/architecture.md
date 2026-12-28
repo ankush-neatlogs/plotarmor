@@ -221,7 +221,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `models/`, `reference/` | Model client with record and replay. The support agent | | Models |
 | `agents/` | `AgentAdapter`s, and one run of an agent in a sandbox | `run_trial(...)` | Agents |
 | `stats/` | Intervals, bootstrap, comparisons | | Statistics |
-| `toolcert/` | Calls the tools and checks what they declare | `certify(tool)` | ToolCert |
+| `toolcert/` | Calls the tools through the recorder of `runtime/` and checks what they declare | `certify(tool, ...)`, `assess(events)` | ToolCert |
 | `chaosbench/`, `stability/` | Repeats runs with and without faults, and measures them | `run_chaos`, `run_stability` | Reliability |
 | `receipts/`, `judge/` | Claims from the final message, matched to records. The model call | `check_message` | Receipts |
 | `economics/` | Prices, cost groups, cost per success | `summarize` | Economics |

@@ -72,6 +72,12 @@ class FirstHourTest(unittest.TestCase):
 
     def shell(self, commands: str) -> str:
         """Run the lines in one shell. `cd` holds for the blocks after it, as in a terminal."""
+        # The page says which commands end with "no". Every other one has to work.
+        lines = [
+            f"if {line}; then echo it was not refused >&2; exit 99; fi" if "# refused" in line else line
+            for line in commands.splitlines()
+        ]
+        commands = "\n".join(re.sub(r"\s+# refused[^;]*", "", line) for line in lines)
         served = [line for line in commands.splitlines() if line.startswith(SERVE)]
         for line in served:
             self.serve(line)

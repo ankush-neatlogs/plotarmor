@@ -100,6 +100,12 @@ class Report:
         lines += _section("Wrong", bad, "x")
         lines += _section("Not proven, and needed for a PASS or WARN", [a for a in open_ if a.required], "?")
         lines += _section("Not known. This alone never gives a BLOCK", [a for a in open_ if not a.required], "-")
+        left_out = [a for a in self.answers if a.status is Status.NOT_APPLICABLE and a.tool]
+        if left_out:
+            lines += ["", "Not checked, because you said that it does not apply"]
+            for answer in left_out:
+                tried = _ONE_RUN.get(answer.check, answer.check.removeprefix("toolcert."))
+                lines += _wrap(f"{answer.tool} with {tried}: {answer.why}", "  -  ", "     ")
         lines += _section("Proven", [a for a in self.answers if a.status is Status.MET], "ok")
         return "\n".join(lines)
 
@@ -260,6 +266,8 @@ class _Context:
             why, todo = self._wrong(finding), self._repair(finding)
         elif finding.status is Status.NOT_ASSESSED:
             why, todo = self._missing(finding)
+        elif finding.status is Status.NOT_APPLICABLE and finding.subject:
+            why = self.tools[finding.subject].not_applicable.get(finding.check.removeprefix("toolcert."), "")
         return Answer(
             finding.check,
             finding.subject,

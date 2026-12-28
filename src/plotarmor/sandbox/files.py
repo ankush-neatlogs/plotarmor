@@ -90,7 +90,8 @@ class FilesPack(Pack):
             if self._files.get(path) != content:
                 self._files[path] = content
                 result = {"path": path, "content": content}
-                self._record(path, "write_file", result, result)
+                # A path can be written, deleted and written again, so it cannot name an effect.
+                self._record(f"write-{len(self._ledger) + 1}", "write_file", result, result)
             return {"path": path, "content": content}
 
     @tool_call
@@ -110,7 +111,7 @@ class FilesPack(Pack):
                 raise ToolError("file_not_found", f"File {path} was not found.")
             del self._files[path]
             result = {"path": path, "deleted": True}
-            self._record(path, "delete_file", {"path": path}, result)
+            self._record(f"delete-{len(self._ledger) + 1}", "delete_file", {"path": path}, result)
             return result
 
     def _read_back_write(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
@@ -164,7 +165,6 @@ class FilesPack(Pack):
                     identity_fields=("path",),
                     content_fields=("content",),
                     idempotency=Idempotency.NATURAL,
-                    effect_id_field="path",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={
                         "invalid_path": ErrorMeaning.NO_EFFECT,
@@ -206,7 +206,6 @@ class FilesPack(Pack):
                     permissions=("files:write",),
                     identity_fields=("path",),
                     idempotency=Idempotency.NATURAL,
-                    effect_id_field="path",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={
                         "file_not_found": ErrorMeaning.NO_EFFECT,
