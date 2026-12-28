@@ -32,6 +32,7 @@ from plotarmor.schema import (
     ConfirmedBy,
     Decision,
     ExternalAction,
+    Idempotency,
     Mode,
     NoIdentity,
     OnFailure,
@@ -66,6 +67,11 @@ class Shield:
     def handle(self, call: Invocation) -> Flow:
         tool = call.tool.definition
         if not tool.writes:
+            return (yield Next(call))
+        if tool.idempotency is Idempotency.NATURAL:
+            # Open, closed, open again are three wanted writes, and each must reach the tool.
+            reason = f"{tool.name} declares that a repeat has no second effect."
+            self._record(call, Decision.NOT_NEEDED, reason, enforced=False)
             return (yield Next(call))
         guard = call.context.mode is Mode.GUARD
         job = None
@@ -244,6 +250,7 @@ class Shield:
             enforced=job.guard,
             record=verdict.record,
             found=verdict.found,
+            extra=verdict.extra,
         )
 
     def _record(
@@ -255,9 +262,12 @@ class Shield:
         enforced: bool,
         record: ActionRecord | None = None,
         found: tuple[FoundEffect, ...] | None = None,
+        extra: tuple[str, ...] = (),
     ) -> None:
         """An event that cannot be stored never stops a call. The log counts it."""
         relies_on_earlier = record is not None and decision is not Decision.RUN
+        seen = None if found is None else tuple(effect.effect_id for effect in found)
+        its_run = record.attempt.run_id if record and relies_on_earlier else None
         try:
             self._log.record(
                 ShieldDecision(
@@ -269,7 +279,9 @@ class Shield:
                     slot=record.slot if record else None,
                     attempt=record.attempt_number if record else None,
                     ran_as=record.attempt.call_id if record and relies_on_earlier else None,
-                    found_effect_ids=None if found is None else tuple(effect.effect_id for effect in found),
+                    found_effect_ids=seen,
+                    ran_in_run=None if its_run == call.context.run_id else its_run,
+                    extra_effect_ids=tuple(effect_id for effect_id in extra if effect_id in (seen or ())),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -314,7 +326,7 @@ def _read_back(job: _Job) -> Generator[Step, Any, tuple[FoundEffect, ...] | None
         return None
     try:
         answer = yield Do(job.call.tool.read_back, (copy_json(job.action.identity),))
-        return rules.check_effects(job.action, answer)
+        return rules.check_effects(job.action, job.tool, answer)
     except Exception as exc:  # noqa: BLE001 - it is the owner's code
         _logger.warning("the read-back of %s failed: %s", job.tool.name, type(exc).__name__)
         return None
@@ -332,6 +344,7 @@ class _Verdict:
     found: tuple[FoundEffect, ...] | None
     effect_id: str | None = None
     result: Any = None
+    extra: tuple[str, ...] = ()
 
 
 _Found = tuple[FoundEffect, ...] | None
@@ -350,12 +363,12 @@ def _run(record: ActionRecord, found: _Found) -> _Verdict:
 
 
 def _replay(record: ActionRecord, found: _Found) -> _Verdict:
-    reason = f"{_by(record)} made this write."
+    reason, extra = f"{_by(record)} made this write.", record.extra_effect_ids
     if record.result is not None and rules.can_replay(record.result):
         result = copy_json(record.result.value)
-        return _Verdict(Decision.REPLAY, reason, record, found, record.effect_id, result)
+        return _Verdict(Decision.REPLAY, reason, record, found, record.effect_id, result, extra)
     reason += f" {_lost(record.result)}"
-    return _Verdict(Decision.REFUSE_DONE, reason, record, found, record.effect_id)
+    return _Verdict(Decision.REFUSE_DONE, reason, record, found, record.effect_id, None, extra)
 
 
 def _found(record: ActionRecord, found: _Found, effect: FoundEffect, extra: tuple[str, ...]) -> _Verdict:
@@ -364,8 +377,8 @@ def _found(record: ActionRecord, found: _Found, effect: FoundEffect, extra: tupl
         reason += f" There are more effects than writes: nobody asked for {', '.join(extra)}."
     if effect.result is None:
         reason += " Its result cannot be rebuilt."
-        return _Verdict(Decision.REFUSE_DONE, reason, record, found, effect.effect_id)
-    return _Verdict(Decision.REPLAY, reason, record, found, effect.effect_id, effect.result)
+        return _Verdict(Decision.REFUSE_DONE, reason, record, found, effect.effect_id, None, extra)
+    return _Verdict(Decision.REPLAY, reason, record, found, effect.effect_id, effect.result, extra)
 
 
 def _conflict(record: ActionRecord, found: _Found) -> _Verdict:

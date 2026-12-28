@@ -175,9 +175,9 @@ def settles_after_end(tool: ToolDef, now_ms: int) -> int:
 # --- Reading back ------------------------------------------------------------------------------
 
 
-def check_effects(action: ExternalAction, answer: Any) -> tuple[FoundEffect, ...]:
-    """Check what `read_back` returned. An effect with another identity shows that it did not look
-    for this action. Then an empty answer would prove nothing either, so it is an error."""
+def check_effects(action: ExternalAction, tool: ToolDef, answer: Any) -> tuple[FoundEffect, ...]:
+    """Check what `read_back` returned. If one effect contradicts itself or is not what was asked for,
+    the others and their number prove nothing either, so all of it is an error."""
     found: dict[str, FoundEffect] = {}
     for effect in answer:
         if not isinstance(effect, FoundEffect):
@@ -186,6 +186,11 @@ def check_effects(action: ExternalAction, answer: Any) -> tuple[FoundEffect, ...
             raise ValueError("read_back returned an effect without an id")
         if _content_sha256(effect, action.identity) != sha256_of(action.identity):
             raise ValueError("read_back returned an effect with another identity")
+        if effect.effect_id in found:
+            raise ValueError("read_back returned one effect twice")
+        named = tool.effect_id_field is not None and effect.result is not None
+        if named and _effect_id(effect.result, tool.effect_id_field) != effect.effect_id:
+            raise ValueError("read_back returned an effect whose result names another one")
         found[effect.effect_id] = effect
     return tuple(found.values())
 
@@ -344,7 +349,7 @@ def _fits(tool: ToolDef, result: Any) -> bool:
     return not unsupported(tool.output_schema) and not mismatches(tool.output_schema, value)
 
 
-def _effect_id(result: Any, field: str) -> str | None:
+def _effect_id(result: Any, field: str | None) -> str | None:
     value = result.get(field) if isinstance(result, dict) else None
     if isinstance(value, int) and not isinstance(value, bool):
         return str(value)
