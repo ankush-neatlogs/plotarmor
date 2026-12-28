@@ -143,8 +143,12 @@ def _interval_over_scenarios(values: Sequence[float], confidence: float) -> tupl
 
     count = len(values)
     centre = _mean(values)
-    spread = math.sqrt(_variance(values))
-    skewness = count / ((count - 1) * (count - 2)) * _fsum(((value - centre) / spread) ** 3 for value in values)
+    # Distances are taken as shares of the largest, so that very small and very large values keep their spread.
+    largest = max(abs(value - centre) for value in values)
+    shares = [(value - centre) / largest for value in values]
+    deviation = math.sqrt(_fsum(share * share for share in shares) / (count - 1))
+    spread = largest * deviation
+    skewness = count / ((count - 1) * (count - 2)) * _fsum((share / deviation) ** 3 for share in shares)
     reach = _student_t_quantile((1 + confidence) / 2, count - 1) / math.sqrt(count)
 
     def back(point: float) -> float:

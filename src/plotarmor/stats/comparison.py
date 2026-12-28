@@ -319,6 +319,9 @@ def _sign_flip_p_value(values: Sequence[float]) -> tuple[float, str]:
     observed = abs(_fsum(values))
     tolerance = _TIE * _fsum(abs(value) for value in values)
     threshold = observed - tolerance
+    if threshold <= 0:
+        # The values cancel, so every pattern is at least as far from zero as the observed one.
+        return 1.0, "sign flip of scenarios, every pattern counted"
     # A scenario with a value of zero is the same under both signs, and leaves the share unchanged.
     moving = [value for value in values if value != 0]
     if len(moving) > EXACT_SIGN_FLIP_SCENARIOS:

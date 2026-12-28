@@ -146,9 +146,22 @@ class IntervalTest(unittest.TestCase):
         self.assertEqual(result.candidate, math.fsum(means) / 6)
 
     def test_values_too_large_for_a_finite_interval_are_an_error_not_nan(self) -> None:
-        for values in ([1e308, 1e308, 1e308, -1e308, -1e308, -1e308], [1e200, 2e200, 3e200, -1e200, 5e200, 1e200]):
+        for values in ([1e308, 1e308, 1e308, -1e308, -1e308, -1e308], [1.7e308, 1.6e308, 1.5e308, 1.7e308, 1e308, 1e308]):
             with self.assertRaisesRegex(ValueError, "too large"):
                 differences(values)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            paired_variance_change(runs([[0, 1]] * 6), runs([[0, 1e200 * (1 + s)] for s in range(6)]))
+
+    def test_very_small_and_very_large_values_keep_their_interval(self) -> None:
+        values = [1.0, 2.0, 3.0, -1.0, 5.0, 1.5, 0.5]
+        expected = differences(values)
+        assert isinstance(expected, Comparison)
+        for scale in (1e-300, 1e-150, 1e150, 1e300):
+            result = differences([value * scale for value in values])
+            assert isinstance(result, Comparison)
+            self.assertEqual(result.p_value, expected.p_value)
+            self.assertAlmostEqual(result.interval.lower / scale, expected.interval.lower)
+            self.assertAlmostEqual(result.interval.upper / scale, expected.interval.upper)
         for value in (math.nan, math.inf, -math.inf, 10**400, True, "1", None):
             with self.assertRaises(ValueError, msg=value):
                 Measurement("s", "a", 0, value)  # type: ignore[arg-type]
@@ -185,6 +198,22 @@ class SignFlipTest(unittest.TestCase):
         all_one_way = differences([0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
         assert isinstance(all_one_way, Comparison)
         self.assertEqual(all_one_way.p_value, 2 / 64)
+
+    def test_values_that_cancel_have_a_p_value_of_one(self) -> None:
+        for values in ([1.0, -1.0, 2.0, -2.0, 3.0, -3.0], [0.1, 0.2, -0.3, 0.7, -0.7, 0.0, 1e-17]):
+            result = differences(values)
+            assert isinstance(result, Comparison)
+            self.assertEqual(result.p_value, 1.0)
+            self.assertTrue(result.interval.lower < 0 < result.interval.upper)
+
+    def test_a_p_value_is_a_share(self) -> None:
+        rng = random.Random(23)
+        for _ in range(300):
+            values = [rng.choice((-2, -1, 0, 0, 1, 2, 5)) * rng.choice((1.0, 0.1)) for _ in range(rng.randint(6, 12))]
+            result = differences(values)
+            if isinstance(result, Comparison):
+                moving = sum(1 for value in values if value)
+                self.assertTrue(2 / 2**moving <= result.p_value <= 1, values)
 
     def test_many_scenarios_use_random_patterns_with_a_stored_seed(self) -> None:
         count = EXACT_SIGN_FLIP_SCENARIOS + 10
