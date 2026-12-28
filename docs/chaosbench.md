@@ -127,7 +127,7 @@ PASS: support-agent, version 1 with PlotArmor's guard, may be released.
                 from writing again.
 ```
 
-Untested faults do not fail a check. They are also not evidence of recovery. The guard run still passes with the same `Not tried` list, so its claim covers only the 17 tested runs.
+Untested faults do not fail a check. They are also not evidence of recovery. The guard run still passes with the same `Not tried` list. The recovery, task success, and retry checks cover only the 17 runs with a broken tool. The combined claim and the `chaos.duplicate_writes` check cover all 19 runs.
 
 ## Owner
 
