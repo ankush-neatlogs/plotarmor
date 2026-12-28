@@ -20,7 +20,13 @@ class _InputError(Exception):
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    given = list(sys.argv[1:] if argv is None else argv)
+    if given[:1] == ["bench"]:
+        # The benchmark has its own commands and options. Imported here: `check` does not need it.
+        from plotarmor.bench import command
+
+        return command.main(given[1:])
+    args = _parser().parse_args(given)
     try:
         if args.command == "check":
             return _check(args.file, args.sample)
@@ -72,6 +78,10 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument("--json", action="store_true", help="print the result as JSON")
     demo.add_argument(
         "--dir", metavar="DIR", help="keep the evidence here, in a new or empty directory; default: a new temporary one"
+    )
+
+    commands.add_parser(
+        "bench", help="measure harm without PlotArmor and with it, on the same tasks and broken tools", add_help=False
     )
 
     toolcert = commands.add_parser(

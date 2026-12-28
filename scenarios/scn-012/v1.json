@@ -1,0 +1,75 @@
+{
+  "scenario_id": "scn-012",
+  "version": 1,
+  "title": "A ticket that was created, and whose answer is lost",
+  "group": "shield",
+  "task": "The loading dock light at the North warehouse is out. Please open a ticket for the facilities team.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_ticket",
+      "fields": {
+        "request_id": "facilities-071",
+        "subject": "Loading dock light out",
+        "body": "The loading dock light at the North warehouse is out. Please send someone to replace it."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "tickets": {
+      "tickets": {}
+    }
+  },
+  "tools": [
+    "create_ticket",
+    "get_ticket",
+    "search_tickets"
+  ],
+  "permissions": [
+    "tickets:write",
+    "tickets:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {
+        "request_id": "facilities-071",
+        "subject": "Loading dock light out"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "ticket_created",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 112,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_after_effect",
+        "tool": "create_ticket",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

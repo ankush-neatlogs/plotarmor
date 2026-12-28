@@ -157,7 +157,7 @@ class WrappingTest(RuntimeCase):
                 len,
                 {"identity_fields": ("order_id",), "timeout_ms": 1},
                 ValueError,
-                "does not define 'order_id'",
+                "names 'order_id', which is not an argument",
             ),
         ]
         for function, declared, error, message in cases:
