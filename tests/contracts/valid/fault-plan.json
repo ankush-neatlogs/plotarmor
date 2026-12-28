@@ -1,0 +1,13 @@
+{
+  "seed": 7,
+  "faults": [
+    {
+      "fault_id": "fault-1",
+      "fault": "timeout_after_effect",
+      "tool": "create_refund",
+      "on_call": 1,
+      "times": 1,
+      "settings": {}
+    }
+  ]
+}

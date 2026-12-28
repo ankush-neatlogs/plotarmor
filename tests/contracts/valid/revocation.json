@@ -1,0 +1,10 @@
+{
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "assessment_id": "assessment-1",
+  "certificate_id": "certificate-1",
+  "at_ms": 1767225620000,
+  "actor": "user-1",
+  "reason": "The refund tool changed without a new version.",
+  "schema_version": "plotarmor.revocation/v1"
+}

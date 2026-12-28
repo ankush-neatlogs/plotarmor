@@ -47,7 +47,7 @@ class ExternalAction(Record):
     def content_sha256(self) -> str:
         return sha256_of(self.content)
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if not self.identity or any(value is None for value in self.identity.values()):
             raise ContractError("identity", "needs at least one field, and none may be null")
 
@@ -143,7 +143,7 @@ class ActionRecord(Record):
     confirmed_by: ConfirmedBy | None = None
     finished_at_ms: int | None = None
 
-    def check(self) -> None:
+    def validate(self) -> None:
         if (self.state is ActionState.DONE) != (self.confirmed_by is not None):
             raise ContractError("confirmed_by", "is for a done action, and only for it")
         if (self.state is ActionState.CLAIMED) != (self.finished_at_ms is None):
