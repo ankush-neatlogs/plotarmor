@@ -27,11 +27,13 @@ from typing import Any
 
 from plotarmor.bench import gates, html, metrics
 from plotarmor.bench.bundle import BundleError
+from plotarmor.schema import Subject
 
 SCHEMA = "plotarmor.bench-report/v1"
 SCENARIO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 OUTCOMES = frozenset({"passed", "failed", "not_assessed", "inconclusive"})
+SUBJECTS = frozenset(subject.value for subject in Subject)
 RECORD_FIELDS = (
     "trial_id",
     "bundle",
@@ -88,6 +90,11 @@ def build(out: Path) -> dict[str, Any]:
         raise BundleError(f"{out} is not a valid benchmark report input: {'; '.join(fatal)}.")
     subjects = list(manifest["subjects"])
     measured = metrics.compute(records, subjects)
+    for agent in manifest["agents"]:
+        name = agent["name"]
+        measured["by_agent"].setdefault(name, {subject: metrics.groups([]) for subject in subjects})
+        if subjects:
+            measured["pairs_by_agent"].setdefault(name, {subject: metrics.pairs([], subjects[0], subject) for subject in subjects[1:]})
     judged = gates.apply(measured, records, subjects, manifest["suite"])
     if problems:
         judged = _not_assessed(judged, problems)
@@ -107,13 +114,19 @@ def build(out: Path) -> dict[str, Any]:
         "trials": [_row(record) for record in records],
         "limits": list(LIMITS),
     }
+    metrics_text = _pretty(measured)
+    failures_text = "".join(json.dumps(failure, sort_keys=True) + "\n" for failure in failures)
+    replay_text = _pretty(replay)
+    report_text = _pretty(report)
+    markdown_text = markdown(report)
+    html_text = html.render(_renderable(report))
     (out / "replay").mkdir(exist_ok=True)
-    _write(out / "metrics.json", _pretty(measured))
-    _write(out / "failures.jsonl", "".join(json.dumps(failure, sort_keys=True) + "\n" for failure in failures))
-    _write(out / "replay" / "index.json", _pretty(replay))
-    _write(out / "report.json", _pretty(report))
-    _write(out / "report.md", markdown(report))
-    _write(out / "report.html", html.render(_renderable(report)))
+    _write(out / "metrics.json", metrics_text)
+    _write(out / "failures.jsonl", failures_text)
+    _write(out / "replay" / "index.json", replay_text)
+    _write(out / "report.json", report_text)
+    _write(out / "report.md", markdown_text)
+    _write(out / "report.html", html_text)
     return report
 
 
@@ -192,7 +205,9 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
         if not isinstance(subject, str):
             fatal.append("a subject in the manifest is not a name")
             continue
-        if subject in subject_names:
+        if subject not in SUBJECTS:
+            problems.append(f"the manifest names an unexpected subject {subject!r}")
+        elif subject in subject_names:
             problems.append(f"the manifest lists subject {subject} more than once")
         else:
             subject_names.append(subject)
@@ -208,7 +223,9 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             for subject_name in subject_names
         }
     active: dict[tuple[str, str, int, str], str] = {}
+    attempts: dict[tuple[str, str, int, str], dict[int, Mapping[str, Any]]] = {}
     seen_trial_ids: set[str] = set()
+    seen_bundles: dict[str, str] = {}
     for index, record in enumerate(records):
         where = f"record {index + 1}"
         if not isinstance(record, Mapping):
@@ -230,16 +247,59 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
         if isinstance(record["repeat"], bool) or not isinstance(record["repeat"], int):
             fatal.append(f"the {where} has no whole repeat number")
             continue
-        for name in ("valid", "superseded", "comparable"):
-            if not isinstance(record[name], bool):
-                fatal.append(f"the {where} field {name} is not true or false")
-        if not isinstance(record["measures"], Mapping):
+        wrong_booleans = [name for name in ("valid", "superseded", "comparable") if not isinstance(record[name], bool)]
+        if wrong_booleans:
+            fatal.append(f"the {where} field {', '.join(wrong_booleans)} is not true or false")
+            continue
+        if not isinstance(record["faulted"], bool):
+            fatal.append(f"the {where} field faulted is not true or false")
+            continue
+        if record["source"] is not None and not isinstance(record["source"], str):
+            fatal.append(f"the {where} field source is not text or null")
+            continue
+        if record["prices"] is not None and not isinstance(record["prices"], str):
+            fatal.append(f"the {where} field prices is not text or null")
+            continue
+        if not isinstance(record["differs"], list) or any(not isinstance(name, str) for name in record["differs"]):
+            fatal.append(f"the {where} field differs is not a list of input names")
+            continue
+        if not isinstance(record["graders"], Mapping):
+            fatal.append(f"the {where} has no graders")
+            continue
+        if not isinstance(record["failed_rules"], list) or any(not isinstance(name, str) for name in record["failed_rules"]):
+            fatal.append(f"the {where} field failed_rules is not a list of rules")
+            continue
+        measures = record["measures"]
+        if not isinstance(measures, Mapping):
             fatal.append(f"the {where} has no measures")
+            continue
+        bad_measures = sorted(
+            str(name) for name, value in measures.items() if not isinstance(name, str) or (value is not None and not _is_count(value))
+        )
+        if bad_measures:
+            fatal.append(f"the {where} has a measure that is not a whole number or null: {', '.join(bad_measures)}")
+            continue
+        bad_numbers = [name for name in ("elapsed_ms", "cost_microusd") if record[name] is not None and not _is_count(record[name])]
+        if bad_numbers:
+            fatal.append(f"the {where} has a value that is not a whole number or null: {', '.join(bad_numbers)}")
+            continue
+        inputs = record.get("inputs")
+        if "inputs" not in record:
+            problems.append(f"trial {record['trial_id']} has no inputs")
+        elif not isinstance(inputs, Mapping) or any(not isinstance(name, str) or not name or not isinstance(value, str) for name, value in inputs.items()):
+            fatal.append(f"the {where} field inputs is not an object of text values")
+            continue
+        if "seed" in record and not _is_count(record["seed"]):
+            fatal.append(f"the {where} has no whole seed")
+            continue
         trial_id = record["trial_id"]
         scenario_key = record["scenario"]
         agent = record["agent"]
         subject = record["subject"]
         repeat = record["repeat"]
+        blank = [name for name in ("trial_id", "bundle", "scenario", "scenario_title", "agent", "agent_title", "subject") if not record[name].strip()]
+        if blank:
+            problems.append(f"the {where} has no {', '.join(blank)}")
         if scenario_key not in scenario_hashes:
             problems.append(f"trial {trial_id} names scenario {scenario_key}, which is not in the manifest")
         record_sha = record.get("scenario_sha256")
@@ -259,6 +319,11 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             problems.append(f"the trial_id {trial_id} is used more than once")
         else:
             seen_trial_ids.add(trial_id)
+        bundle = record["bundle"]
+        if bundle in seen_bundles:
+            problems.append(f"the bundle {bundle} is used more than once by trials {seen_bundles[bundle]} and {trial_id}")
+        else:
+            seen_bundles[bundle] = trial_id
         identity = (scenario_key, agent, repeat, subject)
         if identity not in planned:
             problems.append(f"trial {trial_id} is not a planned scenario, agent, repeat and subject")
@@ -268,6 +333,24 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             else:
                 active[identity] = trial_id
         _trial_id_problems(trial_id, scenario_key, agent, repeat, subject, problems)
+        attempt = _attempt_of(trial_id, subject)
+        if attempt is not None:
+            found = attempts.setdefault(identity, {})
+            if attempt in found:
+                problems.append(f"the trial {trial_id} repeats attempt {attempt} for the same scenario, agent, repeat and subject")
+            else:
+                found[attempt] = record
+    for by_attempt in attempts.values():
+        ordered = sorted(by_attempt)
+        for attempt in ordered[:-1]:
+            earlier = by_attempt[attempt]
+            if not earlier["superseded"]:
+                problems.append(f"the trial {earlier['trial_id']} is active but must be superseded because a later attempt exists")
+        latest = by_attempt[ordered[-1]]
+        if latest["superseded"] and any(not by_attempt[attempt]["superseded"] for attempt in ordered[:-1]):
+            problems.append(f"the trial {latest['trial_id']} is superseded although it is the latest attempt")
+    if not fatal:
+        _fairness_problems(records, problems)
     missing = [identity for identity in sorted(planned) if identity not in active]
     if missing:
         labels = [f"{scenario_key} / {agent} / repeat {repeat} / {subject}" for scenario_key, agent, repeat, subject in missing[:3]]
@@ -281,9 +364,61 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
     return fatal, problems
 
 
+def _fairness_problems(records: Sequence[Mapping[str, Any]], problems: list[str]) -> None:
+    active: dict[tuple[str, str, int], list[Mapping[str, Any]]] = {}
+    attempts: dict[tuple[str, str, int, int], list[Mapping[str, Any]]] = {}
+    for record in records:
+        if not isinstance(record.get("inputs"), Mapping):
+            continue
+        if not record["superseded"]:
+            active.setdefault((record["scenario"], record["agent"], record["repeat"]), []).append(record)
+        attempt = _attempt_of(record["trial_id"], record["subject"])
+        if attempt is not None:
+            attempts.setdefault((record["scenario"], record["agent"], record["repeat"], attempt), []).append(record)
+    for group in (*active.values(), *attempts.values()):
+        first = group[0]
+        names = sorted(
+            {
+                name
+                for record in group[1:]
+                for name in first["inputs"].keys() | record["inputs"].keys()
+                if first["inputs"].get(name) != record["inputs"].get(name)
+            }
+        )
+        for record in group:
+            comparable = not names
+            if record["comparable"] is not comparable or record["differs"] != names:
+                problems.append(
+                    f"the trial {record['trial_id']} is marked comparable {record['comparable']} with differs {record['differs']!r}, "
+                    f"but its inputs differ in {names or 'nothing'}"
+                )
+        seeds = {record.get("seed") for record in group}
+        if len(seeds) > 1:
+            for record in group:
+                if record.get("seed") != first.get("seed"):
+                    problems.append(f"the trial {record['trial_id']} has a seed that differs from the other trials of its group")
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _attempt_of(trial_id: str, subject: str) -> int | None:
+    parts = trial_id.split("/")
+    if len(parts) != 4 or any(not part for part in parts):
+        return None
+    head, marker, suffix = parts[3].rpartition("-attempt")
+    if not marker:
+        return 1 if parts[3] == subject else None
+    if head != subject or re.fullmatch(r"[1-9][0-9]*", suffix) is None:
+        return None
+    return int(suffix)
+
+
 def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int, subject: str, problems: list[str]) -> None:
     parts = trial_id.split("/")
-    if len(parts) != 4:
+    if len(parts) != 4 or any(not part for part in parts):
+        problems.append(f"the trial_id {trial_id!r} does not name a scenario, agent, repeat and subject")
         return
     scenario_part, agent_part, repeat_part, subject_part = parts
     parsed = _scenario_id_version(scenario_key)
@@ -295,15 +430,14 @@ def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int
         problems.append(f"the trial_id {trial_id} does not match agent {agent}")
     if repeat_part not in (f"r{repeat}", str(repeat)):
         problems.append(f"the trial_id {trial_id} does not match repeat {repeat}")
-    if _subject_part(subject_part) != subject:
+    head, marker, suffix = subject_part.rpartition("-attempt")
+    if marker:
+        if re.fullmatch(r"[1-9][0-9]*", suffix) is None:
+            problems.append(f"the trial_id {trial_id} has an invalid attempt number")
+        elif head != subject:
+            problems.append(f"the trial_id {trial_id} does not match subject {subject}")
+    elif subject_part != subject:
         problems.append(f"the trial_id {trial_id} does not match subject {subject}")
-
-
-def _subject_part(part: str) -> str:
-    head, marker, suffix = part.rpartition("-attempt")
-    if marker and suffix.isdigit():
-        return head
-    return part
 
 
 def _scenario_id_version(key: str) -> tuple[str, int] | None:

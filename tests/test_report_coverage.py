@@ -375,6 +375,91 @@ class PlannedOutcomesAndIdentities(unittest.TestCase):
         built = self.assert_no_pass(given, records)
         self.assertIn("more than once", built["verdict"]["why"])
 
+    def test_swapping_only_full_supersession_flags_after_a_failed_second_attempt_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        original = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+        first = copy.deepcopy(original)
+        first.update(superseded=True)
+        second = copy.deepcopy(original)
+        second.update(
+            trial_id=f"{original['trial_id']}-attempt2",
+            bundle=f"{original['bundle']}-attempt2",
+            superseded=False,
+            outcome="failed",
+            source="agent",
+            reason="A duplicate side effect",
+        )
+        second["measures"]["duplicate_effects"] = 1
+        records = [item for item in records if item is not original] + [first, second]
+        before = self.build(given, records)
+        self.assertEqual(before["verdict"]["result"], "BLOCK")
+        first["superseded"], second["superseded"] = False, True
+        built = self.assert_no_pass(given, records)
+        self.assertIn("superseded", built["verdict"]["why"])
+
+    def test_two_records_with_the_same_bundle_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        full = [item for item in records if item["subject"] == "full"]
+        full[1]["bundle"] = full[0]["bundle"]
+        built = self.assert_no_pass(given, records)
+        self.assertIn("bundle", built["verdict"]["why"])
+        self.assertEqual(len(built["trials"]), len(records))
+
+    def test_an_empty_trial_id_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["trial_id"] = ""
+        built = self.assert_no_pass(given, records)
+        self.assertIn("trial_id", built["verdict"]["why"])
+        self.assertEqual(len(built["trials"]), len(records))
+
+    def test_a_record_that_claims_comparable_with_another_input_seed_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        changed = next(item for item in records if item["subject"] == "guard" and item["repeat"] == 1)
+        changed["inputs"] = {**changed["inputs"], "seed": "other"}
+        built = self.assert_no_pass(given, records)
+        self.assertIn("input", built["verdict"]["why"])
+
+    def test_trials_that_mark_differing_inputs_not_comparable_are_valid_evidence(self) -> None:
+        given, records = clean_run()
+        group = [item for item in records if item["repeat"] == 1]
+        changed = next(item for item in group if item["subject"] == "guard")
+        changed["inputs"] = {**changed["inputs"], "seed": "other"}
+        for item in group:
+            item["comparable"] = False
+            item["differs"] = ["seed"]
+        built = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+
+
+class ReportOutputIntegrity(unittest.TestCase):
+    def test_a_text_measure_is_refused_without_changing_existing_report_files(self) -> None:
+        given, records = clean_run()
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            report.build(out)
+            names = ("metrics.json", "failures.jsonl", "replay/index.json", "report.json", "report.md", "report.html")
+            before = {name: (out / name).read_bytes() for name in names}
+            records[0]["measures"]["duplicate_effects"] = "0"
+            write_run(out, given, records)
+            with self.assertRaisesRegex(ValueError, "measure"):
+                report.build(out)
+            self.assertEqual({name: (out / name).read_bytes() for name in names}, before)
+
+    def test_a_stopped_run_with_no_records_rebuilds_every_page_as_block(self) -> None:
+        given, records = clean_run()
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            report.build(out)
+            given["stopped"] = "cap"
+            write_run(out, given, [])
+            built = report.build(out)
+            self.assertEqual(built["verdict"]["result"], "BLOCK")
+            self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+            self.assertEqual(json.loads((out / "report.json").read_text(encoding="utf-8"))["verdict"]["result"], "BLOCK")
+            self.assertIn("PARTIAL RUN: cap", (out / "report.md").read_text(encoding="utf-8"))
+            self.assertIn("PARTIAL RUN: cap", (out / "report.html").read_text(encoding="utf-8"))
+            self.assertIn("BLOCK", (out / "report.html").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
