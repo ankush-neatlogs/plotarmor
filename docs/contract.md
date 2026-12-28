@@ -207,10 +207,13 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor show DIR [--port PORT]` | Show the records of an assessment as web pages, on this machine only |
 | `plotarmor demo [--json] [--dir DIR]` | Run the same agent, request and fault without PlotArmor, in observe mode and in guard mode, and count the refunds in the ledger of a fake payment system. `--json` prints `plotarmor.demo/v1` in place of the text. The evidence of each run is kept in `DIR`, which must be new or empty; without it, in a new temporary directory that the output names |
 | `plotarmor toolcert MODULE:NAME [--environment sandbox\|test] [--tool NAME] [--plan] [--json]` | Call a tool on purpose and check that it does what it declares. `--sandbox NAME` takes a built-in fake system in place of your own tools. `--plan` only says which calls it would make. `--json` prints `plotarmor.toolcert-report/v1`, with every recorded event. See [toolcert.md](toolcert.md) |
+| `plotarmor settle FILE [WRITE (--happened \| --did-not-happen) --by NAME --reason TEXT [--effect-id ID]]` | List the writes that the Shield refuses as uncertain, or say what became of one. See [shield.md](shield.md#settling-a-write-in-doubt) |
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
 
 Exit codes for `demo`: 0 if every line of its proof holds, 1 if one does not, 2 when nothing could be proven: the runs differ in more than PlotArmor's switches, PlotArmor's reading of the payment system is not what its ledger holds, the directory is in use, or the demo itself failed.
+
+Exit codes for `settle`: 0 when it is done, 2 when nothing was changed.
 
 Exit codes for `toolcert`: 0 if every tool is certified (or for `--plan` and a list of tools), 1 if one is not, also because evidence is missing, 2 when the input is wrong or the test could not run.
 

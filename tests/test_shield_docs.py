@@ -14,7 +14,8 @@ PAGE = Path(__file__).parent.parent / "docs" / "shield.md"
 
 class ExampleTest(unittest.TestCase):
     def test_prints_what_the_page_says(self) -> None:
-        blocks = dict(re.findall(r"```(python|text)\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.DOTALL))
+        found = re.findall(r"```(python|text)\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.DOTALL)
+        blocks = dict(reversed(found))  # the first of each kind
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "try_shield.py").write_text(blocks["python"], encoding="utf-8")
             command = [sys.executable, "try_shield.py"]

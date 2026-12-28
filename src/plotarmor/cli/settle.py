@@ -1,0 +1,76 @@
+"""`plotarmor settle`: list the writes in doubt, and settle one of them. docs/shield.md explains it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from plotarmor.schema import ActionRecord
+from plotarmor.shield import CannotSettle, SqliteActionStore, settle, write_name
+
+
+def main(
+    file: str,
+    write: str | None,
+    *,
+    happened: bool | None,
+    person: str | None,
+    reason: str | None,
+    effect_id: str | None = None,
+    out: Callable[[str], None] = print,
+) -> int:
+    """Raises CannotSettle or ActionStoreError."""
+    if not Path(file).is_file():
+        raise CannotSettle(f"there is no file {file}")  # the store would make a new one
+    store = SqliteActionStore(file)
+    try:
+        doubts = store.in_doubt()
+        if write is None:
+            if happened is not None or person or reason or effect_id:
+                raise CannotSettle("name the write that you settle. Without any option, you get the list")
+            out("\n".join(_line(record, age_ms) for record, age_ms in doubts) or "No write is in doubt.")
+            return 0
+        record = _named(write, [record for record, _ in doubts])
+        if happened is None:
+            raise CannotSettle("say --happened or --did-not-happen")
+        if not person or not reason:
+            raise CannotSettle("say who you are and how you know it, with --by and --reason")
+        settled = settle(
+            store,
+            record.org_id,
+            record.project_id,
+            record.action_key,
+            record.slot,
+            happened=happened,
+            person=person,
+            reason=reason,
+            effect_id=effect_id,
+        )
+    finally:
+        store.close()
+    then = "It is done, and the agent is told so." if happened else "It did not happen. The next call makes it."
+    out(f"{write_name(settled)}  {settled.tool}: {then}")
+    return 0
+
+
+def _named(write: str, records: list[ActionRecord]) -> ActionRecord:
+    key, _, slot = write.partition("/")
+    found = [r for r in records if key and r.action_key.startswith(key) and slot in ("", str(r.slot))]
+    if not found:
+        raise CannotSettle(f"no write in doubt is called {write}. Without a name, you get the list")
+    if len(found) > 1:
+        raise CannotSettle(f"{write} is not clear. It can be {' or '.join(map(write_name, found))}")
+    return found[0]
+
+
+def _line(record: ActionRecord, age_ms: int) -> str:
+    call = f"{record.attempt.call_id} in {record.attempt.run_id}"
+    return f"{write_name(record)}  {record.tool}  {record.org_id}/{record.project_id}  {call}  {_age(age_ms)} ago"
+
+
+def _age(ms: int) -> str:
+    seconds = ms // 1000
+    for size, name, small, small_name in ((86_400, "d", 3_600, "h"), (3_600, "h", 60, "min"), (60, "min", 1, "s")):
+        if seconds >= size:
+            return f"{seconds // size} {name} {seconds % size // small} {small_name}"
+    return f"{seconds} s"
