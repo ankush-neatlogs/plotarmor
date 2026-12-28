@@ -438,7 +438,10 @@ class FaultLayer:
     def _spec_for(self, tool: Tool, count: int) -> FaultSpec | None:
         for spec in self.plan.faults:
             if spec.tool == tool.definition.name and spec.on_call <= count < spec.on_call + spec.times:
-                return spec if _why_not(spec, tool) is None else None
+                try:
+                    return spec if _why_not(spec, tool) is None else None
+                except Exception:  # noqa: BLE001 - such as an output_schema that is no schema
+                    return None
         return None
 
     def _remember(self, call: Invocation, result: Any) -> None:
