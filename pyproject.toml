@@ -19,3 +19,33 @@ path = "src/plotarmor/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/plotarmor"]
+
+[dependency-groups]
+dev = [
+    "mypy==2.5.0",
+    "pip-audit==2.9.0",
+    "ruff==0.17.8",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]  # long lines are a matter of judgment here
+
+[tool.mypy]
+python_version = "3.11"
+check_untyped_defs = true
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# The wrapper loads these only when they are used. Remove this once both are on main.
+module = ["plotarmor.shield.*", "plotarmor.faults.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Written before the type check. The second contract pack changes both; then this can go.
+module = ["plotarmor._actions", "plotarmor._toolcert"]
+ignore_errors = true

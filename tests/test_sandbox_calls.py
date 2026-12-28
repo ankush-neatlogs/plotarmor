@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 
 from plotarmor.interfaces import ToolError
-from plotarmor.schema import ErrorInfo, SandboxCall
 from plotarmor.sandbox.payments import PaymentsPack
+from plotarmor.schema import ErrorInfo, SandboxCall
 
 STATE = {
     "orders": {
