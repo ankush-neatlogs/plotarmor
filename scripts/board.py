@@ -5,6 +5,7 @@
     python3 scripts/board.py move Done IDEM-001 --note "Done in 1a2b3c4. Evidence: tests/test_shield.py"
     python3 scripts/board.py list IDEM            # key, status, wave and title
     python3 scripts/board.py ready                # Todo cards whose dependencies are Done
+    python3 scripts/board.py add BENCH-084 "Measure ToolCert on labeled tools" --body "..."
 
 The board is cached for 30 minutes. Move many cards in one command: all agents share one quota. Add --fresh before the command to read it again.
 """
@@ -116,6 +117,16 @@ def move_cards(board: dict[str, Any], keys: list[str], option: dict[str, str], n
     save(board)
 
 
+def add_card(board: dict[str, Any], key: str, title: str, body: str) -> None:
+    card = {"projectId": board["project"], "title": f"[{key}] {title}", "body": body}
+    fields = ", ".join(f"{name}: {json.dumps(value)}" for name, value in card.items())
+    made = graphql(f"mutation {{ addProjectV2DraftIssue(input: {{{fields}}}) {{ projectItem {{ id }} }} }}")
+    item = {"id": made["addProjectV2DraftIssue"]["projectItem"]["id"], "title": card["title"]}
+    board["items"].append(item)
+    todo = next(o for o in board["status"]["options"] if o["name"] == "Todo")
+    move_cards(board, [key], todo, None)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--fresh", action="store_true")
@@ -127,6 +138,10 @@ def main() -> None:
     move.add_argument("status")
     move.add_argument("keys", nargs="+")
     move.add_argument("--note", help="a line to add at the end of the card")
+    add = commands.add_parser("add")
+    add.add_argument("key")
+    add.add_argument("title")
+    add.add_argument("--body", default="")
     args = parser.parse_args()
 
     board = load(args.fresh)
@@ -135,7 +150,11 @@ def main() -> None:
         unknown = [key for key in args.keys if key not in known]
         if unknown:
             raise SystemExit(f"no such card: {', '.join(unknown)}")
-    if args.command == "show":
+    if args.command == "add":
+        if args.key in known or not KEY.match(f"[{args.key}]"):
+            raise SystemExit(f"{args.key} is taken, or is not a key such as BENCH-084")
+        add_card(board, args.key, args.title, args.body)
+    elif args.command == "show":
         for key, now in read_cards(known, args.keys).items():
             print(f"{now['title']}  ({known[key].get('status')})\n{now['body']}\n{'-' * 60}")
     elif args.command == "list":
