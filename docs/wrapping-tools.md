@@ -61,7 +61,7 @@ def create_refund(order_id: str, amount: int, note: str = "") -> dict:
 | The event store fails | Nothing changes for the agent. The loss is counted in `run_ended.lost_events` | The same |
 | The claim store or the Shield fails | Nothing changes for the agent | `on_shield_failure` of the tool: `refuse` (default) or `allow` |
 
-A store that hangs holds up a call for at most `store_timeout` (2 seconds). While it hangs, later calls do not wait for it. An async tool also waits for the store, so keep the SQLite file on a local disk.
+A store that hangs holds up one call for at most `store_timeout` (2 seconds). While it hangs, later calls and the end of the run do not wait for it. The event store and the claim store each have their own limit. An async tool also waits for the store, so keep the SQLite file on a local disk.
 
 ## Which run a call belongs to
 
@@ -88,7 +88,17 @@ result = check_run(to_run(armor.read(run.id)))
 print({finding.check: finding.status.value for finding in result.findings}["outcome.requested_effects"])
 ```
 
-It prints `met`. `requests` must come from outside the agent, such as the ticket. Report model turns with `run.usage(...)`. Anything that you leave out is `not_assessed`, never a pass. An effect that may be older than the run cannot be blamed on it, so its tool then counts as not read back.
+It prints `met`. `requests` must come from outside the agent, such as the ticket. Report model turns with `run.usage(...)`. Anything that you leave out is `not_assessed`, never a pass.
+
+**New or old?** To show that an effect is new, PlotArmor looks at the target before the run, for each request whose tool has a `read_back`. So a refund that was asked for once and made twice is `not_met`, even if the answer to the first one got lost. An effect that may be older than the run is not blamed on it: its tool then counts as not read back, unless the new effects alone are too many.
+
+| | Build plane (`plane="build"`) | Production |
+|---|---|---|
+| Looks before the run | Yes, or `read_before=False` | Only with `armor.run(..., read_before=True)` |
+| Waits for the answer | For at most `store_timeout` | Never. An answer after the first call to the tool is not used |
+| `read_back` is async | Start the run with `async with` | The same |
+
+If the look fails or takes too long, the run goes on without it. A write that finished less than `settle_ms` before the run can still be missing in it, and would then look new.
 
 ## What is not covered
 

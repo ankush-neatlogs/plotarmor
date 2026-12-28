@@ -6,6 +6,7 @@ import inspect
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
+from functools import cached_property
 from typing import Any
 
 from plotarmor.contract import Effect
@@ -57,6 +58,7 @@ class Calls:
         self.decisions: dict[str, ShieldDecision] = {}
         self._started: dict[str, tuple[int, Event]] = {}
         self._ended: dict[str, tuple[int, Event]] = {}
+        self.before: dict[str, frozenset[str]] = {}  # tool -> effects that were there before the run
         self._actions: dict[str, ExternalAction | None] = {}
         for i, event in enumerate(self.events):
             body = event.body
@@ -69,6 +71,22 @@ class Calls:
                 self._ended[body.call_id] = (i, event)
             elif isinstance(body, ShieldDecision):
                 self.decisions[body.call_id] = body
+            elif isinstance(body, EffectsRead) and body.before_run and event.run_id == roots[0]:
+                called = {call.tool for call in self.made.values()}
+                for name in set(body.tools) - called:
+                    self.before[name] = frozenset(e.id for e in body.effects if e.tool == name)
+
+    @cached_property
+    def requested(self) -> frozenset[str]:
+        """The keys of the actions that were asked for."""
+        keys = set()
+        for request in self.context.requests or ():
+            if request.tool in self.tools:
+                try:
+                    keys.add(ExternalAction.of(self.context, self.tools[request.tool], request.fields).key)
+                except NoIdentity:
+                    continue
+        return frozenset(keys)
 
     def started_ms(self, call_id: str) -> int:
         return self._started[call_id][1].at_ms
@@ -182,6 +200,28 @@ def _is_complete(runs: dict[str, list[Event]], first: RunContext) -> bool:
         if isinstance(event.body, Delegation)
     }
     return named <= runs.keys()
+
+
+def requested(context: RunContext, tools: Mapping[str, Tool]) -> dict[str, list[dict[str, Any]]]:
+    """The identities to look at before the run, for each tool that was asked for and has a read-back."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for request in context.requests or ():
+        tool = tools.get(request.tool)
+        if tool is not None and tool.read_back is not None:
+            identity = {name: request.fields.get(name) for name in tool.definition.identity_fields}
+            if None not in identity.values() and identity not in out.setdefault(request.tool, []):
+                out[request.tool].append(identity)
+    return {name: identities for name, identities in out.items() if identities}
+
+
+def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
+    """What the target system holds now. An effect that is not in it and shows up later is new."""
+    assert tool.read_back is not None
+    found: dict[str, Effect] = {}
+    for identity in identities:
+        for effect in (yield Do(tool.read_back, (identity,))):
+            found[effect.effect_id] = _without_secrets(tool.definition, _effect(tool.definition, effect))
+    return EffectsRead((tool.definition.name,), tuple(found.values()), before_run=True)
 
 
 def reading(events: Iterable[Event], tools: Mapping[str, Tool]) -> Flow:
@@ -320,7 +360,8 @@ def _attribute(
 
     1. a call reported it; 2. it has the key that a call sent; 3. it is new since the write was
     claimed, and only one call can have made it. `before` holds effects that are older than the run.
-    None means to take what the Shield saw. None is returned if an effect may be older than the run.
+    None means to take what was seen before the first write. None is returned if an effect may be
+    older than the run, and that would matter.
     """
     mine = [call_id for call_id, call in calls.made.items() if call.tool == tool]
     reported: dict[str, str] = {}
@@ -333,18 +374,28 @@ def _attribute(
             keys.setdefault(key, call_id)
     definition = calls.tools.get(tool)
     out = []
+    unclear: dict[str, ExternalAction] = {}
     for effect in effects:
         maker = effect.call_id or reported.get(effect.id) or keys.get(effect.idempotency_key or "")
         if not maker and effect.id not in reported:
             action = _action_of(calls, definition, effect)
-            older = before if before is not None else _seen_before(calls, mine, action)
-            if older is None:
+            seen = (before, True) if before is not None else _seen_before(calls, mine, action)
+            if seen is None:
                 return None
+            older, of_other_work = seen
             if effect.id in older:
+                if not of_other_work and action is not None:
+                    unclear[action.key] = action
                 continue
             likely = [c for c in mine if calls.may_have_written(c) and _same(calls.action(c), action)]
             maker = likely[0] if len(likely) == 1 else None
         out.append(replace(effect, call_id=maker if maker in calls.made else None))
+    for key, action in unclear.items():
+        # An earlier run of the same task may have made the old effect. That changes nothing if the
+        # new ones alone are too many. Otherwise nobody knows how many this work has made.
+        new = [e for e in out if (a := _action_of(calls, definition, e)) is not None and a.key == key]
+        if len(new) <= action.allowed:
+            return None
     return out
 
 
@@ -359,12 +410,19 @@ def _same(a: ExternalAction | None, b: ExternalAction | None) -> bool:
     return a is not None and b is not None and (a.key, a.content) == (b.key, b.content)
 
 
-def _seen_before(calls: Calls, mine: list[str], action: ExternalAction | None) -> frozenset[str] | None:
-    """The effects that the Shield found before the first write of this action in the run."""
+def _seen_before(
+    calls: Calls, mine: list[str], action: ExternalAction | None
+) -> tuple[frozenset[str], bool] | None:
+    """The effects that were there before the first write of this action in the run, and whether they
+    are known to be of other work. None if nobody looked."""
+    if action is None:
+        return None
     for call_id in mine:
         decision = calls.decisions.get(call_id)
-        if action is not None and decision is not None and decision.action_key == action.key:
+        if decision is not None and decision.action_key == action.key:
             if decision.decision is Decision.RUN and decision.found_effect_ids is not None:
-                return frozenset(decision.found_effect_ids)
-            return None
+                return frozenset(decision.found_effect_ids), True  # the claims know this work's own
+            break
+    if action.tool in calls.before and action.key in calls.requested:
+        return calls.before[action.tool], calls.context.task_id is None
     return None

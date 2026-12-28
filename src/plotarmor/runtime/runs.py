@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import functools
 import inspect
 import logging
 import os
+import threading
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -16,10 +19,10 @@ from typing import Any, Self, TypeVar
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Layer, Tool
-from plotarmor.runtime.effects import adrive, attributed, drive, reading
+from plotarmor.runtime.effects import adrive, attributed, drive, reading, reading_before, requested
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
-from plotarmor.runtime.patience import Patience
+from plotarmor.runtime.patience import Patience, submit
 from plotarmor.runtime.payloads import payload
 from plotarmor.runtime.store import read_work
 from plotarmor.schema import (
@@ -31,6 +34,7 @@ from plotarmor.schema import (
     Message,
     Mode,
     ModelUsage,
+    Plane,
     Record,
     Request,
     Role,
@@ -99,6 +103,7 @@ class Run:
         parent: Run | None = None,
         *,
         outside: bool = False,
+        read_before: bool = False,
     ) -> None:
         self.context = context
         self._parent = parent
@@ -111,6 +116,13 @@ class Run:
         self._call_ids: dict[str, str] = {}  # by the id that the model gave the call
         self._outer: Token[Run | None] | None = None
         self._state = "new"
+        # Only the first run is judged, together with its sub-agents, so only it looks.
+        first = read_before and context.parent_run_id is None
+        self._to_read = requested(context, tools) if first else {}
+        self._read_lock = threading.Lock()
+        self._called: set[str] = set()
+        self._handed_on = False
+        self._reader: asyncio.Task[None] | None = None
         shield: Layer | None = None
         if actions is not None:
             guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
@@ -134,8 +146,16 @@ class Run:
         self._state = "started"
         if self._parent is not None and self._parent._pid == os.getpid():
             self._parent._delegated(self.id, self.context.agent.name)
-        self._outer = _active.set(self)
         self._log.start()
+        if self._to_read:  # outside the run: a read-back is not a call of the agent
+            self._reading_job = submit(self._look)
+            try:
+                if self._waits_for_reading and not self._reading_job.done.wait(self._log.patience):
+                    logger.warning("Run %s goes on without a look at what was there before.", self.id)
+            except BaseException as exc:  # such as Ctrl-C while waiting
+                self.end(*_outcome(exc))
+                raise
+        self._outer = _active.set(self)
         return self
 
     def end(self, outcome: RunOutcome | str = RunOutcome.COMPLETED, reason: str = "") -> None:
@@ -143,16 +163,82 @@ class Run:
         if self._state != "started":
             return
         outcome = RunOutcome(outcome)
-        self._state = "ended"
+        with self._read_lock:
+            self._state = "ended"
         if self._outer is not None:
             _reset(_active, self._outer)
         self._log.end(outcome, reason)
 
+    async def __aenter__(self) -> Self:
+        """Like `with`, and it also waits for an async `read_back`."""
+        before = contextvars.copy_context()
+        self.start()
+        if self._to_read:
+            self._reader = asyncio.get_running_loop().create_task(self._alook(), context=before)
+            try:
+                await asyncio.wait(
+                    {self._reader}, timeout=self._log.patience if self._waits_for_reading else 0
+                )
+            except BaseException as exc:
+                self._reader.cancel()
+                self.end(*_outcome(exc))
+                raise
+        return self
+
+    async def __aexit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, _: object
+    ) -> None:
+        if self._reader is not None:
+            self._reader.cancel()
+        self.end(*_outcome(error))
+
     def __enter__(self) -> Self:
+        for name in self._to_read:
+            if inspect.iscoroutinefunction(self._tools[name].read_back):
+                logger.warning("%s has an async read_back: use `async with` to read it before a run.", name)
         return self.start()
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
         self.end(*_outcome(error))
+
+    # --- What was there before ----------------------------------------------------------------------
+
+    @property
+    def _waits_for_reading(self) -> bool:
+        """A test before release needs the evidence. In production the agent never waits for it."""
+        return self.context.plane is Plane.BUILD
+
+    def _look(self) -> None:
+        for name, identities in self._to_read.items():
+            read_back = self._tools[name].read_back
+            if not inspect.iscoroutinefunction(read_back):
+                try:
+                    self._keep(name, drive(reading_before(self._tools[name], identities)))
+                except Exception as exc:  # noqa: BLE001 - then nobody knows what was there
+                    self._unseen(name, exc)
+
+    async def _alook(self) -> None:
+        for name, identities in self._to_read.items():
+            if inspect.iscoroutinefunction(self._tools[name].read_back):
+                try:
+                    self._keep(name, await adrive(reading_before(self._tools[name], identities)))
+                except Exception as exc:  # noqa: BLE001 - see above
+                    self._unseen(name, exc)
+
+    def _keep(self, name: str, body: EffectsRead) -> None:
+        """A reading that ends after the first call may show what that call wrote. It is of no use."""
+        with self._read_lock:
+            if self._state == "started" and name not in self._called and not self._handed_on:
+                self._log.record(body)
+
+    def _unseen(self, name: str, why: Exception) -> None:
+        logger.warning("%s could not be read before run %s: %s", name, self.id, type(why).__name__)
+
+    def _calls(self, name: str) -> None:
+        with self._read_lock:
+            self._called.add(name)
+        if self._parent is not None:
+            self._parent._calls(name)
 
     # --- What only the program knows --------------------------------------------------------------
 
@@ -287,6 +373,8 @@ class Run:
 
         In the same process you do not need this: `armor.run()` inside a run does it."""
         handoff = self._handoff(run_id)
+        with self._read_lock:
+            self._handed_on = True  # nobody here sees when the other process writes
         self._delegated(handoff.run_id, agent)
         return handoff
 
@@ -309,6 +397,7 @@ class Run:
     # --- For the wrapped tools --------------------------------------------------------------------
 
     def _announce(self, tool: Tool, call_id: str, execution: Execution) -> None:
+        self._calls(tool.definition.name)
         about = _about.get()
         if about is not None:
             if about.model_call_id is not None:

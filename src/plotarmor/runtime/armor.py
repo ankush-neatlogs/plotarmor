@@ -190,6 +190,7 @@ class Armor:
         run_id: str | None = None,
         faults: FaultPlan | None = None,
         handoff: Handoff | None = None,
+        read_before: bool | None = None,
     ) -> Run:
         """One run of the agent, to use as `with armor.run(...) as run:`.
 
@@ -199,6 +200,11 @@ class Armor:
 
         Inside another run of the same project this is a sub-agent: it carries on the same work.
         With `handoff` it does so for a run in another process.
+
+        `read_before` looks up what the target system already holds for each request, so that what
+        appears later is known to be new. It needs `read_back`. By default it is on in the build
+        plane, where the run waits for it, for at most `store_timeout`. In production it is off, and
+        if you turn it on, the agent does not wait: an answer after the first call is not used.
         """
         parent = current_run()
         actions: ActionStore | None = self._actions
@@ -218,7 +224,14 @@ class Armor:
         if context.mode is Mode.GUARD and actions is None:
             raise ValueError("this work is in guard mode, so the sub-agent needs actions=... too")
         return Run(
-            self.events, self._patience, context, {**inherited, **self._tools}, actions, faults, parent
+            self.events,
+            self._patience,
+            context,
+            {**inherited, **self._tools},
+            actions,
+            faults,
+            parent,
+            read_before=context.plane is Plane.BUILD if read_before is None else read_before,
         )
 
     def read(self, run_id: str) -> list[Event]:

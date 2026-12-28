@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from dataclasses import replace
 from typing import Any
 
 from plotarmor.contract import Claim, Effect, Request, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.interfaces import FoundEffect, ToolTimeout
-from plotarmor.runtime import Armor, to_run
+from plotarmor.runtime import Armor, current_run, to_run
 from plotarmor.schema import (
     ContractError,
     Decision,
@@ -41,7 +42,8 @@ class ToRunCase(RuntimeCase):
         self.settings: dict[str, Any] = {}
 
     def agent(self, **changes: Any) -> tuple[Armor, Any]:
-        armor = self.make(plane="build")
+        settings = {name: changes.pop(name) for name in ("plane", "store_timeout") if name in changes}
+        armor = self.make(**{"plane": "build", **settings})
 
         def create_refund(order_id: str, amount: int, key: str) -> dict[str, Any]:
             for refund in self.refunds:
@@ -196,8 +198,8 @@ class JudgedTest(ToRunCase):
                 result = next(e.body for e in events if isinstance(e.body, ToolResult))
                 again = replace(call, call_id="call-2", idempotency_key="key-2" if key_argument else None)
                 bodies = [e.body for e in events]
-                bodies[3:3] = [self.decision(call.call_id, Decision.RUN)]
-                bodies[5:5] = [
+                bodies[4:4] = [self.decision(call.call_id, Decision.RUN)]
+                bodies[6:6] = [
                     again,
                     self.decision("call-2", Decision.REPLAY, ran_as=call.call_id),
                     replace(result, call_id="call-2"),
@@ -253,7 +255,7 @@ class MissingTest(ToRunCase):
         self.assertIs(self.result.verdict, Verdict.WARN)
 
     def test_a_lost_event(self) -> None:
-        self.store = BrokenEvents({4})
+        self.store = BrokenEvents({5})  # the result
         with self.assertLogs("plotarmor", logging.WARNING):
             events = self.good_run()
         self.missing(events, "outcome.requested_effects", "toolcert.errors")
@@ -294,11 +296,11 @@ class MissingTest(ToRunCase):
     def test_anything_but_a_reading_after_the_end(self) -> None:
         events = self.good_run()
         bodies = [event.body for event in events]
-        read = next(body for body in bodies if body.kind == "effects_read")
+        read = [body for body in bodies if body.kind == "effects_read"][-1]
         self.judge(self.numbered(events[0], [*bodies, read]))
         self.assertIs(self.result.verdict, Verdict.PASS)
         for late in bodies[1:]:
-            if late is not read:
+            if late.kind != "effects_read":
                 with self.subTest(late.kind):
                     run = self.judge(self.numbered(events[0], [*bodies, late]))
                     self.assertEqual((run.effects, run.faults, run.usage), (None, None, None))
@@ -322,6 +324,7 @@ class MissingTest(ToRunCase):
 
 class AttributionTest(ToRunCase):
     def test_an_old_effect_is_not_blamed_on_this_run(self) -> None:
+        """Without a request nobody looks before the run, but the Shield does before a write."""
         self.refunds.append({"id": "refund-old", "order_id": "order-1", "amount": 50, "key": "key-old"})
         armor, refund = self.agent()
         with armor.run() as run:
@@ -341,6 +344,106 @@ class AttributionTest(ToRunCase):
             run._log.record(seen)
             read = run.read_effects()
         self.assertEqual([effect.id for effect in read.effects], ["refund-2"])
+
+    def test_a_double_refund_is_proven_in_observe_mode(self) -> None:
+        """Nobody named the effect of the first refund, and an old refund is there as well. What was
+        read before the run shows that the other two are new."""
+        old = {"id": "refund-0", "order_id": "order-1", "amount": 50, "key": "key-0"}
+        for before in ([], [old]):
+            for task_id in (None, "ticket-1"):
+                with self.subTest(before=len(before), task_id=task_id):
+                    self.refunds[:] = before
+                    self.hide = 1
+                    armor, refund = self.agent(key_argument=None, effect_id_field="id")
+                    with armor.run(requests=[REQUEST], task_id=task_id) as run:
+                        with self.assertRaises(ToolTimeout):
+                            refund("order-1", 50, "key-1")
+                        refund("order-1", 50, "key-2")
+                        run.read_effects()
+                    judged = self.judge(armor.read(run.id))
+                    self.assertEqual([e.call_id for e in judged.effects], [c.id for c in judged.calls])
+                    finding = next(
+                        f for f in self.result.findings if f.check == "idempotency.no_duplicate_actions"
+                    )
+                    self.assertIs(finding.status, Status.NOT_MET)
+                    self.assertIn("happened 2 times but was asked for once", finding.summary)
+                    self.assertTrue(finding.evidence)
+
+    def test_an_old_effect_of_perhaps_the_same_task(self) -> None:
+        """An earlier run of the task may have made it, and then one more refund is one too many."""
+        for task_id, status in ((None, Status.MET), ("ticket-1", Status.NOT_ASSESSED)):
+            self.refunds[:] = [{"id": "refund-0", "order_id": "order-1", "amount": 50, "key": "key-0"}]
+            armor, refund = self.agent()
+            with armor.run(requests=[REQUEST], task_id=task_id) as run:
+                refund("order-1", 50, "key-1")
+                run.read_effects()
+            self.judge(armor.read(run.id))
+            self.assertIs(self.status["idempotency.no_duplicate_actions"], status)
+
+    def before(self, run_id: str) -> list[Any]:
+        return [body for body in self.bodies("effects_read", run_id) if body.before_run]
+
+    def test_when_the_target_is_read_before_the_run(self) -> None:
+        cases = (("build", None, 1), ("build", False, 0), ("production", None, 0))
+        for plane, setting, count in cases:
+            with self.subTest(plane, setting=setting):
+                armor, _ = self.agent(plane=plane)
+                requests = [REQUEST, replace(REQUEST, id="request-2")]
+                with armor.run(requests=requests, read_before=setting) as run, armor.run() as child:
+                    pass
+                self.assertEqual((len(self.before(run.id)), len(self.before(child.id))), (count, 0))
+
+    def test_a_reading_that_fails_or_hangs_does_not_stop_the_run(self) -> None:
+        go = threading.Event()
+        self.addCleanup(go.set)
+
+        def fails(identity: Any) -> list[FoundEffect]:
+            raise OSError("no connection")
+
+        def hangs(identity: Any) -> list[FoundEffect]:
+            go.wait(60)
+            return []
+
+        for read_back in (fails, hangs):
+            armor, refund = self.agent(read_back=read_back, store_timeout=0.05)
+            with self.assertLogs("plotarmor", logging.WARNING), armor.run(requests=[REQUEST]) as run:
+                refund("order-1", 50, "key-1")
+            self.assertEqual(self.before(run.id), [])
+            self.assertEqual(self.kinds(run.id), ["run_started", "tool_call", "tool_result", "run_ended"])
+
+    def test_production_does_not_wait_and_takes_no_late_answer(self) -> None:
+        go, answered = threading.Event(), threading.Event()
+
+        def slow(identity: Any) -> list[FoundEffect]:
+            go.wait(60)
+            answered.set()
+            return []
+
+        armor, refund = self.agent(plane="production", read_back=slow, store_timeout=60)
+        with armor.run(requests=[REQUEST], read_before=True) as run:  # it would take a minute to wait
+            refund("order-1", 50, "key-1")
+            go.set()
+            self.assertTrue(answered.wait(60))
+            run._reading_job.done.wait(60)
+        self.assertEqual(self.before(run.id), [])
+
+    def test_an_async_reading_before_the_run(self) -> None:
+        async def read_back(identity: Any) -> list[FoundEffect]:
+            await asyncio.sleep(0)
+            return [FoundEffect("refund-0", identity)]
+
+        armor, _ = self.agent(read_back=read_back)
+
+        async def agent() -> list[str]:
+            async with armor.run(requests=[REQUEST]) as run:
+                self.assertIs(current_run(), run)
+            with self.assertLogs("plotarmor", logging.WARNING), armor.run(requests=[REQUEST]) as other:
+                pass
+            self.assertEqual(self.before(other.id), [])
+            return [effect.id for effect in self.before(run.id)[0].effects]
+
+        self.assertEqual(asyncio.run(agent()), ["refund-0"])
+        self.assertIsNone(current_run())
 
     def test_effects_of_a_sandbox(self) -> None:
         """They are all new. One of two calls did not say what it wrote, so the other effect is its."""
