@@ -6,17 +6,23 @@ Owner: the Shield lane. Code: [`measurements/saferetry/`](../measurements/safere
 
 ## Run it
 
-`$BENCH` is the checkout, with `openai` installed in the Python that you use. Run from the root of this repository:
+`$BENCH` is the checkout, and `$PY` a Python that has the packages of the benchmark:
 
 ```sh
-export PYTHONPATH=$PWD:$PWD/src
-python -m measurements.saferetry --repo $BENCH --scripted --out raw.jsonl              # their run.py, nothing else
-python -m measurements.saferetry --repo $BENCH --guard --scripted --out guard.jsonl    # with PlotArmor
-python -m measurements.saferetry --repo $BENCH --table raw.jsonl guard.jsonl           # every label, by cell
-python -m measurements.saferetry --repo $BENCH --guard --recorded $BENCH/results/full.jsonl.gz deepseek/deepseek-v4.1-flash
+RUN=measurements/saferetry/run.py
+$PY $RUN --repo $BENCH --scripted --out raw.jsonl                # their run.py, nothing else
+$PY $RUN --repo $BENCH --guard --scripted --out guard.jsonl      # with PlotArmor
+$PY $RUN --repo $BENCH --table raw.jsonl guard.jsonl             # every label, by cell
+$PY $RUN --repo $BENCH --guard --recorded $BENCH/results/full.jsonl.gz deepseek/deepseek-v4.1-flash
 ```
 
-All other options are those of their `run.py`, such as `--config`, `--tasks` and `--reps`. A run with a model needs `OPENAI_API_KEY` and costs money. The first three commands and the last one use no model.
+None of these calls a model. All other options are those of their `run.py`, such as `--config`, `--tasks` and `--reps`.
+
+A run with a model costs money, and goes through one of our two gates, which take this script in place of their `run.py`:
+
+```sh
+OPENAI_API_KEY=... $PY -m measurements.openrouter $RUN --repo $BENCH --guard --config models.json --out guard.jsonl
+```
 
 - The runner stops if the checkout is another commit or was changed, or if a file already holds runs of the other kind.
 - Each record with PlotArmor has `plotarmor`: our commit, the hash of the declarations, and for each write whether it was `passed`, `answered` or `refused`, why, how many lookups PlotArmor made and how long it waited.

@@ -1,11 +1,14 @@
 """Run SafeRetry-Bench with its own `run.py`, without PlotArmor or with it.
 
-    python -m measurements.saferetry --repo CHECKOUT [--guard] [any option of their run.py]
-    python -m measurements.saferetry --repo CHECKOUT --table FILE...
-    python -m measurements.saferetry --repo CHECKOUT [--guard] --recorded FILE AGENT
+    python measurements/saferetry/run.py --repo CHECKOUT [--guard] [any option of their run.py]
+    python measurements/saferetry/run.py --repo CHECKOUT --table FILE...
+    python measurements/saferetry/run.py --repo CHECKOUT [--guard] --recorded FILE AGENT
 
-Without `--guard` this is their `run.py` and nothing else. Use the Python of the benchmark's environment,
-with this repository and `src` on PYTHONPATH.
+Use the Python of the benchmark's environment. Without `--guard` this is their `run.py` and nothing else.
+
+For a run with a model, give this file to `measurements.openrouter` or `measurements.responses_bridge` in
+place of their `run.py`. Both decide which model may be called and what it may cost. The model client is
+made by the benchmark, in their `run.py`, and nowhere here.
 """
 
 from __future__ import annotations
@@ -21,10 +24,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from measurements.saferetry import recorded
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
+
+from measurements.saferetry import recorded  # noqa: E402
 
 COMMIT = "0a0a61da5186bad2d0c6d6ca904bf6160d167ee7"
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def main() -> int:

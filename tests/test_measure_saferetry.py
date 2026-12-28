@@ -14,8 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from measurements.saferetry import __main__ as runner
 from measurements.saferetry import declarations, guard, recorded
+from measurements.saferetry import run as runner
 
 # The declarations were fixed before the first run with a model. A change needs a new version and a new file.
 FROZEN = "d79b99ca5614a5adf40960740f751033cf316ac5e506c4e8302b55d348eed3ca"
