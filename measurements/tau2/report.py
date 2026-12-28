@@ -92,8 +92,12 @@ def _what_guard_did(folders: Sequence[Path]) -> list[str]:
     waited, touched = 0.0, 0
     seen = set()
     for folder in folders:
+        results = json.loads((folder / "results.json").read_text(encoding="utf-8"))
+        kept = {run["id"] for run in results["simulations"]}
         for line in filter(str.strip, (folder / RECORD).read_text(encoding="utf-8").splitlines()):
             record = json.loads(line)
+            if record["simulation"] not in kept:  # a try that the benchmark threw away and made again
+                continue
             seen.add((record["declarations"], record["declarations_sha256"][:12], record["commit"][:7]))
             calls = record["calls"]
             did.update(call["did"] for call in calls)

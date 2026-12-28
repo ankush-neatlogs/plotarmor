@@ -88,6 +88,8 @@ class Gate:
         except (Refused, openrouter.NotAllowed, CapReached) as refusal:
             self.stopped = self.stopped or f"{type(refusal).__name__}: {refusal}"
             return 403, _error(f"refused by the gate: {refusal}")
+        except Exception as error:  # noqa: BLE001 - the benchmark must get an answer, or it waits
+            return 500, _error(f"the gate failed: {type(error).__name__}")
         self._has_worked |= status == 200
         if status in FOR_ALL or (not self._has_worked and 400 <= status < 500 and status not in PASSING):
             self.stopped = self.stopped or answer["error"]["message"]

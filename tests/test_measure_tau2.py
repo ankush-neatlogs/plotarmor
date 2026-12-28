@@ -273,7 +273,7 @@ class TasksTest(unittest.TestCase):
 class ReportTest(unittest.TestCase):
     def run_of(self, folder: Path, name: str, rewards: dict[str, list[float]], ended: str = "user_stop", record: bool = False) -> Path:
         runs = [
-            {"task_id": task, "trial": trial, "reward_info": {"reward": reward}, "termination_reason": ended, "duration": 60.0 + trial}
+            {"id": f"{task}-{trial}", "task_id": task, "trial": trial, "reward_info": {"reward": reward}, "termination_reason": ended, "duration": 60.0 + trial}
             for task, found in rewards.items()
             for trial, reward in enumerate(found)
         ]
@@ -282,7 +282,9 @@ class ReportTest(unittest.TestCase):
         (folder / name / "results.json").write_text(json.dumps({"info": info, "simulations": runs}))
         if record:
             call = {"tool": "t", "did": "passed", "decision": "run", "waited_s": 0, "added_ms": 20.0}
-            lines = [{"declarations": "2", "declarations_sha256": "a" * 64, "commit": "b" * 40, "calls": [call, {**call, "did": "refused", "decision": "refuse_conflict"}], "waited_s": 0} for _ in runs]
+            about = {"declarations": "2", "declarations_sha256": "a" * 64, "commit": "b" * 40, "waited_s": 0}
+            lines = [{**about, "simulation": run["id"], "calls": [call, {**call, "did": "refused", "decision": "refuse_conflict"}]} for run in runs]
+            lines.append({**about, "simulation": "thrown away and made again", "calls": [{**call, "did": "answered", "decision": "replay"}]})
             (folder / name / "plotarmor.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
         return folder / name
 
@@ -298,7 +300,7 @@ class ReportTest(unittest.TestCase):
             self.assertIn("success with guard minus without: -25.0 points", said)
             self.assertIn("over 12 tasks", said)
             self.assertIn("no loss above 2 points: not met", said)
-            self.assertIn("'refused': 24", said)
+            self.assertIn("writes {'passed': 24, 'refused': 24};", said)  # without the try that the benchmark threw away
             self.assertIn("24 conversations with a write that was refused, answered or delayed", said)
             # The same on both sides shows no loss, and cannot exclude one either.
             same = self.run_of(folder, "same", {task: [1.0, 1.0] for task in tasks_}, record=True)
