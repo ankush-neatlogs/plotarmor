@@ -51,7 +51,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "ingest": BASE,
     "storage": BASE,
     "client": BASE,
-    "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts"},
+    "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts", "bench.graders"},
     "bench.graders": BASE | {"bench"},
 }  # fmt: skip
 # These put the parts together.
