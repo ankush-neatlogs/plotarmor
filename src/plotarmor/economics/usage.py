@@ -67,7 +67,9 @@ def _evaluate(
             calls.append(body)
             if body.model_call_id is not None:
                 by_model_id[body.model_call_id] = body.call_id
-            if saw_round_end and missing_call is None:
+            # A framework may run the calls of one turn one after another, so results come between.
+            asked = body.model_call_id is not None and any(body.model_call_id in turn.chose for turn in turns)
+            if saw_round_end and not asked and missing_call is None:
                 missing_call = body.call_id
         elif isinstance(body, ShieldDecision):
             decisions[body.call_id] = body

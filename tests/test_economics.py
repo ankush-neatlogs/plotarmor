@@ -307,6 +307,19 @@ class UsageEventsTest(unittest.TestCase):
         )
         self.assertIsNone(usage_problem(events, table_at_start()))
 
+    def test_calls_of_one_turn_that_run_one_after_another_are_known(self) -> None:
+        events = events_of(
+            model_usage("u1", "synthetic-model-small", chose=("m1", "m2"), input_tokens=1000, output_tokens=0),
+            tool_call("call-1", model_call_id="m1"),
+            tool_result("call-1"),
+            tool_call("call-2", model_call_id="m2"),
+            tool_result("call-2"),
+        )
+        self.assertIsNone(usage_problem(events, table_at_start()))
+        items = usage_from_events(events, table_at_start())
+        assert items is not None
+        self.assertEqual(sum(item.cost_microusd for item in items), 2000)
+
     def test_missing_model_turn_after_result_or_message_is_unknown(self) -> None:
         two_rounds = events_of(
             model_usage(

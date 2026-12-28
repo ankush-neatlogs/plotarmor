@@ -37,7 +37,7 @@ If the schema must store the date, the contract owner must add an optional field
 - One `tool` item for each call that ran, with id `tool-<call_id>` and its tool call price.
 - A call that the Shield answered or refused has no tool item.
 - One model turn may ask for several tool calls at once. Those calls share that turn and need no other usage item.
-- When a run has model usage at all, every round needs it. A tool call that comes after a tool result or a message, with no model usage event in between, means that a model turn is missing. The cost of that run is unknown, and `usage_problem` names the call.
+- When a run has model usage at all, every round needs it. A tool call that comes after a tool result or a message, with no model usage event in between, means that a model turn is missing, unless an earlier turn names that call in `chose`: a framework may run the calls of one turn one after another. The cost of that run is unknown, and `usage_problem` names the call.
 - A lost event (`run_ended.lost_events > 0`) or a gap in the event sequence numbers also makes the cost unknown. `usage_problem` states the reason.
 - If there is no model turn or any item has an unknown price, the function returns `None`. A total with a missing part is unknown.
 
