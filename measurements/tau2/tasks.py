@@ -23,6 +23,7 @@ from typing import Any
 from measurements.tau2 import declarations
 from plotarmor.stats import independent_values_for_mean_precision
 
+COMMIT = "9daa383b5fe51615248e320759c86a9e100ba5fa"
 SEED = 20261228
 JUDGED = {"NL_ASSERTION": "nl_assertions", "COMMUNICATE": "communicate_info"}
 

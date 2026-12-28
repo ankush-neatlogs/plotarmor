@@ -33,8 +33,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from a
 from measurements.tau2 import replay, report, tasks  # noqa: E402
 from measurements.tau2.guard import put_in_front, sha256_of  # noqa: E402
 
-COMMIT = "9daa383b5fe51615248e320759c86a9e100ba5fa"
-RECORD = "plotarmor.jsonl"
+COMMIT = tasks.COMMIT
+RECORD = report.RECORD
 
 
 def main() -> int:
@@ -43,19 +43,35 @@ def main() -> int:
     parser.add_argument("--out", type=Path, help="a folder of ours for the runs. Nothing is written into the checkout")
     parser.add_argument("--guard", action="store_true", help="put PlotArmor in guard mode in front of the tools")
     parser.add_argument("--declarations", default="1", help="the version of what PlotArmor is told about the tools")
-    parser.add_argument("--chosen", nargs="?", type=float, const=1.0, metavar="SHARE", help="run the committed tasks of the domain, or this share from the front of its list")
+    parser.add_argument(
+        "--chosen",
+        nargs="?",
+        type=float,
+        const=1.0,
+        metavar="SHARE",
+        help="run the committed tasks of the domain, or this share from the front of its list",
+    )
     parser.add_argument("--tasks", action="store_true", help="check the committed tasks and say what they can show")
     parser.add_argument("--replay", choices=("expected", "published"), help="play calls again, without a model")
     parser.add_argument("--findings", type=Path, help="with --replay: write every finding to this file")
-    parser.add_argument("--compare", nargs="+", type=Path, metavar="FOLDER", help="finished runs in pairs: without guard, with guard")
-    ours, theirs = parser.parse_known_args()
+    parser.add_argument(
+        "--compare", nargs="+", type=Path, metavar="FOLDER", help="finished runs in pairs: without guard, with guard"
+    )
+    # An optional share must not consume the benchmark's subcommand.
+    args = sys.argv[1:]
+    if "--chosen" in args:
+        index = args.index("--chosen")
+        if args[index + 1 : index + 2] == ["run"]:
+            args[index] = "--chosen=1"
+    ours, theirs = parser.parse_known_args(args)
     repo = checked(ours.repo)
     if ours.tasks:
         print(tasks.report(repo))
         return 0
     if ours.compare:
-        print(report.compare(ours.compare))
-        return 0
+        result = report.compare(ours.compare)
+        print(result)
+        return int(result.startswith("NOT COMPARED"))
     declared = declarations(ours.declarations)
     if ours.replay:
         result = replay.play(load(repo, None), getattr(replay, ours.replay)(repo), declared)
@@ -65,7 +81,7 @@ def main() -> int:
         return 0
     if ours.out is None or theirs[:1] != ["run"]:
         parser.error("a run needs --out FOLDER and then `run` with the options of the benchmark")
-    if ours.chosen:
+    if ours.chosen is not None:
         theirs += ["--task-ids", *tasks.front(_option(theirs, "--domain"), ours.chosen)]
     record = keep_apart(ours.out, _option(theirs, "--save-to"), ours.guard)
     tau2 = load(repo, ours.out)

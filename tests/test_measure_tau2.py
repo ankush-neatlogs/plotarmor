@@ -21,7 +21,7 @@ from typing import Any
 from unittest import mock
 
 from measurements.responses_bridge import Ledger
-from measurements.tau2 import declarations, declarations_2, gate, guard, report, tasks
+from measurements.tau2 import declarations, declarations_2, gate, guard, report, run, tasks
 from plotarmor.shield import sqlite as store_module
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
@@ -270,21 +270,83 @@ class TasksTest(unittest.TestCase):
         self.assertGreater(tasks.can_exclude(20, 4), 0.10)
 
 
+class CommandTest(unittest.TestCase):
+    def test_chosen_before_run_sends_the_committed_task_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            args = [
+                "run.py",
+                "--repo",
+                name,
+                "--out",
+                name,
+                "--chosen",
+                "run",
+                "--domain",
+                "retail",
+                "--save-to",
+                "sample",
+            ]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch.object(run, "checked", return_value=Path(name)),
+                mock.patch.object(run, "load", return_value=NS(main=lambda: None)),
+            ):
+                self.assertEqual(run.main(), 0)
+                self.assertEqual(sys.argv[1:], [*args[6:], "--task-ids", *tasks.CHOSEN["retail"]])
+
+
 class ReportTest(unittest.TestCase):
-    def run_of(self, folder: Path, name: str, rewards: dict[str, list[float]], ended: str = "user_stop", record: bool = False) -> Path:
+    def run_of(
+        self, folder: Path, name: str, rewards: dict[str, list[float]], ended: str = "user_stop", record: bool = False
+    ) -> Path:
         runs = [
-            {"id": f"{task}-{trial}", "task_id": task, "trial": trial, "reward_info": {"reward": reward}, "termination_reason": ended, "duration": 60.0 + trial}
+            {
+                "id": f"{name}-{task}-{trial}",
+                "task_id": task,
+                "trial": trial,
+                "seed": 100 + trial,
+                "reward_info": {"reward": reward},
+                "termination_reason": ended,
+                "duration": 60.0 + trial,
+                "messages": [{"role": "assistant", "tool_calls": [{"name": "cancel_pending_order"}] * 2}],
+            }
             for task, found in rewards.items()
             for trial, reward in enumerate(found)
         ]
-        info = {"environment_info": {"domain_name": "retail"}, "agent_info": {"llm": "model"}}
+        info = {
+            "environment_info": {"domain_name": "retail"},
+            "agent_info": {"llm": "model"},
+            "user_info": {"llm": "user"},
+            "git_commit": run.COMMIT,
+            "num_trials": len(next(iter(rewards.values()))),
+        }
         (folder / name).mkdir()
-        (folder / name / "results.json").write_text(json.dumps({"info": info, "simulations": runs}))
+        results = {"info": info, "tasks": [{"id": task} for task in rewards], "simulations": runs}
+        (folder / name / "results.json").write_text(json.dumps(results))
         if record:
-            call = {"tool": "t", "did": "passed", "decision": "run", "waited_s": 0, "added_ms": 20.0}
-            about = {"declarations": "2", "declarations_sha256": "a" * 64, "commit": "b" * 40, "waited_s": 0}
-            lines = [{**about, "simulation": run["id"], "calls": [call, {**call, "did": "refused", "decision": "refuse_conflict"}]} for run in runs]
-            lines.append({**about, "simulation": "thrown away and made again", "calls": [{**call, "did": "answered", "decision": "replay"}]})
+            call = {"tool": "cancel_pending_order", "did": "passed", "decision": "run", "waited_s": 0, "added_ms": 20.0}
+            about = {
+                "declarations": "2",
+                "declarations_sha256": FROZEN[declarations_2],
+                "commit": "b" * 40,
+                "waited_s": 0,
+            }
+            lines = [
+                {
+                    **about,
+                    "simulation": r["id"],
+                    "task": r["task_id"],
+                    "calls": [call, {**call, "did": "refused", "decision": "refuse_conflict"}],
+                }
+                for r in runs
+            ]
+            lines.append(
+                {
+                    **about,
+                    "simulation": "thrown away and made again",
+                    "calls": [{**call, "did": "answered", "decision": "replay"}],
+                }
+            )
             (folder / name / "plotarmor.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
         return folder / name
 
@@ -294,17 +356,78 @@ class ReportTest(unittest.TestCase):
             tasks_ = [str(number) for number in range(12)]
             raw = self.run_of(folder, "raw", {task: [1.0, 1.0] for task in tasks_})
             # Six tasks fail once with guard: a loss of 25 points, in 12 tasks.
-            lost = self.run_of(folder, "guard", {task: [1.0, 0.0 if int(task) < 6 else 1.0] for task in tasks_}, record=True)
+            lost = self.run_of(
+                folder, "guard", {task: [1.0, 0.0 if int(task) < 6 else 1.0] for task in tasks_}, record=True
+            )
             said = report.compare([raw, lost])
             self.assertIn("without guard: 24 conversations of 12 tasks, 100.0% succeeded", said)
             self.assertIn("success with guard minus without: -25.0 points", said)
             self.assertIn("over 12 tasks", said)
             self.assertIn("no loss above 2 points: not met", said)
-            self.assertIn("writes {'passed': 24, 'refused': 24};", said)  # without the try that the benchmark threw away
+            self.assertIn(
+                "writes {'passed': 24, 'refused': 24};", said
+            )  # without the try that the benchmark threw away
             self.assertIn("24 conversations with a write that was refused, answered or delayed", said)
             # The same on both sides shows no loss, and cannot exclude one either.
             same = self.run_of(folder, "same", {task: [1.0, 1.0] for task in tasks_}, record=True)
             self.assertIn("no loss above 2 points: cannot tell", report.compare([raw, same]))
+
+    def test_no_result_for_missing_rewards_or_incomplete_or_conflicting_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            rewards = {str(n): [1.0, 0.0] for n in range(8)}
+            raw = self.run_of(folder, "raw", rewards)
+            guarded = self.run_of(folder, "guard", rewards, record=True)
+            originals = {p: (p / "results.json").read_text() for p in (raw, guarded)}
+            for problem in ("reward", "both short", "seed", "user", "duplicate", "task", "same arm", "duration"):
+                with self.subTest(problem=problem):
+                    for path in (raw, guarded):
+                        file = path / "results.json"
+                        result = json.loads(originals[path])
+                        sims = result["simulations"]
+                        if problem == "both short":
+                            sims[:] = [s for s in sims if s["trial"] == 0]
+                        elif path == raw:
+                            if problem == "reward":
+                                sims[0]["reward_info"] = None
+                            elif problem == "duration":
+                                sims[0]["duration"] = None
+                            elif problem == "seed":
+                                sims[0]["seed"] += 1
+                            elif problem == "user":
+                                result["info"]["user_info"]["llm"] = "another"
+                            elif problem == "duplicate":
+                                sims[-1] = sims[0]
+                            elif problem == "task":
+                                result["tasks"].pop()
+                        file.write_text(json.dumps(result))
+                    said = report.compare([guarded if problem == "same arm" else raw, guarded])
+                    self.assertIn("NOT COMPARED", said)
+                    self.assertNotIn("points", said)
+
+    def test_guard_records_must_match_each_kept_conversation_once(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            raw = self.run_of(folder, "raw", {"1": [1.0, 0.0]})
+            guarded = self.run_of(folder, "guard", {"1": [1.0, 0.0]}, record=True)
+            path = guarded / "plotarmor.jsonl"
+            lines = path.read_text().splitlines()
+            path.unlink()
+            self.assertIn("NOT COMPARED", report.compare([raw, guarded]))
+            for records in (lines[1:], lines + lines[:1], []):
+                path.write_text("\n".join(records))
+                self.assertIn("NOT COMPARED", report.compare([raw, guarded]))
+            for key, wrong in (
+                ("task", "other"),
+                ("calls", []),
+                ("declarations_sha256", "0" * 64),
+                ("commit", "a" * 40),
+                ("waited_s", -1),
+            ):
+                with self.subTest(field=key):
+                    changed = dict(json.loads(lines[0]), **{key: wrong})
+                    path.write_text("\n".join([json.dumps(changed), *lines[1:]]))
+                    self.assertIn("NOT COMPARED", report.compare([raw, guarded]))
 
     def test_a_conversation_that_the_provider_broke_is_not_a_failure(self) -> None:
         with tempfile.TemporaryDirectory() as name:

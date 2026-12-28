@@ -19,7 +19,7 @@ $PY $RUN --repo $BENCH --replay expected            # no model: the actions that
 $PY $RUN --repo $BENCH --replay published --declarations 2 --findings findings.json
 ```
 
-A run with a model costs money. Only the coordinator starts one, through the gate:
+**Do not start a paid run until the request limits pass independent review (BENCH-093).** Only the coordinator starts a run with a model. The example uses the gate:
 
 ```sh
 M=openrouter/deepseek/deepseek-v4.1-flash-1214
@@ -30,7 +30,8 @@ OPENROUTER_API_KEY=... $PY $PA/measurements/tau2/gate.py --ledgers $RUNS/ledgers
 
 - With guard: add `--guard --declarations 2` before `run`, and take another name for `--save-to`. The runner refuses to put runs with and without PlotArmor into one folder.
 - `--chosen` runs the committed tasks of the domain, `--chosen 0.66` that share from the front of each list. Everything after `run` is an option of `tau2 run`.
-- `$PY $RUN --repo $BENCH --compare RAW_FOLDER GUARD_FOLDER ...` gives the difference in success with its interval, what guard did and the added time. The folders are in `$RUNS/simulations/`.
+- `$PY $RUN --repo $BENCH --compare RAW_FOLDER GUARD_FOLDER ...` compares success and reports guard actions and added time. The folders are in `$RUNS/simulations/`. Give one pair per domain.
+- The report checks all tasks and trials in each saved plan. It requires matching settings and seeds. Each conversation needs a database reward. Each guarded conversation needs one record with the same write calls. If evidence is missing or conflicts, the command prints `NOT COMPARED` and exits with status 1. Check the folders before you retry.
 - For GPT-6.3 Astra: `--cap astra=150 --responses-url http://127.0.0.1:18765/v1`, `OPENAI_API_KEY`, `--agent-llm openai/gpt-6.3-astra --agent-llm-args '{}'`. The Responses API takes no temperature, and the benchmark sends 0.0 unless it is told otherwise.
 
 ## The tasks, and what they can show
