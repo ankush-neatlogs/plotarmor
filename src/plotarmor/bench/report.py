@@ -27,6 +27,7 @@ from typing import Any
 
 from plotarmor.bench import gates, html, metrics
 from plotarmor.bench.bundle import BundleError
+from plotarmor.contract import MAX_INT
 from plotarmor.schema import Subject
 
 SCHEMA = "plotarmor.bench-report/v1"
@@ -424,7 +425,7 @@ def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int
     parsed = _scenario_id_version(scenario_key)
     if parsed is not None:
         name, version = parsed
-        if scenario_part not in (scenario_key, name, f"{name}-v{version}"):
+        if scenario_part != f"{name}-v{version}":
             problems.append(f"the trial_id {trial_id} does not match scenario {scenario_key}")
     if agent_part != agent:
         problems.append(f"the trial_id {trial_id} does not match agent {agent}")
@@ -448,7 +449,10 @@ def _scenario_id_version(key: str) -> tuple[str, int] | None:
         return None
     if re.fullmatch(r"[1-9][0-9]*", version) is None:
         return None
-    return name, int(version)
+    number = int(version)
+    if number > MAX_INT:
+        return None
+    return name, number
 
 
 def _not_assessed(judged: Mapping[str, Any], problems: Sequence[str]) -> dict[str, Any]:

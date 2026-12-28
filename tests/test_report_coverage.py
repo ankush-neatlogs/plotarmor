@@ -188,6 +188,14 @@ class ValidEvidence(unittest.TestCase):
         built, _ = self.build(given, records)
         self.assertEqual(built["verdict"]["result"], "WARN")
 
+    def test_a_scenario_id_that_resembles_a_version_still_matches_its_trial_ids(self) -> None:
+        given = manifest()
+        given["scenarios"][0]["key"] = "synthetic-v1@2"
+        records = [record(subject, repeat, scenario="synthetic-v1@2") for subject in ("raw", "guard", "full") for repeat in (1, 2)]
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+        self.assertTrue(any(gate["status"] == "passed" for gate in built["gates"]))
+
 
 class ScenarioIdentityAndHashes(unittest.TestCase):
     def build(self, given: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -264,6 +272,26 @@ class ScenarioIdentityAndHashes(unittest.TestCase):
             item["scenario"] = " @1"
         built = self.build(given, records)
         self.assertIn("id and a version", built["verdict"]["why"])
+
+    def test_a_scenario_version_above_the_contract_limit_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        version = 9007199254740992
+        key = f"synthetic@{version}"
+        given["scenarios"][0]["key"] = key
+        for item in records:
+            item["scenario"] = key
+            item["trial_id"] = f"synthetic-v{version}/{AGENT}/r{item['repeat']}/{item['subject']}"
+            item["bundle"] = f"trials/{item['trial_id']}"
+        built = self.build(given, records)
+        self.assertIn("version", built["verdict"]["why"])
+
+    def test_a_versioned_scenario_key_does_not_accept_an_earlier_trial_id(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["key"] = "synthetic-v1@2"
+        for item in records:
+            item["scenario"] = "synthetic-v1@2"
+        built = self.build(given, records)
+        self.assertIn("scenario", built["verdict"]["why"])
 
 
 class PlannedOutcomesAndIdentities(unittest.TestCase):
