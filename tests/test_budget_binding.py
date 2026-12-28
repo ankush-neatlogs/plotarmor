@@ -1,0 +1,110 @@
+"""BENCH-093: the saved run owns the choice of ledger, including after a crash."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from measurements.responses_bridge import CapReached, Ledger, bind_run
+
+
+class BudgetBindingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.run = self.root / "run"
+
+    def ledger(self, name: str = "spent", model: str = "test", cap: float = 2) -> Ledger:
+        return Ledger(self.root / name, cap, 0, 1_000_000, 1, model=model)
+
+    def test_resume_requires_the_complete_original_set_before_any_request(self) -> None:
+        bind_run(self.run, [self.ledger(), self.ledger("second", "user")])
+        bind_run(self.run, [self.ledger("second", "user"), self.ledger()])
+        for other in (self.ledger("new"), self.ledger(model="other"), self.ledger(cap=10)):
+            with self.assertRaises(CapReached):
+                bind_run(self.run, [other, self.ledger("second", "user")])
+        with self.assertRaises(CapReached):
+            bind_run(self.run, [self.ledger()])
+
+    def test_old_output_is_not_adopted_by_a_new_budget(self) -> None:
+        self.run.mkdir()
+        (self.run / "partial").touch()
+        with self.assertRaises(CapReached):
+            bind_run(self.run, [self.ledger()])
+        self.assertEqual(list(self.run.iterdir()), [self.run / "partial"])
+
+    def test_replacing_or_truncating_the_file_cannot_reset_the_budget(self) -> None:
+        ledger = self.ledger()
+        bind_run(self.run, [ledger])
+        ledger.hold(1)
+        file = self.root / "spent"
+        file.write_bytes(b"")
+        with self.assertRaises(CapReached):
+            bind_run(self.run, [self.ledger()])
+        file.rename(self.root / "old")
+        with self.assertRaises(CapReached):
+            ledger.hold(1)
+
+    def test_original_ledger_survives_process_exit_before_settlement(self) -> None:
+        program = """
+import os, sys
+from pathlib import Path
+from measurements.responses_bridge import Ledger, bind_run
+p = Path(sys.argv[1])
+ledger = Ledger(p / 'spent', 2, 0, 1_000_000, 1, model='test')
+bind_run(p / 'run', [ledger])
+ledger.hold(0)
+os._exit(0)
+"""
+        subprocess.run([sys.executable, "-c", program, str(self.root)], timeout=30, check=True)
+        with self.assertRaises(CapReached):
+            bind_run(self.run, [self.ledger("new")])
+        restarted = self.ledger()
+        bind_run(self.run, [restarted])
+        restarted.hold(0)
+        with self.assertRaises(CapReached):
+            restarted.hold(0)
+
+    def test_two_processes_cannot_choose_different_ledgers_for_one_run(self) -> None:
+        program = """
+import sys
+from pathlib import Path
+from measurements.responses_bridge import CapReached, Ledger, bind_run
+p = Path(sys.argv[1])
+ledger = Ledger(p / sys.argv[2], 2, 0, 1_000_000, 1, model='test')
+try:
+    bind_run(p / 'run', [ledger])
+    ledger.hold(0)
+    print("held")
+except CapReached:
+    print("refused")
+"""
+        children = [
+            subprocess.Popen([sys.executable, "-c", program, str(self.root), name], text=True, stdout=subprocess.PIPE)
+            for name in ("left", "right")
+        ]
+        try:
+            answers = [child.communicate(timeout=30)[0].strip() for child in children]
+            self.assertEqual(sorted(answers), ["held", "refused"])
+            self.assertEqual([p.returncode for p in children], [0, 0])
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+
+    def test_known_overrun_is_retained_and_halts_after_restart(self) -> None:
+        ledger = self.ledger()
+        bind_run(self.run, [ledger])
+        ticket = ledger.hold(0)
+        answer = SimpleNamespace(usage=SimpleNamespace(input_tokens=0, output_tokens=2))
+        with self.assertRaises(CapReached):
+            ledger.settle(ticket, answer)
+        self.assertEqual(ledger.spent, 2)
+        with self.assertRaises(CapReached):
+            self.ledger().hold(0)
