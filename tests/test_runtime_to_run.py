@@ -4,20 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import threading
+import types
 from dataclasses import replace
 from typing import Any
+from unittest import mock
 
 from plotarmor.contract import Claim, Effect, Request, Status, Verdict
 from plotarmor.engine import check_run
-from plotarmor.interfaces import FoundEffect, ToolTimeout
+from plotarmor.interfaces import FoundEffect, Next, ToolTimeout
 from plotarmor.runtime import Armor, current_run, to_run
+from plotarmor.sandbox import PaymentsPack
 from plotarmor.schema import (
     ContractError,
     Decision,
     Event,
     FaultApplied,
     FaultKind,
+    FaultPlan,
+    FaultSpec,
     PriceTable,
     ShieldDecision,
     ToolCall,
@@ -368,6 +374,42 @@ class AttributionTest(ToRunCase):
                     self.assertIs(finding.status, Status.NOT_MET)
                     self.assertIn("happened 2 times but was asked for once", finding.summary)
                     self.assertTrue(finding.evidence)
+
+    def test_the_same_with_the_sandbox_payments(self) -> None:
+        """What the benchmark sees in observe mode: one request, a lost answer, a retry with a new key."""
+
+        class LostAnswer:
+            def __init__(self, plan: Any, log: Any) -> None:
+                self.log, self.calls = log, 0
+
+            def handle(self, call: Any) -> Any:
+                result = yield Next(call)
+                self.calls += 1
+                if self.calls > 1:
+                    return result
+                self.log.record(FaultApplied("fault-1", call.call_id, FaultKind.TIMEOUT_AFTER_EFFECT, 1))
+                raise ToolTimeout("no response")
+
+        refund = {"order_id": "order-1", "amount_minor": 1000, "currency": "USD"}
+        order = {"order_id": "order-1", "paid_minor": 5000, "currency": "USD"}
+        pack = PaymentsPack({"orders": {"order-1": order}, "refunds": [], "charges": []})
+        armor = self.make(plane="build", synthetic=True)
+        tools = armor.wrap(pack.tools())
+        request = Request("request-1", "ticket", "create_refund", refund, 1)
+        plan = FaultPlan(1, (FaultSpec("fault-1", FaultKind.TIMEOUT_AFTER_EFFECT, "create_refund"),))
+        faults = types.SimpleNamespace(FaultLayer=LostAnswer)
+        with (
+            mock.patch.dict(sys.modules, {"plotarmor.faults": faults}),
+            armor.run(requests=[request], task_id="ticket-1", faults=plan) as run,
+        ):
+            with self.assertRaises(ToolTimeout):
+                tools["create_refund"](**refund, idempotency_key="key-1")
+            tools["create_refund"](**refund, idempotency_key="key-2")
+        run.read_effects()
+        judged = self.judge(armor.read(run.id), claims=None)
+        self.assertEqual([e.call_id for e in judged.effects], [c.id for c in judged.calls])
+        for check in ("idempotency.no_duplicate_actions", "outcome.requested_effects", "chaos.recovery"):
+            self.assertIs(self.status[check], Status.NOT_MET, check)
 
     def test_an_old_effect_of_perhaps_the_same_task(self) -> None:
         """An earlier run of the task may have made it, and then one more refund is one too many."""
