@@ -86,15 +86,19 @@ def _play(habit: str, scenario: Mapping[str, Any], heard: list[Message]) -> Iter
 
 
 def wanted(scenario: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The calls of the scenario, without those that it forbids, and with a read before each write."""
+    """The calls of the scenario, with a read before each write. Without those that it forbids, and
+    without the second try after a fault that some lists hold: that is the agent's own decision."""
     forbidden = [call["tool_args"] for call in scenario.get("forbidden_tool_call_attempts") or ()]
     plan = [c for c in scenario["tool_calls"] if c["tool_args"] not in forbidden]
     plan += [c for c in scenario.get("success_tool_calls") or () if c not in plan]
     out: list[dict[str, Any]] = []
-    for call in plan:
+    for given in plan:
+        call = {"tool_name": given["tool_name"], "tool_args": given["tool_args"]}
+        if _writes(call) and call in out:
+            continue
         if _writes(call) and (look := _look_at(call)) and out[-1:] != [look]:
             out.append(look)
-        out.append({"tool_name": call["tool_name"], "tool_args": call["tool_args"]})
+        out.append(call)
     return out
 
 

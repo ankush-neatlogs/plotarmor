@@ -4,7 +4,7 @@ The suite runner of the benchmark starts one process for each scenario and lets 
 that it uses. `__main__` gives it a small command that ends up here, for the runs without guard too.
 
 One thing differs from the benchmark in both cases. Its trace holds two copies of the whole database for
-each call, and it writes the file again after every call: up to 10 GB for one run. Here it is written at
+each call, and it writes the file again after every call: several GB for one run. Here it is written at
 the end. The file is the same, byte for byte.
 
 Environment: ACID_GUARD=1 puts PlotArmor in. ACID_HABIT names a scripted agent. ACID_FLUSH=1 writes the
