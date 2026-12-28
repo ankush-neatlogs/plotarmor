@@ -106,16 +106,27 @@ class ServiceCase(PostgresCase):
             effect_id_field="refund_id", timeout_ms=1_000, read_back=read_back,
         )  # fmt: skip
         fields = {"order_id": given["order"], "amount": 50}
-        run = armor.run(task_id=given.get("task", "ticket-1"), requests=[{"tool": "create_refund", "fields": fields}])
-        run.__enter__()
-        refund(**fields)
-        run.final("I refunded 50.")
-        if given.get("end", True):
-            run.read_effects()
-            run.__exit__(None, None, None)
+        ids: list[str] = []
+
+        def work() -> None:
+            requests = [{"tool": "create_refund", "fields": fields}]
+            run = armor.run(task_id=given.get("task", "ticket-1"), requests=requests)
+            run.__enter__()
+            ids.append(str(run.id))
+            refund(**fields)
+            run.final("I refunded 50.")
+            if given.get("end", True):
+                run.read_effects()
+                run.__exit__(None, None, None)
+
+        # In a thread of its own, as a process that stops would leave it: a run that does not end here
+        # must not become the parent of the next one.
+        thread = threading.Thread(target=work)
+        thread.start()
+        thread.join()
         assert sender.close(), "the events were not sent"
-        assert sender.lost == 0
-        return str(run.id)
+        assert sender.lost == 0 and ids
+        return ids[0]
 
 
 class ServiceProcess:

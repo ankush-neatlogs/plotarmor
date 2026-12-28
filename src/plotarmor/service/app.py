@@ -17,6 +17,7 @@ from fastapi import Body, Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from plotarmor.contract import ContractError
 from plotarmor.interfaces import Conflict
@@ -139,6 +140,51 @@ def page_of(limit: int, cursor: str | None) -> tuple[int, str | None]:
     return min(limit, MOST), cursor
 
 
+class _Outside:
+    """Around the whole app: what must hold for every request, whatever the app does with it.
+
+    - A body of more than `most` bytes is refused: at once if the request says so, and else as soon as
+      that much has arrived. So no request makes the service hold more than that.
+    - A failure that nothing else handles is answered here and logged by its kind. It does not go on to
+      the server, which would log its message, and that can hold what was sent.
+    """
+
+    def __init__(self, app: ASGIApp, most: int) -> None:
+        self.app, self.most = app, most
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        too_large = Refused(413, "too_large", f"The request is larger than {self.most} bytes. Send less at once.")
+        said = dict(scope["headers"]).get(b"content-length", b"0")
+        if not said.isdigit() or int(said) > self.most:
+            await _error(too_large.status, too_large.code, too_large.message)(scope, receive, send)
+            return
+        seen, answered = 0, False
+
+        async def limited() -> Message:
+            nonlocal seen
+            message = await receive()
+            seen += len(message.get("body", b""))
+            if seen > self.most:
+                raise too_large  # the app is reading the body, so it has not answered yet
+            return message
+
+        async def sending(message: Message) -> None:
+            nonlocal answered
+            answered = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited, sending)
+        except Exception as exc:  # noqa: BLE001 - see above
+            logger.error("%s %s failed with %s", scope["method"], scope["path"], type(exc).__name__)
+            if not answered:
+                failed = _error(500, "failed", "The service failed. Its log has the kind of the failure.")
+                await failed(scope, receive, send)
+
+
 def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> FastAPI:
     """The API over one database. The caller has migrated it, and closes it."""
     actions = PostgresActionStore(database)
@@ -150,10 +196,10 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
-        max_body_size=max_body_bytes,
         telemetry={"tracing": False, "logs": False, "metrics": False},
     )
     app.state.database = database
+    app.add_middleware(_Outside, most=max_body_bytes)
 
     # --- Errors ---
 
@@ -185,16 +231,9 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         known = {
             404: ("not_found", "There is no such address."),
             405: ("not_allowed", "This address does not take this method."),
-            413: ("too_large", f"The request is larger than {max_body_bytes} bytes. Send less at once."),
         }
         code, message = known.get(exc.status_code, ("refused", "The service refused the request."))
         return _error(exc.status_code, code, message)
-
-    @app.exception_handler(Exception)
-    def failed(request: Request, exc: Exception) -> JSONResponse:
-        # The message of an unknown error can hold what was sent, so only its kind is logged.
-        logger.error("%s %s failed with %s", request.method, request.url.path, type(exc).__name__)
-        return _error(500, "failed", "The service failed. Its log has the kind of the failure.")
 
     # --- The key ---
 

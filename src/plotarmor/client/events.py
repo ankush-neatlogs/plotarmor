@@ -46,6 +46,7 @@ class EventSender:
         self._waiting: dict[Run, None] = {}  # in the order in which they came
         self._sent: dict[Run, int] = {}
         self._busy = False
+        self._hurry = 0  # how many are waiting in `flush`
         self._closed = False
         self._pid = 0
         self.lost = 0
@@ -71,8 +72,12 @@ class EventSender:
     def flush(self, timeout: float = 10.0) -> bool:
         """Wait until every event is sent. False if that took longer than `timeout` seconds."""
         with self._lock:
+            self._hurry += 1
             self._lock.notify_all()
-            return self._lock.wait_for(lambda: not self._waiting and not self._busy, timeout)
+            try:
+                return self._lock.wait_for(lambda: not self._waiting and not self._busy, timeout)
+            finally:
+                self._hurry -= 1
 
     def close(self, timeout: float = 10.0) -> bool:
         """Send what is left and stop the thread. False if not all of it could be sent in time."""
@@ -99,32 +104,35 @@ class EventSender:
         wait = self._every
         while True:
             with self._lock:
-                self._lock.wait_for(lambda: self._closed or bool(self._waiting), None)
-                if self._closed and not self._waiting:
+                self._lock.wait_for(lambda: self._closed or bool(self._waiting))
+                if not self._waiting:
                     return
-                run = next(iter(self._waiting))
-                del self._waiting[run]
+                # Let more events come, so that they leave together. Whoever flushes does not wait for it.
+                self._lock.wait_for(lambda: self._closed or self._hurry > 0, self._every)
+                runs = list(self._waiting)
+                self._waiting.clear()
                 self._busy = True
-            try:
-                self._send(run)
-                failed = False
-            except ServiceError as exc:
-                failed = True
-                if wait == self._every:
-                    logger.warning("PlotArmor cannot send events, and tries again: %s", exc)
-            except Exception as exc:  # noqa: BLE001 - the thread must go on for the other runs
-                failed = False
-                logger.warning("PlotArmor cannot send the events of a run: %s", type(exc).__name__)
+            unsent: list[Run] = []
+            for number, run in enumerate(runs):
+                try:
+                    self._send(run)
+                except ServiceError as exc:
+                    unsent = runs[number:]  # the service is not there for the others either
+                    if wait == self._every:
+                        logger.warning("PlotArmor cannot send events, and tries again: %s", exc)
+                    break
+                except Exception as exc:  # noqa: BLE001 - the thread must go on for the other runs
+                    logger.warning("PlotArmor cannot send the events of a run: %s", type(exc).__name__)
             with self._lock:
                 self._busy = False
-                if failed:
+                for run in unsent:
                     self._waiting.setdefault(run)
                 self._lock.notify_all()
-                if self._closed:
-                    return
-                wait = min(wait * 2, LONGEST_WAIT) if failed else self._every
-                if failed:
-                    self._lock.wait_for(lambda: self._closed, wait)
+                wait = min(wait * 2, LONGEST_WAIT) if unsent else self._every
+                if unsent:
+                    closed: bool = self._lock.wait_for(lambda: self._closed, wait)
+                    if closed:
+                        return
 
     def _send(self, run: Run) -> None:
         """Send what the service does not have of a run. Raises ServiceError if it did not take it now."""
