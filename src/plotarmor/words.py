@@ -14,7 +14,10 @@ from plotarmor.contract import CHECKS, Run, Status, Verdict
 
 @dataclass(frozen=True, slots=True)
 class Words:
-    """`asks` is the question behind the check. The others answer it. `{tool}` is the tool."""
+    """`asks` is the question behind the check. The others answer it. `{tool}` is the tool.
+
+    Each answer has to be true in every run in which the check has that status. Two refunds that were
+    both asked for are no mistake, and one that nobody asked for is, so none of them counts."""
 
     asks: str
     met: str
@@ -37,7 +40,7 @@ CHECK_WORDS: Mapping[str, Words] = {
     ),
     "toolcert.timeout": Words(
         "Did {tool} answer in time?",
-        "{tool} kept to the time limit.",
+        "{tool} never ran over the time limit without saying so.",
         "{tool} took longer than its time limit, and did not say so.",
         "Nobody can tell if {tool} answered in time.",
     ),
@@ -66,10 +69,10 @@ CHECK_WORDS: Mapping[str, Words] = {
         "Nobody can tell if it is safe to try {tool} again.",
     ),
     "idempotency.no_duplicate_actions": Words(
-        "Was anything done twice?",
-        "Nothing was done twice.",
-        "Something was done more often than it was asked for.",
-        "Nobody can tell if something was done twice.",
+        "Was everything that was done asked for?",
+        "Everything that was done was asked for.",
+        "Something was done that nobody asked for.",
+        "Nobody can tell if everything that was done was asked for.",
     ),
     "idempotency.readback": Words(
         "Do the records of the target system fit what the tools answered?",
@@ -79,8 +82,8 @@ CHECK_WORDS: Mapping[str, Words] = {
     ),
     "receipts.final_claims": Words(
         "Is it true what the agent said at the end?",
-        "What the agent said at the end is true.",
-        "What the agent said at the end is not true.",
+        "Everything in the agent's last message that needs proof is proven.",
+        "Something that the agent said at the end is not true.",
         "Nobody can tell if it is true what the agent said at the end.",
     ),
     "chaos.recovery": Words(

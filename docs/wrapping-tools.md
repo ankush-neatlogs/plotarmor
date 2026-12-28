@@ -30,7 +30,7 @@ It prints `1 run_started`, `2 tool_call`, `3 tool_result`, `4 message` and `5 ru
 |---|---|---|
 | For | Your computer and tests: the build plane | A real agent: the production plane |
 | Records | In the folder `.plotarmor` | Where you say |
-| Memory of guard mode | Until the program ends | In the file that you give as `actions`. A second try after a restart is recognized too |
+| Memory of guard mode | Only for this program, until it ends. Two programs in one folder do not share it | In the file that you give as `actions`. A second try after a restart, or in another program with the same file, is recognized too |
 | Faults on purpose | Allowed | Refused |
 | Looks at the target system before a run | Yes, and waits for it | No, unless you ask for it with `read_before=True` |
 
@@ -62,7 +62,7 @@ def create_refund(order_id: str, amount: int, note: str = "") -> dict:
     return refunds[-1]
 ```
 
-**`read_back`** returns a list of records as dicts, each in the form in which the tool returned it. After a lost answer, the agent gets that record as the answer to its second try. If the tool returns something else, such as text, return a `FoundEffect` for each record, with `result` for what the tool would have returned. Without `result` the second try is refused, and the agent is told that the work was done:
+**`read_back`** returns a list of records as dicts, each in the form in which the tool returned it. After a lost answer, the agent gets that record as the answer to its second try, with all fields that you return. To keep internal ones from it, leave them out, or declare what the tool returns: with a `TypedDict` as its return type or an `output_schema`, the agent gets only those fields. If the tool returns something else, such as text, return a `FoundEffect` for each record, with `result` for what the tool would have returned. Without `result` the second try is refused, and the agent is told that the work was done:
 
 ```python
 from plotarmor.interfaces import FoundEffect
@@ -123,7 +123,7 @@ It prints `met`. `print(report)` shows the verdict, the reasons in plain words a
 | How the agent words what a tool did | `armor.check(run, says={...})`. Sentences about refunds, charges, emails and tickets of the sandbox tools [are known](receipts.md) | The same |
 | What it cost, and your limit | `run.usage("model", cost_usd=0.002)`, `armor.check(run, tool_cost_usd=0, max_cost_usd=0.05)` | Not known: WARN |
 
-A sentence in `says` fits only as a whole, so "I almost refunded 50 for order-1." is not read as a refund. Whatever is left over is not proven.
+A sentence in `says` must state plainly that the thing was done. One with "not", "will", "tried" or the like is refused, but only in English: in another language you have to take care yourself. It fits only as a whole, so "I almost refunded 50 for order-1." is not read as a refund. Whatever is left over is not proven.
 
 `armor.check` reads the target system back first. If a `read_back` is async, call `await run.aread_effects()` before it. `to_run(armor.read(run.id))` gives the run in the form of `plotarmor check`.
 

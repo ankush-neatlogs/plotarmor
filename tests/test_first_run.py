@@ -10,7 +10,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from plotarmor.contract import CHECKS, Status, Verdict
 from plotarmor.engine import check_run
@@ -96,6 +96,28 @@ class VerdictTest(FirstRunCase):
         # Nobody checked these reasons, so a reader has to see them.
         self.assertIn("send_voucher with a wrong login: It is a list in memory.", str(report))
         self.assertEqual(report.run.usage[0].cost_microusd, 2_000)
+
+    def test_the_words_follow_the_counts(self) -> None:
+        extra, wanted = "Something was done that nobody asked for.", "Everything that was done was asked for."
+        cases = [
+            (20, 1, [30], extra, "happened once, but no request covers it"),
+            (20, 2, [20, 20], wanted, "Exactly what was asked for happened."),
+            (20, 1, [20, 20], extra, "happened 2 times but was asked for once"),
+            (20, 1, [20], wanted, "Exactly what was asked for happened."),
+            (20, 1, [], wanted, "once, but it happened 0 times"),
+        ]
+        for asked, count, sent, headline, reason in cases:
+            with self.subTest(asked=asked, count=count, sent=sent):
+                self.vouchers.clear()
+                armor, send = self.shop("observe")
+                request = {**ASKED, "fields": {"customer_id": "customer-7", "amount": asked}, "count": count}
+                with armor.run(requests=[request]) as run:
+                    for amount in sent:
+                        send("customer-7", amount)
+                text = " ".join(str(armor.check(run)).split())
+                self.assertIn(headline, text)
+                self.assertIn(reason, text)
+                self.assertNotIn(({extra, wanted} - {headline}).pop(), text)
 
     def test_the_verdict_is_that_of_the_referee(self) -> None:
         armor, send = self.shop()
@@ -194,6 +216,32 @@ class SentenceTest(FirstRunCase):
     def test_a_rule_for_another_tool_accuses_nobody(self) -> None:
         """"I emailed" is known for the sandbox tool send_email, which this agent does not have."""
         self.assertIs(self.label("I emailed ana@example.com."), Status.NOT_ASSESSED)
+
+    def test_a_sentence_that_denies_it_is_refused(self) -> None:
+        """It would fit a message that says the opposite of the record, and count as proven."""
+        armor, send = self.shop()
+        said = "I did not send a voucher of 20 to customer-7."
+        run = self.run_agent(armor, send, said)
+        for start in ("I did not send", "I didn’t send", "I could not send", "Nothing: I sent", "I will send",
+                      "I tried to send", "I almost sent", "I refused to send", "I sent two times"):  # fmt: skip
+            says = {"send_voucher": f"{start} a voucher of {{amount}} to {{customer_id}}."}
+            with self.subTest(start), self.assertRaisesRegex(ValueError, "reports that it was done"):
+                armor.check(run, says=says)
+        self.assertIs(self.status(armor.check(run, says=SAYS), "receipts.final_claims"), Status.NOT_ASSESSED)
+
+    def test_what_a_tool_does_is_no_denial(self) -> None:
+        armor = self.local("observe")
+
+        def cancel_taxi(taxi_id: str) -> str:
+            return taxi_id
+
+        tool = armor.tool(cancel_taxi, side_effect="write", identity_fields="taxi_id", timeout_ms=5_000)
+        with armor.run() as run:
+            tool("taxi-1")
+            run.final("I cancelled taxi-1.")
+        armor.check(run, says={"cancel_taxi": "I cancelled {taxi_id}."})
+        with self.assertRaisesRegex(ValueError, "deny"):
+            armor.check(run, says={"cancel_taxi": "I have not cancelled {taxi_id}."})
 
     def test_a_sentence_that_cannot_work_is_refused(self) -> None:
         armor, send = self.shop()
@@ -362,6 +410,31 @@ class MistakeTest(FirstRunCase):
         with self.assertLogs("plotarmor", logging.WARNING) as logs, self.assertRaises(WriteRefused):
             self.run_agent(armor, send, faults=LOST)
         self.assertIn("result=what the tool returned", " ".join(logs.output))
+
+    def test_a_replay_holds_only_what_the_tool_declares_to_return(self) -> None:
+        Voucher = TypedDict("Voucher", {"voucher_id": str, "amount": int})
+
+        def send_voucher(customer_id: str, amount: int) -> Voucher:
+            self.send_voucher(customer_id, amount)["internal_note"] = "margin 80%"
+            return {"voucher_id": "voucher-1", "amount": amount}
+
+        send_voucher.__annotations__["return"] = Voucher
+        armor = self.local()
+        send = armor.tool(
+            send_voucher, side_effect="write", identity_fields="customer_id", timeout_ms=5_000,
+            effect_id_field="voucher_id", read_back=lambda who: self.vouchers,
+        )  # fmt: skip
+        with armor.run(faults=LOST):
+            with self.assertRaises(TimeoutError):
+                send("customer-7", 20)
+            self.assertEqual(send("customer-7", 20), {"voucher_id": "voucher-1", "amount": 20})
+
+    def test_a_damaged_event_file(self) -> None:
+        (self.folder / ".plotarmor").mkdir()
+        (self.folder / ".plotarmor" / "events.db").write_bytes(b"not a database " * 100)
+        (self.folder / ".plotarmor" / "events.db").chmod(0o600)
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "events.db is damaged.*Move it away"):
+            self.local()
 
     def test_a_tool_that_returns_text(self) -> None:
         """Its answer cannot be made from a record, and a dict in place of a text would surprise the agent."""

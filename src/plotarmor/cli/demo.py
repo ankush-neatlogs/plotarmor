@@ -613,7 +613,7 @@ def _reasons(row: Judged) -> list[str]:
         lines.append(f"{len(failed) - 1} more required checks fail too.")
     if not failed:
         met = [f.check for f in row.result.findings if f.required and f.status is Status.MET]
-        shown = (DUPLICATES, "outcome.requested_effects")
+        shown = ("outcome.requested_effects", "receipts.final_claims")
         said = [in_words(check, Status.MET) for check in shown if check in met]
         lines.append(" ".join([*said, f"All {len(met)} required checks are met."]))
     return lines

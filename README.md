@@ -43,14 +43,15 @@ PlotArmor demo: two refunds against one
   PASS: everything that must be right is proven. BLOCK: something is wrong or not proven.
 
   Observe mode only records. It stops nothing. Its verdict is BLOCK:
-    Something was done more often than it was asked for.
+    Something was done that nobody asked for.
     create_refund for order-100 (amount_minor 2000, currency USD) happened 2 times but was asked for
       once.
     Evidence, read back from the payment system: refund-1 by the 1st try, refund-2 by the 2nd try.
     3 more required checks fail too.
   Guard mode also stops a repeated refund. Its verdict is PASS:
     PlotArmor answered the 2nd try with refund-1, which the 1st try had made.
-    Nothing was done twice. Exactly what was asked for happened. All 13 required checks are met.
+    Exactly what was asked for happened. Everything in the agent's last message that needs proof is
+      proven. All 13 required checks are met.
 
   The proof holds. Each line was checked against the ledger and the recorded events:
     ok   The agent, its tools, the request, the orders and the lost answer were the same.
@@ -62,9 +63,9 @@ PlotArmor demo: two refunds against one
     ok   In guard mode the retry got the answer of the first refund. The refund tool ran only once.
     ok   In guard mode PlotArmor's verdict is PASS.
 
-  Evidence: /tmp/plotarmor-demo-i6kx0tgl
+  Evidence: /tmp/plotarmor-demo-0kc025ro
   Check it yourself:
-    .venv/bin/plotarmor check /tmp/plotarmor-demo-i6kx0tgl/observe/run.json
+    .venv/bin/plotarmor check /tmp/plotarmor-demo-0kc025ro/observe/run.json
   Everything here is synthetic: a scripted model and a fake payment system. No network, no key.
 ```
 

@@ -23,7 +23,7 @@ from plotarmor.contract import (
 )
 from plotarmor.engine import check_run
 from plotarmor.receipts import DEFAULT_RULES, PartKind, Reading, check_message, with_claims
-from plotarmor.receipts.reading import build
+from plotarmor.receipts.reading import build, doubt
 from plotarmor.runtime.referee import Gap, GapKind, find_gaps, to_run
 from plotarmor.runtime.runs import microusd
 from plotarmor.schema import (
@@ -195,6 +195,13 @@ class _Sentence:
                 f"says: the sentence for {tool} must name {{{'}, {'.join(lacks)}}}, or nobody can tell which "
                 "record it means"
             )
+        doubtful = _doubt(tool, " ".join(parts[0::2]))
+        if doubtful is not None:
+            raise ValueError(
+                f"says: {_quoted(text)} does not say plainly that {tool} did it. {doubtful} Give the sentence "
+                f"with which the agent reports that it was done. A message that fits is then compared with the "
+                "records, and counts as proven if the record is there"
+            )
         if len(set(names)) != len(names):
             raise ValueError(f"says: the sentence for {tool} names a field twice")
         self.tool = tool
@@ -214,6 +221,16 @@ class _Sentence:
         subject = {name: said[name] for name in self._identity}
         rest = {name: value for name, value in said.items() if name not in subject}
         return Claim("claim", self.tool, text, self.tool, subject, rest or subject)
+
+
+def _doubt(tool: str, words: str) -> str | None:
+    """Why this is no plain statement that something was done. What the tool itself does is no doubt:
+    `cancel_taxi` may say "cancelled"."""
+    own = [word for word in re.findall(r"[a-z]+", tool.lower()) if len(word) > 3]
+    kept = [w for w in words.split() if not any(re.sub(r"\W", "", w).lower().startswith(o[:5]) for o in own)]
+    if {"nothing", "nobody", "zero"} & set(re.findall(r"[a-z]+", words.lower())):
+        return "It may deny that anything was done."
+    return doubt(" ".join(kept))
 
 
 _TEXT = r"\S*[^\s.,;:!?]"

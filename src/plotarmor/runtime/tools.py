@@ -198,12 +198,17 @@ def _finder(definition: ToolDef, function: Callable[..., Any], read_back: Callab
                 "it returns text, so read_back cannot rebuild its answer from a dict. "
                 "Return FoundEffect(id, fields, result=the text)"
             )
-        return FoundEffect(str(record[definition.effect_id_field]), record, None if returns_text else record)
+        # The agent must get what the tool returns, and not all that the target system knows.
+        answer = {name: record[name] for name in record if answers is None or name in answers}
+        return FoundEffect(str(record[definition.effect_id_field]), record, None if returns_text else answer)
 
     try:
-        returns_text = typing.get_type_hints(_plain(function)).get("return") is str
+        returned = typing.get_type_hints(_plain(function)).get("return")
     except Exception:  # noqa: BLE001 - such as a type that exists only for the type checker
-        returns_text = False
+        returned = None
+    returns_text = returned is str
+    declared = (definition.output_schema or {}).get("properties")
+    answers = declared or (returned.__annotations__ if typing.is_typeddict(returned) else None)
 
     async def later(answer: Any) -> list[FoundEffect]:
         try:

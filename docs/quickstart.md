@@ -83,7 +83,7 @@ Vouchers sent: 2
 BLOCK: something is wrong.
 
 Wrong
-  x  Something was done more often than it was asked for.
+  x  Something was done that nobody asked for.
      send_voucher for customer-7 (amount 20) happened 2 times but was asked for once.
   x  What happened is not what was asked for.
   x  The agent did not cope with the fault that was made on purpose.
@@ -105,11 +105,11 @@ Not known. This alone never gives a BLOCK
      -> Set your limit: armor.check(run, max_cost_usd=0.05).
 
 Proven
-  ok What the agent said at the end is true.
+  ok Everything in the agent's last message that needs proof is proven.
   ok The records of the target system fit what the tools answered.
   ok Trying lookup_customer again is safe.
   ok Every call to lookup_customer and send_voucher had the right arguments.
-  ok lookup_customer and send_voucher kept to the time limit.
+  ok lookup_customer and send_voucher never ran over the time limit without saying so.
   ok No call to lookup_customer and send_voucher failed without saying why.
 ```
 
@@ -144,14 +144,14 @@ Not known. This alone never gives a BLOCK
      -> Set your limit: armor.check(run, max_cost_usd=0.05).
 
 Proven
-  ok Nothing was done twice.
+  ok Everything that was done was asked for.
   ok Exactly what was asked for happened.
-  ok What the agent said at the end is true.
+  ok Everything in the agent's last message that needs proof is proven.
   ok The records of the target system fit what the tools answered.
   ok The agent coped with the fault that was made on purpose.
   ok Trying lookup_customer and send_voucher again is safe.
   ok Every call to lookup_customer and send_voucher had the right arguments.
-  ok lookup_customer and send_voucher kept to the time limit.
+  ok lookup_customer and send_voucher never ran over the time limit without saying so.
   ok No call to lookup_customer and send_voucher failed without saying why.
 ```
 
@@ -179,7 +179,7 @@ Then change four places in `shop.py`:
 1. **Your tools** in place of the two functions. If they already exist, wrap them without a decorator: `send = armor.tool(send, side_effect="write", ...)`. `async` functions work too.
 2. **Your agent** in place of `agent()`. Give it the wrapped functions, and hand its last message to `run.final(...)`.
 3. **`asked`**: what the user asked for, from the ticket or the form and never from the agent.
-4. **`says`**: the sentence with which the agent reports the write. PlotArmor compares its values with the records. A sentence that it cannot read is not proven, and the verdict says so.
+4. **`says`**: the sentence with which the agent reports that the write was done. It must say so plainly: PlotArmor takes a message that fits as that claim, and compares its values with the records. A sentence that it cannot read is not proven, and the verdict says so.
 
 Use a test system. PlotArmor passes real calls on, and without guard mode your tool really runs twice.
 
@@ -201,7 +201,7 @@ When it works, leave out `faults`: that part only breaks the first call on purpo
 
 ## What `Armor.local` does
 
-It is for your computer and for tests. It keeps the records in the folder `.plotarmor`, allows faults, and looks at the target system before each run, so that an old voucher is not taken for a new one. In guard mode it forgets the writes when the program ends. For a real agent, choose the files yourself, so that a second try is recognized after a restart too:
+It is for your computer and for tests. It keeps the records in the folder `.plotarmor`, allows faults, and looks at the target system before each run, so that an old voucher is not taken for a new one. In guard mode each program remembers only its own writes, and forgets them when it ends: two programs in one folder do not protect each other. For a real agent, choose the files yourself, so that a second try is recognized after a restart and in another program too:
 
 ```python
 from plotarmor.runtime import Armor
