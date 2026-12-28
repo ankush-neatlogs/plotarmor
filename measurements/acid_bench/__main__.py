@@ -52,6 +52,7 @@ def main() -> None:
     run_.add_argument("--scenarios", nargs="+", help="only these, by their id")
     run_.add_argument("--cap-usd", type=float, help="stop before a request that could pass this, at list prices")
     run_.add_argument("--ledger", type=Path, help="what was spent. Runs with the same file share the cap")
+    run_.add_argument("--prices", type=float, nargs=2, metavar=("IN", "OUT"), help="for a model without them in models.json")
     run_.add_argument("--base-url", help="of the server that speaks the Responses API")
     show = commands.add_parser("report")
     show.add_argument("--bench", type=Path, required=True)
@@ -101,13 +102,14 @@ def _relay(args: argparse.Namespace, spec: Mapping[str, Any]) -> Iterator[Relay 
         yield None
         return
     key = os.environ.get("OPENAI_API_KEY", "")
-    if not key or args.cap_usd is None or spec["price_in"] is None or spec["price_out"] is None:
-        raise SystemExit("A model needs a key in OPENAI_API_KEY, --cap-usd, and its prices in models.json.")
+    price_in, price_out = args.prices or (spec["price_in"], spec["price_out"])
+    if not key or args.cap_usd is None or price_in is None or price_out is None:
+        raise SystemExit("A model needs a key in OPENAI_API_KEY, --cap-usd, and its prices in models.json or --prices.")
     ledger = Ledger(
         args.ledger or args.bench / "runs" / f"{args.model}.ledger.jsonl",
         args.cap_usd,
-        spec["price_in"],
-        spec["price_out"],
+        price_in,
+        price_out,
         spec["max_output"],
     )
     if spec["route"] == "openrouter":

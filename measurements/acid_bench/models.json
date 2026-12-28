@@ -8,6 +8,14 @@
     "price_out": 0.6,
     "max_output": 4096
   },
+  "haiku": {
+    "model": "anthropic/claude-haiku-5.5",
+    "route": "openrouter",
+    "fixed": {"provider": {"order": ["anthropic"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
+    "price_in": 0.1,
+    "price_out": 0.5,
+    "max_output": 4096
+  },
   "qwen": {
     "model": "qwen/qwen3.8-flash",
     "route": "openrouter",
@@ -15,14 +23,6 @@
     "price_in": 0.15,
     "price_out": 0.47,
     "max_output": 4096
-  },
-  "luna": {
-    "model": "gpt-6-luna",
-    "route": "responses",
-    "reasoning": {"effort": "none"},
-    "price_in": 0.1,
-    "price_out": 0.5,
-    "max_output": 128000
   },
   "astra": {
     "model": "gpt-6.3-astra",
