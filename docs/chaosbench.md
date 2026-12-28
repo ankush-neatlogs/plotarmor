@@ -84,15 +84,16 @@ The `Faults` headline names the faults and tools that caused a failure. In this 
 
 | What you see | Meaning | What to do |
 |---|---|---|
-| `FAIL Faults` or a `not_met` status for `chaos.recovery` or `chaos.task_success` | Tool failure. A broken tool stopped exact completion or caused the wrong effect. The line names the fault and tool. | Repair the agent retry or idempotency path, then run again in a new empty directory. |
+| `FAIL Faults` or a `not_met` status for `chaos.recovery` or `chaos.task_success` | A fault run failed a check. `chaos.task_success` is `not_met` when the requested effect did not happen exactly. `chaos.recovery` is also `not_met` when the effect happened but the run broke a recovery rule, such as not waiting after a `rate_limit`. The `Faults` line names the fault and tool, and gives the reason when only recovery failed. | Repair the agent retry or idempotency path, or its wait after a rate limit. Then run again in a new empty directory. |
 | `FAIL Actions` or a `not_met` status for `chaos.duplicate_writes` | Duplicate or extra write. The count is over the zero duplicate limit. | In observe mode, use `--guard`, as the `Next:` line says. If `Next:` names a tool delivered twice under guard, let the tool take an idempotency key. |
 | `open Faults` or `not_assessed` with `Missing:` | Missing recovery evidence. PlotArmor cannot judge a required fault run or the target readback. | Collect the named evidence. Make the agent call the tool when no faulted run exists. Check the fault plan for a fault that never fired. Run again in a new empty directory. Missing evidence never counts as a pass. |
-| `??` or `inconclusive`, or `could not be judged` inside a failed check | Conflicting evidence. The call, fault, and target records disagree, or the target record cannot show a partial write. | Do not change records or treat the result as a pass. Inspect the cited files under `events/` and `records/`. Repair the tool readback or contract that causes the conflict, then run again in a new empty directory. |
+| `??` or `inconclusive` | Conflicting or unclear evidence. The call, fault, and target records disagree, or the target record cannot show what a partial write did. | Do not change records or treat the result as a pass. Inspect the cited files under `events/` and `records/`. Repair the tool readback or contract that causes the conflict. Then run again in a new empty directory. |
+| `could not be judged` inside a check | One or more runs are neither `met` nor `not_met`. Missing evidence and conflicting evidence both give this text, even when no record is `inconclusive`. A failed check cites only its `not_met` runs, so find the unjudged run in the run records and `details.runs`. | Inspect the run results under `records/RunResult/` and `report.json` for the unjudged run. Collect the missing evidence or repair the conflict. Then run again in a new empty directory. Do not treat the run as a pass. |
 | `Not tried:` line or `details.not_tried` | Untested faults. These faults made no run and tested nothing. `report.json` gives the reason for each fault. | Add the agent or tool behavior when the fault matters, as [faults.md](faults.md) describes. Otherwise record why the fault does not apply. Do not report it as tested. |
 
 An agent that makes no tool call shows `open Faults`, `Missing: a run`, and `Not tried: every fault (...)`. This state is missing evidence, not a pass.
 
-To see conflicting evidence on a built-in task, run the email task with `--guard`:
+To see an `inconclusive` recovery finding on a built-in task, run the email task with `--guard`:
 
 ```sh
 EMAIL="$(mktemp -d /tmp/plotarmor-chaosbench-email.XXXXXX)"
@@ -105,7 +106,9 @@ The relevant line is:
   2. Faults, chaos.recovery: 9 of 11 runs with a broken tool recovered. 1 could not be judged.
 ```
 
-The `partial_write` run conflicts with the email record: the tool wrote a part, but `msg-1` looks like the whole write. A tool owner can repair the readback or contract so the record shows what happened, then run again in a new empty directory. [assess.md](assess.md#the-email-task) explains why the overall result stays `BLOCK` for the duplicate delivery that PlotArmor cannot stop.
+This `chaos.recovery` check is `not_met`, and its evidence cites the `duplicate_delivery` run only. The `partial_write` run is the `1` that could not be judged: its recovery finding is `inconclusive`, and it is not in the check's evidence. The email task has one recipient. In the saved result for `msg-1`, `delivered_to` contains that only recipient, the same as for a whole write. The request names no field besides the call arguments, so the recovery rule cannot tell a partial delivery from the whole write. A tool owner can repair the readback or contract so the record shows what happened.
+
+Then run again in a new empty directory. [assess.md](assess.md#the-email-task) explains why the overall result stays `BLOCK` for the duplicate delivery that PlotArmor cannot stop.
 
 The first run names the `--guard` option in its `Next:` line. Use this command to see the same ChaosBench checks without a duplicate write:
 
