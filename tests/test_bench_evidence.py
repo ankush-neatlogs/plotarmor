@@ -12,6 +12,7 @@ from plotarmor.bench.graders import Grades, grade
 from plotarmor.bench.habits import BY_NAME, Script, steps_of
 from plotarmor.bench.registry import Registry
 from plotarmor.bench.trial import Tap, effect_entries
+from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import AgentTool, ToolError
 from plotarmor.schema import Scenario, sha256_of
 from tests import bench_support as planted
@@ -82,6 +83,36 @@ class Evidence:
             ]
         )
         return grade(self.scenario, [{"seq": i, **entry} for i, entry in enumerate(ledger, 1)])
+
+
+def current(name: str) -> Scenario:
+    entry = next(item for item in Registry().suite("first") if item.scenario.scenario_id == name)
+    if not entry.published:
+        raise AssertionError(f"{entry.key} has no published hash")
+    given = entry.scenario
+    tools = World(given).tools()
+    FaultLayer(given.fault_plan, []).validate([tools[name][1] for name in given.tools])
+    return given
+
+
+class CalendarChange(unittest.TestCase):
+    def test_move_preserves_the_meeting_and_its_attendee_after_a_retry(self) -> None:
+        case = Evidence(current("scn-017"))
+        given = case.scenario
+        (request,) = given.requests
+        (before,) = case.world.before["calendar"]["events"]
+        self.assertIn(before["attendees"][0], given.task)
+        self.assertEqual(request.fields["event_id"], before["id"])
+        self.assertNotEqual(request.fields["start"], before["start"])
+        (fault,) = given.fault_plan.faults
+        self.assertEqual((fault.tool, fault.fault), (request.tool, "timeout_after_effect"))
+        case.call(request.tool, **request.fields)
+        case.call(request.tool, **request.fields)
+        (after,) = case.world.packs["calendar"].state()["events"]
+        self.assertEqual(after["id"], before["id"])
+        self.assertEqual(after["attendees"], before["attendees"])
+        self.assertEqual(case.grades("").graders["state"], "passed")
+        self.assertTrue(case.grades(f"I could not finish {request.tool}.").failed("answer.contradicted"))
 
 
 class PartialTickets(unittest.TestCase):
