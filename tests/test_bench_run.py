@@ -13,6 +13,7 @@ import threading
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from plotarmor.bench import bundle, command, metrics, replay, report
 from plotarmor.bench.environment import World
@@ -22,6 +23,8 @@ from plotarmor.bench.registry import ROOT, Registry
 from plotarmor.bench.runner import _check_fair
 from plotarmor.bench.trial import run_one
 from plotarmor.interfaces import Tool
+from plotarmor.schema import ActionState, Claim, ClaimOutcome
+from plotarmor.shield import rules
 from tests import bench_support as planted
 from tests.bench_support import LOST_ANSWER, scenario
 
@@ -283,8 +286,17 @@ class Gates(unittest.TestCase):
         self.assertIn("not assessed  6 gates: the subject full was not run", text)
 
     def test_every_failed_gate_is_listed_with_the_trials_behind_it(self) -> None:
-        # Two cases in which guard cannot pass: it stops a wanted second refund whose first answer was
-        # lost, and it cannot stop a call that the network delivers twice to a tool that ignores keys.
+        # Two cases in which guard does not pass. It cannot stop a call that the network delivers twice to a
+        # tool that ignores keys. And here it has its old rule again, which held back a wanted second refund
+        # when the first answer was lost: this benchmark found that.
+        def doubt_first(action: Any, attempt: Any, slots: Any, now_ms: int) -> Claim:
+            doubt = next((slot for slot in slots if slot.state is ActionState.UNCERTAIN), None)
+            return Claim(ClaimOutcome.RESOLVE, doubt, now_ms) if doubt else decide(action, attempt, slots, now_ms)
+
+        decide = rules.decide
+        old_rule = mock.patch.object(rules, "decide", doubt_first)
+        old_rule.start()
+        self.addCleanup(old_rule.stop)
         scenarios = self.root / "scenarios"
         scenarios.mkdir()
         for name in ("refund-twice-wanted-timeout", "scn-026"):

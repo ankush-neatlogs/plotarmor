@@ -13,6 +13,7 @@ from plotarmor.schema.action import (
     ConfirmedBy,
     ExternalAction,
     NoIdentity,
+    Settlement,
 )
 from plotarmor.schema.base import Record, sha256_of
 from plotarmor.schema.events import (
@@ -193,6 +194,7 @@ __all__ = [
     "Scenario",
     "SectionName",
     "SectionState",
+    "Settlement",
     "ShieldDecision",
     "SideEffectKind",
     "SourceRef",
