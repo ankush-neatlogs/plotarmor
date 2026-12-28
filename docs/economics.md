@@ -11,21 +11,19 @@ All money is a whole number of millionths of a US dollar (`microusd`). No calcul
 - `ModelPrice.cached_input`: microusd for one million cached input tokens. `null` means the normal input price.
 - `ModelPrice.output`: microusd for one million output tokens.
 - `PriceTable.tool_call_microusd`: microusd for one call of a tool.
+- `PriceTable.applies_from`: the day, in UTC, from which the table applies. Without it a table always applied.
 
-`PriceSchedule` adds the date from which each table applies (`PriceEntry.effective_from_ms`). `load_price_schedule(path)` reads this JSON shape:
+`PriceSchedule` holds the tables of an owner. `load_price_schedule(path)` reads this JSON shape:
 
 ```json
-{"schema_version": "plotarmor.price-schedule/v1", "entries": [{"effective_from": "2026-01-01", "table": {}}]}
+{"schema_version": "plotarmor.price-schedule/v1", "tables": [{"applies_from": "2026-01-01", "version": "...", "models": {}}]}
 ```
 
-`PriceSchedule.at(at_ms)` returns the latest table with `effective_from_ms <= at_ms`. It returns `None` before the first date.
+`PriceSchedule.at(at_ms)` returns the latest table that applies. It returns `None` before the first date, and for a time that is not known.
 The shipped file `src/plotarmor/economics/synthetic_prices.json` has synthetic names and is for tests and examples.
 
 `PriceTable.cost_of(usage)` applies `input`, `cached_input` and `output` to `ModelUsage`. It rounds up to a whole microusd.
 It returns `None` for an unknown model, a missing token count, or cached tokens above input tokens. An unknown price is unknown, never zero.
-
-The schema record `PriceTable` has no effective date field. `economics` wraps it in `PriceSchedule`.
-If the schema must store the date, the contract owner must add an optional field.
 
 ## Usage from events (ECON-002, ECON-003)
 

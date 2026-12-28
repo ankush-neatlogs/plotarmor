@@ -2,7 +2,7 @@
 
 A recording is a JSON file:
 
-    {"version": 1, "model": {"api": ..., "model": ...}, "edited": false, "count": 1, "digest": ..., "turns": [
+    {"version": 2, "model": {"api": ..., "model": ...}, "edited": false, "count": 1, "digest": ..., "turns": [
         {"sent": 1, "answered": 2, "request": {"messages": [...], "tools": [...]},
          "response": {...}  or  "error": {"kind", "message", "status"}}]}
 
@@ -23,9 +23,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from plotarmor.canonical import MAX_INT, canonical_json
+
 from .client import Message, ModelClient, ModelError, ModelResponse, ToolSchema, json_copy
 
-RECORDING_VERSION = 1
+RECORDING_VERSION = 2  # 2: the digest is made of canonical JSON
 
 
 class RecordingMismatch(RuntimeError):
@@ -153,7 +155,19 @@ def accept_edit(path: str | Path) -> int:
 
 def _digest(data: Mapping[str, Any]) -> str:
     content = [data["version"], data["model"], data["edited"], data["turns"]]
-    return "sha256:" + hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+    return "sha256:" + hashlib.sha256(canonical_json(_exact(content)).encode()).hexdigest()
+
+
+def _exact(value: Any) -> Any:
+    """Canonical JSON refuses a whole number that a float cannot hold, such as a 64-bit id. A model
+    may send one all the same, so it is hashed as text."""
+    if isinstance(value, dict):
+        return {key: _exact(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_exact(item) for item in value]
+    if isinstance(value, int) and abs(value) > MAX_INT:
+        return {"whole number": str(value)}
+    return value
 
 
 def _file_text(model: Mapping[str, Any], turns: list[dict[str, Any]], *, edited: bool) -> str:

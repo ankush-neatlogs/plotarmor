@@ -4,6 +4,7 @@ A record is checked when it is built and when it is read, so an invalid one cann
 keys, wrong types and broken rules raise ContractError with the path of the problem.
 
 Plain `str` means text that is not blank, and plain `int` means a whole number from 0 to 2^53 - 1.
+The JSON Schema files are generated from the same hints. schemas/README.md lists what only Python checks.
 """
 
 from __future__ import annotations
@@ -12,34 +13,27 @@ import hashlib
 import math
 import re
 import types
-from dataclasses import MISSING, Field, dataclass, fields, is_dataclass
+from dataclasses import MISSING, Field, fields, is_dataclass
 from enum import StrEnum
 from functools import cache
 from typing import Annotated, Any, Literal, Self, Union, cast, get_args, get_origin, get_type_hints
 
-from plotarmor.contract import MAX_DEPTH, MAX_INT, ContractError, _plain, canonical_json
+from plotarmor.contract import (
+    MAX_DEPTH,
+    MAX_INT,
+    NOT_BLANK,
+    AtLeast,
+    ContractError,
+    Match,
+    MaxItems,
+    MayBeBlank,
+    _plain,
+    canonical_json,
+    whole,
+)
+from plotarmor.contract import FreeText as FreeText
+from plotarmor.contract import Positive as Positive
 
-
-@dataclass(frozen=True, slots=True)
-class Match:
-    """The whole text must match `pattern`. `says` completes "must be ..." in the error."""
-
-    pattern: str
-    says: str
-
-
-@dataclass(frozen=True, slots=True)
-class AtLeast:
-    least: int
-
-
-@dataclass(frozen=True, slots=True)
-class MayBeBlank:
-    pass
-
-
-FreeText = Annotated[str, MayBeBlank()]
-Positive = Annotated[int, AtLeast(1)]
 Sha256 = Annotated[str, Match(r"[0-9a-f]{64}", "a sha256 in lower case hex")]
 ToolName = Annotated[str, Match(r"[A-Za-z0-9_-]{1,128}", "at most 128 letters, digits, _ and -")]
 
@@ -83,10 +77,11 @@ def read(hint: Any, value: Any, where: str) -> Any:
     if hint is Any:
         return copy_json(value, where)
     if hint is str:
-        if not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str) or not re.search(NOT_BLANK, value):
             raise ContractError(where, "must be a non-empty string")
         return _unicode(value, where)
     if hint is int:
+        value = whole(value)
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_INT:
             raise ContractError(where, f"must be a whole number from 0 to {MAX_INT}")
         return value
@@ -143,8 +138,12 @@ def _read_annotated(hint: Any, rules: tuple[Any, ...], value: Any, where: str) -
     for rule in rules:
         if isinstance(rule, Match) and not re.fullmatch(rule.pattern, value):
             raise ContractError(where, f"must be {rule.says}")
-        if isinstance(rule, AtLeast) and value < rule.least:
-            raise ContractError(where, f"must be {rule.least} or more")
+        size = len(value) if isinstance(value, tuple) else value
+        what = " items" if isinstance(value, tuple) else ""
+        if isinstance(rule, AtLeast) and size < rule.least:
+            raise ContractError(where, f"must be {rule.least} or more{what}")
+        if isinstance(rule, MaxItems) and size > rule.most:
+            raise ContractError(where, f"must have at most {rule.most} items")
     return value
 
 
@@ -212,12 +211,10 @@ def copy_json(value: Any, where: str = "value", depth: int = 0) -> Any:
         return value
     if isinstance(value, str):
         return _unicode(str(value), where)
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ContractError(where, "must be a finite number")
-        return value
+    if isinstance(value, (int, float)):
+        if not -MAX_INT <= value <= MAX_INT:  # also NaN and Infinity
+            raise ContractError(where, f"must be a number of at most {MAX_INT}, with either sign")
+        return int(value) if isinstance(value, int) else value
     if depth >= MAX_DEPTH:
         raise ContractError(where, f"is nested more than {MAX_DEPTH} levels deep")
     if isinstance(value, dict):

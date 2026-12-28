@@ -14,7 +14,7 @@ from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, why_no_run
-from plotarmor.runtime.store import SqliteEventStore, read_work
+from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
 from plotarmor.runtime.tools import Binder, Declared, check_function, describe
 from plotarmor.schema import AgentVersion, Event, FaultPlan, Mode, Plane, Request, RunContext, ToolDef
 
@@ -79,7 +79,9 @@ class Armor:
             synthetic=synthetic,
         )
         self._patience = Patience(store_timeout)
-        self._actions = None if actions is None else PatientActions(_action_store(actions), store_timeout)
+        self._actions: ActionStore | None = None
+        if actions is not None:
+            self._actions = PatientActions(_action_store(actions, store_timeout), store_timeout)
         self._tools: dict[str, Tool] = {}
         self._told: set[str] = set()
 
@@ -238,6 +240,11 @@ class Armor:
         """The stored events of a run and of its sub-agents."""
         return list(read_work(self.events, self._context.org_id, self._context.project_id, run_id))
 
+    def read_earlier(self, run_id: str) -> list[Event]:
+        """The events of other runs that made a write which this run was answered with, such as the
+        run before a restart. Give them to `to_run` as `earlier`."""
+        return list(read_earlier(self.events, self.read(run_id)))
+
     def _new_context(
         self,
         handoff: Handoff | None,
@@ -307,9 +314,10 @@ def _tool_of(function: Any) -> Tool | None:
 # Imported when it is used: an agent that only records does not need it.
 
 
-def _action_store(actions: ActionStore | StorePath) -> ActionStore:
+def _action_store(actions: ActionStore | StorePath, seconds: float) -> ActionStore:
     if not isinstance(actions, (str, os.PathLike)):
         return actions
     from plotarmor.shield import SqliteActionStore
 
-    return SqliteActionStore(actions)
+    # It gives up first, and so can say what it was waiting for.
+    return SqliteActionStore(actions, busy_seconds=seconds * 0.75)
