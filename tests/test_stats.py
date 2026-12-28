@@ -58,7 +58,13 @@ class WilsonTest(unittest.TestCase):
         self.assertEqual((result.observed, result.available, result.number_needed), (0, 1, 1))
         self.assertFalse(hasattr(result, "rate"))
 
-    def test_two_runs_publish_count_rate_interval_and_n(self) -> None:
+    def test_refusal_exposes_no_estimate_number(self) -> None:
+        result = assess_proportion(0, 1)
+        self.assertIsInstance(result, NotEnoughData)
+        assert isinstance(result, NotEnoughData)
+        for name in ("rate", "interval", "mean", "estimate", "lower", "upper"):
+            self.assertFalse(hasattr(result, name))
+
         result = assess_proportion(1, 2)
         self.assertIsInstance(result, RateEstimate)
         assert isinstance(result, RateEstimate)
