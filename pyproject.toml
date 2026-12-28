@@ -19,6 +19,9 @@ service = [
     "psycopg[binary,pool]>=3.2,<4",
     "uvicorn>=0.34,<1",
 ]
+langgraph = ["langgraph==1.3.6"]
+openai-agents = ["openai-agents==0.30.0"]
+anthropic = ["anthropic==2.25.0"]
 
 [project.scripts]
 plotarmor = "plotarmor.cli:main"

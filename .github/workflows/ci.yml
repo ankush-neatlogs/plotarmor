@@ -54,7 +54,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y chromium
           command -v chromium
       - name: Install project and tools
-        run: uv sync --locked --group dev
+        run: uv sync --locked --group dev --extra langgraph --extra openai-agents --extra anthropic
       - name: Run repository checks
         env:
           # Without this the tests of the stores fail here. They are skipped only on a laptop without Docker.

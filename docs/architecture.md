@@ -333,7 +333,7 @@ One container image runs in two roles: `api` and `worker`. Postgres is the only 
 | Production, one host | SQLite, sent in batches | SQLite on that host | Service |
 | Production, several hosts | The same | `HttpActionStore`: the service, with one row lock per action | Service |
 
-SQLite runs in WAL mode. Events use `synchronous=NORMAL` and survive a crash of the process. Claims use `synchronous=FULL` and survive a loss of power as well. Events are sent at least once and stored once, by run and `seq`.
+Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash of the process. Claims are in a file with a rollback journal and `synchronous=EXTRA`: slower, but they survive a loss of power, and a copy of the one file is complete. Events are sent at least once and stored once, by run and `seq`.
 
 **API**, under `/v1`, JSON, cursor pages of at most 200. A key has scopes: `ingest`, `read`, `assess`, `admin`.
 

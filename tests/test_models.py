@@ -71,6 +71,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if answer == "drop":
             return
+        if isinstance(answer, tuple):  # these bytes as they are, and then one byte at a time for ever
+            try:
+                self.wfile.write(answer[0])
+                while not self.server.release.wait(0.02):
+                    self.wfile.write(b"x")
+            except OSError:
+                pass  # the client has gone, as it should
+            return
+        if isinstance(answer, bytes):  # as it is, with nothing that tells its length
+            self.wfile.write(answer)
+            return
         data = answer.encode() if isinstance(answer, str) else json.dumps(answer).encode()
         self.send_response(status)
         for name, value in {"Content-Length": str(len(data)), **headers}.items():
@@ -197,13 +208,52 @@ class HttpModelTest(unittest.TestCase):
         for _ in range(3):
             self.answer({"error": {"message": f"overloaded {KEY}"}}, 503)
         error = self.failure(self.model())
-        self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("http", 503, 3))
+        self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("provider_failed", 503, 3))
         self.assertIn("overloaded [key]", str(error))
 
     def test_a_timeout_says_so(self) -> None:
         self.answer("hang")
         error = self.failure(self.model(timeout_s=0.05, retries=0))
         self.assertEqual(error.kind, "timeout")
+
+    def test_a_server_that_never_stops_sending_is_left_at_the_time_limit(self) -> None:
+        # Far less than the silence that would end it, so only the total can.
+        places = {
+            "the status": b"HTTP/1.0 200 ",
+            "a header": b"HTTP/1.0 200 OK\r\nX-Long: ",
+            "the answer": b"HTTP/1.0 200 OK\r\n\r\n",
+            "an error": b"HTTP/1.0 500 Oops\r\n\r\n",
+        }
+        for api in ("openai", "responses", "anthropic"):
+            for place, start in places.items():
+                with self.subTest(api, place=place):
+                    self.answer((start,))
+                    error = self.failure(self.model(api, timeout_s=30, total_s=0.2, retries=0))
+                    self.assertEqual((error.kind, "more than 0.2 seconds" in str(error)), ("timeout", True))
+
+    def test_half_an_answer_is_a_failure_of_the_provider_and_nonsense_is_not(self) -> None:
+        whole = json.dumps(openai_answer({"content": 'a "quoted" } é ✓'}), ensure_ascii=False).encode()
+        head = b"HTTP/1.0 200 OK\r\n\r\n"
+        for api in ("openai", "anthropic"):
+            for cut in range(len(whole)):
+                self.answer(head + whole[:cut])
+                self.assertEqual(self.failure(self.model(api, retries=0)).kind, "provider_failed", whole[:cut])
+            framed = [
+                b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(whole) + whole[:20],
+                b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n" % len(whole) + whole[:20],
+                b"HTTP/1.0 200 OK\r\nContent-Length: 20\r\n\r\n" + whole[:20],
+            ]
+            for body in framed:
+                self.answer(body)
+                self.assertEqual(self.failure(self.model(api, retries=0)).kind, "provider_failed", body)
+            for nonsense in (b"<html>{", b"{oops}", b'{"a": 1}}', b"[]", b"{}"):
+                self.answer(head + nonsense)
+                self.assertEqual(self.failure(self.model(api, retries=0)).kind, "bad_response", nonsense)
+        self.answer(head + whole)
+        self.assertEqual(self.model().complete([user("Hi")]).text, 'a "quoted" } é ✓')
+        with mock.patch("plotarmor.models.http.MAX_ANSWER", 10):
+            self.answer(head + whole)
+            self.assertIn("far too long", str(self.failure(self.model())))
 
     def test_errors_that_no_retry_can_help(self) -> None:
         elsewhere = f"http://127.0.0.1:{self.provider.server_port}/elsewhere"

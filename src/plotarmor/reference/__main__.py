@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     how = parser.add_mutually_exclusive_group()
     how.add_argument("--replay", metavar="FILE", help="answer from a recording, at no cost")
     how.add_argument("--record", metavar="FILE", help="call a live model, which COSTS MONEY, and record it")
-    parser.add_argument("--api", choices=["openai", "anthropic"], help="with --record")
+    parser.add_argument("--api", choices=["openai", "responses", "anthropic"], help="with --record")
     parser.add_argument("--model", help="with --record: the id of the model")
     parser.add_argument("--base-url", help="with --record: another server with the same API")
     parser.add_argument("--key-env", help="with --record: the environment variable with the key")
