@@ -6,10 +6,9 @@ A difference is drift. A part that one side did not report is `not_assessed`, ne
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 
 from plotarmor.contract import Status
-from plotarmor.drift.behavior import COST, SHOWN, ObservedRun, behavior_checks
+from plotarmor.drift.behavior import SHOWN, ObservedRun, behavior_checks
 from plotarmor.schema import (
     AgentVersion,
     Certificate,
@@ -18,13 +17,11 @@ from plotarmor.schema import (
     DriftReport,
     EffectsRead,
     EvidenceRef,
-    OutcomeEconomics,
     Plane,
-    RecordType,
     RunStarted,
     Window,
-    sha256_of,
 )
+from plotarmor.schema.results import named
 
 # Check, subject, field of AgentVersion, words.
 _IDENTITY = (
@@ -43,7 +40,7 @@ def compare(
     window: Window,
 ) -> DriftReport:
     """`runs` are those of the window that nobody else started, for one version of the agent.
-    `certificate` must be usable: `certificate.resolve` finds it and checks that."""
+    `certificate` is one that `certificate.resolve` found and opened."""
     about = certificate.assessment
     if running.name != about.agent.name:
         raise ContractError("certificate", "is for another agent")
@@ -72,38 +69,10 @@ def compare(
     checks += [_tools(certificate, runs), _side_effects(certificate, runs)]
     checks += behavior_checks(certificate.behaviors, runs)
     draft = DriftReport(
-        "none", about.org_id, about.project_id, certificate.certificate_id, running, window, tuple(checks)
-    )
-    return replace(draft, report_id=f"drift-{sha256_of(draft.to_dict())[:32]}")
-
-
-def cost_drift(certificate: Certificate, economics: OutcomeEconomics) -> tuple[Check, ...]:
-    """The cost for each success of the window against the owner's limit for it. It belongs to the
-    claim `economics`, so it can give WARN and never BLOCK. Empty if the owner set no such limit."""
-    about = certificate.assessment
-    if (economics.org_id, economics.project_id) != (about.org_id, about.project_id):
-        raise ContractError("economics", "is not from the project of the certificate")
-    out = []
-    for item in certificate.behaviors:
-        if item.name not in COST:
-            continue
-        cost, name = economics.cost_per_success_microusd, "economics.cost_drift"
-        limit = {"lowest": item.lowest, "highest": item.highest, "baseline": item.measured}
-        if cost is None:
-            why = "a successful run" if not economics.unknown_run_ids else "the cost or outcome of every run"
-            text = "The cost for each success in this window is unknown."
-            out.append(Check(name, item.name, Status.NOT_ASSESSED, text, (), (why,), None, limit))
-            continue
-        ref = EvidenceRef.to(
-            None, RecordType.ECONOMICS, economics.economics_id, economics.to_dict(), "cost_per_success_microusd"
-        )
-        outside = (item.highest is not None and cost > item.highest) or (
-            item.lowest is not None and cost < item.lowest
-        )
-        text = f"${cost / 1e6:.4f} for each success. It was ${item.measured / 1e6:.4f} before release."
-        status = Status.NOT_MET if outside else Status.MET
-        out.append(Check(name, item.name, status, text, (ref,), (), cost, limit))
-    return tuple(out)
+        "none", about.org_id, about.project_id, certificate.certificate_id, running, window, tuple(checks),
+        tuple(run.run_id for run in runs),
+    )  # fmt: skip
+    return named(draft, "report_id", "drift")
 
 
 # --- Checks ------------------------------------------------------------------------------------------

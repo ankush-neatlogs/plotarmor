@@ -28,7 +28,7 @@ from plotarmor.schema import (
 )
 
 SHOWN = 20
-COST = ("cost_per_success_microusd",)  # judged by the economics claim, never by drift
+COST = ("cost_per_success_microusd",)  # judged by the claim `economics`, never by drift
 
 
 @dataclass(frozen=True)
