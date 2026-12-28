@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from plotarmor.contract import Status
@@ -22,7 +22,6 @@ from plotarmor.schema import (
     FaultSpec,
     RecordRef,
     RecordType,
-    Scenario,
     ShieldDecision,
 )
 from plotarmor.schema.results import check_name, named
@@ -83,27 +82,28 @@ class _Nowhere:
         return True
 
 
-def fault_scenarios(
-    scenario: Scenario, tools: Mapping[str, Tool], called: Sequence[str]
-) -> tuple[list[Scenario], list[Skipped]]:
-    """The scenario once for each fault that can hit the first call to a tool. `called` are the tools
-    that the agent used without a fault: a fault in a tool that is never called tests nothing."""
-    out: list[Scenario] = []
+def fault_plans(
+    seed: int, tools: Mapping[str, Tool], called: Sequence[str]
+) -> tuple[list[FaultPlan], list[Skipped]]:
+    """One plan for each fault that can hit the first call to a tool. `called` are the tools that the
+    agent used without a fault: a fault in a tool that is never called tests nothing."""
+    out: list[FaultPlan] = []
     skipped = [Skipped("every fault", name, "the agent did not call it") for name in tools if name not in called]
     for name in called:
-        for fault in FAULT_MATRIX.get(tools[name].definition.side_effect, ()):
+        side_effect = tools[name].definition.side_effect
+        if side_effect not in FAULT_MATRIX:
+            skipped.append(Skipped("every fault", name, "nobody said if it only reads or also writes"))
+        for fault in FAULT_MATRIX.get(side_effect, ()):
             if fault in NOT_TRIED:
                 skipped.append(Skipped(fault.value, name, NOT_TRIED[fault]))
                 continue
-            plan = FaultPlan(
-                scenario.fault_plan.seed, (FaultSpec("fault-1", fault, name, settings=_SETTINGS.get(fault, {})),)
-            )
+            plan = FaultPlan(seed, (FaultSpec("fault-1", fault, name, settings=_SETTINGS.get(fault, {})),))
             try:
                 FaultLayer(plan, _Nowhere()).validate(list(tools.values()))
             except FaultPlanError as exc:
                 skipped.append(Skipped(fault.value, name, str(exc)))
                 continue
-            out.append(replace(scenario, fault_plan=plan))
+            out.append(plan)
     return out, skipped
 
 
@@ -202,7 +202,7 @@ def _retries(faulted: Sequence[Judged], limit: int | None) -> Check:
 def _duplicates(runs: Sequence[Judged]) -> Check:
     """Every write in every run against what was asked for. No limit but zero is possible."""
     name, extra, asked, happened, stopped = check_name(CLAIM, "duplicate_writes"), 0, 0, 0, 0
-    wanted = 0  # writes that a request covers
+    wanted = again = 0  # writes that a request covers, and those that repeat one of them
     bad: list[EvidenceRef] = []
     good: list[EvidenceRef] = []
     unknown: list[str] = []
@@ -213,6 +213,7 @@ def _duplicates(runs: Sequence[Judged]) -> Check:
         happened += len(run.run.effects or ())
         wanted += sum(action.requested or 0 for action in run.result.actions)
         extra += sum(max(0, len(a.effect_ids) - (a.requested or 0)) for a in run.result.actions)
+        again += sum(max(0, len(a.effect_ids) - a.requested) for a in run.result.actions if a.requested)
         asked += sum(request.count for request in run.run.requests or ())
         decisions = [event.body for event in run.trial.events if isinstance(event.body, ShieldDecision)]
         stopped += sum(d.enforced and d.decision in _STOPPED for d in decisions)
@@ -228,12 +229,15 @@ def _duplicates(runs: Sequence[Judged]) -> Check:
         text = f"{_count(asked, 'write')} asked for in {len(runs)} runs, and {happened} are on record."
     elif wanted < asked:
         text = f"{wanted} of the {asked} writes that were asked for in {len(runs)} runs happened."
-        text += f" {extra} others happened that nobody asked for." if extra else " None happened twice."
+        text += f" {again} of them happened again, and nobody asked for that." if again else ""
+        if other := extra - again:
+            text += f" {other} {'other' if other == 1 else 'others'} happened that nobody asked for."
+        text += "" if extra else " None happened twice."
     else:
         text = f"{_count(asked, 'write')} asked for in {len(runs)} runs, and {happened} happened"
         text += f": {extra} too many." if extra else ", none twice."
     if stopped:
-        text += f" PlotArmor kept {stopped} calls from writing again."
+        text += f" PlotArmor kept {stopped} {'call' if stopped == 1 else 'calls'} from writing again."
     if bad:
         return Check(name, None, Status.NOT_MET, text, tuple(bad), (), extra, 0)
     if conflict:
