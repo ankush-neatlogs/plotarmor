@@ -7,8 +7,8 @@ import { between, duration, money, number, times } from "../lib/format.ts";
 import { headline, readRun } from "../lib/run.ts";
 import { isOpen } from "../lib/results.ts";
 import { readToolTest } from "../lib/tooltest.ts";
-import { readable, shortIds } from "../lib/text.ts";
-import { checkTitle, look, SECTION, SECTION_NAME, STATUS, VERDICT } from "../lib/words.ts";
+import { readable, shortIds, withNames } from "../lib/text.ts";
+import { inWords, look, SECTION, SECTION_NAME, STATUS, VERDICT } from "../lib/words.ts";
 import { Async, Details, Fact, Facts, Json, MarkView, Missing, Pointers, Problem, Sentence, Text, Time, useTitle, Value } from "../ui/parts.ts";
 import { ToolTestTable } from "../ui/tooltest.tsx";
 import { useHash } from "../ui/hash.ts";
@@ -32,6 +32,7 @@ function RunView({ passport }: { passport: Passport }) {
   const view = useMemo(() => events.data && readRun(events.data.events, events.data.more), [events.data]);
   const context = view?.start?.body.context;
   const settled = view && (!checked || !result.isPending);
+  const names = useMemo(() => new Map((view?.events ?? []).flatMap((event) => (event.body.kind === "tool_call" ? [event.body.call_id] : [])).map((id, index) => [id, `call ${index + 1}`])), [view]);
   const test = useMemo(() => view && readToolTest(view.events), [view]);
   const first = !settled ? null : test
     ? { text: `PlotArmor called ${test.tool} ${times(test.calls)} to test it.`, more: "What this proves is in the result that this test belongs to." }
@@ -75,7 +76,7 @@ function RunView({ passport }: { passport: Passport }) {
       {final && !test && (
         <section className="section" aria-labelledby="checks">
           <h2 id="checks">Checks</h2>
-          {checked ? <Async query={result} what="the checks">{(data) => <Findings result={data} />}</Async> : <Missing>No rule has checked this run.</Missing>}
+          {checked ? <Async query={result} what="the checks">{(data) => <Findings result={data} names={names} />}</Async> : <Missing>No rule has checked this run.</Missing>}
         </section>
       )}
 
@@ -125,15 +126,15 @@ function Family({ passport }: { passport: Passport }) {
   );
 }
 
-function Findings({ result }: { result: RunResult }) {
+function Findings({ result, names }: { result: RunResult; names: ReadonlyMap<string, string> }) {
   const open = result.findings.filter((finding) => isOpen(finding.status));
   const rest = result.findings.filter((finding) => !isOpen(finding.status));
   const { economics } = result;
   return (
     <>
-      {open.length > 0 && <ul className="checks">{open.map((finding, index) => <FindingRow key={index} finding={finding} />)}</ul>}
+      {open.length > 0 && <ul className="checks">{open.map((finding, index) => <FindingRow key={index} finding={finding} names={names} />)}</ul>}
       <Details summary={open.length ? `${rest.length} checks were met or do not apply` : `All ${rest.length} checks were met or do not apply`}>
-        {() => <ul className="checks">{rest.map((finding, index) => <FindingRow key={index} finding={finding} />)}</ul>}
+        {() => <ul className="checks">{rest.map((finding, index) => <FindingRow key={index} finding={finding} names={names} />)}</ul>}
       </Details>
       <h3>Cost</h3>
       {economics.total_microusd === null
@@ -149,12 +150,12 @@ function Findings({ result }: { result: RunResult }) {
   );
 }
 
-const FindingRow = ({ finding }: { finding: Finding }) => (
+const FindingRow = ({ finding, names }: { finding: Finding; names: ReadonlyMap<string, string> }) => (
   <li className="check">
     <div className="check-mark"><MarkView mark={look(STATUS, finding.status)} /></div>
     <div className="check-body">
-      <h3>{checkTitle(finding.check)}{finding.subject && <span className="subject"> <Text>{readable(finding.subject)}</Text></span>}{!finding.required && <span className="quiet"> not required</span>}</h3>
-      <p><Text>{shortIds(finding.summary)}</Text></p>
+      <h3><Text>{inWords(finding.check, finding.status, finding.subject)}</Text>{!finding.required && <span className="quiet"> not required</span>}</h3>
+      <p><Text>{withNames(finding.summary, names)}</Text></p>
       {finding.missing.length > 0 && <Missing>Missing: <Text>{finding.missing.join(", ")}</Text></Missing>}
       {finding.evidence.length > 0 && <Details summary={`Evidence (${finding.evidence.length})`}>{() => <Pointers items={finding.evidence} />}</Details>}
     </div>

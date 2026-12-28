@@ -3,6 +3,7 @@
 // A value that is not in these tables is newer than this app. It is shown by its own name with the mark
 // for "unknown", never with the mark of a pass.
 import type { ShieldDecision, FaultApplied, PassportSection, ClaimResult, RunResult } from "../api/types.ts";
+import WORDS from "./check-words.json" with { type: "json" };
 import { readable } from "./text.ts";
 
 export type Tone = "good" | "bad" | "care" | "missing" | "plain";
@@ -140,6 +141,18 @@ const CHECKS: Readonly<Record<string, string>> = {
 };
 /** A check that has no title here is shown by its own name. */
 export const checkTitle = (name: string) => (Object.hasOwn(CHECKS, name) ? CHECKS[name]! : name);
+
+/** The answer of a finding about one run as a plain sentence, like `in_words` in plotarmor/words.py. */
+export function inWords(check: string, status: string, tool: string | null): string {
+  if (!Object.hasOwn(WORDS, check)) return checkTitle(check);
+  const words = WORDS[check as keyof typeof WORDS];
+  const text = {
+    met: words.met, not_met: words.not_met, not_assessed: words.not_assessed,
+    inconclusive: `${words.asks} The records contradict each other.`,
+    not_applicable: `${words.asks} The owner says that this does not apply.`,
+  }[status];
+  return (text ?? words.asks).replaceAll("{tool}", tool ?? "the tool"); // a newer status gets the question only
+}
 
 export const SECTION_NAME: Record<PassportSection["name"], string> = {
   accepted: "What was asked for",

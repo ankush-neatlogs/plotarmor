@@ -697,7 +697,7 @@ export type Tool = {
   readonly name: string;
   readonly version: string;
   readonly side_effect: "read" | "write";
-  readonly timeout_ms: number;
+  readonly timeout_ms: number | null;
   readonly input_fields: Readonly<Record<string, "string" | "integer" | "number" | "boolean" | "object" | "array" | "null">>;
   readonly required_fields: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;

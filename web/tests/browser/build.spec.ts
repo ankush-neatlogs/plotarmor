@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
@@ -8,6 +9,11 @@ const files = readdirSync(BUILD, { recursive: true, encoding: "utf8" }).filter((
 test("the build holds nothing of the mock", () => {
   expect(files.length).toBeGreaterThan(2);
   for (const name of files) expect(readFileSync(`${BUILD}/${name}`, "utf8"), name).not.toMatch(/org-synthetic|support-desk|scripted-1|run-ticket|example-api|synthetic-key/);
+});
+
+test("the words for the checks are those of the command line", () => {
+  const python = (process.env.PLOTARMOR ?? "../.venv/bin/plotarmor").replace(/plotarmor$/, "python");
+  execFileSync(python, ["scripts/words.py", "--check"], { stdio: "inherit" });
 });
 
 test("the build loads nothing from another place, and nothing inline", () => {

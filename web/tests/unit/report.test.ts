@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Check, ClaimReport } from "../../src/api/types.ts";
 import { dollars, percent } from "../../src/lib/format.ts";
 import { alike, faultTable, picture, runNames, runsOf, type Report } from "../../src/lib/report.ts";
-import { shortIds } from "../../src/lib/text.ts";
+import { inWords } from "../../src/lib/words.ts";
+import { shortIds, withNames } from "../../src/lib/text.ts";
 
 const line = (run_id: string, faults: string[], outcome: string, effects: number | null = 1) => ({ run_id, faults, outcome, effects, calls: 2, cost_microusd: 5 });
 const part = (runs: unknown, more: object = {}) => ({ details: { runs }, checks: [], ...more }) as unknown as ClaimReport;
@@ -69,6 +70,19 @@ it("rounds a share so that nearly all is not all", () => {
 
 it("writes dollars like the sentences of the report", () => {
   expect([2706, 5000, 0, 1_234_567_800].map(dollars)).toEqual(["$0.0027", "$0.0050", "$0.0000", "$1,234.5678"]);
+});
+
+it("explains a check in the words of the command line", () => {
+  expect(inWords("toolcert.idempotency", "not_met", "pay")).toBe("Trying pay again is not safe: it can do the same thing twice.");
+  expect(inWords("chaos.recovery", "inconclusive", null)).toMatch(/\? The records contradict each other\.$/);
+  expect(inWords("chaos.recovery", "brand_new", null)).toMatch(/\?$/);
+  expect(inWords("brand.new", "met", null)).toBe("brand.new");
+});
+
+it("names calls as the page does", () => {
+  const names = new Map([["call-1", "call 1"], ["call-10", "call 10"]]);
+  expect(withNames("call-10 retried call-1 after a timeout.", names)).toBe("Call 10 retried call 1 after a timeout.");
+  expect(withNames("create_refund happened twice.", names)).toBe("create_refund happened twice.");
 });
 
 it("cuts only the ids of runs and calls", () => {

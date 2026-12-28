@@ -15,7 +15,7 @@ The built app is a part of the Python package, so nobody needs Node to use it: `
 | Where | What |
 |---|---|
 | `src/api/` | The client for `/v1`. `types.ts` is generated from `../schemas`: run `npm run types` after a change |
-| `src/lib/` | Everything that decides what is said, without React, with unit tests |
+| `src/lib/` | Everything that decides what is said, without React, with unit tests. `check-words.json` comes from `plotarmor.words`: run `../.venv/bin/python scripts/words.py` after a change |
 | `src/ui/`, `src/pages/` | Components and pages |
 | `tests/browser/report.spec.ts` | Runs the real `plotarmor assess` from `../.venv` and checks the page against its report |
 | `mock/` | The example API, for development and tests only. `examples.py` builds the records with the real contracts and referee: `../.venv/bin/python mock/examples.py` |
