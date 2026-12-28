@@ -251,12 +251,10 @@ function canonical(value) {
 // Whether a request asks for this effect: "yes", "no", or "maybe" when a record lacks a field.
 function fit(request, effect, identity) {
   if (request.tool !== effect.tool) return "no";
-  let sure =
-    identity.some((name) => Object.hasOwn(request.fields, name)) &&
-    identity.every((name) => recorded(effect.fields, name));
+  let sure = identity.length > 0 && identity.every((name) => recorded(request.fields, name) && recorded(effect.fields, name));
   for (const [name, wanted] of Object.entries(request.fields)) {
-    if (wanted === null) sure = sure && !identity.includes(name);
-    else if (!recorded(effect.fields, name)) sure = false;
+    if (wanted === null) continue;
+    if (!recorded(effect.fields, name)) sure = false;
     else if (canonical(wanted) !== canonical(effect.fields[name])) return "no";
   }
   return sure ? "yes" : "maybe";
@@ -432,6 +430,7 @@ function cause(view) {
   }
   if (bad) return [`${checkTitle(bad.check)}: ${bad.summary}`];
   if (actions.length === 1) return [`${readable(actions[0].tool)}: asked for ${times(actions[0].asked.length)}, happened ${times(happened(actions[0]))}.`];
+  if (!actions.length) return ["Nothing was asked for, and nothing happened."];
   return ["Everything that was asked for happened, and nothing more."];
 }
 
@@ -559,7 +558,7 @@ function effectToken(kind, id, view, identity = {}) {
     el("span", { class: "value" }, id),
     Object.keys(others).length > 0 && fields(others),
     effect.call_id === null ? "no recorded call" : `by call ${view.callNumber.get(effect.call_id)}`,
-    effect.idempotency_key === null ? "no key" : ["key ", el("span", { class: "value" }, effect.idempotency_key)],
+    effect.idempotency_key === null ? "no key recorded" : ["key ", el("span", { class: "value" }, effect.idempotency_key)],
   ]);
 }
 
@@ -1189,7 +1188,7 @@ async function openFile(file) {
     showProblem(
       `${file.name} was not checked`,
       error instanceof Problem ? error : new Problem("The server's reply does not have the expected shape."),
-      byId("verdict") && "The report below is for another run.",
+      "Any report below is for another run.",
     );
     window.scrollTo(0, 0);
   } finally {
