@@ -75,7 +75,7 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
                 state, effect_id, confirmed = ActionState.DONE, effect.id, ConfirmedBy.READ_BACK
                 refs.append(_cite(event, f"body.effects.{i}"))
             elif state is not ActionState.DONE and (found := results.get(call_id)) is not None:
-                if found[1].status is ResultStatus.OK:
+                if _says_so(tools[call.tool], found[1]):
                     state, effect_id, confirmed = ActionState.DONE, found[1].effect_id, ConfirmedBy.RESPONSE
                     refs.append(_cite(found[0], "body"))
         out.append(
@@ -85,6 +85,14 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
             )
         )  # fmt: skip
     return tuple(out)
+
+
+def _says_so(tool: ToolDef, result: ToolResult) -> bool:
+    """As the Shield sees it: an answer without the id that the tool promises proves no write. If the owner
+    keeps the id out of the record, the record still says that it was there."""
+    hidden = result.result is not None and tool.effect_id_field in result.result.removed
+    named = tool.effect_id_field is None or result.effect_id is not None or hidden
+    return result.status is ResultStatus.OK and named
 
 
 def _cite(event: Event, path: str) -> EvidenceRef:

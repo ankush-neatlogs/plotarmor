@@ -57,10 +57,11 @@ _CREATE = (
     f"PRAGMA application_id = {APPLICATION_ID}",
     f"PRAGMA user_version = {SCHEMA_VERSION}",
 )
-# From version 1, which knew no totals. Its slots can have moved none that version 2 has read.
+# From version 1, which knew no totals. So nobody knows which ones its writes moved, and a blank key says so.
 _FROM_1 = (
     "ALTER TABLE slots ADD COLUMN total_key TEXT",
     "ALTER TABLE slots ADD COLUMN settles_at_ms INTEGER NOT NULL DEFAULT 0",
+    "UPDATE slots SET total_key = '', settles_at_ms = settles_at(record)",
     "CREATE INDEX slots_by_total ON slots (org_id, project_id, total_key, settles_at_ms)",
     "PRAGMA user_version = 2",
 )
@@ -229,11 +230,11 @@ class SqliteActionStore:
         scope = (record.org_id, record.project_id)
         others = {_place(other): other for other in self._read(connection, _TARGET, (*scope, target_key))}
         if (total := record.attempt.total) is not None and total.key:
-            where = "org_id = ? AND project_id = ? AND total_key IN (?, '') AND settles_at_ms > ?"
-            overlap = self._read(connection, where, (*scope, total.key, total.at_ms))
-            since = rules.looks_back_to(total, overlap)
-            moved = self._read(connection, where, (*scope, total.key, since)) if since < total.at_ms else overlap
-            others |= {_place(other): other for other in moved}
+            since = "org_id = ? AND project_id = ? AND settles_at_ms >= ?"
+            on_it = self._read(connection, f"{since} AND total_key IN (?, '')", (*scope, total.at_ms, total.key))
+            silent = self._read(connection, f"{since} AND total_key IS NULL", (*scope, total.at_ms))
+            on_it += tuple(other for other in silent if other.tool == record.tool)
+            others |= {_place(other): other for other in on_it}
         others.pop(_place(record), None)
         return tuple(others[place] for place in sorted(others))
 
@@ -253,7 +254,7 @@ class SqliteActionStore:
         total_key = None if attempt.total is None else attempt.total.key
         row = (*_place(record), target_key, record.effect_id, text, total_key, attempt.settles_at_ms)
         connection.execute("INSERT OR REPLACE INTO slots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
-        latest = max(record.finished_at_ms or 0, attempt.at_ms, attempt.total.claimed_at_ms if attempt.total else 0)
+        latest = max(record.finished_at_ms or 0, attempt.at_ms, attempt.total.at_ms if attempt.total else 0)
         connection.execute("UPDATE clock SET last_ms = max(last_ms, ?)", (latest,))
 
     # --- The file ---
@@ -337,6 +338,7 @@ class SqliteActionStore:
         elif (problem := one("PRAGMA integrity_check(1)")) != "ok":
             raise self._damaged(str(problem))
         elif found[1] == 1:
+            connection.create_function("settles_at", 1, lambda text: json.loads(text)["attempt"]["settles_at_ms"])
             for statement in _FROM_1:
                 connection.execute(statement)
 

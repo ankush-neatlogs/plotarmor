@@ -100,7 +100,9 @@ class Shield:
             return (yield Next(call))
         if verdict.decision is Decision.REPLAY:
             return verdict.result
-        text = messages.refusal(verdict.decision, action, tool, verdict.slots, verdict.found, verdict.moved)
+        text = messages.refusal(
+            verdict.decision, action, tool, verdict.slots, verdict.found, verdict.moved, verdict.because
+        )
         raise WriteRefused(verdict.decision.value, text)
 
     # --- Deciding ---
@@ -147,7 +149,10 @@ class Shield:
                     reason = f"{_by(claim.record)} had no effect{_as_shown(reading.moved)}."
                     return _Verdict(Decision.RUN, reason, again, found, moved=reading.moved)
             elif reading.meaning is Meaning.UNKNOWN:
-                return _uncertain(claim, found, "nothing can tell")
+                why = "nothing can tell"
+                if job.tool.total is not None and reading.why is not None:
+                    why = f"{job.tool.total.field} cannot show it, because {reading.why}"
+                return _uncertain(claim, found, why, reading.why)
             else:
                 left = (reading.settled_at_ms - to_store_time - job.now()) / 1000
                 yield Sleep(max(0.001, min(pause, left)))
@@ -189,6 +194,8 @@ class Shield:
         that is refused must be told what has happened, but it does not wait for that."""
         slots = [claim.record, *claim.others]
         for i, slot in enumerate(slots):
+            if job.tool.total is not None and slot is not claim.record:
+                continue  # `claim.others` has what moved the total since the attempt of `claim.record`
             over = slot.state is ActionState.UNCERTAIN or slot.attempt.settles_at_ms <= read_at
             if slot.action_key != claim.record.action_key or slot.state not in rules.OPEN or not over:
                 continue
@@ -300,6 +307,8 @@ class Shield:
             raise WriteRefused(Decision.SHIELD_FAILED.value, text) from exc
 
     def _announce(self, job: _Job, verdict: _Verdict) -> None:
+        total = job.tool.total
+        hidden = total is not None and not {total.field, total.step_field}.isdisjoint(job.tool.redact)
         self._record(
             job.call,
             verdict.decision,
@@ -308,7 +317,7 @@ class Shield:
             record=verdict.record,
             found=verdict.found,
             extra=verdict.extra,
-            moved=None if job.tool.total and job.tool.total.field in job.tool.redact else verdict.moved,
+            moved=None if hidden else verdict.moved,
         )
 
     def _record(
@@ -420,6 +429,7 @@ class _Verdict:
     extra: tuple[str, ...] = ()
     slots: tuple[ActionRecord, ...] = ()
     moved: TotalMoved | None = None
+    because: str | None = None  # nothing can tell what became of the write
 
 
 _Found = tuple[FoundEffect, ...] | None
@@ -496,10 +506,10 @@ def _conflict(claim: Claim, found: _Found, slots: tuple[ActionRecord, ...]) -> _
     return _Verdict(Decision.REFUSE_CONFLICT, reason, claim.record, found, slots=slots)
 
 
-def _uncertain(claim: Claim, found: _Found, why: str) -> _Verdict:
+def _uncertain(claim: Claim, found: _Found, why: str, because: str | None = None) -> _Verdict:
     reason = f"{_by(claim.record)} may have made this write: {why}."
     slots = _of_this_action(claim, (claim.record, *claim.others))
-    return _Verdict(Decision.REFUSE_UNCERTAIN, reason, claim.record, found, slots=slots)
+    return _Verdict(Decision.REFUSE_UNCERTAIN, reason, claim.record, found, slots=slots, because=because)
 
 
 def _lost(result: Payload | None) -> str:

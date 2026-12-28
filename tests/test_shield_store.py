@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from plotarmor.schema import ClaimOutcome
+from plotarmor.schema import ClaimOutcome, TotalRead
 from plotarmor.shield import ActionStoreError, SqliteActionStore
 from tests.action_store import NOW, ActionStoreConformance, MemoryActionStoreTest, action, attempt
 
@@ -140,9 +140,14 @@ class SqliteFileTest(StoreCase, unittest.TestCase):
             for column in ("total_key", "settles_at_ms"):
                 other.execute(f"ALTER TABLE slots DROP COLUMN {column}")
             other.execute("PRAGMA user_version = 1")
-        for _ in range(2):  # the second time it is of version 2
-            claim = self.open().claim(action(), attempt("call-2"), NOW)
+        for i in range(2):  # the second time it is of version 2
+            store = self.open()
+            claim = store.claim(action(), attempt("call-2"), NOW)
             self.assertEqual((claim.outcome, claim.record), (ClaimOutcome.WAIT, record))
+            # Nobody knows which totals it moves, so it counts with every one, also of another tool.
+            other = action(f"order-{i + 2}", tool="charge")
+            store.claim(other, attempt(total=TotalRead("balance", 5.0, 1.0, store.now_ms(), 0)), NOW)
+            self.assertIn(record, store.claim(other, attempt("call-2"), NOW).others)
 
     def test_a_path_that_cannot_be_opened_raises(self) -> None:
         for path in (self.path.parent, self.path.parent / "nowhere" / "actions.db"):

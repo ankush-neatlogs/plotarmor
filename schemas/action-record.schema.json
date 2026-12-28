@@ -272,7 +272,7 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
-        "claimed_at_ms": {
+        "settle_ms": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
@@ -282,7 +282,8 @@
         "key",
         "value",
         "step",
-        "at_ms"
+        "at_ms",
+        "settle_ms"
       ]
     }
   }

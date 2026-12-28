@@ -35,15 +35,20 @@ def refusal(
     slots: Iterable[ActionRecord],
     found: Sequence[FoundEffect] | None,
     moved: TotalMoved | None = None,
+    because: str | None = None,
 ) -> str:
     """`slots` are those of this action, as far as they are known now. `moved` is the total that shows
-    that the write was made."""
+    that the write was made, and `because` says why a total cannot show it."""
     live = [slot for slot in slots if slot.state is not ActionState.FAILED]
     earlier = [(slot, _content(action, slot, found)) for slot in live]
     thing = _identity(action, tool)
     known = _known(f"{tool.name} for {thing}", tool, earlier)
-    if moved is not None and _shows(tool, moved.field):
-        known.append(f"{moved.field} went from {moved.before:g} to {moved.after:g}, which shows it.")
+    total = tool.total
+    if total is not None and _shows(tool, total.field):
+        if moved is not None and (total.step_field is None or _shows(tool, total.step_field)):
+            known.append(f"{total.field} went from {moved.before:.12g} to {moved.after:.12g}, which shows it.")
+        if because is not None:
+            known.append(f"{total.field} cannot show it, because {because}.")
     if any(slot.state is ActionState.DONE for slot in live):
         known += _rest(action, tool, thing, earlier, found)
     return " ".join([*known, *_why(decision, action, tool, thing, earlier, found is not None)])
@@ -102,7 +107,7 @@ def _rest(
     if len(done) < len(earlier):
         out.append("An earlier call may have done it once more, and nobody knows yet. Say that, and no more.")
     elif found is None:
-        look = "" if tool.read_back is None else ", but could not look"
+        look = ", but could not look" if tool.total is None else ""
         out.append(f"PlotArmor knows of nothing else that this task has sent{look}.")
     elif not out:
         out.append("Nothing else was sent. Say exactly that to whoever asked for it.")

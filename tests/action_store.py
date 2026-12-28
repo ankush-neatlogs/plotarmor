@@ -86,10 +86,7 @@ class MemoryActionStore:
             return Claim(REPLAY if same else CONFLICT, last, now, tuple(self._others(last)))
 
     def shifted(self, attempt: Attempt, by: int) -> Attempt:
-        total = attempt.total and replace(attempt.total, claimed_at_ms=self.now())
-        return replace(
-            attempt, at_ms=attempt.at_ms + by, settles_at_ms=attempt.settles_at_ms + by, total=total
-        )
+        return replace(attempt, at_ms=attempt.at_ms + by, settles_at_ms=attempt.settles_at_ms + by)
 
     def _others(self, record: ActionRecord) -> list[ActionRecord]:
         target = self.targets[record.org_id, record.project_id, record.action_key]
@@ -98,17 +95,12 @@ class MemoryActionStore:
         ]
         ours = record.attempt.total
         if ours and ours.key:
-            scope = (record.org_id, record.project_id)
-            on_it = [
-                row
-                for place, slots in self.rows.items()
-                for row in slots
-                if place[:2] == scope and row.attempt.total and row.attempt.total.key in (ours.key, "")
-            ]
-            overlap = [row for row in on_it if row.attempt.settles_at_ms > ours.at_ms]
-            read_at = [row.attempt.total.at_ms for row in overlap if row.attempt.total.key == ours.key]
-            since = min([ours.at_ms, *read_at])
-            rows += [row for row in on_it if row.attempt.settles_at_ms > since and row not in rows]
+            for place, slots in self.rows.items():
+                for row in slots if place[:2] == (record.org_id, record.project_id) else ():
+                    total = row.attempt.total
+                    on_it = total.key in (ours.key, "") if total else row.tool == record.tool
+                    if on_it and row.attempt.settles_at_ms >= ours.at_ms and row not in rows:
+                        rows.append(row)
         rows.sort(key=lambda row: (row.action_key, row.slot))
         return [row for row in rows if (row.action_key, row.slot) != (record.action_key, record.slot)]
 
@@ -444,7 +436,7 @@ class ActionStoreConformance:
 
     def total(self: Any, key: str = "balance", at_ms: int | None = None) -> TotalRead:
         value = None if key == "" else 10.0
-        return TotalRead(key, value, 1.0, self.store.now_ms() if at_ms is None else at_ms)
+        return TotalRead(key, value, 1.0, self.store.now_ms() if at_ms is None else at_ms, 200)
 
     def test_the_time_of_the_store_never_goes_back(self: Any) -> None:
         times = [self.store.now_ms()]
@@ -454,34 +446,41 @@ class ActionStoreConformance:
         self.assertEqual(times, sorted(times))
         self.assertGreaterEqual(times[2], times[0] + 5)
 
-    def test_keeps_the_total_and_says_when_it_was_claimed(self: Any) -> None:
+    def test_keeps_the_total_as_it_was_read(self: Any) -> None:
         total = self.total()
         self.pass_time(5)
         claim = self.claim(action(), attempt(total=total))
-        kept = claim.record.attempt.total
-        self.assertEqual((kept.key, kept.value, kept.step, kept.at_ms), ("balance", 10.0, 1.0, total.at_ms))
-        self.assertEqual(kept.claimed_at_ms, claim.now_ms)
-        self.pass_time(5)
+        self.assertEqual(claim.record.attempt.total, total)  # its time is the store's already
         again = self.store.retry(claim.record, attempt("call-2", total=self.total()), NOW)
-        self.assertGreater(again.attempt.total.claimed_at_ms, claim.now_ms)
+        self.assertGreater(again.attempt.total.at_ms, total.at_ms)
         self.assertEqual(self.slots(action()), [again])
 
     def test_names_every_slot_that_can_have_moved_the_total_since(self: Any) -> None:
-        def write(order: str, key: str, lasts: int = LONG, **changes: Any) -> ActionRecord:
-            return self.claim(action(order, **changes), attempt(lasts=lasts, total=self.total(key))).record
+        def write(order: str, key: str | None, lasts: int = LONG, **changes: Any) -> ActionRecord:
+            total = None if key is None else self.total(key)
+            return self.claim(action(order, **changes), attempt(lasts=lasts, total=total)).record
 
         write("order-0", "balance", lasts=0)  # over before our total was read
         self.pass_time(5)
         write("order-1", "balance")
         same = [write("order-2", "balance"), write("order-3", ""), write("order-4", "balance", tool="charge")]
+        same.append(write("order-7", None))  # the same tool, before its owner declared a total
         write("order-5", "stock")
         write("order-6", "balance", org_id="org-2")
-        self.claim(action("order-7"), attempt())  # it moves no total
+        write("order-8", None, tool="send_email")
         claim = self.claim(action("order-1"), attempt("call-2", total=self.total()))
         self.assertIs(claim.outcome, WAIT)
         self.assertEqual({r.action_key for r in claim.others}, {r.action_key for r in same})
         # Without a total of its own, a slot has nothing to compare.
         self.assertEqual(self.claim(action("order-3"), attempt("call-3")).others, ())
+
+    def test_a_slot_that_was_over_in_the_same_millisecond_counts(self: Any) -> None:
+        theirs = self.claim(action("order-2"), attempt(lasts=0, total=self.total())).record
+        over = theirs.attempt.settles_at_ms
+        for order, at_ms, others in (("order-3", over, (theirs,)), ("order-4", over + 1, ())):
+            self.claim(action(order), attempt(lasts=0, total=self.total(at_ms=at_ms)))
+            claim = self.claim(action(order), attempt("call-2", lasts=0))
+            self.assertEqual([o for o in claim.others if o.action_key == theirs.action_key], list(others))
 
     # --- scope ---
 

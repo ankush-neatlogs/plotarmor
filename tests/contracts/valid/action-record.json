@@ -110,7 +110,7 @@
         "value": 120.5,
         "step": -40,
         "at_ms": 1767225600440,
-        "claimed_at_ms": 1767225600450
+        "settle_ms": 200
       }
     },
     "effect_id": null,

@@ -144,20 +144,24 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 
 ### Reading a total (IDEM-019)
 
-If the system lists no records, `ToolDef.total` names a number that the write moves, and the Shield reads it where it would call `read_back`. The claim keeps the number, how far this write moves it, and two times of the store: just before the reading started, and when the attempt was claimed. The reading lies between them, and the write comes after both.
+If the system lists no records, `ToolDef.total` names a number that the write moves, and the Shield reads it where it would call `read_back`. The claim keeps the number, whose it is (`of`), how far this write moves it, and the time of the store just before the reading started.
 
-Every attempt has read the number before it wrote. So there is a row of readings, and between two of them the number moved by the steps of the writes that landed there. Which ones can have landed is known: not before their claim, and not after their settle time. A write that is `done` must have. The Shield goes through all ways in which the known writes explain every change:
+**A total decides only if no other write can have moved it** from that time until now. Another slot can, unless it is `failed`, or all of its effect was there before: it was past its settle time, or its tool had answered and `settle_ms` of that tool had passed. The same millisecond counts as not before. The first row that applies wins:
 
-| Our write is | Meaning |
+| The case | Meaning |
 |---|---|
-| In every way | It happened: `finish(DONE, total)`. There is no result, so a repeat is refused as done |
-| In no way, and the last reading was made after its settle time | It did not happen: `retry`, then make the write |
-| In some, or in none but it may still land, and some write is not past its settle time | Too early to say |
-| One of several equal writes of this action, and their number is certain | The first slots happened, and the others did not. Not if one of them is still `claimed`: its answer could come late and say otherwise |
-| Anything else, also if no way explains the changes | Unknown: refuse as uncertain |
+| One of the two readings failed, was no finite number, or was of another `of`; or the write moves the number by nothing | Unknown: refuse as uncertain. Another reading never stands in for it |
+| Another write can have moved it | Unknown, and the text says so. It does not matter what the numbers are: a step does not say whose it is, and two can cancel each other |
+| It moved by exactly our step | It happened: `finish(DONE, total)`. There is no result, so a repeat is refused as done |
+| It did not move, and was read after our settle time | It did not happen: `retry`, then make the write |
+| It did not move, and was read earlier | Too early to say |
+| It moved in another way | Unknown |
 
-- `Claim.others` has every slot with the same number that was not past its settle time at our first reading, or at the first reading of such a slot. A write whose number could not be read counts with every number, since nobody knows which it moved.
-- With more than 8 open writes on one number at the same time it says nothing.
+Why this is right, if the owner's declaration is: what other writes did is in both numbers alike, also if one comes from a copy that is behind by up to `settle_ms`. So the only difference can be ours. That is why our step counts as soon as it is seen, and its absence only after the settle time.
+
+- `Claim.others` has every slot of the project whose settle time is not before the first reading, with the same number, with a number that could not be read, or of the same tool without a total. A slot from a file of version 1 counts with every number.
+- `Claim.others` is about the attempt of `Claim.record`. So a conflict says nothing about an earlier slot than that one.
+- With many parallel writes on one number, most doubts stay doubts. That is the price of a rule that can be shown to be right.
 - Equal means equal but for the rounding of binary fractions.
 - **It proves less than a record.** `confirmed_by: total` says so, the decision holds the number before and after, and an action receipt stays `uncertain`. Somebody whom PlotArmor does not know can move the number too: [shield.md](shield.md#when-only-a-number-can-be-read) says what that can cause.
 

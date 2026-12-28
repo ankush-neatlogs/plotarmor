@@ -232,6 +232,19 @@ class FinalizeTest(unittest.TestCase):
         open_one = replace(done, state=s.ActionState.UNCERTAIN, confirmed_by=None, effect_id=None)
         self.assertIn("whether the write of action-receipt-1 happened", missing(with_receipt(open_one), N.ACTIONS))
 
+    def test_an_answer_without_the_id_that_the_tool_promises_is_no_receipt_of_a_write(self) -> None:
+        action = s.ExternalAction.of(context(), REFUND, {"order_id": "order-1", "amount_minor": 5000})
+        run_it = s.ShieldDecision("call-1", s.Decision.RUN, True, "New.", action.key, 1, 1, "call-1", ())
+        names = s.ToolAdded(replace(REFUND, effect_id_field="refund_id"))
+        hidden = s.Payload.of({"refund_id": "refund-1"}, ("refund_id",))
+        for said, state in (
+            (answer(), s.ActionState.DONE),
+            (replace(answer(), effect_id=None), s.ActionState.UNCERTAIN),
+            (replace(answer(), effect_id=None, result=hidden), s.ActionState.DONE),
+        ):
+            [receipt] = p.action_receipts(events(context(), names, USAGE, call(), run_it, said, final(), ended()))
+            self.assertIs(receipt.state, state)
+
 
 class DelegationTest(unittest.TestCase):
     def setUp(self) -> None:

@@ -39,7 +39,11 @@ def read_credit(identity):
 
 `step_field` is the argument that says how far one write moves the number, and `step` a factor: `step=-1` for a write that takes something off. Without `step_field`, one write moves it by `step`, which is 1 for a count. `of` says whose number it is. If two tools move the same number, both must give the same name and the same `of`.
 
-PlotArmor reads the number before each write. If the answer is lost, it reads it again. Unchanged means that the write did not happen, but only when the tool can no longer be at work. Changed by exactly this step means that it happened. All other writes that PlotArmor knows of are counted in. Any other change means that nobody knows, and the repeat is refused.
+PlotArmor reads the number before each write. If the answer is lost, it reads it again. Moved by exactly this step means that the write happened. Unchanged means that it did not, but only when the tool can no longer be at work. Anything else means that nobody knows, and the repeat is refused.
+
+It is also refused if another write that PlotArmor knows of was under way on the same number at any moment from the first reading until now, whatever the number is. So this works well when few things move one number at the same time, such as the credit of one telephone card, and badly for one number that all agents move.
+
+`settle_ms` is how long after the end of a write a reading may still give the old number. If readings can come from a copy that is behind, it must cover that too. Another write counts as under way until this time has passed after its answer.
 
 **This is weaker than a record, because a number does not say who moved it.** `other_writers` makes you say so:
 
@@ -53,7 +57,7 @@ What somebody else can cause who moves the number by the same step in that time:
 - **In the other direction: a write is made twice.** The top-up of 10 happened, and somebody made calls for 10. The credit is what it was before, so the top-up looks lost and is made again.
 - **In the same direction: a write is never made.** The top-up of 10 got lost, and somebody else put 10 on the card. The agent is told that it is done.
 
-So use a number that changes for few other reasons, such as the total of all refunds of one order rather than the balance of an account. A write that PlotArmor let through without protection counts as somebody else. The record of a decision has the number before and after it, unless its name is in `redact`; the claims file always has it.
+So use a number that changes for few other reasons, such as the total of all refunds of one order rather than the balance of an account. A write that PlotArmor let through without protection counts as somebody else, and so does one of a tool that does not declare this number. The record of a decision has the number before and after it, unless its name or that of `step_field` is in `redact`; the claims file always has it.
 
 ## Try it
 

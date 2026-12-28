@@ -1424,17 +1424,13 @@
         },
         "step": {
           "type": "number"
-        },
-        "by_others": {
-          "type": "number"
         }
       },
       "required": [
         "field",
         "before",
         "after",
-        "step",
-        "by_others"
+        "step"
       ]
     }
   }

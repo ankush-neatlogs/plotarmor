@@ -28,7 +28,7 @@ from tests.action_store import MemoryActionStore
 from tests.shield_model import SETTLE_MS, Kind, Scenario
 
 COMMITTED = 5_000  # scenarios in each run of the tests
-TOTALS = Kind(total=True, works=3, orders=2, allowed=2)  # several tickets that move one number
+TOTALS = Kind(total=True, works=2, orders=2, mixed=True)  # several tickets and two tools that move one number
 
 
 class ModelTest(unittest.TestCase):
@@ -47,7 +47,10 @@ class ModelTest(unittest.TestCase):
 
     def test_the_same_when_only_a_total_can_be_read(self) -> None:
         for seed in range(1_000):
-            for kind in (Kind(total=True), TOTALS):
+            for kind in (
+                Kind(total=True, behind=True, coarse=seed % 2 == 0),
+                replace(TOTALS, allowed=1 + seed % 3 // 2, behind=seed % 2 == 0, coarse=seed % 5 < 2, odd_numbers=seed % 7 == 0),
+            ):
                 self.assertEqual(Scenario(seed, kind).run(), [], f"seed {seed}: {kind}")
 
     def test_the_same_with_the_sqlite_store(self) -> None:
@@ -136,7 +139,19 @@ class ModelTest(unittest.TestCase):
         meaning = rules.total_meaning
         alone = mock.patch.object(rules, "total_meaning", lambda t, c, now: meaning(t, replace(c, others=()), now))
         with alone:
-            self.assertIn("as done", self.found(Kind(total=True, works=2, orders=2)))
+            self.assertIn("as done", self.found(TOTALS))
+
+    def test_notices_a_finished_write_that_a_copy_does_not_show_yet(self) -> None:
+        """The rule was: another write is over when its answer is there."""
+        shown_at = rules._shown_at
+        at_once = mock.patch.object(rules, "_shown_at", lambda slot: slot.finished_at_ms or shown_at(slot))
+        with at_once:
+            self.assertNotEqual(self.found(replace(TOTALS, behind=True)), "")
+
+    def test_notices_another_write_in_the_same_millisecond(self) -> None:
+        shown_at = rules._shown_at
+        with mock.patch.object(rules, "_shown_at", lambda slot: shown_at(slot) - 1):
+            self.assertNotEqual(self.found(replace(TOTALS, coarse=True, crashes=False)), "")
 
     def test_notices_a_total_that_was_read_too_early(self) -> None:
         """The rule was: the total did not move, so our write did not happen."""

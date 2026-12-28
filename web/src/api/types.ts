@@ -781,7 +781,6 @@ export type TotalMoved = {
   readonly before: number;
   readonly after: number;
   readonly step: number;
-  readonly by_others: number;
 };
 
 export type TotalRead = {
@@ -789,7 +788,7 @@ export type TotalRead = {
   readonly value: number | null;
   readonly step: number | null;
   readonly at_ms: number;
-  readonly claimed_at_ms: number;
+  readonly settle_ms: number;
 };
 
 export type TypeCount = {

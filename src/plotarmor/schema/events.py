@@ -265,14 +265,13 @@ class Decision(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class TotalMoved(Record):
-    """The number `field` before an attempt and now. One write moves it by `step`, and `by_others` is what
-    other writes that PlotArmor knows of have moved it since. It proves less than a record."""
+    """The number `field` before an attempt and now. One write moves it by `step`. No other write that
+    PlotArmor knows of can have moved it in between. It proves less than a record."""
 
     field: str
     before: float
     after: float
     step: float
-    by_others: float
 
 
 @dataclass(frozen=True, slots=True)

@@ -54,12 +54,14 @@ from plotarmor.shield import Shield, rules
 from tests.action_store import MemoryActionStore
 
 TIMEOUT_MS, SETTLE_MS = 1_000, 200
+TAKES_BACK_SETTLE_MS = 2_500  # of the second tool that moves the same total, in the other direction
+REFUND, TAKE_BACK = "create_refund", "take_back"
 FIELDS = {"order_id": {"type": "string"}, "amount_minor": {"type": "integer"}, "note": {"type": "string"}}
 
 
 def refund_tool(*, read_back: bool = True, **changes: Any) -> ToolDef:
     settings: dict[str, Any] = {
-        "name": "create_refund",
+        "name": REFUND,
         "version": "1",
         "input_schema": {"type": "object", "properties": FIELDS},
         "side_effect": SideEffectKind.IRREVERSIBLE,
@@ -81,10 +83,11 @@ class Killed(BaseException):
 class Effect:
     effect_id: str
     work: str
+    tool: str
     order: str
     amount: int
     lands_at: float
-    visible_at: float
+    visible_at: float  # at the latest, if copies can be behind
 
     def result(self) -> dict[str, Any]:
         return {"refund_id": self.effect_id, "order_id": self.order, "amount_minor": self.amount}
@@ -104,6 +107,7 @@ class Caller:
     order: str
     amount: int
     calls_left: int
+    tool: str = REFUND
     flow: Flow = field(init=False)
     call_id: str = ""
     turn: int = 0  # events of an older turn are void, such as the answer after a cancellation
@@ -129,13 +133,17 @@ class Kind:
     named: bool = True  # whether the answer of the tool names the new refund
     total: bool = False  # nothing lists the refunds. Only a number shows how much was refunded in all
     orders: int = 1  # that the tickets are about, and that move the same total
+    mixed: bool = False  # some tickets take back from the same total what others refund
+    behind: bool = False  # each read may come from another copy, and one can be behind the last one
+    coarse: bool = False  # much happens in the same millisecond
+    odd_numbers: bool = False  # a total is sometimes no number, or that of somebody else
 
     @property
     def can_always_tell(self) -> bool:
         """Then no write may be refused as uncertain, and every ticket gets its refund in the end."""
         fails = self.reads_fail or self.partial_writes or self.store_fails
-        if self.total:  # with several writes at a time, a number does not always say whose it was
-            return not fails and self.works == 1 and self.allowed == 1
+        if self.total:  # with several writes at a time, a number does not say whose it was
+            return not fails and self.works == 1 and self.allowed == 1 and not self.mixed and not self.odd_numbers
         return self.read_back and self.named and not fails
 
     def order(self, work: int) -> str:
@@ -165,12 +173,16 @@ class World:
         self.trace: list[str] = []
         self.decisions: list[str] = []
         self.crashes = 0
-        self.tool = refund_tool(
-            read_back=kind.read_back and not kind.total,
-            total=Total("refunded", SETTLE_MS, OtherWriters.NONE, 1, "amount_minor") if kind.total else None,
-            effect_id_field="refund_id" if kind.named else None,
-            output_schema={"type": "object", "required": ["refund_id"]},
-        )
+        self.tools = {}
+        for name, step, settle_ms in ((REFUND, 1, SETTLE_MS), (TAKE_BACK, -1, TAKES_BACK_SETTLE_MS)):
+            total = Total("refunded", settle_ms, OtherWriters.NONE, step, "amount_minor")
+            self.tools[name] = refund_tool(
+                name=name,
+                read_back=kind.read_back and not kind.total,
+                total=total if kind.total else None,
+                effect_id_field="refund_id" if kind.named else None,
+                output_schema={"type": "object", "required": ["refund_id"]},
+            )
 
     # --- Time ---
 
@@ -198,9 +210,14 @@ class World:
 
     def some_ms(self) -> float:
         """Mostly short, and sometimes longer than a claim allows."""
-        return (
-            self.rng.choice((0, 1, 5, 20, 20, 60)) if not self.chance(0.04) else self.rng.uniform(500, 4_000)
-        )
+        if self.chance(0.04):
+            return self.between(500, 4_000)
+        return self.rng.choice((0, 0, 0, 1) if self.kind.coarse else (0, 1, 5, 20, 20, 60))
+
+    def between(self, start: float, end: float) -> float:
+        if not self.kind.coarse:
+            return self.rng.uniform(start, end)
+        return self.rng.choice((start, min(start + 1, end), end, float(round(self.rng.uniform(start, end)))))
 
     # --- A process and its access to the store and the log ---
 
@@ -238,14 +255,16 @@ class World:
     def execute(self, caller: Caller) -> None:
         """Start the tool. What will happen is drawn now, and happens later."""
         rng, start, turn = self.rng, self.now, caller.turn
-        lands = start + rng.uniform(0, TIMEOUT_MS) if not self.chance(0.4) else start + rng.uniform(0, 30)
+        lands = self.between(start, start + (30 if self.chance(0.4) else TIMEOUT_MS))
+        settle_ms = TAKES_BACK_SETTLE_MS if caller.tool == TAKE_BACK else SETTLE_MS
         effect = Effect(
             f"refund-{next(self.numbers)}",
             caller.work,
+            caller.tool,
             caller.order,
             caller.amount,
             lands,
-            lands + rng.uniform(0, SETTLE_MS),
+            self.between(lands, lands + settle_ms),
         )
         what = (
             rng.choice(("ok", "ok", "late", "lost", "strange", "no_effect", "silent"))
@@ -257,9 +276,9 @@ class World:
                 effect.amount += 1
             self.effects.append(effect)
         self.note(f"{caller.call_id} writes: {what}, {effect.effect_id} lands at {lands:.0f}")
-        ends = rng.uniform(start, start + TIMEOUT_MS)  # an agent may give up at any time
+        ends = self.between(start, start + TIMEOUT_MS)  # an agent may give up at any time
         if what == "ok":
-            self.resume(caller, turn, rng.uniform(lands, start + TIMEOUT_MS), effect.result())
+            self.resume(caller, turn, self.between(lands, start + TIMEOUT_MS), effect.result())
         elif what in ("late", "lost"):
             self.resume(caller, turn, ends, error=ToolTimeout("no response"))
         elif what == "strange":
@@ -283,15 +302,23 @@ class World:
 
         self.at(self.now + self.some_ms(), look)
 
-    def read_back(self, identity: Any) -> list[FoundEffect]:
+    def shows(self, effect: Effect) -> bool:
+        since = effect.visible_at
+        return (self.between(effect.lands_at, since) if self.kind.behind else since) <= self.now
+
+    def read_back(self, tool: str, identity: Any) -> list[FoundEffect]:
         return [
             FoundEffect(e.effect_id, {"order_id": e.order, "amount_minor": e.amount}, e.result())
             for e in self.effects
-            if e.order == identity["order_id"] and e.visible_at <= self.now
+            if (e.tool, e.order) == (tool, identity["order_id"]) and self.shows(e)
         ]
 
     def read_total(self, _: Any) -> FoundTotal:
-        return FoundTotal(7.5 + sum(e.amount for e in self.effects if e.visible_at <= self.now))
+        if self.kind.odd_numbers and self.chance(0.2):
+            self.read_failed = True
+            return self.rng.choice((FoundTotal(float("nan")), FoundTotal("7.5"), FoundTotal(7.5, of="B")))  # type: ignore[arg-type]
+        moved = sum(e.amount * (-1 if e.tool == TAKE_BACK else 1) for e in self.effects if self.shows(e))
+        return FoundTotal(7.5 + moved)
 
     # --- Callers ---
 
@@ -300,7 +327,7 @@ class World:
             Request(
                 f"request-{amount}",
                 "ticket",
-                "create_refund",
+                caller.tool,
                 {"order_id": caller.order} | ({"amount_minor": amount} if self.kind.other_amounts else {}),
                 self.kind.asked(amount),
             )
@@ -337,14 +364,15 @@ class World:
             clock=lambda: self.clock() + process.clock_zero,
         )
         arguments = {"order_id": caller.order, "amount_minor": caller.amount, "note": caller.call_id}
+        definition = self.tools[caller.tool]
         tool = Tool(
-            self.tool,
+            definition,
             lambda **_: None,
-            self.read_back if self.tool.read_back else None,
+            (lambda identity: self.read_back(caller.tool, identity)) if definition.read_back else None,
             read_total=self.read_total if self.kind.total else None,
         )
         invocation = Invocation(self.context(caller), tool, caller.call_id, arguments, lambda: None)
-        self.note(f"{caller.call_id} of {caller.work}: {caller.order} {caller.amount}")
+        self.note(f"{caller.call_id} of {caller.work}: {caller.tool} {caller.order} {caller.amount}")
         caller.flow = shield.handle(invocation)
         self.flows.append(caller.flow)
         self.go_on(caller, caller.turn, None, None)
@@ -394,7 +422,7 @@ class World:
         if isinstance(value, dict) and "refund_id" in value:
             self.answers.append((caller.work, value))
             effect = next((e for e in self.effects if e.effect_id == value["refund_id"]), None)
-            if effect is None or (effect.order, effect.amount) != (caller.order, caller.amount):
+            if effect is None or (effect.tool, effect.order, effect.amount) != (caller.tool, caller.order, caller.amount):
                 self.problems.append(f"{caller.call_id} was told of {value}, which is not its write")
         self.call_again(caller, 0.3)
 
@@ -418,26 +446,27 @@ class World:
         if not excuse:
             self.problems.append(f"{caller.call_id} got {body.decision} without a reason: {body.reason}")
 
-    def slots(self, order: str) -> list[Any]:
+    def slots(self, tool: str, order: str) -> list[Any]:
         out: list[Any] = []
         for work in range(self.kind.works):
             action = ExternalAction(
-                "org-1", "project-1", f"task:ticket-{work}", "create_refund", {"order_id": order}, {}
+                "org-1", "project-1", f"task:ticket-{work}", tool, {"order_id": order}, {}
             )
             out += self.store.find("org-1", "project-1", action.key)
         return out
 
     def check_ledger(self) -> None:
         for number in range(self.kind.orders):
-            self.check_order(self.kind.order(number))
+            for tool in self.tools:
+                self.check_order(tool, self.kind.order(number))
 
-    def check_order(self, order: str) -> None:
+    def check_order(self, tool: str, order: str) -> None:
         """Equal refunds of two tickets for one order cannot be told apart from outside, so with several
         tickets the ledger is held against the slots of all of them."""
-        effects = [effect for effect in self.effects if effect.order == order]
-        slots = [slot for slot in self.slots(order) if slot.state is not ActionState.FAILED]
+        effects = [effect for effect in self.effects if (effect.tool, effect.order) == (tool, order)]
+        slots = [slot for slot in self.slots(tool, order) if slot.state is not ActionState.FAILED]
         for work in range(self.kind.works):
-            made = [e.amount for e in self.effects if e.work == f"ticket-{work}"]
+            made = [e.amount for e in effects if e.work == f"ticket-{work}"]
             if self.kind.works == 1 and len(made) > self.kind.allowed:
                 self.problems.append(f"{self.kind.allowed} allowed, and there are {made}")
             for amount in set(made) if self.kind.works == 1 and not self.kind.partial_writes else ():
@@ -486,12 +515,13 @@ class Scenario:
     def _caller(self, rng: random.Random, kind: Kind, process: Process) -> Caller:
         amount = rng.choice((5_000, 5_000, 3_000, 4_000)) if kind.other_amounts else 5_000
         work = rng.randrange(kind.works)
-        return Caller(process, f"ticket-{work}", kind.order(work), amount, rng.randint(1, 3))
+        tool = TAKE_BACK if kind.mixed and rng.random() < 0.5 else REFUND
+        return Caller(process, f"ticket-{work}", kind.order(work), amount, rng.randint(1, 3), tool)
 
     def _crash_and_restart(self, rng: random.Random, world: World, callers: list[Caller]) -> None:
         old = rng.choice(callers)
         when = world.now + rng.uniform(0, 2_500)
-        new = Caller(Process(rng.uniform(0, 1e6)), old.work, old.order, old.amount, 2)
+        new = Caller(Process(rng.uniform(0, 1e6)), old.work, old.order, old.amount, 2, old.tool)
         world.at(when, lambda: world.kill(old.process))
         world.at(when + rng.choice((1, 50, 1_000, 6_000)), lambda: world.call(new))
 
@@ -528,7 +558,7 @@ class Scenario:
         for work in works:
             for amount in amounts:
                 order = next(caller.order for caller in callers if caller.work == work)
-                there = [e for e in world.effects if e.amount == amount]
+                there = [e for e in world.effects if e.amount == amount and e.tool == REFUND]
                 missing = kind.asked(amount) - (len(there) if len(works) == 1 else 0)
                 for _ in range(missing):
                     before = len(world.answers)
@@ -542,8 +572,9 @@ class Scenario:
                     elif len(works) == 1 and world.answers[-1][1]["refund_id"] in seen:
                         world.problems.append(f"{work} wanted another {amount} and got an old one")
         wanted = len(works) * sum(kind.asked(amount) for amount in amounts)
-        if kind.can_always_tell and fits and len(world.effects) != wanted:
-            world.problems.append(f"{wanted} refunds were asked for, and there are {len(world.effects)}")
+        made = sum(effect.tool == REFUND for effect in world.effects)
+        if kind.can_always_tell and fits and made != wanted:
+            world.problems.append(f"{wanted} refunds were asked for, and there are {made}")
 
     def _stop(self, world: World) -> None:
         """Close what is still open, without letting it write to the store."""
@@ -569,4 +600,8 @@ def random_kind(rng: random.Random) -> Kind:
         named=rng.random() < 0.8,
         total=rng.random() < 0.25,
         orders=rng.choice((1, 1, 2)),
+        mixed=rng.random() < 0.3,
+        behind=rng.random() < 0.3,
+        coarse=rng.random() < 0.3,
+        odd_numbers=rng.random() < 0.1,
     )

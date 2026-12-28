@@ -134,17 +134,16 @@ class TotalRead(Record):
     """The number that `ToolDef.total` names, read before an attempt, and how far the write moves it.
 
     `key` is the hash of which number it is. It is blank, and `value` is None, if it could not be read:
-    then nobody knows which number this write moves. `at_ms` is just before the reading started, and
-    `claimed_at_ms` when the attempt was claimed, which is after the reading and before the write. The
-    caller takes `at_ms` from `ActionStore.now_ms`, so no store moves it to another clock, and the store
-    fills in `claimed_at_ms`.
+    then nobody knows which number this write moves. `at_ms` is the time of the store just before the
+    reading started: the caller takes it from `ActionStore.now_ms`, so no store moves it to another clock.
+    `settle_ms` is that of the tool. Another write on this number must know when ours shows in it.
     """
 
     key: FreeText
     value: float | None
     step: float | None
     at_ms: int
-    claimed_at_ms: int = 0
+    settle_ms: int
 
     def validate(self) -> None:
         if (self.value is None) != (self.key == ""):
@@ -233,9 +232,9 @@ class Claim(Record):
 
     `others` is empty for RUN, and else every other slot with the same `target_key`, also those of other
     pieces of work. A read-back finds the effects of all of them, and needs to know whose it found. If the
-    attempt of `record` has a total, `others` also has the slots with the same `total.key` or a blank one
-    that can explain how it moved: all that were not past their settle time when this total was read, or
-    when the first of those had read it.
+    attempt of `record` has a total, `others` also has every slot that can have moved it since: those with
+    the same `total.key` or a blank one, and those of the same tool without a total, if their settle time
+    is `total.at_ms` or later.
     """
 
     outcome: ClaimOutcome
