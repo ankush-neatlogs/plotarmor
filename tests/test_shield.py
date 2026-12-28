@@ -290,6 +290,147 @@ class WaitTest(ShieldCase):
         self.assertGreater(self.world.now, TIMEOUT_S + SETTLE_S)
 
 
+class ReadBackTest(ShieldCase):
+    def test_an_effect_is_found_and_its_result_returned_from_then_on(self) -> None:
+        self.world.behavior = times_out
+        self.fails()
+        self.assertEqual(self.world.call("call-2"), self.world.ledger[0])
+        self.assertEqual(self.world.call("call-3"), self.world.ledger[0])
+        self.assertEqual(self.world.calls, 1)
+        self.assertEqual(self.world.slots()[0].confirmed_by, "read_back")
+
+    def test_a_lost_write_is_made_again_but_not_before_it_must_be_lost(self) -> None:
+        """The tool may go on working until its timeout, also when the agent gave up at once."""
+        self.lost_write()
+        self.world.call("call-2")
+        self.assertEqual(len(self.world.ledger), 1)
+        self.assertGreater(self.world.now, TIMEOUT_S + SETTLE_S)
+        self.assert_decided(RUN, RUN)
+        self.assertEqual((self.world.last.slot, self.world.last.attempt), (1, 2))
+
+    def test_the_target_system_is_not_asked_all_the_time(self) -> None:
+        self.lost_write()
+        self.world.call("call-2")
+        self.assertLess(self.world.reads, 12)
+
+    def test_a_write_that_lands_late_is_found(self) -> None:
+        self.lost_write()
+        arguments = {"order_id": "order-1", "amount_minor": 5_000}
+        self.world.later.append((TIMEOUT_S - 0.1, lambda: self.world.write(arguments) and None))
+        self.assertEqual(self.world.call("call-2"), self.world.ledger[0])
+        self.assertEqual(len(self.world.ledger), 1)
+
+    def test_an_effect_from_before_is_not_ours(self) -> None:
+        self.world.write({"order_id": "order-1", "amount_minor": 5_000})
+        self.lost_write()
+        self.world.call("call-2")
+        self.assertEqual(len(self.world.ledger), 2)
+
+    def test_the_refund_of_another_ticket_is_not_ours(self) -> None:
+        """Our write was lost, and another ticket refunded the same order in the meantime."""
+        self.lost_write()
+        self.world.call("call-2", "ticket-2")
+        self.assertEqual(self.world.call("call-3")["refund_id"], "refund-2")
+
+    def test_a_field_that_the_call_left_out_may_have_any_value(self) -> None:
+        self.world.behavior = times_out
+        self.fails(currency=None)
+        self.assertEqual(self.world.call("call-2", currency=None)["currency"], "USD")
+        self.assertEqual(self.world.calls, 1)
+
+    def test_nothing_can_tell(self) -> None:
+        """Each of these leaves it unknown whether the write happened, so it is never repeated."""
+
+        def partial(refund: dict[str, Any]) -> None:
+            refund["amount_minor"] = 1
+            times_out(refund)
+
+        def bad_result(_: Any) -> Any:
+            return [FoundEffect("refund-1", self.world.ledger[0], {"status": "half done"})]
+
+        def without_amount(_: Any) -> Any:
+            return [FoundEffect("refund-1", {"order_id": "order-1", "currency": "USD"}, {"refund_id": "x"})]
+
+        def other_order(_: Any) -> Any:
+            return [
+                FoundEffect("refund-1", {"order_id": "order-2", "amount_minor": 5_000, "currency": "USD"})
+            ]
+
+        cases: dict[str, tuple[Any, Any]] = {
+            "a partial write": (partial, None),
+            "no connection": (times_out, OSError("no connection")),
+            "an effect without a field": (times_out, without_amount),
+            "an effect with a result that is not one": (times_out, bad_result),
+            "an effect of another order": (times_out, other_order),
+            "something else": (times_out, lambda _: ["refund-1"]),
+            "nothing": (times_out, lambda _: None),
+        }
+        for name, (behavior, reads) in cases.items():
+            with self.subTest(name):
+                self.world = World()
+                self.world.behavior = behavior
+                self.fails()
+                with mock.patch.object(self.world, "read_back", side_effect=reads or self.world.read_back):
+                    self.world.now = 100
+                    message = self.refused(UNCERTAIN, "call-2")
+                self.assertIn("Ask a person to check the order_id", message)
+
+    def test_without_a_read_back_a_person_decides(self) -> None:
+        self.world.tool = replace(REFUND, read_back=None)
+        self.lost_write()
+        self.world.now = 100
+        self.refused(UNCERTAIN, "call-2")
+        self.assertIsNone(self.world.last.found_effect_ids)
+
+    def test_without_the_effects_from_before_an_effect_proves_nothing(self) -> None:
+        self.world.unreadable = True
+        self.world.behavior = times_out
+        self.fails()  # the write goes on although the read failed
+        self.world.unreadable = False
+        self.refused(UNCERTAIN, "call-2")
+
+    def test_a_result_that_cannot_be_rebuilt_is_refused_as_done(self) -> None:
+        self.world.write({"order_id": "order-1", "amount_minor": 5_000})  # an older one
+        self.world.behavior = times_out
+        self.fails()
+        read = self.world.read_back
+        without_result = lambda identity: [replace(effect, result=None) for effect in read(identity)]
+        with mock.patch.object(self.world, "read_back", side_effect=without_result):
+            self.assertIn("already done (refund-2)", self.refused(DONE, "call-2"))
+        self.assertIn("already done (refund-2)", self.refused(DONE, "call-3"))
+
+    def test_two_equal_writes_and_one_effect(self) -> None:
+        """Both timed out, and one of them happened. It goes to one slot, and the other is made again."""
+        self.world.requests = (Request("r-1", "ticket", "create_refund", {"order_id": "order-1"}, 2),)
+        flows = []
+        for call_id in ("call-1", "call-2"):
+            shield = Shield(self.world.store, self.world.log, clock=lambda: self.world.now)
+            flow = shield.handle(self.world.invocation(call_id, {}, "ticket-1"))
+            next(flow)
+            flow.send([])
+            flows.append(flow)
+        self.world.write({"order_id": "order-1", "amount_minor": 5_000})
+        for flow in flows:
+            with self.assertRaises(ToolTimeout):
+                flow.throw(ToolTimeout("no response"))
+        answers = [self.world.call(f"call-{i}")["refund_id"] for i in (3, 4, 5)]
+        self.assertEqual(answers[:2], ["refund-1", "refund-2"])
+        self.assertEqual(len(self.world.ledger), 2)
+        self.assertEqual({slot.effect_id for slot in self.world.slots()}, {"refund-1", "refund-2"})
+
+    def test_a_call_that_was_delivered_twice_below_the_shield_is_reported(self) -> None:
+        def twice(refund: dict[str, Any]) -> None:
+            self.world.write(refund)
+            times_out(refund)
+
+        self.world.behavior = twice
+        self.fails()
+        self.assertEqual(self.world.call("call-2")["refund_id"], "refund-1")
+        self.assertEqual(self.world.slots()[0].extra_effect_ids, ("refund-2",))
+        self.assertIn("nobody asked for refund-2", self.world.last.reason)
+        self.assertEqual(self.world.last.found_effect_ids, ("refund-1", "refund-2"))
+
+
 class EndingTest(ShieldCase):
     def test_every_way_to_end(self) -> None:
         def raises(error: BaseException) -> Callable[[Any], None]:
