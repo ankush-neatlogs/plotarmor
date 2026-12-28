@@ -685,5 +685,221 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(row["total_microusd"], "10")
 
 
+class ReconciliationTest(unittest.TestCase):
+    WINDOW = ("refund-recovered", "refund-duplicate", "refund-over-budget")
+
+    def window(self) -> EconomicsSummary:
+        return summarize([load_sample(name) for name in self.WINDOW])
+
+    def test_four_groups_always_add_to_total(self) -> None:
+        summaries = [summarize(load_sample(name)) for name in SAMPLES] + [
+            self.window(),
+            summarize([]),
+        ]
+        for summary in summaries:
+            with self.subTest(runs=summary.attempts):
+                self.assertEqual(
+                    summary.useful_microusd
+                    + summary.retry_microusd
+                    + summary.duplicate_microusd
+                    + summary.fallback_microusd,
+                    summary.total_microusd,
+                )
+                for item in summary.runs:
+                    if item.total_microusd is not None:
+                        self.assertEqual(
+                            item.useful_microusd
+                            + item.retry_microusd
+                            + item.duplicate_microusd
+                            + item.fallback_microusd,
+                            item.total_microusd,
+                        )
+
+    def test_run_totals_add_to_the_window_total(self) -> None:
+        runs = [load_sample(name) for name in SAMPLES]
+        summary = summarize(runs)
+        self.assertEqual(summary.total_microusd, sum(item.total_microusd for item in summary.runs if item.total_microusd is not None))
+        self.assertEqual(summary.total_microusd, 115000)
+        self.assertEqual(summary.useful_microusd, 102000)
+        self.assertEqual(summary.retry_microusd, 6500)
+        self.assertEqual(summary.duplicate_microusd, 6500)
+        self.assertEqual(summary.fallback_microusd, 0)
+        self.assertEqual(summary.attempts, 4)
+        self.assertEqual(summary.successes, 2)
+        self.assertEqual(summary.unknown_run_ids, ("run-refund-missing-evidence",))
+        self.assertTrue(summary.cost_per_success_microusd is None)
+
+    def test_reordering_events_and_runs_changes_nothing(self) -> None:
+        events = events_of(
+            tool_call("call-1", model_call_id="m1"),
+            tool_result("call-1"),
+            ModelUsage("u1", "synthetic-model-small", 10, 5, chose=("m1",)),
+        )
+        expected = usage_from_events(events, table_at_start())
+        self.assertEqual(usage_from_events(list(reversed(events)), table_at_start()), expected)
+        runs = [load_sample(name) for name in self.WINDOW]
+        self.assertEqual(summarize(runs), summarize(list(reversed(runs))))
+        data = run_dict()
+        data["usage"] = list(reversed(data["usage"]))
+        summary = summarize(Run.from_dict(data))
+        self.assertEqual(summary.total_microusd, 15000)
+        self.assertEqual(summary.useful_microusd, 15000)
+        self.assertEqual(summary.cost_per_success_microusd, 15000)
+
+    def test_whole_numbers_of_microusd_everywhere_without_floating_point(self) -> None:
+        summary = self.window()
+        exported = json.loads(export_json(summary))
+
+        def walk(value: object) -> None:
+            if isinstance(value, dict):
+                for item in value.values():
+                    walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item)
+            elif not isinstance(value, bool):
+                self.assertNotIsInstance(value, float)
+                if isinstance(value, int):
+                    self.assertIs(type(value), int)
+
+        walk(exported)
+        money = (
+            summary.total_microusd,
+            summary.useful_microusd,
+            summary.retry_microusd,
+            summary.duplicate_microusd,
+            summary.fallback_microusd,
+        )
+        self.assertTrue(all(type(value) is int for value in money))
+        for bad in (1.5, "5"):
+            with self.assertRaises(ContractError):
+                RunCost("run-x", 1, bad, 0, 0, 0, bad, bad, None)
+        with self.assertRaises(ContractError):
+            budget_state(1.5, 100)
+        with self.assertRaises(ContractError):
+            allocate_infrastructure(1.5, ["run-x"])
+        with self.assertRaises(ContractError):
+            safe_csv_cell(1.5)
+
+    def test_missing_usage_gives_unknown_cost_never_a_plain_number(self) -> None:
+        for usage in (None, []):
+            with self.subTest(usage=usage):
+                data = run_dict()
+                data["usage"] = usage
+                summary = summarize(Run.from_dict(data))
+                self.assertIsNone(summary.runs[0].total_microusd)
+                self.assertTrue(summary.total_is_lower_bound)
+                self.assertEqual(summary.unknown_cost_run_ids, ("run-clean",))
+                self.assertEqual(summary.unknown_cost_runs, 1)
+                self.assertIsNone(summary.cost_per_success_microusd)
+                self.assertEqual(summary.total_microusd, 0)
+                self.assertTrue(json.loads(export_json(summary))["total_is_lower_bound"])
+
+    def test_unknown_price_gives_unknown_cost_never_zero(self) -> None:
+        table = load_synthetic_prices().entries[0].table
+        self.assertIsNone(table.cost_of(ModelUsage("u", "unknown-model", 100, 100)))
+        events = events_of(
+            tool_call("call-1"),
+            model_usage("u1", "unknown-model", input_tokens=100, output_tokens=100),
+        )
+        self.assertIsNone(usage_from_events(events, table))
+        data = run_dict()
+        data["usage"] = None
+        summary = summarize(Run.from_dict(data))
+        self.assertIsNone(summary.runs[0].total_microusd)
+        self.assertTrue(summary.total_is_lower_bound)
+        self.assertIsNone(summary.cost_per_success_microusd)
+
+    def test_no_success_gives_no_cost_per_success(self) -> None:
+        summary = summarize(load_sample("refund-duplicate"))
+        self.assertEqual(summary.successes, 0)
+        self.assertIsNone(summary.cost_per_success_microusd)
+        self.assertEqual(summary.attempts, 1)
+        self.assertEqual(summary.total_microusd, 19000)
+
+    def test_duplicate_refund_cost_is_in_the_duplicate_group(self) -> None:
+        summary = summarize(load_sample("refund-duplicate"))
+        self.assertEqual(summary.duplicate_microusd, 6500)
+        self.assertEqual(summary.retry_microusd, 0)
+        self.assertEqual(summary.useful_microusd, 12500)
+        self.assertEqual(summary.fallback_microusd, 0)
+        self.assertEqual(summary.successes, 0)
+
+    def test_fallback_model_cost_is_in_the_fallback_group(self) -> None:
+        summary = summarize(Run.from_dict(fallback_data()))
+        self.assertEqual(summary.fallback_microusd, 1500)
+        self.assertEqual(summary.useful_microusd, 2500)
+        self.assertEqual(summary.retry_microusd, 0)
+        self.assertEqual(summary.duplicate_microusd, 0)
+        self.assertEqual(summary.total_microusd, 4000)
+        self.assertEqual(summary.cost_per_success_microusd, 4000)
+
+    def test_bad_total_and_good_example_give_clear_oracles(self) -> None:
+        with self.assertRaises(ContractError):
+            EconomicsSummary(
+                runs=(RunCost("run-x", 1, 10, 0, 0, 0, 10, 10, None),),
+                attempts=1,
+                successes=1,
+                useful_microusd=10,
+                retry_microusd=0,
+                duplicate_microusd=0,
+                fallback_microusd=0,
+                total_microusd=99,
+                cost_per_success_microusd=99,
+                unknown_run_ids=(),
+            )
+        good = self.window()
+        self.assertEqual(good.total_microusd, 102500)
+        self.assertEqual(good.cost_per_success_microusd, 51250)
+
+
+class DocsWorkedExampleTest(unittest.TestCase):
+    def test_docs_numbers_match_the_worked_example(self) -> None:
+        runs = [load_sample(name) for name in ("refund-recovered", "refund-duplicate", "refund-over-budget")]
+        summary = summarize(runs, infrastructure=InfrastructureCost(9000))
+        self.assertEqual(summary.total_microusd, 102500)
+        self.assertEqual(summary.useful_microusd, 89500)
+        self.assertEqual(summary.retry_microusd, 6500)
+        self.assertEqual(summary.duplicate_microusd, 6500)
+        self.assertEqual(summary.fallback_microusd, 0)
+        self.assertEqual(summary.attempts, 3)
+        self.assertEqual(summary.successes, 2)
+        self.assertEqual(summary.cost_per_success_microusd, 51250)
+        assert summary.infrastructure is not None
+        self.assertEqual(dict(summary.infrastructure.shares), {
+            "run-refund-duplicate": 3000,
+            "run-refund-over-budget": 3000,
+            "run-refund-recovered": 3000,
+        })
+        budgets = evaluate_budgets(summary, per_run_limit_microusd=50000, window_limit_microusd=110000)
+        self.assertEqual(budgets.per_run, BudgetState.OVER)
+        self.assertEqual(budgets.window, BudgetState.NEAR)
+        table = load_synthetic_prices().entries[0].table
+        self.assertEqual(
+            table.cost_of(ModelUsage("u", "synthetic-model-small", 1000, 200, cached_input_tokens=400)),
+            1040,
+        )
+        text = (Path(__file__).parent.parent / "docs" / "economics.md").read_text(encoding="utf-8")
+        for expected in (
+            "102500",
+            "89500",
+            "51250",
+            "6500",
+            "3000",
+            "1040",
+            "19000",
+            "64500",
+            "12500",
+            "50000",
+            "110000",
+            "9000",
+            "80%",
+            "attempts",
+            "floating point",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
+
+
 if __name__ == "__main__":
     unittest.main()
