@@ -43,8 +43,9 @@ class ToolCase:
     make: Callable[[], ToolTest]
 
 
-def _check_args(args: dict[str, Any], id_field: str, valid: tuple[str, ...], behavior: str) -> None:
-    allowed = {id_field, "value", "key"}
+def _check_args(args: dict[str, Any], id_field: str, valid: tuple[str, ...], behavior: str,
+                takes_key: bool = True) -> None:
+    allowed = {id_field, "value", "key"} if takes_key else {id_field, "value"}
     if set(args) - allowed:
         raise ToolError("bad_input", "send only the declared fields")
     if id_field not in args or "value" not in args:
@@ -106,19 +107,19 @@ def _write_case(
         def tool(**args: Any) -> dict[str, Any]:
             if behavior == "error_wrote":
                 try:
-                    _check_args(args, id_field, valid, behavior)
+                    _check_args(args, id_field, valid, behavior, idem == "key")
                 except ToolError:
                     records.append({effect_field: "record-x", id_field: str(args.get(id_field)), "value": 1})
                     raise
             elif behavior == "error_as_success":
                 try:
-                    _check_args(args, id_field, valid, behavior)
+                    _check_args(args, id_field, valid, behavior, idem == "key")
                 except ToolError as error:
                     if error.code != "not_found":
                         raise
                     return {effect_field: "record-0", id_field: args[id_field], "value": args["value"]}
             else:
-                _check_args(args, id_field, valid, behavior)
+                _check_args(args, id_field, valid, behavior, idem == "key")
             key = args.get("key")
             if idem == "key" and key is not None and behavior not in ("ignore_key",):
                 if behavior == "key_last_only" and seen and key not in seen:
@@ -143,11 +144,14 @@ def _write_case(
 
         tool.__name__ = name
         given_permissions = permissions or (f"{domain}:write",)
+        properties: dict[str, Any] = {id_field: _STR, "value": _INT}
+        if idem == "key":
+            properties["key"] = _KEY
         declared: dict[str, Any] = {
             "version": "1",
             "side_effect": side,
             "permissions": given_permissions,
-            "input_schema": _schema({id_field: _STR, "value": _INT, "key": _KEY}, (id_field, "value")),
+            "input_schema": _schema(properties, (id_field, "value")),
             "output_schema": _schema({effect_field: _STR, id_field: _STR, "value": {"type": "integer"}},
                                      (effect_field, id_field, "value")),
             "timeout_ms": timeout_ms,
@@ -435,6 +439,19 @@ def _special_write(
     def make() -> ToolTest:
         test = make_base()
         tool = test.tool
+        extra_errors = {
+            "auth_good": {"unauthorized": "no_effect"},
+            "auth_wrong": {"unauthorized": "no_effect"},
+            "rate_good": {"rate_limited": "no_effect"},
+            "rate_no_wait": {"rate_limited": "no_effect"},
+            "rate_wrong_code": {"rate_limited": "no_effect"},
+            "slow_good_timeout": {"timeout": "no_effect"},
+        }.get(kind)
+        if extra_errors:
+            from dataclasses import replace as _replace
+
+            errors = {code: meaning.value for code, meaning in tool.definition.errors.items()}
+            tool = _replace(tool, definition=_replace(tool.definition, errors={**errors, **extra_errors}))
         if kind in ("auth_good", "auth_wrong"):
             def refuse(**args: Any) -> Any:
                 raise ToolError("unauthorized", "the credentials do not allow this")
