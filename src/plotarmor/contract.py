@@ -84,7 +84,9 @@ JSON_TYPES = ("string", "integer", "number", "boolean", "object", "array", "null
 
 # Check name -> whether PASS needs it. A check that is not required can only cause WARN.
 CHECKS: dict[str, bool] = {
-    **{f"toolcert.{name}": True for name in TOOL_CHECKS},
+    # No version 1 run can test auth, pagination or rate limits. If PASS needed them, an owner could
+    # only avoid BLOCK by declaring that they do not apply, which is untrue for a real tool.
+    **{f"toolcert.{name}": name not in ("auth", "pagination", "rate_limits") for name in TOOL_CHECKS},
     "idempotency.no_duplicate_actions": True,
     "idempotency.readback": True,
     "receipts.final_claims": True,
@@ -92,11 +94,14 @@ CHECKS: dict[str, bool] = {
     "outcome.requested_effects": True,
     "economics.cost_per_success": False,
 }
-# Every result reports these once. toolcert checks are reported once per tool the run used.
+# Every result reports these once. toolcert checks are reported once per tool the run called.
 RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
 
 # Deeper data overflows the stack when it is copied or hashed.
 MAX_DEPTH = 100
+# These keep the time to check a run, and the size of its result, in proportion to the file.
+MAX_RECORDS = 1_000
+MAX_INT = 2**53 - 1  # the largest whole number that JavaScript, and so the UI, reads exactly
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -334,12 +339,12 @@ class RunResult:
             raise ContractError("result.run_sha256", "does not match the run")
         if (self.run_id, self.scope, self.agent) != (run.run_id, run.scope, run.agent):
             raise ContractError("result", "run_id, scope or agent does not match the run")
-        plain = run.to_dict()
+        citer = Citer(run)
         groups = [(f"result.findings[{i}]", f.evidence) for i, f in enumerate(self.findings)]
         groups += [(f"result.receipts[{i}]", r.evidence) for i, r in enumerate(self.receipts)]
         for where, items in groups:
             for i, item in enumerate(items):
-                found = _resolve(plain, item, f"{where}.evidence[{i}]")
+                found = citer.find(item, f"{where}.evidence[{i}]")
                 if canonical_json(found) != canonical_json(_plain(item.value)):
                     raise ContractError(f"{where}.evidence[{i}].value", "differs from the run")
 
@@ -354,8 +359,42 @@ def derive_verdict(findings: Sequence[Finding]) -> Verdict:
 
 def cite(run: Run, source: Source, id: str | None, path: str) -> Evidence:
     """Build evidence whose value is read from the run, so it always verifies."""
-    probe = Evidence(source, id, path, None)
-    return Evidence(source, id, path, _resolve(run.to_dict(), probe, "evidence"))
+    return Citer(run).cite(source, id, path)
+
+
+class Citer:
+    """cite() for many pieces of evidence from one run. It reads the run once."""
+
+    def __init__(self, run: Run) -> None:
+        self._run = run.to_dict()
+        self._records: dict[Source, dict[Any, Any]] = {}
+        for source in Source:
+            if source not in (Source.RUN, Source.POLICY):
+                key = "name" if source is Source.TOOLS else "id"
+                self._records[source] = {item[key]: item for item in self._run[source] or ()}
+
+    def cite(self, source: Source, id: str | None, path: str) -> Evidence:
+        return Evidence(source, id, path, self.find(Evidence(source, id, path, None), "evidence"))
+
+    def find(self, item: Evidence, where: str) -> Any:
+        """The value that the evidence points to. Raises ContractError if there is none."""
+        node: Any
+        if item.source in (Source.RUN, Source.POLICY):
+            if item.id is not None:
+                raise ContractError(f"{where}.id", f"must be null for {item.source}")
+            node = self._run if item.source is Source.RUN else self._run["policy"]
+        elif item.id in self._records[item.source]:
+            node = self._records[item.source][item.id]
+        else:
+            raise ContractError(f"{where}.id", f"no {item.source} record {item.id!r}")
+        for part in item.path.split("."):
+            if isinstance(node, dict) and part in node:
+                node = node[part]
+            elif isinstance(node, list) and part.isascii() and part.isdigit() and int(part) < len(node):
+                node = node[int(part)]
+            else:
+                raise ContractError(f"{where}.path", f"{item.path!r} is not in the record")
+        return node
 
 
 def canonical_json(value: Any) -> str:
@@ -395,27 +434,6 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     return value
-
-
-def _resolve(run: dict[str, Any], item: Evidence, where: str) -> Any:
-    node: Any
-    if item.source in (Source.RUN, Source.POLICY):
-        if item.id is not None:
-            raise ContractError(f"{where}.id", f"must be null for {item.source}")
-        node = run if item.source is Source.RUN else run["policy"]
-    else:
-        key = "name" if item.source is Source.TOOLS else "id"
-        node = next((x for x in run[item.source] or [] if x[key] == item.id), None)
-        if node is None:
-            raise ContractError(f"{where}.id", f"no {item.source} record {item.id!r}")
-    for part in item.path.split("."):
-        if isinstance(node, dict) and part in node:
-            node = node[part]
-        elif isinstance(node, list) and part.isascii() and part.isdigit() and int(part) < len(node):
-            node = node[int(part)]
-        else:
-            raise ContractError(f"{where}.path", f"{item.path!r} is not in the record")
-    return node
 
 
 def _check_depth(data: Any) -> None:
@@ -466,6 +484,8 @@ def _bool(value: Any, where: str) -> bool:
 def _int(value: Any, where: str, least: int = 0) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < least:
         raise ContractError(where, f"must be a whole number, {least} or more")
+    if value > MAX_INT:
+        raise ContractError(where, f"must be at most {MAX_INT}")
     return value
 
 
@@ -482,6 +502,9 @@ def _choice(kind: type[StrEnum], value: Any, where: str) -> Any:
 def _list(value: Any, where: str, parse: Callable[..., Any]) -> tuple[Any, ...]:
     if not isinstance(value, list):
         raise ContractError(where, "must be a list")
+    # A result may hold more: it has several pieces of evidence for each record of the run.
+    if where.startswith("run.") and len(value) > MAX_RECORDS:
+        raise ContractError(where, f"must have at most {MAX_RECORDS} items")
     return tuple(parse(item, f"{where}[{i}]") for i, item in enumerate(value))
 
 
@@ -680,6 +703,8 @@ def _parse_run(data: Any) -> Run:
     _unique(run.tools, "run.tools", "name")
     for name in ("requests", "effects", "claims", "usage", "faults"):
         _unique(getattr(run, name), f"run.{name}")
+    if sum(item.cost_microusd for item in run.usage or ()) > MAX_INT:
+        raise ContractError("run.usage", f"must add up to at most {MAX_INT} microusd")
     earlier: set[str] = set()
     for i, call in enumerate(run.calls):
         if call.id in earlier:

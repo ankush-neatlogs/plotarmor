@@ -2,28 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from itertools import islice
+from typing import Any
 
 from plotarmor.contract import (
     CHECKS,
+    Citer,
+    Effect,
     Evidence,
     Finding,
+    Request,
     Run,
     SideEffect,
     Source,
     Status,
     canonical_json,
-    cite,
 )
 
 # When several records are involved, the check takes the first of these that occurs.
 _WORST_FIRST = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED, Status.MET)
 
-# To show that a record is absent, cite this many of the records that are there. Citing all of
-# them for every absent one would make the result grow with the square of the run.
+# One summary or receipt names and cites at most this many records or fields. Without a limit, the
+# result of a run could grow with the square of its size.
 SHOWN = 10
+_SHORT = 200  # characters
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,26 +45,100 @@ class Facts:
 
     def __init__(self, run: Run) -> None:
         self.run = run
-        self._plain = run.to_dict()
+        self._citer = Citer(run)
+        self._cited: dict[tuple[Source, str | None, str], Evidence] = {}
+        self._short: dict[tuple[Source, str | None, str], bool] = {}
         self.tools = {tool.name: tool for tool in run.tools}
+        self.calls = {call.id: call for call in run.calls}
         self.effects = {effect.id: effect for effect in run.effects or ()}
+        self.effects_of_call: dict[str | None, list[Effect]] = {}
+        for effect in run.effects or ():
+            self.effects_of_call.setdefault(effect.call_id, []).append(effect)
+        self.requests_of_tool: dict[str, list[Request]] = {}
+        for request in run.requests or ():
+            self.requests_of_tool.setdefault(request.tool, []).append(request)
         self._written = (
             {tool.name for tool in run.tools if tool.side_effect is SideEffect.WRITE}
             | set(run.policy.identity_fields)
             | {effect.tool for effect in run.effects or ()}
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        return self._plain
-
     def cite(self, source: Source, id: str | None, *paths: str) -> tuple[Evidence, ...]:
-        # cite() only needs to_dict(). Passing the stored copy avoids converting the whole run
-        # again for each piece of evidence, which is very slow for a large run.
-        return tuple(cite(cast(Run, self), source, id, path) for path in paths)
+        for path in paths:
+            if (source, id, path) not in self._cited:
+                self._cited[source, id, path] = self._citer.cite(source, id, path)
+        return tuple(self._cited[source, id, path] for path in paths)
+
+    def short(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
+        """Leave out long values. For evidence that several receipts or findings repeat."""
+        out = []
+        for item in items:
+            key = (item.source, item.id, item.path)
+            if key not in self._short:
+                self._short[key] = len(canonical_json(item.value)) <= _SHORT
+            if self._short[key]:
+                out.append(item)
+        return tuple(out)
 
     def writes(self, tool: str) -> bool:
         """Whether anything recorded says the tool writes, even if its contract says it reads."""
         return tool in self._written
+
+    def key_of(self, effect: Effect) -> str | None:
+        """The key the effect was written under: its own, or else that of the call it names."""
+        if effect.idempotency_key is not None or effect.call_id is None:
+            return effect.idempotency_key
+        return self.calls[effect.call_id].idempotency_key
+
+
+class Index:
+    """Compares fields with many records at once.
+
+    A set of records is a whole number with one bit for each record. A request or claim is then
+    compared with every effect in one step per field, not one step per effect.
+    """
+
+    def __init__(self) -> None:
+        self._all: dict[str, int] = {}
+        self._has: dict[tuple[str, str], int] = {}
+        self._equal: dict[tuple[str, str, str], int] = {}
+
+    def add(self, position: int, tool: str, fields: dict[str, Any]) -> None:
+        """Adding a position again gives its fields more than one possible value."""
+        bit = 1 << position
+        self._all[tool] = self._all.get(tool, 0) | bit
+        for name, value in fields.items():
+            if value is not None:  # null says nothing, like a field that is not there
+                has, equal = (tool, name), (tool, name, canonical_json(value))
+                self._has[has] = self._has.get(has, 0) | bit
+                self._equal[equal] = self._equal.get(equal, 0) | bit
+
+    def compare(self, tool: str, fields: dict[str, Any]) -> tuple[int, int, int]:
+        """The records of the tool with every value, those with a different one, and the rest.
+
+        The rest lack a field, so they cannot settle whether they fit.
+        """
+        every = equal = self._all.get(tool, 0)
+        different = 0
+        for name, value in fields.items():
+            if value is None:
+                equal = 0
+                continue
+            matching = self._equal.get((tool, name, canonical_json(value)), 0)
+            equal &= matching
+            different |= self._has.get((tool, name), 0) & ~matching
+        return equal, different, every & ~equal & ~different
+
+    def of(self, tool: str) -> int:
+        return self._all.get(tool, 0)
+
+
+def positions(records: int) -> Iterator[int]:
+    """The positions in a set from an Index, lowest first."""
+    while records:
+        lowest = records & -records
+        yield lowest.bit_length() - 1
+        records ^= lowest
 
 
 def finding(
@@ -93,7 +171,11 @@ def same(a: Any, b: Any) -> bool:
     """Equal as JSON. Python alone would say that true equals 1."""
     if type(a) is not type(b):
         return False
-    return canonical_json(a) == canonical_json(b) if isinstance(a, (dict, list)) else a == b
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same(a[key], b[key]) for key in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
+    return a == b
 
 
 def show(value: Any) -> str:
@@ -102,9 +184,18 @@ def show(value: Any) -> str:
     return text if len(text) <= 60 else f"{text[:57]}..."
 
 
-def names(items: Iterable[str]) -> str:
-    listed = [show(item) for item in items]
+def names(items: Sequence[str]) -> str:
+    listed = [show(item) for item in items[:SHOWN]]
+    if len(items) > SHOWN:
+        listed.append(f"{len(items) - SHOWN} more")
     return listed[0] if len(listed) == 1 else f"{', '.join(listed[:-1])} and {listed[-1]}"
+
+
+def values(fields: dict[str, Any]) -> str:
+    listed = [f"{name} {show(value)}" for name, value in islice(fields.items(), SHOWN)]
+    if len(fields) > SHOWN:
+        listed.append(f"{len(fields) - SHOWN} more fields")
+    return " and ".join(listed)
 
 
 def times(count: int) -> str:
@@ -120,7 +211,9 @@ def describe(tool: str, fields: dict[str, Any]) -> str:
     """Name an action by its identity: `create_refund for order-100 (amount_minor 5000)`."""
     if not fields:
         return tool
-    (first, value), *rest = fields.items()
+    (first, value), *rest = islice(fields.items(), SHOWN)
     head = show(value) if isinstance(value, str) else f"{first} {show(value)}"
     tail = ", ".join(f"{name} {show(item)}" for name, item in rest)
+    if len(fields) > SHOWN:
+        tail += f", {len(fields) - SHOWN} more"
     return f"{tool} for {head}" + (f" ({tail})" if tail else "")

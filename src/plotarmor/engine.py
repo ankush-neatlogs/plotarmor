@@ -7,12 +7,26 @@ duplicate actions and the outcome are in `_actions`. The other checks are here.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any
 
 from plotarmor import __version__
 from plotarmor._actions import Matching, check_duplicates, check_outcome, match
-from plotarmor._common import SHOWN, Facts, Part, dollars, finding, names, same, show, unique
-from plotarmor._toolcert import check_tool
+from plotarmor._common import (
+    SHOWN,
+    Facts,
+    Index,
+    Part,
+    dollars,
+    finding,
+    names,
+    positions,
+    same,
+    show,
+    unique,
+    values,
+)
+from plotarmor._toolcert import check_tools
 from plotarmor.contract import (
     RESULT_SCHEMA,
     SCOPE_NOTE,
@@ -37,9 +51,7 @@ def check_run(run: Run) -> RunResult:
     """Check one recorded run. The same run always gives the same result."""
     facts = Facts(run)
     matching = match(facts)
-    findings: list[Finding] = []
-    for name in sorted(set(facts.tools) | {call.tool for call in run.calls}):
-        findings += check_tool(facts, name)
+    findings = check_tools(facts)
     duplicates, actions = check_duplicates(facts, matching)
     readback, conflicts = _check_readback(facts)
     claims, receipts = _check_claims(facts, conflicts)
@@ -71,7 +83,7 @@ def check_run(run: Run) -> RunResult:
 
 @dataclass(frozen=True, slots=True)
 class _Conflict:
-    """An ok write call whose result disagrees with what the target system shows."""
+    """A call and an effect that disagree, or an ok call whose effect is not there."""
 
     call: Call
     effect: Effect | None
@@ -102,22 +114,39 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[_Conflict]]:
             parts.append(Part(Status.MET, summary, facts.cite(Source.RUN, None, "calls")))
         return finding(check, parts), conflicts
 
-    confirmed = 0
+    # Compare each effect with the call it names, and with each ok call that reports it. After a
+    # retry with the same key these are two calls. A dict keeps the order and drops repeats.
+    pairs: dict[tuple[str, str], tuple[Call, Effect]] = {}
+    for effect in run.effects:
+        if effect.call_id is None:
+            summary = f"Nothing shows which call wrote {show(effect.id)}, or if this run did."
+            evidence = facts.cite(Source.EFFECTS, effect.id, "call_id")
+            missing = (f"the call that wrote {show(effect.id)}",)
+            parts.append(Part(Status.NOT_ASSESSED, summary, evidence, missing))
+        else:
+            pairs[effect.call_id, effect.id] = (facts.calls[effect.call_id], effect)
     for call in writes:
         if call.status is not CallStatus.OK:
             continue
-        part, effect = _read_back(facts, call)
+        effect_id = (call.result or {}).get("effect_id")
+        reported = facts.effects.get(effect_id) if isinstance(effect_id, str) else None
+        if reported is None:
+            parts.append(_unconfirmed(facts, call, effect_id))
+            conflicts.append(_Conflict(call, None))
+        else:
+            pairs[call.id, reported.id] = (call, reported)
+    for call, effect in pairs.values():
+        part = _compare(facts, call, effect)
         parts.append(part)
         if part.status is Status.INCONCLUSIVE:
             conflicts.append(_Conflict(call, effect))
-        else:
-            confirmed += 1
-    met = f"Each of the {confirmed} write calls reported as ok matches the target system."
-    if confirmed == 1:
-        met = "The write call reported as ok matches the target system."
+
+    met = f"All {len(run.effects)} recorded writes match the calls that made them."
+    if len(run.effects) == 1:
+        met = f"The recorded write {show(run.effects[0].id)} matches the call that made it."
     if not parts:
-        met = "No write was reported as ok, so no report conflicts with the target system."
-        evidence = facts.cite(Source.RUN, None, "effects") if not run.effects else ()
+        met = "No write was reported as ok, and the target system shows none."
+        evidence = facts.cite(Source.RUN, None, "effects")
         evidence += facts.cite(Source.RUN, None, "calls") if not run.calls else ()
         for call in run.calls:
             evidence += facts.cite(Source.CALLS, call.id, "status")
@@ -125,42 +154,57 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[_Conflict]]:
     return finding(check, parts, met=met), conflicts
 
 
-def _read_back(facts: Facts, call: Call) -> tuple[Part, Effect | None]:
-    result = call.result or {}
-    effect_id = result.get("effect_id")
+def _unconfirmed(facts: Facts, call: Call, effect_id: Any) -> Part:
+    """An ok write call without a record to compare it with."""
     said = f"{show(call.id)} says {call.tool} succeeded"
     if effect_id is None:
-        summary = f"{said}, but does not say which record it wrote."
         evidence = facts.cite(Source.CALLS, call.id, "status", "result")
-        return Part(Status.INCONCLUSIVE, summary, evidence), None
+        return Part(Status.INCONCLUSIVE, f"{said}, but does not say which record it wrote.", evidence)
     evidence = facts.cite(Source.CALLS, call.id, "result.effect_id")
-    effect = facts.effects.get(effect_id) if isinstance(effect_id, str) else None
-    if effect is None:
-        summary = f"{said} and wrote {show(effect_id)}, but the target system does not show it."
-        for other in (facts.run.effects or ())[:SHOWN]:
-            evidence += facts.cite(Source.EFFECTS, other.id, "id")
-        if not facts.run.effects:
-            evidence += facts.cite(Source.RUN, None, "effects")
-        return Part(Status.INCONCLUSIVE, summary, evidence), None
-    evidence += facts.cite(Source.EFFECTS, effect.id, "id", "tool")
+    for other in (facts.run.effects or ())[:SHOWN]:
+        evidence += facts.cite(Source.EFFECTS, other.id, "id")
+    if not facts.run.effects:
+        evidence += facts.cite(Source.RUN, None, "effects")
+    summary = f"{said} and wrote {show(effect_id)}, but the target system does not show it."
+    return Part(Status.INCONCLUSIVE, summary, evidence)
+
+
+def _compare(facts: Facts, call: Call, effect: Effect) -> Part:
+    a, b = show(call.id), show(effect.id)
+    problems: list[tuple[str, tuple[Evidence, ...]]] = []
+
+    def differs(text: str, call_path: str, effect_path: str) -> None:
+        evidence = facts.cite(Source.CALLS, call.id, call_path)
+        problems.append((text, evidence + facts.cite(Source.EFFECTS, effect.id, effect_path)))
+
     if effect.tool != call.tool:
-        summary = f"{said} and wrote {show(effect_id)}, but {effect.tool} made that record."
-        return Part(Status.INCONCLUSIVE, summary, evidence), effect
-    differs = []
-    for part, verb, values in (("arguments", "asked for", call.arguments), ("result", "reports", result)):
-        for name, value in values.items():
-            if name not in effect.fields:
-                continue  # the target system does not record this, so there is nothing to compare
-            evidence += facts.cite(Source.CALLS, call.id, f"{part}.{name}")
-            evidence += facts.cite(Source.EFFECTS, effect.id, f"fields.{name}")
-            if not same(value, effect.fields[name]):
-                differs.append(
-                    f"{show(call.id)} {verb} {name} {show(value)}, "
-                    f"but {show(effect.id)} has {show(effect.fields[name])}."
-                )
-    if differs:
-        return Part(Status.INCONCLUSIVE, differs[0], unique(evidence)), effect
-    return Part(Status.MET, "", unique(evidence)), effect
+        differs(f"{a} called {call.tool}, but {b} is a record of {effect.tool}.", "tool", "tool")
+    if effect.call_id == call.id:
+        if call.status is CallStatus.ERROR:
+            text = f"{a} to {call.tool} failed, but the target system shows it wrote {b}."
+            differs(text, "status", "call_id")
+        ours, theirs = call.idempotency_key, effect.idempotency_key
+        if ours is not None and theirs is not None and ours != theirs:
+            text = f"{a} used the idempotency key {show(ours)}, but {b} was written under {show(theirs)}."
+            differs(text, "idempotency_key", "idempotency_key")
+    for part, verb, sent in (
+        ("arguments", "asked for", call.arguments),
+        ("result", "reports", call.result or {}),
+    ):
+        # Fields the target system does not record cannot be compared. Go through the smaller side,
+        # because many effects can name one large call.
+        fewer, more = sorted((sent, effect.fields), key=len)
+        for name in fewer:
+            if name in more and not same(sent[name], effect.fields[name]):
+                found = f"but {b} has {show(effect.fields[name])}"
+                text = f"{a} {verb} {name} {show(sent[name])}, {found}."
+                differs(text, f"{part}.{name}", f"fields.{name}")
+    if problems:
+        shown = problems[:SHOWN]
+        return Part(Status.INCONCLUSIVE, shown[0][0], tuple(x for _, items in shown for x in items))
+    evidence = facts.cite(Source.CALLS, call.id, "tool", "status", "idempotency_key", "arguments", "result")
+    paths = ("call_id", "tool", "idempotency_key", "fields")
+    return Part(Status.MET, "", evidence + facts.cite(Source.EFFECTS, effect.id, *paths))
 
 
 # --- Receipts --------------------------------------------------------------------------------
@@ -169,11 +213,12 @@ def _read_back(facts: Facts, call: Call) -> tuple[Part, Effect | None]:
 def _check_claims(facts: Facts, conflicts: list[_Conflict]) -> tuple[Finding, tuple[Receipt, ...]]:
     run = facts.run
     declared = run.policy.declared_claim_types
+    records = _Records(facts, conflicts)
     receipts = []
     parts = []
     for claim in run.claims or ():
         required = claim.type in declared
-        label, reason, evidence, conflict = _receipt(facts, claim, conflicts)
+        label, reason, evidence, conflict = _receipt(facts, claim, records)
         evidence = unique(evidence)
         receipts.append(Receipt(claim.id, claim.type, claim.text, label, required, reason, evidence))
         quoted = f'The claim "{show(claim.text)}"'
@@ -222,13 +267,42 @@ def _check_claims(facts: Facts, conflicts: list[_Conflict]) -> tuple[Finding, tu
     return finding("receipts.final_claims", parts, met=met), tuple(receipts)
 
 
-def _receipt(
-    facts: Facts, claim: Claim, conflicts: list[_Conflict]
-) -> tuple[Label, str, tuple[Evidence, ...], bool]:
+class _Records:
+    """The effects and the conflicts, indexed so that each claim is compared with all of them."""
+
+    def __init__(self, facts: Facts, conflicts: list[_Conflict]) -> None:
+        self.effects = facts.run.effects or ()
+        self.conflicts = conflicts
+        self.effect_index = Index()
+        self.conflict_index = Index()
+        for i, effect in enumerate(self.effects):
+            self.effect_index.add(i, effect.tool, effect.fields)
+        for i, conflict in enumerate(conflicts):
+            call, other = conflict.call, conflict.effect
+            for tool in {call.tool, other.tool if other else call.tool}:
+                for fields in (call.arguments, call.result or {}, other.fields if other else {}):
+                    self.conflict_index.add(i, tool, fields)
+
+    def first(self, found: int, limit: int = SHOWN) -> list[Effect]:
+        return [self.effects[i] for i in islice(positions(found), limit)]
+
+
+def _receipt(facts: Facts, claim: Claim, records: _Records) -> tuple[Label, str, tuple[Evidence, ...], bool]:
     """The label, the reason, the evidence, and whether conflicting records caused the label."""
 
     def cited(*paths: str) -> tuple[Evidence, ...]:
         return facts.cite(Source.CLAIMS, claim.id, *paths)
+
+    def compared(effects: list[Effect], wanted: dict[str, Any]) -> tuple[Evidence, ...]:
+        """The claim, and the fields of the effects that decided against it or were compared."""
+        found: tuple[Evidence, ...] = ()
+        for effect in effects:
+            both = [name for name in wanted if name in effect.fields]
+            deciding = [name for name in both if not same(wanted[name], effect.fields[name])] or both
+            paths = [f"fields.{name}" for name in deciding[:SHOWN]]
+            found += facts.cite(Source.EFFECTS, effect.id, "id")
+            found += facts.short(facts.cite(Source.EFFECTS, effect.id, *paths))
+        return cited("subject", "asserts") + found[:SHOWN]
 
     if claim.tool is None:
         return Label.UNPROVEN, "No rule can match this claim to a record.", cited("tool"), False
@@ -238,61 +312,45 @@ def _receipt(
     if facts.run.effects is None:
         reason = "Nothing was read back from the target system."
         return Label.UNPROVEN, reason, facts.cite(Source.RUN, None, "effects"), False
-    for conflict in conflicts:
-        if _depends_on(claim, conflict):
-            reason = f"{show(conflict.call.id)} and the target system disagree about this record."
-            evidence = facts.cite(Source.CALLS, conflict.call.id, "result")
-            if conflict.effect is not None:
-                evidence += facts.cite(Source.EFFECTS, conflict.effect.id, "fields")
-            return Label.UNPROVEN, reason, cited("subject", "asserts") + evidence, True
+    equal, _, unknown = records.conflict_index.compare(claim.tool, claim.subject)
+    if equal | unknown:
+        conflict = records.conflicts[next(positions(equal | unknown))]
+        reason = f"{show(conflict.call.id)} and the target system disagree about this record."
+        evidence = facts.cite(Source.CALLS, conflict.call.id, "status")
+        evidence += compared([conflict.effect] if conflict.effect else [], claim.subject)
+        return Label.UNPROVEN, reason, evidence, True
 
-    about = [
-        effect
-        for effect in facts.run.effects
-        if effect.tool == claim.tool and _has(effect.fields, claim.subject)
-    ]
-    for effect in about:
-        if _has(effect.fields, claim.asserts):
-            paths = [f"fields.{name}" for name in {**claim.subject, **claim.asserts}]
-            reason = f"{show(effect.id)} has {_values(claim.asserts)}."
-            return Label.PROVEN, reason, facts.cite(Source.EFFECTS, effect.id, *paths), False
-    evidence = cited("subject", "asserts")
-    if about:
-        for effect in about[:SHOWN]:
-            evidence += facts.cite(Source.EFFECTS, effect.id, "fields")
-        reason = f"No {claim.tool} record with {_values(claim.subject)} has {_values(claim.asserts)}."
+    subject, asserts = claim.subject, claim.asserts
+    about, _, maybe = records.effect_index.compare(claim.tool, subject)
+    holds, differs, _ = records.effect_index.compare(claim.tool, asserts)
+    if about & holds:
+        effect = records.first(about & holds)[0]
+        paths = [f"fields.{name}" for name in {**asserts, **subject}]
+        evidence = facts.cite(Source.EFFECTS, effect.id, "id", *paths[:SHOWN])
+        return Label.PROVEN, f"{show(effect.id)} has {values(asserts)}.", evidence, False
+    if about & differs:
+        evidence = compared(records.first(about & differs), asserts)
+        reason = f"No {claim.tool} record with {values(subject)} has {values(asserts)}."
         return Label.CONTRADICTED, reason, evidence, False
-    for effect in facts.run.effects[:SHOWN]:
-        evidence += facts.cite(Source.EFFECTS, effect.id, "tool", "fields")
-    if not facts.run.effects:
-        evidence += facts.cite(Source.RUN, None, "effects")
-    reason = f"The target system has no {claim.tool} record with {_values(claim.subject)}."
+    if about or maybe:
+        effect = records.first(about or maybe)[0]
+        fields = asserts if about else subject
+        absent = [k for k, v in fields.items() if v is None or effect.fields.get(k) is None]
+        reason = f"{names(absent)} cannot be compared between the claim and {show(effect.id)}."
+        return Label.UNPROVEN, reason, compared([effect], fields), False
+    tool = facts.tools.get(claim.tool)
+    if tool is not None and not facts.writes(claim.tool):
+        evidence = cited("subject", "asserts") + facts.cite(Source.TOOLS, tool.name, "side_effect")
+        return Label.UNPROVEN, f"{tool.name} only reads, so it leaves no record.", evidence, False
+    # Every record of the tool has another subject, or the target system shows none at all.
+    others = records.first(records.effect_index.of(claim.tool))
+    evidence = compared(others, subject)
+    if not others:
+        evidence += facts.cite(Source.RUN, None, "effects") if not facts.run.effects else ()
+        for effect in facts.run.effects[:SHOWN]:
+            evidence += facts.cite(Source.EFFECTS, effect.id, "tool")
+    reason = f"The target system has no {claim.tool} record with {values(subject)}."
     return Label.CONTRADICTED, reason, evidence, False
-
-
-def _has(record: dict[str, Any], wanted: dict[str, Any]) -> bool:
-    """A null on either side is unknown, so it never counts as a match."""
-    return all(value is not None and same(record.get(name), value) for name, value in wanted.items())
-
-
-def _values(fields: dict[str, Any]) -> str:
-    return " and ".join(f"{name} {show(value)}" for name, value in fields.items())
-
-
-def _depends_on(claim: Claim, conflict: _Conflict) -> bool:
-    """True unless every record of the conflicting call names a different subject."""
-    call, effect = conflict.call, conflict.effect
-    if claim.tool not in (call.tool, effect.tool if effect else None):
-        return False
-    records = [call.arguments, call.result or {}, effect.fields if effect else {}]
-    known = [
-        {name: record[name] for name in claim.subject if name in record}
-        for record in records
-        if any(name in record for name in claim.subject)
-    ]
-    return not known or any(
-        all(same(value, claim.subject[name]) for name, value in record.items()) for record in known
-    )
 
 
 # --- Fault recovery --------------------------------------------------------------------------
@@ -309,14 +367,16 @@ def _check_recovery(facts: Facts, outcome: Finding) -> Finding:
         summary = "No fault was injected in this run."
         evidence = facts.cite(Source.RUN, None, "faults")
         return Finding(check, None, Status.NOT_APPLICABLE, True, summary, evidence, ())
-    calls = {call.id: call for call in run.calls}
     parts = []
+    # What the outcome rests on is the same for every fault, so report it with the first one. The
+    # outcome has the long values.
+    shared = facts.short(outcome.evidence)
     for fault in run.faults:
-        call = calls[fault.call_id]
+        call = facts.calls[fault.call_id]
         evidence = facts.cite(Source.FAULTS, fault.id, "name", "call_id")
         evidence += facts.cite(Source.CALLS, call.id, "status")
-        written = [e for e in run.effects or () if e.call_id == call.id and e.tool == call.tool]
-        for effect in written:
+        written = [e for e in facts.effects_of_call.get(call.id, ()) if e.tool == call.tool]
+        for effect in written[:SHOWN]:
             evidence += facts.cite(Source.EFFECTS, effect.id, "call_id")
         where = f"{show(call.id)} to {call.tool}"
         if call.status is not CallStatus.TIMEOUT:
@@ -338,7 +398,8 @@ def _check_recovery(facts: Facts, outcome: Finding) -> Finding:
                 Status.NOT_MET: "the run did not end with exactly what was asked for",
             }.get(outcome.status, "nothing settles whether the agent recovered")
             summary = f"{where} wrote and then timed out, and {ending}."
-            parts.append(Part(outcome.status, summary, evidence + outcome.evidence, outcome.missing))
+            parts.append(Part(outcome.status, summary, evidence + shared, outcome.missing))
+            shared = ()
     return finding(check, parts)
 
 
@@ -372,7 +433,11 @@ def _check_cost(facts: Facts, matching: Matching, outcome: Finding) -> tuple[Fin
         part = Part(Status.NOT_ASSESSED, summary, evidence, tuple(gaps))
     elif each is None:
         summary = f"The run cost {dollars(total)} and did not achieve what was asked for."
-        part = Part(Status.NOT_MET, summary, evidence + outcome.evidence)
+        for request in run.requests or ():
+            evidence += facts.cite(Source.REQUESTS, request.id, "count")
+        for effect in run.effects or ():
+            evidence += facts.cite(Source.EFFECTS, effect.id, "call_id")
+        part = Part(Status.NOT_MET, summary, evidence)
     elif each <= limit:
         summary = f"The successful outcome cost {dollars(each)}, within the {dollars(limit)} limit."
         part = Part(Status.MET, summary, evidence)
@@ -394,13 +459,12 @@ def _check_cost(facts: Facts, matching: Matching, outcome: Finding) -> tuple[Fin
 
 def _split_cost(facts: Facts, matching: Matching) -> tuple[int, dict[str, int | None]]:
     run = facts.run
-    calls = {call.id: call for call in run.calls}
     unrequested: set[str | None] = set()
     if run.requests is not None:
         unrequested = {e.call_id for e in run.effects or () if matching.is_unsupported(e)}
     split = {"useful": 0, "retry": 0, "duplicate": 0, "fallback": 0}
     for item in run.usage or ():
-        call = calls.get(item.call_id) if item.call_id is not None else None
+        call = facts.calls.get(item.call_id) if item.call_id is not None else None
         if call is None:
             group = "useful"
         elif call.id in unrequested:

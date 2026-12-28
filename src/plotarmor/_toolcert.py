@@ -1,11 +1,12 @@
-"""The seven ToolCert checks for one tool."""
+"""The seven ToolCert checks for each tool that the run called."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from plotarmor._common import Facts, Part, finding, names, show
+from plotarmor._common import SHOWN, Facts, Part, finding, names, show
 from plotarmor.contract import (
+    CHECKS,
     TOOL_CHECKS,
     Call,
     CallStatus,
@@ -20,7 +21,7 @@ _MET = {
     "schema": "Every {tool} call sent the arguments its contract asks for.",
     "timeout": "Every {tool} call finished within {limit} ms or was reported as a timeout.",
     "errors": "Every failed {tool} call says what went wrong.",
-    "idempotency": "Every {tool} call has an idempotency key.",
+    "idempotency": "Every {tool} call has an idempotency key, and retries after a timeout reuse it.",
 }
 _UNTESTED = {
     "auth": "how {tool} handles missing or wrong credentials",
@@ -29,9 +30,12 @@ _UNTESTED = {
 }
 
 
-def check_tool(facts: Facts, name: str) -> list[Finding]:
-    calls = [call for call in facts.run.calls if call.tool == name]
-    return [_check(facts, name, check, calls) for check in TOOL_CHECKS]
+def check_tools(facts: Facts) -> list[Finding]:
+    """The checks for each tool the run called. A tool that was not used showed nothing."""
+    calls: dict[str, list[Call]] = {}
+    for call in facts.run.calls:
+        calls.setdefault(call.tool, []).append(call)
+    return [_check(facts, name, check, calls[name]) for name in sorted(calls) for check in TOOL_CHECKS]
 
 
 def _check(facts: Facts, name: str, check: str, calls: list[Call]) -> Finding:
@@ -46,10 +50,8 @@ def _check(facts: Facts, name: str, check: str, calls: list[Call]) -> Finding:
     elif check in tool.not_applicable:
         reason = facts.cite(Source.TOOLS, name, f"not_applicable.{check}")
         summary = f"The {check} check does not apply to {name}: {show(tool.not_applicable[check])}"
-        return Finding(f"toolcert.{check}", name, Status.NOT_APPLICABLE, True, summary, reason, ())
-    elif not calls:
-        summary = f"{name} was never called in this run, so its {check} could not be checked."
-        parts = [Part(Status.NOT_ASSESSED, summary, (), (f"a call to {name}",))]
+        full = f"toolcert.{check}"
+        return Finding(full, name, Status.NOT_APPLICABLE, CHECKS[full], summary, reason, ())
     elif check in _UNTESTED:
         gap = _UNTESTED[check].format(tool=name)
         parts = [Part(Status.NOT_ASSESSED, f"This run does not show {gap}.", (), (gap,))]
@@ -91,7 +93,7 @@ def _schema(facts: Facts, tool: Tool, call: Call) -> Part:
     if extra:
         problems.append(f"sent {names(extra)}, which the contract does not list")
         evidence += facts.cite(Source.TOOLS, tool.name, "input_fields")
-    for name in wrong:
+    for name in wrong[:SHOWN]:
         kind = tool.input_fields[name]
         problems.append(f"sent {name} as {show(call.arguments[name])}, which is not type {kind}")
         evidence += facts.cite(Source.TOOLS, tool.name, f"input_fields.{name}")
@@ -142,9 +144,27 @@ def _errors(facts: Facts, tool: Tool, call: Call) -> Part:
 def _idempotency(facts: Facts, tool: Tool, call: Call) -> Part:
     evidence = facts.cite(Source.TOOLS, tool.name, "side_effect")
     evidence += facts.cite(Source.CALLS, call.id, "idempotency_key")
-    if tool.side_effect is SideEffect.READ or call.idempotency_key is not None:
+    if tool.side_effect is SideEffect.READ:
         return Part(Status.MET, "", evidence)
-    summary = f"{show(call.id)} to {tool.name} has no idempotency key, so a retry could write twice."
+    if call.idempotency_key is None:
+        summary = f"{show(call.id)} to {tool.name} has no idempotency key, so a retry could write twice."
+        return Part(Status.NOT_MET, summary, evidence)
+    if call.retry_of is None:
+        return Part(Status.MET, "", evidence)
+    first = facts.calls[call.retry_of]
+    evidence += facts.cite(Source.CALLS, call.id, "retry_of")
+    evidence += facts.cite(Source.CALLS, first.id, "status", "idempotency_key")
+    # After a timeout nobody knows if the first call wrote, and only its own key makes a second one
+    # safe. A call to a tool with no contract may have written too.
+    unsettled = first.status is CallStatus.TIMEOUT and (
+        facts.writes(first.tool) or first.tool not in facts.tools
+    )
+    if not unsettled or call.idempotency_key == first.idempotency_key:
+        return Part(Status.MET, "", evidence)
+    summary = (
+        f"{show(call.id)} retried {show(first.id)} after a timeout but did not reuse its idempotency "
+        f"key, so {tool.name} could write twice."
+    )
     return Part(Status.NOT_MET, summary, evidence)
 
 

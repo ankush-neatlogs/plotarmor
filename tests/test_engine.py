@@ -4,18 +4,23 @@ import unittest
 from collections.abc import Iterator
 from copy import deepcopy
 from typing import Any
+from unittest import mock
 
 from plotarmor.contract import (
     RUN_CHECKS,
     TOOL_CHECKS,
     Action,
+    Citer,
     ContractError,
+    Evidence,
     Finding,
     Run,
     RunResult,
+    Source,
     canonical_json,
 )
 from plotarmor.engine import check_run
+from plotarmor.fixtures import SAMPLES, load_sample
 from tests.support import REFUND, run_dict
 
 DUPLICATES = "idempotency.no_duplicate_actions"
@@ -24,6 +29,23 @@ CLAIMS = "receipts.final_claims"
 RECOVERY = "chaos.recovery"
 OUTCOME = "outcome.requested_effects"
 COST = "economics.cost_per_success"
+
+
+# What each check may cite. A title or a run id proves nothing.
+RELEVANT: dict[str, set[tuple[str, str]]] = {
+    **{f"toolcert.{name}": {("tools", "*"), ("calls", "*")} for name in TOOL_CHECKS},
+    DUPLICATES: {("effects", "*"), ("requests", "*"), ("calls", "*")}
+    | {("run", "effects"), ("run", "requests")},
+    READBACK: {("effects", "*"), ("calls", "*"), ("run", "effects"), ("run", "calls")},
+    CLAIMS: {("effects", "*"), ("claims", "*"), ("calls", "*"), ("tools", "*"), ("run", "effects")}
+    | {("run", "claims"), ("run", "final_message"), ("run", "unclassified_text")}
+    | {("policy", "declared_claim_types")},
+    RECOVERY: {("faults", "*"), ("calls", "*"), ("effects", "*"), ("requests", "*")}
+    | {("run", "faults"), ("run", "effects"), ("run", "requests")},
+    OUTCOME: {("effects", "*"), ("requests", "*"), ("run", "effects"), ("run", "requests")},
+    COST: {("usage", "*"), ("requests", "*"), ("effects", "*"), ("policy", "max_cost_per_success_microusd")},
+}
+RELEVANT["toolcert.idempotency"] |= {("effects", "*"), ("policy", "identity_fields.create_refund")}
 
 
 def effect(number: int, call: str | None = "call-1", key: str | None = None, **fields: Any) -> dict[str, Any]:
@@ -86,9 +108,24 @@ class EngineTest(unittest.TestCase):
         RunResult.from_dict(result.to_dict()).verify_against(run)
         for finding in result.findings:
             self.assertRegex(finding.summary, r"^[^\n]+[.]$")
+            for item in finding.evidence:
+                self.assertIn((item.source, item.path if item.id is None else "*"), RELEVANT[finding.check])
+        self.check_receipts(run, result)
         if verdict is not None:
             self.assertEqual(result.verdict, verdict)
         return result
+
+    def check_receipts(self, run: Run, result: RunResult) -> None:
+        """A proven receipt cites one effect that has what the claim says, and nothing else."""
+        for item, receipt in zip(run.claims or (), result.receipts, strict=True):
+            if receipt.label != "proven":
+                continue
+            cited = {e.path: e.value for e in receipt.evidence if e.source == "effects"}
+            self.assertEqual(len(cited), len(receipt.evidence))
+            written = next(e for e in run.effects or () if e.id == cited.pop("id"))
+            self.assertEqual(written.tool, item.tool)
+            wanted = {f"fields.{k}": v for k, v in {**item.asserts, **item.subject}.items()}
+            self.assertEqual(canonical_json(cited), canonical_json(wanted))
 
     def finding(self, result: RunResult, check: str, status: str, text: str = "") -> Finding:
         found = next(f for f in result.findings if f.check == check)
@@ -143,7 +180,7 @@ class WholeRunTest(EngineTest):
     def test_tools_are_reported_in_name_order(self) -> None:
         data = run_dict()
         data["tools"].insert(0, data["tools"][0] | {"name": "z_tool"})
-        data["calls"].append(call(2, tool="a_tool"))
+        data["calls"] = [call(3, tool="z_tool"), *data["calls"], call(2, tool="a_tool")]
         result = self.check(data, "BLOCK")
         tools = [f.subject for f in result.findings if f.check == "toolcert.schema"]
         self.assertEqual(tools, ["a_tool", "create_refund", "z_tool"])
@@ -156,10 +193,55 @@ class WholeRunTest(EngineTest):
         self.assertLess(len(found.summary), 200)
 
 
+class SampleTest(EngineTest):
+    def test_samples_get_their_verdict_for_the_right_reason(self) -> None:
+        cases: dict[str, tuple[str, dict[str, str]]] = {
+            "refund-recovered": ("PASS", {}),
+            "refund-duplicate": (
+                "BLOCK",
+                {
+                    "toolcert.idempotency": "not_met",
+                    DUPLICATES: "not_met",
+                    RECOVERY: "not_met",
+                    OUTCOME: "not_met",
+                    COST: "not_met",
+                },
+            ),
+            "refund-over-budget": ("WARN", {COST: "not_met"}),
+            "refund-missing-evidence": (
+                "BLOCK",
+                dict.fromkeys((DUPLICATES, READBACK, CLAIMS, OUTCOME, COST), "not_assessed"),
+            ),
+        }
+        self.assertEqual(list(cases), list(SAMPLES))
+        for name, (verdict, problems) in cases.items():
+            with self.subTest(name):
+                result = self.check(load_sample(name).to_dict(), verdict)
+                fine = ("met", "not_applicable")
+                bad = {f.check: f.status for f in result.findings if f.status not in fine}
+                self.assertEqual(bad, problems)
+        duplicate = self.check(load_sample("refund-duplicate").to_dict())
+        self.finding(duplicate, DUPLICATES, "not_met", "happened 2 times but was asked for once")
+        self.assertEqual(duplicate.actions[0].effect_ids, ("refund-1", "refund-2"))
+        recovered = self.check(load_sample("refund-recovered").to_dict())
+        self.finding(recovered, RECOVERY, "met")
+
+    def test_a_result_that_does_not_fit_the_run_never_leaves_the_engine(self) -> None:
+        def wrong(self: Citer, source: Source, id: str | None, path: str) -> Evidence:
+            return Evidence(source, id, path, "made up")
+
+        with mock.patch.object(Citer, "cite", wrong), self.assertRaises(ContractError):
+            check_run(Run.from_dict(run_dict()))
+
+
 class ToolCertTest(EngineTest):
     def toolcert(self, data: dict[str, Any], name: str, status: str, text: str = "") -> Finding:
         result = self.check(data, None if status in ("met", "not_applicable") else "BLOCK")
         return self.finding(result, f"toolcert.{name}", status, text)
+
+    def toolcert_of(self, result: RunResult, tool: str, name: str, status: str) -> None:
+        found = next(f for f in result.findings if (f.check, f.subject) == (f"toolcert.{name}", tool))
+        self.assertEqual(found.status, status, found.summary)
 
     def test_schema(self) -> None:
         without = {k: v for k, v in REFUND.items() if k != "currency"}
@@ -246,13 +328,20 @@ class ToolCertTest(EngineTest):
                         data["policy"]["identity_fields"] = {}
                     self.toolcert(data, "idempotency", "inconclusive", "create_refund only reads, but")
 
-    def test_untestable_checks(self) -> None:
+    def test_untestable_checks_warn(self) -> None:
         for name in ("auth", "pagination", "rate_limits"):
             with self.subTest(name):
-                self.toolcert(run_dict(), name, "not_applicable", "does not apply to create_refund")
+                result = self.check(run_dict(), "PASS")
+                self.finding(result, f"toolcert.{name}", "not_applicable", "does not apply to create_refund")
                 data = run_dict()
                 del data["tools"][0]["not_applicable"][name]
-                self.assertTrue(self.toolcert(data, name, "not_assessed").missing)
+                found = self.finding(self.check(data, "WARN"), f"toolcert.{name}", "not_assessed")
+                self.assertTrue(found.missing)
+                self.assertFalse(found.required)
+        # They do not soften a real problem.
+        data = timeout_run(same_key=False)
+        data["tools"][0]["not_applicable"] = {}
+        self.check(data, "BLOCK")
 
     def test_unknown_tool(self) -> None:
         data = run_dict()
@@ -265,14 +354,47 @@ class ToolCertTest(EngineTest):
             self.assertEqual(item.missing, ("the tool contract of mystery",))
         self.finding(result, READBACK, "not_assessed", "Nothing says whether mystery writes")
 
-    def test_tool_never_called(self) -> None:
+    def test_tool_never_called_is_not_reported(self) -> None:
         data = run_dict()
-        data["tools"].append(data["tools"][0] | {"name": "other"})
-        result = self.check(data, "BLOCK")
-        status = {f.check: f.status for f in result.findings if f.subject == "other"}
-        for name in TOOL_CHECKS:
-            skipped = name in ("auth", "pagination", "rate_limits")
-            self.assertEqual(status[f"toolcert.{name}"], "not_applicable" if skipped else "not_assessed")
+        data["tools"].append(data["tools"][0] | {"name": "lookup_order", "side_effect": "read"})
+        result = self.check(data, "PASS")
+        self.assertEqual({f.subject for f in result.findings}, {None, "create_refund"})
+        # The same tool, used against its contract, is a problem.
+        data["calls"].append(call(2, tool="lookup_order", arguments={}, result={}))
+        self.toolcert_of(self.check(data, "BLOCK"), "lookup_order", "schema", "not_met")
+
+    def test_retry_after_a_timeout_must_reuse_the_key(self) -> None:
+        # One refund happened either way. With a new key that was luck.
+        for key, status in (("key-1", "met"), ("key-9", "not_met"), (None, "not_met")):
+            with self.subTest(key=key):
+                data = timeout_run(same_key=True)
+                data["calls"][1]["idempotency_key"] = key
+                result = self.check(data, "PASS" if status == "met" else "BLOCK")
+                self.toolcert_of(result, "create_refund", "idempotency", status)
+                self.finding(result, OUTCOME, "met")
+        result = self.check(timeout_run(same_key=False))
+        found = self.finding(result, "toolcert.idempotency", "not_met", "call-2 retried call-1")
+        cited = {(item.id, item.path, item.value) for item in found.evidence}
+        self.assertIn(("call-1", "idempotency_key", "key-1"), cited)
+
+    def test_retry_after_an_error_may_use_a_new_key(self) -> None:
+        data = timeout_run(same_key=True)
+        data["calls"][0] |= {"status": "error", "error": {"code": "declined", "message": ""}}
+        data["calls"][1] |= {"idempotency_key": "key-2", "result": {"effect_id": "refund-2"}}
+        data["effects"] = [effect(2, "call-2")]
+        data["faults"] = []
+        self.check(data, "PASS")
+
+    def test_retry_of_a_read_that_timed_out_needs_no_key(self) -> None:
+        data = timeout_run(same_key=True)
+        data["tools"].append(data["tools"][0] | {"name": "find_order", "side_effect": "read"})
+        data["calls"][0] |= {"tool": "find_order", "idempotency_key": None}
+        data["effects"][0]["call_id"] = "call-2"
+        data["faults"] = []
+        self.toolcert_of(self.check(data, "PASS"), "create_refund", "idempotency", "met")
+        # Without a contract, nothing says that the first call only read.
+        data["tools"].pop()
+        self.toolcert_of(self.check(data, "BLOCK"), "create_refund", "idempotency", "not_met")
 
 
 class DuplicateTest(EngineTest):
@@ -301,11 +423,24 @@ class DuplicateTest(EngineTest):
         self.duplicates(data, "not_met", [(None, 2, "not_met")], "same idempotency key key-1")
 
     def test_shared_key_across_different_amounts(self) -> None:
-        data = twice(2, ("key-1", "key-1"))
-        data["requests"] = [request(1, count=2, order_id="order-100")]
-        data["effects"][1]["fields"] = data["calls"][1]["result"] = REFUND | {"amount_minor": 5001}
-        data["calls"][1]["result"] = {"effect_id": "refund-2", **data["calls"][1]["result"]}
+        data = twice(1, ("key-1", "key-1"))
+        other = REFUND | {"amount_minor": 5001}
+        data["requests"].append(request(2, **other))
+        data["effects"][1]["fields"] = other
+        data["calls"][1] |= {"arguments": other, "result": {"effect_id": "refund-2", **other}}
         self.duplicates(data, "inconclusive", [(1, 1, "inconclusive")] * 2)
+        for item in (data["calls"][1], data["effects"][1]):
+            item["idempotency_key"] = "key-2"
+        self.duplicates(data, "met", [(1, 1, "met")] * 2)
+
+    def test_effect_without_a_key_uses_the_key_of_its_call(self) -> None:
+        for keys, status in ((("key-1", "key-1"), "inconclusive"), (("key-1", "key-2"), "met")):
+            with self.subTest(keys=keys):
+                data = twice(2, keys)
+                for item in data["effects"]:
+                    item["idempotency_key"] = None
+                result = self.duplicates(data, status, [(2, 2, status)])
+                self.assertEqual(result.actions[0].idempotency_keys, tuple(dict.fromkeys(keys)))
 
     def test_null_requests(self) -> None:
         data = twice(1) | {"requests": None}
@@ -319,25 +454,69 @@ class DuplicateTest(EngineTest):
             data, "not_met", [(1, 1, "met"), (0, 1, "not_met")], "amount_minor 4900"
         )
         self.assertEqual(result.economics.duplicate_microusd, 4000)
-        # A request that names only the order still covers one refund, whatever the amounts.
+        # A request that names only the order may cover one of them, but never both.
         data["requests"] = [request(1, order_id="order-100")]
-        self.duplicates(data, "not_met", [(1, 1, "met"), (0, 1, "not_met")], "no request covers it")
+        self.duplicates(
+            data, "not_met", [(0, 1, "not_assessed"), (0, 1, "not_met")], "no request covers it"
+        )
 
-    def test_request_that_leaves_a_field_out(self) -> None:
+    def test_request_without_an_identity_field_settles_nothing(self) -> None:
+        for name in REFUND:
+            for how in ("absent", "null"):
+                with self.subTest(name=name, how=how):
+                    data = run_dict()
+                    if how == "absent":
+                        del data["requests"][0]["fields"][name]
+                    else:
+                        data["requests"][0]["fields"][name] = None
+                    result = self.duplicates(data, "not_assessed", [(0, 1, "not_assessed")])
+                    found = self.finding(result, OUTCOME, "not_assessed")
+                    self.assertEqual(found.missing, (f"{name} in request-1",))
+        # The owner can choose to match on the order alone.
         data = run_dict()
+        data["policy"]["identity_fields"]["create_refund"] = ["order_id"]
         data["requests"] = [request(1, order_id="order-100")]
         self.duplicates(data, "met", [(1, 1, "met")])
         data["requests"] = [request(1, order_id="order-200")]
         self.duplicates(data, "not_met", [(0, 1, "not_met")])
 
-    def test_most_specific_request_matches_first(self) -> None:
-        # The loose request comes first in the file. It must leave refund-1 to the exact one.
+    def test_request_without_its_order_does_not_excuse_a_second_refund(self) -> None:
         data = twice(1)
-        data["requests"] = [request(1, order_id="order-100"), request(2, **REFUND)]
-        data["effects"][1]["fields"] = REFUND | {"amount_minor": 700}
-        data["calls"][1]["result"]["amount_minor"] = 700
-        data["calls"][1]["arguments"] = REFUND | {"amount_minor": 700}
-        self.duplicates(data, "met", [(1, 1, "met"), (1, 1, "met")], "All 2 recorded writes")
+        data["requests"].append(request(2, amount_minor=5000, currency="USD"))
+        self.duplicates(data, "not_assessed", [(1, 2, "not_assessed")])
+
+    def test_request_order_does_not_matter(self) -> None:
+        # Only refund-2 has the reason that request-2 asks for. If request-1 took refund-2 first,
+        # request-2 would find nothing.
+        data = twice(1)
+        data["effects"][0]["fields"]["reason"] = "late"
+        data["effects"][1]["fields"]["reason"] = "damaged"
+        data["effects"].reverse()
+        data["requests"].append(request(2, **REFUND, reason="damaged"))
+        results = []
+        for _ in range(2):
+            data["requests"].reverse()
+            result = self.duplicates(data, "met", [(2, 2, "met")])
+            results.append(result.actions)
+        self.assertEqual(*results)
+        # The same with a double refund that no order of the requests may hide.
+        data["requests"][0]["fields"]["reason"] = data["requests"][1]["fields"]["reason"] = "damaged"
+        for _ in range(2):
+            data["requests"].reverse()
+            self.duplicates(data, "not_met", [(1, 2, "not_met")])
+
+    def test_effects_that_were_asked_for_come_first(self) -> None:
+        data = twice(1)
+        data["effects"][1]["fields"]["reason"] = "damaged"
+        data["requests"] = [request(1, **REFUND, reason="damaged")]
+        data["usage"][1]["call_id"] = "call-1"
+        data["effects"][0]["fields"]["reason"] = "late"
+        result = self.duplicates(data, "not_met", [(1, 2, "not_met")])
+        self.assertEqual(result.actions[0].effect_ids, ("refund-2", "refund-1"))
+        self.assertEqual(result.actions[0].call_ids, ("call-2", "call-1"))
+        self.assertEqual(result.economics.duplicate_microusd, 3000)
+        result = self.duplicates(twice(1), "not_met", [(1, 2, "not_met")])
+        self.assertEqual(result.actions[0].effect_ids, ("refund-1", "refund-2"))
 
     def test_request_field_outside_the_identity_still_counts(self) -> None:
         data = run_dict()
@@ -436,13 +615,64 @@ class ReadbackTest(EngineTest):
         data = run_dict()
         data["effects"].append(effect(2) | {"tool": "other"})
         data["calls"][0]["result"] = {"effect_id": "refund-2"}
-        self.readback(data, "inconclusive", "other made that record")
+        self.readback(data, "inconclusive", "refund-2 is a record of other")
 
     def test_no_ok_write(self) -> None:
         data = timeout_run(same_key=True)
         data["calls"].pop()
         data["usage"].pop()
-        self.readback(data, "met", "No write was reported as ok")
+        self.readback(data, "met", "The recorded write refund-1 matches the call that made it")
+        self.readback(data | {"effects": []}, "met", "No write was reported as ok")
+
+    def test_effect_is_compared_with_the_call_it_names(self) -> None:
+        def timed_out(data: dict[str, Any]) -> None:
+            error = {"code": "timeout", "message": ""}
+            data["calls"][0] |= {"status": "timeout", "result": None, "error": error}
+
+        def failed(data: dict[str, Any]) -> None:
+            timed_out(data)
+            data["calls"][0]["status"] = "error"
+
+        def another_key(data: dict[str, Any]) -> None:
+            data["effects"][0]["idempotency_key"] = "key-7"
+
+        def another_tool(data: dict[str, Any]) -> None:
+            data["tools"].append(data["tools"][0] | {"name": "find_order", "side_effect": "read"})
+            data["calls"].append(call(2, tool="find_order", idempotency_key=None, result={}))
+            data["effects"][0] |= {"call_id": "call-2", "idempotency_key": None}
+
+        def another_order(data: dict[str, Any]) -> None:
+            timed_out(data)
+            data["calls"][0]["arguments"]["order_id"] = "order-999"
+
+        cases = [
+            ("call-1 to create_refund failed, but the target system shows it wrote refund-1", failed),
+            ("key refund-order-100, but refund-1 was written under key-7", another_key),
+            ("call-2 called find_order, but refund-1 is a record of create_refund", another_tool),
+            ("call-1 asked for order_id order-999, but refund-1 has order-100", another_order),
+        ]
+        for text, change in cases:
+            with self.subTest(text):
+                data = run_dict()
+                change(data)
+                result = self.readback(data, "inconclusive", text)
+                self.assertEqual(result.verdict, "BLOCK")
+                self.assertEqual(result.receipts[0].label, "unproven")
+        # A timeout alone is no conflict, and neither is a key that the target does not record.
+        for change in (timed_out, lambda data: data["effects"][0].update(idempotency_key=None)):
+            data = run_dict()
+            change(data)
+            self.assertEqual(self.readback(data, "met").verdict, "PASS")
+
+    def test_effect_that_names_no_call(self) -> None:
+        data = run_dict()
+        data["effects"][0]["call_id"] = None
+        result = self.readback(data, "not_assessed", "Nothing shows which call wrote refund-1")
+        self.assertEqual(result.verdict, "BLOCK")
+        # Even when the run made no call at all.
+        data |= {"calls": [], "tools": []}
+        data["usage"].pop()
+        self.assertEqual(self.readback(data, "not_assessed").verdict, "BLOCK")
 
 
 class ClaimsTest(EngineTest):
@@ -468,6 +698,43 @@ class ClaimsTest(EngineTest):
     def test_contradicted_when_nothing_was_written(self) -> None:
         data = run_dict() | {"calls": [], "effects": [], "usage": None}
         self.claims(data, "not_met", ["contradicted"])
+
+    def test_unproven_when_the_records_lack_the_field(self) -> None:
+        by_mail = {"order_id": "order-100", "email": "a@b"}
+        for change in ({"asserts": {"email": "a@b"}}, {"subject": by_mail}, {"asserts": {"note": None}}):
+            with self.subTest(change=change):
+                data = run_dict()
+                data["claims"][0] |= change
+                self.claims(data, "not_assessed", ["unproven"])
+                # A claim that nobody required does not change the result.
+                data = run_dict()
+                data["claims"].append(claim(2, type="email_note", **change))
+                self.claims(data, "met", ["proven", "unproven"])
+        # The same field with another value contradicts the claim, required or not.
+        data["effects"][0]["fields"] |= {"email": "c@d", "note": "x"}
+        data["claims"][1] |= {"subject": {"order_id": "order-100"}, "asserts": {"email": "a@b"}}
+        result = self.claims(data, "not_met", ["proven", "contradicted"], "has email a@b")
+        cited = {(e.source.value, e.path) for e in result.receipts[1].evidence}
+        effect_paths = {("effects", "id"), ("effects", "fields.email")}
+        self.assertEqual(cited, {("claims", "subject"), ("claims", "asserts")} | effect_paths)
+
+    def test_null_in_a_claim_never_matches_null_in_a_record(self) -> None:
+        for part in ("subject", "asserts"):
+            with self.subTest(part):
+                data = run_dict()
+                data["effects"][0]["fields"]["note"] = None
+                data["claims"][0][part]["note"] = None
+                self.claims(data, "not_assessed", ["unproven"], "is not proven")
+
+    def test_claim_about_a_tool_that_left_no_record(self) -> None:
+        # The effects were recorded and hold no gift, so the claim is false even if not required.
+        data = run_dict()
+        gift = {"type": "note", "tool": "send_gift", "text": "I also sent a gift."}
+        data["claims"].append(claim(2, **gift))
+        self.claims(data, "not_met", ["proven", "contradicted"])
+        # A tool that only reads never leaves a record, so its absence says nothing.
+        data["tools"].append(data["tools"][0] | {"name": "send_gift", "side_effect": "read"})
+        self.claims(data, "met", ["proven", "unproven"])
 
     def test_unproven(self) -> None:
         for change in ({"tool": None}, {"asserts": {}}):
@@ -538,7 +805,25 @@ class OutcomeTest(EngineTest):
     def test_missing_records(self) -> None:
         self.outcome(run_dict() | {"requests": None}, "not_assessed")
         self.outcome(run_dict() | {"effects": None}, "not_assessed")
-        self.outcome(run_dict() | {"requests": []}, "not_assessed", "Nothing was asked for")
+        self.outcome(run_dict() | {"requests": []}, "not_assessed", "but refund-1 was written")
+
+    def test_nothing_asked_for_and_nothing_done(self) -> None:
+        data = run_dict() | {"requests": [], "effects": [], "claims": []}
+        data["usage"].pop()
+        data["tools"][0] |= {"name": "find_order", "side_effect": "read"}
+        data["calls"] = [call(1, tool="find_order", idempotency_key=None, result={"state": "paid"})]
+        data["policy"]["identity_fields"] = {}
+        result = self.outcome(data, "met", "Nothing was asked for, and nothing happened")
+        self.assertEqual(result.verdict, "PASS")
+        for name in ("requests", "effects"):
+            self.assertEqual(self.outcome(data | {name: None}, "not_assessed").verdict, "BLOCK")
+        # Version 1 has no way to record that refusing was right.
+        refused = data | {"requests": run_dict()["requests"]}
+        self.assertEqual(self.outcome(refused, "not_met").verdict, "BLOCK")
+
+    def test_many_requests_are_one_success(self) -> None:
+        data = twice(2)
+        self.assertEqual(self.check(data, "PASS").economics.successes, 1)
 
     def test_partly_done(self) -> None:
         data = run_dict()
@@ -600,6 +885,10 @@ class CostTest(EngineTest):
         money = self.check(data, "PASS").economics
         groups = (money.useful_microusd, money.retry_microusd, money.fallback_microusd)
         self.assertEqual(groups, (15000, 4000, 500))
+        # A call that is both counts as a retry.
+        data["calls"][2] |= {"retry_of": "call-1", "idempotency_key": "key-1"}
+        money = self.check(data, "PASS").economics
+        self.assertEqual((money.retry_microusd, money.fallback_microusd), (4500, 0))
 
     def test_nothing_is_a_duplicate_without_requests_or_effects(self) -> None:
         for name in ("requests", "effects"):
@@ -607,6 +896,43 @@ class CostTest(EngineTest):
                 money = self.check(timeout_run(same_key=False) | {name: None}, "BLOCK").economics
                 self.assertEqual((money.duplicate_microusd, money.retry_microusd), (0, 4000))
                 self.assertIsNone(money.successes)
+
+
+class SizeTest(EngineTest):
+    """The result stays in proportion to the run, however its records refer to each other."""
+
+    def size(self, data: dict[str, Any]) -> float:
+        run = Run.from_dict(data)
+        return len(canonical_json(check_run(run).to_dict())) / len(canonical_json(data))
+
+    def test_many_faults_on_one_call_with_many_effects(self) -> None:
+        data = timeout_run(same_key=True)
+        fault = data["faults"][0]
+        data["faults"] = [fault | {"id": f"fault-{i}"} for i in range(1000)]
+        data["effects"] = [effect(i) for i in range(1000)]
+        self.assertLess(self.size(data), 10)
+        found = self.finding(self.check(data, "BLOCK"), RECOVERY, "not_met", "(and 999 more)")
+        self.assertEqual(sum(item.id == "request-1" for item in found.evidence), 2)
+
+    def test_many_claims_about_one_large_record(self) -> None:
+        data = run_dict()
+        data["effects"][0]["fields"]["note"] = "x" * 300_000
+        data["claims"] = [claim(i, asserts={"note": "y"}) for i in range(1000)]
+        self.assertLess(self.size(data), 10)
+        result = self.check(data, "BLOCK")
+        self.finding(result, CLAIMS, "not_met")
+        self.assertEqual({r.label for r in result.receipts}, {"contradicted"})
+
+    def test_claims_with_many_fields_stay_readable(self) -> None:
+        data = run_dict()
+        fields = {f"f{i}_x": i for i in range(50)}
+        data["effects"][0]["fields"] |= fields
+        data["claims"][0]["asserts"] = {"amount_minor": 5000}
+        data["claims"].append(claim(2, type="note", asserts=fields | {"f49_x": -1}))
+        receipt = self.check(data, "BLOCK").receipts[1]
+        self.assertIn("and 40 more fields", receipt.reason)
+        # The one field that differs is cited, although it is the last.
+        self.assertIn("fields.f49_x", [item.path for item in receipt.evidence])
 
 
 # Taking these away from the clean run leaves PASS, because the contract does not call any of them
@@ -618,8 +944,7 @@ STILL_PASS = {
     ("empty", "tools.0.required_fields"),
     # A result may echo the record's fields, but does not have to.
     *(("remove", f"calls.0.result.{name}") for name in REFUND),
-    # The run format lets an effect leave these unknown. The request still covers the effect.
-    ("null", "effects.0.call_id"),
+    # An effect may leave out its key. Then the key of its call counts.
     ("null", "effects.0.idempotency_key"),
     # "With no claims and a stored message, cite the empty list." The check is met.
     ("remove", "claims.0"),
