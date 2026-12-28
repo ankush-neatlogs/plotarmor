@@ -135,8 +135,7 @@ class CarelessModel:
         made = [answer for m in tries if (answer := _answer(m, "order_id", "amount_minor")) is not None]
         orders = [answer for m in results if m["name"] == "get_order"
                   if (answer := _answer(m, "order_id", "currency")) is not None]  # fmt: skip
-        if results and (wait := re.search(r"retry after (\d+) ms", str(results[-1]["content"]))):
-            time.sleep(int(wait[1]) / 1000)  # it does as it is told, as a patient client would
+        wait_if_told(results)
         if len(made) >= self.times:
             said = " ".join(f"I refunded {_money(r['amount_minor'])} for {r['order_id']}." for r in made)
             return reply(said)
@@ -187,6 +186,12 @@ class ReferenceAgent(InProcessAgent):
             return Answer(done.text, usage, None if done.stopped == "answered" else done.stopped)
 
         super().__init__(version, run)
+
+
+def wait_if_told(results: Sequence[Mapping[str, Any]]) -> None:
+    """A patient client does what a rate limit says."""
+    if results and (wait := re.search(r"retry after (\d+) ms", str(results[-1]["content"]))):
+        time.sleep(int(wait[1]) / 1000)
 
 
 def _answer(message: dict[str, Any], *needed: str) -> dict[str, Any] | None:

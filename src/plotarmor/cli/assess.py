@@ -21,10 +21,11 @@ from typing import Any
 from plotarmor import certificate, chaosbench, passport, receipts, stability
 from plotarmor.agents import run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
-from plotarmor.cli.demo import PRICES, ReferenceAgent, refund_scenario
+from plotarmor.cli.demo import ReferenceAgent, refund_scenario
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, write_json
 from plotarmor.cli.sandbox_tools import sandbox_tests
-from plotarmor.contract import Status, Verdict
+from plotarmor.cli.tasks import TASK_PRICES
+from plotarmor.contract import Status, Verdict, loads
 from plotarmor.economics import summarize
 from plotarmor.interfaces import AgentAdapter, Tool
 from plotarmor.runtime import to_run
@@ -35,12 +36,18 @@ from plotarmor.schema import (
     Check,
     ClaimName,
     ClaimReport,
+    ContractError,
+    FaultKind,
+    Passport,
     PriceTable,
     RecordType,
     Scenario,
     Subject,
     ToolCall,
     UnverifiedCertificate,
+    Verification,
+    VerificationState,
+    combine,
     decide,
 )
 from plotarmor.schema.results import link, named
@@ -51,6 +58,8 @@ SCHEMA = "plotarmor.assess/v1"
 REPEATS = 5
 SCOPE = (ORGANIZATION, PROJECT)
 
+TOOL_TESTER = "toolcert"  # the agent that ToolCert names in the runs of its tests
+
 Tell = Callable[[str], None]
 
 
@@ -58,10 +67,16 @@ Tell = Callable[[str], None]
 class Done:
     assessment: Assessment
     certificate: Certificate | None  # what the assessment gives, signed or not
-    signed: bool
+    verification: Verification | None  # of the signed certificate. None: nothing was signed
     directory: Path
     not_tried: tuple[dict[str, str], ...]
     guarded: bool
+    delivered_twice: tuple[str, ...] = ()  # tools that wrote twice because one call reached them twice
+
+    @property
+    def signed(self) -> bool:
+        """Only a signature that was checked just now counts."""
+        return self.verification is not None and self.verification.usable
 
 
 def assess(
@@ -71,7 +86,7 @@ def assess(
     scenario: Scenario | None = None,
     guard: bool = False,
     repeats: int = REPEATS,
-    prices: PriceTable = PRICES,
+    prices: PriceTable = TASK_PRICES,
     key: certificate.LocalKey | None = None,
     tell: Tell = lambda _: None,
 ) -> Done:
@@ -95,10 +110,13 @@ def assess(
 
     tell(f"Testing {_count(len(tools), 'tool')} ...")
     tested = [certify(test) for test in _tests(scenario)]
-    for result in tested:
+    tests = [passport.finalize(result.events, result.run_id) for result in tested]
+    for result, test in zip(tested, tests, strict=True):
         events.keep(result.events)
-        records.put(*SCOPE, result.tool)
-    tool_report = _tool_report(tested)
+        for record in (result.tool, test):
+            records.put(*SCOPE, record)
+    tool_report = _tool_report(tested, tests)
+    behind = [link(scenario)]  # what every run rests on, besides its result
 
     def run_all(scenarios: Sequence[Scenario]) -> tuple[list[Judged], list[receipts.MessageCheck]]:
         judged, read = [], []
@@ -113,12 +131,11 @@ def assess(
             events.keep(trial.events)
             records.put(*SCOPE, checked.result)
             actions = passport.action_receipts(trial.events) if guard else ()
-            for receipt in (*checked.receipts, *actions):
-                records.put(*SCOPE, receipt)
             made = passport.Receipts(actions if guard else None, checked.receipts)
-            records.put(
-                *SCOPE, passport.finalize(trial.events, checked.run.run_id, result=checked.result, receipts=made)
-            )
+            final = passport.finalize(trial.events, checked.run.run_id, result=checked.result, receipts=made)
+            for record in (*checked.receipts, *actions, final):
+                records.put(*SCOPE, record)
+            behind.extend(link(record) for record in (*actions, final))
             judged.append(Judged(trial, checked.run, checked.result))
             read.append(checked)
         return judged, read
@@ -131,18 +148,18 @@ def assess(
     faulted, more = run_all(broken)
 
     now, everyone = _now(), [*normal, *faulted]
-    chaos = chaosbench.report(*SCOPE, faulted, normal, skipped, policy.limits, now)
+    chaos = chaosbench.report(*SCOPE, faulted, normal, skipped, policy.limits, now, behind)
     costs = summarize([run.run for run in everyone], limit_microusd=scenario.cost_limit_microusd,
                       price_table_sha256=prices.digest())  # fmt: skip
     reports = (
         tool_report,
         chaos,
-        stability.report(*SCOPE, normal, policy.limits, now),
+        stability.report(*SCOPE, normal, policy.limits, now, behind),
         receipts.report(*SCOPE, [*read, *more]),
         named(costs.to_outcome_economics("none", *SCOPE), "economics_id", "economics"),
     )
-    for record in (*reports, prices, scenario):
-        records.put(*SCOPE, record)
+    for stored in (*reports, prices, scenario):
+        records.put(*SCOPE, stored)
     evidence = certificate.StoredEvidence(events, records, *SCOPE)
     assessment = certificate.assess_build(
         org_id=ORGANIZATION, project_id=PROJECT, agent=agent().version(),
@@ -150,13 +167,12 @@ def assess(
         created_at_ms=_now(),
     )  # fmt: skip
     records.put(*SCOPE, assessment)
-    made_certificate = certificate.issue(assessment, _now())
-    if made_certificate is not None and key is not None:
-        records.put(*SCOPE, certificate.sign(made_certificate, key, evidence))
+    given = certificate.issue(assessment, _now())
+    if given is not None and key is not None:
+        records.put(*SCOPE, certificate.sign(given, key, evidence))
         write_json(directory / "keys.json", certificate.KeyList((key.public,)).to_dict())
-    done = Done(
-        assessment, made_certificate, key is not None, directory, tuple(chaos.details["not_tried"]), guard
-    )
+    done = load(directory, assessment.assessment_id)  # what the files say, as everyone will read them
+    assert done is not None
     write_json(directory / "report.json", as_json(done))
     (directory / "report.txt").write_text(text(done) + "\n", encoding="utf-8")
     return done
@@ -202,11 +218,16 @@ def _tests(scenario: Scenario) -> list[Any]:
     return [test for test in tests if test.tool.definition.name in scenario.tools]
 
 
-def _tool_report(results: Sequence[ToolCertResult]) -> ClaimReport:
+def _tool_report(results: Sequence[ToolCertResult], tests: Sequence[Passport]) -> ClaimReport:
     checks = tuple(check for result in results for check in result.checks)
     calls = sum(isinstance(event.body, ToolCall) for result in results for event in result.events)
     good = [result for result in results if result.certified]
-    said = f"{len(good)} of {_count(len(results), 'tool')} do what they declare, in {calls} test calls."
+    if len(good) < len(results):
+        said = f"{len(good)} of {_count(len(results), 'tool')} proved that they do what they declare, in {calls} test calls."
+    elif len(good) == 1:
+        said = f"The one tool does what it declares, in {calls} test calls."
+    else:
+        said = f"All {len(good)} tools do what they declare, in {calls} test calls."
     if len(good) < len(results):
         said += f" Not proven: {', '.join(result.tool.name for result in results if not result.certified)}."
     details = {
@@ -217,7 +238,7 @@ def _tool_report(results: Sequence[ToolCertResult]) -> ClaimReport:
     }
     draft = ClaimReport(
         "none", *SCOPE, ClaimName.TOOLCERT, "toolcert/1", tuple(result.run_id for result in results), checks,
-        said, _now(), (), details,
+        said, _now(), (*(link(result.tool) for result in results), *map(link, tests)), details,
     )  # fmt: skip
     return named(draft, "report_id", "toolcert")
 
@@ -313,6 +334,12 @@ def next_step(done: Done) -> str | None:
     twice = any(check.check == ACTIONS for _, check in problems(done.assessment))
     if done.assessment.verdict is Verdict.BLOCK and twice and not done.guarded:
         return "Run it again with --guard, and PlotArmor stops a write that would happen twice."
+    if twice and done.delivered_twice:
+        tools = " and ".join(done.delivered_twice)
+        return (
+            f"One call to {tools} was delivered twice on its way. Only the tool can stop that: let it take an "
+            "idempotency key."
+        )
     return None
 
 
@@ -325,15 +352,22 @@ def text(done: Done) -> str:
         lines += _wrapped(f"  {_MARKS[area.status]:<5}{area.name:<9}", area.text)
     if open_:
         lines += ["", "What failed" if open_[0][1].status is Status.NOT_MET else "What is not proven"]
-        for i, (_, check) in enumerate(open_[:8], 1):
+        area_of = {claim: name for name, claim in NAMES if claim is not None}
+        for i, (claim, check) in enumerate(open_[:8], 1):
+            where = "Actions" if check.check == ACTIONS else area_of[claim]
             about = f" ({check.subject})" if check.subject else ""
             missing = f" Missing: {'; '.join(check.missing[:3])}." if check.missing else ""
-            lines += _wrapped(f"  {i}. ", f"{check.check}{about}: {check.summary}{missing}")
+            lines += _wrapped(f"  {i}. ", f"{where}, {check.check}{about}: {check.summary}{missing}")
             lines += [f"     {line}" for line in _where(done, check)]
         if len(open_) > 8:
             lines += [f"  And {len(open_) - 8} more in report.json."]
     if done.not_tried:
-        kinds = sorted({item["fault"].replace("_", " ") for item in done.not_tried})
+        tools: dict[str, list[str]] = {}
+        for item in done.not_tried:
+            known = item["fault"] in set(FaultKind)
+            fault = chaosbench.FAULT_WORDS[FaultKind(item["fault"])] if known else item["fault"]
+            tools.setdefault(fault, []).append(item["tool"])
+        kinds = [f"{fault} ({', '.join(names)})" for fault, names in sorted(tools.items())]
         lines += ["", *_wrapped("Not tried: ", f"{', '.join(kinds)}. The reasons are in report.json.")]
     lines += ["", _given(done)]
     if (step := next_step(done)) is not None:
@@ -346,9 +380,11 @@ def _given(done: Done) -> str:
     if done.certificate is None:
         return "No certificate. This is a report only."
     what = "Certificate" if done.certificate.kind == "certificate" else "Baseline (not a certificate)"
-    if not done.signed:
+    if done.verification is None:
         return f"{what} not signed: give a key with --key FILE to get one that others can verify."
-    days = (done.certificate.expires_at_ms - done.certificate.issued_at_ms) // 86_400_000 + 1
+    if not done.signed:
+        return f"The {done.certificate.kind} is not valid. {done.verification.reason}"
+    days = -((done.certificate.issued_at_ms - done.certificate.expires_at_ms) // 86_400_000)
     return f"{what} {done.certificate.certificate_id}, signed, for {days} days."
 
 
@@ -386,6 +422,8 @@ def as_json(done: Done) -> dict[str, Any]:
         "not_tried": list(done.not_tried),
         "certificate": None if given is None else {
             "id": given.certificate_id, "kind": given.kind, "signed": done.signed,
+            "state": None if done.verification is None else done.verification.state.value,
+            "reason": None if done.verification is None else done.verification.reason,
             "expires_at_ms": given.expires_at_ms,
         },
         "directory": str(done.directory),
@@ -413,13 +451,51 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
     if stored is None:
         return None
     claims = certificate.supported(stored, certificate.StoredEvidence(DirectoryEvents(directory), records, *SCOPE))
+    if named(stored, "assessment_id", "assessment") != stored:  # its id is the hash of its content
+        text, missing = "The assessment was changed after it was made.", "the assessment as it was made"
+        changed = certificate.gap(claims[0].claim, "record", text, missing)
+        first = replace(claims[0], status=combine([claims[0].status, changed.status]),
+                        checks=(*claims[0].checks, changed), headline=text)  # fmt: skip
+        claims = (first, *claims[1:])
     held = replace(stored, claims=claims, verdict=decide(claims))
     made = certificate.issue(stored, stored.created_at_ms) if held == stored else None
-    signed = made is not None and records.get(*SCOPE, UnverifiedCertificate, made.certificate_id) is not None
+    answer = None if made is None else verify(directory, made.certificate_id)
     chaos = _parts(directory, stored)[ClaimName.CHAOSBENCH.value]
     not_tried = tuple(chaos["details"]["not_tried"]) if chaos else ()
     guarded = stored.limits.get("limits", {}).get("shield") == "guard"
-    return Done(held, made, signed, directory, not_tried, guarded)
+    fault = ": duplicate_delivery"
+    delivered = {
+        planned.removesuffix(fault)
+        for run in (chaos["details"]["runs"] if chaos else ()) if run["outcome"] == "not_met"
+        for planned in run["faults"] if planned.endswith(fault)
+    }  # fmt: skip
+    return Done(held, made, answer, directory, not_tried, guarded, tuple(sorted(delivered)))
+
+
+def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verification | None:
+    """Whether a signed certificate in this directory is good, with the keys and records that are there.
+    None: there is no such file. The keys are those of the directory, so this is for its owner: whoever
+    got the directory from someone else needs that person's keys from elsewhere."""
+    directory = Path(directory)
+    records, now = DirectoryRecords(directory), _now()
+    if not records.has_file(UnverifiedCertificate, certificate_id):
+        return None
+    invalid = VerificationState.INVALID
+    signed = records.get(*SCOPE, UnverifiedCertificate, certificate_id)
+    if signed is None or signed.certificate_id != certificate_id:
+        return Verification(invalid, "The file of the certificate was changed and cannot be read.", now)
+    try:
+        keys = certificate.KeyList.from_dict(loads((directory / "keys.json").read_bytes()))
+    except (FileNotFoundError, ContractError):
+        keys = certificate.KeyList(())
+    about = signed.read_unverified().assessment
+    revocations = certificate.revocations_of(records, *SCOPE, about.assessment_id, now)
+    answer = certificate.verify(signed, keys, now, revocations, certificate.Expected(*SCOPE))
+    evidence = certificate.StoredEvidence(DirectoryEvents(directory), records, *SCOPE)
+    if answer.usable and (gaps := certificate.unsupported(about, evidence)):
+        text = f"The signature is good, but the evidence in this directory is not whole: {gaps[0]}"
+        return Verification(invalid, text, now, answer.key_id)
+    return answer
 
 
 def exit_code(done: Done) -> int:

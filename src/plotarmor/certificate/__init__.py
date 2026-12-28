@@ -1,5 +1,6 @@
 """Assessment, certificates and their evidence. docs/certificates.md is the guide."""
 
+from plotarmor.certificate import bundle
 from plotarmor.certificate.assess import (
     assess_build,
     assess_production,
@@ -8,7 +9,7 @@ from plotarmor.certificate.assess import (
     report_from_results,
 )
 from plotarmor.certificate.cost import COST, COST_LIMIT
-from plotarmor.certificate.evidence import KINDS, StoredEvidence, supported, unsupported
+from plotarmor.certificate.evidence import KINDS, StoredEvidence, gap, supported, unsupported
 from plotarmor.certificate.issue import issue
 from plotarmor.certificate.keys import (
     KeyList,
@@ -48,8 +49,10 @@ __all__ = [
     "StoredEvidence",
     "assess_build",
     "assess_production",
+    "bundle",
     "certificate_id_of",
     "from_results",
+    "gap",
     "issue",
     "key_id_of",
     "open_certificate",

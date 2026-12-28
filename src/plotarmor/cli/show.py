@@ -9,19 +9,16 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
-import time
 from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from plotarmor import certificate
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
-from plotarmor.cli.assess import as_json, load
+from plotarmor.cli.assess import TOOL_TESTER, as_json, load, verify
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
-from plotarmor.contract import ContractError, RunResult, loads
-from plotarmor.passport import finalize
+from plotarmor.contract import ContractError, RunResult
 from plotarmor.schema import (
     ActionReceipt,
     Assessment,
@@ -29,8 +26,6 @@ from plotarmor.schema import (
     DriftReport,
     Passport,
     UnverifiedCertificate,
-    Verification,
-    VerificationState,
 )
 from plotarmor.server import is_loopback
 
@@ -57,10 +52,6 @@ class Shown:
 
     def __init__(self, directory: str | os.PathLike[str]) -> None:
         self.records = DirectoryRecords(directory)
-        keys = Path(directory) / "keys.json"
-        self.keys = certificate.KeyList(())
-        if keys.exists():
-            self.keys = certificate.KeyList.from_dict(loads(keys.read_bytes()))
         self.directory = Path(directory)
 
     def answer(self, method: str, path: str, query: Mapping[str, str]) -> Any:
@@ -82,6 +73,8 @@ class Shown:
                 return self._one(_ONE[part], run_id)
             case [name] if name in _LISTS:
                 found = self.records.list(*SCOPE, _LISTS[name], limit=10**6).records
+                # The test of a tool is no run of an agent. Its record can be opened, but it is not listed.
+                found = tuple(r for r in found if not (isinstance(r, Passport) and r.agent.name == TOOL_TESTER))
                 held = [self._held(r) if isinstance(r, Assessment) else r for r in found]
                 records = [record.to_dict() for record in held]
                 wanted = {k: v for k, v in query.items() if k not in ("cursor", "limit")}
@@ -96,10 +89,6 @@ class Shown:
 
     def _one(self, kind: Any, record_id: str) -> Any:
         found = self.records.get(*SCOPE, kind, record_id)
-        if found is None and kind is Passport:
-            # The test of a tool is no run of the agent, so it is not listed. Its evidence can be opened.
-            events = DirectoryEvents(self.directory).read(*SCOPE, record_id, 0)
-            found = finalize(events, record_id) if events else None
         if found is None:
             raise NotThere
         return (self._held(found) if isinstance(found, Assessment) else found).to_dict()
@@ -110,17 +99,8 @@ class Shown:
         return done.assessment
 
     def _verify(self, certificate_id: str) -> Any:
-        signed = self.records.get(*SCOPE, UnverifiedCertificate, certificate_id)
-        if signed is None:
+        if (answer := verify(self.directory, certificate_id)) is None:
             raise NotThere
-        now = time.time_ns() // 1_000_000
-        about = signed.read_unverified().assessment.assessment_id
-        revocations = certificate.revocations_of(self.records, *SCOPE, about, now)
-        answer = certificate.verify(signed, self.keys, now, revocations, certificate.Expected(*SCOPE))
-        evidence = certificate.StoredEvidence(DirectoryEvents(self.directory), self.records, *SCOPE)
-        if answer.usable and (gaps := certificate.unsupported(signed.read_unverified().assessment, evidence)):
-            text = f"The signature is good, but the evidence in this directory is not whole: {gaps[0]}"
-            return Verification(VerificationState.INVALID, text, now, answer.key_id).to_dict()
         return answer.to_dict()
 
 
@@ -194,6 +174,12 @@ def create_server(directory: str | os.PathLike[str], port: int = 0, web: Path = 
 
 def _error(message: str) -> bytes:
     return json.dumps({"error": {"message": message}}).encode()
+
+
+def newest_page(directory: str | os.PathLike[str]) -> str:
+    """The address of the newest report, so that whoever opens it lands there. Empty: the start page."""
+    found = DirectoryRecords(directory).list(*SCOPE, Assessment, limit=1).records
+    return f"results/{found[0].assessment_id}" if found else ""
 
 
 def built(web: Path = WEB) -> bool:

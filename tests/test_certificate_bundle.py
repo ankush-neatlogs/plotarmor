@@ -12,11 +12,11 @@ from pathlib import Path
 
 from plotarmor import certificate as c
 from plotarmor import schema as s
-from plotarmor.certificate import bundle as b
 from plotarmor.contract import Verdict, canonical_json
 from plotarmor.schema import VerificationState as V
 from tests.certificate_support import DAY, ORG, PROJECT, START, Project, key
 
+b = c.bundle
 NOW = START + 2 * DAY
 KEYS = c.KeyList((key().public,))
 NONE = c.Revocations(ORG, PROJECT, NOW)
@@ -46,6 +46,9 @@ class BundleTest(unittest.TestCase):
                 changed = data[:i] + bytes([data[i] ^ 1]) + data[i + 1 :]
                 found = self.check({**self.files, name: changed})
                 self.assertTrue(found.problems, f"{name} byte {i}")
+
+    def test_it_is_where_the_guide_says(self) -> None:
+        self.assertEqual(c.bundle.build(self.signed, self.project.evidence(), key()), self.files)
 
     def test_a_missing_an_extra_and_a_swapped_file(self) -> None:
         for name in self.files:

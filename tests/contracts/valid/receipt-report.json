@@ -57,6 +57,13 @@
       "limit": null
     }
   ],
+  "records": [
+    {
+      "record_type": "claim_receipt",
+      "record_id": "claim-receipt-1",
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+  ],
   "sample": {
     "rule": {
       "salt": "salt-demo",

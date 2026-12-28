@@ -22,6 +22,7 @@ class RecordType(StrEnum):
     ECONOMICS = "economics"
     PRICE_TABLE = "price_table"
     TOOL_DEFINITION = "tool_definition"  # record_id is the digest
+    SCENARIO = "scenario"  # record_id is the digest
     PASSPORT = "passport"  # record_id is the run_id
     CLAIM_REPORT = "claim_report"
     RECEIPT_REPORT = "receipt_report"
@@ -111,7 +112,7 @@ class EvidenceSource(Protocol):
     def record(self, kind: RecordType, record_id: str) -> dict[str, Any] | None: ...
 
 
-# The field that holds the id. A price table and a tool definition are named by their digest.
+# The field that holds the id. A price table, a scenario and a tool definition are named by their digest.
 _ID_FIELDS = {
     RecordType.EVENT: "seq",
     RecordType.RUN_RESULT: "run_id",
@@ -164,7 +165,7 @@ def resolve_evidence(
 
 
 def _scope(kind: RecordType, record: Mapping[str, Any]) -> tuple[str, str] | None:
-    """None for a price table and a tool definition, which name no tenant."""
+    """None for a price table, a scenario and a tool definition, which name no tenant."""
     if kind not in _ID_FIELDS:
         return None
     holder = {RecordType.RUN_RESULT: "scope", RecordType.ACTION_RECEIPT: "action"}.get(kind)
