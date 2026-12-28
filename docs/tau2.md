@@ -28,7 +28,7 @@ OPENROUTER_API_KEY=... $PY $PA/measurements/tau2/gate.py --ledgers $RUNS/ledgers
   --agent-llm $M --user-llm $M --num-trials 4 --max-concurrency 4 --auto-resume --save-to deepseek-1214-retail-raw
 ```
 
-- With guard: add `--guard --declarations 2` before `run`, and take another name for `--save-to`. The runner refuses to put runs with and without PlotArmor into one folder.
+- With guard: add `--guard --declarations 2` before `run`, and take another name for `--save-to`. The runner refuses to put runs with and without PlotArmor into one folder. Keep the same `--ledgers` directory for both sides. A separate ledger does not share the cap. A crash leaves the full reservation in place. Historical ledgers without reservation IDs cannot fund new requests.
 - `--chosen` runs the committed tasks of the domain, `--chosen 0.66` that share from the front of each list. Everything after `run` is an option of `tau2 run`.
 - `$PY $RUN --repo $BENCH --compare RAW_FOLDER GUARD_FOLDER ...` compares success and reports guard actions and added time. The folders are in `$RUNS/simulations/`. Give one pair per domain. The command checks the recorded DeepSeek plan: retail and airline, four trials per task, seed 300. Both roles use DeepSeek 1214. A different experiment needs its own plan before the run.
 - The report checks the tasks, trial seeds and served model IDs against that plan. It rejects duplicate provider response IDs. It requires matching settings and seeds. Each conversation needs a database reward. Each guarded conversation needs one record with the same write calls. If evidence is missing or conflicts, the command prints `NOT COMPARED` and exits with status 1. Check the folders before you retry.

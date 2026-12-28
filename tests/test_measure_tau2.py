@@ -505,7 +505,11 @@ class Upstream(ThreadingHTTPServer):
                 self.seen.append((handler.headers["Authorization"], body))
                 answer: dict[str, Any] = {"error": {"message": "key synthetic-router, why it failed"}}
                 if self.status == 200:
-                    answer = {"choices": [{"message": {"role": "assistant", "content": "Hi"}}], "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+                    answer = {
+                        "model": "another" if getattr(self, "wrong_model", False) else body["model"],
+                        "choices": [{"message": {"role": "assistant", "content": "Hi"}}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+                    }
                 data = json.dumps(answer).encode()
                 handler.send_response(self.status)
                 handler.send_header("Content-Length", str(len(data)))
@@ -531,7 +535,7 @@ for path, model in json.loads(sys.argv[1]):
         print(model, error.code, json.load(error)["error"]["message"])
 print("keys:", sorted(name for name, value in os.environ.items() if "synthetic" in value))
 """
-HAIKU, DEEPSEEK, ASTRA = "anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
+QWEN, DEEPSEEK, ASTRA = "qwen/qwen3.8-flash", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
 CHAT = "/v1/chat/completions"
 
 
@@ -559,7 +563,7 @@ class GateTest(unittest.TestCase):
         return gate.Gate(gate.models(gate.MODELS, self.folder, [f"{name}={cap}" for name in names]), responses_url, url)
 
     def ask(self, door: gate.Gate, **more: Any) -> tuple[int, str]:
-        body = {"model": HAIKU, "messages": [{"role": "user", "content": "Hi"}], **more}
+        body = {"model": QWEN, "messages": [{"role": "user", "content": "Hi"}], **more}
         status, answer = door.answer(CHAT, f"Bearer {door.word}", json.dumps(body).encode())
         return status, json.dumps(answer)
 
@@ -570,62 +574,111 @@ class GateTest(unittest.TestCase):
         return code, out.read_text().splitlines()
 
     def test_a_listed_model_passes_with_the_key_that_the_benchmark_never_had(self) -> None:
-        door = self.gate("haiku", "deepseek-1214")
-        code, said = self.benchmark(door, ("/chat/completions", HAIKU), ("/chat/completions", DEEPSEEK))
-        self.assertEqual((code, said), (0, [f"{HAIKU} 200 Hi", f"{DEEPSEEK} 200 Hi", "keys: []"]))
-        self.assertEqual([(key, body["model"]) for key, body in self.upstream.seen], [("Bearer synthetic-router", HAIKU), ("Bearer synthetic-router", DEEPSEEK)])
+        door = self.gate("qwen", "deepseek-1214")
+        code, said = self.benchmark(door, ("/chat/completions", QWEN), ("/chat/completions", DEEPSEEK))
+        self.assertEqual((code, said), (0, [f"{QWEN} 200 Hi", f"{DEEPSEEK} 200 Hi", "keys: []"]))
+        self.assertEqual(
+            [(key, body["model"]) for key, body in self.upstream.seen],
+            [("Bearer synthetic-router", QWEN), ("Bearer synthetic-router", DEEPSEEK)],
+        )
         # What is fixed for the model goes with every request: its provider, no reasoning, the longest answer.
         sent = self.upstream.seen[0][1]
-        self.assertEqual((sent["provider"], sent["reasoning"], sent["max_tokens"]), ({"order": ["anthropic"], "allow_fallbacks": False}, {"effort": "none"}, 4096))
-        spent = [json.loads(line) for line in (self.folder / "haiku.jsonl").read_text().splitlines()]
-        self.assertEqual([(round(line["usd"], 9), line["known"]) for line in spent], [(2e-6, True)])
+        self.assertEqual(
+            (sent["provider"], sent["reasoning"], sent["max_tokens"]),
+            ({"order": ["alibaba"], "allow_fallbacks": False}, {"effort": "none"}, 4096),
+        )
+        spent = [json.loads(line) for line in (self.folder / "qwen.jsonl").read_text().splitlines()]
+        self.assertEqual([line["kind"] for line in spent], ["reserve", "settle"])
+        self.assertEqual(spent[0]["reservation"], spent[1]["reservation"])
+        self.assertEqual((round(spent[1]["usd"], 9), spent[1]["known"]), (2.44e-6, True))
         self.assertNotIn("synthetic", "".join(file.read_text() for file in self.folder.glob("*.jsonl")))
+
+    def test_a_second_model_limit_or_completion_cannot_spend(self) -> None:
+        for extra in ({"models": [DEEPSEEK]}, {"n": 2}, {"max_completion_tokens": 8192}):
+            with self.subTest(extra=extra):
+                door = self.gate("qwen", "deepseek-1214")
+                self.assertEqual(self.ask(door, **extra)[0], 403)
+                self.assertEqual(self.upstream.seen, [])
+                self.assertEqual(door.models[QWEN].ledger.spent, 0)
+        self.upstream.wrong_model = True
+        door = self.gate("qwen")
+        self.assertEqual(self.ask(door)[0], 403)
+        self.assertGreater(door.models[QWEN].ledger.spent, 0)
+        self.assertIsNotNone(door.stopped)
+
+    def test_reject_a_changed_price_or_model_and_duplicate_cap(self) -> None:
+        for field, value in (("price_in", 0), ("model", DEEPSEEK), ("route", "responses"), ("max_output", 1)):
+            with self.subTest(field=field):
+                other = self.folder / "other.json"
+                data = json.loads(gate.MODELS.read_text())
+                data["qwen"][field] = value
+                other.write_text(json.dumps(data))
+                with self.assertRaises(SystemExit):
+                    gate.models(other, self.folder, ["qwen=1"])
+        with self.assertRaises(SystemExit):
+            gate.models(gate.MODELS, self.folder, ["qwen=1", "qwen=2"])
 
     def test_a_default_model_of_a_judge_stops_the_run(self) -> None:
         for path, model in (
             ("/chat/completions", "gpt-5.5"),  # the benchmark's judge of what was communicated
             ("/chat/completions", "gpt-5.4-mini-2026-03-17"),  # its judge of assertions, which no option sets
-            ("/responses", HAIKU),  # another API
+            ("/responses", QWEN),  # another API
             ("/chat/completions", DEEPSEEK),  # allowed, but not named for this run: it has no cap
             ("/chat/completions", ASTRA),  # named for this run, but nobody said where the proxy is
         ):
             with self.subTest(model=model, path=path):
-                door = self.gate("haiku", "astra")
-                code, said = self.benchmark(door, (path, model), ("/chat/completions", HAIKU))
+                door = self.gate("qwen", "astra")
+                code, said = self.benchmark(door, (path, model), ("/chat/completions", QWEN))
                 self.assertEqual((code, self.upstream.seen), (3, []))
                 self.assertIn("refused by the gate", "".join(said))
                 self.assertIsNotNone(door.stopped)
 
     def test_no_fallback_no_stream_nothing_over_the_cap_and_nobody_else(self) -> None:
-        for more, cap, why in (({"models": ["openai/gpt-6-sol"]}, 5, "NotAllowed"), ({"stream": True}, 5, "stream"), ({}, 1e-6, "CapReached")):
+        for more, cap, why in (
+            ({"models": ["openai/gpt-6-sol"]}, 5, "NotAllowed"),
+            ({"stream": True}, 5, "stream"),
+            ({}, 1e-6, "CapReached"),
+        ):
             with self.subTest(why):
-                door = self.gate("haiku", cap=cap)
+                door = self.gate("qwen", cap=cap)
                 self.assertEqual((self.ask(door, **more)[0], self.upstream.seen), (403, []))
                 self.assertIn(why, str(door.stopped))
-        door = self.gate("haiku")
-        status, _ = door.answer(CHAT, "Bearer synthetic-router", json.dumps({"model": HAIKU, "messages": []}).encode())
+        door = self.gate("qwen")
+        status, _ = door.answer(CHAT, "Bearer synthetic-router", json.dumps({"model": QWEN, "messages": []}).encode())
         self.assertEqual((status, self.upstream.seen), (403, []))
         # A model that this project may not call through OpenRouter cannot be named in the file either.
         other = self.folder / "models.json"
-        other.write_text(json.dumps({"luna": {"model": "openai/gpt-6-luna", "route": "openrouter", "price_in": 1, "price_out": 1, "max_output": 1}}))
+        other.write_text(
+            json.dumps(
+                {
+                    "luna": {
+                        "model": "openai/gpt-6-luna",
+                        "route": "openrouter",
+                        "price_in": 1,
+                        "price_out": 1,
+                        "max_output": 1,
+                    }
+                }
+            )
+        )
         for file, name in ((other, "luna"), (gate.MODELS, "about"), (gate.MODELS, "gpt-5.5")):
             with self.subTest(name), self.assertRaises(SystemExit):
                 gate.models(file, self.folder, [f"{name}=1"])
 
     def test_what_the_provider_says_is_passed_on_without_the_key(self) -> None:
         for self.upstream.status, says in ((404, "why it failed"), (401, "HTTP 401")):
-            status, text = self.ask(self.gate("haiku"))
+            status, text = self.ask(self.gate("qwen"))
             self.assertEqual(status, self.upstream.status)
             self.assertIn(says, text)
             self.assertNotIn("synthetic-router", text)
 
     def test_a_refusal_that_all_would_get_ends_the_run_and_a_passing_one_does_not(self) -> None:
         for self.upstream.status, ends in ((404, True), (400, True), (429, False), (500, False)):
-            door = self.gate("haiku")
+            door = self.gate("qwen")
             self.ask(door)
             self.assertEqual("HTTP" in (door.stopped or ""), ends, self.upstream.status)
         # One conversation that the provider refuses does not end the others.
-        door, self.upstream.status = self.gate("haiku"), 200
+        door, self.upstream.status = self.gate("qwen"), 200
         self.ask(door)
         self.upstream.status = 400
         self.assertEqual((self.ask(door)[0], door.stopped), (400, None))
@@ -633,12 +686,17 @@ class GateTest(unittest.TestCase):
     def test_a_model_of_the_local_proxy_is_asked_through_the_responses_api(self) -> None:
         provider = Provider()
         self.serve(provider)
-        provider.answers[:] = [stream(wire(events(message("Done."))))]
+        provider.answers[:] = [stream(wire(events(message("Done."), model=ASTRA)))]
         door = self.gate("astra", cap=1e9, responses_url=f"http://127.0.0.1:{provider.server_port}/v1")
         status, text = self.ask(door, model=ASTRA, tool_choice="auto")
         answer = json.loads(text)
-        self.assertEqual((status, answer["choices"][0]["message"], answer["usage"]["prompt_tokens"]), (200, {"role": "assistant", "content": "Done."}, 90))
-        self.assertEqual((provider.seen[0][2]["stream"], "reasoning" in provider.seen[0][2], self.upstream.seen), (True, False, []))
+        self.assertEqual(
+            (status, answer["choices"][0]["message"], answer["usage"]["prompt_tokens"]),
+            (200, {"role": "assistant", "content": "Done."}, 90),
+        )
+        self.assertEqual(
+            (provider.seen[0][2]["stream"], "reasoning" in provider.seen[0][2], self.upstream.seen), (True, False, [])
+        )
         # The Responses API gets no temperature, and the benchmark sends one unless it is told otherwise.
         self.assertEqual((self.ask(door, model=ASTRA, temperature=0.0)[0], len(provider.seen)), (403, 1))
         self.assertIn("temperature", str(door.stopped))
@@ -647,12 +705,21 @@ class GateTest(unittest.TestCase):
         ours = {"PATH": "/bin", "OPENAI_API_KEY": "a", "ANTHROPIC_AUTH_TOKEN": "b", "DB_PASSWORD": "c"}
         child = gate.without_keys(ours, "http://gate/v1", "word")
         self.assertEqual({name for name in child if child[name] in "abc"}, set())
-        self.assertEqual((child["PATH"], child["OPENROUTER_API_BASE"], child["ANTHROPIC_BASE_URL"]), ("/bin", "http://gate/v1", "http://gate/v1"))
-        self.assertEqual((child["OPENAI_API_KEY"], child["ANTHROPIC_API_KEY"], child["PYTHON_DOTENV_DISABLED"]), ("word", "word", "1"))
+        self.assertEqual(
+            (child["PATH"], child["OPENROUTER_API_BASE"], child["ANTHROPIC_BASE_URL"]),
+            ("/bin", "http://gate/v1", "http://gate/v1"),
+        )
+        self.assertEqual(
+            (child["OPENAI_API_KEY"], child["ANTHROPIC_API_KEY"], child["PYTHON_DOTENV_DISABLED"]),
+            ("word", "word", "1"),
+        )
 
     def test_each_model_has_its_own_ledger_and_cap(self) -> None:
-        made = gate.models(gate.MODELS, self.folder, ["haiku=5", "astra=150"])
-        self.assertEqual({name: (model.route, type(model.ledger)) for name, model in made.items()}, {HAIKU: ("openrouter", Ledger), ASTRA: ("responses", Ledger)})
+        made = gate.models(gate.MODELS, self.folder, ["qwen=5", "astra=150"])
+        self.assertEqual(
+            {name: (model.route, type(model.ledger)) for name, model in made.items()},
+            {QWEN: ("openrouter", Ledger), ASTRA: ("responses", Ledger)},
+        )
         self.assertAlmostEqual(made[ASTRA].ledger.hold(1000), (1000 * 8 + 128000 * 40) / 1e6)
 
 

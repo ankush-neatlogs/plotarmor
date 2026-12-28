@@ -114,10 +114,9 @@ class Gate:
         return self._through_openrouter({**body, **model.fixed}, model)
 
     def _through_openrouter(self, body: dict[str, Any], model: Model) -> Answer:
-        openrouter.check(OPENROUTER, body)  # the model, and every fallback that the request names
-        key, data = os.environ["OPENROUTER_API_KEY"], json.dumps(body).encode()
+        key = os.environ["OPENROUTER_API_KEY"]
+        data, held = openrouter.reserve(model.ledger, body)
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "benchmark"}
-        held = model.ledger.hold(len(data))
         status, answer = 502, _error("the provider gave no answer")
         try:
             with _direct.open(urllib.request.Request(self.openrouter_url, data, headers), timeout=600) as reply:
@@ -126,7 +125,9 @@ class Gate:
             status, answer = error.code, _error(f"the provider answered HTTP {error.code}{_said(error, key)}")
         except (OSError, ValueError):
             pass
-        used = answer.get("usage") if isinstance(answer, dict) else None
+        if status == 200:
+            openrouter.confirm(model.ledger, held, answer)
+        used = answer.get("usage") if status == 200 else None
         if isinstance(used, dict) and {"prompt_tokens", "completion_tokens"} <= set(used):
             tokens = SimpleNamespace(input_tokens=used["prompt_tokens"], output_tokens=used["completion_tokens"])
             model.ledger.settle(held, SimpleNamespace(usage=tokens))  # type: ignore[arg-type]
@@ -275,6 +276,7 @@ def run(gate: Gate, command: Sequence[str]) -> int:
 def models(file: Path, folder: Path, caps: Sequence[str]) -> dict[str, Model]:
     """The models of this run, by the name that the benchmark sends. `caps` are lines of `short=dollars`."""
     known = json.loads(file.read_text(encoding="utf-8"))
+    pinned = json.loads(MODELS.read_text(encoding="utf-8"))
     folder.mkdir(parents=True, exist_ok=True)
     made = {}
     for line in caps:
@@ -282,9 +284,23 @@ def models(file: Path, folder: Path, caps: Sequence[str]) -> dict[str, Model]:
         if short not in known or short == "about":
             raise SystemExit(f"gate: {short} is not in {file.name}")
         about = known[short]
-        if about["route"] == "openrouter" and about["model"] not in openrouter.ALLOWED:
-            raise SystemExit(f"gate: {about['model']} is not a model that this project may call through OpenRouter")
-        ledger = Ledger(folder / f"{short}.jsonl", float(cap), about["price_in"], about["price_out"], about["max_output"])
+        if short not in pinned or about != pinned[short] or about["model"] in made:
+            raise SystemExit("gate: use one cap per model and the pinned model settings")
+        if about["route"] == "openrouter":
+            try:
+                openrouter.check(
+                    OPENROUTER, {"model": about["model"], **about["fixed"]}, output_limit=about["max_output"]
+                )
+            except openrouter.NotAllowed as error:
+                raise SystemExit(f"gate: {error}") from error
+        ledger = Ledger(
+            folder / f"{short}.jsonl",
+            float(cap),
+            about["price_in"],
+            about["price_out"],
+            about["max_output"],
+            model=about["model"],
+        )
         made[about["model"]] = Model(about["model"], about["route"], about.get("fixed") or {}, ledger)
     return made
 
@@ -292,7 +308,13 @@ def models(file: Path, folder: Path, caps: Sequence[str]) -> dict[str, Model]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ledgers", type=Path, required=True, help="a folder for what was spent")
-    parser.add_argument("--cap", action="append", required=True, metavar="NAME=DOLLARS", help="a model of models.json for this run, and the most that it may cost")
+    parser.add_argument(
+        "--cap",
+        action="append",
+        required=True,
+        metavar="NAME=DOLLARS",
+        help="a model of models.json for this run, and the most that it may cost",
+    )
     parser.add_argument("--models", type=Path, default=MODELS)
     parser.add_argument("--responses-url", help="the local proxy, for a model that speaks only the Responses API")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="after --: the benchmark")
