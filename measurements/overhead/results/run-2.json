@@ -1,0 +1,651 @@
+{
+  "schema": "plotarmor.overhead/v1",
+  "meta": {
+    "commit": "bd9105ca869ed2985d6f306f670835295c242e09",
+    "date_utc": "2026-12-28T16:25:06.146980+00:00",
+    "machine": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "machine_name": "Ankushs-MacBook-Pro-2.local",
+    "processor": "arm",
+    "python": "3.13.15",
+    "python_implementation": "CPython",
+    "cpu_count": 15,
+    "load_average": [
+      2.55,
+      2.82,
+      3.04
+    ],
+    "load_average_after": [
+      2.33,
+      2.75,
+      3.0
+    ],
+    "finished_utc": "2026-12-28T16:26:05.910311+00:00",
+    "duration_seconds": 59.77535254199756
+  },
+  "per_call": {
+    "read_observe": {
+      "load_average": [
+        2.55,
+        2.82,
+        3.04
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 0.147833,
+        "p95_ms": 0.18622885,
+        "p99_ms": 0.21643823999999998,
+        "ci95_p50_ms": [
+          0.1449055,
+          0.1525748125
+        ],
+        "ci95_p95_ms": [
+          0.17969586374999996,
+          0.190292
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.000166,
+        "p95_ms": 0.00025,
+        "p99_ms": 0.000333
+      },
+      "wrapped": {
+        "p50_ms": 0.147979,
+        "p95_ms": 0.18631184999999997,
+        "p99_ms": 0.21668782999999997
+      }
+    },
+    "write_observe": {
+      "load_average": [
+        2.55,
+        2.82,
+        3.04
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 0.156146,
+        "p95_ms": 0.19477289999999997,
+        "p99_ms": 0.23529734,
+        "ci95_p50_ms": [
+          0.151864975,
+          0.16102205000000003
+        ],
+        "ci95_p95_ms": [
+          0.185667,
+          0.2003048499999999
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.000458,
+        "p95_ms": 0.000667,
+        "p99_ms": 0.0007508299999999992
+      },
+      "wrapped": {
+        "p50_ms": 0.15668749999999998,
+        "p95_ms": 0.19529579999999996,
+        "p99_ms": 0.23571516999999995
+      }
+    },
+    "write_guard": {
+      "load_average": [
+        2.77,
+        2.85,
+        3.04
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 22.5002085,
+        "p95_ms": 38.33561764999999,
+        "p99_ms": 47.61794225,
+        "ci95_p50_ms": [
+          21.495453474999998,
+          23.922028575
+        ],
+        "ci95_p95_ms": [
+          33.25491557999998,
+          41.746167
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.001375,
+        "p95_ms": 0.0038329999999999996,
+        "p99_ms": 0.005542
+      },
+      "wrapped": {
+        "p50_ms": 22.5015625,
+        "p95_ms": 38.33603604999998,
+        "p99_ms": 47.61984716999999
+      }
+    },
+    "write_replay": {
+      "load_average": [
+        2.77,
+        2.85,
+        3.04
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 0.352229,
+        "p95_ms": 0.6181594499999998,
+        "p99_ms": 4.1207604999999985,
+        "ci95_p50_ms": [
+          0.3429738,
+          0.371722075
+        ],
+        "ci95_p95_ms": [
+          0.5196219499999999,
+          1.2088671424999575
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.000542,
+        "p95_ms": 0.001083,
+        "p99_ms": 0.001292
+      },
+      "wrapped": {
+        "p50_ms": 0.35289550000000003,
+        "p95_ms": 0.6185371999999998,
+        "p99_ms": 4.122167499999999
+      }
+    },
+    "write_read_back": {
+      "load_average": [
+        2.97,
+        2.89,
+        3.05
+      ],
+      "block_size": 20,
+      "added": {
+        "count": 800,
+        "p50_ms": 20.214437,
+        "p95_ms": 34.9724486,
+        "p99_ms": 41.04925866999999,
+        "ci95_p50_ms": [
+          19.981776274999998,
+          21.486332974999996
+        ],
+        "ci95_p95_ms": [
+          32.691610348750004,
+          37.867956982500004
+        ]
+      },
+      "baseline": {
+        "p50_ms": 0.001417,
+        "p95_ms": 0.004044049999999998,
+        "p99_ms": 0.005084
+      },
+      "wrapped": {
+        "p50_ms": 20.217270499999998,
+        "p95_ms": 34.97334795,
+        "p99_ms": 41.05058458999999
+      },
+      "read_back_alone": {
+        "count": 800,
+        "p50_ms": 0.001292,
+        "p95_ms": 0.002625,
+        "p99_ms": 0.00325,
+        "ci95_p50_ms": [
+          0.000875,
+          0.001625
+        ],
+        "ci95_p95_ms": [
+          0.002459,
+          0.002792
+        ]
+      },
+      "added_without_read_back": {
+        "count": 800,
+        "p50_ms": 20.2122915,
+        "p95_ms": 34.9718153,
+        "p99_ms": 41.04859057999999,
+        "ci95_p50_ms": [
+          19.9567433875,
+          21.302142037499998
+        ],
+        "ci95_p95_ms": [
+          32.722590636250004,
+          37.864625
+        ]
+      }
+    }
+  },
+  "guard_breakdown": {
+    "load_average": [
+      2.97,
+      2.89,
+      3.05
+    ],
+    "load_average_end": [
+      2.89,
+      2.88,
+      3.05
+    ],
+    "calls": 200,
+    "total": {
+      "p50_ms": 20.030812500000003,
+      "p95_ms": 27.06084790000002
+    },
+    "action_store": {
+      "p50_ms": 19.6588325,
+      "p95_ms": 26.652993750000018
+    },
+    "event_store": {
+      "p50_ms": 0.1136665,
+      "p95_ms": 0.146492
+    },
+    "tool": {
+      "p50_ms": 0.001083,
+      "p95_ms": 0.0015020500000000004
+    },
+    "other": {
+      "p50_ms": 0.249916,
+      "p95_ms": 0.28915235000000006
+    },
+    "methods": {
+      "action_claim": {
+        "p50_ms": 9.780937000000002,
+        "p95_ms": 12.850274700000014
+      },
+      "action_finish": {
+        "p50_ms": 9.893646,
+        "p95_ms": 12.710133650000012
+      },
+      "event_append": {
+        "p50_ms": 0.1136665,
+        "p95_ms": 0.146492
+      }
+    }
+  },
+  "per_run": {
+    "load_average": [
+      2.89,
+      2.88,
+      3.05
+    ],
+    "reads_per_run": 10,
+    "pairs": 60,
+    "block_size": 6,
+    "added_total": {
+      "count": 60,
+      "p50_ms": 5.010145,
+      "p95_ms": 5.432518749999998,
+      "p99_ms": 6.0483820900000005,
+      "ci95_p50_ms": [
+        4.973210462499999,
+        5.099075975
+      ],
+      "ci95_p95_ms": [
+        5.19919315,
+        6.036412449999999
+      ]
+    },
+    "baseline_10_calls": {
+      "p50_ms": 0.000833,
+      "p95_ms": 0.0010461499999999998,
+      "p99_ms": 0.0012182499999999997
+    },
+    "phases": {
+      "open": {
+        "p50_ms": 0.111562,
+        "p95_ms": 0.12563989999999997,
+        "p99_ms": 0.13637358999999996
+      },
+      "calls": {
+        "p50_ms": 1.4953325,
+        "p95_ms": 1.8111535999999984,
+        "p99_ms": 2.4439376
+      },
+      "close": {
+        "p50_ms": 0.0482085,
+        "p95_ms": 0.06480240000000001,
+        "p99_ms": 0.06670103
+      },
+      "record": {
+        "p50_ms": 0.504958,
+        "p95_ms": 0.51852945,
+        "p99_ms": 0.52848206
+      },
+      "check": {
+        "p50_ms": 2.8452915,
+        "p95_ms": 2.9192131,
+        "p99_ms": 2.94064319
+      }
+    },
+    "calls_added_only": {
+      "count": 60,
+      "p50_ms": 1.4946245,
+      "p95_ms": 1.8098740999999983,
+      "p99_ms": 2.4429928199999997,
+      "ci95_p50_ms": [
+        1.4635434999999999,
+        1.5590410000000001
+      ],
+      "ci95_p95_ms": [
+        1.7001374500000002,
+        2.4426321
+      ]
+    }
+  },
+  "load": {
+    "threads": {
+      "1": {
+        "runs": 1,
+        "calls": 5,
+        "calls_per_second": 49.006515421907594,
+        "wall_seconds": 0.10202724998816848,
+        "requested_writes": 5,
+        "real_writes": 5,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          2.89,
+          2.88,
+          3.05
+        ],
+        "load_average_end": [
+          2.89,
+          2.88,
+          3.05
+        ],
+        "p50_ms": 20.070792,
+        "p95_ms": 20.9883922,
+        "p99_ms": 20.99784564
+      },
+      "8": {
+        "runs": 8,
+        "calls": 40,
+        "calls_per_second": 46.83901541559399,
+        "wall_seconds": 0.8539889159728773,
+        "requested_writes": 40,
+        "real_writes": 40,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          2.89,
+          2.88,
+          3.05
+        ],
+        "load_average_end": [
+          2.89,
+          2.88,
+          3.05
+        ],
+        "p50_ms": 160.983021,
+        "p95_ms": 209.0252997,
+        "p99_ms": 209.03278264
+      },
+      "32": {
+        "runs": 32,
+        "calls": 160,
+        "calls_per_second": 40.12047803471794,
+        "wall_seconds": 3.9879883749526925,
+        "requested_writes": 160,
+        "real_writes": 160,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          2.89,
+          2.88,
+          3.05
+        ],
+        "load_average_end": [
+          2.66,
+          2.83,
+          3.03
+        ],
+        "p50_ms": 799.5631040000001,
+        "p95_ms": 882.859709,
+        "p99_ms": 888.66508744
+      }
+    },
+    "asyncio": {
+      "1": {
+        "runs": 1,
+        "calls": 5,
+        "calls_per_second": 42.14433192710168,
+        "wall_seconds": 0.11863991600694135,
+        "requested_writes": 5,
+        "real_writes": 5,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          2.66,
+          2.83,
+          3.03
+        ],
+        "load_average_end": [
+          2.66,
+          2.83,
+          3.03
+        ],
+        "p50_ms": 23.737708,
+        "p95_ms": 24.580525,
+        "p99_ms": 24.634205
+      },
+      "8": {
+        "runs": 8,
+        "calls": 40,
+        "calls_per_second": 34.9817256819861,
+        "wall_seconds": 1.1434541670023464,
+        "requested_writes": 40,
+        "real_writes": 40,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          2.66,
+          2.83,
+          3.03
+        ],
+        "load_average_end": [
+          2.66,
+          2.83,
+          3.03
+        ],
+        "p50_ms": 218.3728335,
+        "p95_ms": 287.08992675,
+        "p99_ms": 290.96644113
+      },
+      "32": {
+        "runs": 32,
+        "calls": 160,
+        "calls_per_second": 34.76428376160036,
+        "wall_seconds": 4.602424749988131,
+        "requested_writes": 160,
+        "real_writes": 160,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          2.66,
+          2.83,
+          3.03
+        ],
+        "load_average_end": [
+          2.45,
+          2.78,
+          3.01
+        ],
+        "p50_ms": 895.5572915,
+        "p95_ms": 1180.8887461499999,
+        "p99_ms": 1192.25907397
+      }
+    },
+    "processes": {
+      "4_processes_8_runs": {
+        "runs": 8,
+        "calls": 40,
+        "calls_per_second": 36.0609348759897,
+        "wall_seconds": 1.1092335830326192,
+        "requested_writes": 40,
+        "real_writes": 40,
+        "errors": 0,
+        "lost_events": 0,
+        "load_average": [
+          2.45,
+          2.78,
+          3.01
+        ],
+        "load_average_end": [
+          2.33,
+          2.75,
+          3.0
+        ],
+        "p50_ms": 22.953063,
+        "p95_ms": 32.89815654999961,
+        "p99_ms": 523.7326411199997
+      }
+    },
+    "load_average": [
+      2.33,
+      2.75,
+      3.0
+    ]
+  },
+  "memory": {
+    "load_average": [
+      2.33,
+      2.75,
+      3.0
+    ],
+    "recorded_calls": {
+      "100": {
+        "calls": 100,
+        "load_average": [
+          2.33,
+          2.75,
+          3.0
+        ],
+        "rss_before_bytes": 35454976,
+        "peak_rss_bytes": 35651584,
+        "rss_after_run_bytes": 35651584,
+        "rss_after_close_bytes": 35618816,
+        "peak_delta_bytes": 196608,
+        "after_delta_bytes": 196608,
+        "disk_bytes": 131072,
+        "disk_bytes_per_call": 1310.72
+      },
+      "1000": {
+        "calls": 1000,
+        "load_average": [
+          2.33,
+          2.75,
+          3.0
+        ],
+        "rss_before_bytes": 35241984,
+        "peak_rss_bytes": 37453824,
+        "rss_after_run_bytes": 37453824,
+        "rss_after_close_bytes": 37421056,
+        "peak_delta_bytes": 2211840,
+        "after_delta_bytes": 2211840,
+        "disk_bytes": 1175552,
+        "disk_bytes_per_call": 1175.552
+      },
+      "10000": {
+        "calls": 10000,
+        "load_average": [
+          2.33,
+          2.75,
+          3.0
+        ],
+        "rss_before_bytes": 35438592,
+        "peak_rss_bytes": 38813696,
+        "rss_after_run_bytes": 38813696,
+        "rss_after_close_bytes": 38797312,
+        "peak_delta_bytes": 3375104,
+        "after_delta_bytes": 3375104,
+        "disk_bytes": 11669504,
+        "disk_bytes_per_call": 1166.9504
+      }
+    },
+    "open_runs": {
+      "open_runs": 32,
+      "load_average": [
+        2.33,
+        2.75,
+        3.0
+      ],
+      "rss_before_bytes": 35454976,
+      "rss_while_open_bytes": 35635200,
+      "rss_after_close_bytes": 35651584,
+      "added_bytes": 180224,
+      "bytes_per_open_run": 5632.0
+    }
+  },
+  "budget": [
+    {
+      "check": "read in observe mode, added p95",
+      "measured": 0.18622885,
+      "budget": 2.0,
+      "unit": "ms",
+      "status": "met"
+    },
+    {
+      "check": "write in observe mode, added p95",
+      "measured": 0.19477289999999997,
+      "budget": 2.0,
+      "unit": "ms",
+      "status": "met"
+    },
+    {
+      "check": "write in guard mode with SQLite claims, added p95",
+      "measured": 38.33561764999999,
+      "budget": 10.0,
+      "unit": "ms",
+      "status": "not met"
+    },
+    {
+      "check": "repeated write answered from record, added p95",
+      "measured": 0.6181594499999998,
+      "budget": 10.0,
+      "unit": "ms",
+      "status": "met"
+    },
+    {
+      "check": "write with read-back, added without tool read-back, p95",
+      "measured": 34.9718153,
+      "budget": 10.0,
+      "unit": "ms",
+      "status": "not met",
+      "note": "The tool read-back is time of the user's system and is excluded here."
+    },
+    {
+      "check": "tool read-back alone, p95",
+      "measured": 0.002625,
+      "budget": null,
+      "unit": "ms",
+      "status": "not assessed",
+      "note": "Time of the user's system. It is not PlotArmor overhead."
+    },
+    {
+      "check": "write per run, added total p95",
+      "measured": 5.432518749999998,
+      "budget": null,
+      "unit": "ms",
+      "status": "not assessed",
+      "note": "One run has opening, 10 read calls, closing, record read and check_run."
+    },
+    {
+      "check": "guarded write with service in the same region, p95",
+      "measured": null,
+      "budget": 40.0,
+      "unit": "ms",
+      "status": "not assessed",
+      "note": "This harness uses local stores only and measures no service."
+    },
+    {
+      "check": "memory per open run",
+      "measured": 5632.0,
+      "budget": 1048576,
+      "unit": "bytes",
+      "status": "met",
+      "note": "Measured with 32 open runs in a fresh process."
+    }
+  ],
+  "model_cost": {
+    "added_model_calls": 0,
+    "added_usd": 0.0,
+    "basis": "The runtime and Shield modules make no model or network calls. They use local code and local SQLite stores only."
+  }
+}
