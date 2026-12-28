@@ -2,9 +2,9 @@
 
 These live runs use synthetic tasks and DeepSeek through OpenRouter. They do not test the proposed changes to totals or background jobs.
 
-**Review status:** The independent review confirms the main counts but rejects both runners. ACID-Bench can reuse a different subset or omit unmatched runs. The tau2 report can count absent rewards as failures or accept incomplete trials. The request limits also need repair.
+**Review status:** The independent review confirms the main counts but rejects the original runners. ACID-Bench can reuse a different subset or omit unmatched runs. The tau2 report can count absent rewards as failures or accept incomplete trials.
 
-Do not start another paid run from these revisions. The results below come from complete pairs. They do not establish the amount billed.
+The offline repairs at `2021530` (ACID) and `fdfd288` (tau2) reproduce the complete comparisons. They reject altered models and incomplete trials. They still need independent review. The earlier ledgers lack reservation IDs. Do not start another paid run. The results below do not establish the amount billed.
 
 ## ACID-Bench: recovery after faults (BENCH-090)
 
@@ -20,7 +20,9 @@ Neither side has an identical write call that changes the database twice. Withou
 | Required final state mismatch | 37 | 43 | +3.8 [−1.9, +9.6] |
 | Tau task success | 77 | 73 | −2.6 [−10.1, +5.3] |
 
-The official grade counts the Shield's 306 reads as agent calls. None triggers a planned fault. If we remove only these reads from the same traces, 11 guarded runs gain Strict Clean Pass and four lose it. In the crash class alone, ten gain it because the reads consume recovery steps. The second grade is a diagnostic, not another agent run.
+**The official result is primary: 60 passes without the guard and 51 with it.** It counts the Shield's 306 reads as agent calls. None triggers a planned fault. The second grade removes only those reads from the same traces. It is diagnostic, not another agent run.
+
+Compared with that second grade, the reads cost ten strict passes in crash recovery (D) and one in added constraints (C). They earn two in C and two in reported errors after success (I). The net effect is seven fewer strict passes: 51 instead of 58.
 
 - **Coverage:** All 52 scenarios have three trials per side. The table keeps all 156 pairs. The grader marks 29 baseline runs and 31 guarded runs invalid. In each, at least one configured fault does not occur. Only 109 pairs have valid runs with an actual fault on both sides.
 - **Scope:** The repeat test requires the same tool and arguments. It cannot detect a repeat with different arguments. The two replays of a saved answer both occur in I-02. They are not evidence of two prevented refunds.
