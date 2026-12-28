@@ -248,6 +248,23 @@ class ScenarioIdentityAndHashes(unittest.TestCase):
         built = self.build(given, records)
         self.assertIn("more than once", built["verdict"]["why"])
 
+    def test_scenario_hashes_that_are_not_sha256_digests_prevent_a_pass(self) -> None:
+        given, records = clean_run()
+        for scenario in given["scenarios"]:
+            scenario["sha256"] = "x"
+        for item in records:
+            item["scenario_sha256"] = "x"
+        built = self.build(given, records)
+        self.assertIn("hash", built["verdict"]["why"])
+
+    def test_a_scenario_key_that_is_not_an_identifier_and_version_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["key"] = " @1"
+        for item in records:
+            item["scenario"] = " @1"
+        built = self.build(given, records)
+        self.assertIn("id and a version", built["verdict"]["why"])
+
 
 class PlannedOutcomesAndIdentities(unittest.TestCase):
     def build(self, given: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:

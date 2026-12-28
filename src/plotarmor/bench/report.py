@@ -20,6 +20,7 @@ and what this module builds from those, the same bytes every time:
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ from plotarmor.bench import gates, html, metrics
 from plotarmor.bench.bundle import BundleError
 
 SCHEMA = "plotarmor.bench-report/v1"
+SCENARIO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 OUTCOMES = frozenset({"passed", "failed", "not_assessed", "inconclusive"})
 RECORD_FIELDS = (
     "trial_id",
@@ -154,6 +157,9 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
         if not isinstance(sha, str) or not sha.strip():
             problems.append(f"scenario {key} has no manifest hash")
             scenario_hashes[key] = None
+        elif not SHA256.fullmatch(sha):
+            problems.append(f"scenario {key} has a manifest hash that is not a sha256 in lower case hex")
+            scenario_hashes[key] = None
         else:
             scenario_hashes[key] = sha
         if not isinstance(scenario.get("title"), str):
@@ -239,6 +245,8 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
         record_sha = record.get("scenario_sha256")
         if not isinstance(record_sha, str) or not record_sha.strip():
             problems.append(f"trial {trial_id} has no scenario hash")
+        elif not SHA256.fullmatch(record_sha):
+            problems.append(f"trial {trial_id} has a scenario hash that is not a sha256 in lower case hex")
         elif scenario_key in scenario_hashes:
             manifest_sha = scenario_hashes[scenario_key]
             if manifest_sha is not None and record_sha != manifest_sha:
@@ -302,12 +310,11 @@ def _scenario_id_version(key: str) -> tuple[str, int] | None:
     if key.count("@") != 1:
         return None
     name, version = key.split("@")
-    if not name or not version.isdigit():
+    if SCENARIO_ID.fullmatch(name) is None:
         return None
-    number = int(version)
-    if number < 1 or str(number) != version:
+    if re.fullmatch(r"[1-9][0-9]*", version) is None:
         return None
-    return name, number
+    return name, int(version)
 
 
 def _not_assessed(judged: Mapping[str, Any], problems: Sequence[str]) -> dict[str, Any]:
