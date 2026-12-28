@@ -82,6 +82,20 @@ class ReviewFixTest(unittest.TestCase):
         self.assertIn("partial_span", codes(result))
         self.assertIn("call_without_result", codes(result))
 
+    def test_literal_path_key_cannot_replace_the_span_source_reference(self) -> None:
+        item = tool_span("s1")
+        path = "resourceSpans[0].scopeSpans[0].spans[0]"
+        document = json.loads(otel([item]))
+        document[path] = {"unrelated": True}
+        source = json.dumps(document)
+        result = read(source, context("span.json"))
+        raw = json.dumps(item)
+        expected = hashlib.sha256(raw.encode()).hexdigest()
+        for body_type in (ToolCall, ToolResult):
+            ref = find_event(result, body_type).source_ref
+            self.assertEqual(ref.sha256, expected)
+            self.assertEqual(ref.position, f"$.{path}, line 1, column {source.index(raw) + 1}")
+
     def test_events_carry_contract_source_ref_and_no_side_table(self) -> None:
         result = read_fixture("logs_good.jsonl")
         self.assertFalse(hasattr(result, "refs"))

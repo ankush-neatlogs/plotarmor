@@ -182,7 +182,8 @@ class _JsonScanner:
             if self.text[self.index] != ":":
                 raise ValueError("missing colon")
             self.index += 1
-            self._value(f"{path}.{key}", depth + 1)
+            field = f".{key}" if key.isidentifier() else f"[{json.dumps(key)}]"
+            self._value(path + field, depth + 1)
             self._skip()
             char = self.text[self.index]
             if char == ",":
