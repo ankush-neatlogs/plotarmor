@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 import math
 from statistics import NormalDist
-from typing import Hashable, Iterable, Mapping, Sequence, TypeAlias
+from typing import Iterable, Mapping, Sequence, TypeAlias
 
 
 Seed: TypeAlias = int | str
@@ -293,6 +293,7 @@ def cluster_bootstrap(
 
     _check_confidence(confidence)
     _check_replicates(replicates)
+    _check_seed(seed)
     grouped: dict[ClusterKey, list[float]] = {}
     for item in values:
         if not isinstance(item, ClusterValue):
@@ -315,6 +316,7 @@ def paired_comparison(
 
     _check_confidence(confidence)
     _check_replicates(replicates)
+    _check_seed(seed)
     _count(minimum_clusters, "minimum_clusters")
     baseline_map = _measurement_map(baseline, "baseline")
     candidate_map = _measurement_map(candidate, "candidate")
@@ -476,7 +478,6 @@ def repeats_to_rule_out_failure_rate(limit: float, confidence: float = 0.95) -> 
     return max(1, math.ceil(math.log1p(-confidence) / math.log1p(-limit)))
 
 
-# Short aliases keep the public vocabulary easy to discover without adding another implementation.
 wilson = wilson_interval
 spread = summarize_repeats
 required_repeats = repeats_for_precision
@@ -577,7 +578,11 @@ def _count(value: int, name: str) -> None:
 
 
 def _finite_number(value: float, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    try:
+        finite = math.isfinite(value)
+    except (OverflowError, TypeError):
+        finite = False
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not finite:
         raise ValueError(f"{name} must be a finite number")
     return float(value)
 
@@ -618,6 +623,11 @@ def _check_quantile(value: float, name: str) -> None:
 def _check_replicates(replicates: int) -> None:
     if isinstance(replicates, bool) or not isinstance(replicates, int) or replicates < 100:
         raise ValueError("replicates must be an integer of at least 100")
+
+
+def _check_seed(seed: int) -> None:
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError("seed must be an integer")
 
 
 __all__ = [

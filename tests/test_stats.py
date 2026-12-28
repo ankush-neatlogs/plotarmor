@@ -133,7 +133,10 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(result, cluster_bootstrap(values, replicates=500, seed=7))
         self.assertNotEqual(result, cluster_bootstrap(values, replicates=500, seed=8))
 
-    def test_one_cluster_is_refused(self) -> None:
+    def test_invalid_seed_is_rejected_at_the_boundary(self) -> None:
+        with self.assertRaises(ValueError):
+            cluster_bootstrap([ClusterValue("s1", "a1", 1), ClusterValue("s2", "a1", 2)], seed=1.5)
+
         result = cluster_bootstrap([ClusterValue("s1", "a1", 1)], replicates=100)
         self.assertIsInstance(result, NotEnoughData)
         assert isinstance(result, NotEnoughData)
