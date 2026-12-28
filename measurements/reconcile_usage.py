@@ -9,14 +9,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Sequence
 
 PROVIDER_FIELDS = frozenset({"id", "reservation", "model", "input_tokens", "output_tokens"})
 SCOPE = "offline list-price reconciliation; not a provider invoice; not permission to spend"
+_MAX_NUMBER_DIGITS = 1000
+_MAX_NUMBER_EXPONENT = 1000
+_MAX_DECIMAL_EXPONENT = _MAX_NUMBER_DIGITS + _MAX_NUMBER_EXPONENT
+_MAX_AMOUNT = Fraction(Decimal(sys.float_info.max))
 
 
 class _Invalid(ValueError):
@@ -25,6 +30,31 @@ class _Invalid(ValueError):
 
 def _reject_constant(token: str) -> Any:
     raise _Invalid(f"non-finite JSON number {token!r}")
+
+
+def _parse_int(token: str) -> int:
+    digits = token[1:] if token.startswith("-") else token
+    if len(digits) > _MAX_NUMBER_DIGITS:
+        raise _Invalid("JSON integer has too many digits")
+    return int(token)
+
+
+def _parse_decimal(token: str) -> Decimal:
+    if len(token) > _MAX_NUMBER_DIGITS + 16:
+        raise _Invalid("JSON number is too long")
+    mantissa, marker, exponent_text = token.lower().partition("e")
+    digits = mantissa[1:] if mantissa.startswith("-") else mantissa
+    if len(digits.replace(".", "")) > _MAX_NUMBER_DIGITS:
+        raise _Invalid("JSON number has too many digits")
+    if marker:
+        sign = -1 if exponent_text.startswith("-") else 1
+        exponent_digits = exponent_text.lstrip("+-").lstrip("0")
+        if len(exponent_digits) > len(str(_MAX_NUMBER_EXPONENT)):
+            raise _Invalid("JSON number exponent is too large")
+        exponent = sign * int(exponent_digits or "0")
+        if abs(exponent) > _MAX_NUMBER_EXPONENT:
+            raise _Invalid("JSON number exponent is too large")
+    return Decimal(token)
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -72,7 +102,13 @@ def _lines(path: Path) -> list[str]:
 
 def _record(line: str) -> dict[str, Any]:
     try:
-        value = json.loads(line, parse_constant=_reject_constant, object_pairs_hook=_unique_object)
+        value = json.loads(
+            line,
+            parse_constant=_reject_constant,
+            parse_float=_parse_decimal,
+            parse_int=_parse_int,
+            object_pairs_hook=_unique_object,
+        )
     except _Invalid:
         raise
     except RecursionError:
@@ -85,16 +121,27 @@ def _record(line: str) -> dict[str, Any]:
     return value
 
 
-def _amount(value: Any, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+def _amount(value: Any, name: str) -> Fraction:
+    if isinstance(value, bool):
         raise _Invalid(f"{name} must be a finite non-negative number")
-    try:
-        number = float(value)
-    except OverflowError:
-        raise _Invalid(f"{name} must be a finite non-negative number") from None
-    if not math.isfinite(number) or number < 0:
+    if isinstance(value, int):
+        exact = Fraction(value)
+    elif isinstance(value, Decimal):
+        if not value.is_finite():
+            raise _Invalid(f"{name} must be a finite non-negative number")
+        _, digits, exponent = value.as_tuple()
+        if (
+            len(digits) > _MAX_NUMBER_DIGITS
+            or not isinstance(exponent, int)
+            or abs(exponent) > _MAX_DECIMAL_EXPONENT
+        ):
+            raise _Invalid(f"{name} is outside the accepted numeric range")
+        exact = Fraction(value)
+    else:
         raise _Invalid(f"{name} must be a finite non-negative number")
-    return number
+    if exact < 0 or exact > _MAX_AMOUNT:
+        raise _Invalid(f"{name} must be a finite non-negative number")
+    return exact
 
 
 def _count(value: Any, name: str, *, positive: bool = False) -> int:
@@ -111,54 +158,51 @@ def _identifier(value: Any, name: str) -> str:
     return value
 
 
-def _fraction(amount: float) -> Fraction:
-    return Fraction(str(amount))
-
-
-def _cost(inputs: int, outputs: int, price_in: float, price_out: float) -> float:
-    exact = (inputs * Fraction(str(price_in)) + outputs * Fraction(str(price_out))) / 1_000_000
+def _cost(inputs: int, outputs: int, price_in: Fraction, price_out: Fraction) -> Fraction:
+    exact = (inputs * price_in + outputs * price_out) / 1_000_000
     try:
         amount = float(exact)
     except OverflowError:
         raise _Invalid("cost is outside the finite numeric range") from None
     if not math.isfinite(amount):
         raise _Invalid("cost is outside the finite numeric range")
-    if Fraction(str(amount)) < exact:
+    rounded = Fraction(str(amount))
+    if rounded < exact:
         amount = math.nextafter(amount, math.inf)
         if not math.isfinite(amount):
             raise _Invalid("cost is outside the finite numeric range")
-    return amount
+        rounded = Fraction(str(amount))
+    return rounded
 
 
 def _money(value: Fraction) -> str:
-    with localcontext() as context:
-        context.prec = 1000
-        amount = Decimal(value.numerator) / Decimal(value.denominator)
-        if value == 0:
-            return "0.000000000000"
-        for places in range(12, 400):
-            rounded = amount.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
-            if rounded != 0:
-                return format(rounded, "f")
-        return format(amount, "f")
+    if value == 0:
+        return "0.000000000000"
+    places = 12
+    scale = 10**places
+    numerator = value.numerator
+    denominator = value.denominator
+    while True:
+        scaled, remainder = divmod(numerator * scale, denominator)
+        if remainder * 2 >= denominator:
+            scaled += 1
+        if scaled:
+            whole, fractional = divmod(scaled, scale)
+            return f"{whole}.{fractional:0{places}d}"
+        places += 1
+        scale *= 10
 
 
 @dataclass(frozen=True)
 class Budget:
     model: str
-    cap: float
-    price_in: float
-    price_out: float
+    cap: Fraction
+    price_in: Fraction
+    price_out: Fraction
     max_output: int
 
     def key(self) -> tuple[Any, ...]:
-        return (
-            self.model,
-            _fraction(self.cap),
-            _fraction(self.price_in),
-            _fraction(self.price_out),
-            self.max_output,
-        )
+        return (self.model, self.cap, self.price_in, self.price_out, self.max_output)
 
 
 @dataclass(frozen=True)
@@ -305,8 +349,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                 _amount(record["at"], "at")
             kind = record.get("kind")
             if kind is None:
-                usd_amount = _amount(record.get("usd"), "usd")
-                usd_fraction = _fraction(usd_amount)
+                usd_fraction = _amount(record.get("usd"), "usd")
                 counts["ledger_records"] += 1
                 counts["legacy_records"] += 1
                 spent += usd_fraction
@@ -331,7 +374,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                     )
                     continue
                 reservation = raw_reservation
-                usd_amount = _amount(record.get("usd"), "usd")
+                usd_fraction = _amount(record.get("usd"), "usd")
                 request_bytes = _count(record.get("request_bytes"), "request_bytes")
                 budget = _budget(record.get("budget"))
                 expected = _cost(request_bytes, budget.max_output, budget.price_in, budget.price_out)
@@ -340,14 +383,13 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                     continue
                 if first_budget is None:
                     first_budget = budget
-                    cap = _fraction(budget.cap)
+                    cap = budget.cap
                 elif budget.key() != first_budget.key():
                     fail("budget_mismatch", "reserve budget differs from the first reserve budget", source="ledger", line=number, reservation=reservation)
-                usd_fraction = _fraction(usd_amount)
-                if usd_fraction != _fraction(expected):
+                if usd_fraction != expected:
                     fail(
                         "reserve_cost_mismatch",
-                        f"reserve usd {usd_amount} does not match the budget cost {expected}",
+                        f"reserve usd {_money(usd_fraction)} does not match the budget cost {_money(expected)}",
                         source="ledger",
                         line=number,
                         reservation=reservation,
@@ -370,7 +412,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                     )
                     continue
                 reservation = raw_reservation
-                usd_amount = _amount(record.get("usd"), "usd")
+                usd_fraction = _amount(record.get("usd"), "usd")
                 known = record.get("known")
                 if not isinstance(known, bool):
                     raise _Invalid("known must be a boolean")
@@ -397,7 +439,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                     fail("duplicate_ledger_settlement", "settle ID appears more than once", source="ledger", line=number, reservation=reservation)
                     continue
                 reserve = reserves[reservation]
-                settled_usd = _fraction(usd_amount)
+                settled_usd = usd_fraction
                 if settled_usd > reserve.usd:
                     fail(
                         "settlement_above_reserved",
@@ -409,10 +451,10 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                 if known:
                     assert input_tokens is not None and output_tokens is not None
                     expected = _cost(input_tokens, output_tokens, reserve.budget.price_in, reserve.budget.price_out)
-                    if settled_usd != _fraction(expected):
+                    if settled_usd != expected:
                         fail(
                             "settlement_cost_mismatch",
-                            f"settlement usd {usd_amount} does not match the budget cost {expected}",
+                            f"settlement usd {_money(settled_usd)} does not match the budget cost {_money(expected)}",
                             source="ledger",
                             line=number,
                             reservation=reservation,
@@ -609,10 +651,10 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
                     )
                     problems = True
                 else:
-                    if _fraction(expected) != settlement.usd:
+                    if expected != settlement.usd:
                         fail(
                             "cost_mismatch",
-                            f"provider usage list cost {expected} does not match settled usd",
+                            f"provider usage list cost {_money(expected)} does not match settled usd",
                             source="usage",
                             line=item.line,
                             reservation=reservation,

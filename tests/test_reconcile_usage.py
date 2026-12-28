@@ -137,6 +137,13 @@ class ReconcileUsageTest(unittest.TestCase):
         self.assertNotEqual(Decimal(amount), 0)
         self.assertEqual(Decimal(amount), Decimal("1e-13"))
 
+    def test_legacy_debit_below_float_resolution_is_not_shown_as_zero(self) -> None:
+        code, report, _ = self.run_tool('{"at":0,"usd":1e-400,"known":true,"note":"old"}\n', [])
+        self.assertEqual(code, 1)
+        amount = report["unknowns"][0]["amount_usd"]
+        self.assertNotEqual(Decimal(amount), 0)
+        self.assertEqual(Decimal(amount), Decimal("1e-400"))
+
     def test_missing_ids_are_explicit_unknowns(self) -> None:
         cases = (
             ("missing_provider_id", [reserve(), settle()], [{key: value for key, value in usage().items() if key != "id"}]),
@@ -327,6 +334,136 @@ class ReconcileUsageTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("invalid_ledger_record", self.codes(report))
         self.assertEqual(report["counts"]["matched"], 0)
+
+    def test_writer_rounded_float_costs_still_match(self) -> None:
+        budget = {"model": MODEL, "cap": 10.0, "in": 0.12345678901234567, "out": 0.9876543210987654, "max": 888_888}
+        cost = 1.0013707397283962
+        ledger = [
+            reserve(usd=cost, request_bytes=999_999, budget=budget),
+            settle(usd=cost, input_tokens=999_999, output_tokens=888_888),
+        ]
+        provider = [usage(input_tokens=999_999, output_tokens=888_888)]
+        code, report, _ = self.run_tool(ledger, provider)
+        self.assertEqual(code, 0)
+        self.assertIs(report["ok"], True)
+        self.assertEqual(report["counts"]["matched"], 1)
+
+    def test_raw_precision_caps_are_compared_exactly(self) -> None:
+        def reserve_raw(reservation: str, cap: str) -> str:
+            budget = '{"model":"synthetic/model-a","cap":' + cap + ',"in":1.0,"out":2.0,"max":3000000}'
+            return (
+                '{"at":1.0,"kind":"reserve","reservation":"' + reservation
+                + '","usd":8.0,"request_bytes":2000000,"budget":' + budget + "}"
+            )
+
+        def settle_raw(reservation: str) -> str:
+            return (
+                '{"at":2.0,"kind":"settle","reservation":"' + reservation
+                + '","usd":8.0,"known":true,"note":"","input_tokens":2000000,"output_tokens":3000000}'
+            )
+
+        provider = [usage("response-1", "r1"), usage("response-2", "r2")]
+        with self.subTest("exact decimal cap at the limit passes"):
+            ledger = "\n".join(
+                [reserve_raw("r1", "16.0"), settle_raw("r1"), reserve_raw("r2", "16.0"), settle_raw("r2")]
+            ) + "\n"
+            code, report, _ = self.run_tool(ledger, provider)
+            self.assertEqual(code, 0)
+            self.assertIs(report["ok"], True)
+            self.assertEqual(report["counts"]["matched"], 2)
+
+        with self.subTest("cap below 16 at decimal precision exceeds on two 8 settlements"):
+            ledger = "\n".join(
+                [
+                    reserve_raw("r1", "15.9999999999999999"),
+                    settle_raw("r1"),
+                    reserve_raw("r2", "15.9999999999999999"),
+                    settle_raw("r2"),
+                ]
+            ) + "\n"
+            code, report, _ = self.run_tool(ledger, provider)
+            self.assertEqual(code, 1)
+            self.assertIs(report["ok"], False)
+            self.assertIn("cap_exceeded", self.codes(report))
+            self.assertNotIn("budget_mismatch", self.codes(report))
+            self.assertEqual(report["counts"]["matched"], 2)
+
+        with self.subTest("distinct cap precisions give budget mismatch and excess"):
+            ledger = "\n".join(
+                [
+                    reserve_raw("r1", "15.9999999999999999"),
+                    settle_raw("r1"),
+                    reserve_raw("r2", "16.0"),
+                    settle_raw("r2"),
+                ]
+            ) + "\n"
+            code, report, _ = self.run_tool(ledger, provider)
+            self.assertEqual(code, 1)
+            self.assertIn("budget_mismatch", self.codes(report))
+            self.assertIn("cap_exceeded", self.codes(report))
+
+    def test_raw_precision_in_reserve_and_settle_amounts_is_not_lost(self) -> None:
+        reserve_line = json.dumps(reserve(), separators=(",", ":")).replace('"usd":8.0', '"usd":8.0000000000000001', 1)
+        settle_line = json.dumps(settle(), separators=(",", ":")).replace('"usd":8.0', '"usd":8.0000000000000001', 1)
+        with self.subTest("reserve usd"):
+            ledger = reserve_line + "\n" + json.dumps(settle(), separators=(",", ":")) + "\n"
+            code, report, _ = self.run_tool(ledger, [usage()])
+            self.assertEqual(code, 1)
+            self.assertIn("reserve_cost_mismatch", self.codes(report))
+        with self.subTest("settle usd"):
+            ledger = json.dumps(reserve(), separators=(",", ":")) + "\n" + settle_line + "\n"
+            code, report, _ = self.run_tool(ledger, [usage()])
+            self.assertEqual(code, 1)
+            self.assertIn("settlement_cost_mismatch", self.codes(report))
+            self.assertIn("settlement_above_reserved", self.codes(report))
+
+    def test_raw_precision_budget_price_is_not_lost(self) -> None:
+        def ledger_text(price_in: str) -> str:
+            rows = [
+                '{"at":1.0,"kind":"reserve","reservation":"r1","usd":0.0,"request_bytes":0,"budget":{"model":"synthetic/model-a","cap":1.0,"in":' + price_in + ',"out":0.0,"max":1}}\n',
+                '{"at":2.0,"kind":"settle","reservation":"r1","usd":0.0,"known":true,"note":"","input_tokens":0,"output_tokens":0}\n',
+                '{"at":1.0,"kind":"reserve","reservation":"r2","usd":0.0,"request_bytes":0,"budget":{"model":"synthetic/model-a","cap":1.0,"in":1.0,"out":0.0,"max":1}}\n',
+                '{"at":2.0,"kind":"settle","reservation":"r2","usd":0.0,"known":true,"note":"","input_tokens":0,"output_tokens":0}\n',
+            ]
+            return "".join(rows)
+
+        provider = [
+            usage("response-1", "r1", input_tokens=0, output_tokens=0),
+            usage("response-2", "r2", input_tokens=0, output_tokens=0),
+        ]
+        code, report, _ = self.run_tool(ledger_text("1.0000000000000001"), provider)
+        self.assertEqual(code, 1)
+        self.assertIn("budget_mismatch", self.codes(report))
+
+    def test_raw_precision_legacy_debit_counts_toward_cap(self) -> None:
+        rows = [
+            '{"at":0,"usd":1.0000000000000001,"known":true,"note":"old"}\n',
+            '{"at":1.0,"kind":"reserve","reservation":"r1","usd":0.0,"request_bytes":0,"budget":{"model":"synthetic/model-a","cap":1.0,"in":1.0,"out":0.0,"max":1}}\n',
+            '{"at":2.0,"kind":"settle","reservation":"r1","usd":0.0,"known":true,"note":"","input_tokens":0,"output_tokens":0}\n',
+        ]
+        provider = [usage("response-1", "r1", input_tokens=0, output_tokens=0)]
+        code, report, _ = self.run_tool("".join(rows), provider)
+        self.assertEqual(code, 1)
+        self.assertIn("legacy_ledger_record", self.codes(report))
+        self.assertIn("cap_exceeded", self.codes(report))
+
+    def test_out_of_bound_decimal_digits_and_exponents_fail_closed(self) -> None:
+        cases = (
+            ("tiny exponent", '{"at":0,"usd":1e-1000000000,"known":true,"note":"old"}\n'),
+            ("huge exponent", '{"at":0,"usd":1e1000000000,"known":true,"note":"old"}\n'),
+            ("above finite range", '{"at":0,"usd":1e400,"known":true,"note":"old"}\n'),
+            ("long decimal", '{"at":0,"usd":0.' + "0" * 1500 + '1,"known":true,"note":"old"}\n'),
+        )
+        for name, ledger in cases:
+            with self.subTest(name):
+                code, report, _ = self.run_tool(ledger, [])
+                self.assertEqual(code, 1)
+                self.assertIn("invalid_ledger_record", self.codes(report))
+
+        provider = '{"id":"response-1","reservation":"r1","model":"synthetic/model-a","input_tokens":1e1000000000,"output_tokens":0}\n'
+        code, report, _ = self.run_tool("", provider)
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_provider_record", self.codes(report))
 
     def test_mismatched_budget_between_reserves_fails(self) -> None:
         other_budget = {**BUDGET, "cap": 200.0}

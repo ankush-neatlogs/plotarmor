@@ -33,6 +33,10 @@ Blank lines, duplicate JSON keys, and non-finite numbers such as `NaN` or `Infin
 A line break is a newline character only. Other control characters do not divide records.
 A string with an invalid Unicode surrogate is invalid.
 All numeric fields must have the stated unit and type. A boolean is not a number.
+The tool reads every JSON number from the raw JSON text as an exact decimal value.
+It does not convert monetary amounts through a binary float.
+A number with more than 1000 digits or an exponent magnitude above 1000 is invalid.
+A monetary amount above the finite float range is invalid.
 
 ### Ledger file
 
@@ -58,6 +62,7 @@ The `budget` object has these fields:
 The `budget` object has these exact fields. It must not have other fields.
 The tool recomputes the reserve amount from `request_bytes`, `max`, `in`, and `out`.
 It uses the same upward float rounding as `measurements/responses_bridge.py`.
+It compares the recomputed cost with the exact decimal amount in the record.
 A mismatch gives `reserve_cost_mismatch`.
 A cost outside the finite numeric range is an invalid record.
 
@@ -110,7 +115,7 @@ Missing evidence is never a pass. Only a provider invoice can establish the fina
 
 ## Cap checks
 
-The tool replays the ledger records in file order with exact decimal amounts. A reserve record adds its reserved amount to outstanding holds. A settle record removes that hold and adds the full settled amount to spent cost. A legacy record adds its amount to spent cost. An unknown settlement adds its full amount to spent cost.
+The tool replays the ledger records in file order with exact decimal amounts. It reads caps, prices, and amounts from the raw JSON text without a binary float. A reserve record adds its reserved amount to outstanding holds. A settle record removes that hold and adds the full settled amount to spent cost. A legacy record adds its amount to spent cost. An unknown settlement adds its full amount to spent cost.
 
 The tool compares the committed cost, which is spent cost plus outstanding holds, with the authorized cap.
 A committed cost above the cap gives `cap_exceeded`.
