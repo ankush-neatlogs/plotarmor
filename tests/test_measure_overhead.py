@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 from measurements.overhead import WriteCountError, block_bootstrap_ci, percentile, verify_writes
+from measurements.overhead.load import _load_result
 
 
 class WriteCountTest(unittest.TestCase):
@@ -18,6 +19,24 @@ class WriteCountTest(unittest.TestCase):
     def test_doubled_write_fails(self) -> None:
         with self.assertRaisesRegex(WriteCountError, "2 doubled"):
             verify_writes(10, 12, label="unit")
+
+    def test_load_result_uses_the_check(self) -> None:
+        arguments = {
+            "runs": 2,
+            "latencies": [0.1, 0.2],
+            "errors": 0,
+            "lost_events": 0,
+            "elapsed_seconds": 1.0,
+            "load_start": [0.0, 0.0, 0.0],
+            "load_end": [0.0, 0.0, 0.0],
+            "label": "unit",
+        }
+        good = _load_result(requested=10, real=10, **arguments)
+        self.assertEqual(good["calls_per_second"], 10.0)
+        with self.assertRaises(WriteCountError):
+            _load_result(requested=10, real=9, **arguments)
+        with self.assertRaises(WriteCountError):
+            _load_result(requested=10, real=11, **arguments)
 
 
 class StatsTest(unittest.TestCase):
