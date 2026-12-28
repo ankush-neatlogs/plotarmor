@@ -70,7 +70,7 @@ function RunTable({ runs }: { runs: readonly Passport[] }) {
             <td role="cell"><Text>{run.agent.name}</Text> <span className="version"><Text>{run.agent.version}</Text></span><span className="quiet">{run.plane === "build" ? "before release" : "in production"}</span></td>
             <td role="cell"><Result run={run} query={results[index]!} /></td>
             <td role="cell"><OnRecord run={run} /></td>
-            <td role="cell"><Time at={run.started_at_ms} ago /><span className="quiet">{run.ended_at_ms !== null ? `took ${duration(run.ended_at_ms - run.started_at_ms)}` : "still running"}</span></td>
+            <td role="cell"><Time at={run.started_at_ms} ago /><span className="quiet">{run.ended_at_ms !== null && run.started_at_ms !== null ? `took ${duration(run.ended_at_ms - run.started_at_ms)}` : run.final ? "end not recorded" : "still running"}</span></td>
           </tr>
         ))}
       </tbody>

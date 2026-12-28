@@ -192,7 +192,7 @@ class Tool:
     name: Name
     version: str
     side_effect: SideEffect
-    timeout_ms: Positive
+    timeout_ms: Positive | None  # None: the owner gives no limit, so nothing can be late or in time
     input_fields: dict[str, JsonType]
     required_fields: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)]
     not_applicable: dict[str, str]
@@ -665,7 +665,7 @@ def _parse_tool(value: Any, where: str) -> Tool:
         _name(d["name"], f"{where}.name"),
         _text(d["version"], f"{where}.version"),
         _choice(SideEffect, d["side_effect"], f"{where}.side_effect"),
-        _int(d["timeout_ms"], f"{where}.timeout_ms", 1),
+        _opt(lambda v, at: _int(v, at, 1), d["timeout_ms"], f"{where}.timeout_ms"),
         _map(d["input_fields"], f"{where}.input_fields", json_type),
         _list(d["required_fields"], f"{where}.required_fields", _name),
         _map(d["not_applicable"], f"{where}.not_applicable", _text),
