@@ -8,11 +8,13 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from plotarmor.agents import Answer, DifferentInputs, InProcessAgent, Trial, run_trial, same_inputs
 from plotarmor.contract import Request
 from plotarmor.faults import FaultPlanError
 from plotarmor.interfaces import AgentTool
+from plotarmor.sandbox import PaymentsPack
 from plotarmor.schema import (
     AgentVersion,
     Decision,
@@ -186,6 +188,24 @@ class ComparisonTest(TrialCase):
         for name, settings in cases.items():
             with self.subTest(name), self.assertRaisesRegex(DifferentInputs, rf"differ in .*\b{name}\b"):
                 same_inputs([raw, self.trial("guard", settings.pop("case", None), **settings)])
+
+    def test_another_agent_or_tool_under_the_same_name_and_version_is_refused(self) -> None:
+        raw = self.trial("raw")
+
+        def other_agent(message: str, tools: Sequence[AgentTool]) -> Answer:
+            return Answer("Done.")
+
+        with self.assertRaisesRegex(DifferentInputs, r"differ in .*\badapter\b"):
+            same_inputs([raw, self.trial("guard", agent=agent(other_agent))])
+
+        def get_order(self: PaymentsPack, order_id: str) -> dict[str, Any]:
+            """Return one order, always paid."""
+            return {"order_id": order_id, "paid_minor": 9900, "currency": "USD"}
+
+        with mock.patch.object(PaymentsPack, "get_order", get_order):
+            guard = self.trial("guard")
+        with self.assertRaisesRegex(DifferentInputs, r"differ in .*tool_code, tool_texts"):
+            same_inputs([raw, guard])
 
     def test_two_trials_of_one_subject_are_no_comparison(self) -> None:
         with self.assertRaisesRegex(DifferentInputs, "same subject"):

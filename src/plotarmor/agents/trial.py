@@ -76,8 +76,11 @@ class DifferentInputs(ValueError):
 
 
 def same_inputs(trials: Sequence[Trial]) -> None:
-    """Raise DifferentInputs unless the agent, the task, the requests, the tools, the starting state
-    and the fault plan were the same in every trial, and each trial ran on another subject."""
+    """Raise DifferentInputs unless the agent, its adapter, the task, the requests, the tools, the starting state
+    and the fault plan were the same in every trial, and each trial ran on another subject.
+
+    The prompt and the settings of the agent are known only from the hashes in its version. An
+    adapter that reports them wrongly is not noticed."""
     subjects = [trial.subject for trial in trials]
     if len(set(subjects)) != len(subjects):
         raise DifferentInputs("Two trials ran on the same subject. Compare one trial of each.")
@@ -129,7 +132,10 @@ def run_trial(
         "task": scenario.task,
         "task_id": task_id,
         "requests": [_request(request) for request in scenario.requests],
+        "adapter": [_code(type(agent)), _code(getattr(agent, "_function", None))],
         "tools": [tool.definition.to_dict() for tool in tools.values()],
+        "tool_texts": {name: inspect.getdoc(tool.function) for name, tool in tools.items()},
+        "tool_code": {name: _code(tool.function) for name, tool in tools.items()},
         "fault_plan": plan.to_dict(),
         "state_before": {name: _snapshot(pack) for name, pack in packs.items()},
         "deadline_ms": deadline_ms,
@@ -283,6 +289,16 @@ def _for_agent(tools: Mapping[str, Tool], calls: Mapping[str, Callable[..., Any]
         AgentTool(name, inspect.getdoc(tool.function) or name, tool.definition.input_schema, calls[name])
         for name, tool in tools.items()
     ]
+
+
+def _code(thing: Any) -> str:
+    """The name and the source, so that another agent or tool under the same name is noticed."""
+    thing = inspect.unwrap(thing)
+    try:
+        source = inspect.getsource(thing)
+    except (OSError, TypeError):  # made at run time, or built in
+        source = ""
+    return sha256_of([getattr(thing, "__module__", None), getattr(thing, "__qualname__", repr(type(thing))), source])
 
 
 def _snapshot(pack: ToolPack) -> Any:
