@@ -85,7 +85,9 @@ You need no complete definition to begin. Say whether the tool writes, give one 
 - A tool that promises nothing about a repeat needs only `identity_fields`: the Shield stops the repeat.
 - A tool with `idempotency="natural"` needs no `read_back`: after a lost answer the call can be made again.
 - An idempotency key of a wrong type may go through, if it then holds like any other key.
-- A repeat may set a newer time, such as `updated_at`. A number that grows, or a new record, is a second effect.
+- A repeat may set a newer time, such as `updated_at`. A large balance still counts as a number, not a time.
+- ToolCert measures `key_lasts_ms` from the first call. Time in other probes counts. If the clock misses the deadline, the check stays open.
+- If ToolCert cannot vary the content for a key, give another example with the same identity and different content.
 
 ## The checks
 
@@ -135,6 +137,12 @@ The first seven checks of the [contract](contract.md#toolcert) have the same nam
 - It holds for this version, these examples and this system, and for what the table above calls tried.
 - A schema keyword that PlotArmor cannot decide leaves the check open.
 - An input schema that says no more than the type hints counts as not declared: a wrong type that goes through is then `open` and not `FAIL`.
+
+## Stored evidence
+
+ToolCert records the probe plan in `plotarmor.toolcert-events/v2`. A missing probe or an incomplete run cannot certify a tool.
+`ToolCertResult.of(events)` reports `not_assessed` for v1 records. Run the test again to record the plan.
+Older readers reject v2 events because they do not check all the probes.
 
 ## Design note (TOOL-012, TOOL-014)
 

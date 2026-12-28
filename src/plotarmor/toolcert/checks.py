@@ -62,11 +62,14 @@ def assess(events: Sequence[Event]) -> tuple[Check, ...]:
 def _check(facts: Facts, name: str, decide: Callable[[Facts], Iterable[Part]]) -> Check:
     tool = facts.tool
     full = f"toolcert.{name}"
-    parts = [*decide(facts), *_left_out(facts, name)]
+    if facts.gap:
+        return Check(full, tool.name, OPEN, facts.gap, missing=("a complete ToolCert record",))
+    skipped = list(_left_out(facts, name))
+    parts = [*decide(facts), *skipped]
     status = combine(part.status for part in parts)
     reason = _does_not_apply(facts, name)
     # What the test showed counts for more than what the definition says.
-    if status is OPEN and reason is not None:
+    if status is OPEN and reason is not None and not skipped:
         return Check(full, tool.name, Status.NOT_APPLICABLE, reason[0], reason[1])
     worst = [part for part in parts if part.status is status]
     texts = list(dict.fromkeys(part.text for part in worst if part.text))
@@ -91,7 +94,7 @@ def _does_not_apply(facts: Facts, name: str) -> tuple[str, Evidence] | None:
 
 
 _USES = {
-    "schema": (Probe.INVALID, Probe.ODD_KEY, Probe.FIRST, Probe.MINIMAL, Probe.EXAMPLE),
+    "schema": (Probe.INVALID, Probe.ODD_KEY, Probe.FIRST, Probe.MINIMAL, Probe.EXAMPLE, Probe.EDGE),
     "output": (Probe.FIRST,),
     "errors": (Probe.FAILURE, Probe.FIRST),
     "timeout": (Probe.FIRST, Probe.SLOW, Probe.LATE),
@@ -100,6 +103,7 @@ _USES = {
     ),
     "read_back": (Probe.FIRST, Probe.OTHER_IDENTITY, Probe.REPEAT, Probe.OTHER_CONTENT, Probe.OTHER_KEY),
     "side_effect": (Probe.FIRST,),
+    "permissions": (Probe.AUTH,),
     "auth": (Probe.AUTH,),
     "pagination": (Probe.PAGES, Probe.CURSOR),
     "rate_limits": (Probe.RATE_LIMITED,),
@@ -107,9 +111,8 @@ _USES = {
 
 
 def _left_out(facts: Facts, name: str) -> Iterator[Part]:
-    if facts.lost is not None:
-        text = "Some events could not be recorded."
-        yield Part(OPEN, text, facts.cite(facts.lost, "body.lost_events"), "a complete record")
+    if facts.stopped is not None:
+        yield Part(OPEN, "The test did not finish.", facts.cite(facts.stopped), "a complete test")
     for event, note in facts.left_out:
         if set(note["left_out"]) & set(_USES.get(name, ())):
             what = note.get("about") or "A part of the test"
@@ -148,7 +151,7 @@ def _schema(facts: Facts) -> Iterator[Part]:
             f"{count(len(good), 'valid call')} worked, and {count(len(invalid), 'wrong call')} "
             f"{'was' if len(invalid) == 1 else 'were'} refused without an effect."
         )
-        if any(step.calls[0].ok for step in facts.of(Probe.ODD_KEY)):
+        if any(step.calls and step.calls[0].ok for step in facts.of(Probe.ODD_KEY)):
             text = (
                 f"{count(len(good), 'valid call')} worked, and wrong calls were refused without an effect. Only a key "
                 "of a wrong type went through, and it held like any other key."
@@ -484,6 +487,9 @@ def _timeout(facts: Facts) -> Iterator[Part]:
     if calls:
         slowest = max(calls, key=lambda pair: (pair[1].result.duration_ms or 0) if pair[1].result else 0)[1]
         slow = facts.one(Probe.SLOW)
+        if slow and not slow.seen.get("ran"):
+            text = "Python rejected the arguments before the slow hook ran."
+            yield Part(OPEN, text, facts.cite(slow.seen_note), "a slow hook with the tool's arguments")
         most = _measured(facts)[0]
         took_most = f"{most} ms" if most else "less than 1 ms"
         text = f"The slowest of {count(len(calls), 'call')} took {took_most}. It declares {limit} ms."
@@ -605,6 +611,9 @@ def _count_effects(step: Step, first: Step) -> int | None:
 def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
     keyed = facts.tool.idempotency is Idempotency.KEY
     content, twice = facts.one(Probe.OTHER_CONTENT), facts.one(Probe.PARALLEL)
+    if keyed and content is None and facts.tool.content_fields:
+        text = "Nobody tried the same key with other content."
+        yield Part(OPEN, text, facts.defined("content_fields"), "another example with the same identity and other content")
     if keyed and content is not None:
         evidence = facts.call(content.calls[0]) + facts.seen(content)
         if content.wrote_again is None:
@@ -667,7 +676,7 @@ def _read_back(facts: Facts) -> Iterator[Part]:
         problem = step.seen.get("read_back_problem") or step.facts["read_back_problem"]
         if step.probe == Probe.OTHER_IDENTITY:
             yield from _elsewhere(facts, step)
-        elif problem and step.probe not in (Probe.INVALID, Probe.FAILURE):
+        if problem and step.probe not in (Probe.INVALID, Probe.FAILURE):
             text = f"read_back failed with {problem}. The log names the line."
             yield Part(OPEN, text, facts.cite(step.seen_note or step.note), "a list of effects from read_back")
         if step.after is None or not is_valid(step):
@@ -811,7 +820,7 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
 
 def _permissions(facts: Facts) -> Iterator[Part]:
     tool = facts.tool
-    refused = next((s for s in facts.of(Probe.AUTH) if s.facts["case"] == NO_PERMISSION), None)
+    refused = next((s for s in facts.of(Probe.AUTH) if s.calls and s.facts["case"] == NO_PERMISSION), None)
     if refused is not None:
         yield _refusal(facts, refused, refused.calls[0], f"{tool.name} worked with {refused.about.partition('with ')[2]}")
     if facts.opening["policy"] is None:

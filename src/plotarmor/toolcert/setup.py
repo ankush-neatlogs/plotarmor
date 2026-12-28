@@ -55,8 +55,8 @@ class ToolTest:
 
     `all_items` takes the arguments of an example and returns all items of the list, in order.
 
-    `key_lasts_ms` is how long the tool promises to remember an idempotency key. The test waits so long
-    and tries an old key again.
+    `key_lasts_ms` is the key lifetime from the first call. The test waits only for the time that remains.
+    If the clock misses the deadline, the check stays open.
 
     `now_ms` and `wait_ms` are the clock of a sandbox that has its own.
 
