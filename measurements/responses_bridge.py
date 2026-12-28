@@ -19,6 +19,7 @@ import os
 import runpy
 import secrets
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
@@ -29,6 +30,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from plotarmor.models import HttpModel, ModelError, ModelResponse, ModelSettings
+from plotarmor.models.responses import to_responses
 
 
 class CapReached(BaseException):
@@ -77,6 +79,7 @@ class Ledger:
         self._max = max_output
         self._input_price, self._output_price = Fraction(str(self._in)), Fraction(str(self._out))
         self._budget = {"model": model, "cap": self._cap, "in": self._in, "out": self._out, "max": self._max}
+        self._binding: _RunBudget | None = None
         self._lock = _lock_for(self._path)
         self._pending: dict[str, _Reservation] = {}
         with self._locked() as file:
@@ -96,7 +99,11 @@ class Ledger:
         with self._lock, self._path.open("a+", encoding="utf-8") as file:
             fcntl.flock(file.fileno(), fcntl.LOCK_EX)
             try:
+                if self._binding is not None:
+                    self._binding.check()
                 yield file
+                if self._binding is not None:
+                    self._binding.check()
             finally:
                 file.flush()
                 os.fsync(file.fileno())
@@ -136,6 +143,8 @@ class Ledger:
                     expected = Fraction(str(self._cost(record.get("input_tokens"), record.get("output_tokens"))))
                 if not isinstance(record.get("known"), bool) or usd != expected:
                     raise ValueError(f"invalid ledger settlement on line {number}")
+                if usd > reservations[reservation]:
+                    raise CapReached("a previous charge exceeded its reservation; reconcile before continuing")
                 spent += usd
                 del reservations[reservation]
             else:
@@ -212,6 +221,60 @@ class Ledger:
             self._append(file, record)
             self._pending.pop(reservation, None)
             self.spent = float(spent + reserved - reservations[reservation]) + usd
+            if usd > reserved_amount:
+                raise CapReached("the charge exceeded its reservation; reconcile before continuing")
+
+
+class _RunBudget:
+    """The output owns the ledger choice. A ledger alone cannot detect a switch to an empty file."""
+
+    def __init__(self, directory: Path, ledgers: Sequence[Ledger]) -> None:
+        self.directory = directory.resolve()
+        self.accounts = {str(item._path): item._budget for item in ledgers}
+        if not ledgers or len(self.accounts) != len(ledgers):
+            raise CapReached("give one ledger per model")
+
+    def check(self, *, first: bool = False) -> None:
+        marker = self.directory / ".plotarmor-budget.json"
+        # Separate processes can start different arms at the same time. Only one sets the binding.
+        with _lock_for(marker):
+            folder = os.open(self.directory, os.O_RDONLY)
+            try:
+                fcntl.flock(folder, fcntl.LOCK_EX)
+                current = {}
+                for path, budget in self.accounts.items():
+                    info = os.stat(path)
+                    current[path] = [budget, info.st_dev, info.st_ino, info.st_size]
+                if marker.exists():
+                    saved = json.loads(marker.read_text(encoding="utf-8"))
+                    if saved == current:
+                        return
+                    if saved.keys() != current.keys() or any(
+                        saved[p][:3] != state[:3] or type(saved[p][3]) is not int or saved[p][3] > state[3]
+                        for p, state in current.items()
+                    ):
+                        raise CapReached("the run budget changed; restore the original ledgers")
+                elif not first or any(self.directory.iterdir()):
+                    raise CapReached("saved output has no budget binding; do not resume it")
+                with tempfile.NamedTemporaryFile(mode="w", dir=self.directory, delete=False) as tmp:
+                    json.dump(current, tmp, sort_keys=True, allow_nan=False)
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
+                os.replace(tmp.name, marker)
+                os.fsync(folder)
+            except (OSError, ValueError, TypeError, IndexError, AttributeError) as error:
+                raise CapReached("cannot verify the saved budget; check the original ledgers") from error
+            finally:
+                os.close(folder)
+
+
+def bind_run(directory: Path, ledgers: Sequence[Ledger]) -> None:
+    """Before any agent starts, bind every arm of this run to the same set of ledger files."""
+    directory.mkdir(parents=True, exist_ok=True)
+    binding = _RunBudget(directory, ledgers)
+    binding.check(first=True)
+    for ledger in ledgers:
+        ledger._binding = binding
 
 
 class ProviderError(Exception):
@@ -254,7 +317,8 @@ class ChatClient:
             )
         )
         asked, schemas = [_message(m) for m in messages], [_tool(t) for t in tools]
-        held = self._ledger.hold(len(json.dumps([asked, schemas]).encode()))
+        body = {"model": model, **to_responses(asked, schemas), **client.settings.options}
+        held = self._ledger.hold(len(json.dumps(body).encode()))
         try:
             answer = client.complete(asked, schemas)
         except ModelError as exc:

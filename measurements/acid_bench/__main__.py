@@ -30,7 +30,7 @@ from measurements.acid_bench.declarations import VERSION
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.relay import Relay, openrouter, responses
 from measurements.acid_bench.report import read_repeat, report, selection
-from measurements.responses_bridge import Ledger
+from measurements.responses_bridge import CapReached, Ledger, bind_run
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMIT = "c8ed9f76862cf4d48382441e0630c621bcfe0415"
@@ -93,7 +93,7 @@ def run(args: argparse.Namespace) -> None:
             pending.append((out, f"{name}-{arm}-r{repeat}", guard))
     if not pending:
         return
-    with _relay(args, spec) as relay:
+    with _relay(args, spec, root) as relay:
         for out, label, guard in pending:
             print(f"{out} ...", flush=True)
             _one_repeat(bench, out, label, guard, args, spec, relay)
@@ -117,7 +117,7 @@ def check_checkout(repo: Path) -> None:
 
 
 @contextlib.contextmanager
-def _relay(args: argparse.Namespace, spec: Mapping[str, Any]) -> Iterator[Relay | None]:
+def _relay(args: argparse.Namespace, spec: Mapping[str, Any], root: Path) -> Iterator[Relay | None]:
     if args.scripted:
         yield None
         return
@@ -127,14 +127,18 @@ def _relay(args: argparse.Namespace, spec: Mapping[str, Any]) -> Iterator[Relay 
     price_in, price_out = args.prices or (spec["price_in"], spec["price_out"])
     if not key or args.cap_usd is None or price_in is None or price_out is None:
         raise SystemExit("A model needs a key in OPENAI_API_KEY, --cap-usd, and its prices in models.json or --prices.")
-    ledger = Ledger(
-        args.ledger or args.bench / "runs" / f"{args.model}.ledger.jsonl",
-        args.cap_usd,
-        price_in,
-        price_out,
-        spec["max_output"],
-        model=spec["model"],
-    )
+    try:
+        ledger = Ledger(
+            args.ledger or args.bench / "runs" / f"{args.model}.ledger.jsonl",
+            args.cap_usd,
+            price_in,
+            price_out,
+            spec["max_output"],
+            model=spec["model"],
+        )
+        bind_run(root, [ledger])
+    except (CapReached, OSError, ValueError) as error:
+        raise SystemExit(f"ACID: cannot resume with this budget: {error}") from error
     if spec["route"] == "openrouter":
         send = openrouter(spec["model"], spec["fixed"], key, ledger)
     elif args.base_url:

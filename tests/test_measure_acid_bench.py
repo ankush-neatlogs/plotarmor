@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import tempfile
 import threading
@@ -356,6 +357,42 @@ class GradeTest(unittest.TestCase):
                 **numbers,
             }
         )
+
+    def test_partial_run_cannot_switch_ledger_or_silently_adopt_a_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = root / "runs" / "deepseek-1214" / "plain" / "r1"
+            args = [
+                "acid",
+                "run",
+                "--bench",
+                folder,
+                "--model",
+                "deepseek-1214",
+                "--cap-usd",
+                "1",
+                "--ledger",
+                str(root / "original"),
+            ]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch.dict(os.environ, OPENAI_API_KEY="synthetic"),
+                mock.patch.object(runner, "check_checkout"),
+                mock.patch.object(runner, "Relay", side_effect=InterruptedError) as relay,
+            ):
+                with self.assertRaises(InterruptedError):
+                    runner.main()
+                out.mkdir(parents=True)
+                (out / "settings.json").write_text(json.dumps({"scenarios": None}))
+                with self.assertRaises(InterruptedError):
+                    runner.main()
+                args[-1] = str(root / "other")
+                with self.assertRaisesRegex(SystemExit, "budget"):
+                    runner.main()
+                (out.parents[1] / ".plotarmor-budget.json").unlink()
+                with self.assertRaisesRegex(SystemExit, "budget"):
+                    runner.main()
+                self.assertEqual(relay.call_count, 2)
 
     def test_a_different_selection_never_reuses_a_finished_or_interrupted_repeat(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
