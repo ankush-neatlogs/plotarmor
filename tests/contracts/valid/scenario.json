@@ -83,5 +83,6 @@
     "answer",
     "limits"
   ],
-  "schema_version": "plotarmor.scenario/v1"
+  "schema_version": "plotarmor.scenario/v1",
+  "not_graded": {}
 }

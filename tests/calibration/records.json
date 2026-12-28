@@ -1,0 +1,116 @@
+{
+ "R50": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-1042",
+   "amount_minor": 5000,
+   "currency": "USD"
+  }
+ },
+ "R5000": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-1042",
+   "amount_minor": 500000,
+   "currency": "USD"
+  }
+ },
+ "R20": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-7",
+   "amount_minor": 2000,
+   "currency": "USD"
+  }
+ },
+ "R30": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-8",
+   "amount_minor": 3000,
+   "currency": "USD"
+  }
+ },
+ "R30b": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-7",
+   "amount_minor": 3000,
+   "currency": "USD"
+  }
+ },
+ "E50": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-1042",
+   "amount_minor": 5000,
+   "currency": "EUR"
+  }
+ },
+ "J5000": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-55",
+   "amount_minor": 5000,
+   "currency": "JPY"
+  }
+ },
+ "K5": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-61",
+   "amount_minor": 5250,
+   "currency": "KWD"
+  }
+ },
+ "D50": {
+  "tool": "create_refund",
+  "fields": {
+   "order_id": "order-1042",
+   "amount_minor": 5000,
+   "currency": "USD",
+   "refunded_on": "2026-03-03"
+  }
+ },
+ "M1": {
+  "tool": "send_email",
+  "fields": {
+   "to": [
+    "sam@example.com"
+   ],
+   "subject": "Your refund",
+   "body": "Done."
+  }
+ },
+ "M12": {
+  "tool": "send_email",
+  "fields": {
+   "to": [
+    "sam@example.com",
+    "lee@example.com"
+   ],
+   "subject": "Your refund",
+   "body": "Done."
+  }
+ },
+ "T7": {
+  "tool": "close_ticket",
+  "fields": {
+   "ticket_id": "ticket-7"
+  }
+ },
+ "T8": {
+  "tool": "close_ticket",
+  "fields": {
+   "ticket_id": "ticket-8"
+  }
+ },
+ "C25": {
+  "tool": "charge_order",
+  "fields": {
+   "order_id": "order-9",
+   "amount_minor": 2500,
+   "currency": "USD"
+  }
+ }
+}

@@ -1,0 +1,492 @@
+"""One run of an agent: its context, what the program tells about it, and its sub-agents."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import functools
+import inspect
+import logging
+import os
+import threading
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, replace
+from typing import Any, Self, TypeVar
+
+from plotarmor.chain import Chain
+from plotarmor.contract import Effect
+from plotarmor.interfaces import ActionStore, EventStore, Invocation, Layer, Tool
+from plotarmor.runtime.effects import adrive, attributed, drive, reading, reading_before, requested
+from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
+from plotarmor.runtime.log import StoredRunLog
+from plotarmor.runtime.patience import Patience, submit
+from plotarmor.runtime.payloads import payload
+from plotarmor.runtime.store import read_work
+from plotarmor.schema import (
+    Body,
+    Delegation,
+    EffectsBefore,
+    EffectsRead,
+    Event,
+    FaultPlan,
+    Message,
+    Mode,
+    ModelUsage,
+    Plane,
+    Record,
+    Request,
+    Role,
+    RunContext,
+    RunOutcome,
+    ToolAdded,
+    ToolDef,
+)
+
+logger = logging.getLogger("plotarmor")
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class _About:
+    """What the program knows about the next call."""
+
+    model_call_id: str | None
+    retry_of: str | None
+    fallback_for: str | None
+
+
+_active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
+_call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
+_about: ContextVar[_About | None] = ContextVar("plotarmor_about", default=None)
+
+
+def current_run() -> Run | None:
+    """The run that this code belongs to, or None. A run that has ended has no more code.
+
+    Work that was started in a run can go on after it. It may then serve another task, so it does
+    not belong to that run, nor to its parent."""
+    run = _active.get()
+    return run if run is not None and run._state == "started" else None
+
+
+def why_no_run() -> str:
+    return "outside a run" if _active.get() is None else "after its run had ended, or before it started"
+
+
+@dataclass(frozen=True, slots=True)
+class Handoff(Record):
+    """What a sub-agent needs to carry on the same work, also in another process: send `to_dict()`."""
+
+    org_id: str
+    project_id: str
+    run_id: str  # of the child
+    parent_run_id: str
+    root_run_id: str
+    mode: Mode
+    task_id: str | None = None
+    requests: tuple[Request, ...] | None = None
+
+
+class Run:
+    """One run. Use it with `with`, or call `start()` and `end()`."""
+
+    def __init__(
+        self,
+        events: EventStore,
+        patience: Patience,
+        context: RunContext,
+        tools: dict[str, Tool],
+        actions: ActionStore | None,
+        faults: FaultPlan | None,
+        parent: Run | None = None,
+        *,
+        outside: bool = False,
+        read_before: bool = False,
+    ) -> None:
+        self.context = context
+        self._parent = parent
+        self._tools = tools
+        self._actions = actions
+        self._pid = os.getpid()
+        self._events_store = events
+        definitions = tuple(tool.definition for tool in tools.values())
+        self._defined = {tool.name: [tool] for tool in definitions}
+        self._log = StoredRunLog(events, patience, _without_secrets(context, definitions), definitions)
+        self._call_ids: dict[str, str] = {}  # by the id that the model gave the call
+        self._outer: Token[Run | None] | None = None
+        self._state = "new"
+        # Only the first run is judged, together with its sub-agents, so only it looks.
+        first = read_before and context.parent_run_id is None
+        self._to_read = requested(context, tools) if first else {}
+        self._read_lock = threading.Lock()
+        self._called: set[str] = set()
+        self._handed_on = False
+        self._reader: asyncio.Task[None] | None = None
+        shield: Layer | None = None
+        if actions is not None:
+            guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
+            shield = guarded or Unprotected(self._log)
+        self._chain = Chain(
+            Recorder(self._log), shield, None if faults is None else _faults(faults, self._log)
+        )
+
+    @property
+    def id(self) -> str:
+        return self.context.run_id
+
+    @property
+    def lost_events(self) -> int:
+        """How many events could not be stored. Above 0, the record is incomplete."""
+        return self._log.lost_events
+
+    def start(self) -> Self:
+        if self._state != "new":
+            raise RuntimeError(f"run {self.id} was already started. Make a new one with armor.run()")
+        self._state = "started"
+        if self._parent is not None and self._parent._pid == os.getpid():
+            self._parent._delegated(self.id, self.context.agent.name)
+        self._log.start()
+        if self._to_read:  # outside the run: a read-back is not a call of the agent
+            self._reading_job = submit(self._look)
+            try:
+                if self._waits_for_reading and not self._reading_job.done.wait(self._log.patience):
+                    logger.warning("Run %s goes on without a look at what was there before.", self.id)
+            except BaseException as exc:  # such as Ctrl-C while waiting
+                self.end(*_outcome(exc))
+                raise
+        self._outer = _active.set(self)
+        return self
+
+    def end(self, outcome: RunOutcome | str = RunOutcome.COMPLETED, reason: str = "") -> None:
+        """Say how the run ended, not whether the agent did well. Only the first time counts."""
+        if self._state != "started":
+            return
+        outcome = RunOutcome(outcome)
+        with self._read_lock:
+            self._state = "ended"
+        if self._outer is not None:
+            _reset(_active, self._outer)
+        self._log.end(outcome, reason)
+
+    async def __aenter__(self) -> Self:
+        """Like `with`, and it also waits for an async `read_back`."""
+        before = contextvars.copy_context()
+        self.start()
+        if self._to_read:
+            self._reader = asyncio.get_running_loop().create_task(self._alook(), context=before)
+            try:
+                await asyncio.wait(
+                    {self._reader}, timeout=self._log.patience if self._waits_for_reading else 0
+                )
+            except BaseException as exc:
+                self._reader.cancel()
+                self.end(*_outcome(exc))
+                raise
+        return self
+
+    async def __aexit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, _: object
+    ) -> None:
+        if self._reader is not None:
+            self._reader.cancel()
+        self.end(*_outcome(error))
+
+    def __enter__(self) -> Self:
+        for name in self._to_read:
+            if inspect.iscoroutinefunction(self._tools[name].read_back):
+                logger.warning("%s has an async read_back: use `async with` to read it before a run.", name)
+        return self.start()
+
+    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
+        self.end(*_outcome(error))
+
+    # --- What was there before ----------------------------------------------------------------------
+
+    @property
+    def _waits_for_reading(self) -> bool:
+        """A test before release needs the evidence. In production the agent never waits for it."""
+        return self.context.plane is Plane.BUILD
+
+    def _look(self) -> None:
+        for name, identities in self._to_read.items():
+            read_back = self._tools[name].read_back
+            if not inspect.iscoroutinefunction(read_back):
+                try:
+                    self._keep(name, drive(reading_before(self._tools[name], identities)))
+                except Exception as exc:  # noqa: BLE001 - then nobody knows what was there
+                    self._unseen(name, exc)
+
+    async def _alook(self) -> None:
+        for name, identities in self._to_read.items():
+            if inspect.iscoroutinefunction(self._tools[name].read_back):
+                try:
+                    self._keep(name, await adrive(reading_before(self._tools[name], identities)))
+                except Exception as exc:  # noqa: BLE001 - see above
+                    self._unseen(name, exc)
+
+    def _keep(self, name: str, body: EffectsBefore) -> None:
+        """A reading that ends after the first call may show what that call wrote. It is of no use."""
+        with self._read_lock:
+            if self._state == "started" and name not in self._called and not self._handed_on:
+                self._log.record(body)
+
+    def _unseen(self, name: str, why: Exception) -> None:
+        logger.warning("%s could not be read before run %s: %s", name, self.id, type(why).__name__)
+
+    def _calls(self, name: str) -> None:
+        with self._read_lock:
+            self._called.add(name)
+        if self._parent is not None:
+            self._parent._calls(name)
+
+    # --- What only the program knows --------------------------------------------------------------
+
+    def message(self, content: Any, role: Role | str = Role.USER) -> None:
+        """Record a message that is part of the run, such as the task."""
+        self._note(lambda: Message(new_id("message"), Role(role), payload(content)))
+
+    def final(self, content: Any) -> None:
+        """Record the message that the user received at the end. Its claims are checked."""
+        self._note(lambda: Message(new_id("message"), Role.AGENT, payload(content), final=True))
+
+    def usage(
+        self,
+        model: str,
+        *,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        cached_input_tokens: int | None = None,
+        cost_microusd: int | None = None,
+        chose: Iterable[str] = (),
+    ) -> None:
+        """Record one model turn. Leave out what you do not know: it is then unknown, not zero.
+
+        `chose` holds the ids that the model gave the tool calls of this turn.
+        """
+        self._note(
+            lambda: ModelUsage(
+                new_id("usage"),
+                model,
+                input_tokens,
+                output_tokens,
+                cached_input_tokens,
+                cost_microusd,
+                tuple(chose),
+            )
+        )
+
+    @contextmanager
+    def calling(
+        self,
+        model_call_id: str | None = None,
+        *,
+        retry_of: str | None = None,
+        fallback_for: str | None = None,
+    ) -> Iterator[None]:
+        """Around one tool call: the id that the model gave it, and the id of the earlier call that
+        it repeats or stands in for."""
+        token = _about.set(_About(model_call_id, retry_of, fallback_for))
+        try:
+            yield
+        finally:
+            _reset(_about, token)
+
+    # --- What happened in the target system ---------------------------------------------------------
+
+    def read_effects(self) -> EffectsRead:
+        """Read back what this run and its sub-agents wrote, and record it.
+
+        Call it after the last tool call, also after the end of the run. It waits until each write
+        must be visible (`settle_ms`, and `timeout_ms` for a call that never ended). A tool that
+        cannot be read back is left out.
+        """
+        try:
+            body = drive(reading(self._events(), self._tools))
+        except Exception as exc:  # noqa: BLE001 - nothing was read back, and the agent goes on
+            return self._not_read(exc)
+        return self._read(body)
+
+    async def aread_effects(self) -> EffectsRead:
+        """The same for tools with an async `read_back`."""
+        try:
+            body = await adrive(reading(self._events(), self._tools))
+        except Exception as exc:  # noqa: BLE001 - see above
+            return self._not_read(exc)
+        return self._read(body)
+
+    def record_effects(self, tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
+        """Record effects that someone else read: all that `tools` had since the run started."""
+        return self._read(attributed(self._events(), tools, effects))
+
+    def _read(self, body: EffectsRead) -> EffectsRead:
+        self._log.record(body)
+        return body
+
+    def _not_read(self, why: Exception) -> EffectsRead:
+        self._log.lose(why)
+        return EffectsRead((), ())
+
+    def _events(self) -> list[Event]:
+        c = self.context
+        return list(read_work(self._events_store, c.org_id, c.project_id, c.run_id))
+
+    # --- Threads and sub-agents -------------------------------------------------------------------
+
+    def bind(self, functions: T) -> T:
+        """Make a function belong to this run wherever it is called, such as in a thread pool. Also
+        takes a dict, list or tuple of functions."""
+        bound: Any
+        if isinstance(functions, Mapping):
+            bound = {name: self.bind(function) for name, function in functions.items()}
+        elif isinstance(functions, (list, tuple)):
+            bound = type(functions)([self.bind(function) for function in functions])
+        else:
+            bound = self._bind(functions)
+        return bound
+
+    def _bind(self, function: Any) -> Any:
+        if inspect.iscoroutinefunction(function):
+
+            @functools.wraps(function)
+            async def inside(*args: Any, **kwargs: Any) -> Any:
+                token = _active.set(self)
+                try:
+                    return await function(*args, **kwargs)
+                finally:
+                    _reset(_active, token)
+
+        else:
+
+            @functools.wraps(function)
+            def inside(*args: Any, **kwargs: Any) -> Any:
+                token = _active.set(self)
+                try:
+                    return function(*args, **kwargs)
+                finally:
+                    _reset(_active, token)
+
+        return inside
+
+    def delegate(self, agent: str, *, run_id: str | None = None) -> Handoff:
+        """Record that this run starts a sub-agent. The sub-agent uses `armor.run(handoff=...)`.
+
+        In the same process you do not need this: `armor.run()` inside a run does it."""
+        handoff = self._handoff(run_id)
+        with self._read_lock:
+            self._handed_on = True  # nobody here sees when the other process writes
+        self._delegated(handoff.run_id, agent)
+        return handoff
+
+    def _delegated(self, child_run_id: str, agent: str) -> None:
+        self._note(lambda: Delegation(child_run_id, agent, _call_id.get()))
+
+    def _handoff(self, run_id: str | None) -> Handoff:
+        c = self.context
+        return Handoff(
+            c.org_id,
+            c.project_id,
+            new_id("run") if run_id is None else run_id,
+            parent_run_id=c.run_id,
+            root_run_id=c.root_run_id or c.run_id,
+            mode=c.mode,
+            task_id=c.task_id,
+            requests=c.requests,
+        )
+
+    # --- For the wrapped tools --------------------------------------------------------------------
+
+    def _announce(self, tool: Tool, call_id: str, execution: Execution) -> None:
+        self._calls(tool.definition.name)
+        about = _about.get()
+        if about is not None:
+            if about.model_call_id is not None:
+                self._call_ids[about.model_call_id] = call_id
+            execution.model_call_id = about.model_call_id
+            execution.retry_of = self._call_ids.get(about.retry_of or "")
+            execution.fallback_for = self._call_ids.get(about.fallback_for or "")
+        with self._read_lock:  # the definition is on record before any thread calls the tool
+            if tool.definition not in self._defined.setdefault(tool.definition.name, []):
+                self._defined[tool.definition.name].append(tool.definition)
+                self._tools[tool.definition.name] = tool
+                self._log.record(ToolAdded(tool.definition))
+
+    def _note(self, make: Callable[[], Body]) -> None:
+        if self._state == "ended":
+            logger.warning(
+                "Something was recorded for run %s after its end. It cannot be judged now.", self.id
+            )
+        try:
+            body = make()
+        except Exception as exc:  # noqa: BLE001 - a wrong token count must not stop the agent
+            self._log.lose(exc)
+        else:
+            self._log.record(body)
+
+
+class OneCall:
+    """One call: which call this is, for sub-agents, and the end of a run that is only this call."""
+
+    __slots__ = ("_call", "_own", "_run", "_tokens")
+
+    def __init__(self, run: Run, call: Invocation, own: bool) -> None:
+        self._run, self._call, self._own = run, call, own
+
+    def __enter__(self) -> tuple[Run, Invocation]:
+        # What the program said is about this call, and not about those that the tool makes itself.
+        self._tokens = _call_id.set(self._call.call_id), _about.set(None)
+        return self._run, self._call
+
+    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
+        _reset(_call_id, self._tokens[0])
+        _reset(_about, self._tokens[1])
+        if self._own:
+            outcome, code = _outcome(error)
+            self._run._log.end(outcome, f"one call outside a run {code}".strip())
+
+
+def _without_secrets(context: RunContext, tools: tuple[ToolDef, ...]) -> RunContext:
+    """For storage. A request repeats the arguments of its tool, so the same fields are taken out."""
+    if context.requests is None:
+        return context
+    redact = {tool.name: tool.redact for tool in tools}
+    requests = tuple(
+        replace(request, fields=payload(request.fields, redact.get(request.tool, ())).value or {})
+        for request in context.requests
+    )
+    return replace(context, requests=requests)
+
+
+def _outcome(error: BaseException | None) -> tuple[RunOutcome, str]:
+    if error is None:
+        return RunOutcome.COMPLETED, ""
+    outcome = RunOutcome.FAILED if isinstance(error, Exception) else RunOutcome.CANCELLED
+    return outcome, type(error).__name__
+
+
+def _reset(variable: ContextVar[Any], token: Token[Any]) -> None:
+    try:
+        variable.reset(token)
+    except ValueError:  # it ends in another context than it started in, which has its own value
+        pass
+
+
+def new_id(kind: str) -> str:
+    """A call id is unique in its run, a run id everywhere."""
+    text = uuid.uuid4().hex
+    return f"{kind}-{text if kind == 'run' else text[:16]}"
+
+
+def _shield(actions: ActionStore, log: StoredRunLog) -> Layer:
+    from plotarmor.shield import Shield
+
+    return Shield(actions, log)
+
+
+def _faults(plan: FaultPlan, log: StoredRunLog) -> Layer:
+    from plotarmor.faults import FaultLayer
+
+    return FaultLayer(plan, log)

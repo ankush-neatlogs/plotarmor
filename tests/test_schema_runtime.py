@@ -7,8 +7,11 @@ from dataclasses import replace
 from typing import Any
 
 from plotarmor import schema as s
+from plotarmor.interfaces import check_scope
+from plotarmor.schema.__main__ import PUBLISHED
 from plotarmor.schema.jsonschema import mismatches, unsupported
 from tests.test_chain import REFUND, context
+from tests.test_contracts import valid
 
 
 def action(arguments: dict[str, Any], **changes: Any) -> s.ExternalAction:
@@ -131,10 +134,69 @@ class PayloadTest(unittest.TestCase):
     def test_says_what_is_missing(self) -> None:
         payload = s.Payload.of({"order": {"email": "a@example.com", "id": 1}}, redact=("email",))
         self.assertEqual((payload.value, payload.removed), ({"order": {"id": 1}}, ("order.email",)))
+        self.assertEqual([payload.has(path) for path in ("order.id", "order", "")], [True, False, False])
         self.assertIs(s.Payload.of(object()).state, s.PayloadState.NOT_JSON)
         large = s.Payload.of("x" * 300_000)
-        self.assertEqual((large.state, large.value), (s.PayloadState.TOO_LARGE, None))
+        self.assertEqual((large.state, large.value, large.has()), (s.PayloadState.TOO_LARGE, None, False))
         self.assertIsNotNone(large.sha256)
+
+    def test_stores_what_it_can_and_names_the_rest(self) -> None:
+        value = {"id": 2**53, "ok": 1, "db": object(), "rows": list(range(1_001)), "x": [float("nan"), 2]}
+        payload = s.Payload.of(value | {"secret": 1}, redact=("secret",))
+        self.assertIs(payload.state, s.PayloadState.PARTIAL)
+        self.assertEqual(payload.removed, ("secret", "id", "db", "rows.1000", "x.0"))
+        self.assertEqual(payload.value, {"ok": 1, "rows": list(range(1_000)), "x": [None, 2]})
+        there = {path for path in ("ok", "rows.999", "x.1") if payload.has(path)}
+        self.assertEqual(there, {"ok", "rows.999", "x.1"})
+        gone = [payload.has(path) for path in ("", "id", "rows", "rows.1000", "rows.1500", "x", "x.0")]
+        self.assertEqual(gone, [False] * 7)
+
+    def test_a_record_cannot_hold_more_than_the_limits(self) -> None:
+        for value in (list(range(1_001)), {"a": [[0] * 1_001]}, 2**53, [-(2**53)], 1e300):
+            with self.subTest(str(value)[:20]), self.assertRaises(s.ContractError):
+                s.Payload(s.PayloadState.COMPLETE, value)
+
+    def test_data_without_an_end_is_refused_quickly(self) -> None:
+        loop: list[Any] = []
+        loop.extend([loop, loop])
+        self.assertIs(s.Payload.of(loop).state, s.PayloadState.NOT_JSON)
+
+    def test_a_value_that_the_source_cut(self) -> None:
+        somewhere = s.Payload.clipped({"a": 1, "b": 2})
+        self.assertEqual((somewhere.state, somewhere.has("a")), (s.PayloadState.CLIPPED, False))
+        known = s.Payload.clipped({"a": 1, "b": "cut he", "c": 3}, ("b",), redact=("c",))
+        self.assertEqual([known.has(name) for name in "abc"], [True, False, False])
+
+
+class ScopeTest(unittest.TestCase):
+    def test_a_record_is_stored_only_for_its_owner(self) -> None:
+        for name in ("passport", "assessment", "certificate", "signed-certificate", "action-receipt",
+                     "claim-receipt", "drift", "economics", "revocation"):  # fmt: skip
+            record = PUBLISHED[name].from_dict(valid(name)[0])  # type: ignore[attr-defined]
+            with self.subTest(name):
+                check_scope("org-demo", "project-demo", record)
+                for scope in (("org-other", "project-demo"), ("org-demo", "project-other")):
+                    with self.assertRaisesRegex(s.ContractError, "another organization or project"):
+                        check_scope(*scope, record)
+
+        result = PUBLISHED["run-result"].from_dict(valid("run-result")[0])  # type: ignore[attr-defined]
+        check_scope(result.scope.org_id, result.scope.project_id, result)
+        with self.assertRaises(s.ContractError):
+            check_scope("org-other", result.scope.project_id, result)
+
+    def test_shared_inputs_have_no_owner_and_all_others_must_name_one(self) -> None:
+        check_scope("org-demo", "project-demo", s.PriceTable.from_dict(valid("price-table")[0]))
+        with self.assertRaises(s.ContractError):
+            check_scope("org-demo", "project-demo", s.Quote(0, 1, "a"))
+
+
+class LaterFieldTest(unittest.TestCase):
+    def test_a_field_that_was_added_later_does_not_change_older_hashes(self) -> None:
+        decision = s.ShieldDecision("call-1", s.Decision.UNPROTECTED, False, "No identity.", ran_as="call-1")
+        self.assertNotIn("ran_in_run", decision.to_dict())
+        linked = replace(decision, ran_in_run="run-1")
+        self.assertEqual(linked.to_dict()["ran_in_run"], "run-1")
+        self.assertEqual(s.ShieldDecision.from_dict(linked.to_dict()), linked)
 
 
 class FaultPlanTest(unittest.TestCase):

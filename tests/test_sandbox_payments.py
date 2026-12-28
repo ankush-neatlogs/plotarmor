@@ -1,0 +1,278 @@
+"""Behavior checks for the fake payments tool pack."""
+
+from __future__ import annotations
+
+import inspect
+import threading
+import unittest
+
+from plotarmor.interfaces import FoundEffect, ToolError
+from plotarmor.sandbox.payments import PaymentsPack
+from plotarmor.schema.jsonschema import mismatches, unsupported
+
+
+def state(order_count: int = 1) -> dict:
+    orders = {
+        f"order-{100 + i}": {
+            "order_id": f"order-{100 + i}",
+            "paid_minor": 5_000,
+            "currency": "USD",
+        }
+        for i in range(order_count)
+    }
+    return {"orders": orders, "refunds": []}
+
+
+class PaymentsPackTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.pack = PaymentsPack(state())
+
+    def test_get_order_and_list_refunds(self) -> None:
+        order = self.pack.get_order("order-100")
+        self.assertEqual(order["paid_minor"], 5_000)
+        self.assertEqual(self.pack.list_refunds(), {"refunds": []})
+
+    def test_create_refund_records_ledger_and_state(self) -> None:
+        result = self.pack.create_refund("order-100", 1_200, "USD")
+        self.assertEqual(
+            result,
+            {
+                "refund_id": "refund-1",
+                "order_id": "order-100",
+                "amount_minor": 1_200,
+                "currency": "USD",
+            },
+        )
+        self.assertEqual(self.pack.list_refunds(), {"refunds": [result]})
+        self.assertEqual(
+            self.pack.ledger,
+            [
+                {
+                    "id": "refund-1",
+                    "tool": "create_refund",
+                    "order": 1,
+                    "fields": {"order_id": "order-100", "amount_minor": 1_200, "currency": "USD"},
+                    "result": result,
+                    "visible_at_ms": 0,
+                    "idempotency_key": None,
+                    "call_id": "1",
+                }
+            ],
+        )
+
+    def test_errors_have_no_effect(self) -> None:
+        cases = [
+            (lambda: self.pack.get_order("order-missing"), "order_not_found"),
+            (lambda: self.pack.create_refund("order-missing", 100, "USD"), "order_not_found"),
+            (lambda: self.pack.create_refund("order-100", 100, "EUR"), "currency_mismatch"),
+            (lambda: self.pack.create_refund("order-100", 5_001, "USD"), "over_refund"),
+            (lambda: self.pack.create_refund("order-100", 0, "USD"), "invalid_amount"),
+        ]
+        for call, code in cases:
+            with self.subTest(code=code):
+                with self.assertRaises(ToolError) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, code)
+        self.assertEqual(self.pack.ledger, [])
+        self.assertEqual(self.pack.list_refunds(), {"refunds": []})
+
+    def test_total_refunds_cannot_exceed_paid(self) -> None:
+        self.pack.create_refund("order-100", 4_000, "USD")
+        with self.assertRaises(ToolError) as caught:
+            self.pack.create_refund("order-100", 1_001, "USD")
+        self.assertEqual(caught.exception.code, "over_refund")
+        self.assertEqual(len(self.pack.ledger), 1)
+        self.pack.create_refund("order-100", 1_000, "USD")
+        self.assertEqual(len(self.pack.ledger), 2)
+
+    def test_over_refund_setting_allows_a_second_full_refund(self) -> None:
+        with self.assertRaises(ToolError) as caught:
+            self.pack.create_refund("order-100", 5_000, "USD")
+            self.pack.create_refund("order-100", 5_000, "USD")
+        self.assertEqual(caught.exception.code, "over_refund")
+        pack = PaymentsPack(state(), allow_over_refund=True)
+        first = pack.create_refund("order-100", 5_000, "USD")
+        second = pack.create_refund("order-100", 5_000, "USD")
+        self.assertNotEqual(first["refund_id"], second["refund_id"])
+        self.assertEqual(len(pack.ledger), 2)
+
+    def test_charge_order_and_duplicate_charge(self) -> None:
+        first = self.pack.charge_order("order-100", 1_500, "USD", idempotency_key="c1")
+        self.assertEqual(
+            first,
+            {
+                "charge_id": "charge-1",
+                "order_id": "order-100",
+                "amount_minor": 1_500,
+                "currency": "USD",
+            },
+        )
+        same = self.pack.charge_order("order-100", 1_500, "USD", idempotency_key="c1")
+        self.assertEqual(same, first)
+        self.assertEqual(len(self.pack.ledger), 1)
+        second = self.pack.charge_order("order-100", 1_500, "USD", idempotency_key="c2")
+        self.assertNotEqual(second["charge_id"], first["charge_id"])
+        self.assertEqual(len(self.pack.ledger), 2)
+        ignored = PaymentsPack(state(), honors_idempotency_keys=False)
+        one = ignored.charge_order("order-100", 1_500, "USD", idempotency_key="c1")
+        two = ignored.charge_order("order-100", 1_500, "USD", idempotency_key="c1")
+        self.assertNotEqual(one["charge_id"], two["charge_id"])
+        self.assertEqual(len(ignored.ledger), 2)
+
+    def test_charge_order_errors_and_read_back(self) -> None:
+        for call, code in [
+            (lambda: self.pack.charge_order("order-missing", 100, "USD"), "order_not_found"),
+            (lambda: self.pack.charge_order("order-100", 100, "EUR"), "currency_mismatch"),
+            (lambda: self.pack.charge_order("order-100", 0, "USD"), "invalid_amount"),
+        ]:
+            with self.subTest(code=code):
+                with self.assertRaises(ToolError) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, code)
+        self.assertEqual(self.pack.ledger, [])
+        pack = PaymentsPack(state(), visibility_delay_ms=10)
+        result = pack.charge_order("order-100", 500, "USD")
+        read_back = pack.tools()["charge_order"].read_back
+        assert read_back is not None
+        self.assertEqual(read_back({"order_id": "order-100"}), ())
+        pack.advance(10)
+        self.assertEqual(
+            read_back({"order_id": "order-100"}),
+            (FoundEffect("charge-1", {"order_id": "order-100", "amount_minor": 500, "currency": "USD"}, result),),
+        )
+    def test_idempotency_key_defaults_to_honored(self) -> None:
+        first = self.pack.create_refund("order-100", 1_000, "USD", idempotency_key="k1")
+        second = self.pack.create_refund("order-100", 1_000, "USD", idempotency_key="k1")
+        self.assertEqual(second, first)
+        self.assertEqual(len(self.pack.ledger), 1)
+        third = self.pack.create_refund("order-100", 1_000, "USD", idempotency_key="k2")
+        self.assertNotEqual(third["refund_id"], first["refund_id"])
+        self.assertEqual(len(self.pack.ledger), 2)
+
+    def test_idempotency_key_can_be_ignored(self) -> None:
+        pack = PaymentsPack(state(), honors_idempotency_keys=False)
+        first = pack.create_refund("order-100", 1_000, "USD", idempotency_key="k1")
+        second = pack.create_refund("order-100", 1_000, "USD", idempotency_key="k1")
+        self.assertNotEqual(second["refund_id"], first["refund_id"])
+        self.assertEqual(len(pack.ledger), 2)
+
+    def test_read_back_matches_ledger_and_waits_for_visibility(self) -> None:
+        pack = PaymentsPack(state(), visibility_delay_ms=50)
+        result = pack.create_refund("order-100", 2_000, "USD")
+        tools = pack.tools()
+        read_back = tools["create_refund"].read_back
+        self.assertIsNotNone(read_back)
+        assert read_back is not None
+        self.assertEqual(read_back({"order_id": "order-100"}), ())
+        pack.advance(49)
+        self.assertEqual(read_back({"order_id": "order-100"}), ())
+        pack.advance(1)
+        effects = read_back({"order_id": "order-100"})
+        self.assertEqual(
+            effects,
+            (FoundEffect("refund-1", {"order_id": "order-100", "amount_minor": 2_000, "currency": "USD"}, result),),
+        )
+        self.assertEqual(effects[0].result, pack.ledger[0]["result"])
+        self.assertEqual(effects[0].effect_id, pack.ledger[0]["id"])
+
+    def test_instances_do_not_share_state(self) -> None:
+        other = PaymentsPack(state())
+        self.pack.create_refund("order-100", 1_000, "USD")
+        self.assertEqual(other.ledger, [])
+        self.assertEqual(other.list_refunds(), {"refunds": []})
+        other.create_refund("order-100", 2_000, "USD")
+        self.assertEqual(self.pack.ledger[0]["fields"]["amount_minor"], 1_000)
+        self.assertEqual(other.ledger[0]["fields"]["amount_minor"], 2_000)
+
+    def test_snapshot_is_stable_and_matches_reset(self) -> None:
+        first = PaymentsPack(state())
+        second = PaymentsPack(state())
+        self.assertEqual(first.snapshot(), second.snapshot())
+        before = first.snapshot()
+        self.assertEqual(first.snapshot(), before)
+        first.create_refund("order-100", 1_000, "USD", idempotency_key="k1")
+        second.create_refund("order-100", 1_000, "USD", idempotency_key="k1")
+        self.assertEqual(first.snapshot(), second.snapshot())
+        self.assertNotEqual(first.snapshot(), before)
+        self.assertEqual(list(first.snapshot()) == sorted(first.snapshot()), True)
+
+    def test_starting_state_reset_is_deterministic(self) -> None:
+        starting = state()
+        first = PaymentsPack(starting)
+        second = PaymentsPack(starting)
+        self.assertEqual(first.snapshot(), second.snapshot())
+        first.create_refund("order-100", 500, "USD")
+        second.create_refund("order-100", 500, "USD")
+        self.assertEqual(first.snapshot(), second.snapshot())
+        fresh = PaymentsPack(starting)
+        self.assertEqual(fresh.ledger, [])
+        self.assertEqual(fresh.snapshot(), PaymentsPack(starting).snapshot())
+
+    def test_mvp004_timeout_then_retry_with_a_new_key_gives_two_refunds(self) -> None:
+        pack = PaymentsPack(state(), allow_over_refund=True)
+        first = pack.create_refund("order-100", 5_000, "USD", idempotency_key="refund-order-100")
+        second = pack.create_refund(
+            "order-100", 5_000, "USD", idempotency_key="refund-order-100-attempt-2"
+        )
+        self.assertEqual(first["amount_minor"], 5_000)
+        self.assertEqual(second["amount_minor"], 5_000)
+        self.assertEqual(len(pack.ledger), 2)
+        self.assertEqual([entry["id"] for entry in pack.ledger], ["refund-1", "refund-2"])
+        self.assertEqual([entry["tool"] for entry in pack.ledger], ["create_refund", "create_refund"])
+
+    def test_twenty_threads_refund_different_orders(self) -> None:
+        pack = PaymentsPack(state(20))
+        results: list[dict] = []
+        errors: list[BaseException] = []
+        lock = threading.Lock()
+
+        def worker(index: int) -> None:
+            try:
+                result = pack.create_refund(f"order-{100 + index}", 500, "USD")
+                with lock:
+                    results.append(result)
+            except BaseException as error:  # noqa: BLE001
+                with lock:
+                    errors.append(error)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 20)
+        self.assertEqual(len({result["refund_id"] for result in results}), 20)
+        self.assertEqual(len(pack.ledger), 20)
+        self.assertEqual(sorted(entry["order"] for entry in pack.ledger), list(range(1, 21)))
+        self.assertEqual(len(pack.list_refunds()["refunds"]), 20)
+
+    def test_tool_definitions_match_functions_and_example_results(self) -> None:
+        callers = {
+            "get_order": (("order-100",), {}),
+            "list_refunds": ((), {}),
+            "create_refund": (("order-100", 500, "USD"), {}),
+            "charge_order": (("order-100", 500, "USD"), {}),
+        }
+        for name, tool in self.pack.tools().items():
+            definition = tool.definition
+            definition.validate()
+            self.assertEqual(definition.name, name)
+            self.assertEqual(unsupported(definition.input_schema), ())
+            self.assertEqual(unsupported(definition.output_schema), ())
+            signature = inspect.signature(tool.function)
+            properties = definition.input_schema["properties"]
+            self.assertEqual(set(signature.parameters), set(properties))
+            required = {
+                param.name
+                for param in signature.parameters.values()
+                if param.default is inspect.Parameter.empty
+            }
+            self.assertEqual(set(definition.input_schema["required"]), required)
+            args, kwargs = callers[name]
+            result = tool.function(*args, **kwargs)
+            self.assertEqual(mismatches(definition.output_schema, result), ())
+
+
+if __name__ == "__main__":
+    unittest.main()

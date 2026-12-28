@@ -1,0 +1,25 @@
+{
+  "schema_version": "plotarmor.price-schedule/v1",
+  "tables": [
+    {
+      "applies_from": "2026-01-01",
+      "version": "synthetic-2026-01-01",
+      "models": {
+        "synthetic-model-small": {
+          "input": 1000000,
+          "output": 2000000,
+          "cached_input": 100000
+        },
+        "synthetic-model-large": {
+          "input": 3000000,
+          "output": 15000000
+        }
+      },
+      "tool_call_microusd": {
+        "create_refund": 500,
+        "synthetic_tool": 250
+      },
+      "schema_version": "plotarmor.prices/v1"
+    }
+  ]
+}
