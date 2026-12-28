@@ -139,8 +139,13 @@ Stop the agents before you copy or move the file, or copy it with `sqlite3 actio
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -p "test_shield*.py"     # about 30 seconds, ends with OK
-.venv/bin/python -m tests.test_shield_model 0 2000000                    # 2,000,000 random scenarios
-.venv/bin/python -m tests.test_shield_crash 1000                         # 1,000 processes killed with SIGKILL
+```
+
+This runs 5,000 random scenarios and kills real processes at every step. Two commands do more of the same. They are heavy, so run them alone:
+
+```sh
+.venv/bin/python -m tests.test_shield_model 5000 50000                   # other scenarios, on 4 cores
+.venv/bin/python -m tests.test_shield_crash 100                          # more processes killed at random moments
 ```
 
 A new `ActionStore` must pass `ActionStoreConformance` in [tests/action_store.py](../tests/action_store.py).
