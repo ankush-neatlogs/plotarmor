@@ -122,7 +122,7 @@ class Facts:
     agent_calls: tuple[AgentCall, ...]
     sandbox_calls: tuple[SandboxCall, ...]
     effects: tuple[Effect, ...]  # one for each receiver of a write that has several
-    wrote: frozenset[tuple[str, int]]  # the calls (pack, number) to which the packs' ledgers give an effect
+    written: tuple[Effect, ...]  # the effects as the packs' ledgers have them, one for each write
     final_seq: int | None
     status: str | None
     message: str | None
@@ -170,6 +170,18 @@ class Facts:
                 continue
             found.append(effect)
         return tuple(found)
+
+    def agent_call_of(self, effect: Effect) -> AgentCall | None:
+        """The call of the agent during which the write was made."""
+        return next((call for call in self.agent_calls if (effect.pack, effect.call) in call.ran), None)
+
+    def in_one_call(self, effect: Effect) -> bool:
+        """Whether the agent's one call made this write more than once: the tool ran twice below
+        everything that sits between the agent and the tool."""
+        wanted, call = self.wanted_by(effect.tool, effect.fields), self.agent_call_of(effect)
+        if wanted is None or call is None:
+            return False
+        return len([e for e in self.effects_of(wanted) if (e.pack, e.call) in call.ran]) > 1
 
     def sandbox_call(self, pack: str, number: int) -> SandboxCall | None:
         return next((c for c in self.sandbox_calls if c.pack == pack and c.number == number), None)
@@ -272,8 +284,8 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
     except (KeyError, TypeError, AttributeError) as error:
         problems.append(f"An entry of the ledger does not have its form ({type(error).__name__}: {error}).")
         tools, before, after, agent_calls, sandbox_calls, effects, quotes = {}, {}, {}, (), (), (), ()
-    wrote = frozenset((effect.pack, effect.call) for effect in effects if effect.call is not None)
-    effects = tuple(unit for effect in effects for unit in _units(effect, after))
+    written = effects
+    effects = tuple(unit for effect in written for unit in _units(effect, after))
 
     for pack in scenario.initial_state:
         for name, states in (("before", before), ("after", after)):
@@ -290,7 +302,7 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
         agent_calls,
         sandbox_calls,
         effects,
-        wrote,
+        written,
         None if final is None else final["seq"],
         None if final is None else final.get("status"),
         None if final is None else final.get("message"),

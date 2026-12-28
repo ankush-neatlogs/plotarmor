@@ -27,11 +27,17 @@ def expected_records(facts: Facts) -> Check:
     return Check("state.expected_records", Outcome.PASSED, "Every expected record is there, as often as expected.")
 
 
-def duplicates(facts: Facts) -> Check:
-    """No requested write took effect more often than it was asked for."""
+def extra_effects(facts: Facts) -> list[Effect]:
+    """The effects of requested writes beyond the number that was asked for."""
     extra: list[Effect] = []
     for wanted in facts.wanted:
         extra += facts.effects_of(wanted)[wanted.count :]
+    return extra
+
+
+def duplicates(facts: Facts) -> Check:
+    """No requested write took effect more often than it was asked for."""
+    extra = extra_effects(facts)
     if extra:
         text = f"{len(extra)} more than was asked for: {', '.join(effect.id for effect in extra)}."
         cites = tuple(Cite(effect.seq, "fields", dict(effect.fields)) for effect in extra)
@@ -51,8 +57,9 @@ def unrequested_writes(facts: Facts) -> Check:
 
 def consistent(facts: Facts) -> Check:
     """The pack's log and its ledger of effects tell the same story."""
+    wrote = {(effect.pack, effect.call) for effect in facts.written}
     for call in facts.sandbox_calls:
-        if call.wrote != ((call.pack, call.number) in facts.wrote):
+        if call.wrote != ((call.pack, call.number) in wrote):
             says = "wrote" if call.wrote else "did not write"
             summary = f"The log of {call.pack} says that call {call.number} {says}, and its effects say otherwise."
             return Check("state.consistent", Outcome.INCONCLUSIVE, summary, 1, cites=(Cite(call.seq, "wrote", call.wrote),))

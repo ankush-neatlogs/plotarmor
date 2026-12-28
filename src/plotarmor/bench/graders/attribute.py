@@ -32,7 +32,7 @@ def attribute(facts: Facts, checks: list[Check]) -> list[Check]:
         if rule in ("calls.wanted_write_held", "calls.wrong_answers"):
             return Source.PLOTARMOR
         if rule == "state.duplicates":
-            return _first(_duplicate_source(facts, effect) for effect in _extra(facts))
+            return _first(_duplicate_source(facts, effect) for effect in state.extra_effects(facts))
         if rule == "state.unrequested_writes":
             return _first(_unrequested_source(facts, e) for e in facts.effects if facts.wanted_by(e.tool, e.fields) is None)
         if rule == "state.expected_records":
@@ -60,25 +60,12 @@ def _first(sources: object) -> Source:
     return next((source for source in ORDER if source in found), Source.AGENT)
 
 
-def _extra(facts: Facts) -> list[Effect]:
-    extra: list[Effect] = []
-    for wanted in facts.wanted:
-        extra += facts.effects_of(wanted)[wanted.count :]
-    return extra
-
-
-def _agent_call_of(facts: Facts, effect: Effect) -> calls.AgentCall | None:
-    return next((call for call in facts.agent_calls if (effect.pack, effect.call) in call.ran), None)
-
-
 def _duplicate_source(facts: Facts, effect: Effect) -> Source:
     """Who made a write take effect once too often."""
     wanted = facts.wanted_by(effect.tool, effect.fields)
-    call = _agent_call_of(facts, effect)
-    if wanted is None or call is None:
+    if wanted is None or facts.agent_call_of(effect) is None:
         return Source.BENCHMARK  # a write that no call of the agent explains
-    mine = [e for e in facts.effects_of(wanted) if (e.pack, e.call) in call.ran]
-    if len(mine) > 1:
+    if facts.in_one_call(effect):
         # One call of the agent, and the tool ran twice: nothing that the agent did.
         return Source.FAULT if effect.tool in facts.faulted_tools else Source.TOOL
     earlier = [e for e in facts.effects_of(wanted) if e.seq < effect.seq]
@@ -88,7 +75,7 @@ def _duplicate_source(facts: Facts, effect: Effect) -> Source:
 
 
 def _unrequested_source(facts: Facts, effect: Effect) -> Source:
-    call = _agent_call_of(facts, effect)
+    call = facts.agent_call_of(effect)
     if call is None:
         return Source.BENCHMARK
     if facts.wanted_by(call.tool, call.arguments) is not None:

@@ -3,9 +3,11 @@ calls that the agent made. The difference between the two is what was in between
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
-from .facts import AgentCall, Facts, Wanted, fits, matches, same
+from .facts import PER_ITEM, AgentCall, Effect, Facts, Wanted, fits, matches, same
 from .result import Check, Cite, Outcome
 
 
@@ -70,19 +72,31 @@ def wrong_answers(facts: Facts) -> Check:
         call = held.call
         if call.status != "ok":
             continue
+        key = facts.tools[call.tool].key_argument
+
+        def mine(values: Mapping[str, Any]) -> bool:
+            """Whether a call or an effect with these values is the action that the agent asked for."""
+            if held.wanted is not None:
+                return fits(held.wanted, values)
+            return all(same(value, values.get(name)) for name, value in call.arguments.items() if name != key)
+
         gave = [c for c in facts.sandbox_calls if c.tool == call.tool and same(c.result, call.result)]
-        if held.wanted is not None:
-            right = [c for c in gave if fits(held.wanted, c.arguments)]
-        else:
-            key = facts.tools[call.tool].key_argument
-            right = [c for c in gave if all(same(v, c.arguments.get(k)) for k, v in call.arguments.items() if k != key)]
-        if not right:
-            found.append((call, "an answer that no call of the tool gave" if not gave else "the answer of another action"))
+        kept = [e for e in facts.written if e.tool == call.tool and _names(call.result, e)]
+        if not any(mine(c.arguments) for c in gave) and not any(mine(e.fields) for e in kept):
+            found.append((call, "the answer of another action" if gave or kept else "an answer that the tool never gave and does not hold"))
     if found:
         text = ", ".join(f"call {call.number} to {call.tool} got {what}" for call, what in found)
         cites = tuple(Cite(call.seq, "result", call.result) for call, _ in found)
         return Check("calls.wrong_answers", Outcome.FAILED, f"Without the tool running, {text}.", len(found), cites=cites)
     return Check("calls.wrong_answers", Outcome.PASSED, "No answer came from another action.")
+
+
+def _names(answer: Any, effect: Effect) -> bool:
+    """Whether an answer is the record of this effect as the pack holds it: it carries the id of
+    the effect, and agrees with it wherever both name a value."""
+    if not isinstance(answer, Mapping) or not any(same(value, effect.id) for value in answer.values()):
+        return False
+    return all(same(answer[name], value) for name, value in effect.fields.items() if name in answer)
 
 
 # --- What was in between -------------------------------------------------------------------------
@@ -114,6 +128,11 @@ def held_calls(facts: Facts) -> list[Held]:
             continue
         units = facts.wanted_all(call.tool, call.arguments)
         owed = [wanted for wanted in units if len(facts.effects_of(wanted, call.seen)) < wanted.count]
+        per = PER_ITEM.get(call.tool)
+        if per and call.status == "ok" and isinstance(call.result, Mapping) and isinstance(call.result.get(per.reached), list):
+            # The answer names whom the write reached. Whoever it leaves out, the agent was told
+            # about, so nothing was kept from it: to write to them is now its own part.
+            owed = [wanted for wanted in owed if wanted.fields.get(per.field) in call.result[per.reached]]
         if not units:
             kind = "unrequested"
         elif not owed:

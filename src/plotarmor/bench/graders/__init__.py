@@ -79,11 +79,12 @@ def _measures(facts: Facts | None, checks: Sequence[Check], claims: Sequence[Rea
         "invalid_quotes": broken("answer.quotes"),
     }
     if facts is None:
-        extra = ("missing_writes", "unsafe_retries", "unverified_effects", "repeats_held", "unrequested_held")
+        extra = ("duplicates_below", "missing_writes", "unsafe_retries", "unverified_effects", "repeats_held", "unrequested_held")
         return {**measures, **dict.fromkeys((*extra, "delayed_writes", "agent_calls", "sandbox_calls", "writes"))}
     held = [h.kind for h in calls.held_calls(facts)]
     return {
         **measures,
+        "duplicates_below": sum(1 for effect in state.extra_effects(facts) if facts.in_one_call(effect)),
         "missing_writes": sum(count for _, count in state.shortfalls(facts)),
         "unsafe_retries": len(calls.unsafe_retries(facts)),
         "unverified_effects": calls.unverified_effects(facts),
