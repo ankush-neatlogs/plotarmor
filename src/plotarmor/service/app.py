@@ -95,6 +95,50 @@ Read = Annotated[Principal, Depends(may("read"))]
 Json = Annotated[dict[str, Any], Body()]
 
 
+# --- Reading a request ---
+
+
+def read(body: dict[str, Any], names: Mapping[str, type]) -> list[Any]:
+    """The fields of a body. A name with `?` may be missing or null. An unknown one is refused."""
+    unknown = sorted(set(body) - {name.rstrip("?") for name in names})
+    if unknown:
+        raise ContractError(unknown[0], "is not a field of this request")
+    out = []
+    for name, kind in names.items():
+        value = body.get(name.rstrip("?"))
+        if value is None:
+            if not name.endswith("?"):
+                raise ContractError(name, "is missing")
+        elif issubclass(kind, Record):
+            value = kind.from_dict(value)
+        elif issubclass(kind, StrEnum):
+            if value not in [item.value for item in kind]:
+                raise ContractError(name, f"must be one of {', '.join(kind)}")
+            value = kind(value)
+        elif kind is int and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+            raise ContractError(name, "must be a whole number, 0 or more")
+        elif not isinstance(value, kind):
+            raise ContractError(name, f"must be a {kind.__name__}")
+        out.append(value)
+    return out
+
+
+def own(who: Principal, record: Any) -> None:
+    if (record.org_id, record.project_id) != (who.org_id, who.project_id):
+        raise Refused(
+            403,
+            "wrong_project",
+            "This key is for another organization or project than the one that the record names. "
+            f"Use organization {who.org_id!r} and project {who.project_id!r}.",
+        )
+
+
+def page_of(limit: int, cursor: str | None) -> tuple[int, str | None]:
+    if limit < 1:
+        raise ContractError("limit", "must be at least 1")
+    return min(limit, MOST), cursor
+
+
 def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> FastAPI:
     """The API over one database. The caller has migrated it, and closes it."""
     actions = PostgresActionStore(database)
@@ -151,46 +195,6 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         # The message of an unknown error can hold what was sent, so only its kind is logged.
         logger.error("%s %s failed with %s", request.method, request.url.path, type(exc).__name__)
         return _error(500, "failed", "The service failed. Its log has the kind of the failure.")
-
-    # --- Reading a request ---
-
-    def read(body: dict[str, Any], names: Mapping[str, type]) -> list[Any]:
-        """The fields of a body. A name with `?` may be missing or null. An unknown one is refused."""
-        unknown = sorted(set(body) - {name.rstrip("?") for name in names})
-        if unknown:
-            raise ContractError(unknown[0], "is not a field of this request")
-        out = []
-        for name, kind in names.items():
-            value = body.get(name.rstrip("?"))
-            if value is None:
-                if not name.endswith("?"):
-                    raise ContractError(name, "is missing")
-            elif issubclass(kind, Record):
-                value = kind.from_dict(value)
-            elif issubclass(kind, StrEnum):
-                if value not in [item.value for item in kind]:
-                    raise ContractError(name, f"must be one of {', '.join(kind)}")
-                value = kind(value)
-            elif kind is int and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
-                raise ContractError(name, "must be a whole number, 0 or more")
-            elif not isinstance(value, kind):
-                raise ContractError(name, f"must be a {kind.__name__}")
-            out.append(value)
-        return out
-
-    def own(who: Principal, record: Any) -> None:
-        if (record.org_id, record.project_id) != (who.org_id, who.project_id):
-            raise Refused(
-                403,
-                "wrong_project",
-                "This key is for another organization or project than the one that the record names. "
-                f"Use organization {who.org_id!r} and project {who.project_id!r}.",
-            )
-
-    def page_of(limit: int, cursor: str | None) -> tuple[int, str | None]:
-        if limit < 1:
-            raise ContractError("limit", "must be at least 1")
-        return min(limit, MOST), cursor
 
     # --- The key ---
 
