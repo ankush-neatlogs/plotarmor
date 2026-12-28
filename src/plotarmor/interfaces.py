@@ -28,6 +28,7 @@ from plotarmor.schema import (
     RunContext,
     SandboxCall,
     Scenario,
+    Settlement,
     ToolDef,
     UnverifiedCertificate,
 )
@@ -202,13 +203,13 @@ class ActionStore(Protocol):
         are fewer live slots than `action.allowed` and fewer with this content than
         `action.allowed_same`. The first row that applies wins:
 
-        1. a slot is `failed`, and a new write is permitted: RUN in that slot, with the next attempt
-           number;
+        1. a new write is permitted: RUN in a `failed` slot, with the next attempt number, or else in a
+           new slot;
         2. a slot with this content is `uncertain`, or `claimed` and past settles_at_ms: RESOLVE;
-        3. a new write is permitted: RUN in a new slot;
-        4. a slot with this content is `claimed`: WAIT;
-        5. a slot with this content is `done`: REPLAY, with the one that finished last;
-        6. otherwise CONFLICT.
+        3. a slot with this content is `claimed`: WAIT;
+        4. a slot with this content is `done`: REPLAY, with the one that finished last, and rather one
+           that a read-back confirmed, because the agent may not have seen its result yet;
+        5. otherwise CONFLICT, with the live slot that was made last.
         """
 
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
@@ -226,6 +227,7 @@ class ActionStore(Protocol):
         extra_effect_ids: tuple[str, ...] = (),
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
+        settlement: Settlement | None = None,
     ) -> bool:
         """End the attempt of `record`, which is claimed or uncertain. `settles_at_ms` can move the
         settle time of the attempt to later, and never to earlier. False, with no change, if the stored
@@ -234,10 +236,13 @@ class ActionStore(Protocol):
         One effect never belongs to two slots with the same `target_key`. If another slot has
         `effect_id`:
 
-        - confirmed by read-back, this one is not finished: False;
+        - confirmed by read-back or by a person, this one is not finished: False;
         - confirmed by the tool's own answer, it takes the effect from a slot that has it by read-back,
-          and that slot is `uncertain` again. If the other slot has it by an answer too, the write had
-          no effect of its own, and this slot is done without an `effect_id`.
+          and that slot is `uncertain` again. If the other slot has it by an answer too, or had it before
+          `attempt.at_ms` of this one, this slot is done without an `effect_id`.
+
+        With `settlement` a person ends it, as done or as failed. Raises ValueError if the attempt is not
+        past its settle time. The settlement is added to those of the slot, which stay for good.
         """
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:

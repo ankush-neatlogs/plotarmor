@@ -1,0 +1,192 @@
+"""What the agent reads when a write is refused.
+
+An agent tells its customer what it reads here. So each text says first what is known about the thing
+itself, done or in doubt, and only then that this call did not run and why. Otherwise an agent that was
+refused says "I could not refund it" about a refund that was made.
+
+The texts hold values that the agent, or another one at the same work, has sent. They go to the agent
+and with its result into the record, so they never hold a field that the owner keeps out of it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
+from plotarmor.interfaces import FoundEffect
+from plotarmor.schema import ActionRecord, ActionState, Decision, ExternalAction, ToolDef
+from plotarmor.schema.action import normal
+
+# Wider than the names that the recorder takes out, because an earlier value is not among the arguments
+# of this call, and the recorder could not find it in the text.
+_PRIVATE = re.compile("pass|secret|token|key|auth|credential|cookie", re.IGNORECASE)
+_LONGEST = 60  # characters of a value. A longer one, such as the body of an email, does not help here
+_MOST = 5  # records that are named one by one
+
+
+_Earlier = tuple[ActionRecord, Mapping[str, Any]]  # a slot, and what is known of its content
+
+
+def refusal(
+    decision: Decision,
+    action: ExternalAction,
+    tool: ToolDef,
+    slots: Iterable[ActionRecord],
+    found: Sequence[FoundEffect] | None,
+) -> str:
+    """`slots` are those of this action, as far as they are known now."""
+    live = [slot for slot in slots if slot.state is not ActionState.FAILED]
+    earlier = [(slot, _content(action, slot, found)) for slot in live]
+    thing = _identity(action, tool)
+    known = _known(f"{tool.name} for {thing}", tool, earlier)
+    if any(slot.state is ActionState.DONE for slot in live):
+        known += _rest(action, tool, thing, earlier, found)
+    return " ".join([*known, *_why(decision, action, tool, thing, earlier, found is not None)])
+
+
+def write_name(slot: ActionRecord) -> str:
+    """How a person names a write to `plotarmor settle`."""
+    return f"{slot.action_key[:12]}/{slot.slot}"
+
+
+def not_checked(action: ExternalAction | None, tool: ToolDef) -> str:
+    """PlotArmor failed before the write."""
+    what = f"{tool.name} for {_identity(action, tool)}" if action else tool.name
+    return (
+        f"Nobody knows yet whether an earlier call has done {what}, because PlotArmor could not check it. "
+        "This call did not run and wrote nothing. Do not tell anyone that it was done or that it was not, "
+        "and do not try again. Ask a person."
+    )
+
+
+def _known(what: str, tool: ToolDef, earlier: list[_Earlier]) -> list[str]:
+    done = [(slot, content) for slot, content in earlier if slot.state is ActionState.DONE]
+    if not done:
+        with_ = _with(tool, earlier[-1][1]) if earlier else ""
+        return [
+            f"Nobody knows yet whether {what} is done: an earlier call{with_} may have done it. "
+            "Do not tell anyone that it was done or that it was not, before that is known."
+        ]
+    made = [f"{_effect(tool, slot)}{_with(tool, content)}" for slot, content in done]
+    return [f"{what} is already done: {', and '.join(made)}."]
+
+
+def _rest(
+    action: ExternalAction,
+    tool: ToolDef,
+    thing: str,
+    earlier: list[_Earlier],
+    found: Sequence[FoundEffect] | None,
+) -> list[str]:
+    """What there is beside the finished writes of this action. "Nothing else" may stand here only if the
+    target system has just said so: a proxy may have delivered one call twice."""
+    done = [slot for slot, _ in earlier if slot.state is ActionState.DONE]
+    named = {slot.effect_id for slot in done}
+    there = [effect.effect_id for effect in found or ()] + [id for slot in done for id in slot.extra_effect_ids]
+    others = [effect_id for effect_id in dict.fromkeys(there) if effect_id not in named]
+    nameless = sum(slot.effect_id is None for slot in done)
+    out = []
+    if len(others) > nameless:
+        shown = _shows(tool, tool.effect_id_field) and len(others) <= _MOST
+        listed = " and ".join(others) if shown else f"{len(others)} {'more ' if named - {None} else ''}records"
+        if nameless:
+            whose = f"and this task has a finished write for only {nameless} of them"
+        else:
+            whose = "which no finished write of this task explains"
+        out.append(f"For {thing} the target system also shows {listed}, {whose}. Say that too, and ask a person.")
+    if len(done) < len(earlier):
+        out.append("An earlier call may have done it once more, and nobody knows yet. Say that, and no more.")
+    elif found is None:
+        out.append("PlotArmor knows of nothing else that this task has sent, but could not look.")
+    elif not out:
+        out.append("Nothing else was sent. Say exactly that to whoever asked for it.")
+    return out
+
+
+def _why(
+    decision: Decision,
+    action: ExternalAction,
+    tool: ToolDef,
+    thing: str,
+    earlier: list[_Earlier],
+    can_look: bool,
+) -> list[str]:
+    in_doubt = any(slot.state is not ActionState.DONE for slot, _ in earlier)
+    if decision is Decision.REFUSE_CONFLICT:
+        differs = [
+            name
+            for name, value in action.content.items()
+            if any(name in content and normal(content[name]) != value for _, content in earlier)
+        ]
+        out = [f"This call did not run, because it has another {' and '.join(differs) or _or(action.content)}."]
+        if in_doubt and can_look:
+            out.append(
+                "Do not try other values. Call it again with the same values as the first time: then PlotArmor "
+                "looks once more, and does it if it was not done. Nothing is done twice."
+            )
+        elif in_doubt:
+            out += ["Do not try again with other values.", _ask(thing, earlier)]
+        elif len(earlier) < action.allowed:
+            out.append(
+                f"{action.allowed} of these were asked for, so {action.allowed - len(earlier)} may still be "
+                "made, but only with the values that were asked for."
+            )
+        else:
+            out.append("Do not try again with other values. If more is wanted, ask a person.")
+        return out
+    if decision is Decision.REFUSE_DONE:
+        return [
+            "This call did not run, because it would do the same again. The full answer is no longer available. "
+            "Do not try again."
+        ]
+    return ["This call did not run. Do not try again.", _ask(thing, earlier)]
+
+
+def _ask(thing: str, earlier: list[_Earlier]) -> str:
+    names = [write_name(slot) for slot, _ in earlier if slot.state is not ActionState.DONE]
+    return (
+        f"Ask a person to check {thing} in the target system. "
+        f"The write is {' and '.join(names)}: with `plotarmor settle`, that person can say what became of it."
+    )
+
+
+def _content(
+    action: ExternalAction, slot: ActionRecord, found: Sequence[FoundEffect] | None
+) -> Mapping[str, Any]:
+    """What is known of the content of an earlier write. The store has only its hash."""
+    if slot.content_sha256 == action.content_sha256:
+        return action.content
+    for effect in found or ():
+        if effect.effect_id == slot.effect_id:
+            return effect.fields
+    result = slot.result.value if slot.result else None
+    return result if isinstance(result, dict) else {}
+
+
+def _identity(action: ExternalAction, tool: ToolDef) -> str:
+    shown = [_value(tool, name, value) or f"this {name}" for name, value in action.identity.items()]
+    return " and ".join(shown)
+
+
+def _with(tool: ToolDef, values: Mapping[str, Any]) -> str:
+    shown = [text for name in tool.content_fields if (text := _value(tool, name, values.get(name)))]
+    return f" with {' and '.join(shown)}" if shown else ""
+
+
+def _value(tool: ToolDef, name: str, value: Any) -> str | None:
+    text = str(value)
+    plain = isinstance(value, (str, int, float)) and len(text) <= _LONGEST and text.isprintable()
+    return f"{name} {text}" if plain and text.strip() and _shows(tool, name) else None
+
+
+def _shows(tool: ToolDef, name: str | None) -> bool:
+    return name is not None and name not in tool.redact and not _PRIVATE.search(name)
+
+
+def _effect(tool: ToolDef, slot: ActionRecord) -> str:
+    return slot.effect_id if slot.effect_id and _shows(tool, tool.effect_id_field) else "one write"
+
+
+def _or(names: Iterable[str]) -> str:
+    return " or ".join(names) or "content"

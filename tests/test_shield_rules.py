@@ -36,9 +36,9 @@ def effect(name: str, amount: int = 5) -> FoundEffect:
 
 
 def slot(work: str, state: ActionState = UNCERTAIN, *, amount: int = 5, **changes: Any) -> ActionRecord:
-    """`known` and `settles` go into the attempt."""
+    """`known`, `settles` and `started` go into the attempt."""
     action = ExternalAction("o", "p", work, "create_refund", IDENTITY, content(amount))
-    attempt = Attempt("r", "c", 1_000, changes.pop("settles", OVER), ())
+    attempt = Attempt("r", "c", changes.pop("started", 1_000), changes.pop("settles", OVER), ())
     attempt = replace(attempt, known_effect_ids=changes.pop("known", ()))
     if state is DONE:
         changes.setdefault("confirmed_by", ConfirmedBy.RESPONSE)
@@ -128,6 +128,15 @@ class MeaningTest(unittest.TestCase):
         self.check(HAPPENED, "e1", [effect("e1")], slot("b", UNCERTAIN), tool=nameless)
         self.check(UNKNOWN, None, [effect("e1")], slot("b", CLAIMED), tool=nameless)
         self.check(HAPPENED, "e1", [effect("e1"), effect("e2")], slot("b", CLAIMED), tool=nameless)
+
+    def test_an_id_that_a_system_uses_again_explains_nothing(self) -> None:
+        """b had ended, and its effect could be read, before we looked for the first time. We did not see
+        it. So the one that is there now is another one with the same id."""
+        mine = slot("mine", started=3_000, settles=4_000)
+        settled = 3_000 - 200  # settle_ms of the tool
+        self.check(UNKNOWN, None, [effect("e1")], slot("b", DONE, effect_id="e1", finished_at_ms=settled), mine=mine)
+        # It ended just before we looked, so we can have missed it.
+        self.check(DID_NOT, None, [effect("e1")], slot("b", DONE, effect_id="e1", finished_at_ms=settled + 1), mine=mine)
 
     def test_reads_again_when_another_slot_guessed_with_a_newer_read(self) -> None:
         guess = {"effect_id": "e1", "confirmed_by": ConfirmedBy.READ_BACK}

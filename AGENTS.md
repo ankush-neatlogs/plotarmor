@@ -10,7 +10,7 @@ These rules apply to every agent and person who changes this repository.
 - **No model decides a result that a rule can decide.** A result can be recomputed from the stored evidence.
 - **Nothing is done until it works.** No stub marked Done, no invented result, no test that passes because a check was skipped. Say what does not work.
 - **Synthetic data only.** No customer data, credentials, production systems or real payment, email or ticket systems. No code, paths or internals of other Neatlogs repositories: say in general terms what a connector needs.
-- **No paid model calls.** Use scripted agents and recorded responses until a dollar cap is recorded on the board.
+- **No paid model calls by workers.** Use scripted agents and recorded responses. Only the coordinator starts live runs of the benchmark, under the cap in BENCH-083. A key is never printed, logged, committed, or written to a card or a recording.
 
 ## Work
 
@@ -76,4 +76,4 @@ No other model is used. Fable and Opus are one family, so neither reviews the ot
 
 At most 15 lines: cards, base and head SHA, what works now, checks run with their results, decisions made, what is still open.
 
-The local CI-equivalent check is `scripts/check.sh`. Run `uv sync --locked --group dev` first to install its pinned tools. It runs the test suite, Ruff, mypy on `src`, the tracked-tree secret scan, workflow rules, the dependency audit, and the leftover process/port check.
+The local CI-equivalent check is `scripts/check.sh`. Run `uv sync --locked --group dev --extra langgraph --extra openai-agents --extra anthropic` first to install its pinned tools and the frameworks; without them their tests are skipped. It runs the test suite, Ruff, mypy on `src`, the tracked-tree secret scan, workflow rules, the dependency audit, and the leftover process/port check.

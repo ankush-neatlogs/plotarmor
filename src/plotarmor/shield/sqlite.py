@@ -19,7 +19,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from plotarmor.contract import ContractError, canonical_json
+from plotarmor.canonical import canonical_json
+from plotarmor.contract import ContractError
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
@@ -29,6 +30,7 @@ from plotarmor.schema import (
     ConfirmedBy,
     ExternalAction,
     Payload,
+    Settlement,
 )
 from plotarmor.shield import rules
 
@@ -98,7 +100,7 @@ class SqliteActionStore:
             claim = rules.decide(action, rules.on_store_clock(attempt, now_ms, now), slots, now)
             if claim.outcome is ClaimOutcome.RUN:
                 self._save(connection, claim.record, action.target_key)
-            elif claim.outcome in (ClaimOutcome.RESOLVE, ClaimOutcome.WAIT):
+            else:
                 claim = replace(claim, others=self._others(connection, claim.record, action.target_key))
             return claim
 
@@ -123,6 +125,7 @@ class SqliteActionStore:
         extra_effect_ids: tuple[str, ...] = (),
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
+        settlement: Settlement | None = None,
     ) -> bool:
         rules.check_open(record)
         with self._transaction() as connection:
@@ -140,6 +143,8 @@ class SqliteActionStore:
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
             )
+            if settlement is not None:
+                ended = rules.add_settlement(ended, settlement, now)
             stored, target_key = self._stored(connection, record)
             if rules.has_moved_on(stored, record):
                 return False
@@ -156,6 +161,16 @@ class SqliteActionStore:
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:
         with self._transaction(write=False) as connection:
             return self._slots(connection, org_id, project_id, action_key)
+
+    def in_doubt(self) -> list[tuple[ActionRecord, int]]:
+        """The writes of all projects in this file that a person can settle, and for how many milliseconds
+        each has been in doubt. The oldest first."""
+        with self._transaction() as connection:
+            now = self._now(connection)
+            maybe = 'record LIKE \'%"state":"claimed"%\' OR record LIKE \'%"state":"uncertain"%\''
+            found = [r for r in self._read(connection, maybe, ()) if r.state in rules.OPEN]
+        over = [(r, now - (r.finished_at_ms or r.attempt.at_ms)) for r in found if r.attempt.settles_at_ms <= now]
+        return sorted(over, key=lambda item: -item[1])
 
     # --- The clock ---
 
