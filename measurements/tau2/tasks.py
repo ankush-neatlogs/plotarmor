@@ -6,8 +6,8 @@ The rule: every task of retail and airline at the pinned commit
   judge (`nl_assertions` or `communicate_info` in its reward) is left out: the judge would be one more
   model, and its default is one that this project may not call.
 
-All such tasks are taken, so nothing is picked. Each list is in a seeded order: if less can be run, take the
-same share from the front of each list.
+All such tasks are taken, so nothing is picked. Each list is in a seeded order: if less can be run, the
+same share is taken from the front of each list (`--chosen 0.5`).
 
     python measurements/tau2/run.py --repo CHECKOUT --tasks     # checks the lists and says what they can show
 """
@@ -44,6 +44,14 @@ CHOSEN: dict[str, tuple[str, ...]] = {
 # How often two runs of one task by one agent end differently, as 2p(1-p) of the task. In the published
 # runs of four agents on these tasks it is 0.15 to 0.27 (four runs each, corrected for that small number).
 DISAGREEMENT = 0.2
+
+
+def front(domain: str, share: float = 1.0) -> tuple[str, ...]:
+    """This share of the committed tasks of a domain, from the front of its list."""
+    if not 0 < share <= 1:
+        raise SystemExit("tau2: --chosen takes a share above 0 and up to 1")
+    names = CHOSEN[domain]
+    return names[: math.ceil(share * len(names))]
 
 
 def choose(repo: Path) -> dict[str, tuple[str, ...]]:
