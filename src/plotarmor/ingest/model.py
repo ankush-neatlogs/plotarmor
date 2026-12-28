@@ -640,6 +640,32 @@ class _Draft:
         )
 
 
+def _ordered_drafts(drafts: list[_Draft], col: Collector) -> list[_Draft]:
+    drafts.sort(key=_Draft.sort_key)
+    calls = {item.body.call_id: item for item in drafts if isinstance(item.body, ToolCall)}
+    ordered: list[_Draft] = []
+    emitted: set[str] = set()
+    for item in drafts:
+        if not isinstance(item.body, ToolCall):
+            ordered.append(item)
+            continue
+        # The referee can only retain a retry link to an earlier call.
+        chain: dict[str, _Draft] = {}
+        current = item
+        while isinstance(current.body, ToolCall) and current.body.call_id not in emitted:
+            if current.body.call_id in chain:
+                col.problem("conflicting_retry", "retry links form a cycle at the same timestamp", current.ref)
+                break
+            chain[current.body.call_id] = current
+            parent = calls.get(current.body.retry_of or "")
+            if parent is None or parent.order_ms != current.order_ms:
+                break
+            current = parent
+        ordered.extend(reversed(chain.values()))
+        emitted.update(chain)
+    return ordered
+
+
 def _values_equal(left: Any, right: Any) -> bool:
     if isinstance(left, str) and isinstance(right, str):
         return left.strip() == right.strip()
@@ -1537,7 +1563,7 @@ def build(
     tools = tuple(tool_defs[name] for name in sorted(tool_defs))
     known_times = [draft.at_ms for draft in drafts if draft.at_ms is not None]
     run_at = min(known_times) if known_times else None
-    drafts.sort(key=lambda draft: draft.sort_key())
+    drafts = _ordered_drafts(drafts, col)
     events: list[Event] = []
     try:
         start_body = RunStarted(run_context, tools)

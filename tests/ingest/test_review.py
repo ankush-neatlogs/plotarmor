@@ -167,6 +167,26 @@ class ReviewFixTest(unittest.TestCase):
         self.assertEqual(call.arguments.state, PayloadState.CLIPPED)
         self.assertEqual(tool_result.result.state, PayloadState.CLIPPED)
 
+    def test_equal_time_retries_follow_their_explicit_parents_in_the_run(self) -> None:
+        fields = dict(ts=1, kind="tool_call", tool="refund", arguments={})
+        rows = [
+            log_line(**fields, call_id="z"),
+            log_line(**fields, call_id="a", retry_of="z"),
+            log_line(**fields, call_id="0", retry_of="a"),
+        ]
+        for source in (rows, rows[::-1]):
+            result = read(source, context("retries.jsonl"))
+            run = to_run(result.events)
+            self.assertEqual([(call.id, call.retry_of) for call in run.calls], [("z", None), ("a", "z"), ("0", "a")])
+            self.assertTrue(all(event.at_ms == 1 for event in result.events))
+
+    def test_equal_time_retry_cycle_is_a_problem_not_a_lost_call(self) -> None:
+        fields = dict(ts=1, kind="tool_call", tool="refund", arguments={})
+        rows = [log_line(**fields, call_id="a", retry_of="z"), log_line(**fields, call_id="z", retry_of="a")]
+        result = read(rows, context("cycle.jsonl"))
+        self.assertIn("conflicting_retry", codes(result))
+        self.assertCountEqual([event.body.call_id for event in result.events[1:]], ["a", "z"])
+
     def test_equal_records_keep_the_earliest_time_in_either_order(self) -> None:
         calls = [log_line(ts=ts, kind="tool_call", call_id="c", tool="refund", arguments={}) for ts in (1, 2)]
         replies = [log_line(ts=ts, kind="tool_result", call_id="c", result={}, duration_ms=2) for ts in (3, 4)]
