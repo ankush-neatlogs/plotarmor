@@ -147,7 +147,14 @@ def _run(args: argparse.Namespace) -> int:
         "rules_version": RULES_VERSION,
         "suite": plan.suite,
         "scenarios": [
-            {"key": e.key, "sha256": e.sha256, "published": e.published, "title": e.scenario.title, "faulted": bool(e.scenario.fault_plan.faults)}
+            {
+                "key": e.key,
+                "sha256": e.sha256,
+                "published": e.published,
+                "title": e.scenario.title,
+                "faulted": bool(e.scenario.fault_plan.faults),
+                "not_graded": {grader.value: why for grader, why in e.scenario.not_graded.items()},
+            }
             for e in entries
         ],
         "agents": [{"name": a.name, "title": a.title, "kind": a.kind} for a in agents],

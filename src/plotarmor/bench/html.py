@@ -307,9 +307,10 @@ def _scenarios(run: Mapping[str, Any], trials: Sequence[Mapping[str, Any]]) -> l
         mine = [trial for trial in trials if trial["scenario"] == scenario["key"]]
         fault = "with a planted fault" if scenario["faulted"] else "without a fault"
         fixed = "published" if scenario["published"] else "a draft, not published"
+        skipped = "".join(f" Not graded by {escape(grader)}: {escape(why)}." for grader, why in sorted(scenario.get("not_graded", {}).items()))
         parts.append(
             f'<div class="card"><h3>{escape(scenario["title"])}</h3><p class="quiet"><code>{escape(scenario["key"])}</code>, {fault}, {fixed}, '
-            f'manifest hash <code>{escape(scenario["sha256"][:16])}</code></p><table>'
+            f'manifest hash <code>{escape(scenario["sha256"][:16])}</code>.{skipped}</p><table>'
             '<tr><th>Agent</th><th class="n">Repeat</th><th>Subject</th><th>Result</th><th>Cause</th><th>Why</th><th class="n">ms</th><th>Evidence</th></tr>'
         )
         for trial in mine:
