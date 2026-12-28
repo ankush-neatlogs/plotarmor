@@ -1,7 +1,10 @@
-"""Run BENCH-084: `.venv/bin/python -m measurements.toolcert [--only TEXT] [--out FILE]`.
+"""Run BENCH-084: `.venv/bin/python -m measurements.toolcert [--first] [--only TEXT] [--out FILE]`.
+
+`--first` takes the code of the cases as it was when the labels were fixed (470dd49). Both sets are
+development sets now: PlotArmor was changed after looking at them, so their numbers measure nothing.
 
 It certifies each labeled tool once, prints the counts with Wilson 95% intervals, lists the
-misses and the false alarms by name, and stores the same result as JSON. The stored file names
+misses and the false alarms by name, and with `--out` stores the same result as JSON. The stored file names
 the commit that it was measured on. The same command on the same commit gives the same result.
 """
 
@@ -17,16 +20,15 @@ from typing import Any
 from plotarmor.contract import Status
 from plotarmor.toolcert import certify
 
-from .cases import CASES
+from . import cases, first_cases
 from .scoring import Outcome, classify, summarize
 
-_DEFAULT_OUT = Path(__file__).with_name("results.json")
 
 
-def run(only: str = "") -> tuple[dict[str, Any], list[Outcome]]:
+def run(only: str = "", first: bool = False) -> tuple[dict[str, Any], list[Outcome]]:
     outcomes: list[Outcome] = []
     details: dict[str, Any] = {}
-    for case in CASES:
+    for case in first_cases.CASES if first else cases.CASES:
         if only and only not in case.name:
             continue
         try:
@@ -78,9 +80,10 @@ def _line(label: str, rate: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="measurements.toolcert")
     parser.add_argument("--only", default="")
-    parser.add_argument("--out", type=Path, default=_DEFAULT_OUT)
+    parser.add_argument("--first", action="store_true")
+    parser.add_argument("--out", type=Path, help="store the result here as JSON")
     args = parser.parse_args(argv)
-    document, outcomes = run(args.only)
+    document, outcomes = run(args.only, args.first)
     summary = document["summary"]
     lines = [
         "ToolCert on labeled tools (BENCH-084)",
@@ -104,8 +107,9 @@ def main(argv: list[str] | None = None) -> int:
             lines.append(f"  open {item.name}: {item.outcome} though it is good.")
     text = "\n".join(lines)
     print(text)
-    args.out.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    print(f"Stored in {args.out}", file=sys.stderr)
+    if args.out is not None:
+        args.out.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        print(f"Stored in {args.out}", file=sys.stderr)
     return 0
 
 

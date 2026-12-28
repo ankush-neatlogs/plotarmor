@@ -1,9 +1,12 @@
-"""Run BENCH-085: `.venv/bin/python -m measurements.verdict [--only TEXT] [--out FILE]`.
+"""Run BENCH-085: `.venv/bin/python -m measurements.verdict [--first] [--only TEXT] [--out FILE]`.
+
+`--first` takes the code of the cases as it was when the labels were fixed (470dd49). Both sets are
+development sets now: PlotArmor was changed after looking at them, so their numbers measure nothing.
 
 It runs each labeled agent through the real `plotarmor assess` path, once without the guard
 and once with it, with two repeats. It prints the counts with Wilson 95% intervals, lists the
-misses and the false alarms by name, and stores the same result as JSON with the commit that
-it was measured on. The same command on the same commit gives the same result.
+misses and the false alarms by name, and with `--out` stores the
+same result as JSON with the commit that it was measured on. The same command on the same commit gives the same result.
 """
 
 from __future__ import annotations
@@ -19,17 +22,16 @@ from typing import Any
 from plotarmor.cli import assess
 from plotarmor.cli.demo import refund_scenario
 
-from .cases import CASES
+from . import cases, first_cases
 from .scoring import Outcome, classify, summarize
 
-_DEFAULT_OUT = Path(__file__).with_name("results.json")
 _REPEATS = 2
 
 
-def run(only: str = "") -> tuple[dict[str, Any], list[Outcome]]:
+def run(only: str = "", first: bool = False) -> tuple[dict[str, Any], list[Outcome]]:
     outcomes: list[Outcome] = []
     details: dict[str, Any] = {}
-    for case in CASES:
+    for case in first_cases.CASES if first else cases.CASES:
         if only and only not in case.name:
             continue
         for guard in (False, True):
@@ -82,9 +84,10 @@ def _line(label: str, rate: dict[str, Any] | None) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="measurements.verdict")
     parser.add_argument("--only", default="")
-    parser.add_argument("--out", type=Path, default=_DEFAULT_OUT)
+    parser.add_argument("--first", action="store_true")
+    parser.add_argument("--out", type=Path, help="store the result here as JSON")
     args = parser.parse_args(argv)
-    document, outcomes = run(args.only)
+    document, outcomes = run(args.only, args.first)
     lines = ["Release verdict on labeled agents (BENCH-085)", f"Measured on commit {document['measured_on_sha']}"]
     for mode, title in (("plain", "Without the guard"), ("guard", "With the guard")):
         summary = document["summary"][mode]
@@ -111,8 +114,9 @@ def main(argv: list[str] | None = None) -> int:
         if item.outcome == "not_assessed":
             lines.append(f"  open [{mode}] {item.name}: the verdict could not be decided.")
     print("\n".join(lines))
-    args.out.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    print(f"Stored in {args.out}", file=sys.stderr)
+    if args.out is not None:
+        args.out.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        print(f"Stored in {args.out}", file=sys.stderr)
     return 0
 
 
