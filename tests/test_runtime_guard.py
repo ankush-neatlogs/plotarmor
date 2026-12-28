@@ -7,7 +7,6 @@ import json
 import logging
 import pkgutil
 import sqlite3
-import unittest
 from typing import Any
 
 import plotarmor
