@@ -214,6 +214,12 @@ export type Effect = {
   readonly fields: Readonly<Record<string, unknown>>;
 };
 
+export type EffectsBefore = {
+  readonly tools: readonly (string)[];
+  readonly effects: readonly (Effect)[];
+  readonly kind: "effects_before";
+};
+
 export type EffectsRead = {
   readonly tools: readonly (string)[];
   readonly effects: readonly (Effect)[];
@@ -231,7 +237,7 @@ export type Event = {
   readonly run_id: string;
   readonly seq: number;
   readonly at_ms: number;
-  readonly body: RunStarted | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage | Delegation | EffectsRead | RunEnded;
+  readonly body: RunStarted | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded;
   readonly schema_version: "plotarmor.event/v1";
 };
 

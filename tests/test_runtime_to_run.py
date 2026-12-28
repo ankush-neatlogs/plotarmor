@@ -381,7 +381,7 @@ class AttributionTest(ToRunCase):
             self.assertIs(self.status["idempotency.no_duplicate_actions"], status)
 
     def before(self, run_id: str) -> list[Any]:
-        return [body for body in self.bodies("effects_read", run_id) if body.before_run]
+        return self.bodies("effects_before", run_id)
 
     def test_when_the_target_is_read_before_the_run(self) -> None:
         cases = (("build", None, 1), ("build", False, 0), ("production", None, 0))

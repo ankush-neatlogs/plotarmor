@@ -16,6 +16,7 @@ from plotarmor.schema import (
     ContractError,
     Decision,
     Delegation,
+    EffectsBefore,
     EffectsRead,
     ErrorMeaning,
     Event,
@@ -71,7 +72,7 @@ class Calls:
                 self._ended[body.call_id] = (i, event)
             elif isinstance(body, ShieldDecision):
                 self.decisions[body.call_id] = body
-            elif isinstance(body, EffectsRead) and body.before_run and event.run_id == roots[0]:
+            elif isinstance(body, EffectsBefore) and event.run_id == roots[0]:
                 called = {call.tool for call in self.made.values()}
                 for name in set(body.tools) - called:
                     self.before[name] = frozenset(e.id for e in body.effects if e.tool == name)
@@ -221,7 +222,7 @@ def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
     for identity in identities:
         for effect in (yield Do(tool.read_back, (identity,))):
             found[effect.effect_id] = _without_secrets(tool.definition, _effect(tool.definition, effect))
-    return EffectsRead((tool.definition.name,), tuple(found.values()), before_run=True)
+    return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
 def reading(events: Iterable[Event], tools: Mapping[str, Tool]) -> Flow:

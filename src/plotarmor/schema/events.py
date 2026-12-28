@@ -239,15 +239,26 @@ class EffectsRead(Record):
     """All effects of `tools` that belong to this run's work, read from the target system itself.
 
     A write tool that no such event names was not read back, which is not the same as no effects.
-
-    With `before_run` it is the opposite: what the target system held for the things that were
-    requested, read before the first call to these tools. None of it is an effect of this run.
     """
 
     tools: tuple[ToolName, ...]
     effects: tuple[Effect, ...]
-    before_run: bool = False
     kind: Literal["effects_read"] = "effects_read"
+
+    def validate(self) -> None:
+        if any(effect.tool not in self.tools for effect in self.effects):
+            raise ContractError("effects", "has an effect of a tool that `tools` does not name")
+
+
+@dataclass(frozen=True, slots=True)
+class EffectsBefore(Record):
+    """What the target system held for the things that were requested, read before the first call to
+    `tools`. None of it is an effect of this run. It shows that an effect which appears later is new.
+    """
+
+    tools: tuple[ToolName, ...]
+    effects: tuple[Effect, ...]
+    kind: Literal["effects_before"] = "effects_before"
 
     def validate(self) -> None:
         if any(effect.tool not in self.tools for effect in self.effects):
@@ -275,7 +286,7 @@ class RunEnded(Record):
 
 Body = (
     RunStarted | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage
-    | Delegation | EffectsRead | RunEnded
+    | Delegation | EffectsBefore | EffectsRead | RunEnded
 )  # fmt: skip
 
 

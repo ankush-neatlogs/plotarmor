@@ -235,7 +235,7 @@ def _effects(calls: Calls) -> list[dict[str, Any]] | None:
     """None if a tool that writes was not read back after its last call."""
     read: dict[str, list[dict[str, Any]]] = {}
     for event in calls.root:  # only the first run reads for all of its sub-agents
-        if isinstance(event.body, EffectsRead) and not event.body.before_run:
+        if isinstance(event.body, EffectsRead):
             found = [_plain(effect) for effect in event.body.effects]
             for name in event.body.tools:
                 if not calls.called_after(name, event):

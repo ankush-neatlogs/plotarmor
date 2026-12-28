@@ -28,6 +28,7 @@ from plotarmor.runtime.store import read_work
 from plotarmor.schema import (
     Body,
     Delegation,
+    EffectsBefore,
     EffectsRead,
     Event,
     FaultPlan,
@@ -225,7 +226,7 @@ class Run:
                 except Exception as exc:  # noqa: BLE001 - see above
                     self._unseen(name, exc)
 
-    def _keep(self, name: str, body: EffectsRead) -> None:
+    def _keep(self, name: str, body: EffectsBefore) -> None:
         """A reading that ends after the first call may show what that call wrote. It is of no use."""
         with self._read_lock:
             if self._state == "started" and name not in self._called and not self._handed_on:
