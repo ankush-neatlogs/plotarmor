@@ -1,21 +1,13 @@
 // The one way to the PlotArmor service. docs/architecture.md, section 10, lists the resources.
 import type {
-  ActionReceipt, Assessment, Certificate, ClaimReceipt, DriftReport, Event, Passport, Revocation, RunResult,
-  SignedCertificate,
+  ActionReceipt, Assessment, Certificate, ClaimReceipt, DriftReport, Event, Passport, RunResult,
+  UnverifiedCertificate, Verification,
 } from "./types.ts";
 
 export const EVENTS_PER_PAGE = 200; // the most that the service gives at once
 export const MOST = 200;
 
 export type Page<T> = { readonly records: readonly T[]; readonly next_cursor: string | null };
-
-/** The answer to `/certificates/{id}:verify`. It has no schema yet; see the handoff of UI-002. */
-export type Verification = {
-  readonly state: "valid" | "expired" | "revoked" | "bad_signature" | "unknown";
-  readonly reason: string;
-  readonly checked_at_ms: number;
-  readonly revocation: Revocation | null;
-};
 
 export type Kind = "offline" | "no_key" | "not_permitted" | "not_found" | "refused" | "failed" | "unreadable";
 
@@ -122,11 +114,11 @@ export const api = {
     send<Page<Assessment>>("GET", "/assessments", { cursor, limit }, signal),
   assessment: (assessment: string, signal?: AbortSignal) => send<Assessment>("GET", `/assessments/${id(assessment)}`, {}, signal),
   certificates: async (signal?: AbortSignal): Promise<Page<Certificate>> => {
-    const page = await send<Page<SignedCertificate>>("GET", "/certificates", { limit: MOST }, signal);
+    const page = await send<Page<UnverifiedCertificate>>("GET", "/certificates", { limit: MOST }, signal);
     return { ...page, records: page.records.map(read) };
   },
   certificate: async (certificate: string, signal?: AbortSignal) => {
-    const signed = await send<SignedCertificate>("GET", `/certificates/${id(certificate)}`, {}, signal);
+    const signed = await send<UnverifiedCertificate>("GET", `/certificates/${id(certificate)}`, {}, signal);
     return { signed, certificate: read(signed) };
   },
   verify: (certificate: string, signal?: AbortSignal) =>
@@ -136,4 +128,4 @@ export const api = {
 };
 
 /** What is shown is what was signed: the payload itself, not a copy beside it. */
-const read = (signed: SignedCertificate) => parseJson(signed.payload) as Certificate;
+const read = (signed: UnverifiedCertificate) => parseJson(signed.payload) as Certificate;

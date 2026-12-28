@@ -1,14 +1,17 @@
 // What a result or a certificate is called, and what an agent's results say together.
-import type { Verification } from "../api/client.ts";
-import type { Assessment, Certificate, Finding, Passport, RunResult } from "../api/types.ts";
+import type { Assessment, Certificate, Finding, Passport, RunResult, Verification } from "../api/types.ts";
 import { plural } from "./format.ts";
 import type { Mark } from "./words.ts";
 import { CLAIM } from "./words.ts";
 
 /** Only a certificate that was verified just now is called "Certified". Everything else falls short of it. */
 export function certificateMark(certificate: Certificate, verification: Verification | undefined, now: number): Mark {
-  if (verification?.state === "revoked") return { text: "Taken back", icon: "cross", tone: "bad" };
-  if (verification?.state === "bad_signature") return { text: "Not valid: the signature is wrong", icon: "cross", tone: "bad" };
+  switch (verification?.state) {
+    case "revoked": return { text: "Taken back", icon: "cross", tone: "bad" };
+    case "invalid": return { text: "Not valid", icon: "cross", tone: "bad" };
+    case "key_withdrawn": return { text: "Not valid: its key was withdrawn", icon: "cross", tone: "bad" };
+    case "mismatch": return { text: "Not for this agent", icon: "cross", tone: "bad" };
+  }
   if (certificate.kind !== "certificate") return { text: "Not certified", icon: "bang", tone: "care" };
   if (verification?.state === "expired" || certificate.expires_at_ms <= now) return { text: "Expired", icon: "clock", tone: "bad" };
   if (verification?.state !== "valid") return { text: "Not verified", icon: "missing", tone: "missing" };

@@ -47,7 +47,8 @@ export const Sentence = ({ children }: { children: string }) => children.split("
 
 export const Value = ({ value }: { value: unknown }) => <span className="value"><Text>{short(value)}</Text></span>;
 
-export const Time = ({ at, ago }: { at: number; ago?: boolean }) => {
+export const Time = ({ at, ago }: { at: number | null; ago?: boolean }) => {
+  if (at === null) return <>unknown</>;
   const iso = new Date(at).toISOString();
   return <time dateTime={iso} title={ago ? dateTime(at) : iso}>{ago ? fromNow(at, Date.now()) : dateTime(at)}</time>;
 };

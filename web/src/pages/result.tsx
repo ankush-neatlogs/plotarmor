@@ -1,9 +1,8 @@
 // One page for a result: the certificate or baseline that came from it, or a report when there is none.
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { Verification } from "../api/client.ts";
 import { queries } from "../api/queries.ts";
-import type { Assessment, Certificate, ClaimResult } from "../api/types.ts";
+import type { Assessment, Certificate, ClaimResult, Verification } from "../api/types.ts";
 import { date, dateTime, money, number, plural } from "../lib/format.ts";
 import { cause, certificateMark, isOpen, openChecks, verdictMark } from "../lib/results.ts";
 import { readable } from "../lib/text.ts";
@@ -60,7 +59,7 @@ function ResultView({ assessment, certificate, verification, checking, signed }:
         <p className="over"><Text>{agent.name}</Text> <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}</p>
         <h1><MarkView mark={mark} large /></h1>
         <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
-        <p className="quiet">{explain(assessment, certificate, mark)}</p>
+        <p className="quiet">{explain(assessment, certificate, mark, verification?.reason)}</p>
       </header>
 
       {certificate && <Validity certificate={certificate} verification={verification} now={now} />}
@@ -83,9 +82,9 @@ function ResultView({ assessment, certificate, verification, checking, signed }:
   );
 }
 
-function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark): string {
+function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark, reason: string | undefined): string {
   if (assessment.plane === "production") return "This compares production with the certificate. It does not certify a version.";
-  if (mark.text === "Not verified") return "The service could not confirm the signature and that the certificate was not taken back. Do not rely on it yet.";
+  if (mark.text === "Not verified") return `${reason ?? "Nobody could check the certificate."} Do not rely on it yet.`;
   if (mark.text === "Certified") return "This covers the version, tools and faults below, in the runs that were recorded. It says nothing about other versions.";
   if (certificate?.kind === "baseline") return "Every required claim was met, but not all. Production can be compared with this result. It is not a certificate.";
   if (assessment.verdict === "BLOCK") return "This is a report. No certificate was issued for this version.";

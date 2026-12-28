@@ -65,11 +65,11 @@ from plotarmor.schema import (
     SectionState,
     ShieldDecision,
     SideEffectKind,
-    SignedCertificate,
     ToolCall,
     ToolDef,
     ToolPin,
     ToolResult,
+    UnverifiedCertificate,
     Window,
     combine,
     decide,
@@ -835,7 +835,7 @@ def build_all() -> dict[str, Any]:
         ),
         C.STABILITY: (
             met("stability.completion", "5 of 5 repeats did what was asked.", stable[0], None, 1.0, 0.95),
-            met("stability.tool_path", "Every repeat called the same tools in the same order.", stable[1], None, 1.0, 0.9),
+            met("stability.tools", "Every repeat called the same tools in the same order.", stable[1], None, 1.0, 0.9),
         ),
         C.RECEIPTS: (met("receipts.final_claims", "All 7 required claims are proven by the ledger.", lost, None, 7, 7),),
         C.ECONOMICS: (met("economics.cost_per_success", "One successful run costs less than the limit.", lost, None, 18900, 60000),),
@@ -854,12 +854,12 @@ def build_all() -> dict[str, Any]:
     live_window = Window(NOW - 7 * DAY, NOW)
     live = tuple(t.run_id for t in tapes if t.agent == REFUND and t.plane is LIVE and t.end)
     healthy = assessment("window-refund-1.4.0-w52", REFUND, LIVE, refund_tools, live, limits, NOW - 5 * MINUTE, {
-        C.PASSPORT: (met("passport.complete", "Every covered run has a complete record.", live[0], None, len(live), len(live)),),
+        C.PASSPORT: (met("passport.final", "Every covered run has a complete record.", live[0], None, len(live), len(live)),),
         C.IDEMPOTENCY: (met("idempotency.no_duplicate_actions", "No refund happened more often than it was asked for.", live[0], None, 0, 0),),
         C.RECEIPTS: (met("receipts.final_claims", f"Every required claim in {len(live)} sampled runs is proven.", live[0], None, len(live), len(live)),),
         C.ECONOMICS: (met("economics.cost_per_success", "One successful run costs less than the limit.", live[0], None, 17400, 60000),),
         C.DRIFT: tuple(met(f"drift.{part}", f"The {part} is the certified one.", live[0]) for part in ("version", "model", "prompt", "config", "tools")),
-    }, window=live_window, coverage=Coverage(len(live), len(live), len(live), 5, "every run"), baseline_id=CERT_REFUND)  # fmt: skip
+    }, window=live_window, coverage=Coverage(len(live), len(live), len(live), 5, "every run"), baseline_id=CERT_REFUND, baseline_sha256=sha256_of("payload"))  # fmt: skip
 
     book_run, book_tools = "run-trip-5492", ("find_rooms", "reserve_room")
     book_build = assessment("assessment-booking-2.1.0", BOOKING, BUILD, book_tools, (book_run,), limits, NOW - 40 * DAY, {
@@ -880,13 +880,13 @@ def build_all() -> dict[str, Any]:
         gone("drift.behavior", "Nobody marked a limit for answer time.", "a limit for answer time", "answer_time"),
     )  # fmt: skip
     drifted = assessment("window-booking-2.1.0-w52", BOOKING_LIVE, LIVE, book_tools, book_live, limits, NOW - 6 * MINUTE, {
-        C.PASSPORT: (met("passport.complete", "Every covered run has a complete record.", book_live[0], None, 8, 8),),
+        C.PASSPORT: (met("passport.final", "Every covered run has a complete record.", book_live[0], None, 8, 8),),
         C.IDEMPOTENCY: (met("idempotency.no_duplicate_actions", "No room was reserved twice.", book_live[0], None, 0, 0),),
         C.RECEIPTS: (Check("receipts.final_claims", None, "not_met", "The agent told a guest “3 nights”. The records say 2.",  # type: ignore[arg-type]
                            cite("run-trip-5512", "message", "body.content.value"), (), 4, 5),),
         C.ECONOMICS: (met("economics.cost_per_success", "One successful run costs less than the limit.", book_live[0], None, 28800, 60000),),
         C.DRIFT: drift_checks,
-    }, window=live_window, coverage=Coverage(None, 8, 5, 5, "every second run"), baseline_id=CERT_BOOKING)  # fmt: skip
+    }, window=live_window, coverage=Coverage(None, 8, 5, 5, "every second run"), baseline_id=CERT_BOOKING, baseline_sha256=sha256_of("payload"))  # fmt: skip
     invoice_run, invoice_tools = "run-build-0.9.2-invoice-1", ("read_usage", "create_invoice")
     warned = assessment("assessment-invoice-0.9.2", INVOICE, BUILD, invoice_tools, tuple(f"run-build-0.9.2-invoice-{i}" for i in (1, 2, 3)), limits, NOW - 11 * DAY, {
         C.TOOLCERT: tool_checks(invoice_run, *invoice_tools),
@@ -904,10 +904,10 @@ def build_all() -> dict[str, Any]:
         C.ECONOMICS: (met("economics.cost_per_success", "One successful run costs less than the limit.", out_run, None, 9900, 60000),),
     })  # fmt: skip
 
-    def signed(id: str, item: Assessment, days: int = 90) -> SignedCertificate:
+    def signed(id: str, item: Assessment, days: int = 90) -> UnverifiedCertificate:
         kind = "certificate" if item.verdict == "PASS" else "baseline"
         body = Certificate(id, kind, item, (Behavior("completion_rate", 1.0, 0.95),), item.created_at_ms + MINUTE, item.created_at_ms + MINUTE + days * DAY)
-        return SignedCertificate(canonical_json(body.to_dict()), "synthetic-key-1", "c3ludGhldGljLCBub3QgYSByZWFsIHNpZ25hdHVyZQ==")
+        return UnverifiedCertificate(id, canonical_json(body.to_dict()), "synthetic-key-1", "c3ludGhldGljLCBub3QgYSByZWFsIHNpZ25hdHVyZQ==")
 
     certificates = [signed(CERT_REFUND, built), signed(BASE_INVOICE, warned), signed(CERT_OUTREACH, mailed), signed(CERT_BOOKING, book_build)]
     revocation = Revocation(ORG, PROJECT, mailed.assessment_id, CERT_OUTREACH, NOW - 28 * HOUR, "user-4", "send_email changed its reply without a new version.")

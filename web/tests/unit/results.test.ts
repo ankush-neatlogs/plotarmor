@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { examples } from "../../mock/api.ts";
-import type { Verification } from "../../src/api/client.ts";
-import type { Certificate } from "../../src/api/types.ts";
+import type { Certificate, Verification } from "../../src/api/types.ts";
 import { agentStates, byNeed, cause, certificateMark, needOf, openChecks, summary, verdictMark } from "../../src/lib/results.ts";
 
 const certificates = examples.certificates.map((item): Certificate => JSON.parse(item.payload));
 const pick = (kind: string) => certificates.find((item) => item.kind === kind)!;
 const now = examples.now_ms;
-const verified = (state: Verification["state"]): Verification => ({ state, reason: "", checked_at_ms: now, revocation: null });
+const verified = (state: Verification["state"]): Verification => ({
+  state, reason: "", checked_at_ms: now, revocation: null, key_id: "k", certificate_id: "c", kind: null, expires_at_ms: null, revocations_at_ms: now,
+  schema_version: "plotarmor.verification/v1",
+});
 
 describe("what a certificate is called", () => {
   it("is certified only when it was verified, is in time and came from a pass", () => {
     expect(certificateMark(pick("certificate"), verified("valid"), now).text).toBe("Certified");
-    const others = [undefined, ...(["expired", "revoked", "bad_signature", "unknown"] as const).map(verified)];
+    const others = [undefined, ...(["expired", "revoked", "invalid", "unknown_key", "key_withdrawn", "mismatch", "revocation_unknown", "not_yet_valid"] as const).map(verified)];
     for (const verification of others) {
       const mark = certificateMark(pick("certificate"), verification, now);
       expect(mark.text).not.toBe("Certified");
@@ -22,7 +24,7 @@ describe("what a certificate is called", () => {
   });
 
   it("never calls a baseline certified", () => {
-    for (const state of ["valid", "expired", "unknown"] as const) {
+    for (const state of ["valid", "expired", "unknown_key", "not_certified"] as const) {
       const mark = certificateMark(pick("baseline"), verified(state), now);
       expect(mark).toMatchObject({ text: "Not certified", tone: "care" });
     }
