@@ -74,6 +74,7 @@ export type Assessment = {
   readonly window: Window | null;
   readonly coverage: Coverage | null;
   readonly baseline_id: string | null;
+  readonly baseline_sha256: string | null;
   readonly schema_version: "plotarmor.assessment/v1";
 };
 
@@ -165,10 +166,29 @@ export type ClaimReceipt = {
   readonly schema_version: "plotarmor.claim-receipt/v1";
 };
 
+export type ClaimReport = {
+  readonly report_id: string;
+  readonly org_id: string;
+  readonly project_id: string;
+  readonly claim: "toolcert" | "chaosbench" | "stability" | "receipts" | "economics" | "passport" | "idempotency" | "drift";
+  readonly rules_version: string;
+  readonly run_ids: readonly (string)[];
+  readonly checks: readonly (Check)[];
+  readonly headline: string;
+  readonly created_at_ms: number;
+  readonly records: readonly (RecordRef)[];
+  readonly details: Readonly<Record<string, unknown>>;
+  readonly schema_version: "plotarmor.claim-report/v1";
+};
+
 export type ClaimResult = {
   readonly claim: "toolcert" | "chaosbench" | "stability" | "receipts" | "economics" | "passport" | "idempotency" | "drift";
   readonly status: "met" | "not_met" | "not_assessed" | "inconclusive" | "not_applicable";
   readonly checks: readonly (Check)[];
+  readonly rules_version: string | null;
+  readonly run_ids: readonly (string)[];
+  readonly records: readonly (RecordRef)[];
+  readonly headline: string | null;
 };
 
 export type ClaimType = {
@@ -203,6 +223,7 @@ export type DriftReport = {
   readonly running: AgentVersion;
   readonly window: Window;
   readonly checks: readonly (Check)[];
+  readonly run_ids: readonly (string)[];
   readonly schema_version: "plotarmor.drift/v1";
 };
 
@@ -269,7 +290,7 @@ export type Evidence = {
 
 export type EvidenceRef = {
   readonly run_id: string | null;
-  readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition";
+  readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition" | "scenario" | "passport" | "claim_report" | "receipt_report" | "drift";
   readonly record_id: string;
   readonly path: string;
   readonly sha256: string;
@@ -345,6 +366,13 @@ export type ForbiddenCall = {
   readonly where: Readonly<Record<string, unknown>>;
 };
 
+export type JudgeCost = {
+  readonly run_id: string;
+  readonly model: string | null;
+  readonly failed: boolean;
+  readonly cost_microusd: number | null;
+};
+
 export type JudgeInput = {
   readonly message: string;
   readonly claim_types: readonly (ClaimType)[];
@@ -387,6 +415,12 @@ export type ModelUsage = {
   readonly kind: "model_usage";
 };
 
+export type OpenText = {
+  readonly run_id: string;
+  readonly quote: Quote;
+  readonly why: string;
+};
+
 export type OutcomeEconomics = {
   readonly economics_id: string;
   readonly org_id: string;
@@ -395,11 +429,11 @@ export type OutcomeEconomics = {
   readonly unknown_run_ids: readonly (string)[];
   readonly price_table_sha256: string | null;
   readonly successes: number;
-  readonly useful_microusd: number;
-  readonly retry_microusd: number;
-  readonly duplicate_microusd: number;
-  readonly fallback_microusd: number;
-  readonly total_microusd: number;
+  readonly useful_microusd: number | null;
+  readonly retry_microusd: number | null;
+  readonly duplicate_microusd: number | null;
+  readonly fallback_microusd: number | null;
+  readonly total_microusd: number | null;
   readonly cost_per_success_microusd: number | null;
   readonly limit_microusd: number | null;
   readonly schema_version: "plotarmor.economics/v1";
@@ -417,7 +451,7 @@ export type Passport = {
   readonly run_id: string;
   readonly agent: AgentVersion;
   readonly plane: "build" | "production";
-  readonly started_at_ms: number;
+  readonly started_at_ms: number | null;
   readonly final: boolean;
   readonly sections: readonly (PassportSection)[];
   readonly ended_at_ms: number | null;
@@ -428,6 +462,7 @@ export type Passport = {
   readonly parent_run_id: string | null;
   readonly child_run_ids: readonly (string)[];
   readonly certificate_id: string | null;
+  readonly verdict: "PASS" | "WARN" | "BLOCK" | null;
   readonly schema_version: "plotarmor.passport/v1";
 };
 
@@ -484,6 +519,30 @@ export type Receipt = {
   readonly required: boolean;
   readonly reason: string;
   readonly evidence: readonly (Evidence)[];
+};
+
+export type ReceiptReport = {
+  readonly report_id: string;
+  readonly org_id: string;
+  readonly project_id: string;
+  readonly rules_version: string;
+  readonly run_ids: readonly (string)[];
+  readonly counts: readonly (TypeCount)[];
+  readonly contradicted: readonly (string)[];
+  readonly open_texts: readonly (OpenText)[];
+  readonly judge_costs: readonly (JudgeCost)[];
+  readonly judge_microusd: number | null;
+  readonly checks: readonly (Check)[];
+  readonly records: readonly (RecordRef)[];
+  readonly sample: Sample | null;
+  readonly not_sampled: number;
+  readonly schema_version: "plotarmor.receipt-report/v1";
+};
+
+export type RecordRef = {
+  readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition" | "scenario" | "passport" | "claim_report" | "receipt_report" | "drift";
+  readonly record_id: string;
+  readonly sha256: string;
 };
 
 export type Request = {
@@ -573,6 +632,20 @@ export type RunStarted = {
   readonly kind: "run_started";
 };
 
+export type Sample = {
+  readonly rule: SamplingRule;
+  readonly covered_runs: number;
+  readonly covered_sha256: string;
+  readonly run_ids: readonly (string)[];
+  readonly high_risk_run_ids: readonly (string)[];
+};
+
+export type SamplingRule = {
+  readonly salt: string;
+  readonly per_10000: number;
+  readonly minimum: number;
+};
+
 export type Scenario = {
   readonly scenario_id: string;
   readonly version: number;
@@ -622,13 +695,6 @@ export type ShieldDecision = {
   readonly kind: "shield_decision";
 };
 
-export type SignedCertificate = {
-  readonly payload: string;
-  readonly key_id: string;
-  readonly signature: string;
-  readonly algorithm: "ed25519";
-};
-
 export type SourceRef = {
   readonly source: string;
   readonly position: string;
@@ -639,7 +705,7 @@ export type Tool = {
   readonly name: string;
   readonly version: string;
   readonly side_effect: "read" | "write";
-  readonly timeout_ms: number;
+  readonly timeout_ms: number | null;
   readonly input_fields: Readonly<Record<string, "string" | "integer" | "number" | "boolean" | "object" | "array" | "null">>;
   readonly required_fields: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;
@@ -699,11 +765,40 @@ export type ToolResult = {
   readonly kind: "tool_result";
 };
 
+export type TypeCount = {
+  readonly type: string;
+  readonly required: boolean;
+  readonly proven: number;
+  readonly contradicted: number;
+  readonly unproven: number;
+};
+
+export type UnverifiedCertificate = {
+  readonly certificate_id: string;
+  readonly payload: string;
+  readonly key_id: string;
+  readonly signature: string;
+  readonly algorithm: "ed25519";
+};
+
 export type Usage = {
   readonly id: string;
   readonly kind: "model" | "tool";
   readonly call_id: string | null;
   readonly cost_microusd: number;
+};
+
+export type Verification = {
+  readonly state: "invalid" | "unknown_key" | "key_withdrawn" | "revoked" | "mismatch" | "not_yet_valid" | "expired" | "revocation_unknown" | "not_certified" | "valid";
+  readonly reason: string;
+  readonly checked_at_ms: number;
+  readonly key_id: string | null;
+  readonly certificate_id: string | null;
+  readonly kind: "certificate" | "baseline" | null;
+  readonly expires_at_ms: number | null;
+  readonly revocations_at_ms: number | null;
+  readonly revocation: Revocation | null;
+  readonly schema_version: "plotarmor.verification/v1";
 };
 
 export type Window = {

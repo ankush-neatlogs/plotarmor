@@ -1,0 +1,82 @@
+{
+  "report_id": "report-receipts-1",
+  "org_id": "org-demo",
+  "project_id": "project-demo",
+  "rules_version": "receipts/1",
+  "run_ids": [
+    "run-1"
+  ],
+  "counts": [
+    {
+      "type": "refund_completed",
+      "required": true,
+      "proven": 1,
+      "contradicted": 0,
+      "unproven": 0
+    }
+  ],
+  "contradicted": [],
+  "open_texts": [
+    {
+      "run_id": "run-1",
+      "quote": {
+        "start": 0,
+        "end": 5,
+        "text": "Hello"
+      },
+      "why": "No rule knows it."
+    }
+  ],
+  "judge_costs": [
+    {
+      "run_id": "run-1",
+      "model": null,
+      "failed": true,
+      "cost_microusd": null
+    }
+  ],
+  "judge_microusd": null,
+  "checks": [
+    {
+      "check": "receipts.final_claims",
+      "subject": "run-1",
+      "status": "met",
+      "summary": "As declared.",
+      "evidence": [
+        {
+          "run_id": "run-1",
+          "record_type": "event",
+          "record_id": "10",
+          "path": "body.status",
+          "sha256": "c48b5b1a9776c84602de2306d7903a7241158a5077e7a8519af75c33441b8334",
+          "quote": null
+        }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+    }
+  ],
+  "records": [
+    {
+      "record_type": "claim_receipt",
+      "record_id": "claim-receipt-1",
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+  ],
+  "sample": {
+    "rule": {
+      "salt": "salt-demo",
+      "per_10000": 500,
+      "minimum": 1
+    },
+    "covered_runs": 3,
+    "covered_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "run_ids": [
+      "run-1"
+    ],
+    "high_risk_run_ids": []
+  },
+  "not_sampled": 2,
+  "schema_version": "plotarmor.receipt-report/v1"
+}

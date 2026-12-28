@@ -3,14 +3,14 @@
 import { readFileSync } from "node:fs";
 import type {
   ActionReceipt, Assessment, ClaimReceipt, Certificate, DriftReport, Event, Passport, Revocation, RunResult,
-  SignedCertificate,
+  UnverifiedCertificate, Verification,
 } from "../src/api/types.ts";
 
 export type Examples = {
   note: string;
   now_ms: number;
   assessments: Assessment[];
-  certificates: SignedCertificate[];
+  certificates: UnverifiedCertificate[];
   revocations: Revocation[];
   drift_reports: DriftReport[];
   action_receipts: ActionReceipt[];
@@ -38,7 +38,7 @@ function page(records: readonly unknown[], params: URLSearchParams): Reply {
   return ok({ records: records.slice(start, end), next_cursor });
 }
 
-const certificateOf = (signed: SignedCertificate): Certificate => JSON.parse(signed.payload);
+const certificateOf = (signed: UnverifiedCertificate): Certificate => JSON.parse(signed.payload);
 
 function matching<T>(records: readonly T[], params: URLSearchParams): T[] {
   const wanted = [...params].filter(([name]) => name !== "cursor" && name !== "limit");
@@ -81,5 +81,12 @@ function verify(id: string): Reply {
   const expired = certificateOf(signed).expires_at_ms <= examples.now_ms;
   const state = revocation ? "revoked" : expired ? "expired" : "valid";
   const reason = { revoked: "It was taken back.", expired: "Its time is over.", valid: "The signature is good, and it was not taken back." }[state];
-  return ok({ state, reason, checked_at_ms: examples.now_ms, revocation });
+  const { kind, expires_at_ms } = certificateOf(signed);
+  const body: Verification = {
+    state: state === "valid" && kind === "baseline" ? "not_certified" : state as Verification["state"], reason,
+    checked_at_ms: examples.now_ms, key_id: signed.key_id, certificate_id: id, kind, expires_at_ms,
+    revocations_at_ms: examples.now_ms, revocation,
+    schema_version: "plotarmor.verification/v1",
+  };
+  return ok(body);
 }

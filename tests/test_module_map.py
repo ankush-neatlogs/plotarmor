@@ -55,7 +55,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     # What is concluded from the records.
     "stats": set(),
     "toolcert": BASE | {"chain", "faults", "runtime"},
-    "chaosbench": ENGINE | {"agents", "runtime", "stats"},
+    # Repeats with and without a fault are counted by the same rule.
+    "chaosbench": ENGINE | {"agents", "runtime", "stats", "faults", "stability"},
     "stability": ENGINE | {"agents", "runtime", "stats"},
     "receipts": ENGINE | {"judge"},
     "judge": BASE | {"models"},

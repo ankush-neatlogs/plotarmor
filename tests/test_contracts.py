@@ -123,6 +123,13 @@ class SchemaFilesTest(unittest.TestCase):
             self.assertEqual(unsupported(json_schema(name.removesuffix(".schema.json"))), (), name)
 
 
+class CompatibilityTest(unittest.TestCase):
+    def test_a_certificate_that_was_signed_before_a_field_was_added_stays_readable(self) -> None:
+        old = s.UnverifiedCertificate.from_dict(valid("signed-certificate")[0])
+        self.assertNotIn("baseline_sha256", old.payload)
+        self.assertIsNone(old.read_unverified().assessment.baseline_sha256)
+
+
 class EvidenceTest(unittest.TestCase):
     def test_a_changed_record_or_quote_is_no_evidence(self) -> None:
         ref = s.EvidenceRef.from_dict(valid("evidence-reference")[0])
@@ -143,7 +150,7 @@ class ResultRulesTest(unittest.TestCase):
         for item in s.Assessment.from_dict(valid("assessment")[0]).claims:
             status = statuses.get(item.claim.value, Status.MET)
             missing = ("a record",) if status is Status.NOT_ASSESSED else ()
-            check = s.Check("x", None, status, "x", item.checks[0].evidence, missing)
+            check = s.Check(item.checks[0].check, None, status, "x", item.checks[0].evidence, missing)
             out.append(s.ClaimResult(item.claim, status, (check,)))
         return out
 
