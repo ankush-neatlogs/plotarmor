@@ -230,6 +230,27 @@ class DetectionAndMappingTest(unittest.TestCase):
             self.assertIn("conflicting_trace_id", codes(result))
             self.assertNotIn("tool_result", kinds(result))
 
+    def test_otel_trace_aliases_must_agree_before_duplicate_selection(self) -> None:
+        good = dict(tool_span("same", call_id="kept"), traceId="A", trace_id="A")
+        bad = dict(tool_span("same", call_id="wrong"), traceId="A", trace_id="B")
+        for spans in ([bad, good], [good, bad]):
+            result = read(otel(spans), ImportContext(RUN_CONTEXT, trace_id="A"))
+            self.assertIn("conflicting_trace_id", codes(result))
+            self.assertNotIn("conflicting_duplicate_span", codes(result))
+            calls = [e.body.call_id for e in result.events if isinstance(e.body, ToolCall)]
+            self.assertEqual(calls, ["kept"])
+        for requested in (None, "A", "B"):
+            result = read(otel([bad]), ImportContext(RUN_CONTEXT, trace_id=requested))
+            self.assertIn("conflicting_trace_id", codes(result))
+            self.assertEqual(result.events, ())
+
+    def test_otel_without_any_trace_id_cannot_assign_spans_to_one_run(self) -> None:
+        unnamed = tool_span("unknown")
+        del unnamed["traceId"]
+        result = read(otel([unnamed]), ImportContext(RUN_CONTEXT))
+        self.assertIn("missing_trace_id", codes(result))
+        self.assertEqual(result.events, ())
+
     def test_log_trace_selection_precedes_simulation_and_clock_checks(self) -> None:
         call = dict(kind="tool_call", call_id="c", tool="refund", arguments={})
         source = [

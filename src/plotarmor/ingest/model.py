@@ -196,6 +196,8 @@ class Collector:
                 self.whole_ref,
             )
             return []
+        if require_id and not ids:
+            return []
         selected = requested or (ids[0] if ids else None)
         return [(ref, record) for trace, ref, record in records if trace == selected]
 

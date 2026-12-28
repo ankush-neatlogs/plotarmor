@@ -30,7 +30,9 @@ raises `ValueError` for a missing `kind`, an unknown target, a bad path or a dup
 `context.trace_id` names the one trace to import. Without it, a source with more than one trace id
 is refused with `multiple_traces` and the list of ids. JSON Lines and custom records accept
 `trace_id` or `traceId`. If the source names a trace, the importer excludes records without a trace
-id. Logs and custom records without any trace ids still import when you do not select a trace.
+id. OTLP spans always need a trace id. If both `traceId` and `trace_id` name different traces,
+the importer rejects the span before it checks for duplicates. Logs and custom records without
+any trace ids still import when you do not select a trace.
 
 ## Formats
 

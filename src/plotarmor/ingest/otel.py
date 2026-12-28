@@ -24,6 +24,7 @@ from .model import (
     parse_int,
     parse_metric,
     parse_otlp_ns,
+    record_trace_ids,
 )
 from .source import JsonDepthError, SourceText, json_spans, raw_ref, sha256_text
 from .types import Capability, Ref
@@ -664,11 +665,13 @@ def read_otel(source: SourceText, context: Any) -> Collector:
                 if not isinstance(span, dict):
                     col.problem("malformed_span", "span must be an object", ref)
                     continue
-                trace_key, trace_raw = _get(span, "traceId", "trace_id")
-                span_key_name, span_raw = _get(span, "spanId", "span_id")
-                parent_key_name, parent_raw = _get(span, "parentSpanId", "parent_span_id")
-                del trace_key, span_key_name, parent_key_name
-                trace_id = _nonempty_str(trace_raw)
+                traces = record_trace_ids(span)
+                if len(traces) > 1:
+                    col.problem("conflicting_trace_id", "span has conflicting trace ids; not imported", ref)
+                    continue
+                trace_id = next(iter(traces), None)
+                _, span_raw = _get(span, "spanId", "span_id")
+                _, parent_raw = _get(span, "parentSpanId", "parent_span_id")
                 span_id = _nonempty_str(span_raw)
                 parent_id = _nonempty_str(parent_raw)
                 entry = _SpanEntry(
