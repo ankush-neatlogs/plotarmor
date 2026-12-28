@@ -9,11 +9,11 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
-import inspect
 import json
 import random
-import time
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Sequence
+from concurrent.futures import Future, InvalidStateError
+from contextvars import ContextVar
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any, Protocol
@@ -94,6 +94,62 @@ class VirtualClock:
 
 class _Clock(Protocol):
     def sleep(self, seconds: float) -> Any: ...
+
+
+class _Side:
+    """One of two calls whose results may be swapped."""
+
+    __slots__ = ("call_id", "gone", "has_result", "partner", "result", "swapped")
+
+    def __init__(self, call_id: str) -> None:
+        self.call_id = call_id
+        self.partner: _Side | None = None
+        self.result: Any = None
+        self.has_result = self.gone = False
+        self.swapped: Future[bool] = Future()
+
+
+_inside: ContextVar[frozenset[str]] = ContextVar("plotarmor_fault_calls", default=frozenset())
+
+
+def _tell(future: Future[Any], value: Any) -> bool:
+    """False if nobody listens any more."""
+    try:
+        future.set_result(value)
+    except InvalidStateError:
+        return False
+    return True
+
+
+def _wait(future: Future[Any]) -> Generator[Do, Any, None]:
+    """Wait in the way of the caller: an async tool awaits, and a sync one blocks its own thread."""
+
+    async def wait() -> None:
+        await asyncio.wrap_future(future)
+
+    if _on_event_loop():
+        try:
+            yield Do(wait)
+            return
+        except TypeError:
+            pass  # a sync tool that was called on the thread of an event loop
+    yield Do(future.result)
+
+
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _differ(a: Any, b: Any) -> bool:
+    """Whether the agent can see a difference. If that cannot be told, it is no fault."""
+    try:
+        return bool(a != b)
+    except Exception:  # noqa: BLE001 - such as an array, which compares item by item
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +262,7 @@ class FaultLayer:
         self._results: dict[str, list[tuple[str, Any]]] = {}
         self._expired: set[str] = set()
         self._crashed: set[str] = set()
-        self._reorder: dict[tuple[str, str, int], dict[str, Any]] = {}
+        self._open: dict[tuple[str, int], _Side] = {}  # calls that run and may still get a partner
         self._handlers: dict[FaultKind, Callable[[FaultSpec, Invocation, int], Flow]] = {
             FaultKind.TIMEOUT_BEFORE_EFFECT: self._timeout_before_effect,
             FaultKind.TIMEOUT_AFTER_EFFECT: self._timeout_after_effect,
@@ -554,45 +610,55 @@ class FaultLayer:
         return second
 
     def _out_of_order(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "order": "reversed"})
-            raise
-        self._remember_result(call, result)
-        pair = (spec.fault_id, call.tool.definition.name, (count - spec.on_call) // 2)
+        """Swap the results of two calls that run at the same time. The first one to end waits for the
+        other, whose tool is running, so nothing here depends on a clock."""
+        pair, me, inside = (spec.fault_id, (count - spec.on_call) // 2), _Side(call.call_id), _inside.get()
         with self._lock:
-            slot = self._reorder.setdefault(pair, {})
-            if "first" not in slot:
-                slot["first"] = (call.call_id, result)
-                first = True
-            else:
-                slot["second"] = (call.call_id, result)
-                slot["ready"] = True
-                first = False
-        if first:
-            delivered, partner = yield from self._wait_for_partner(pair, call.call_id, result)
+            other = self._open.pop(pair, None)
+            if other is None:
+                self._open[pair] = me
+            elif other.call_id not in inside:  # an outer call ends after this one, so do not wait for it
+                me.partner, other.partner = other, me
+        token = _inside.set(inside | {call.call_id})
+        try:
+            own = yield Next(call)
+        except BaseException:
+            self._no_swap(pair, me)
+            raise
+        finally:
+            _inside.reset(token)
+        self._remember_result(call, own)
+        with self._lock:
+            if self._open.get(pair) is me:
+                del self._open[pair]
+            me.result, me.has_result, other = own, True, me.partner
+            there = other is not None and not other.gone
+            waits = there and other is not None and not other.has_result
+        if other is None:
+            return own
+        if waits:
+            try:
+                yield from _wait(me.swapped)
+            except BaseException:
+                self._no_swap(pair, me)
+                raise
+            swapped = me.swapped.result()
         else:
-            with self._lock:
-                partner, delivered = slot["first"]
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "order": "reversed", "partner_call_id": partner})
-        return delivered
+            swapped = there and _differ(own, other.result)
+            # False too if the other call was cancelled while it waited: then nobody gets this result.
+            swapped = _tell(other.swapped, swapped) and swapped
+        if not swapped:
+            return own
+        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "order": "reversed", "partner_call_id": other.call_id})
+        return other.result
 
-    def _wait_for_partner(self, pair: tuple[str, str, int], call_id: str, own: Any) -> Generator[Any, Any, tuple[Any, str]]:
-        deadline = time.monotonic() + 0.25
-        while True:
-            with self._lock:
-                slot = self._reorder.get(pair)
-                if slot is not None and "second" in slot:
-                    partner, delivered = slot["second"]
-                    self._reorder.pop(pair, None)
-                    return delivered, partner
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                with self._lock:
-                    self._reorder.pop(pair, None)
-                return own, ""
-            yield Sleep(min(0.001, remaining))
+    def _no_swap(self, pair: tuple[str, int], me: _Side) -> None:
+        with self._lock:
+            me.gone = True
+            if self._open.get(pair) is me:
+                del self._open[pair]
+        if me.partner is not None:
+            _tell(me.partner.swapped, False)
 
     def _persistent_crash(self, call: Invocation) -> Flow:
         if False:

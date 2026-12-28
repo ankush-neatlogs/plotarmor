@@ -17,7 +17,7 @@ from plotarmor.faults import (
     VirtualClock,
     build_plan,
 )
-from plotarmor.interfaces import Invocation, Tool, ToolTimeout
+from plotarmor.interfaces import Invocation, Tool, ToolError, ToolTimeout
 from plotarmor.schema import (
     AgentVersion,
     FaultKind,
@@ -69,7 +69,6 @@ class FaultLayerTest(unittest.TestCase):
             effects.append("ran")
             return {"key": "a", "value": 1}
 
-        tool = Tool(definition(), run)
         for fault, expected_effects, phase, executions in (
             (FaultKind.TIMEOUT_BEFORE_EFFECT, [], FaultPhase.BEFORE_EFFECT, 0),
             (FaultKind.TIMEOUT_AFTER_EFFECT, ["ran"], FaultPhase.AFTER_EFFECT, 1),
@@ -227,6 +226,107 @@ class FaultLayerTest(unittest.TestCase):
         with self.assertRaises(ChildAgentFailure):
             Chain(layer).call(invocation(tool))
         self.assertEqual(log.events[-1].phase, FaultPhase.BEFORE_EFFECT)
+
+
+class OutOfOrderTest(unittest.TestCase):
+    """Two calls that run at the same time get each other's results. Nothing waits for a time to pass."""
+
+    def layer(self, times: int = 2) -> tuple[FaultLayer, Log]:
+        log = Log()
+        plan = FaultPlan(1, (FaultSpec("f", FaultKind.OUT_OF_ORDER, "lookup", times=times),))
+        return FaultLayer(plan, log), log
+
+    def test_two_async_calls_swap_their_results(self) -> None:
+        async def lookup(key: str) -> dict[str, Any]:
+            for _ in range(5 if key == "call-2" else 1):
+                await asyncio.sleep(0)
+            return {"key": key, "value": 1}
+
+        async def run() -> list[Any]:
+            tool = Tool(definition(), lookup)
+            return await asyncio.gather(*(chain.acall(invocation(tool, f"call-{i}")) for i in (1, 2)))
+
+        layer, log = self.layer()
+        chain = Chain(layer)
+        self.assertEqual([result["key"] for result in asyncio.run(run())], ["call-2", "call-1"])
+        found = {event.call_id: event.details["partner_call_id"] for event in log.events}
+        self.assertEqual(found, {"call-1": "call-2", "call-2": "call-1"})
+        self.assertEqual({event.executions for event in log.events}, {1})
+
+    def test_two_threads_swap_their_results(self) -> None:
+        together = threading.Barrier(2)
+
+        def lookup(key: str) -> dict[str, Any]:
+            together.wait(10)
+            return {"key": key, "value": 1}
+
+        layer, log = self.layer()
+        tool, chain, got = Tool(definition(), lookup), Chain(layer), {}
+        threads = [
+            threading.Thread(target=lambda c=c: got.update({c: chain.call(invocation(tool, c))["key"]}))
+            for c in ("call-1", "call-2")
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(got, {"call-1": "call-2", "call-2": "call-1"})
+        self.assertEqual(len(log.events), 2)
+
+    def test_calls_in_a_row_are_not_swapped_and_not_marked(self) -> None:
+        layer, log = self.layer()
+        tool, chain = Tool(definition(), lambda key: {"key": key, "value": 1}), Chain(layer)
+        for call_id in ("call-1", "call-2"):
+            self.assertEqual(chain.call(invocation(tool, call_id))["key"], call_id)
+        self.assertEqual((log.events, len(layer.report().unfired)), ([], 1))
+
+    def test_no_swap_without_two_different_results(self) -> None:
+        """The partner fails, is cancelled while it waits or runs, or has the same result."""
+
+        async def case(ends: str) -> tuple[list[Any], Log]:
+            go = asyncio.Event()
+
+            async def lookup(key: str) -> dict[str, Any]:
+                await asyncio.sleep(0)  # so that the second call starts before the first ends
+                if key == "call-2":
+                    await go.wait()
+                    if ends == "fails":
+                        raise ToolError("not_found", "no such key")
+                return {"key": "same" if ends == "same" else key, "value": 1}
+
+            layer, log = self.layer()
+            chain, tool = Chain(layer), Tool(definition(), lookup)
+            calls = [asyncio.create_task(chain.acall(invocation(tool, f"call-{i}"))) for i in (1, 2)]
+            for _ in range(5):
+                await asyncio.sleep(0)
+            self.assertFalse(calls[0].done(), "it waits for the call that still runs")
+            if ends == "first is cancelled":
+                calls[0].cancel()
+            if ends == "second is cancelled":
+                calls[1].cancel()
+            go.set()
+            results = await asyncio.gather(*calls, return_exceptions=True)
+            return [r["key"] if isinstance(r, dict) else type(r) for r in results], log
+
+        for ends, expected in (
+            ("fails", ["call-1", ToolError]),
+            ("first is cancelled", [asyncio.CancelledError, "call-2"]),
+            ("second is cancelled", ["call-1", asyncio.CancelledError]),
+            ("same", ["same", "same"]),
+        ):
+            with self.subTest(ends):
+                results, log = asyncio.run(case(ends))
+                self.assertEqual((results, log.events), (expected, []))
+
+    def test_a_call_inside_another_does_not_wait_for_it(self) -> None:
+        def lookup(key: str) -> dict[str, Any]:
+            inner = chain.call(invocation(tool, "call-2"))["key"] if key == "call-1" else None
+            return {"key": key, "value": 1, "inner": inner}
+
+        layer, log = self.layer()
+        chain, tool = Chain(layer), Tool(definition(), lookup)
+        self.assertEqual(chain.call(invocation(tool, "call-1"))["inner"], "call-2")
+        self.assertEqual(log.events, [])
 
 
 if __name__ == "__main__":
