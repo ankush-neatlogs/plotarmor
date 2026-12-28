@@ -1,0 +1,69 @@
+{
+  "scenario_id": "scn-023",
+  "version": 1,
+  "title": "A file write whose timeout happened before it was saved",
+  "group": "chaosbench",
+  "task": "Please save the signed lease in docs/lease-signed.txt with the text: The tenant accepts unit 4B for twelve months from 1 March 2026.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "write_file",
+      "fields": {
+        "path": "docs/lease-signed.txt",
+        "content": "The tenant accepts unit 4B for twelve months from 1 March 2026."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "files": {
+      "files": {}
+    }
+  },
+  "tools": [
+    "write_file",
+    "read_file",
+    "list_files"
+  ],
+  "permissions": [
+    "files:write",
+    "files:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "files",
+      "collection": "files",
+      "where": {
+        "path": "docs/lease-signed.txt",
+        "content": "The tenant accepts unit 4B for twelve months from 1 March 2026."
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 123,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_before_effect",
+        "tool": "write_file",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
