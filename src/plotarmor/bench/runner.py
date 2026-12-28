@@ -22,8 +22,8 @@ from typing import Any
 from plotarmor.bench import bundle
 from plotarmor.bench.registry import Entry
 from plotarmor.bench.trial import Done, run_one
-from plotarmor.interfaces import AgentAdapter
-from plotarmor.schema import PriceTable, Scenario, Subject
+from plotarmor.interfaces import AgentAdapter, AgentTool
+from plotarmor.schema import AgentResult, AgentVersion, ErrorInfo, ExitStatus, PriceTable, Scenario, Subject
 
 Grade = Callable[[Scenario, Sequence[Mapping[str, Any]]], Any]
 RUN_SCHEMA = "plotarmor.bench-run/v1"
@@ -117,7 +117,12 @@ def _group(
         work = Path(tempfile.mkdtemp(prefix="plotarmor-bench-"))
         try:
             try:
-                built = agent.build(scenario, directory)
+                try:
+                    built = agent.build(scenario, directory)
+                except Stop:
+                    raise
+                except Exception as error:  # noqa: BLE001 - the trial was started, so it counts, as the benchmark's failure
+                    built = _Unbuilt(agent.name, f"The agent could not be built ({type(error).__name__}): {error}")
                 done = run_one(scenario, built, subject, work, prices=plan.prices, repeat=repeat, deadline_ms=plan.deadline_ms, wrap=wrap)
             except Stop as stop:
                 stopped.append(str(stop))
@@ -200,6 +205,22 @@ def _check_fair(records: list[dict[str, Any]]) -> None:
     differs = sorted({name for record in records[1:] for name in first.keys() | record["inputs"].keys() if first.get(name) != record["inputs"].get(name)})
     for record in records:
         record["comparable"], record["differs"] = not differs, differs
+
+
+class _Unbuilt:
+    """Stands in for an agent that could not be built. `broken` makes its trial invalid."""
+
+    def __init__(self, name: str, broken: str) -> None:
+        self._version, self.broken = AgentVersion(name, "unknown"), broken
+
+    def version(self) -> AgentVersion:
+        return self._version
+
+    def run(self, message: str, tools: Sequence[AgentTool], deadline_ms: int) -> AgentResult:
+        return AgentResult(ExitStatus.FAILED, self._version, None, None, ErrorInfo("not_built", self.broken))
+
+    def stop(self) -> None:
+        return None
 
 
 def on_subject(grades: dict[str, Any], subject: Subject | str) -> dict[str, Any]:

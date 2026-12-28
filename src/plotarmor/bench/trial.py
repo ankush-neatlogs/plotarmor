@@ -65,6 +65,7 @@ class _Parts:
     unfired: tuple[str, ...] = ()
     step: str = "build"
     error: str | None = None
+    trace: str | None = None
 
 
 def run_one(
@@ -121,8 +122,9 @@ def run_one(
                 # Such as a provider that failed. That is no failure of the agent under test.
                 raise RuntimeError(str(broken))
             parts.step = "done"
-        except Exception:  # noqa: BLE001 - a failure of the benchmark is a result, and the next trial runs
-            parts.error = traceback.format_exc(limit=6)
+        except Exception as error:  # noqa: BLE001 - a failure of the benchmark is a result, and the next trial runs
+            parts.error = f"{type(error).__name__}: {error}"
+            parts.trace = traceback.format_exc(limit=6)
 
     # On its own thread, so that a tool which never returns cannot hold up the whole benchmark.
     worker = threading.Thread(target=work, name="plotarmor-bench-trial", daemon=True)
@@ -265,7 +267,7 @@ def _ledger(
     if parts.elapsed_ms is not None:
         entries.append({"kind": "timing", "elapsed_ms": parts.elapsed_ms})
     if crashed is not None:
-        entries.append({"kind": "crash", "step": crashed, "error": parts.error})
+        entries.append({"kind": "crash", "step": crashed, "error": parts.error, "trace": parts.trace})
     return [{"seq": seq, **entry} for seq, entry in enumerate(entries, 1)]
 
 
