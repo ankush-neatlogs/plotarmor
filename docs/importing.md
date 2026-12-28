@@ -123,8 +123,8 @@ Codes include:
   without an id gets a deterministic id and a problem. A result without an id is not imported.
 - `too_deep`: a JSON value or document is nested more than 100 levels. The importer bounds the walk
   and keeps the rest. The affected payload is `not_json` or source refs use the whole source.
-- `multiple_traces`, `trace_not_found`: a source holds more than one trace id and the caller names
-  none, or the named trace id is absent. No events are mixed or made.
+- `multiple_traces`, `trace_not_found`, `missing_trace_id`: a source holds several trace ids and
+  the caller names none, the named id is absent, or a span has no trace id. Spans are not mixed.
 - `tool_call_without_span`: a model turn asks for a tool call id with no execution span.
 - `result_without_call`: a result has no call. No call is invented. The event is not made.
 - `call_without_result`: a call has no result. The call event stays and no result is invented.
@@ -132,9 +132,10 @@ Codes include:
   `clipped`, the visible value stays, and the problem marks the place.
 - `redacted_value`: a payload holds a `[redacted]` placeholder. The payload state is `redacted`,
   the named fields are not whole, and the problem marks the place.
-- `conflicting_message`, `conflicting_final_message`, `conflicting_usage`: records with the same id
-  or the same final-message time differ. One deterministic copy is kept and a conflict is reported.
-  A conflicting final message is stored as not final.
+- `conflicting_message`, `conflicting_final_message`, `conflicting_usage`,
+  `conflicting_delegation`, `conflicting_effect`, `conflicting_call`, `conflicting_request`,
+  `conflicting_results`: records with the same id differ. One deterministic copy is kept and a
+  conflict is reported. A conflicting final message is stored as not final.
 - `conflicting_span_outcome`: a span has status OK and an exception event. The result stays and the
   problem reports the conflict.
 - `simulated_tool_call`: the call is marked simulated or replayed. No `tool_call` or `tool_result`
@@ -147,8 +148,8 @@ Codes include:
 - `invalid_embedded_json`: JSON text inside a log field does not parse.
 - `invalid_request`, `invalid_requests`: a request item is malformed. A requests record with only
   invalid items stays unknown, not empty.
-- `duplicate_span`, `duplicate_call`, `duplicate_result`, `duplicate_record`: a repeated part is
-  kept once. Conflicting duplicate spans keep a deterministic first copy.
+- `duplicate_span`, `duplicate_call`, `duplicate_result`, `duplicate_record`: an equal repeated
+  part is kept once. Conflicting duplicate spans keep a deterministic first copy.
 - `clock_backwards`: a clock runs backwards. The call stays before its result, and the event time
   stays visibly flagged.
 - `unknown_span`: a span has no GenAI operation or attributes and is not imported.
@@ -172,7 +173,7 @@ uv sync --locked --group dev
 scripts/check.sh
 ```
 
-The ingest command prints `Ran 62 tests` and `OK`. `scripts/check.sh` prints `ok` for each step.
+The ingest command prints `Ran 67 tests` and `OK`. `scripts/check.sh` prints `ok` for each step.
 If a test fails, read the problem code and its source place. Fix the source or the mapping.
 Do not mark the source as complete while a damaged part is open. Run `scripts/check.sh` once at the
 end, and stop every process that you start.

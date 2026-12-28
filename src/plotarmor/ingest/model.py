@@ -672,61 +672,90 @@ def _resolve_calls(col: Collector) -> tuple[list[_AcceptedCall], dict[str, _Acce
 
     accepted: list[_AcceptedCall] = []
     for base_id in sorted(by_base):
-        entries = sorted(
-            by_base[base_id],
-            key=lambda item: (item[1], item[0].key),
+        by_signature: dict[str, list[tuple[RawCall, str, str]]] = {}
+        for call_entry in by_base[base_id]:
+            by_signature.setdefault(call_entry[1], []).append(call_entry)
+        unique_entries: list[tuple[RawCall, str, str]] = []
+        for signature in sorted(by_signature):
+            same = sorted(
+                by_signature[signature],
+                key=lambda item: (
+                    item[0].key,
+                    item[0].ref.sha256 if item[0].ref is not None else "",
+                    item[0].ref.position.path if item[0].ref is not None else "",
+                ),
+            )
+            unique_entries.append(same[0])
+            for extra_entry in same[1:]:
+                col.problem(
+                    "duplicate_call",
+                    "duplicate tool call record with the same content; one kept",
+                    extra_entry[0].ref,
+                )
+        if len(unique_entries) > 1:
+            unique_entries.sort(key=lambda item: (item[1], item[0].key))
+            kept_entry = unique_entries[0]
+            for extra_entry in unique_entries[1:]:
+                col.problem(
+                    "conflicting_call",
+                    f"tool call id {base_id!r} has conflicting content; one kept",
+                    extra_entry[0].ref,
+                )
+        else:
+            kept_entry = unique_entries[0]
+        raw_call, signature, base = kept_entry
+        assert raw_call.ref is not None
+        resolved_id = base
+        tool, _ = normalize_tool_name(raw_call.tool)
+        assert tool is not None
+        idempotency = (
+            raw_call.idempotency_key
+            if isinstance(raw_call.idempotency_key, str) and raw_call.idempotency_key.strip()
+            else None
         )
-        for index, (raw, signature, base) in enumerate(entries):
-            assert raw.ref is not None
-            resolved_id = base if index == 0 else f"{base}#{index + 1}"
-            if index:
-                col.problem(
-                    "duplicate_call_id",
-                    f"tool call id {base!r} is used by different content; stored as {resolved_id!r}",
-                    raw.ref,
-                )
-            tool, _ = normalize_tool_name(raw.tool)
-            assert tool is not None
-            idempotency = (
-                raw.idempotency_key
-                if isinstance(raw.idempotency_key, str) and raw.idempotency_key.strip()
-                else None
+        model_call_id = (
+            raw_call.model_call_id
+            if isinstance(raw_call.model_call_id, str) and raw_call.model_call_id.strip()
+            else None
+        )
+        retry_of = (
+            raw_call.retry_of
+            if isinstance(raw_call.retry_of, str) and raw_call.retry_of.strip()
+            else None
+        )
+        tool_version = (
+            raw_call.tool_version
+            if isinstance(raw_call.tool_version, str) and raw_call.tool_version.strip()
+            else "unknown"
+        )
+        try:
+            body = ToolCall(
+                resolved_id,
+                tool,  # type: ignore[arg-type]
+                tool_version,
+                checked_payload(
+                    col,
+                    raw_call.arguments,
+                    raw_call.arguments_clipped,
+                    "arguments",
+                    raw_call.ref,
+                ),
+                idempotency_key=idempotency,
+                model_call_id=model_call_id,
+                retry_of=retry_of,
             )
-            model_call_id = (
-                raw.model_call_id
-                if isinstance(raw.model_call_id, str) and raw.model_call_id.strip()
-                else None
+        except ContractError as exc:
+            col.problem(
+                "invalid_tool_call",
+                f"tool call cannot be built: {exc.message}",
+                raw_call.ref,
             )
-            retry_of = (
-                raw.retry_of if isinstance(raw.retry_of, str) and raw.retry_of.strip() else None
-            )
-            tool_version = (
-                raw.tool_version
-                if isinstance(raw.tool_version, str) and raw.tool_version.strip()
-                else "unknown"
-            )
-            try:
-                body = ToolCall(
-                    resolved_id,
-                    tool,  # type: ignore[arg-type]
-                    tool_version,
-                    checked_payload(col, raw.arguments, raw.arguments_clipped, "arguments", raw.ref),
-                    idempotency_key=idempotency,
-                    model_call_id=model_call_id,
-                    retry_of=retry_of,
-                )
-            except ContractError as exc:
-                col.problem(
-                    "invalid_tool_call",
-                    f"tool call cannot be built: {exc.message}",
-                    raw.ref,
-                )
-                continue
-            accepted.append(_AcceptedCall(raw.key, raw, signature, resolved_id, body))
+            continue
+        accepted.append(_AcceptedCall(raw_call.key, raw_call, signature, resolved_id, body))
 
     by_key_accepted: dict[str, list[_AcceptedCall]] = {}
-    for entry in accepted:
-        by_key_accepted.setdefault(entry.key, []).append(entry)
+    for accepted_entry in accepted:
+        by_key_accepted.setdefault(accepted_entry.key, []).append(accepted_entry)
     chosen_by_key: dict[str, _AcceptedCall] = {}
     for key, key_entries in by_key_accepted.items():
         chosen_by_key[key] = sorted(key_entries, key=lambda item: item.signature)[0]
@@ -902,7 +931,49 @@ def _build_drafts(
             continue
         at_ms = _time_of(effect_raw.at_ms, effect_raw.ref, col)
         tools = tuple(sorted(set(effect_raw.tools)))
-        effects = tuple(effect for effect in effect_raw.effects if effect.tool in tools)
+        by_effect_id: dict[str, list[tuple[str, Effect]]] = {}
+        for effect in effect_raw.effects:
+            if effect.tool not in tools:
+                continue
+            effect_signature = content_signature(
+                {
+                    "tool": effect.tool,
+                    "call_id": effect.call_id,
+                    "idempotency_key": effect.idempotency_key,
+                    "fields": effect.fields,
+                }
+            )
+            by_effect_id.setdefault(effect.id, []).append((effect_signature, effect))
+        resolved_effects: list[Effect] = []
+        for effect_id in sorted(by_effect_id):
+            effect_group = by_effect_id[effect_id]
+            by_effect_signature: dict[str, list[Effect]] = {}
+            for effect_signature, effect in effect_group:
+                by_effect_signature.setdefault(effect_signature, []).append(effect)
+            unique_effects: list[Effect] = []
+            for effect_signature in sorted(by_effect_signature):
+                same_effects = by_effect_signature[effect_signature]
+                unique_effects.append(same_effects[0])
+                for extra_effect in same_effects[1:]:
+                    del extra_effect
+                    col.problem(
+                        "duplicate_record",
+                        f"duplicate effect {effect_id!r}; one kept",
+                        effect_raw.ref,
+                    )
+            if len(unique_effects) > 1:
+                kept_effect = unique_effects[0]
+                for extra_effect in unique_effects[1:]:
+                    del extra_effect
+                    col.problem(
+                        "conflicting_effect",
+                        f"effect id {effect_id!r} has conflicting content; one kept",
+                        effect_raw.ref,
+                    )
+            else:
+                kept_effect = unique_effects[0]
+            resolved_effects.append(kept_effect)
+        effects = tuple(resolved_effects)
         if not effects:
             col.problem("missing_effects", "effects record has no valid effects; not imported", effect_raw.ref)
             continue
@@ -1238,13 +1309,23 @@ def _build_usages(
         )
 
 
+@dataclass(slots=True)
+class _DelegationCandidate:
+    ref: Ref
+    child_run_id: str
+    child_agent: str
+    call_id: str | None
+    at_ms: int | None
+    signature: str
+
+
 def _build_delegations(
     col: Collector,
     context: ImportContext,
     drafts: list[_Draft],
     chosen_by_key: dict[str, _AcceptedCall],
 ) -> None:
-    seen: set[tuple[str, str]] = set()
+    candidates: list[_DelegationCandidate] = []
     for raw in col.delegations:
         assert raw.ref is not None
         if not isinstance(raw.child_agent, str) or not raw.child_agent.strip():
@@ -1264,17 +1345,51 @@ def _build_delegations(
             if isinstance(raw.child_run_id, str) and raw.child_run_id.strip()
             else f"{context.run.run_id}:agent:{sha256_text(signature)[:16]}"
         )
-        dedupe_key = (child_run_id, signature)
-        if dedupe_key in seen:
-            col.problem("duplicate_record", "duplicate delegation record; one kept", raw.ref)
-            continue
-        seen.add(dedupe_key)
+        candidates.append(
+            _DelegationCandidate(
+                ref=raw.ref,
+                child_run_id=child_run_id,
+                child_agent=raw.child_agent,
+                call_id=call_id,
+                at_ms=at_ms,
+                signature=signature,
+            )
+        )
+
+    by_id: dict[str, list[_DelegationCandidate]] = {}
+    for candidate in candidates:
+        by_id.setdefault(candidate.child_run_id, []).append(candidate)
+    for child_run_id in sorted(by_id):
+        group = by_id[child_run_id]
+        by_signature: dict[str, list[_DelegationCandidate]] = {}
+        for candidate in group:
+            by_signature.setdefault(candidate.signature, []).append(candidate)
+        unique: list[_DelegationCandidate] = []
+        for signature in sorted(by_signature):
+            same = sorted(
+                by_signature[signature],
+                key=lambda item: (item.ref.sha256, item.ref.position.path),
+            )
+            unique.append(same[0])
+            for extra in same[1:]:
+                col.problem("duplicate_record", "duplicate delegation record; one kept", extra.ref)
+        if len(unique) > 1:
+            unique.sort(key=lambda item: (item.signature, item.ref.sha256, item.ref.position.path))
+            kept = unique[0]
+            for extra in unique[1:]:
+                col.problem(
+                    "conflicting_delegation",
+                    f"delegation child_run_id {child_run_id!r} has conflicting content; one kept",
+                    extra.ref,
+                )
+        else:
+            kept = unique[0]
         try:
-            body = Delegation(child_run_id, raw.child_agent, call_id)
+            body = Delegation(child_run_id, kept.child_agent, kept.call_id)
         except ContractError as exc:
-            col.problem("invalid_delegation", f"delegation cannot be built: {exc.message}", raw.ref)
+            col.problem("invalid_delegation", f"delegation cannot be built: {exc.message}", kept.ref)
             continue
-        drafts.append(_Draft(at_ms, at_ms, 40, child_run_id, raw.ref, body))
+        drafts.append(_Draft(kept.at_ms, kept.at_ms, 40, child_run_id, kept.ref, body))
 
 
 def _resolve_requests(

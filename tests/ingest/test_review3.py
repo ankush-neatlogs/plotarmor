@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import unittest
+
+from plotarmor.ingest import read
+from plotarmor.schema import Delegation, EffectsRead, ToolCall, ToolResult
+from tests.ingest.support import context
+from tests.ingest.test_damage import attr, log_line, otel, span, tool_span
+
+
+def codes(result) -> list[str]:
+    return [problem.code for problem in result.problems]
+
+
+class Review3Test(unittest.TestCase):
+    def test_conflicting_delegations_with_one_child_run_id(self) -> None:
+        root = span(
+            "root",
+            [
+                attr("gen_ai.operation.name", "invoke_agent"),
+                attr("gen_ai.agent.name", "support"),
+            ],
+        )
+        first = span(
+            "child-a",
+            [
+                attr("gen_ai.operation.name", "invoke_agent"),
+                attr("gen_ai.agent.name", "helper-a"),
+                attr("plotarmor.child_run_id", "child-1"),
+            ],
+            parent="root",
+        )
+        second = span(
+            "child-b",
+            [
+                attr("gen_ai.operation.name", "invoke_agent"),
+                attr("gen_ai.agent.name", "helper-b"),
+                attr("plotarmor.child_run_id", "child-1"),
+            ],
+            parent="root",
+        )
+        result = read(otel([root, first, second]), context("delegation.json"))
+        delegations = [event.body for event in result.events if isinstance(event.body, Delegation)]
+        self.assertEqual(len(delegations), 1)
+        self.assertIn("conflicting_delegation", codes(result))
+        reverse = read(otel([root, second, first]), context("delegation.json"))
+        reverse_delegations = [
+            event.body for event in reverse.events if isinstance(event.body, Delegation)
+        ]
+        self.assertEqual(
+            [item.to_dict() for item in delegations],
+            [item.to_dict() for item in reverse_delegations],
+        )
+
+        equal_second = span(
+            "child-c",
+            [
+                attr("gen_ai.operation.name", "invoke_agent"),
+                attr("gen_ai.agent.name", "helper-a"),
+                attr("plotarmor.child_run_id", "child-1"),
+            ],
+            parent="root",
+        )
+        equal = read(otel([root, first, equal_second]), context("delegation-equal.json"))
+        equal_delegations = [
+            event.body for event in equal.events if isinstance(event.body, Delegation)
+        ]
+        self.assertEqual(len(equal_delegations), 1)
+        self.assertFalse(any(code == "conflicting_delegation" for code in codes(equal)))
+
+    def test_conflicting_effects_with_one_id_in_one_record(self) -> None:
+        first = {"id": "e1", "tool": "refund", "fields": {"order": "a"}}
+        second = {"id": "e1", "tool": "refund", "fields": {"order": "b"}}
+        source = log_line(ts=0, kind="effects_read", tools=["refund"], effects=[first, second])
+        result = read(source, context("effects.jsonl"))
+        events = [event.body for event in result.events if isinstance(event.body, EffectsRead)]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(len(events[0].effects), 1)
+        self.assertIn("conflicting_effect", codes(result))
+        reverse = read(
+            log_line(ts=0, kind="effects_read", tools=["refund"], effects=[second, first]),
+            context("effects.jsonl"),
+        )
+        reverse_events = [
+            event.body for event in reverse.events if isinstance(event.body, EffectsRead)
+        ]
+        self.assertEqual(
+            [item.to_dict() for item in events],
+            [item.to_dict() for item in reverse_events],
+        )
+
+        equal_source = log_line(
+            ts=0, kind="effects_read", tools=["refund"], effects=[first, dict(first)]
+        )
+        equal = read(equal_source, context("effects-equal.jsonl"))
+        equal_events = [event.body for event in equal.events if isinstance(event.body, EffectsRead)]
+        self.assertEqual(len(equal_events), 1)
+        self.assertEqual(len(equal_events[0].effects), 1)
+        self.assertFalse(any(code == "conflicting_effect" for code in codes(equal)))
+
+    def test_conflicting_calls_and_retry_fields_keep_one_and_conflict(self) -> None:
+        first = log_line(
+            ts=0,
+            kind="tool_call",
+            call_id="dup-1",
+            tool="refund",
+            arguments={"order": "a"},
+        )
+        second = log_line(
+            ts=0,
+            kind="tool_call",
+            call_id="dup-1",
+            tool="refund",
+            arguments={"order": "b"},
+        )
+        result = read(first + "\n" + second, context("calls.jsonl"))
+        calls = [event.body for event in result.events if isinstance(event.body, ToolCall)]
+        self.assertEqual(len(calls), 1)
+        self.assertIn("conflicting_call", codes(result))
+        reverse = read(second + "\n" + first, context("calls.jsonl"))
+        reverse_calls = [event.body for event in reverse.events if isinstance(event.body, ToolCall)]
+        self.assertEqual(
+            [call.to_dict() for call in calls],
+            [call.to_dict() for call in reverse_calls],
+        )
+
+        retry_one = log_line(
+            ts=0,
+            kind="tool_call",
+            call_id="retry-1",
+            tool="refund",
+            arguments={"order": "a"},
+            retry_of="c0",
+        )
+        retry_two = log_line(
+            ts=0,
+            kind="tool_call",
+            call_id="retry-1",
+            tool="refund",
+            arguments={"order": "a"},
+            retry_of="c1",
+        )
+        retry_result = read(retry_one + "\n" + retry_two, context("retries.jsonl"))
+        retry_calls = [
+            event.body for event in retry_result.events if isinstance(event.body, ToolCall)
+        ]
+        self.assertEqual(len(retry_calls), 1)
+        self.assertIn("conflicting_call", codes(retry_result))
+
+        equal = read(first + "\n" + first, context("calls-equal.jsonl"))
+        equal_calls = [event.body for event in equal.events if isinstance(event.body, ToolCall)]
+        self.assertEqual(len(equal_calls), 1)
+        self.assertFalse(any(code == "conflicting_call" for code in codes(equal)))
+
+    def test_conflicting_requests_and_results_keep_one_and_conflict(self) -> None:
+        requests = "\n".join(
+            [
+                log_line(
+                    ts=0,
+                    kind="requests",
+                    requests=[
+                        {
+                            "id": "req-1",
+                            "source": "support",
+                            "tool": "refund",
+                            "fields": {"order": "a"},
+                            "count": 1,
+                        }
+                    ],
+                ),
+                log_line(
+                    ts=0,
+                    kind="requests",
+                    requests=[
+                        {
+                            "id": "req-1",
+                            "source": "support",
+                            "tool": "refund",
+                            "fields": {"order": "b"},
+                            "count": 1,
+                        }
+                    ],
+                ),
+            ]
+        )
+        request_result = read(requests, context("requests.jsonl"))
+        run = request_result.events[0].body
+        self.assertEqual([item.id for item in run.context.requests], ["req-1"])
+        self.assertIn("conflicting_request", codes(request_result))
+        equal_requests = requests.splitlines()[0]
+        equal_result = read(equal_requests + "\n" + equal_requests, context("requests-equal.jsonl"))
+        run = equal_result.events[0].body
+        self.assertEqual([item.id for item in run.context.requests], ["req-1"])
+        self.assertFalse(any(code == "conflicting_request" for code in codes(equal_result)))
+
+        results = "\n".join(
+            [
+                log_line(ts=0, kind="tool_call", call_id="c1", tool="refund", arguments={}),
+                log_line(
+                    ts=10,
+                    kind="tool_result",
+                    call_id="c1",
+                    result={"ok": True, "note": "a"},
+                    duration_ms=10,
+                ),
+                log_line(
+                    ts=10,
+                    kind="tool_result",
+                    call_id="c1",
+                    result={"ok": True, "note": "b"},
+                    duration_ms=10,
+                ),
+            ]
+        )
+        result = read(results, context("results.jsonl"))
+        tool_results = [event.body for event in result.events if isinstance(event.body, ToolResult)]
+        self.assertEqual(len(tool_results), 1)
+        self.assertIn("conflicting_results", codes(result))
+        equal_result = results.splitlines()
+        equal_results_source = "\n".join(
+            [equal_result[0], equal_result[1], equal_result[1]]
+        )
+        equal = read(equal_results_source, context("results-equal.jsonl"))
+        equal_results = [event.body for event in equal.events if isinstance(event.body, ToolResult)]
+        self.assertEqual(len(equal_results), 1)
+        self.assertFalse(any(code == "conflicting_results" for code in codes(equal)))
+
+    def test_span_without_trace_id_beside_named_trace_reports_problem(self) -> None:
+        named = tool_span("s1", call_id="c1")
+        named["traceId"] = "trace-a"
+        missing = tool_span("s2", call_id="c2")
+        del missing["traceId"]
+        result = read(otel([named, missing]), context("mixed-trace.json"))
+        self.assertIn("missing_trace_id", codes(result))
+        calls = [event.body.call_id for event in result.events if isinstance(event.body, ToolCall)]
+        self.assertEqual(calls, ["c1"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -718,6 +718,13 @@ def read_otel(source: SourceText, context: Any) -> Collector:
                 )
     entries = kept
 
+    missing_trace = [entry for entry in entries if entry.trace_id is None]
+    for entry in missing_trace:
+        col.problem(
+            "missing_trace_id",
+            "span has no traceId; it is not assigned to a trace",
+            entry.ref,
+        )
     trace_ids = sorted({entry.trace_id for entry in entries if entry.trace_id is not None})
     requested_trace = context.trace_id
     if requested_trace is not None:
@@ -738,6 +745,8 @@ def read_otel(source: SourceText, context: Any) -> Collector:
             source.ref,
         )
         return col
+    elif trace_ids:
+        entries = [entry for entry in entries if entry.trace_id is not None]
 
     for entry in entries:
         entry.attrs = _attributes(entry.span.get("attributes"), entry.ref, col)
