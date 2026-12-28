@@ -5,14 +5,21 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plotarmor.contract import ContractError
+from plotarmor.contract import ContractError, Run
 from plotarmor.economics import (
+    EconomicsSummary,
     PriceSchedule,
+    RunCost,
+    known_run_costs,
     load_price_schedule,
     load_synthetic_prices,
     parse_price_schedule,
+    run_cost,
+    summarize,
     usage_from_events,
 )
+from plotarmor.engine import check_run
+from plotarmor.fixtures import SAMPLES, load_sample
 from plotarmor.schema import (
     AgentVersion,
     Body,
@@ -21,6 +28,7 @@ from plotarmor.schema import (
     Event,
     Mode,
     ModelUsage,
+    OutcomeEconomics,
     Payload,
     Plane,
     PriceTable,
@@ -31,6 +39,7 @@ from plotarmor.schema import (
     ToolCall,
     ToolResult,
 )
+from tests.support import REFUND, run_dict
 
 TABLE = {
     "version": "synthetic-2026-01-01",
@@ -272,6 +281,191 @@ class UsageEventsTest(unittest.TestCase):
         repeated = [*events, events[-1]]
         with self.assertRaises(ContractError):
             usage_from_events(repeated, table_at_start())
+
+
+def effect(number: int, call: str = "call-1", key: str | None = None) -> dict:
+    return {
+        "id": f"refund-{number}",
+        "tool": "create_refund",
+        "call_id": call,
+        "idempotency_key": key or f"key-{number}",
+        "fields": dict(REFUND),
+    }
+
+
+def fallback_data() -> dict:
+    data = run_dict()
+    first = data["calls"][0] | {
+        "status": "error",
+        "result": None,
+        "error": {"code": "upstream", "message": "unavailable"},
+        "idempotency_key": "key-1",
+    }
+    second = data["calls"][0] | {
+        "id": "call-2",
+        "fallback_for": "call-1",
+        "idempotency_key": "key-2",
+        "result": {"effect_id": "refund-1", **REFUND},
+    }
+    data["calls"] = [first, second]
+    data["effects"] = [effect(1, call="call-2", key="key-2")]
+    data["usage"] = [
+        {"id": "usage-1", "kind": "model", "call_id": "call-1", "cost_microusd": 1000},
+        {"id": "usage-2", "kind": "tool", "call_id": "call-1", "cost_microusd": 500},
+        {"id": "usage-3", "kind": "model", "call_id": "call-2", "cost_microusd": 1000},
+        {"id": "usage-4", "kind": "tool", "call_id": "call-2", "cost_microusd": 500},
+        {"id": "usage-5", "kind": "model", "call_id": None, "cost_microusd": 1000},
+    ]
+    return data
+
+
+class SummarizeTest(unittest.TestCase):
+    def test_agrees_with_the_referee_on_every_sample(self) -> None:
+        self.assertTrue(SAMPLES)
+        for name in SAMPLES:
+            with self.subTest(name):
+                run = load_sample(name)
+                referee = check_run(run).economics
+                one = run_cost(run)
+                summary = summarize(run)
+                self.assertEqual(one.successes, referee.successes)
+                self.assertEqual(one.useful_microusd, referee.useful_microusd)
+                self.assertEqual(one.retry_microusd, referee.retry_microusd)
+                self.assertEqual(one.duplicate_microusd, referee.duplicate_microusd)
+                self.assertEqual(one.fallback_microusd, referee.fallback_microusd)
+                self.assertEqual(one.total_microusd, referee.total_microusd)
+                self.assertEqual(one.cost_per_success_microusd, referee.cost_per_success_microusd)
+                self.assertEqual(one.limit_microusd, referee.limit_microusd)
+                self.assertEqual(summary.runs, (one,))
+                self.assertEqual(summary.attempts, 1)
+                self.assertEqual(summary.total_microusd, referee.total_microusd)
+                self.assertEqual(summary.successes, referee.successes or 0)
+                self.assertEqual(summary.cost_per_success_microusd, referee.cost_per_success_microusd)
+
+    def test_window_sums_groups_attempts_successes_and_cost_per_success(self) -> None:
+        names = ("refund-recovered", "refund-duplicate", "refund-over-budget")
+        runs = [load_sample(name) for name in names]
+        summary = summarize(runs)
+        self.assertEqual(summary.attempts, 3)
+        self.assertEqual(summary.successes, 2)
+        self.assertEqual(summary.useful_microusd, 89500)
+        self.assertEqual(summary.retry_microusd, 6500)
+        self.assertEqual(summary.duplicate_microusd, 6500)
+        self.assertEqual(summary.fallback_microusd, 0)
+        self.assertEqual(summary.total_microusd, 102500)
+        self.assertEqual(summary.cost_per_success_microusd, 51250)
+        self.assertEqual(summary.unknown_run_ids, ())
+        self.assertEqual(summary.unknown_cost_run_ids, ())
+        self.assertFalse(summary.total_is_lower_bound)
+        self.assertEqual(summary.limit_microusd, 50000)
+        self.assertEqual([item.run_id for item in summary.runs], sorted(item.run_id for item in summary.runs))
+
+    def test_reordering_runs_changes_nothing(self) -> None:
+        runs = [load_sample(name) for name in ("refund-recovered", "refund-duplicate", "refund-over-budget")]
+        first = summarize(runs)
+        second = summarize(list(reversed(runs)))
+        self.assertEqual(first, second)
+        self.assertEqual(first.runs, second.runs)
+        with self.assertRaises(ContractError):
+            summarize([runs[0], runs[0]])
+
+    def test_unknown_outcome_keeps_cost_known_and_cost_per_success_unknown(self) -> None:
+        summary = summarize(load_sample("refund-missing-evidence"))
+        self.assertEqual(summary.total_microusd, 12500)
+        self.assertEqual(summary.useful_microusd, 12500)
+        self.assertEqual(summary.retry_microusd, 0)
+        self.assertEqual(summary.duplicate_microusd, 0)
+        self.assertEqual(summary.successes, 0)
+        self.assertIsNone(summary.cost_per_success_microusd)
+        self.assertEqual(summary.unknown_run_ids, ("run-refund-missing-evidence",))
+        self.assertEqual(summary.unknown_cost_run_ids, ())
+        self.assertFalse(summary.total_is_lower_bound)
+        self.assertEqual(summary.unknown_runs, 1)
+        self.assertEqual(summary.unknown_cost_runs, 0)
+
+    def test_missing_usage_is_an_unknown_lower_bound(self) -> None:
+        data = run_dict()
+        data["usage"] = None
+        summary = summarize(Run.from_dict(data))
+        one = summary.runs[0]
+        self.assertIsNone(one.total_microusd)
+        self.assertIsNone(one.useful_microusd)
+        self.assertIsNone(one.cost_per_success_microusd)
+        self.assertTrue(summary.total_is_lower_bound)
+        self.assertEqual(summary.unknown_run_ids, ("run-clean",))
+        self.assertEqual(summary.unknown_cost_run_ids, ("run-clean",))
+        self.assertEqual(summary.unknown_cost_runs, 1)
+        self.assertEqual(summary.total_microusd, 0)
+        self.assertIsNone(summary.cost_per_success_microusd)
+        self.assertEqual(summary.successes, 1)
+        with self.assertRaises(ContractError):
+            known_run_costs(summary)
+
+    def test_no_success_has_no_cost_per_success(self) -> None:
+        summary = summarize(load_sample("refund-duplicate"))
+        self.assertEqual(summary.successes, 0)
+        self.assertIsNone(summary.cost_per_success_microusd)
+        self.assertEqual(summary.total_microusd, 19000)
+        self.assertEqual(summary.duplicate_microusd, 6500)
+        self.assertEqual(summary.retry_microusd, 0)
+
+    def test_fallback_model_call_is_in_the_fallback_group(self) -> None:
+        summary = summarize(Run.from_dict(fallback_data()))
+        self.assertEqual(summary.successes, 1)
+        self.assertEqual(summary.useful_microusd, 2500)
+        self.assertEqual(summary.fallback_microusd, 1500)
+        self.assertEqual(summary.retry_microusd, 0)
+        self.assertEqual(summary.duplicate_microusd, 0)
+        self.assertEqual(summary.total_microusd, 4000)
+        self.assertEqual(summary.cost_per_success_microusd, 4000)
+
+    def test_whole_money_and_outcome_economics_record(self) -> None:
+        summary = summarize(
+            [load_sample(name) for name in ("refund-recovered", "refund-over-budget")],
+            price_table_sha256="a" * 64,
+        )
+        self.assertTrue(all(isinstance(value, int) for value in (
+            summary.total_microusd,
+            summary.useful_microusd,
+            summary.retry_microusd,
+            summary.duplicate_microusd,
+            summary.fallback_microusd,
+            summary.cost_per_success_microusd,
+            summary.attempts,
+            summary.successes,
+        )))
+        record = summary.to_outcome_economics("economics-1", "org-demo", "project-demo")
+        self.assertIsInstance(record, OutcomeEconomics)
+        self.assertEqual(OutcomeEconomics.from_dict(record.to_dict()), record)
+        self.assertEqual(record.total_microusd, 83500)
+        self.assertEqual(record.cost_per_success_microusd, 41750)
+        self.assertEqual(record.price_table_sha256, "a" * 64)
+        with self.assertRaises(ContractError):
+            RunCost("run-x", 1, 1.5, 0, 0, 0, 1.5, 1.5, None)
+        with self.assertRaises(ContractError):
+            RunCost("run-x", 1, 10, 0, 0, 0, 11, 10, None)
+        with self.assertRaises(ContractError):
+            EconomicsSummary(
+                runs=(RunCost("run-x", 1, 10, 0, 0, 0, 10, 10, None),),
+                attempts=1,
+                successes=1,
+                useful_microusd=11,
+                retry_microusd=0,
+                duplicate_microusd=0,
+                fallback_microusd=0,
+                total_microusd=11,
+                cost_per_success_microusd=11,
+                unknown_run_ids=(),
+            )
+
+    def test_limit_comes_from_common_run_limits_or_the_override(self) -> None:
+        one = summarize(load_sample("refund-recovered"))
+        self.assertEqual(one.limit_microusd, 50000)
+        self.assertEqual(summarize(load_sample("refund-recovered"), limit_microusd=12345).limit_microusd, 12345)
+        data = run_dict()
+        data["policy"]["max_cost_per_success_microusd"] = 100
+        mixed = summarize([load_sample("refund-recovered"), Run.from_dict(data)])
+        self.assertIsNone(mixed.limit_microusd)
 
 
 if __name__ == "__main__":
