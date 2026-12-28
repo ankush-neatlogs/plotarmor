@@ -33,6 +33,16 @@ from plotarmor.schema import (
     ToolDef,
 )
 
+STOPPED = {  # the tool does not run
+    FaultKind.TIMEOUT_BEFORE_EFFECT,
+    FaultKind.DISCONNECT_BEFORE_EFFECT,
+    FaultKind.CRASH_BEFORE_EFFECT,
+    FaultKind.NEVER_RETURNS,
+    FaultKind.RATE_LIMIT,
+    FaultKind.AUTH_EXPIRED,
+    FaultKind.CHILD_AGENT_FAILURE,
+}
+
 
 class Log:
     def __init__(self) -> None:
@@ -339,6 +349,86 @@ class WhatIsMarkedTest(unittest.TestCase):
                 chain.call(invocation(tool, call_id))
         self.assertEqual([(e.call_id, e.executions) for e in log.events], [("call-1", 1), ("call-2", 0)])
         self.assertEqual(log.events[1].details, {"hidden": "tool", "since_call_id": "call-1"})
+
+
+EVERY_FAULT = tuple(dict.fromkeys(fault for faults in FAULT_MATRIX.values() for fault in faults))
+
+
+class CancelledTest(unittest.TestCase):
+    """What stops the program goes through as it is, and the tool does not run again."""
+
+    def test_an_async_call_that_is_cancelled_in_the_tool(self) -> None:
+        async def case(fault: FaultKind) -> tuple[bool, int, list[int]]:
+            started, runs = asyncio.Event(), 0
+
+            async def write(**_: Any) -> dict[str, Any]:
+                nonlocal runs
+                runs += 1
+                started.set()
+                await asyncio.sleep(30)
+                return {}
+
+            tool, log = Tool(definition("write", SideEffectKind.WRITE), write), Log()
+            layer = FaultLayer(FaultPlan(1, (FaultSpec("f", fault, "write", times=2),)), log, VirtualClock())
+            task = asyncio.create_task(Chain(layer).acall(invocation(tool)))
+            await started.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            return task.cancelled(), runs, [event.executions for event in log.events]
+
+        for fault in EVERY_FAULT:
+            if fault in STOPPED | {FaultKind.PARTIAL_WRITE, FaultKind.STALE_RESULT}:
+                continue  # the tool does not run, or the fault is not for a write
+            with self.subTest(fault):
+                marks = [1] if fault is FaultKind.SLOW else []
+                self.assertEqual(asyncio.run(case(fault)), (True, 1, marks))
+
+    def test_a_sync_tool_that_is_interrupted(self) -> None:
+        for stop in (KeyboardInterrupt, SystemExit):
+            for fault in EVERY_FAULT:
+                if fault in STOPPED | {FaultKind.STALE_RESULT}:
+                    continue
+                runs = []
+
+                def write(*_: Any, stop: Any = stop, runs: Any = runs, **__: Any) -> None:
+                    runs.append(1)
+                    raise stop
+
+                tool = Tool(definition("write", SideEffectKind.WRITE), write, write_part=write)
+                plan = FaultPlan(1, (FaultSpec("f", fault, "write", times=2),))
+                with self.subTest(fault, stop=stop), self.assertRaises(stop):
+                    Chain(FaultLayer(plan, Log(), VirtualClock())).call(invocation(tool))
+                self.assertEqual(len(runs), 1)
+
+    def test_a_delivery_that_was_made_twice_is_marked_even_if_the_second_is_cancelled(self) -> None:
+        runs: list[int] = []
+
+        def write(**_: Any) -> dict[str, Any]:
+            runs.append(1)
+            if len(runs) == 2:
+                raise KeyboardInterrupt
+            return {}
+
+        tool, log = Tool(definition("write", SideEffectKind.WRITE), write), Log()
+        plan = FaultPlan(1, (FaultSpec("f", FaultKind.DUPLICATE_DELIVERY, "write"),))
+        with self.assertRaises(KeyboardInterrupt):
+            Chain(FaultLayer(plan, log)).call(invocation(tool))
+        self.assertEqual([event.executions for event in log.events], [2])
+
+    def test_a_slow_answer_that_nobody_waited_for(self) -> None:
+        async def case() -> list[Any]:
+            log = Log()
+            plan = FaultPlan(1, (FaultSpec("f", FaultKind.SLOW, "lookup", settings={"delay_ms": 60_000}),))
+            tool = Tool(definition(), lambda **_: self.fail("it ran"))
+            task = asyncio.create_task(Chain(FaultLayer(plan, log)).acall(invocation(tool)))
+            await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            return log.events
+
+        event = asyncio.run(case())[0]
+        self.assertEqual((event.executions, event.phase), (0, FaultPhase.BEFORE_EFFECT))
 
 
 class OutOfOrderTest(unittest.TestCase):

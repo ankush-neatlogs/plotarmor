@@ -438,9 +438,6 @@ class FaultLayer:
             self._applied.append(event)
         self.log.record(event)  # it never raises, and counts what it cannot store
 
-    def _setting(self, spec: FaultSpec, name: str, default: int) -> int:
-        return spec.settings.get(name, default)  # `_why_not` has looked at it
-
     def _random(self, spec: FaultSpec, count: int, purpose: str) -> random.Random:
         return random.Random(_stable_number(self.plan.seed, spec.fault_id, spec.tool, count, purpose))
 
@@ -497,8 +494,7 @@ class FaultLayer:
 
         return handle
 
-    def _delay(self, spec: FaultSpec, call: Invocation) -> Generator[Any, Any, None]:
-        seconds = self._setting(spec, "delay_ms", 100) / 1_000
+    def _delay(self, seconds: float) -> Generator[Any, Any, None]:
         if self.clock is None:
             yield Sleep(seconds)
             return
@@ -507,19 +503,21 @@ class FaultLayer:
 
     def _never_returns(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
         self._mark(spec, call, 0, {"hidden": "result", "state": "never_returns"})
-        interval = self._setting(spec, "poll_ms", 10) / 1_000
         while True:
-            yield Sleep(interval)
+            yield Sleep(0.01)
 
     def _slow(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        yield from self._delay(spec, call)
+        delay_ms = spec.settings.get("delay_ms", 100)
+        details, executions = {"changed": "duration", "delay_ms": delay_ms}, 0
         try:
+            yield from self._delay(delay_ms / 1_000)
+            executions = 1
             result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, 1, {"changed": "duration", "delay_ms": self._setting(spec, "delay_ms", 100)})
+        except BaseException:  # also a caller that did not wait so long: that is what this fault is for
+            self._mark(spec, call, executions, details)
             raise
         self._remember_result(call, result)
-        self._mark(spec, call, 1, {"changed": "duration", "delay_ms": self._setting(spec, "delay_ms", 100)})
+        self._mark(spec, call, 1, {**details, **_effect_ids(call, result)})
         return result
 
     def _malformed_json(self, spec: FaultSpec, count: int, tool: ToolDef, result: Any) -> tuple[Any, dict[str, Any]]:
@@ -562,31 +560,27 @@ class FaultLayer:
         raise seen
 
     def _duplicate_delivery(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        executions = 0
-        first: Any = None
-        first_error: BaseException | None = None
-        try:
-            first = yield Next(call)
-            executions = 1
-            self._remember_result(call, first)
-        except BaseException as error:
-            executions = 1
-            first_error = error
-            if isinstance(error, asyncio.CancelledError):
-                self._mark(spec, call, executions, {"changed": "delivery", "delivery_count": 2})
+        """The agent gets the error of the first delivery, or else what the second one gave. After a
+        cancellation the tool never runs again."""
+        results: list[Any] = []
+        errors: list[Exception] = []
+        details: dict[str, Any] = {"changed": "delivery", "delivery_count": 2}
+        for delivery in (1, 2):
+            try:
+                results.append((yield Next(call)))
+            except Exception as error:  # noqa: BLE001 - the second delivery comes all the same
+                errors.append(error)
+            except BaseException:
+                if delivery == 2:
+                    self._mark(spec, call, 2, {**details, **_effect_ids(call, *results)})
                 raise
-        try:
-            second = yield Next(call)
-            executions = 2
-            self._remember_result(call, second)
-        except BaseException as error:
-            executions = 2
-            self._mark(spec, call, executions, {"changed": "delivery", "delivery_count": 2})
-            raise error if first_error is None else first_error
-        self._mark(spec, call, executions, {"changed": "delivery", "delivery_count": 2})
-        if first_error is not None:
-            raise first_error
-        return second
+        self._remember_result(call, results[-1] if results else None)
+        if errors:
+            details["errors"] = [error_code(error) for error in errors]
+        self._mark(spec, call, 2, {**details, **_effect_ids(call, *results)})
+        if errors:
+            raise errors[0]
+        return results[-1]
 
     def _out_of_order(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
         """Swap the results of two calls that run at the same time. The first one to end waits for the
