@@ -78,15 +78,15 @@ function verify(id: string): Reply {
   const signed = examples.certificates.find((item) => certificateOf(item).certificate_id === id);
   if (!signed) return orMissing(undefined);
   const revocation = examples.revocations.find((item) => item.certificate_id === id) ?? null;
+  const expired = certificateOf(signed).expires_at_ms <= examples.now_ms;
+  const state = revocation ? "revoked" : expired ? "expired" : "valid";
+  const reason = { revoked: "It was taken back.", expired: "Its time is over.", valid: "The signature is good, and it was not taken back." }[state];
   const { kind, expires_at_ms } = certificateOf(signed);
-  const state = revocation ? "revoked" : expires_at_ms <= examples.now_ms ? "expired" : kind === "certificate" ? "valid" : "not_certified";
-  const reason = {
-    revoked: "It was taken back.", expired: "Its time is over.", valid: "The signature is good, and it was not taken back.",
-    not_certified: "The signature is good. It is a baseline and does not certify the version.",
-  }[state];
-  const answer: Verification = {
-    state, reason, kind, expires_at_ms, revocation, checked_at_ms: examples.now_ms, key_id: signed.key_id, certificate_id: id,
-    revocations_at_ms: examples.now_ms, schema_version: "plotarmor.verification/v1",
+  const body: Verification = {
+    state: state === "valid" && kind === "baseline" ? "not_certified" : state as Verification["state"], reason,
+    checked_at_ms: examples.now_ms, key_id: signed.key_id, certificate_id: id, kind, expires_at_ms,
+    revocations_at_ms: examples.now_ms, revocation,
+    schema_version: "plotarmor.verification/v1",
   };
-  return ok(answer);
+  return ok(body);
 }

@@ -1,7 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import type { Verification } from "../api/types.ts";
 import { queries } from "../api/queries.ts";
-import type { Assessment, Verification } from "../api/types.ts";
+import type { Assessment } from "../api/types.ts";
 import { date, plural } from "../lib/format.ts";
 import { agentStates, byNeed, cause, certificateMark, needOf, summary, verdictMark, type AgentState } from "../lib/results.ts";
 import { Async, Empty, Loading, MarkView, Missing, Problem, Text, useTitle } from "../ui/parts.ts";

@@ -127,5 +127,5 @@ export const api = {
     send<Page<DriftReport>>("GET", "/drift-reports", { certificate_id: certificate, limit: 1 }, signal),
 };
 
-/** What is shown is what was signed: the payload itself, not a copy beside it. */
+/** What the payload says, which anyone can write. A page may call it certified only after `verify`. */
 const read = (signed: UnverifiedCertificate) => parseJson(signed.payload) as Certificate;

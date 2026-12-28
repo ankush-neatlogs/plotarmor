@@ -1,10 +1,11 @@
 // One page for a result: the certificate or baseline that came from it, or a report when there is none.
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
+import type { Verification } from "../api/types.ts";
 import { queries } from "../api/queries.ts";
-import type { Assessment, Certificate, ClaimResult, Verification } from "../api/types.ts";
+import type { Assessment, Certificate, ClaimResult } from "../api/types.ts";
 import { date, dateTime, money, number, plural } from "../lib/format.ts";
-import { cause, certificateMark, isOpen, openChecks, verdictMark } from "../lib/results.ts";
+import { areas, cause, certificateMark, isGuarded, isOpen, limitsOf, openChecks, verdictMark, type Area } from "../lib/results.ts";
 import { readable } from "../lib/text.ts";
 import { checkTitle, CLAIM, look, STATUS, type Mark } from "../lib/words.ts";
 import { Async, CheckRow, Details, Empty, Fact, Facts, MarkView, Missing, Text, Time, useTitle, Value } from "../ui/parts.ts";
@@ -52,6 +53,7 @@ function ResultView({ assessment, certificate, verification, checking, signed }:
     : verdictMark(assessment);
   useTitle(`${mark.text}: ${agent.name} ${agent.version}`);
   const open = openChecks(assessment);
+  const lines = areas(assessment);
   const taken = verification?.revocation;
   return (
     <article>
@@ -59,7 +61,7 @@ function ResultView({ assessment, certificate, verification, checking, signed }:
         <p className="over"><Text>{agent.name}</Text> <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}</p>
         <h1><MarkView mark={mark} large /></h1>
         <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
-        <p className="quiet">{explain(assessment, certificate, mark, verification?.reason)}</p>
+        <p className="quiet">{explain(assessment, certificate, mark)}{isGuarded(assessment) && " It is about the agent with PlotArmor's guard switched on."}</p>
       </header>
 
       {certificate && <Validity certificate={certificate} verification={verification} now={now} />}
@@ -73,8 +75,10 @@ function ResultView({ assessment, certificate, verification, checking, signed }:
       )}
 
       <section className="section" aria-labelledby="claims">
-        <h2 id="claims">Claims</h2>
-        <ul className="claims">{assessment.claims.map((claim) => <ClaimRow key={claim.claim} claim={claim} result={assessment.assessment_id} />)}</ul>
+        <h2 id="claims">{lines.length > 0 ? "What was checked" : "Claims"}</h2>
+        <ul className="claims">{lines.length > 0
+          ? lines.map((area) => <AreaRow key={area.name} area={area} result={assessment.assessment_id} />)
+          : assessment.claims.map((claim) => <ClaimRow key={claim.claim} claim={claim} result={assessment.assessment_id} />)}</ul>
       </section>
 
       <Covers assessment={assessment} certificate={certificate} signed={signed} />
@@ -82,9 +86,9 @@ function ResultView({ assessment, certificate, verification, checking, signed }:
   );
 }
 
-function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark, reason: string | undefined): string {
+function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark): string {
   if (assessment.plane === "production") return "This compares production with the certificate. It does not certify a version.";
-  if (mark.text === "Not verified") return `${reason ?? "Nobody could check the certificate."} Do not rely on it yet.`;
+  if (mark.text === "Not verified") return "The service could not confirm the signature and that the certificate was not taken back. Do not rely on it yet.";
   if (mark.text === "Certified") return "This covers the version, tools and faults below, in the runs that were recorded. It says nothing about other versions.";
   if (certificate?.kind === "baseline") return "Every required claim was met, but not all. Production can be compared with this result. It is not a certificate.";
   if (assessment.verdict === "BLOCK") return "This is a report. No certificate was issued for this version.";
@@ -111,6 +115,19 @@ function Validity({ certificate, verification, now }: { certificate: Certificate
         <div><dt>{certificate.kind === "baseline" ? "Use it until" : "Expires"}</dt><dd>{date(to)}</dd></div>
       </dl>
     </section>
+  );
+}
+
+/** One of the six lines that `plotarmor assess` prints, word for word. */
+function AreaRow({ area, result }: { area: Area; result: string }) {
+  return (
+    <li>
+      <MarkView mark={look(STATUS, area.status)} />
+      <div>
+        <h3><Link to="/results/$resultId/$claim" params={{ resultId: result, claim: area.claim }}>{area.name}</Link></h3>
+        <p><Text>{area.text}</Text></p>
+      </div>
+    </li>
   );
 }
 
@@ -172,8 +189,8 @@ function Covers({ assessment, certificate, signed }: { assessment: Assessment; c
         <Fact name="Made on"><Time at={assessment.created_at_ms} /></Fact>
         {assessment.baseline_id && <Fact name="Compared with"><Link to="/certificates/$certificateId" params={{ certificateId: assessment.baseline_id }}><Text>{assessment.baseline_id}</Text></Link></Fact>}
       </Facts>
-      <Details summary={`Limits set by the owner (${Object.keys(assessment.limits).length})`}>
-        {() => <Facts>{Object.entries(assessment.limits).map(([name, value]) => <Fact key={name} name={readable(name.replace(/_microusd$/, ""))}>{name.endsWith("_microusd") && typeof value === "number" ? money(value) : <Value value={value} />}</Fact>)}</Facts>}
+      <Details summary={`Limits set by the owner (${Object.keys(limitsOf(assessment)).length})`}>
+        {() => <Facts>{Object.entries(limitsOf(assessment)).map(([name, value]) => <Fact key={name} name={readable(name.replace(/_microusd$/, ""))}>{name.endsWith("_microusd") && typeof value === "number" ? money(value) : <Value value={value} />}</Fact>)}</Facts>}
       </Details>
       <Details summary={`Runs (${assessment.run_ids.length})`}>
         {() => <ul className="run-links">{assessment.run_ids.map((run) => <li key={run}><Link to="/runs/$runId" params={{ runId: run }}><Text>{run}</Text></Link></li>)}</ul>}

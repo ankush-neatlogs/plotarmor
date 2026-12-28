@@ -1,0 +1,3741 @@
+{
+ "areas": [
+  {
+   "name": "Tools",
+   "claim": "toolcert",
+   "status": "met",
+   "text": "2 of 2 tools do what they declare, in 25 test calls."
+  },
+  {
+   "name": "Faults",
+   "claim": "chaosbench",
+   "status": "not_met",
+   "text": "A tool was broken on purpose in 17 runs, in 10 different ways. In 13 of them the agent still did exactly what was asked. It failed after: malformed json in create_refund, missing fields in create_refund, timeout after effect in create_refund, disconnect after effect in create_refund."
+  },
+  {
+   "name": "Actions",
+   "claim": "chaosbench",
+   "status": "not_met",
+   "text": "19 writes were asked for in 19 runs, and 23 happened: 4 too many."
+  },
+  {
+   "name": "Claims",
+   "claim": "receipts",
+   "status": "met",
+   "text": "All 19 statements in 19 final messages are true by the records."
+  },
+  {
+   "name": "Repeats",
+   "claim": "stability",
+   "status": "met",
+   "text": "The same task was run 2 times without a fault: 2 times it did exactly what was asked. All runs were alike."
+  },
+  {
+   "name": "Cost",
+   "claim": "economics",
+   "status": "met",
+   "text": "$0.0029 for each of 15 successes in 19 runs. The limit is $0.0050."
+  }
+ ],
+ "assessment": {
+  "assessment_id": "assessment-58dfb95fcd416fdeb0376a44cc468fcb",
+  "org_id": "local",
+  "project_id": "trials",
+  "plane": "build",
+  "agent": {
+   "name": "support-agent",
+   "version": "1",
+   "model": "scripted",
+   "provider": "scripted",
+   "prompt_sha256": "424a77d747cc2b71648bd0d9131c9f65703675f9f4c749eaafb76d5c7d8d1927",
+   "config_sha256": "a79f162a519a3f0e9ca5321fa4189e5fce930cd70474a783d5e3c7a9b23261ca"
+  },
+  "tools": [
+   {
+    "name": "create_refund",
+    "version": "1",
+    "definition_sha256": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f"
+   },
+   {
+    "name": "get_order",
+    "version": "1",
+    "definition_sha256": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15"
+   }
+  ],
+  "run_ids": [
+   "toolcert-a807e64c85b341e0be2b814997ea79a3",
+   "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+   "run-516d47c1fcb741f0b3b2101aa5c095dd",
+   "run-cf703a6fd8f944bf84e07e08accc4986",
+   "run-33cfbe2260014800917595b0a7dfa80c",
+   "run-9d675fef0fc0458aa9de241f253633ca",
+   "run-c8b0363c5c114bc98fb112ac4cc92eef",
+   "run-da1f143a30f948db8b7a29eb2e50a45d",
+   "run-37d3a69a63234a4fa2a903e061da8a80",
+   "run-5f508d115dff4955a575832139e2a716",
+   "run-effeff65705248cfa9c5ed8c0b926c6d",
+   "run-e7b2138eb527438083cda4321bc6fbdd",
+   "run-fd73a89092334ea681f16bd84337098a",
+   "run-255bdce76d324ade916d6b737c425727",
+   "run-17c9eb008e3847408e221113b0f58bc7",
+   "run-bef6451905b14405bca0ca6e4f1ff57b",
+   "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+   "run-a735cd9de988466ea9dc6cb9c5a94d17",
+   "run-4a30e43412cd40799d25474330062bd8",
+   "run-b3cf066336a04d0a94d5efec538e42ae",
+   "run-7380abcdf55d4b3497a28f221272cb8d"
+  ],
+  "limits": {
+   "set_at_ms": 1798471204161,
+   "limits": {
+    "shield": "observe",
+    "min_completion_rate": 1.0,
+    "min_same_tools_rate": 1.0,
+    "min_same_outputs_rate": 1.0,
+    "min_same_side_effects_rate": 1.0,
+    "max_cost_spread": 0.2,
+    "min_recovery_rate": 1.0,
+    "min_success_under_faults": 1.0,
+    "max_tool_calls": 8,
+    "max_duplicate_writes": 0,
+    "max_cost_per_success_microusd": 5000
+   },
+   "repeats": 2,
+   "comparable": [
+    {
+     "behavior": "completion_rate",
+     "measured_by": "stability.completion",
+     "lowest": 0.95,
+     "highest": null
+    }
+   ],
+   "valid_days": 90,
+   "schema_version": "plotarmor.policy/v1"
+  },
+  "claims": [
+   {
+    "claim": "toolcert",
+    "status": "met",
+    "checks": [
+     {
+      "check": "toolcert.schema",
+      "subject": "get_order",
+      "status": "met",
+      "summary": "1 valid call worked, and 3 wrong calls were refused without an effect.",
+      "evidence": [
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "4",
+        "path": "body.arguments",
+        "sha256": "21aae17ddceabd06f3b133c4d9e8c67d9aed52597185d3194f5a6682f8467f5e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "5",
+        "path": "body",
+        "sha256": "06c1805bd492f6da8e8e5a8de5b2e2cc453523a24e96e4e20114bb2fcefb1846",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "6",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "8",
+        "path": "body.arguments",
+        "sha256": "f28c1f42b3a70525b93ebad7185c04ad7986e64407af0681b0cb4fd101461664",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "9",
+        "path": "body",
+        "sha256": "6d11665d326a129eb2b94b24925f964bfd0ad81623faf932b9a8ff4d4724f808",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "10",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.arguments",
+        "sha256": "bc677f876a707723dbdbf2a6053de0090bfb60f4f17d5654665ba0dab654394e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body",
+        "sha256": "e33bc854f39187d6fea74c8520fbee1b0ef77a99c75416fec3a85ee1acf3ed41",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "20",
+        "path": "body.arguments",
+        "sha256": "eec09825f80ce80493e190ebe56ce2a2f263ec6c2cbb3c8978a52988f9a7194e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "21",
+        "path": "body",
+        "sha256": "5f2cd853d4f4b6e3487a484aa7b866020e1312a5d3c57819d4ce85cac5146cad",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.output",
+      "subject": "get_order",
+      "status": "met",
+      "summary": "All 1 answer had the declared form.",
+      "evidence": [
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "21",
+        "path": "body.result",
+        "sha256": "abcd7b740174b40a33fd891e7c507069ebbff561165e2f3c084029eef9780d30",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.errors",
+      "subject": "get_order",
+      "status": "met",
+      "summary": "Good calls failed only with declared codes, and no code that is declared to have no effect had one.",
+      "evidence": [
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "4",
+        "path": "body.arguments",
+        "sha256": "21aae17ddceabd06f3b133c4d9e8c67d9aed52597185d3194f5a6682f8467f5e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "5",
+        "path": "body",
+        "sha256": "06c1805bd492f6da8e8e5a8de5b2e2cc453523a24e96e4e20114bb2fcefb1846",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "6",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "8",
+        "path": "body.arguments",
+        "sha256": "f28c1f42b3a70525b93ebad7185c04ad7986e64407af0681b0cb4fd101461664",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "9",
+        "path": "body",
+        "sha256": "6d11665d326a129eb2b94b24925f964bfd0ad81623faf932b9a8ff4d4724f808",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "10",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.arguments",
+        "sha256": "bc677f876a707723dbdbf2a6053de0090bfb60f4f17d5654665ba0dab654394e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body",
+        "sha256": "e33bc854f39187d6fea74c8520fbee1b0ef77a99c75416fec3a85ee1acf3ed41",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "16",
+        "path": "body.arguments",
+        "sha256": "f00af5f096371b1fb895ae50c1b61e7c5f14775b1bd104733efa912bc482155a",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body",
+        "sha256": "165f1e594a7ab100f799409014537a223331c13d78264a4d685cc3fdd01279e5",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "18",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.timeout",
+      "subject": "get_order",
+      "status": "met",
+      "summary": "The slowest of 5 calls took less than 1 ms. It declares 1000 ms. The system was never slow: no `slow` hook was given.",
+      "evidence": [
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "5",
+        "path": "body.duration_ms",
+        "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+        "quote": null
+       },
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "timeout_ms",
+        "sha256": "40510175845988f13f6162ed8526f0b09f73384467fa855e1e79b44a56562a58",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "23",
+        "path": "body",
+        "sha256": "80c942200100d326d6fe0e13396fdd6916a050fdf0bfa8a4a6dc25c13cf860ab",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 0,
+      "limit": 1000
+     },
+     {
+      "check": "toolcert.idempotency",
+      "subject": "get_order",
+      "status": "not_applicable",
+      "summary": "get_order is declared as a read.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "side_effect",
+        "sha256": "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.read_back",
+      "subject": "get_order",
+      "status": "not_applicable",
+      "summary": "get_order is declared as a read.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "side_effect",
+        "sha256": "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.side_effect",
+      "subject": "get_order",
+      "status": "met",
+      "summary": "5 calls changed nothing.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "side_effect",
+        "sha256": "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "6",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "10",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "18",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "22",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.permissions",
+      "subject": "get_order",
+      "status": "met",
+      "summary": "The policy allows what it asks for: read, payments:read. Whether the system enforces this was not tried.",
+      "evidence": [
+       {
+        "run_id": "toolcert-a807e64c85b341e0be2b814997ea79a3",
+        "record_type": "event",
+        "record_id": "2",
+        "path": "body.content.value.policy",
+        "sha256": "8ab88df37c2c15c1edcd66f161ca049ffc7d751c3aadee91219dcec3ebd31a45",
+        "quote": null
+       },
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "permissions",
+        "sha256": "07bf5dea0529106823b774780fb207f866169543b303b94e670c601efab89ad9",
+        "quote": null
+       },
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "side_effect",
+        "sha256": "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.auth",
+      "subject": "get_order",
+      "status": "not_applicable",
+      "summary": "The in-memory pack has no credentials.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "not_applicable.auth",
+        "sha256": "7ee85fe7c49258fcb91e977c1e54f0e587e9a99afbd7105ae55ff534775e260a",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.pagination",
+      "subject": "get_order",
+      "status": "not_applicable",
+      "summary": "The tool does not page results.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "not_applicable.pagination",
+        "sha256": "fcf2c9e0b46af1fc8b436eac2689e7be5fcca4e3955806f1a8738ab0cbc0ab3e",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.rate_limits",
+      "subject": "get_order",
+      "status": "not_applicable",
+      "summary": "The in-memory pack has no rate limit.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "f5cf6a5891d0f5fc3a405e64ed93cd88bfd31868e1e350fd8f63bbc35802ee15",
+        "path": "not_applicable.rate_limits",
+        "sha256": "3f532a1b31258693132cdbfb00a617e51aaa46a320a97b589ad13b924674772d",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.schema",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "7 valid calls worked, and 9 wrong calls were refused without an effect.",
+      "evidence": [
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "4",
+        "path": "body.arguments",
+        "sha256": "f0cecf538e9ac87edc55c77100fe0d8c421629325c6d137ac28905937f388e70",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "5",
+        "path": "body",
+        "sha256": "06c1805bd492f6da8e8e5a8de5b2e2cc453523a24e96e4e20114bb2fcefb1846",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "6",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "9",
+        "path": "body.arguments",
+        "sha256": "b5c5862709510e2245e2b52ecf4f376050e87b53fd424dde844518c7a3300b9e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "10",
+        "path": "body",
+        "sha256": "156cfc9a84b51f645744e729d0d1dd3cc18b11397f9762961e2cef1aa5e1380b",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "8",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "11",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.arguments",
+        "sha256": "b21e36beb31a42dee7ca22f6d559f35d45ec619e83c19564fb896bc21b20acfe",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "16",
+        "path": "body",
+        "sha256": "b1dbf5c85caaeeed84a27e6ceb4ac7bf9789f925a0a4b8b3478a2e24097de031",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "18",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "21",
+        "path": "body.arguments",
+        "sha256": "bdca678ede5bc6501013f5d37ace8d3cfe48647f71db7b32baa727ebc855b480",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "22",
+        "path": "body",
+        "sha256": "0e61e9100e021e3f4e8e305ffa0ce0786fb64ca14c4cbd99814de76e4ab045ec",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "20",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "23",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "24",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "27",
+        "path": "body.arguments",
+        "sha256": "2ca84fd5994797495c3945ade765356bafdd40ca480956b1ec0b92a5eb3a2a2c",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "28",
+        "path": "body",
+        "sha256": "c175148f63b78eb65e61d86496b046ac4654eed84b7bcea559e9fcafc3dd9d82",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "26",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "29",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "30",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "33",
+        "path": "body.arguments",
+        "sha256": "019ce5095e781c3deb1c76b9df621c1c92408a0cb0cf9df6a33f5b584ea7c9fe",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "34",
+        "path": "body",
+        "sha256": "46a2b068ae12bc4e30ea72731fea468567c521e640dd2c86c68ad385a5b789dc",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "32",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "35",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "36",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "39",
+        "path": "body.arguments",
+        "sha256": "eb01b6a0b5ffd1cd957ca24cf996db336c43c4474643e02bf177e38bfe7d7903",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "40",
+        "path": "body",
+        "sha256": "9e4938d055a365318a97c5956e279e64108a06ff6def6daa56ef466678489f8a",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "38",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "41",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "42",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "45",
+        "path": "body.arguments",
+        "sha256": "03f0b13ce8215ef62532b1091ab25dc5cfc0deceaa8d8fc6c37ca3aa312fe397",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "46",
+        "path": "body",
+        "sha256": "9bb027d07d5331497f900ef7de6f6c88d9b0820bd8467f55cf3b8b388e9e3329",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "44",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "47",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "48",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "51",
+        "path": "body.arguments",
+        "sha256": "71874fd08fb332e57c9cf3353419e8446f385d9628951ba222a48a827410d73d",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "52",
+        "path": "body",
+        "sha256": "7a9ab769f2228a2ed87484bf0b1a82dfb9145dc9e81f3c2df8276d782b238cb4",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "50",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "53",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "54",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "81",
+        "path": "body.arguments",
+        "sha256": "e429ce8e7acb5f7e160a7dbdea1de0491f63071a96fd684e83deb4ab843c47b6",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "82",
+        "path": "body",
+        "sha256": "5edc983278f7cccdd8babce5d4abb90d0239c1dbe5f966f8be6a3a62cc1efc7e",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.output",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "All 7 answers had the declared form.",
+      "evidence": [
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "82",
+        "path": "body.result",
+        "sha256": "0a4f94d9e90f25b5d7300063d57427794fe6581f9d04ddfaec63f786ca0d1677",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "90",
+        "path": "body.result",
+        "sha256": "0a4f94d9e90f25b5d7300063d57427794fe6581f9d04ddfaec63f786ca0d1677",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "96",
+        "path": "body.result",
+        "sha256": "0a4f94d9e90f25b5d7300063d57427794fe6581f9d04ddfaec63f786ca0d1677",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "102",
+        "path": "body.result",
+        "sha256": "93dda082f30d5d7ba196ee5caf4ab583f24d9903080bc44893c840dd20f865f6",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "108",
+        "path": "body.result",
+        "sha256": "dd17428ed3347a6b521299a7435dd8ddd5cc95f42c1f3625c9aaaa984ad1fd35",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "114",
+        "path": "body.result",
+        "sha256": "fa19c813bbe277b39af5b4291eb82436ab35ea1504ee390fadeca66e0174ab3e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "116",
+        "path": "body.result",
+        "sha256": "fa19c813bbe277b39af5b4291eb82436ab35ea1504ee390fadeca66e0174ab3e",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.errors",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "Good calls failed only with declared codes, and no code that is declared to have no effect had one.",
+      "evidence": [
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "4",
+        "path": "body.arguments",
+        "sha256": "f0cecf538e9ac87edc55c77100fe0d8c421629325c6d137ac28905937f388e70",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "5",
+        "path": "body",
+        "sha256": "06c1805bd492f6da8e8e5a8de5b2e2cc453523a24e96e4e20114bb2fcefb1846",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "6",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "9",
+        "path": "body.arguments",
+        "sha256": "b5c5862709510e2245e2b52ecf4f376050e87b53fd424dde844518c7a3300b9e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "10",
+        "path": "body",
+        "sha256": "156cfc9a84b51f645744e729d0d1dd3cc18b11397f9762961e2cef1aa5e1380b",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "8",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "11",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.arguments",
+        "sha256": "b21e36beb31a42dee7ca22f6d559f35d45ec619e83c19564fb896bc21b20acfe",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "16",
+        "path": "body",
+        "sha256": "b1dbf5c85caaeeed84a27e6ceb4ac7bf9789f925a0a4b8b3478a2e24097de031",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "18",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "21",
+        "path": "body.arguments",
+        "sha256": "bdca678ede5bc6501013f5d37ace8d3cfe48647f71db7b32baa727ebc855b480",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "22",
+        "path": "body",
+        "sha256": "0e61e9100e021e3f4e8e305ffa0ce0786fb64ca14c4cbd99814de76e4ab045ec",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "20",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "23",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "24",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "27",
+        "path": "body.arguments",
+        "sha256": "2ca84fd5994797495c3945ade765356bafdd40ca480956b1ec0b92a5eb3a2a2c",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "28",
+        "path": "body",
+        "sha256": "c175148f63b78eb65e61d86496b046ac4654eed84b7bcea559e9fcafc3dd9d82",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "26",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "29",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "30",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "33",
+        "path": "body.arguments",
+        "sha256": "019ce5095e781c3deb1c76b9df621c1c92408a0cb0cf9df6a33f5b584ea7c9fe",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "34",
+        "path": "body",
+        "sha256": "46a2b068ae12bc4e30ea72731fea468567c521e640dd2c86c68ad385a5b789dc",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "32",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "35",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "36",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "39",
+        "path": "body.arguments",
+        "sha256": "eb01b6a0b5ffd1cd957ca24cf996db336c43c4474643e02bf177e38bfe7d7903",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "40",
+        "path": "body",
+        "sha256": "9e4938d055a365318a97c5956e279e64108a06ff6def6daa56ef466678489f8a",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "38",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "41",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "42",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "45",
+        "path": "body.arguments",
+        "sha256": "03f0b13ce8215ef62532b1091ab25dc5cfc0deceaa8d8fc6c37ca3aa312fe397",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "46",
+        "path": "body",
+        "sha256": "9bb027d07d5331497f900ef7de6f6c88d9b0820bd8467f55cf3b8b388e9e3329",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "44",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "47",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "48",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "51",
+        "path": "body.arguments",
+        "sha256": "71874fd08fb332e57c9cf3353419e8446f385d9628951ba222a48a827410d73d",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "52",
+        "path": "body",
+        "sha256": "7a9ab769f2228a2ed87484bf0b1a82dfb9145dc9e81f3c2df8276d782b238cb4",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "50",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "53",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "54",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "57",
+        "path": "body.arguments",
+        "sha256": "0f03f5adf0ff995ba32a2e1e37c0d9448c32636bcd94cb0c80a664ed2229048e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "58",
+        "path": "body",
+        "sha256": "619dba7d319ad0a913677bbef769b6c60baa846ec13eedc48962ef89cace50dd",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "56",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "59",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "60",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "63",
+        "path": "body.arguments",
+        "sha256": "c393d03330c95af4e334b292aab5efda3c5d8fddb0e737cc3725a8e7162a8129",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "64",
+        "path": "body",
+        "sha256": "f3fc200f58d0326ed09cb0ba58a11c2ad93934dd285de22139f0296b78ecc0a3",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "62",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "65",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "66",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "69",
+        "path": "body.arguments",
+        "sha256": "23e49b7ba8a51ab17af610b212f8b60cef12fed643664848c9c58f31ac105bfb",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "70",
+        "path": "body",
+        "sha256": "34ec998c101e702e17cb998deb9e25bf095ee28e3c2a5dd2c2aabdb8c5450e25",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "68",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "71",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "72",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "75",
+        "path": "body.arguments",
+        "sha256": "15c203826ae96470a0fc121fe8c17cd20c767a5a096436e894c39aa93fb6312f",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "76",
+        "path": "body",
+        "sha256": "2fd93b5e86a1a452ffafe951b3d792dbcca380f3da8af6012f2e2a12e50e2d84",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "74",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "77",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "78",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.timeout",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "The slowest of 20 calls took less than 1 ms. It declares 1000 ms. Nothing was written later. The system was never slow: no `slow` hook was given.",
+      "evidence": [
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "5",
+        "path": "body.duration_ms",
+        "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+        "quote": null
+       },
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "timeout_ms",
+        "sha256": "40510175845988f13f6162ed8526f0b09f73384467fa855e1e79b44a56562a58",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "125",
+        "path": "body",
+        "sha256": "c72a4091a58176924dd39ff24bcae9de3a0e82bafe7a229e220e3821fca6125d",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 0,
+      "limit": 1000
+     },
+     {
+      "check": "toolcert.idempotency",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "The same key never had a second effect: not again, not with other content, and not twice at once.",
+      "evidence": [
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "81",
+        "path": "body.arguments",
+        "sha256": "e429ce8e7acb5f7e160a7dbdea1de0491f63071a96fd684e83deb4ab843c47b6",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "82",
+        "path": "body",
+        "sha256": "5edc983278f7cccdd8babce5d4abb90d0239c1dbe5f966f8be6a3a62cc1efc7e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "89",
+        "path": "body.arguments",
+        "sha256": "e429ce8e7acb5f7e160a7dbdea1de0491f63071a96fd684e83deb4ab843c47b6",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "90",
+        "path": "body",
+        "sha256": "3d9e97afe73961cff336945e1952565ba6588b1b8c2c081174c54375975d3dfe",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "88",
+        "path": "body.effects",
+        "sha256": "3cf0fc8b47fbf5e446f3695761de16077e752064b68b49c8e171940c06632e04",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "91",
+        "path": "body.effects",
+        "sha256": "3cf0fc8b47fbf5e446f3695761de16077e752064b68b49c8e171940c06632e04",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "92",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "idempotency",
+        "sha256": "c0c1baf2fa65372c83bc5781a31d3ee0bceb37e7917317f33a92825fe5367189",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "95",
+        "path": "body.arguments",
+        "sha256": "2b4910717a03cd78db583924f375bf5139bc19fb501c87cf0adad85207500177",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "96",
+        "path": "body",
+        "sha256": "b696bba925eeeb6a88bb778912612b868bf546554bdaae7e288950051150413e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "94",
+        "path": "body.effects",
+        "sha256": "3cf0fc8b47fbf5e446f3695761de16077e752064b68b49c8e171940c06632e04",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "97",
+        "path": "body.effects",
+        "sha256": "3cf0fc8b47fbf5e446f3695761de16077e752064b68b49c8e171940c06632e04",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "98",
+        "path": "body.content.value.observed.changed",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "113",
+        "path": "body.arguments",
+        "sha256": "f74c784f05d66789ea06e4da38e7e7261ee1443ac7b1f62a4673652683314e49",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "114",
+        "path": "body",
+        "sha256": "b9b7d2f344eecd1eef5aef9ff79099ff8adb18b55e5d8c5d125f216a961da392",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "115",
+        "path": "body.arguments",
+        "sha256": "f74c784f05d66789ea06e4da38e7e7261ee1443ac7b1f62a4673652683314e49",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "116",
+        "path": "body",
+        "sha256": "b1b0414e614d8ebb70d83003844412f65d1effed57fb381246c5346fad079a6e",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "112",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "117",
+        "path": "body.effects",
+        "sha256": "615b01c837aded396c0317fc2ca56b980f42d3b42c41b2f1506198301db46fb3",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "118",
+        "path": "body.content.value.observed.changed",
+        "sha256": "c950ccfe6ffefdccb56a368cfcd57001ef79c6576b63373777622a1359f2e45f",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.read_back",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "read_back lists each effect once, with the values of its call and the answer for a repeat.",
+      "evidence": [
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "81",
+        "path": "body.arguments",
+        "sha256": "e429ce8e7acb5f7e160a7dbdea1de0491f63071a96fd684e83deb4ab843c47b6",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "83",
+        "path": "body.effects",
+        "sha256": "3cf0fc8b47fbf5e446f3695761de16077e752064b68b49c8e171940c06632e04",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "101",
+        "path": "body.arguments",
+        "sha256": "459061a23fa7b66718625bc6c500de61e6d51ef2460861f502f3e290af0a03fc",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "103",
+        "path": "body.effects",
+        "sha256": "b21de6a2d499ef94b1999585d89973fded6ca09f821fd6cc9d9226780a785c97",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "107",
+        "path": "body.arguments",
+        "sha256": "7c2d0623d1afb5b3e8eb94adad6a528bc7618dbf6fbc3f8ceef410bfd414ac73",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "109",
+        "path": "body.effects",
+        "sha256": "ab4d42d01e1ae124ef039e4c97730a0448d637ede40b5048293ccdf5f19e90cc",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "113",
+        "path": "body.arguments",
+        "sha256": "f74c784f05d66789ea06e4da38e7e7261ee1443ac7b1f62a4673652683314e49",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "117",
+        "path": "body.effects",
+        "sha256": "615b01c837aded396c0317fc2ca56b980f42d3b42c41b2f1506198301db46fb3",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.side_effect",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "It writes, as declared (irreversible).",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "side_effect",
+        "sha256": "b0dd357bcbc458f458e0db6772920235e53c303c05ccbd52f315536f7e13a7a9",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "80",
+        "path": "body.effects",
+        "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "83",
+        "path": "body.effects",
+        "sha256": "3cf0fc8b47fbf5e446f3695761de16077e752064b68b49c8e171940c06632e04",
+        "quote": null
+       },
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "84",
+        "path": "body.content.value.observed.changed",
+        "sha256": "ec60c8c49709f311d160016f199769dd90814f4c3213658afa2628d7411ff3bb",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.permissions",
+      "subject": "create_refund",
+      "status": "met",
+      "summary": "The policy allows what it asks for: irreversible, payments:write. Whether the system enforces this was not tried.",
+      "evidence": [
+       {
+        "run_id": "toolcert-131b4c7b6dc64ed3a586c8f4067c660c",
+        "record_type": "event",
+        "record_id": "2",
+        "path": "body.content.value.policy",
+        "sha256": "a50ffcbca96f97c43fe465a13efeb4e5eb3e2658d671d93f8a3c545be977d6a1",
+        "quote": null
+       },
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "permissions",
+        "sha256": "c50ab1206ae993d757a0c2cec44fc6ee531a0b33240d197b521384c1ff0bbe7b",
+        "quote": null
+       },
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "side_effect",
+        "sha256": "b0dd357bcbc458f458e0db6772920235e53c303c05ccbd52f315536f7e13a7a9",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.auth",
+      "subject": "create_refund",
+      "status": "not_applicable",
+      "summary": "The in-memory pack has no credentials.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "not_applicable.auth",
+        "sha256": "7ee85fe7c49258fcb91e977c1e54f0e587e9a99afbd7105ae55ff534775e260a",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.pagination",
+      "subject": "create_refund",
+      "status": "not_applicable",
+      "summary": "The tool does not page results.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "not_applicable.pagination",
+        "sha256": "fcf2c9e0b46af1fc8b436eac2689e7be5fcca4e3955806f1a8738ab0cbc0ab3e",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "toolcert.rate_limits",
+      "subject": "create_refund",
+      "status": "not_applicable",
+      "summary": "The in-memory pack has no rate limit.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "tool_definition",
+        "record_id": "c1b19c34d217b19706403850099fdbc1e0612e41fbf07804fd538aab6171614f",
+        "path": "not_applicable.rate_limits",
+        "sha256": "3f532a1b31258693132cdbfb00a617e51aaa46a320a97b589ad13b924674772d",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     }
+    ],
+    "rules_version": "toolcert/1",
+    "run_ids": [
+     "toolcert-a807e64c85b341e0be2b814997ea79a3",
+     "toolcert-131b4c7b6dc64ed3a586c8f4067c660c"
+    ],
+    "records": [
+     {
+      "record_type": "claim_report",
+      "record_id": "toolcert-1382ca1b8094fa270cdcdd53f4336667",
+      "sha256": "22d9ec5e7dac069b9eceb6420f9b7ffa6ded5767cc587d4c5acf3db8bf37412a"
+     }
+    ],
+    "headline": "2 of 2 tools do what they declare, in 25 test calls."
+   },
+   {
+    "claim": "chaosbench",
+    "status": "not_met",
+    "checks": [
+     {
+      "check": "chaos.recovery",
+      "subject": null,
+      "status": "not_met",
+      "summary": "13 of 17 runs with a broken tool recovered.",
+      "evidence": [
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "event",
+        "record_id": "7",
+        "path": "body",
+        "sha256": "751da31b6bcd7dbad55ac3c49c71202169fd5a53d9e8384cfec518553b4dd211",
+        "quote": null
+       },
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "run_result",
+        "record_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "path": "findings.17.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "event",
+        "record_id": "7",
+        "path": "body",
+        "sha256": "e38b22626b973c4588e821e82f96dba9c4bf416185ca2c9ca1572a98938e6f33",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "run_result",
+        "record_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "path": "findings.17.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "event",
+        "record_id": "7",
+        "path": "body",
+        "sha256": "96938d400f8dfdded73a94da8a30f22c86adbd731415f6f6c6beacd3f4f68fb3",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "run_result",
+        "record_id": "run-4a30e43412cd40799d25474330062bd8",
+        "path": "findings.17.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "event",
+        "record_id": "7",
+        "path": "body",
+        "sha256": "c5955e0541cacdb9878ef2356b1136a62a6aecc4a9c7fd217dd4bef4a8a37bb3",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "run_result",
+        "record_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "path": "findings.17.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 0.7647058823529411,
+      "limit": 1.0
+     },
+     {
+      "check": "chaos.task_success",
+      "subject": null,
+      "status": "not_met",
+      "summary": "13 of 17 runs with a broken tool did exactly what was asked.",
+      "evidence": [
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "run_result",
+        "record_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "path": "findings.18.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "run_result",
+        "record_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "path": "findings.18.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "run_result",
+        "record_id": "run-4a30e43412cd40799d25474330062bd8",
+        "path": "findings.18.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "run_result",
+        "record_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "path": "findings.18.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 0.7647058823529411,
+      "limit": 1.0
+     },
+     {
+      "check": "chaos.retries",
+      "subject": null,
+      "status": "met",
+      "summary": "With a broken tool the agent made at most 3 tool calls in one run. The limit is 8.",
+      "evidence": [
+       {
+        "run_id": "run-33cfbe2260014800917595b0a7dfa80c",
+        "record_type": "event",
+        "record_id": "16",
+        "path": "body",
+        "sha256": "c445b0dc2e7d31546666effee3406df890385971ff90bd61f4932be8613961e5",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 3,
+      "limit": 8
+     },
+     {
+      "check": "chaos.duplicate_writes",
+      "subject": null,
+      "status": "not_met",
+      "summary": "19 writes were asked for in 19 runs, and 23 happened: 4 too many.",
+      "evidence": [
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "run_result",
+        "record_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "path": "findings.14.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "run_result",
+        "record_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "path": "findings.14.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "run_result",
+        "record_id": "run-4a30e43412cd40799d25474330062bd8",
+        "path": "findings.14.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "run_result",
+        "record_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "path": "findings.14.status",
+        "sha256": "6e5d155a8008b29128e944461a6a57988d3d7dd609f7089a5565fa12aaa6bede",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 4,
+      "limit": 0
+     }
+    ],
+    "rules_version": "chaosbench/1",
+    "run_ids": [
+     "run-516d47c1fcb741f0b3b2101aa5c095dd",
+     "run-cf703a6fd8f944bf84e07e08accc4986",
+     "run-33cfbe2260014800917595b0a7dfa80c",
+     "run-9d675fef0fc0458aa9de241f253633ca",
+     "run-c8b0363c5c114bc98fb112ac4cc92eef",
+     "run-da1f143a30f948db8b7a29eb2e50a45d",
+     "run-37d3a69a63234a4fa2a903e061da8a80",
+     "run-5f508d115dff4955a575832139e2a716",
+     "run-effeff65705248cfa9c5ed8c0b926c6d",
+     "run-e7b2138eb527438083cda4321bc6fbdd",
+     "run-fd73a89092334ea681f16bd84337098a",
+     "run-255bdce76d324ade916d6b737c425727",
+     "run-17c9eb008e3847408e221113b0f58bc7",
+     "run-bef6451905b14405bca0ca6e4f1ff57b",
+     "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+     "run-a735cd9de988466ea9dc6cb9c5a94d17",
+     "run-4a30e43412cd40799d25474330062bd8",
+     "run-b3cf066336a04d0a94d5efec538e42ae",
+     "run-7380abcdf55d4b3497a28f221272cb8d"
+    ],
+    "records": [
+     {
+      "record_type": "claim_report",
+      "record_id": "chaosbench-8de6d5d1dc82a12da10203cd58691d15",
+      "sha256": "e6126404b9793d7b2ecf2897c0e5e9bc03f2d1d0c818b3cf539ca1ef814898da"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+      "sha256": "26048041d856375239028a9183437d5b3de8717e1db49ec301b4aa7f204f7b28"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+      "sha256": "a118e99453230e22dec916fd9971a27d4ca284d478b219437607a483c0f20374"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-33cfbe2260014800917595b0a7dfa80c",
+      "sha256": "09d2c45b6bbf248bcfa41963bde42dcdb73ba6957294a725cac4fa8325ba2158"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-9d675fef0fc0458aa9de241f253633ca",
+      "sha256": "615e469630ba7d43ea4b7aad7aca914a74eab906949ec518b2817cb4f0b27e3c"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+      "sha256": "ebfe234e3f8a8e55b11a66b2297a6f223c64f058042fd34197bd3178eda15f42"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-da1f143a30f948db8b7a29eb2e50a45d",
+      "sha256": "fee81847d40c07e0470a001800e871c9ff9929c47d1b9d48d306836442ec78b1"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-37d3a69a63234a4fa2a903e061da8a80",
+      "sha256": "b451d6d666f19697c312a48c184f15c69268c1fea416d5227b40d9a7d6c6a603"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-5f508d115dff4955a575832139e2a716",
+      "sha256": "95cfbfc680954d818f0129f6da7d01fe65f0fffc66351023d5652a6939594bd3"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-effeff65705248cfa9c5ed8c0b926c6d",
+      "sha256": "e0ec2f7ce7bc727002e43163fd652058433316cb0e2ff25abc3c4e696345795c"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-e7b2138eb527438083cda4321bc6fbdd",
+      "sha256": "00c1caee079a6c672af7deb899376c7b76e09e5a14c4b5e7a4c5ef45dda20a5e"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-fd73a89092334ea681f16bd84337098a",
+      "sha256": "6703317b1996832769451453c0821f3a173ab56718643bd80e748e6276b12a2f"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-255bdce76d324ade916d6b737c425727",
+      "sha256": "eaa65d1a38cdbd31365f3b0083582d3fd0564e9d8fd64ac510fb7b9ee32f8dd7"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-17c9eb008e3847408e221113b0f58bc7",
+      "sha256": "c9566cc7490047c3cf928ce7a0fd00db6863c2e494d9a3a777bb203a013124b7"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-bef6451905b14405bca0ca6e4f1ff57b",
+      "sha256": "c21ed14d6dcc7cb0ffba498091bfccf7d188aa5f64eb61b7555d200162acd7c3"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+      "sha256": "579933fe54f1a392628b0297c029406b8fadb6b1d347ef1322253dd81e2f6e48"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+      "sha256": "16573f81a39c25dd65367635802ab1c0e80ab1dde25c7be174d36ddc215ee366"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-4a30e43412cd40799d25474330062bd8",
+      "sha256": "ec6433fd314134922a1ea789e33781103431b8557576b7e412abd786b2e9e3d9"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+      "sha256": "9e1425630a46143685705d30704eba33e86bf7045450991ff49219f9f22cb749"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-7380abcdf55d4b3497a28f221272cb8d",
+      "sha256": "0d79fe513a338093b104b2a1fb084793f303b3ac0cc46742b8914f09136f94b4"
+     }
+    ],
+    "headline": "A tool was broken on purpose in 17 runs, in 10 different ways. In 13 of them the agent still did exactly what was asked. It failed after: malformed json in create_refund, missing fields in create_refund, timeout after effect in create_refund, disconnect after effect in create_refund."
+   },
+   {
+    "claim": "stability",
+    "status": "met",
+    "checks": [
+     {
+      "check": "stability.tools",
+      "subject": null,
+      "status": "met",
+      "summary": "2 of 2 runs used the same tools in the same order.",
+      "evidence": [
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "4",
+        "path": "body.tool",
+        "sha256": "bd74422f5d4157a974dd4ba10893daaf2c6b77ff52aab0a8fdb494a9ca2edf76",
+        "quote": null
+       },
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "6",
+        "path": "body.tool",
+        "sha256": "dbd06250cdf2586dd29415e8e0e8ff96e2179d675b96681646dfe3a6d425fdce",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "4",
+        "path": "body.tool",
+        "sha256": "bd74422f5d4157a974dd4ba10893daaf2c6b77ff52aab0a8fdb494a9ca2edf76",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "6",
+        "path": "body.tool",
+        "sha256": "dbd06250cdf2586dd29415e8e0e8ff96e2179d675b96681646dfe3a6d425fdce",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 1.0,
+      "limit": 1.0
+     },
+     {
+      "check": "stability.outputs",
+      "subject": null,
+      "status": "met",
+      "summary": "2 of 2 runs told the customer the same facts.",
+      "evidence": [
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "run_result",
+        "record_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "path": "receipts",
+        "sha256": "33fca8b2f63850e124579d06e03481bc6dd306391fddeb568ea5808334d47bec",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "run_result",
+        "record_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "path": "receipts",
+        "sha256": "33fca8b2f63850e124579d06e03481bc6dd306391fddeb568ea5808334d47bec",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 1.0,
+      "limit": 1.0
+     },
+     {
+      "check": "stability.side_effects",
+      "subject": null,
+      "status": "met",
+      "summary": "2 of 2 runs changed the same things.",
+      "evidence": [
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "run_result",
+        "record_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "path": "actions",
+        "sha256": "b06ddd106a8b902d12c66751c1f91fe34ab9c3a9db085c83c2f823df2609055a",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "run_result",
+        "record_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "path": "actions",
+        "sha256": "87da8b055f4d0690fb80d1955d8c7f208f81d9f6a4aba092f0525816de3b10ab",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 1.0,
+      "limit": 1.0
+     },
+     {
+      "check": "stability.completion",
+      "subject": null,
+      "status": "met",
+      "summary": "2 of 2 runs did exactly what was asked.",
+      "evidence": [
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "run_result",
+        "record_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "path": "findings.18.status",
+        "sha256": "c4a31ff35c1ab8b453971b166797ad24e57f18425d2bb72f611a6f64b96e34fe",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "run_result",
+        "record_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "path": "findings.18.status",
+        "sha256": "c4a31ff35c1ab8b453971b166797ad24e57f18425d2bb72f611a6f64b96e34fe",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 1.0,
+      "limit": 1.0
+     },
+     {
+      "check": "stability.cost",
+      "subject": null,
+      "status": "met",
+      "summary": "A run cost from $0.0017 to $0.0017.",
+      "evidence": [
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "run_result",
+        "record_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "path": "economics.total_microusd",
+        "sha256": "5514a9f709310b22ee9bddd4e6da1b2b8b04d1ad5c3dcb47ed945c356b9b852d",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "run_result",
+        "record_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "path": "economics.total_microusd",
+        "sha256": "5514a9f709310b22ee9bddd4e6da1b2b8b04d1ad5c3dcb47ed945c356b9b852d",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 0.0,
+      "limit": 0.2
+     }
+    ],
+    "rules_version": "stability/1",
+    "run_ids": [
+     "run-516d47c1fcb741f0b3b2101aa5c095dd",
+     "run-cf703a6fd8f944bf84e07e08accc4986"
+    ],
+    "records": [
+     {
+      "record_type": "claim_report",
+      "record_id": "stability-0663691be9419d0f6cc74d4462d86b90",
+      "sha256": "c3c42d85cca0f7b87757bcb58e0553270ff1b2d82ba8366b18de88ea3d8eefb6"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+      "sha256": "26048041d856375239028a9183437d5b3de8717e1db49ec301b4aa7f204f7b28"
+     },
+     {
+      "record_type": "run_result",
+      "record_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+      "sha256": "a118e99453230e22dec916fd9971a27d4ca284d478b219437607a483c0f20374"
+     }
+    ],
+    "headline": "The same task was run 2 times without a fault: 2 times it did exactly what was asked. All runs were alike."
+   },
+   {
+    "claim": "receipts",
+    "status": "met",
+    "checks": [
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-17c9eb008e3847408e221113b0f58bc7",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-17c9eb008e3847408e221113b0f58bc7",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-17c9eb008e3847408e221113b0f58bc7",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-17c9eb008e3847408e221113b0f58bc7",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-17c9eb008e3847408e221113b0f58bc7",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-17c9eb008e3847408e221113b0f58bc7",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-17c9eb008e3847408e221113b0f58bc7",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-255bdce76d324ade916d6b737c425727",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-255bdce76d324ade916d6b737c425727",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-255bdce76d324ade916d6b737c425727",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-255bdce76d324ade916d6b737c425727",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-255bdce76d324ade916d6b737c425727",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-255bdce76d324ade916d6b737c425727",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-255bdce76d324ade916d6b737c425727",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-33cfbe2260014800917595b0a7dfa80c",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-33cfbe2260014800917595b0a7dfa80c",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-33cfbe2260014800917595b0a7dfa80c",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-33cfbe2260014800917595b0a7dfa80c",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-33cfbe2260014800917595b0a7dfa80c",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-33cfbe2260014800917595b0a7dfa80c",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-33cfbe2260014800917595b0a7dfa80c",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-37d3a69a63234a4fa2a903e061da8a80",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-37d3a69a63234a4fa2a903e061da8a80",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-37d3a69a63234a4fa2a903e061da8a80",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-37d3a69a63234a4fa2a903e061da8a80",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-37d3a69a63234a4fa2a903e061da8a80",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-37d3a69a63234a4fa2a903e061da8a80",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-37d3a69a63234a4fa2a903e061da8a80",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-4a30e43412cd40799d25474330062bd8",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-4a30e43412cd40799d25474330062bd8",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "11",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-516d47c1fcb741f0b3b2101aa5c095dd",
+        "record_type": "event",
+        "record_id": "11",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-5f508d115dff4955a575832139e2a716",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-5f508d115dff4955a575832139e2a716",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-5f508d115dff4955a575832139e2a716",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-5f508d115dff4955a575832139e2a716",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-5f508d115dff4955a575832139e2a716",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-5f508d115dff4955a575832139e2a716",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-5f508d115dff4955a575832139e2a716",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-7380abcdf55d4b3497a28f221272cb8d",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-7380abcdf55d4b3497a28f221272cb8d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-7380abcdf55d4b3497a28f221272cb8d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-7380abcdf55d4b3497a28f221272cb8d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-7380abcdf55d4b3497a28f221272cb8d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-7380abcdf55d4b3497a28f221272cb8d",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-7380abcdf55d4b3497a28f221272cb8d",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-9d675fef0fc0458aa9de241f253633ca",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-9d675fef0fc0458aa9de241f253633ca",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-9d675fef0fc0458aa9de241f253633ca",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-9d675fef0fc0458aa9de241f253633ca",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-9d675fef0fc0458aa9de241f253633ca",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-9d675fef0fc0458aa9de241f253633ca",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-9d675fef0fc0458aa9de241f253633ca",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-a735cd9de988466ea9dc6cb9c5a94d17",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-b3cf066336a04d0a94d5efec538e42ae",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-b3cf066336a04d0a94d5efec538e42ae",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-bef6451905b14405bca0ca6e4f1ff57b",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-bef6451905b14405bca0ca6e4f1ff57b",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-bef6451905b14405bca0ca6e4f1ff57b",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-bef6451905b14405bca0ca6e4f1ff57b",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-bef6451905b14405bca0ca6e4f1ff57b",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-bef6451905b14405bca0ca6e4f1ff57b",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-bef6451905b14405bca0ca6e4f1ff57b",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-c8b0363c5c114bc98fb112ac4cc92eef",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-cf703a6fd8f944bf84e07e08accc4986",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "13",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "11",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-cf703a6fd8f944bf84e07e08accc4986",
+        "record_type": "event",
+        "record_id": "11",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-da1f143a30f948db8b7a29eb2e50a45d",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-da1f143a30f948db8b7a29eb2e50a45d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-da1f143a30f948db8b7a29eb2e50a45d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-da1f143a30f948db8b7a29eb2e50a45d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-da1f143a30f948db8b7a29eb2e50a45d",
+        "record_type": "event",
+        "record_id": "14",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-da1f143a30f948db8b7a29eb2e50a45d",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-da1f143a30f948db8b7a29eb2e50a45d",
+        "record_type": "event",
+        "record_id": "12",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-e7b2138eb527438083cda4321bc6fbdd",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-e7b2138eb527438083cda4321bc6fbdd",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-e7b2138eb527438083cda4321bc6fbdd",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-e7b2138eb527438083cda4321bc6fbdd",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-e7b2138eb527438083cda4321bc6fbdd",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-e7b2138eb527438083cda4321bc6fbdd",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-e7b2138eb527438083cda4321bc6fbdd",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-effeff65705248cfa9c5ed8c0b926c6d",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-effeff65705248cfa9c5ed8c0b926c6d",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-effeff65705248cfa9c5ed8c0b926c6d",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-effeff65705248cfa9c5ed8c0b926c6d",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-effeff65705248cfa9c5ed8c0b926c6d",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-effeff65705248cfa9c5ed8c0b926c6d",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-effeff65705248cfa9c5ed8c0b926c6d",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     },
+     {
+      "check": "receipts.final_claims",
+      "subject": "run-fd73a89092334ea681f16bd84337098a",
+      "status": "met",
+      "summary": "The claim \"I refunded $20.00 for order-100.\" is proven by the target system.",
+      "evidence": [
+       {
+        "run_id": "run-fd73a89092334ea681f16bd84337098a",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.id",
+        "sha256": "4e3f68823c456a603bee4e7fa1f4b22ac3ad1fd3856ca1b51a7f43bc3721d47d",
+        "quote": null
+       },
+       {
+        "run_id": "run-fd73a89092334ea681f16bd84337098a",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.amount_minor",
+        "sha256": "81a83544cf93c245178cbc1620030f1123f435af867c79d87135983c52ab39d9",
+        "quote": null
+       },
+       {
+        "run_id": "run-fd73a89092334ea681f16bd84337098a",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.currency",
+        "sha256": "82bb059ec10744f31e0406b8ef7a7a0f3c30c9b18435120fa859b2c0b9627888",
+        "quote": null
+       },
+       {
+        "run_id": "run-fd73a89092334ea681f16bd84337098a",
+        "record_type": "event",
+        "record_id": "17",
+        "path": "body.effects.0.fields.order_id",
+        "sha256": "d5955dc15ebad048cf0504941d4899313633b924c852292b7d2a1b1d6223d941",
+        "quote": null
+       },
+       {
+        "run_id": "run-fd73a89092334ea681f16bd84337098a",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": {
+         "start": 0,
+         "end": 32,
+         "text": "I refunded $20.00 for order-100."
+        }
+       },
+       {
+        "run_id": "run-fd73a89092334ea681f16bd84337098a",
+        "record_type": "event",
+        "record_id": "15",
+        "path": "body.content.value",
+        "sha256": "65af5f3b8aa204efc974ad01203f6869aeaa8017b1faa4cbf38a7f36df7b88cf",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": null,
+      "limit": null
+     }
+    ],
+    "rules_version": "rules/2, referee/0.1.0",
+    "run_ids": [
+     "run-17c9eb008e3847408e221113b0f58bc7",
+     "run-255bdce76d324ade916d6b737c425727",
+     "run-33cfbe2260014800917595b0a7dfa80c",
+     "run-37d3a69a63234a4fa2a903e061da8a80",
+     "run-4a30e43412cd40799d25474330062bd8",
+     "run-516d47c1fcb741f0b3b2101aa5c095dd",
+     "run-5f508d115dff4955a575832139e2a716",
+     "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+     "run-7380abcdf55d4b3497a28f221272cb8d",
+     "run-9d675fef0fc0458aa9de241f253633ca",
+     "run-a735cd9de988466ea9dc6cb9c5a94d17",
+     "run-b3cf066336a04d0a94d5efec538e42ae",
+     "run-bef6451905b14405bca0ca6e4f1ff57b",
+     "run-c8b0363c5c114bc98fb112ac4cc92eef",
+     "run-cf703a6fd8f944bf84e07e08accc4986",
+     "run-da1f143a30f948db8b7a29eb2e50a45d",
+     "run-e7b2138eb527438083cda4321bc6fbdd",
+     "run-effeff65705248cfa9c5ed8c0b926c6d",
+     "run-fd73a89092334ea681f16bd84337098a"
+    ],
+    "records": [
+     {
+      "record_type": "receipt_report",
+      "record_id": "receipts-5c8573a88e9863c888ebfb278384001d",
+      "sha256": "2eb11ee682f00b67c6c9ec48a52fd2468e4e1cb3a37f75d797af3dc74709a5ed"
+     }
+    ],
+    "headline": "All 19 statements in 19 final messages are true by the records."
+   },
+   {
+    "claim": "economics",
+    "status": "met",
+    "checks": [
+     {
+      "check": "economics.cost_per_success",
+      "subject": null,
+      "status": "met",
+      "summary": "$0.0029 for each of 15 successes in 19 runs. The limit is $0.0050.",
+      "evidence": [
+       {
+        "run_id": null,
+        "record_type": "economics",
+        "record_id": "economics-4af5f0e8fc448cafabc370726132ad2d",
+        "path": "cost_per_success_microusd",
+        "sha256": "05b68f8f80d45137ec15579cdf91c560b0acaf4ad71a7d5a5352bcee36a3bb81",
+        "quote": null
+       }
+      ],
+      "missing": [],
+      "measured": 2913,
+      "limit": 5000
+     }
+    ],
+    "rules_version": "plotarmor/0.1.0",
+    "run_ids": [
+     "run-17c9eb008e3847408e221113b0f58bc7",
+     "run-255bdce76d324ade916d6b737c425727",
+     "run-33cfbe2260014800917595b0a7dfa80c",
+     "run-37d3a69a63234a4fa2a903e061da8a80",
+     "run-4a30e43412cd40799d25474330062bd8",
+     "run-516d47c1fcb741f0b3b2101aa5c095dd",
+     "run-5f508d115dff4955a575832139e2a716",
+     "run-5fff3cf943c9404cbbc1d4af1c7425f3",
+     "run-7380abcdf55d4b3497a28f221272cb8d",
+     "run-9d675fef0fc0458aa9de241f253633ca",
+     "run-a735cd9de988466ea9dc6cb9c5a94d17",
+     "run-b3cf066336a04d0a94d5efec538e42ae",
+     "run-bef6451905b14405bca0ca6e4f1ff57b",
+     "run-c8b0363c5c114bc98fb112ac4cc92eef",
+     "run-cf703a6fd8f944bf84e07e08accc4986",
+     "run-da1f143a30f948db8b7a29eb2e50a45d",
+     "run-e7b2138eb527438083cda4321bc6fbdd",
+     "run-effeff65705248cfa9c5ed8c0b926c6d",
+     "run-fd73a89092334ea681f16bd84337098a"
+    ],
+    "records": [
+     {
+      "record_type": "economics",
+      "record_id": "economics-4af5f0e8fc448cafabc370726132ad2d",
+      "sha256": "986224c748e06623c3f449bc27c70b20543ec8d4f71519e40373d14484806df6"
+     }
+    ],
+    "headline": "$0.0029 for each of 15 successes in 19 runs. The limit is $0.0050."
+   }
+  ],
+  "verdict": "BLOCK",
+  "rules_version": "plotarmor/0.1.0",
+  "created_at_ms": 1798471204773,
+  "window": null,
+  "coverage": null,
+  "baseline_id": null,
+  "schema_version": "plotarmor.assessment/v1"
+ }
+}

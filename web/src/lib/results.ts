@@ -1,17 +1,21 @@
 // What a result or a certificate is called, and what an agent's results say together.
-import type { Assessment, Certificate, Finding, Passport, RunResult, Verification } from "../api/types.ts";
+import type { Verification } from "../api/types.ts";
+import type { Assessment, Certificate, ClaimResult, Finding, Passport, RunResult } from "../api/types.ts";
 import { plural } from "./format.ts";
 import type { Mark } from "./words.ts";
 import { CLAIM } from "./words.ts";
 
+const WRONG: Partial<Record<Verification["state"], string>> = {
+  invalid: "Not valid: it is not what was signed",
+  key_withdrawn: "Not valid: its key was withdrawn",
+  mismatch: "Not valid: it is for something else",
+};
+
 /** Only a certificate that was verified just now is called "Certified". Everything else falls short of it. */
 export function certificateMark(certificate: Certificate, verification: Verification | undefined, now: number): Mark {
-  switch (verification?.state) {
-    case "revoked": return { text: "Taken back", icon: "cross", tone: "bad" };
-    case "invalid": return { text: "Not valid", icon: "cross", tone: "bad" };
-    case "key_withdrawn": return { text: "Not valid: its key was withdrawn", icon: "cross", tone: "bad" };
-    case "mismatch": return { text: "Not for this agent", icon: "cross", tone: "bad" };
-  }
+  if (verification?.state === "revoked") return { text: "Taken back", icon: "cross", tone: "bad" };
+  const wrong = verification && WRONG[verification.state];
+  if (wrong) return { text: wrong, icon: "cross", tone: "bad" };
   if (certificate.kind !== "certificate") return { text: "Not certified", icon: "bang", tone: "care" };
   if (verification?.state === "expired" || certificate.expires_at_ms <= now) return { text: "Expired", icon: "clock", tone: "bad" };
   if (verification?.state !== "valid") return { text: "Not verified", icon: "missing", tone: "missing" };
@@ -47,8 +51,43 @@ export function openChecks(assessment: Assessment) {
   const place = (status: string) => (order.indexOf(status) + 1 || order.length + 1);
   return assessment.claims
     .flatMap((claim) => claim.checks.filter((check) => isOpen(check.status)).map((check) => ({ claim: claim.claim, check })))
-    .sort((a, b) => place(a.check.status) - place(b.check.status));
+    // A write that happened twice comes before every other failure, as on the command line.
+    .sort((a, b) => place(a.check.status) - place(b.check.status) || Number(b.check.check === ACTIONS) - Number(a.check.check === ACTIONS));
 }
+
+export type Area = { readonly name: string; readonly claim: ClaimResult["claim"]; readonly status: ClaimResult["status"]; readonly text: string };
+
+const AREAS: Partial<Record<ClaimResult["claim"], string>> = {
+  toolcert: "Tools", chaosbench: "Faults", receipts: "Claims", stability: "Repeats", economics: "Cost",
+};
+const ACTIONS = "chaos.duplicate_writes"; // one check, about every write in every run
+
+/** The six lines of `plotarmor assess`, from the same sentences in the record. Empty for a result without them. */
+export function areas(assessment: Assessment): readonly Area[] {
+  const said = new Map(assessment.claims.map((claim) => [claim.claim, claim]));
+  if (assessment.plane !== "build" || assessment.claims.every((claim) => !claim.headline)) return [];
+  const area = (claim: ClaimResult["claim"]): Area[] => {
+    const found = said.get(claim);
+    return found ? [{ name: AREAS[claim]!, claim, status: found.status, text: found.headline ?? found.checks[0]?.summary ?? "" }] : [];
+  };
+  const writes = said.get("chaosbench")?.checks.find((check) => check.check === ACTIONS);
+  return [
+    ...area("toolcert"), ...area("chaosbench"),
+    { name: "Actions", claim: "chaosbench", status: writes?.status ?? "not_assessed", text: writes?.summary ?? "Nobody counted the writes." },
+    ...area("receipts"), ...area("stability"), ...area("economics"),
+  ];
+}
+
+type Policy = { readonly limits: Readonly<Record<string, unknown>>; readonly repeats?: number };
+
+/** The limits by name. An assessment by PlotArmor holds the whole policy of the owner. */
+export function limitsOf(assessment: Assessment): Readonly<Record<string, unknown>> {
+  const all = assessment.limits as Readonly<Record<string, unknown>> & Partial<Policy>;
+  return all.schema_version === "plotarmor.policy/v1" && all.limits ? { repeats: all.repeats, ...all.limits } : all;
+}
+
+/** The result is about the agent with PlotArmor in its way. Without it, the agent may do worse. */
+export const isGuarded = (assessment: Assessment) => limitsOf(assessment).shield === "guard";
 
 export function cause(assessment: Assessment): string {
   const first = openChecks(assessment)[0];

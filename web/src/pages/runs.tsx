@@ -5,7 +5,7 @@ import type { RunFilter } from "../api/client.ts";
 import { ApiError } from "../api/client.ts";
 import { queries } from "../api/queries.ts";
 import type { Passport, RunResult } from "../api/types.ts";
-import { between, duration } from "../lib/format.ts";
+import { duration } from "../lib/format.ts";
 import { mainFinding } from "../lib/results.ts";
 import { look, SECTION, SECTION_NAME, VERDICT } from "../lib/words.ts";
 import { Async, Empty, Icon, MarkView, Text, Time, useTitle } from "../ui/parts.ts";
@@ -70,7 +70,7 @@ function RunTable({ runs }: { runs: readonly Passport[] }) {
             <td role="cell"><Text>{run.agent.name}</Text> <span className="version"><Text>{run.agent.version}</Text></span><span className="quiet">{run.plane === "build" ? "before release" : "in production"}</span></td>
             <td role="cell"><Result run={run} query={results[index]!} /></td>
             <td role="cell"><OnRecord run={run} /></td>
-            <td role="cell"><Time at={run.started_at_ms} ago /><span className="quiet">{run.ended_at_ms !== null ? `took ${duration(between(run.started_at_ms, run.ended_at_ms))}` : "still running"}</span></td>
+            <td role="cell"><Time at={run.started_at_ms} ago /><span className="quiet">{run.ended_at_ms !== null && run.started_at_ms !== null ? `took ${duration(run.ended_at_ms - run.started_at_ms)}` : run.final ? "end not recorded" : "still running"}</span></td>
           </tr>
         ))}
       </tbody>

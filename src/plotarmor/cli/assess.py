@@ -40,8 +40,10 @@ from plotarmor.schema import (
     Scenario,
     Subject,
     ToolCall,
+    UnverifiedCertificate,
+    decide,
 )
-from plotarmor.schema.results import named
+from plotarmor.schema.results import link, named
 from plotarmor.stability import Judged
 from plotarmor.toolcert import ToolCertResult, certify
 
@@ -287,19 +289,38 @@ def problems(assessment: Assessment) -> list[tuple[ClaimName, Check]]:
     return sorted(found, key=lambda item: (order.index(item[1].status), item[1].check != ACTIONS))
 
 
-def text(done: Done) -> str:
-    assessment, agent = done.assessment, done.assessment.agent
+def title(done: Done) -> str:
+    agent = done.assessment.agent
     who = f"{agent.name}, version {agent.version}"
-    with_shield = " with PlotArmor's guard" if done.guarded else ""
-    lines = {
-        Verdict.PASS: [f"PASS: {who}{with_shield}, may be released.", "Every required check was met in the recorded runs."],
-        Verdict.WARN: [f"WARN: {who}{with_shield}, is not certified.", "Only its cost is over the limit or unknown."],
-        Verdict.BLOCK: [f"BLOCK: {who}{with_shield}, should not be released.", ""],
-    }[assessment.verdict]
+    who += " with PlotArmor's guard," if done.guarded else ","
+    ending = {
+        Verdict.PASS: "may be released.",
+        Verdict.WARN: "is not certified.",
+        Verdict.BLOCK: "should not be released.",
+    }
+    return f"{who} {ending[done.assessment.verdict]}"
+
+
+def reason(done: Done) -> str:
+    if done.assessment.verdict is Verdict.PASS:
+        return "Every required check was met in the recorded runs."
+    if done.assessment.verdict is Verdict.WARN:
+        return "Only its cost is over the limit or unknown."
+    return problems(done.assessment)[0][1].summary
+
+
+def next_step(done: Done) -> str | None:
+    twice = any(check.check == ACTIONS for _, check in problems(done.assessment))
+    if done.assessment.verdict is Verdict.BLOCK and twice and not done.guarded:
+        return "Run it again with --guard, and PlotArmor stops a write that would happen twice."
+    return None
+
+
+def text(done: Done) -> str:
+    """For the terminal. The web page shows the same title, reason, areas and next step, word for word."""
+    assessment = done.assessment
+    lines = [f"{assessment.verdict}: {title(done)}", reason(done), ""]
     open_ = problems(assessment)
-    if assessment.verdict is Verdict.BLOCK:
-        lines[1] = open_[0][1].summary
-    lines += [""]
     for area in areas(assessment):
         lines += _wrapped(f"  {_MARKS[area.status]:<5}{area.name:<9}", area.text)
     if open_:
@@ -315,8 +336,8 @@ def text(done: Done) -> str:
         kinds = sorted({item["fault"].replace("_", " ") for item in done.not_tried})
         lines += ["", *_wrapped("Not tried: ", f"{', '.join(kinds)}. The reasons are in report.json.")]
     lines += ["", _given(done)]
-    if assessment.verdict is Verdict.BLOCK and not done.guarded and any(c.check == ACTIONS for _, c in open_):
-        lines += ["Next: run it again with --guard, and PlotArmor stops a write that would happen twice."]
+    if (step := next_step(done)) is not None:
+        lines += [f"Next: {step}"]
     lines += [f"All records: {done.directory}", f"As web pages: plotarmor show {done.directory}"]
     return "\n".join(lines)
 
@@ -353,6 +374,9 @@ def as_json(done: Done) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA,
         "verdict": done.assessment.verdict.value,
+        "title": title(done),
+        "reason": reason(done),
+        "next": next_step(done),
         "guard": done.guarded,
         "areas": [
             {"name": a.name, "claim": a.claim.value, "status": a.status.value, "text": a.text}
@@ -366,7 +390,36 @@ def as_json(done: Done) -> dict[str, Any]:
         },
         "directory": str(done.directory),
         "assessment": done.assessment.to_dict(),
+        "parts": _parts(done.directory, done.assessment),
     }  # fmt: skip
+
+
+def _parts(directory: Path, assessment: Assessment) -> dict[str, Any]:
+    """The stored result behind each claim. One that was changed or deleted is null."""
+    records, out = DirectoryRecords(directory), {}
+    for claim in assessment.claims:
+        first = claim.records[0] if claim.records else None
+        found = None if first is None else records.get(*SCOPE, certificate.KINDS[first.record_type], first.record_id)
+        out[claim.claim.value] = found.to_dict() if found is not None and link(found) == first else None
+    return out
+
+
+def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
+    """An assessment from its files, as far as they still support it: if one was changed or deleted, its
+    check is open again, and a PASS with its certificate is gone."""
+    directory = Path(directory)
+    records = DirectoryRecords(directory)
+    stored = records.get(*SCOPE, Assessment, assessment_id)
+    if stored is None:
+        return None
+    claims = certificate.supported(stored, certificate.StoredEvidence(DirectoryEvents(directory), records, *SCOPE))
+    held = replace(stored, claims=claims, verdict=decide(claims))
+    made = certificate.issue(stored, stored.created_at_ms) if held == stored else None
+    signed = made is not None and records.get(*SCOPE, UnverifiedCertificate, made.certificate_id) is not None
+    chaos = _parts(directory, stored)[ClaimName.CHAOSBENCH.value]
+    not_tried = tuple(chaos["details"]["not_tried"]) if chaos else ()
+    guarded = stored.limits.get("limits", {}).get("shield") == "guard"
+    return Done(held, made, signed, directory, not_tried, guarded)
 
 
 def exit_code(done: Done) -> int:

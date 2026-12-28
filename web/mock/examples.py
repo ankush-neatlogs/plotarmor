@@ -859,7 +859,7 @@ def build_all() -> dict[str, Any]:
         C.RECEIPTS: (met("receipts.final_claims", f"Every required claim in {len(live)} sampled runs is proven.", live[0], None, len(live), len(live)),),
         C.ECONOMICS: (met("economics.cost_per_success", "One successful run costs less than the limit.", live[0], None, 17400, 60000),),
         C.DRIFT: tuple(met(f"drift.{part}", f"The {part} is the certified one.", live[0]) for part in ("version", "model", "prompt", "config", "tools")),
-    }, window=live_window, coverage=Coverage(len(live), len(live), len(live), 5, "every run"), baseline_id=CERT_REFUND, baseline_sha256=sha256_of("payload"))  # fmt: skip
+    }, window=live_window, coverage=Coverage(len(live), len(live), len(live), 5, "every run"), baseline_id=CERT_REFUND, baseline_sha256="0" * 64)  # fmt: skip
 
     book_run, book_tools = "run-trip-5492", ("find_rooms", "reserve_room")
     book_build = assessment("assessment-booking-2.1.0", BOOKING, BUILD, book_tools, (book_run,), limits, NOW - 40 * DAY, {
@@ -886,7 +886,7 @@ def build_all() -> dict[str, Any]:
                            cite("run-trip-5512", "message", "body.content.value"), (), 4, 5),),
         C.ECONOMICS: (met("economics.cost_per_success", "One successful run costs less than the limit.", book_live[0], None, 28800, 60000),),
         C.DRIFT: drift_checks,
-    }, window=live_window, coverage=Coverage(None, 8, 5, 5, "every second run"), baseline_id=CERT_BOOKING, baseline_sha256=sha256_of("payload"))  # fmt: skip
+    }, window=live_window, coverage=Coverage(None, 8, 5, 5, "every second run"), baseline_id=CERT_BOOKING, baseline_sha256="0" * 64)  # fmt: skip
     invoice_run, invoice_tools = "run-build-0.9.2-invoice-1", ("read_usage", "create_invoice")
     warned = assessment("assessment-invoice-0.9.2", INVOICE, BUILD, invoice_tools, tuple(f"run-build-0.9.2-invoice-{i}" for i in (1, 2, 3)), limits, NOW - 11 * DAY, {
         C.TOOLCERT: tool_checks(invoice_run, *invoice_tools),

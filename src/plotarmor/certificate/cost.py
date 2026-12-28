@@ -53,5 +53,7 @@ def _cost(
         text = f"{len(result.run_ids)} runs cost money, and none did what was asked."
         return Check(check, subject, Status.NOT_MET, text, cite("successes"), (), None, limit)
     text = f"${cost / 1e6:.4f} for each of {result.successes} successes in {len(result.run_ids)} runs."
+    if isinstance(limit, (int, float)):
+        text += f" The limit is ${limit / 1e6:.4f}."
     status = Status.MET if holds(cost) else Status.NOT_MET
     return Check(check, subject, status, text, cite("cost_per_success_microusd"), (), cost, limit)
