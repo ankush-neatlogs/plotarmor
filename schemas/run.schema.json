@@ -284,6 +284,29 @@
             "type": "string",
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
+        },
+        "shield_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action_key": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

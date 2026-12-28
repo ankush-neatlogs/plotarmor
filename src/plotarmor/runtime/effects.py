@@ -112,6 +112,18 @@ class Calls:
             return None
         return self._let_run[call_id].at_ms if call_id in self._let_run else self.started_ms(call_id)
 
+    def shield_ms(self, call_id: str) -> int | None:
+        """How long the Shield held the call: all of it, if it answered or refused."""
+        decision, result, begun = self.decisions.get(call_id), self.result(call_id), self.started_ms(call_id)
+        if decision is None or not decision.enforced or result is None or result.duration_ms is None:
+            return None
+        if decision.decision is not Decision.RUN:
+            return result.duration_ms
+        reached = self.reached_ms(call_id)
+        if begun is None or reached is None:
+            return None
+        return min(max(0, reached - begun), result.duration_ms)
+
     def called_after(self, tool: str, event: Event) -> bool:
         """The run called the tool after this event, or a sub-agent did."""
         starts = [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]

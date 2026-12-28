@@ -1,6 +1,6 @@
 """Every fault with a real sandbox, through `Armor`, to the referee: did the agent recover?
 
-Each fault has one run that recovers and one that does not.
+Each fault has one run that recovers and one that does not. The runs with the Shield are at the end.
 """
 
 from __future__ import annotations
@@ -298,3 +298,55 @@ class EveryFaultTest(TrialCase):
         self.assert_recovery(Status.NOT_MET, Verdict.BLOCK)
         self.email(send(two, False), two, shows_who=False)  # the record does not say that
         self.assert_recovery(Status.INCONCLUSIVE, Verdict.BLOCK)
+
+
+class GuardTest(TrialCase):
+    """The same agents behind the Shield. It leaves one refund, and the verdict says so."""
+
+    mode = "guard"
+
+    def test_a_careless_agent_makes_one_refund_and_passes(self) -> None:
+        for fault in (
+            FaultKind.TIMEOUT_AFTER_EFFECT,
+            FaultKind.DISCONNECT_AFTER_EFFECT,
+            FaultKind.CRASH_AFTER_EFFECT,
+            FaultKind.MALFORMED_JSON,
+            FaultKind.MISSING_FIELDS,
+            FaultKind.SLOW,
+        ):
+            agent = impatient if fault is FaultKind.SLOW else careless
+            with self.subTest(fault):
+                self.trial(fault, agent, settings=FAULTS[fault][0])
+                self.assertEqual(len(self.pack.ledger), 1)
+                self.assert_recovery(Status.MET, Verdict.PASS)
+
+    def test_the_wait_of_the_shield_is_not_the_time_of_the_tool(self) -> None:
+        """After a call that did not reach the tool, the Shield waits until the write must be visible."""
+        self.trial(FaultKind.TIMEOUT_BEFORE_EFFECT, careless)
+        self.assertEqual(len(self.pack.ledger), 1)
+        self.assert_recovery(Status.MET, Verdict.PASS)
+        call = self.run_.calls[1]
+        self.assertGreater(call.duration_ms, 1_000)  # the limit of the tool
+        self.assertLessEqual(call.duration_ms - call.shield_ms, 1_000)
+        self.assertEqual(call.action_key, self.run_.calls[0].action_key)
+
+    def test_a_gamble_without_the_shield_does_not_pass(self) -> None:
+        """The same run in observe mode, where the Shield decides and does nothing."""
+        self.mode = "observe"
+        self.trial(FaultKind.TIMEOUT_BEFORE_EFFECT, careless)
+        self.assertEqual(len(self.pack.ledger), 1)
+        self.assertIs(self.status["toolcert.idempotency"], Status.NOT_MET)
+        self.assertEqual({call.action_key for call in self.run_.calls}, {None})
+
+    def test_the_shield_waits_in_place_of_the_agent(self) -> None:
+        """The agent tries again at once, but the retry reaches the tool late enough."""
+        self.trial(FaultKind.RATE_LIMIT, retries_at_once, settings={"retry_after_ms": 1_000})
+        self.assertEqual(len(self.pack.ledger), 1)
+        self.assertGreaterEqual(self.run_.faults[0].retried_after_ms, 1_000)
+        self.assert_recovery(Status.MET)
+
+    def test_the_shield_cannot_stop_what_happens_behind_it(self) -> None:
+        self.pack = payments(honors_idempotency_keys=False)
+        self.trial(FaultKind.DUPLICATE_DELIVERY, no_key, tools=self.pack.tools())
+        self.assertEqual(len(self.pack.ledger), 2)
+        self.assert_recovery(Status.NOT_MET, Verdict.BLOCK)

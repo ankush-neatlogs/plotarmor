@@ -229,6 +229,8 @@ class Call:
     error: CallError | None
     answered_from: EarlierWrite | None = added(None)
     extra_effect_ids: tuple[str, ...] = added(())  # effects that the Shield found and cannot explain
+    shield_ms: int | None = added(None)  # the part of duration_ms in which the Shield held the call
+    action_key: str | None = added(None)  # the action for which the Shield let this write run
 
 
 @dataclass(frozen=True, slots=True)
@@ -713,6 +715,8 @@ def _parse_call(value: Any, where: str) -> Call:
         _opt(error, d["error"], f"{where}.error"),
         _opt(earlier, d["answered_from"], f"{where}.answered_from"),
         _list(d["extra_effect_ids"], f"{where}.extra_effect_ids", _text),
+        _opt(_int, d["shield_ms"], f"{where}.shield_ms"),
+        _opt(_text, d["action_key"], f"{where}.action_key"),
     )
     if call.status is CallStatus.OK and (call.result is None or call.error is not None):
         raise ContractError(where, "an ok call has a result and no error")
@@ -720,6 +724,8 @@ def _parse_call(value: Any, where: str) -> Call:
         raise ContractError(where, "a call that did not succeed has no result")
     if call.status is CallStatus.NEVER_ENDED and call.error is not None:
         raise ContractError(f"{where}.error", "a call that never ended has no error")
+    if call.shield_ms is not None and (call.duration_ms is None or call.shield_ms > call.duration_ms):
+        raise ContractError(f"{where}.shield_ms", "is a part of duration_ms")
     if call.status is not CallStatus.OK and call.answered_from is not None:
         raise ContractError(f"{where}.answered_from", "is for an ok call")
     return call

@@ -144,6 +144,8 @@ def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
         "result": None,
         "error": None,
         "extra_effect_ids": list(calls.extra.get(call_id, ())),
+        "shield_ms": calls.shield_ms(call_id),
+        "action_key": _action_key(calls, call_id),
     }
     if result is None:
         begun, last = calls.started_ms(call_id), calls.events[-1].at_ms
@@ -183,6 +185,15 @@ def _key(calls: Calls, call_id: str) -> str | None:
         return decision.action_key + (f":{decision.slot}" if (decision.slot or 1) > 1 else "")
     maker = calls.maker(call_id)
     return calls.made[maker].idempotency_key if maker in calls.made else call.idempotency_key
+
+
+def _action_key(calls: Calls, call_id: str) -> str | None:
+    """Only for a write that the Shield let run: it knew then that no earlier call of this action had
+    an effect that is not accounted for. In observe mode it decides nothing."""
+    decision = calls.decisions.get(call_id)
+    if decision is None or not decision.enforced or decision.decision is not Decision.RUN:
+        return None
+    return decision.action_key
 
 
 def _add_retries(calls: Calls, made: list[dict[str, Any]]) -> None:
