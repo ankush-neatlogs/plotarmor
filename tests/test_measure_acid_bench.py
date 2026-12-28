@@ -203,7 +203,10 @@ class Provider(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.seen.append((self.headers["Authorization"], body))  # type: ignore[attr-defined]
         usage = {"prompt_tokens": 1000, "completion_tokens": 100}
-        data = json.dumps({"choices": [], "usage": usage, "error": {"message": "key sk-secret, why it failed"}}).encode()
+        model = "another" if getattr(self.server, "wrong_model", False) else body["model"]
+        data = json.dumps(
+            {"model": model, "choices": [], "usage": usage, "error": {"message": "key sk-secret, why it failed"}}
+        ).encode()
         self.send_response(self.status)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -224,7 +227,7 @@ class RelayTest(unittest.TestCase):
         self.addCleanup(self.provider.server_close)
         threading.Thread(target=self.provider.serve_forever, daemon=True).start()
         self.addCleanup(self.provider.shutdown)
-        self.ledger = Ledger(Path(folder.name) / "ledger.jsonl", 1.0, 100.0, 100.0, 1000)
+        self.ledger = Ledger(Path(folder.name) / "ledger.jsonl", 1.0, 100.0, 100.0, 1000, model=self.MODEL)
 
     def relay(self, model: str = MODEL) -> Relay:
         fixed = {"provider": {"order": ["DeepSeek"], "allow_fallbacks": False}, "max_tokens": 1000}
@@ -238,7 +241,9 @@ class RelayTest(unittest.TestCase):
         body = json.dumps({"model": model, "messages": [], **more}).encode()
         headers = {"Authorization": f"Bearer {word or relay.word}"}
         try:
-            with urllib.request.urlopen(urllib.request.Request(f"{relay.url}/chat/completions", body, headers)) as answer:
+            with urllib.request.urlopen(
+                urllib.request.Request(f"{relay.url}/chat/completions", body, headers)
+            ) as answer:
                 return answer.status, answer.read().decode()
         except urllib.error.HTTPError as error:
             with error:
@@ -261,6 +266,17 @@ class RelayTest(unittest.TestCase):
             self.assertIn("gpt-4o", relay.stopped or "")
         self.assertEqual(self.ask(self.relay(), models=["openai/gpt-4o"])[0], 402)
         self.assertEqual(self.seen, [])
+
+    def test_cannot_change_the_model_or_spend_beyond_one_completion(self) -> None:
+        for extra in ({"models": ["deepseek/deepseek-v4.1-flash"]}, {"n": 2}, {"max_completion_tokens": 8192}):
+            self.assertEqual(self.ask(self.relay(), **extra)[0], 402)
+        self.assertEqual(self.seen, [])
+        self.assertEqual(self.ledger.spent, 0)
+        self.provider.wrong_model = True
+        relay = self.relay()
+        self.assertEqual(self.ask(relay)[0], 402)
+        self.assertGreater(self.ledger.spent, 0)
+        self.assertIsNotNone(relay.stopped)
 
     def test_only_the_benchmark_may_use_it(self) -> None:
         self.assertEqual(self.ask(self.relay(), word="guessed")[0], 403)

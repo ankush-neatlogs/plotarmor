@@ -122,6 +122,8 @@ def _relay(args: argparse.Namespace, spec: Mapping[str, Any]) -> Iterator[Relay 
         yield None
         return
     key = os.environ.get("OPENAI_API_KEY", "")
+    if args.prices and spec["route"] == "openrouter":
+        raise SystemExit("OpenRouter uses the pinned prices. Remove --prices.")
     price_in, price_out = args.prices or (spec["price_in"], spec["price_out"])
     if not key or args.cap_usd is None or price_in is None or price_out is None:
         raise SystemExit("A model needs a key in OPENAI_API_KEY, --cap-usd, and its prices in models.json or --prices.")
@@ -131,6 +133,7 @@ def _relay(args: argparse.Namespace, spec: Mapping[str, Any]) -> Iterator[Relay 
         price_in,
         price_out,
         spec["max_output"],
+        model=spec["model"],
     )
     if spec["route"] == "openrouter":
         send = openrouter(spec["model"], spec["fixed"], key, ledger)

@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 
-from measurements.openrouter import NotAllowed, check
+from measurements.openrouter import NotAllowed, confirm, reserve
 from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError
 from plotarmor.models import ModelResponse, TokenUsage
 from plotarmor.models.http import _hide
@@ -93,9 +93,7 @@ def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, u
         body = {**body, "model": body.get("model"), **fixed}
         if body["model"] != model:
             raise NotAllowed(f"this run is for {model}, not for {body['model']}")
-        check(OPENROUTER, body)
-        data = json.dumps(body).encode()
-        held = ledger.hold(len(data))
+        data, held = reserve(ledger, body)
         request = urllib.request.Request(
             url, data, {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "benchmark"}
         )
@@ -107,8 +105,11 @@ def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, u
             status, answer = error.code, _error(f"the provider answered HTTP {error.code}{_said(error, key)}")
         except (OSError, ValueError):
             pass
-        finally:
-            ledger.settle(held, _usage(answer), "" if status == 200 else f"HTTP {status}")
+        if status == 200:
+            confirm(ledger, held, answer)
+            ledger.settle(held, _usage(answer))
+        else:
+            ledger.settle(held, None, f"HTTP {status}")
         if "choices" not in answer and status == 200:
             return 502, _error("the provider answered without a message")
         return status, answer
