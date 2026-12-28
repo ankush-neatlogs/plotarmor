@@ -44,13 +44,17 @@ MIN_SCENARIOS, MIN_REPEATS = 20, 5
 FIRST_SUITE_MIN = 18  # decided for the suite `first`, which has 18 numbered scenarios
 
 
-def apply(metrics: Mapping[str, Any], records: Sequence[Mapping[str, Any]], subjects: Sequence[str], suite: str = "") -> dict[str, Any]:
+def apply(
+    metrics: Mapping[str, Any], records: Sequence[Mapping[str, Any]], subjects: Sequence[str], suite: str = "", numbers_from: str = "scripted"
+) -> dict[str, Any]:
     gates: list[dict[str, Any]] = []
     for subject in GATED:
         for name, title, counts in ABSOLUTE:
             gates.append({"gate": name, "kind": "absolute", "subject": subject, "title": title, **_absolute(records, subject, counts, subjects)})
     for name, title, unit, margin, measure, higher in RELATIVE:
         found = _relative(metrics, subjects, suite, name, measure, margin / 100, higher)
+        if name == "latency" and numbers_from != "model":
+            found = _no_latency(metrics, subjects, numbers_from)
         gates.append({"gate": name, "kind": "relative", "subject": "full against raw", "title": title, "unit": unit, "margin": margin, **found})
     absolute = [gate for gate in gates if gate["kind"] == "absolute" and gate["status"] != "passed"]
     relative = [gate for gate in gates if gate["kind"] == "relative" and gate["status"] != "passed"]
@@ -99,6 +103,16 @@ def _relative(
     judged = intervals.gate(compared, margin, higher, must_improve=name in MUST_IMPROVE)
     shown = {key: compared[key] for key in ("estimate", "low", "high", "p_value", "p_value_adjusted", "scenarios") if key in compared}
     return {"status": STATUS[judged["verdict"]], "why": judged["why"], "limit": judged["limit"], "interval": shown or None}
+
+
+def _no_latency(metrics: Mapping[str, Any], subjects: Sequence[str], numbers_from: str) -> dict[str, Any]:
+    """The time of a run is compared only where a real model answers. A script and a recording take
+    about a millisecond with the fake tools, and a ratio to that says nothing. The time that
+    PlotArmor adds is shown as it is."""
+    how = "The agents are scripts" if numbers_from == "scripted" else "The answers come from a recording"
+    extra = (metrics["pairs"].get("full") or {}).get("extra_ms") if subjects and subjects[0] == "raw" else None
+    added = f" PlotArmor added {extra['median']:+} ms at the median and {extra['max']:+} ms at the most." if extra and "median" in extra else ""
+    return {"status": "not_assessed", "why": f"{how} and the fake tools answer in about a millisecond, so a ratio of times says nothing. It is compared only with a real model.{added}"}
 
 
 def _why(absolute: Sequence[Mapping[str, Any]], relative: Sequence[Mapping[str, Any]]) -> str:

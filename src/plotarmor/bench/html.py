@@ -29,7 +29,7 @@ STYLE = """
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}
 h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:40px 0 12px}h3{font-size:15px;margin:0 0 8px}
-p{margin:0 0 10px}a{color:inherit}small,.quiet{color:var(--ink2)}
+p{margin:0 0 10px}a{color:inherit}small,.quiet{color:var(--ink2)}.lead{font-size:1.15rem;font-weight:600}
 .card{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:16px 18px;margin:0 0 14px}
 .origin{border-left:4px solid var(--warning);font-weight:600}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:0 0 14px}
@@ -63,7 +63,7 @@ code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 
 
 def render(report: Mapping[str, Any]) -> str:
-    from plotarmor.bench.report import origin, partial  # here: report builds this file
+    from plotarmor.bench.report import glance_lines, origin, partial  # here: report builds this file
 
     run, measured = report["run"], report["metrics"]
     counts = measured["trials"]
@@ -73,6 +73,7 @@ def render(report: Mapping[str, Any]) -> str:
         f'<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>PlotArmor benchmark: {escape(run['suite'])}</title><style>{STYLE}</style></head><body><main>",
         f"<h1>PlotArmor benchmark: suite {escape(run['suite'])}</h1>",
+        *(f'<p class="{"lead" if n == 0 else "quiet"}">{escape(sentence)}</p>' for n, sentence in enumerate(report["headline"].get("sentences", ()))),
         f'<p class="quiet">{len(run["scenarios"])} scenarios, {len(run["agents"])} agents, {run["repeats"]} repeats, '
         f'subjects {escape(", ".join(run["subjects"]))}. {counts["started"]} trials were started; the benchmark itself failed in '
         f'{counts["invalid"]}, {counts["ran_again"]} ran again, {counts["not_comparable"]} cannot be compared. {escape(run["product"])}, '
@@ -81,12 +82,8 @@ def render(report: Mapping[str, Any]) -> str:
     ]
     if partial(run):
         parts.append(f'<div class="card origin">{escape(partial(run))}</div>')
-    if run.get("cap"):
-        cap = run["cap"]
-        parts.append(
-            f'<p class="quiet">Spent ${cap["spent_microusd"] / 1e6:.4f} of a cap of ${cap["cap_microusd"] / 1e6:.2f} in '
-            f'{cap["requests"]} requests, by the price table {escape(str(cap["prices"]))}.</p>'
-        )
+    if "glance" in report and glance_lines(report):
+        parts.append('<div class="card"><ul>' + "".join(f"<li>{escape(item)}</li>" for item in glance_lines(report)) + "</ul></div>")
     parts.append("<h2>Before and after</h2>")
     for compared in report["headline"]["comparisons"]:
         parts += _before_after(run, measured, compared)
@@ -202,6 +199,8 @@ def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared:
         f'<th class="n">Done, {escape(base)}</th><th class="n">Done, {escape(cand)}</th><th class="n">Stopped</th><th class="n">Stopped wrongly</th></tr>'
     )
     for agent in run["agents"]:
+        if agent["name"] not in measured["pairs_by_agent"]:
+            continue  # no trial of it has ended
         mine = measured["pairs_by_agent"][agent["name"]][cand]
         between = measured["by_agent"][agent["name"]][cand]["between_agent_and_tool"]
         stopped = between["repeats_held"]["count"] + between["unrequested_held"]["count"]

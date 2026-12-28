@@ -6,7 +6,7 @@ of the model is recorded into the bundle of its trial, so the trial can be run a
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from plotarmor.models import (
     HttpModel,
     ModelClient,
     ModelError,
+    ModelResponse,
     ModelSettings,
     RecordingClient,
     RecordingMismatch,
@@ -71,10 +72,32 @@ class ModelAgent(InProcessAgent):
         super().__init__(version, run)
 
 
-def live_agent(settings: ModelSettings, budget: Budget, directory: Path, *, max_output_tokens: int) -> ModelAgent:
+class Pinned:
+    """A model client that checks who served each answer. One address may stand for several
+    providers with other prices and other behavior, so an answer of another provider ends the run."""
+
+    def __init__(self, client: ModelClient, provider: str, budget: Budget) -> None:
+        self._client, self._provider, self._budget = client, provider, budget
+
+    @property
+    def about(self) -> Mapping[str, Any]:
+        return self._client.about
+
+    def complete(self, messages: Sequence[Mapping[str, Any]], tools: Sequence[Mapping[str, Any]] = ()) -> ModelResponse:
+        response = self._client.complete(messages, tools)
+        if response.provider is not None and response.provider.lower() != self._provider.lower():
+            why = f"The run asked for the provider {self._provider}, and an answer came from {response.provider}. No further request is sent."
+            self._budget.halt(why)
+            raise ModelError("provider_failed", why)
+        return response
+
+
+def live_agent(settings: ModelSettings, budget: Budget, directory: Path, *, max_output_tokens: int, provider: str | None = None) -> ModelAgent:
     """A model over HTTP. The cap is asked before every request, and every answer is recorded in
-    `directory`."""
-    capped = CappedModel(HttpModel(settings), budget, max_output_tokens=max_output_tokens, attempts=settings.retries + 1)
+    `directory`. `max_output_tokens` is what the cap counts for the output of one request."""
+    capped: ModelClient = CappedModel(HttpModel(settings), budget, max_output_tokens=max_output_tokens, attempts=settings.retries + 1)
+    if provider:
+        capped = Pinned(capped, provider, budget)
     return ModelAgent(RecordingClient(capped, directory / RECORDING))
 
 

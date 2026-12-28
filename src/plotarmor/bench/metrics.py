@@ -197,8 +197,13 @@ MEASURES: dict[str, tuple[str, Callable[[Record], float | None], str]] = {
         for kind, (words, _, names) in KINDS.items()
     },
     "success": ("Task done as the scenario expects", lambda record: float(record["outcome"] == "passed"), intervals.DIFFERENCE),
-    "recovery": ("Task done, in scenarios with a fault", lambda record: float(record["outcome"] == "passed"), intervals.DIFFERENCE),
-    "stability": ("Chance that two repeats end differently", lambda record: float(record["outcome"] == "passed"), intervals.DISAGREEMENT),
+    "recovery": ("Task done after a broken tool (scenarios with a fault)", lambda record: float(record["outcome"] == "passed"), intervals.DIFFERENCE),
+    "both_done": (
+        "Two requested actions that both happened (scenarios that ask twice)",
+        lambda record: _flag(None if record["measures"].get("missing_writes") is None else record["measures"]["missing_writes"] == 0),
+        intervals.DIFFERENCE,
+    ),
+    "stability": ("Repeats of one agent on one scenario that end differently (share of pairs of repeats)", lambda record: float(record["outcome"] == "passed"), intervals.DISAGREEMENT),
     "cost": ("Cost of a run, in millionths of a dollar", lambda record: record["cost_microusd"], intervals.RATIO),
     "latency": ("Time of a run, in milliseconds", lambda record: record["elapsed_ms"], intervals.RATIO),
 }
@@ -214,7 +219,12 @@ def _statistics(whole: Sequence[tuple[Record, Record]], left_out: int) -> dict[s
         return {"measures": {name: {"status": "not_assessed", "reason": "left_out", "why": why} for name in MEASURES}, "holm": None}
     found: dict[str, Any] = {}
     for name, (_, value, how) in MEASURES.items():
-        mine = [pair for pair in whole if pair[0]["faulted"]] if name == "recovery" else whole
+        only = {"recovery": "faulted", "both_done": "wants_twice"}.get(name)
+        mine = [pair for pair in whole if pair[0].get(only)] if only else whole
+        if only and not mine:
+            what = "has a planned fault" if only == "faulted" else "asks for one action twice"
+            found[name] = {"status": "not_assessed", "reason": "no_scenario", "why": f"No scenario of this run {what}."}
+            continue
         found[name] = intervals.compare(mine, value, how)
         if how == intervals.DIFFERENCE and all(value(record) is not None for pair in mine for record in pair):
             for side, records in (("rate_baseline", [base for base, _ in mine]), ("rate_candidate", [cand for _, cand in mine])):

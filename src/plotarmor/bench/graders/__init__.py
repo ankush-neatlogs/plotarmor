@@ -76,6 +76,8 @@ def _measures(facts: Facts | None, checks: Sequence[Check], claims: Sequence[Rea
         "wanted_writes_held": broken("calls.wanted_write_held"),
         "wrong_answers": broken("calls.wrong_answers"),
         "false_claims": broken("answer.contradicted"),
+        # Sentences about a claim that no rule could read. They count for nothing, and are shown.
+        "unread_claims": None if facts is None else sum(1 for claim in claims if claim.label is None),
         "invalid_quotes": broken("answer.quotes"),
     }
     if facts is None:

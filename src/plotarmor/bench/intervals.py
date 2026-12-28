@@ -115,7 +115,9 @@ def evidence(words: str, found: Mapping[str, Any]) -> tuple[str, str, str, str, 
     without = rate_text(found["rate_baseline"]) if "rate_baseline" in found else ""
     with_ = rate_text(found["rate_candidate"]) if "rate_candidate" in found else ""
     if "status" in found:
-        return words, without, with_, f"not assessed. {found['why']}", ""
+        return words, without, with_, f"not measured. {found['why']}", ""
+    if "rate_baseline" not in found and found["no_change"] == 0:
+        without, with_ = f"{found['baseline']:.1%}", f"{found['candidate']:.1%}"
     if found["no_change"] == 1:
         change = f"{found['estimate']:.3g} times ({found['low']:.3g} to {found['high']:.3g}) in a typical scenario"
         without, with_ = f"{found['baseline']:.4g} on average", f"{found['candidate']:.4g} on average"
@@ -127,7 +129,7 @@ def evidence(words: str, found: Mapping[str, Any]) -> tuple[str, str, str, str, 
 def rate_text(found: Mapping[str, Any]) -> str:
     """A rate in words: the rate over scenarios with its interval, or the bound for a count of zero, or why not."""
     if "status" in found:
-        return f"not assessed. {found['why']}"
+        return f"not measured. {found['why']}"
     if found["if_independent"] is None:
         where = f"in {found['scenarios_with']} of {found['scenarios']} scenarios"
         return f"{found['value']:.1%} ({found['low']:.1%} to {found['high']:.1%}), {where}"

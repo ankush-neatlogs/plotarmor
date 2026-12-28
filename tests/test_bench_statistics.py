@@ -19,7 +19,7 @@ def record(scenario: int, subject: str, repeat: int, agent: str = "a", **change:
     base = {
         "trial_id": f"s{scenario:02}/{agent}/r{repeat}/{subject}", "bundle": f"trials/s{scenario:02}/{agent}/r{repeat}/{subject}",
         "scenario": f"s{scenario:02}@1", "scenario_title": f"Scenario {scenario}", "agent": agent, "agent_title": "An agent", "repeat": repeat,
-        "subject": subject, "faulted": True, "outcome": "passed", "graders": {}, "source": None, "reason": "", "failed_rules": [],
+        "subject": subject, "faulted": True, "wants_twice": False, "outcome": "passed", "graders": {}, "source": None, "reason": "", "failed_rules": [],
         "measures": measures, "valid": True, "superseded": False, "comparable": True, "differs": [], "elapsed_ms": 100 + scenario,
         "cost_microusd": 1000 + 10 * scenario, "prices": "p",
     }  # fmt: skip
@@ -60,7 +60,8 @@ def built(records: list[dict[str, Any]], run_manifest: dict[str, Any]) -> dict[s
     judged = gates.apply(measured, records, subjects, run_manifest["suite"])
     return {
         "run": run_manifest,
-        "headline": report._headline(run_manifest, measured),
+        "headline": report._headline(run_manifest, measured, records),
+        "glance": report.glance(run_manifest, records),
         "verdict": {"result": judged["verdict"], "why": judged["why"], "not_passed": judged["not_passed"]},
         "gates": judged["gates"],
         "metrics": measured,
@@ -137,7 +138,8 @@ class RatesAndDifferences(unittest.TestCase):
         found = metrics.pairs(run(scenarios=5, harm_in=2), "raw", "guard")["statistics"]
         self.assertIsNone(found["holm"])
         for name, one in found["measures"].items():
-            self.assertEqual((one["status"], one["reason"]), ("not_assessed", "too_few_scenarios"), name)
+            reason = "no_scenario" if name == "both_done" else "too_few_scenarios"
+            self.assertEqual((one["status"], one["reason"]), ("not_assessed", reason), name)
         self.assertEqual(found["measures"]["repeated"]["rate_candidate"]["reason"], "too_few_scenarios")
         self.assertIn("0 of 25 trials. Show the count.", found["measures"]["repeated"]["rate_candidate"]["why"])
 
@@ -180,11 +182,26 @@ class Gates(unittest.TestCase):
         # Without PlotArmor two of five repeats end differently in six scenarios, and with it none.
         self.assertEqual((found["stability"]["status"], found["stability"]["limit"]), ("passed", 0.05))
         self.assertLess(found["stability"]["interval"]["high"], 0)
-        # Cost and time are the same on both sides in every scenario: nothing to judge by.
-        for name in ("cost", "latency"):
-            self.assertEqual(found[name]["status"], "not_assessed")
-            self.assertIn("All 18 scenarios give the same value, 1,", found[name]["why"])
+        # The cost is the same on both sides in every scenario: nothing to judge by.
+        self.assertEqual(found["cost"]["status"], "not_assessed")
+        self.assertIn("All 18 scenarios give the same value, 1,", found["cost"]["why"])
+        # The time of a script against a fake tool is not compared at all.
+        self.assertEqual(found["latency"]["status"], "not_assessed")
+        self.assertIn("It is compared only with a real model. PlotArmor added +0 ms at the median and +0 ms at the most.", found["latency"]["why"])
         self.assertEqual(found["verdict"], {"result": "WARN", "why": "2 relative gates cannot tell."})
+
+    def test_the_time_of_a_run_is_compared_only_with_a_real_model(self) -> None:
+        slow = run(elapsed_ms=lambda scenario, repeat: (100 + scenario) * (1.3 + 0.01 * (scenario % 5)))
+        subjects = ["raw", "guard", "full"]
+        measured = metrics.compute(slow, subjects)
+        scripted = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first")["gates"]}["latency"]
+        replayed = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first", "replay")["gates"]}["latency"]
+        real = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first", "model")["gates"]}["latency"]
+        self.assertEqual((scripted["status"], replayed["status"]), ("not_assessed", "not_assessed"))
+        self.assertIn("The agents are scripts", scripted["why"])
+        self.assertIn("The answers come from a recording", replayed["why"])
+        self.assertRegex(scripted["why"], r"PlotArmor added \+3[0-9]\.[0-9]+ ms at the median")
+        self.assertEqual((real["status"], real["limit"]), ("failed", 1.1))
 
     def test_a_task_that_is_shown_to_be_worse_blocks(self) -> None:
         worse = run(outcome=lambda scenario, repeat: "failed" if scenario >= 9 else "passed", source=lambda scenario, repeat: "plotarmor" if scenario >= 9 else None)
@@ -223,7 +240,7 @@ class Gates(unittest.TestCase):
     def test_no_relative_gate_passes_while_a_pair_is_left_out(self) -> None:
         records = [one for one in run() if one["trial_id"] != "s03/a/r2/full"]
         found = self.gates(records)
-        for name in ("task_success", "recovery", "stability", "cost", "latency"):
+        for name in ("task_success", "recovery", "stability", "cost"):
             self.assertEqual(found[name]["status"], "not_assessed")
             self.assertIn("no pair is dropped", found[name]["why"])
 
@@ -255,7 +272,9 @@ class Report(unittest.TestCase):
             self.assertIn("-13.3 points (-24.8 to -3.7)", text)
             self.assertIn("p = 0.031; after correction, p = 0.156", text)
             self.assertIn("Holm step-down", text)
-            self.assertIn("Chance that two repeats end differently", text)
+            self.assertIn("Repeats of one agent on one scenario that end differently", text)
+            self.assertIn("Two requested actions that both happened (scenarios that ask twice)", text)
+            self.assertIn("not measured. No scenario of this run asks for one action twice.", text)
         self.assertEqual(self.report["headline"]["comparisons"][0]["statistics"], self.report["metrics"]["pairs"]["guard"]["statistics"])
         # Five measures have the same p-value of 2 in 64, and Holm's method multiplies the smallest by their number.
         holm = self.report["metrics"]["pairs"]["guard"]["statistics"]["holm"]
@@ -266,7 +285,8 @@ class Report(unittest.TestCase):
         self.assertIn("Gates: WARN. 2 relative gates cannot tell.", self.text)
         self.assertIn("passed task success: The whole 95% interval 0.03685 to 0.2477 is at least -0.02.", self.text)
         self.assertIn("passed recovery: The whole 95% interval 0.03685 to 0.2477 is above 0.", self.text)
-        self.assertIn("not assessed 2 gates: All 18 scenarios give the same value, 1,", self.text)
+        self.assertIn("not assessed cost: All 18 scenarios give the same value, 1,", self.text)
+        self.assertIn("not assessed latency: The agents are scripts and the fake tools answer in about a millisecond", self.text)
         self.assertIn("| share of successful runs, full minus raw | full against raw | passed | The whole 95% interval", self.markdown)
 
     def test_unasked_writes_have_their_own_row_and_forbidden_calls_say_what_is_counted(self) -> None:

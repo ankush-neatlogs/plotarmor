@@ -32,6 +32,10 @@ DERIVED = ("metrics.json", "failures.jsonl", "replay/index.json", "report.json",
 
 
 def bench(*args: str) -> tuple[int, str, str]:
+    """Run the command. A run without --repeats takes 2, which is enough for these tests; the command itself takes 5."""
+    runs = not args or args[0].startswith("--")
+    if runs and "--repeats" not in args and "--continue" not in args:
+        args = (*args, "--repeats", "2")
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = command.main(list(args))
@@ -69,9 +73,13 @@ class WholeRun(unittest.TestCase):
         cls.report = json.loads((cls.out / "report.json").read_text(encoding="utf-8"))
 
     def test_the_table_says_first_where_the_numbers_come_from(self) -> None:
+        # The result in plain words comes first, and says at once that these are scripts.
+        self.assertTrue(" ".join(self.text.split()).startswith("Scripted agents, not a model. Without PlotArmor, 2 of 24 runs ended with a repeated side effect, whoever"))
+        self.assertIn("With PlotArmor's guard, 0 of 24 did. These are counts: An interval needs 6 scenarios", " ".join(self.text.split()))
         lines = self.text.splitlines()
-        self.assertIn("suite small, 2 scenarios x 6 agents x 2 repeats = 96 trials", lines[0])
-        self.assertIn("SCRIPTED agents with fixed habits, not from a model", lines[1])
+        at = next(n for n, line in enumerate(lines) if line.startswith("PlotArmor benchmark:"))
+        self.assertIn("suite small, 2 scenarios x 6 agents x 2 repeats = 96 trials", lines[at])
+        self.assertIn("SCRIPTED agents with fixed habits, not from a model", lines[at + 1])
         self.assertIn((self.out / "report.html").as_posix(), self.text)
 
     def test_it_shows_harm_without_and_with_and_what_was_stopped_and_what_it_cost(self) -> None:

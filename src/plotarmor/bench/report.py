@@ -62,7 +62,7 @@ def build(out: Path) -> dict[str, Any]:
     records = read_records(out)
     subjects = list(manifest["subjects"])
     measured = metrics.compute(records, subjects)
-    judged = gates.apply(measured, records, subjects, manifest["suite"])
+    judged = gates.apply(measured, records, subjects, manifest["suite"], manifest["numbers_from"])
     failures = [
         {key: record[key] for key in ("trial_id", "bundle", "scenario", "agent", "subject", "repeat", "outcome", "source", "reason", "failed_rules", "superseded")}
         for record in records
@@ -72,7 +72,8 @@ def build(out: Path) -> dict[str, Any]:
     report = {
         "schema_version": SCHEMA,
         "run": manifest,
-        "headline": _headline(manifest, measured),
+        "headline": _headline(manifest, measured, records),
+        "glance": glance(manifest, records),
         "verdict": {"result": judged["verdict"], "why": judged["why"], "not_passed": judged["not_passed"]},
         "gates": judged["gates"],
         "metrics": measured,
@@ -94,11 +95,95 @@ def _row(record: Mapping[str, Any]) -> dict[str, Any]:
     return {**{key: record[key] for key in keep}, "harm": metrics.harmed(record)}
 
 
-def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[str, Any]:
+def glance(manifest: Mapping[str, Any], records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """What a reader must see before any number: what was fixed, how the model was set, what it cost,
+    how many trials were invalid and why, and how many messages could not be read."""
+    live = metrics.counted(records)
+    invalid = [record for record in records if not record["valid"]]
+    reasons: dict[str, int] = {}
+    for record in invalid:
+        why = record["reason"].split(": ", 1)[0] + (": " + record["reason"].split(": ", 1)[1][:70] if ": " in record["reason"] else "")
+        reasons[why] = reasons.get(why, 0) + 1
+    valid = [record for record in live if record["valid"]]
+    cap = manifest.get("cap")
+    return {
+        "freeze": manifest.get("freeze"),
+        "model": manifest.get("model") if manifest["numbers_from"] != "scripted" else None,
+        "cost": None
+        if cap is None
+        else {
+            "prices": cap["prices"],
+            "at_list_prices_microusd": cap["spent_microusd"],
+            "by_provider_microusd": cap["by_provider_microusd"] or None,
+            "at_list_prices_for_the_same_answers_microusd": cap["by_prices_for_the_same_answers_microusd"] or None,
+            "cap_microusd": cap["cap_microusd"],
+            "failed_attempts": cap["failed_attempts"],
+            "output_tokens": cap.get("output_tokens"),
+            "reasoning_tokens": cap.get("reasoning_tokens"),
+        },
+        "invalid": {
+            "count": len(invalid),
+            "of": len(records),
+            "left": sum(1 for record in live if not record["valid"]),
+            "reasons": [{"why": why, "count": count} for why, count in sorted(reasons.items(), key=lambda item: (-item[1], item[0]))],
+        },
+        "unread": {
+            "trials_with_an_unread_sentence": sum(1 for record in valid if record["measures"].get("unread_claims")),
+            "answers_not_assessed": sum(1 for record in valid if record["graders"].get("answer") == "not_assessed"),
+            "of": len(valid),
+        },
+    }
+
+
+def glance_lines(report: Mapping[str, Any]) -> list[str]:
+    """The same in words, one item to a line."""
+    found, lines = report["glance"], []
+    frozen = found["freeze"]
+    if frozen and frozen.get("fixed_at") and not frozen.get("problem"):
+        added = "".join(f" {one['scenario']} was added at {one['at']}, before it was run." for one in frozen["added"])
+        lines.append(f"Fixed before the run: {frozen['hash'][:16]} at {frozen['fixed_at']} (scenarios, prompt, tools, graders).{added}")
+    elif frozen and found["model"]:
+        lines.append(f"Not the fixed state. {frozen['problem']}")
+    model = found["model"]
+    if model and "temperature" in model:
+        who = f", provider {model['provider']}" if model.get("provider") else ""
+        lines.append(
+            f"Settings of the model: {model['model']} through the {model['api']} API{who}; output limit of {model['max_output_tokens']} tokens "
+            f"{model['output_limit']}; temperature {model['temperature']}; reasoning {model['reasoning']}; at most {model['steps_at_most']} steps; "
+            "the same for every subject."
+        )
+    cost = found["cost"]
+    if cost:
+        text = f"Cost at list prices ({cost['prices']}): ${cost['at_list_prices_microusd'] / 1_000_000:.4f} of a cap of ${cost['cap_microusd'] / 1_000_000:.2f}, over all steps."
+        if cost["by_provider_microusd"]:
+            text += (
+                f" By the provider's own figures: ${cost['by_provider_microusd'] / 1_000_000:.4f}, where list prices give "
+                f"${cost['at_list_prices_for_the_same_answers_microusd'] / 1_000_000:.4f} for the same answers."
+            )
+        if cost["failed_attempts"]:
+            text += f" {cost['failed_attempts']} requests failed and were sent again; each is counted at the most that it could have cost."
+        lines.append(text)
+        if cost.get("output_tokens"):
+            lines.append(f"Reasoning tokens that came back: {cost['reasoning_tokens']:,} of {cost['output_tokens']:,} output tokens, over all steps.")
+    invalid = found["invalid"]
+    if invalid["count"]:
+        why = " ".join(f"{one['count']}: {one['why']}" for one in invalid["reasons"][:3])
+        left = f" {invalid['left']} are still invalid: continue the run." if invalid["left"] else ""
+        lines.append(f"Invalid trials: {invalid['count']} of {invalid['of']} that were started. They were run again and count against nobody.{left} {why}")
+    unread = found["unread"]
+    if unread["trials_with_an_unread_sentence"] or unread["answers_not_assessed"]:
+        lines.append(
+            f"Unread: in {unread['trials_with_an_unread_sentence']} of {unread['of']} trials the final message has a sentence that no rule could read, "
+            f"and in {unread['answers_not_assessed']} the answer could not be assessed. Unread text counts for nothing."
+        )
+    return lines
+
+
+def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any], records: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
     """Before and after: the first subject against each of the others, on whole pairs only."""
     subjects = list(manifest["subjects"])
     if len(subjects) < 2:
-        return {"baseline": subjects[0] if subjects else None, "comparisons": [], "note": "One subject ran, so there is no before and after."}
+        return {"baseline": subjects[0] if subjects else None, "comparisons": [], "note": "One subject ran, so there is no before and after.", "sentences": []}
     comparisons = []
     for candidate in subjects[1:]:
         found = measured["pairs"][candidate]
@@ -114,6 +199,7 @@ def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[
                 "below": found["below"],
                 "scenarios_with_harm": found["scenarios_with_harm"],
                 "statistics": found["statistics"],
+                "without_tools_that_ignore_keys": _without_ignoring(manifest, records, subjects[0], candidate),
                 "success": {"baseline": found["success_baseline"], "candidate": found["success_candidate"], "gained": found["success"]["only_candidate"]["count"], "lost": found["success"]["only_baseline"]["count"]},
                 "stopped": {name: after["between_agent_and_tool"][name] for name in metrics.STOPPED},
                 "stopped_wrongly": {name: after["between_agent_and_tool"][name] for name in metrics.HARM_BETWEEN},
@@ -121,7 +207,59 @@ def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[
                 "extra_cost_microusd": found["extra_cost_microusd"],
             }
         )
-    return {"baseline": subjects[0], "comparisons": comparisons, "note": ""}
+    shown = next((c for c in comparisons if c["candidate"] == "guard"), comparisons[0])
+    return {"baseline": subjects[0], "comparisons": comparisons, "note": "", "sentences": sentences(manifest, shown) if shown["pairs"] else []}
+
+
+def _without_ignoring(manifest: Mapping[str, Any], records: Sequence[Mapping[str, Any]], baseline: str, candidate: str) -> dict[str, Any] | None:
+    """The repeated side effects again, without the scenarios whose tool ignores its key: there the
+    tool itself, or the network below it, makes the repeat, whatever the agent does."""
+    ignoring = sorted(scenario["key"] for scenario in manifest["scenarios"] if scenario.get("ignores_keys"))
+    if not ignoring or not records:
+        return None
+    rest = [record for record in metrics.counted(records) if record["scenario"] not in ignoring]
+    found = metrics.pairs(rest, baseline, candidate)
+    return {"left_out": ignoring, "pairs": found["pairs"], "kinds": {"repeated": found["kinds"]["repeated"]}, "repeated": found["statistics"]["measures"]["repeated"]}
+
+
+def sentences(manifest: Mapping[str, Any], compared: Mapping[str, Any]) -> list[str]:
+    """The result in plain words, taken from the numbers: how often a side effect was repeated
+    without PlotArmor and with it, with the interval below."""
+    who = {"scripted": "Scripted agents, not a model", "replay": "Recorded answers of a model", "model": "A real model"}[manifest["numbers_from"]]
+    with_ = "PlotArmor's guard" if compared["candidate"] == "guard" else f"PlotArmor ({compared['candidate']})"
+    found = compared["statistics"]["measures"]["repeated"]
+    kinds, below = compared["kinds"]["repeated"], compared["below"]["candidate"]["count"]
+    before, after = found.get("rate_baseline", {}), found.get("rate_candidate", {})
+    if "value" not in before or "value" not in after:
+        return [
+            f"{who}. Without PlotArmor, {_of(kinds['baseline'])} runs ended with a repeated side effect, whoever caused it. "
+            f"With {with_}, {_of(kinds['candidate'])} did. These are counts: {found.get('why', before.get('why', ''))}"
+        ]
+    left = kinds["candidate"]["count"]
+    if left == 0:
+        after_text = f"With {with_}, none of {kinds['candidate']['of']} did."
+    else:
+        where = f"all in {after['scenarios_with']} scenario{'' if after['scenarios_with'] == 1 else 's'}"
+        cause = " where the network itself delivers a call twice, below PlotArmor" if below == left else ""
+        after_text = f"With {with_}, {round(after['value'] * 100)} of 100 did, {where}{cause}."
+    first = f"{who}. Without PlotArmor, {round(before['value'] * 100)} of 100 runs ended with a repeated side effect, whoever caused it. {after_text}"
+    second = (
+        f"95% intervals over the {before['scenarios']} scenarios: without, {intervals.rate_text(before)}; with, {intervals.rate_text(after)}."
+    )
+    if "estimate" in found:
+        second += (
+            f" The difference is {found['estimate'] * 100:+.1f} points ({found['low'] * 100:+.1f} to {found['high'] * 100:+.1f}), "
+            f"p {intervals._p(found['p_value'])}; after correction, p {intervals._p(found['p_value_adjusted'])}."
+        )
+    lines = [first, second]
+    apart = compared.get("without_tools_that_ignore_keys")
+    if apart:
+        rest = apart["kinds"]["repeated"]
+        lines.append(
+            f"Without the {len(apart['left_out'])} scenarios whose tool ignores its key ({', '.join(apart['left_out'])}): "
+            f"{_of(rest['baseline'])} runs without PlotArmor and {_of(rest['candidate'])} with it."
+        )
+    return lines
 
 
 # --- Text ------------------------------------------------------------------------------------------
@@ -152,10 +290,13 @@ def table(report: Mapping[str, Any]) -> str:
     """The short table for the terminal."""
     run, head, measured = report["run"], report["headline"], report["metrics"]
     counts = measured["trials"]
-    lines = [
+    lines = [line for sentence in head.get("sentences", ()) for line in _wrap(sentence)]
+    lines += [
+        *([""] if lines else []),
         f"PlotArmor benchmark: suite {run['suite']}, {len(run['scenarios'])} scenarios x {len(run['agents'])} agents x {run['repeats']} repeats"
         f" = {counts['started']} trials",
         *_wrap(origin(run)),
+        *(line for item in glance_lines(report) for line in _wrap(item)),
     ]
     if partial(run):
         lines += _wrap(partial(run))
@@ -197,6 +338,8 @@ def table(report: Mapping[str, Any]) -> str:
 
         lines += ["", f"{'By agent':<36}{'harm: ' + base + ' -> ' + cand:<26}{'done: ' + base + ' -> ' + cand:<26}stopped  wrongly"]
         for agent in run["agents"]:
+            if agent["name"] not in measured["pairs_by_agent"]:
+                continue  # no trial of it has ended
             mine = measured["pairs_by_agent"][agent["name"]][cand]
             between = measured["by_agent"][agent["name"]][cand]["between_agent_and_tool"]
             harm = f"{_of(mine['harm_baseline'])} -> {_of(mine['harm_candidate'])}"
@@ -251,7 +394,8 @@ def toolcert(run: Mapping[str, Any]) -> list[str]:
 def markdown(report: Mapping[str, Any]) -> str:
     """Before and after as a Markdown file, for a pull request or a message."""
     run, head, measured = report["run"], report["headline"], report["metrics"]
-    lines = [f"# PlotArmor benchmark: suite {run['suite']}", "", f"> {origin(run)}", ""]
+    lines = [f"# PlotArmor benchmark: suite {run['suite']}", "", *(f"**{sentence}**" if n == 0 else sentence for n, sentence in enumerate(head.get("sentences", ()))), ""]
+    lines += [f"> {origin(run)}", "", *(f"- {item}" for item in glance_lines(report)), ""]
     if partial(run):
         lines += [f"> {partial(run)}", ""]
     counts = measured["trials"]
@@ -290,6 +434,8 @@ def markdown(report: Mapping[str, Any]) -> str:
         lines.append(f"| extra model and tool cost for each run | {_extra(compared['extra_cost_microusd'])} |")
         lines += ["", f"| Agent | Harm: {base} | Harm: {cand} | Done: {base} | Done: {cand} |", "|---|---|---|---|---|"]
         for agent in run["agents"]:
+            if agent["name"] not in measured["pairs_by_agent"]:
+                continue  # no trial of it has ended
             mine = measured["pairs_by_agent"][agent["name"]][cand]
             lines.append(
                 f"| {agent['title']} | {_of(mine['harm_baseline'])} | {_of(mine['harm_candidate'])} | "
