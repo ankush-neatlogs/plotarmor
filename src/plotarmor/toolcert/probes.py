@@ -12,6 +12,7 @@ Each step is recorded like this. What does not apply, such as the calls of a las
 
 from __future__ import annotations
 
+import inspect
 import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -21,6 +22,7 @@ from typing import Any
 from plotarmor.contract import Effect, canonical_json
 from plotarmor.interfaces import FoundEffect
 from plotarmor.runtime.payloads import payload
+from plotarmor.runtime.tools import input_schema
 from plotarmor.schema import (
     AgentVersion,
     ContractError,
@@ -40,13 +42,14 @@ from plotarmor.schema import (
 )
 from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import mismatches
-from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere
+from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere, types
 from plotarmor.toolcert.recording import Answer, Caller, Clock, Log, retry_hint
 from plotarmor.toolcert.setup import ToolTest
 
 NOTE = "plotarmor.toolcert-events/v1"
 MAX_PAGES = 50
 MAX_ACCEPTED = 3  # so many bad calls that went through are proof enough, and each may have written
+MAX_LATE_MS = 5_000  # nobody waits for the 30 seconds of a slow tool when all of its calls were fast
 MAX_SHOWN = 20  # changed records in one note
 Records = dict[str, Any]  # "collection/id" -> the record
 
@@ -78,6 +81,7 @@ class Probes:
         self._made = 0  # effects so far, or calls that may have had one
         self._sees = test.state is not None  # an effect would be seen. For read_back that has to be shown
         self._accepted = 0
+        self._hung = False
         self._identities: list[dict[str, Any]] = []
         self._listed: dict[int, list[FoundEffect]] = {}  # the last list, by the number of the identity
         self._new: dict[str, FoundEffect] = {}
@@ -120,7 +124,12 @@ class Probes:
             "example_given": not plan.generated,
             "policy": test.policy.to_dict() if test.policy else None,
             "patience_ms": self._patience_ms,
+            "from_hints": self._from_hints(),
         }
+
+    def _from_hints(self) -> bool:
+        """The input schema says no more than the type hints of the function, so nobody declared one."""
+        return self._def.input_schema == input_schema(self._tool.function)
 
     # --- Steps -----------------------------------------------------------------------------------
 
@@ -137,17 +146,23 @@ class Probes:
         elif step.probe is Probe.PAGES:
             self._pages(step)
         else:
-            self._make(step)
+            self._clock.wait(step.facts.get("wait_ms", 0))
+            went_through = self._make(step)
+            if went_through and step.probe is Probe.INVALID and step.facts["field"] == self._def.key_argument:
+                again = replace(step, probe=Probe.ODD_KEY, about=f"{step.about}, sent again")
+                self._run_step(again)
 
     def _leave_out(self, step: Planned, why: str) -> None:
         self._note({"left_out": [step.probe], "about": step.about, "why": why})
 
-    def _make(self, step: Planned) -> None:
+    def _make(self, step: Planned) -> bool:
+        """True if a call went through."""
         identity = self._identity(step.calls[0])
         self._begin(step, identity)
         answers = self._call(step, step.calls)
+        fits = [_fits(step.function or self._tool.function, arguments) for arguments in step.calls]
         went_through = [a for a in answers.values() if a.ended and a.error is None]
-        silent = self._end(identity, answers)
+        silent = self._end(identity, answers, ran=any(fits))
         if step.probe is Probe.INVALID and went_through:
             self._accepted += 1
         if step.probe is Probe.FIRST and went_through and silent and self._def.writes:
@@ -155,6 +170,7 @@ class Probes:
             # be taken for one of the next calls.
             if self._look_later():
                 raise _Stop("effects appear later than declared, so they cannot be counted")
+        return bool(went_through)
 
     def _call(self, step: Planned, arguments: Sequence[dict[str, Any]]) -> dict[str, Answer]:
         calls = {}
@@ -190,8 +206,11 @@ class Probes:
     def _look_later(self) -> bool:
         """Wait until no call may still be writing, and look at everything again. True if something
         appeared since the last look."""
-        self._clock.wait(self._def.timeout_ms or 0)
-        step = Planned(Probe.LATE, "a last look, after the timeout of the tool")
+        wait_ms = self._def.timeout_ms or 0
+        if self._test.wait_ms is None and self._test.slow is None and not self._hung:
+            wait_ms = min(wait_ms, MAX_LATE_MS)  # every call has ended, so this is only for work left behind
+        self._clock.wait(wait_ms)
+        step = Planned(Probe.LATE, f"a last look, {wait_ms} ms after the last call")
         look_at: list[dict[str, Any] | None] = [*self._identities] or [None]
         return any([self._begin(step, identity) for identity in look_at])
 
@@ -224,8 +243,9 @@ class Probes:
         self._remember(number, look)
         return bool(changed) or appeared
 
-    def _end(self, identity: dict[str, Any] | None, answers: Mapping[str, Answer]) -> bool:
-        """Look again after the calls. True if somebody looked and nothing changed."""
+    def _end(self, identity: dict[str, Any] | None, answers: Mapping[str, Answer], ran: bool = True) -> bool:
+        """Look again after the calls. True if somebody looked and nothing changed. `ran` is False if
+        Python refused the arguments before the first line of the tool."""
         accepted = sum(a.ended and a.error is None for a in answers.values())
         hung = sum(not a.ended for a in answers.values())
         if self._def.read_back is not None and (accepted or hung or self._records is None):
@@ -240,6 +260,7 @@ class Probes:
         self._note(
             {
                 "observed": {
+                    "ran": ran,
                     "changed": self._shown(changed),
                     "read_back_problem": look.problem,
                     "answers": [self._answer(call_id, a) for call_id, a in answers.items()],
@@ -254,6 +275,7 @@ class Probes:
         self._sees = self._sees or bool(fresh)
         self._made += max(len(fresh or ()), bool(changed), 0 if self._sees and seen else accepted + hung)
         if hung:
+            self._hung = True
             self._look_later()
             raise _Stop(f"a call had not ended after {self._patience_ms} ms, and may still write")
         return seen and not fresh and not changed
@@ -267,13 +289,17 @@ class Probes:
         """What breaks the output schema. It is worked out here, from the whole answer: the stored one
         can lack a redacted field."""
         schema = self._def.output_schema
-        return [] if schema is None else list(mismatches(schema, result, "result")[:5])
+        if schema is None:
+            return []
+        return [*mismatches(schema, result, "result"), *decimals(schema, result, "result", schema)][:5]
 
     def _found(self, effect: FoundEffect) -> dict[str, Any]:
         return {
             "effect_id": effect.effect_id,
             "result": None if effect.result is None else payload(effect.result, self._def.redact).to_dict(),
-            "problems": [] if effect.result is None else self._problems(effect.result),
+            "problems": []
+            if effect.result is None or self._def.output_schema is None
+            else list(mismatches(self._def.output_schema, effect.result, "result")[:5]),
         }
 
     def _remember(self, number: int | None, look: _Look) -> None:
@@ -353,6 +379,43 @@ class Probes:
         if self._listed:
             return [f"{effect.effect_id} (added)" for effect in self._new.values()]
         return None
+
+
+def decimals(schema: Any, value: Any, where: str, root: Any) -> list[str]:
+    """Where a value is a decimal, such as 100.0, and the schema says whole number. In JSON Schema these
+    are one number. For a program that reads the answer they are two types, and often only some values
+    come back like this."""
+    if not isinstance(schema, dict):
+        return []
+    if "$ref" in schema:
+        schema = root.get("$defs", {}).get(str(schema["$ref"]).removeprefix("#/$defs/"), {})
+    if isinstance(value, float):
+        if value.is_integer() and "integer" in types(schema, root) and "number" not in types(schema, root):
+            return [f"{where} is {value}, a decimal, and not a whole number"]
+        return []
+    out: list[str] = []
+    for option in schema.get("anyOf", ()):
+        if not mismatches({"$defs": root.get("$defs", {}), **option}, value):
+            return decimals(option, value, where, root)
+    if isinstance(value, dict):
+        for name, item in value.items():
+            out += decimals(schema.get("properties", {}).get(name), item, f"{where}.{name}", root)
+    if isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            out += decimals(schema.get("items"), item, f"{where}[{i}]", root)
+    return out
+
+
+def _fits(function: Any, arguments: Mapping[str, Any]) -> bool:
+    """Whether Python would start the function with these arguments. A wrapper counts as it is: it may do
+    something before it calls the function inside."""
+    try:
+        inspect.signature(function, follow_wrapped=False).bind(**arguments)
+    except TypeError:
+        return False
+    except ValueError:  # a function without a signature
+        return True
+    return True
 
 
 def new(before: Sequence[Any], after: Sequence[Any]) -> list[Any]:

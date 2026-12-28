@@ -31,9 +31,9 @@ class RefundTest(unittest.TestCase):
         result = self.shop.certify()
         self.assertEqual(open_checks(result), {}, result.text())
         self.assertTrue(result.certified)
-        self.assertEqual(result.effects, 4)
-        self.assertEqual(len(self.shop.refunds), 4)
-        self.assertEqual(result.left_behind, tuple(f"refunds/refund-{i} (added)" for i in range(1, 5)))
+        self.assertEqual(result.effects, 5)
+        self.assertEqual(len(self.shop.refunds), 5)
+        self.assertEqual(result.left_behind, tuple(f"refunds/refund-{i} (added)" for i in range(1, 6)))
 
     def test_the_result_is_a_plain_record_and_follows_from_its_events(self) -> None:
         result = self.shop.certify()
@@ -105,7 +105,7 @@ class RefundTest(unittest.TestCase):
         cases = [
             (plain, Idempotency.NONE, "met"),
             (plain, Idempotency.NATURAL, "not_met"),
-            (plain, Idempotency.UNKNOWN, "not_assessed"),
+            (plain, Idempotency.UNKNOWN, "met"),  # it promises nothing, and the Shield knows it
             (once, Idempotency.NATURAL, "met"),
             (once, Idempotency.NONE, "met"),  # it is safer than it says
         ]
@@ -134,7 +134,9 @@ class RefundTest(unittest.TestCase):
             "read_back": None, "input_schema": {**schema, "properties": fields},
         }  # fmt: skip
         result = self.shop.certify(plain, define=define)
-        self.assert_fails(result, "idempotency", "without identity_fields")
+        check = result.check("idempotency")
+        self.assertEqual(check.status, Status.NOT_ASSESSED, "nothing is broken: something is not declared")
+        self.assertIn('`identity_fields="order_id"`', " ".join(check.missing))
 
     # --- Read-back ---------------------------------------------------------------------------------
 
@@ -187,7 +189,7 @@ class RefundTest(unittest.TestCase):
                 self.assertIn(text, check.summary)
         self.shop = Shop()
         result = self.shop.certify(define={"read_back": None})
-        self.assertEqual(open_checks(result), {"read_back": "not_assessed", "idempotency": "not_assessed"})
+        self.assertEqual(open_checks(result), {"read_back": "not_assessed"}, "`state` counts the effects")
 
     def test_an_effect_that_is_visible_only_after_settle_ms(self) -> None:
         shop = self.shop
