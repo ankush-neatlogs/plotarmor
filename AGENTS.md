@@ -29,7 +29,7 @@ These rules apply to every agent and person who changes this repository.
 ## Checks
 
 ```sh
-uv venv --python 3.13 .venv && uv pip install -e .
+uv venv --python 3.13 .venv && uv pip install -e '.[sign]'
 .venv/bin/python -m unittest discover -s tests
 ```
 

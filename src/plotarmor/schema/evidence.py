@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from plotarmor.contract import ContractError, Status
 from plotarmor.schema.base import FreeText, Positive, Record, Sha256, sha256_of
@@ -21,6 +22,10 @@ class RecordType(StrEnum):
     ECONOMICS = "economics"
     PRICE_TABLE = "price_table"
     TOOL_DEFINITION = "tool_definition"  # record_id is the digest
+    PASSPORT = "passport"  # record_id is the run_id
+    CLAIM_REPORT = "claim_report"
+    RECEIPT_REPORT = "receipt_report"
+    DRIFT = "drift"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +89,90 @@ def at(record: Any, path: str) -> Any:
         else:
             raise ContractError(path, "is not in the record")
     return node
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRef(Record):
+    """A link to a whole stored record. `sha256` is its digest."""
+
+    record_type: RecordType
+    record_id: str
+    sha256: Sha256
+
+
+# --- Where references lead -------------------------------------------------------------------------
+
+
+class EvidenceSource(Protocol):
+    """The stored records of one project, in their JSON form. None: it is not stored."""
+
+    def event(self, run_id: str, seq: int) -> dict[str, Any] | None: ...
+
+    def record(self, kind: RecordType, record_id: str) -> dict[str, Any] | None: ...
+
+
+# The field that holds the id. A price table and a tool definition are named by their digest.
+_ID_FIELDS = {
+    RecordType.EVENT: "seq",
+    RecordType.RUN_RESULT: "run_id",
+    RecordType.ACTION_RECEIPT: "receipt_id",
+    RecordType.CLAIM_RECEIPT: "receipt_id",
+    RecordType.ECONOMICS: "economics_id",
+    RecordType.PASSPORT: "run_id",
+    RecordType.CLAIM_REPORT: "report_id",
+    RecordType.RECEIPT_REPORT: "report_id",
+    RecordType.DRIFT: "report_id",
+}
+
+
+def id_of(kind: RecordType, record: Mapping[str, Any]) -> str:
+    """The id under which a reference names this record."""
+    field = _ID_FIELDS.get(kind)
+    return sha256_of(record) if field is None else str(record[field])
+
+
+def resolve_evidence(
+    ref: EvidenceRef | RecordRef, source: EvidenceSource, org_id: str, project_id: str
+) -> dict[str, Any] | str:
+    """The record that a reference leads to, or what is wrong with the reference.
+
+    Every part of PlotArmor that relies on evidence calls this first. The record must be stored, in
+    this project, under this id and run, and still hold what was cited.
+    """
+    kind, name = ref.record_type, f"{ref.record_type} {ref.record_id}"
+    if kind is RecordType.EVENT:
+        run_id = ref.run_id if isinstance(ref, EvidenceRef) else None
+        if run_id is None or re.fullmatch(r"[1-9][0-9]{0,15}", ref.record_id) is None:
+            return f"{name}, which names no event of a run"
+        name = f"event {ref.record_id} of {run_id}"
+        record = source.event(run_id, int(ref.record_id))
+    else:
+        record = source.record(kind, ref.record_id)
+    if record is None or _scope(kind, record) not in (None, (org_id, project_id)):
+        return f"{name}, which is not stored"  # the same words for a record of someone else
+    if id_of(kind, record) != ref.record_id:
+        return f"{name}, because another record is stored in its place"
+    if isinstance(ref, RecordRef):
+        return record if sha256_of(record) == ref.sha256 else f"{name}, because it was changed"
+    if record.get("run_id") != ref.run_id:
+        return f"{name}, because it is about another run"
+    try:
+        ref.verify(record)
+    except ContractError as exc:
+        return f"{name}, because {exc}"
+    return record
+
+
+def _scope(kind: RecordType, record: Mapping[str, Any]) -> tuple[str, str] | None:
+    """None for a price table and a tool definition, which name no tenant."""
+    if kind not in _ID_FIELDS:
+        return None
+    holder = {RecordType.RUN_RESULT: "scope", RecordType.ACTION_RECEIPT: "action"}.get(kind)
+    where = record[holder] if holder else record
+    return where["org_id"], where["project_id"]
+
+
+# --- Checks ----------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)

@@ -180,7 +180,11 @@
             "claim_receipt",
             "economics",
             "price_table",
-            "tool_definition"
+            "tool_definition",
+            "passport",
+            "claim_report",
+            "receipt_report",
+            "drift"
           ]
         },
         "record_id": {

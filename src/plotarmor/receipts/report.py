@@ -4,76 +4,27 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
+from plotarmor import __version__
 from plotarmor.contract import ContractError, Label, Run, Status
 from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget, JudgeFailed
 from plotarmor.receipts.check import MessageCheck, check_message
 from plotarmor.receipts.judged import JudgeState
-from plotarmor.receipts.rules import ClaimRule
-from plotarmor.receipts.sampling import Sample
+from plotarmor.receipts.rules import READER, ClaimRule
 from plotarmor.schema import (
     Check,
-    ClaimName,
-    ClaimResult,
     Event,
+    JudgeCost,
     JudgeInput,
     JudgeOutput,
-    Quote,
-    Record,
-    combine,
+    OpenText,
+    ReceiptReport,
+    Sample,
+    TypeCount,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class TypeCount(Record):
-    type: str
-    required: bool
-    proven: int
-    contradicted: int
-    unproven: int
-
-
-@dataclass(frozen=True, slots=True)
-class OpenText(Record):
-    """Text that may hide a claim, and why nobody could read it."""
-
-    run_id: str
-    quote: Quote
-    why: str
-
-
-@dataclass(frozen=True, slots=True)
-class JudgeCost(Record):
-    """What the judge used for one run. PlotArmor's own cost: it is no part of the agent's economics."""
-
-    run_id: str
-    model: str | None  # None: no model was called
-    failed: bool
-    cost_microusd: int | None  # None is unknown, never zero
-
-
-@dataclass(frozen=True, slots=True)
-class ReceiptReport(Record):
-    """`checks` holds the finding of each run, and one that is not_assessed for what is missing."""
-
-    org_id: str
-    project_id: str
-    run_ids: tuple[str, ...]
-    counts: tuple[TypeCount, ...]
-    contradicted: tuple[str, ...]  # receipt ids
-    open_texts: tuple[OpenText, ...]
-    judge_costs: tuple[JudgeCost, ...]
-    judge_microusd: int | None  # None if the cost of any run is unknown
-    checks: tuple[Check, ...]
-    sample: Sample | None = None
-    not_sampled: int = 0
-
-    @property
-    def result(self) -> ClaimResult:
-        """The Receipts claim for an Assessment."""
-        return ClaimResult(ClaimName.RECEIPTS, combine(check.status for check in self.checks), self.checks)
+from plotarmor.schema.results import named
 
 
 def report(
@@ -96,9 +47,11 @@ def report(
         checks.append(Check("receipts.sample", None, Status.NOT_ASSESSED, summary, missing=shown))
     costs = tuple(_cost(item) for item in items if item.judge.request is not None)
     known = [cost.cost_microusd for cost in costs if cost.cost_microusd is not None]
-    return ReceiptReport(
+    made = ReceiptReport(
+        "none",
         org_id,
         project_id,
+        f"{READER}, referee/{__version__}",
         tuple(ids),
         tuple(TypeCount(*kind, *(labels[(*kind, label)] for label in _LABELS)) for kind in kinds),
         tuple(r.receipt_id for item in items for r in item.receipts if r.label is Label.CONTRADICTED),
@@ -114,6 +67,7 @@ def report(
         sample,
         0 if sample is None else sample.covered_runs - len(sample.due),
     )
+    return named(made, "report_id", "receipts")
 
 
 _LABELS = (Label.PROVEN, Label.CONTRADICTED, Label.UNPROVEN)

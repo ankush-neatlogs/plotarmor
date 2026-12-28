@@ -26,9 +26,16 @@
       ]
     },
     "started_at_ms": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "final": {
       "type": "boolean"
@@ -106,6 +113,20 @@
         {
           "type": "string",
           "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "verdict": {
+      "anyOf": [
+        {
+          "enum": [
+            "PASS",
+            "WARN",
+            "BLOCK"
+          ]
         },
         {
           "type": "null"
@@ -213,7 +234,11 @@
             "claim_receipt",
             "economics",
             "price_table",
-            "tool_definition"
+            "tool_definition",
+            "passport",
+            "claim_report",
+            "receipt_report",
+            "drift"
           ]
         },
         "record_id": {
