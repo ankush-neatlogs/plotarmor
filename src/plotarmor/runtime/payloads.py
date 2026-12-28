@@ -35,6 +35,10 @@ def payload(value: Any, redact: tuple[str, ...] = ()) -> Payload:
             stored = payload(record, redact)
             if stored.state is PayloadState.REDACTED:
                 return Payload(stored.state, json.dumps(stored.value, ensure_ascii=False), stored.removed)
+    try:
+        value = copy_json(value)  # so that nobody changes it meanwhile, and it cannot contain itself
+    except ContractError:
+        return Payload(PayloadState.NOT_JSON, None)
     names = {name for name in _keys(value) if is_secret(name)}
     return Payload.of(value, (*redact, *names))
 
@@ -66,7 +70,10 @@ def error_info(error: BaseException, arguments: Mapping[str, Any], redact: tuple
         text = str(error)
     except Exception:  # noqa: BLE001
         text = ""
-    hidden = {str(value) for value in _values(arguments, redact) if value not in (None, "", True, False)}
+    try:
+        hidden = {str(value) for value in _values(arguments, redact)} - {"", "True", "False"}
+    except Exception:  # noqa: BLE001 - nobody knows what the text must not say
+        hidden, text = set(), "[redacted]"
     for value in sorted(hidden, key=len, reverse=True):
         code, text = code.replace(value, "[redacted]"), text.replace(value, "[redacted]")
     if len(text) > MAX_ERROR_CHARS:
@@ -92,10 +99,9 @@ def _parsed(text: str) -> Any:
 def _keys(value: Any) -> Iterator[str]:
     if isinstance(value, dict):
         for key, item in value.items():
-            if isinstance(key, str):
-                yield key
+            yield key
             yield from _keys(item)
-    elif isinstance(value, (list, tuple)):
+    elif isinstance(value, list):
         for item in value:
             yield from _keys(item)
 

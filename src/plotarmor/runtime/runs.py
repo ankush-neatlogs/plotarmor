@@ -207,11 +207,19 @@ class Run:
         must be visible (`settle_ms`, and `timeout_ms` for a call that never ended). A tool that
         cannot be read back is left out.
         """
-        return self._read(drive(reading(self._events(), self._tools)))
+        try:
+            body = drive(reading(self._events(), self._tools))
+        except Exception as exc:  # noqa: BLE001 - nothing was read back, and the agent goes on
+            return self._not_read(exc)
+        return self._read(body)
 
     async def aread_effects(self) -> EffectsRead:
         """The same for tools with an async `read_back`."""
-        return self._read(await adrive(reading(self._events(), self._tools)))
+        try:
+            body = await adrive(reading(self._events(), self._tools))
+        except Exception as exc:  # noqa: BLE001 - see above
+            return self._not_read(exc)
+        return self._read(body)
 
     def record_effects(self, tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
         """Record effects that someone else read: all that `tools` had since the run started."""
@@ -220,6 +228,10 @@ class Run:
     def _read(self, body: EffectsRead) -> EffectsRead:
         self._log.record(body)
         return body
+
+    def _not_read(self, why: Exception) -> EffectsRead:
+        self._log.lose(why)
+        return EffectsRead((), ())
 
     def _events(self) -> list[Event]:
         c = self.context

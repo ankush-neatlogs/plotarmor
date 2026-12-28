@@ -84,13 +84,14 @@ def _ms_since(started: int) -> int:
 def _call(call: Invocation) -> ToolCall:
     tool, about = call.tool.definition, call.execute
     key = call.arguments.get(tool.key_argument) if tool.key_argument else None
-    hidden = tool.key_argument in tool.redact
+    if tool.key_argument in tool.redact or isinstance(key, bool) or not isinstance(key, (str, int)):
+        key = None
     return ToolCall(
         call.call_id,
         tool.name,
         tool.version,
         arguments_payload(call.arguments, tool.redact),
-        idempotency_key=key if isinstance(key, str) and key.strip() and not hidden else None,
+        idempotency_key=str(key) if key is not None and str(key).strip() else None,
         model_call_id=getattr(about, "model_call_id", None),
         retry_of=getattr(about, "retry_of", None),
         fallback_for=getattr(about, "fallback_for", None),

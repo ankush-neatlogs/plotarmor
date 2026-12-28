@@ -296,6 +296,23 @@ class RedactionTest(RuntimeCase):
         self.assertEqual(json.loads(second.result.value), first.result.value)
         self.assertEqual(third.error.message, "no customer [redacted]")
 
+    def test_odd_values_are_recorded_too(self) -> None:
+        loop: list[Any] = []
+        loop.append(loop)
+
+        def fails(value: Any, password: Any) -> None:
+            raise OSError(f"cannot use {password}")
+
+        tool = self.armor.tool(fails)
+        with self.armor.run():
+            for value, password in ((loop, "p-123"), ({1: 2}, 12345), ("\ud800", loop)):
+                with self.assertRaises(OSError):
+                    tool(value, password)
+        self.assertEqual(self.bodies("run_ended")[0].lost_events, 0)
+        messages = [result.error.message for result in self.bodies("tool_result")]
+        self.assertEqual(messages, ["[redacted]", "cannot use [redacted]", "[redacted]"])
+        self.assertEqual({call.arguments.state for call in self.bodies("tool_call")}, {PayloadState.REDACTED})
+
     def test_large_payloads_and_objects(self) -> None:
         tool = self.armor.tool(lambda connection, text: text, name="echo")
         with self.armor.run():

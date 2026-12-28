@@ -283,8 +283,10 @@ class ObserveTest(ModeCase):
         self.store = BrokenEvents()
         with self.assertLogs("plotarmor", logging.WARNING) as logs:
             self.check(*self.refunds("observe", actions=None))
+            with self.make().run() as run:
+                self.assertEqual(run.read_effects().tools, ())
         self.assertEqual(self.lost, 6)
-        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(len(logs.output), 2)  # one for each run
 
     def test_an_event_store_that_hangs(self) -> None:
         for free in (0, 2):
