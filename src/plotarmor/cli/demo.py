@@ -108,7 +108,8 @@ class CarelessModel:
     tries again with a new idempotency key, as many agents do. It reads only its own conversation.
 
     `times` is how many refunds it wants to make. `retry_amount_minor` is another amount for a try
-    after a failure. After `attempts` tries it gives up.
+    after a failure. After `attempts` failures it gives up. `key_prefix` starts its idempotency keys:
+    a real agent makes up new ones in every process.
     """
 
     order_id: str = REFUND["order_id"]
@@ -116,6 +117,7 @@ class CarelessModel:
     times: int = 1
     retry_amount_minor: int | None = None
     attempts: int = 3
+    key_prefix: str = "refund-attempt"
 
     def __call__(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ModelResponse:
         def reply(text: str | None = None, call: ModelToolCall | None = None) -> ModelResponse:
@@ -143,7 +145,7 @@ class CarelessModel:
             "order_id": order["order_id"],
             "amount_minor": self.retry_amount_minor if again else self.amount_minor,
             "currency": order["currency"],
-            "idempotency_key": f"refund-attempt-{len(tries) + 1}",
+            "idempotency_key": f"{self.key_prefix}-{len(tries) + 1}",
         }
         return reply(call=ModelToolCall(call_id, "create_refund", arguments))
 
@@ -530,15 +532,16 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
         f"    plotarmor check {comparison.directory / 'observe' / 'run.json'}",
         "  Everything here is synthetic: a scripted model and a fake payment system. No network, no key.",
     ]
-    return "\n".join(_wrapped(line) for line in out)
+    # A line with the path stays whole, so that it can be copied.
+    return "\n".join(line if str(comparison.directory) in line else _wrapped(line) for line in out)
 
 
 def _wrapped(line: str, width: int = 100) -> str:
-    """Long sentences go on below their start. A path stays whole, so that it can be copied."""
+    """A long sentence goes on below its start."""
+    if len(line) <= width:
+        return line
     indent = " " * (len(line) - len(line.lstrip()) + 2)
-    return textwrap.fill(
-        line, width, subsequent_indent=indent, break_long_words=False, break_on_hyphens=False
-    ) if line.strip() else line
+    return textwrap.fill(line, width, subsequent_indent=indent, break_long_words=False, break_on_hyphens=False)
 
 
 def _reasons(row: Judged) -> list[str]:
@@ -585,7 +588,7 @@ def _named(text: str, place: Mapping[str, str]) -> str:
 
 def main(directory: str | Path, as_json_text: bool) -> tuple[int, str]:
     """The exit code and the text for stdout. 0 only if every point of the proof holds."""
-    comparison = compare(refund_scenario(), directory)
+    comparison = compare(refund_scenario(), directory, ReferenceAgent)
     points = proof(comparison)
     document = as_json(comparison, points)
     _write(comparison.directory / "demo.json", document)
