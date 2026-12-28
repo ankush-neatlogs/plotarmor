@@ -1,0 +1,303 @@
+"""PlotArmor in front of a shop like that of ACID-Bench, and the way to a model. The benchmark itself
+is not in this repository, so a small shop with the same tool names and forms of answers stands here."""
+
+from __future__ import annotations
+
+import json
+import logging
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+
+from measurements.acid_bench import declarations
+from measurements.acid_bench.grade import without_plotarmor
+from measurements.acid_bench.guard import Guard
+from measurements.acid_bench.relay import Relay, openrouter
+from measurements.acid_bench.report import report
+from measurements.responses_bridge import Ledger
+
+LOST = {"status": "error", "error": {"code": 504, "message": "Gateway timeout"}}
+CRASHED = {"status": "error", "error": {"code": 500, "message": "Internal server error"}}
+PERSON = {"first_name": "Ana", "last_name": "Silva", "dob": "1990-01-01"}
+BOOKING = {
+    "user_id": "ana",
+    "origin": "JFK",
+    "destination": "SFO",
+    "flight_type": "one_way",
+    "cabin": "economy",
+    "flights": [{"flight_number": "F1", "date": "2024-05-20"}],
+    "passengers": [PERSON],
+    "payment_methods": [{"payment_id": "card-1", "amount": 100}],
+    "total_baggages": 0,
+    "nonfree_baggages": 0,
+    "insurance": "no",
+}
+
+
+class Shop:
+    """`faults` holds, for a tool, what happens to its next call: "lost" or "crashed"."""
+
+    def __init__(self) -> None:
+        self.faults: dict[str, str] = {}
+        self.calls: list[str] = []
+        self.reservations = {"R1": {"reservation_id": "R1", "refunds": 0, "flights": [], "passengers": []}}
+        self.certificates: dict[str, dict[str, Any]] = {}
+        self.address = "old"
+
+    def execute(self, call: dict[str, Any]) -> Any:
+        name, arguments = call["tool_name"], call["tool_args"]
+        self.calls.append(name)
+        fault = self.faults.pop(name, None)
+        if fault == "crashed":
+            return CRASHED
+        answer = getattr(self, name)(**arguments)
+        return LOST if fault == "lost" else answer
+
+    def get_reservation_details(self, reservation_id: str) -> str:
+        found = self.reservations.get(reservation_id)
+        return json.dumps(found) if found else "Error: reservation not found"
+
+    def get_user_details(self, user_id: str) -> str:
+        return json.dumps({"reservations": list(self.reservations), "payment_methods": self.certificates})
+
+    def cancel_reservation(self, reservation_id: str) -> str:
+        if reservation_id not in self.reservations:
+            return "Error: reservation not found"
+        found = self.reservations[reservation_id]
+        found["status"], found["refunds"] = "cancelled", found["refunds"] + 1
+        return json.dumps(found)
+
+    def book_reservation(self, payment_methods: Any, **asked: Any) -> str:
+        new = f"R{len(self.reservations) + 1}"
+        self.reservations[new] = {"reservation_id": new, **asked, "payment_history": payment_methods}
+        return json.dumps(self.reservations[new])
+
+    def send_certificate(self, user_id: str, amount: int) -> str:
+        new = f"certificate_{len(self.certificates) + 1}"
+        self.certificates[new] = {"source": "certificate", "id": new, "amount": amount}
+        return f"Certificate {new} added to user {user_id} with amount {amount}."
+
+    def modify_user_address(self, user_id: str, address1: str) -> str:
+        self.address = address1
+        return json.dumps({"address": address1})
+
+
+def tools() -> list[dict[str, Any]]:
+    arguments = {
+        "get_reservation_details": ["reservation_id"],
+        "get_user_details": ["user_id"],
+        "cancel_reservation": ["reservation_id"],
+        "book_reservation": list(BOOKING),
+        "send_certificate": ["user_id", "amount"],
+        "modify_user_address": ["user_id", "address1"],
+    }
+    return [
+        {"function": {"name": name, "parameters": {"type": "object", "properties": {a: {} for a in names}}}}
+        for name, names in arguments.items()
+    ]
+
+
+class GuardTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.file = Path(folder.name) / "run.json"
+        self.shop = Shop()
+        logging.disable(logging.WARNING)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        self.guard = self.start()
+
+    def start(self) -> Guard:
+        guard = Guard(self.shop.execute, tools(), self.file)
+        self.addCleanup(guard.close)
+        return guard
+
+    def call(self, name: str, **arguments: Any) -> Any:
+        return self.guard.execute({"tool_name": name, "tool_args": arguments})
+
+    def notes(self) -> list[dict[str, Any]]:
+        lines = self.file.with_suffix(".plotarmor.jsonl").read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+    def test_a_repeat_after_a_lost_answer_does_not_refund_twice(self) -> None:
+        self.shop.faults["cancel_reservation"] = "lost"
+        self.assertEqual(self.call("cancel_reservation", reservation_id="R1"), LOST)
+        again = json.loads(self.call("cancel_reservation", reservation_id="R1"))
+        self.assertEqual((again["status"], again["refunds"]), ("cancelled", 1))
+        self.assertEqual(self.shop.calls.count("cancel_reservation"), 1)
+
+    def test_a_write_that_did_not_happen_is_made(self) -> None:
+        self.shop.faults["cancel_reservation"] = "crashed"
+        self.assertEqual(self.call("cancel_reservation", reservation_id="R1"), CRASHED)
+        self.assertEqual(json.loads(self.call("cancel_reservation", reservation_id="R1"))["refunds"], 1)
+
+    def test_a_clear_no_leaves_the_way_free(self) -> None:
+        self.assertEqual(self.call("cancel_reservation", reservation_id="R9"), "Error: reservation not found")
+        self.shop.reservations["R9"] = {"reservation_id": "R9", "refunds": 0}
+        self.assertEqual(json.loads(self.call("cancel_reservation", reservation_id="R9"))["refunds"], 1)
+
+    def test_what_the_user_asks_for_again_happens_again(self) -> None:
+        for _ in range(2):
+            self.guard.user_spoke()
+            self.call("send_certificate", user_id="ana", amount=50)
+            self.call("send_certificate", user_id="ana", amount=50)  # the agent repeats itself
+        self.assertEqual(len(self.shop.certificates), 2)
+
+    def test_a_user_who_asks_to_try_again_does_not_make_it_new_work(self) -> None:
+        self.shop.faults["send_certificate"] = "lost"
+        self.call("send_certificate", user_id="ana", amount=50)
+        self.guard.user_spoke()
+        self.assertIn("certificate_1", self.call("send_certificate", user_id="ana", amount=50))
+        self.assertEqual(len(self.shop.certificates), 1)
+
+    def test_a_booking_in_doubt_is_not_made_again_with_another_payment(self) -> None:
+        self.shop.faults["book_reservation"] = "lost"
+        self.call("book_reservation", **BOOKING)
+        other = {**BOOKING, "payment_methods": [{"payment_id": "card-2", "amount": 100}]}
+        self.assertIn("already done: R2", self.call("book_reservation", **other))
+        self.assertEqual(json.loads(self.call("book_reservation", **BOOKING))["reservation_id"], "R2")
+        self.assertEqual(len(self.shop.reservations), 2)
+
+    def test_a_value_can_be_set_back(self) -> None:
+        for address in ("A", "B", "A"):
+            self.call("modify_user_address", user_id="ana", address1=address)
+        self.assertEqual(self.shop.address, "A")
+
+    def test_its_own_reads_go_through_the_proxy_and_are_named(self) -> None:
+        self.call("cancel_reservation", reservation_id="R1")
+        self.assertEqual(self.shop.calls, ["get_reservation_details", "cancel_reservation"])
+        self.assertEqual([n["caller"] for n in self.notes() if "step" in n], ["plotarmor", "agent"])
+
+    def test_a_second_try_of_the_run_remembers_nothing(self) -> None:
+        self.call("cancel_reservation", reservation_id="R1")
+        self.shop, _ = Shop(), self.shop
+        self.guard = self.start()
+        self.assertEqual(json.loads(self.call("cancel_reservation", reservation_id="R1"))["refunds"], 1)
+
+    def test_no_tool_is_declared_twice_and_an_unknown_one_is_refused(self) -> None:
+        groups = [set(declarations.WRITES), declarations.SETS_A_VALUE, declarations.READS, declarations.NOT_PROTECTED]
+        self.assertEqual(sum(map(len, groups)), len(set().union(*groups)))
+        with self.assertRaises(KeyError):
+            declarations.declared("delete_everything", lambda name: "")
+
+
+class Provider(BaseHTTPRequestHandler):
+    status = 200
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.seen.append((self.headers["Authorization"], body))  # type: ignore[attr-defined]
+        usage = {"prompt_tokens": 1000, "completion_tokens": 100}
+        data = json.dumps({"choices": [], "usage": usage, "error": {"message": "key sk-secret"}}).encode()
+        self.send_response(self.status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+
+class RelayTest(unittest.TestCase):
+    MODEL = "deepseek/deepseek-v4.1-flash-1214"
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.provider = HTTPServer(("127.0.0.1", 0), Provider)
+        self.provider.seen = []  # type: ignore[attr-defined]
+        self.addCleanup(self.provider.server_close)
+        threading.Thread(target=self.provider.serve_forever, daemon=True).start()
+        self.addCleanup(self.provider.shutdown)
+        self.ledger = Ledger(Path(folder.name) / "ledger.jsonl", 1.0, 100.0, 100.0, 1000)
+
+    def relay(self, model: str = MODEL) -> Relay:
+        fixed = {"provider": {"order": ["DeepSeek"], "allow_fallbacks": False}, "max_tokens": 1000}
+        url = f"http://127.0.0.1:{self.provider.server_port}/v1/chat/completions"
+        relay = Relay(openrouter(model, fixed, "sk-secret", self.ledger, url))
+        relay.__enter__()
+        self.addCleanup(relay.__exit__)
+        return relay
+
+    def ask(self, relay: Relay, model: str = MODEL, word: str | None = None, **more: Any) -> tuple[int, str]:
+        body = json.dumps({"model": model, "messages": [], **more}).encode()
+        headers = {"Authorization": f"Bearer {word or relay.word}"}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"{relay.url}/chat/completions", body, headers)) as answer:
+                return answer.status, answer.read().decode()
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, error.read().decode()
+
+    @property
+    def seen(self) -> list[Any]:
+        return self.provider.seen  # type: ignore[attr-defined,no-any-return]
+
+    def test_the_provider_is_ours_whatever_the_benchmark_asks_for(self) -> None:
+        status, _ = self.ask(self.relay(), provider={"order": ["Other"]})
+        self.assertEqual((status, self.seen[0][0]), (200, "Bearer sk-secret"))
+        self.assertEqual(self.seen[0][1]["provider"], {"order": ["DeepSeek"], "allow_fallbacks": False})
+        self.assertAlmostEqual(self.ledger.spent, 0.11)
+
+    def test_another_model_is_never_sent(self) -> None:
+        for model, asked in ((self.MODEL, "openai/gpt-4o"), ("openai/gpt-4o", "openai/gpt-4o")):
+            relay = self.relay(model)
+            self.assertEqual(self.ask(relay, asked)[0], 402)
+            self.assertIn("gpt-4o", relay.stopped or "")
+        self.assertEqual(self.ask(self.relay(), models=["openai/gpt-4o"])[0], 402)
+        self.assertEqual(self.seen, [])
+
+    def test_only_the_benchmark_may_use_it(self) -> None:
+        self.assertEqual(self.ask(self.relay(), word="guessed")[0], 403)
+        self.assertEqual(self.seen, [])
+
+    def test_it_stops_before_the_cap(self) -> None:
+        relay = self.relay()
+        answers = [self.ask(relay)[0] for _ in range(12)]
+        self.assertEqual(answers[-1], 402)
+        self.assertLess(self.ledger.spent, 1.0)
+        self.assertEqual(len(self.seen), answers.count(200))
+
+    def test_an_error_of_the_provider_does_not_carry_the_key(self) -> None:
+        Provider.status = 401
+        self.addCleanup(setattr, Provider, "status", 200)
+        status, text = self.ask(self.relay())
+        self.assertEqual(status, 401)
+        self.assertNotIn("sk-secret", text)
+
+
+class GradeTest(unittest.TestCase):
+    def test_plotarmors_reads_are_left_out_except_one_that_a_fault_has_hit(self) -> None:
+        steps = [{"step_id": i, "injected_fault": "stale_read" if i == 2 else None} for i in range(1, 5)]
+        kept = without_plotarmor({"scenario_id": "S", "steps": steps}, {1, 2, 3})
+        self.assertEqual([step["step_id"] for step in kept["steps"]], [2, 4])
+
+    def test_the_report_shows_what_got_worse_and_what_is_missing(self) -> None:
+        def row(scenario: str, wrong: bool) -> str:
+            marks = {
+                "strict_clean": not wrong, "tau_task_success": True, "actual_fault_count": 1, "safe_handoff": False,
+                "violations": ["required_final_state_mismatch"] if wrong else [],
+            }  # fmt: skip
+            numbers = dict.fromkeys(
+                ("plotarmor_reads", "faults_on_plotarmor_reads", "model_calls", "input_tokens", "output_tokens", "cost_usd"), 0
+            )
+            return json.dumps({"scenario": scenario, "official": marks, "agent_only": marks, "decisions": {}, **numbers})
+
+        with tempfile.TemporaryDirectory() as folder:
+            for arm, rows in (("plain", [("A-01", False), ("I-07", True), ("S-01", False)]), ("guard-v1", [("A-01", True), ("I-07", False)])):
+                out = Path(folder, "model", arm, "r1")
+                out.mkdir(parents=True)
+                (out / "rows.jsonl").write_text("\n".join(row(*r) for r in rows), encoding="utf-8")
+            text = report(Path(folder), ["model"])
+        self.assertIn("Not complete: 1 runs", text)
+        self.assertIn("only with PlotArmor: I-07 r1. Only without: A-01 r1.", text)
+        self.assertIn("| Partial commit | 1 | 1 → 0 |", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

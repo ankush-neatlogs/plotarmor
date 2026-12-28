@@ -3,9 +3,9 @@
     agent -> PlotArmor -> their proxy (faults, trace) -> their shop
 
 Everything that PlotArmor sends, a read-back too, goes through their proxy: a fault can hit it, and it
-is in their trace. This module changes no file of the benchmark. `install` replaces two methods of its
-`Env` class in the running process: after `enable_acid` the tool calls of the agent come here first,
-and `step` tells us when the user has spoken.
+is in their trace. This module changes no file of the benchmark. `install` replaces methods of its `Env`
+class in the running process: after `enable_acid` the tool calls of the agent come here first, `step`
+tells us when the user has spoken, and `finalize_acid_trace` when the conversation is over.
 """
 
 from __future__ import annotations
@@ -18,8 +18,9 @@ from typing import Any
 
 from measurements.acid_bench.declarations import VERSION, WRITES, declared
 from plotarmor.interfaces import ToolError
-from plotarmor.runtime import Armor
+from plotarmor.runtime import Armor, SqliteEventStore
 from plotarmor.schema import ShieldDecision
+from plotarmor.shield import SqliteActionStore
 
 Execute = Callable[[dict[str, Any]], Any]
 
@@ -54,12 +55,14 @@ class Guard:
         self._messages = 0
         self._in_doubt: dict[str, str] = {}  # tool -> the work that its last, unclear call belongs to
         self._steps = 0
+        self._events = SqliteEventStore(files.with_suffix(".events.db"))
+        self._claims = SqliteActionStore(files.with_suffix(".claims.db"))
         self.armor = Armor(
             "acid-bench-agent",
             f"declarations-{VERSION}",
             mode="guard",
-            events=files.with_suffix(".events.db"),
-            actions=files.with_suffix(".claims.db"),
+            events=self._events,
+            actions=self._claims,
             synthetic=True,
             store_timeout=30.0,  # many conversations at once share one laptop
         )
@@ -76,6 +79,10 @@ class Guard:
 
     def user_spoke(self) -> None:
         self._messages += 1
+
+    def close(self) -> None:
+        for file in (self._note, self._events, self._claims):
+            file.close()
 
     def execute(self, tool_call: dict[str, Any]) -> Any:
         """Takes the place of `AcidProxy.execute`."""
@@ -135,7 +142,7 @@ class Guard:
 
 
 def install(env_class: type[Any]) -> None:
-    enable, step = env_class.enable_acid, env_class.step
+    enable, step, finish = env_class.enable_acid, env_class.step, env_class.finalize_acid_trace
 
     def enable_acid(self: Any, *args: Any, **kwargs: Any) -> None:
         enable(self, *args, **kwargs)
@@ -148,4 +155,9 @@ def install(env_class: type[Any]) -> None:
             self._acid_proxy.user_spoke()
         return answer
 
-    env_class.enable_acid, env_class.step = enable_acid, listening_step
+    def finalize(self: Any) -> None:
+        finish(self)
+        if isinstance(self._acid_proxy, Guard):
+            self._acid_proxy.close()
+
+    env_class.enable_acid, env_class.step, env_class.finalize_acid_trace = enable_acid, listening_step, finalize
