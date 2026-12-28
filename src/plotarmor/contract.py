@@ -10,15 +10,15 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any, Final, Literal, get_args
 
 from plotarmor.canonical import MAX_INT, canonical_json
 
-RUN_SCHEMA = "plotarmor.run/v1"
-RESULT_SCHEMA = "plotarmor.result/v1"
-SCOPE_NOTE = "This result covers one recorded run. It is not a certificate for the agent version."
+RUN_SCHEMA: Final = "plotarmor.run/v1"
+RESULT_SCHEMA: Final = "plotarmor.result/v1"
+SCOPE_NOTE: Final = "This result covers one recorded run. It is not a certificate for the agent version."
 
 
 class ContractError(ValueError):
@@ -82,7 +82,6 @@ class Source(StrEnum):
 
 TOOL_CHECKS = ("schema", "auth", "timeout", "pagination", "rate_limits", "errors", "idempotency")
 FAULT_NAMES = ("timeout_after_effect",)
-JSON_TYPES = ("string", "integer", "number", "boolean", "object", "array", "null")
 
 # Check name -> whether PASS needs it. A check that is not required can only cause WARN.
 CHECKS: dict[str, bool] = {
@@ -104,7 +103,47 @@ MAX_DEPTH = 100
 # These keep the time to check a run, and the size of its result, in proportion to the file.
 MAX_RECORDS = 1_000
 
-_NAME = re.compile(r"[A-Za-z0-9_-]+")  # no dot: a path in evidence is split on dots
+
+# --- Rules that a type hint can carry. The JSON Schema files are made from them. -----------------
+
+
+@dataclass(frozen=True, slots=True)
+class Match:
+    """The whole text must match `pattern`. `says` completes "must be ..." in the error."""
+
+    pattern: str
+    says: str
+
+
+@dataclass(frozen=True, slots=True)
+class AtLeast:
+    least: int
+
+
+@dataclass(frozen=True, slots=True)
+class MaxItems:
+    most: int
+
+
+@dataclass(frozen=True, slots=True)
+class MayBeBlank:
+    pass
+
+
+# A character that is white space neither in Python nor in JavaScript, which differ on a few.
+NOT_BLANK = r"[^\s\u001c-\u001f\u0085\ufeff]"
+FreeText = Annotated[str, MayBeBlank()]
+Positive = Annotated[int, AtLeast(1)]
+# No dot in a name, because a path in evidence is split on dots.
+Name = Annotated[str, Match(r"[A-Za-z0-9_-]+", "letters, digits, _ and -")]
+JsonType = Literal["string", "integer", "number", "boolean", "object", "array", "null"]
+_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def added(default: Any) -> Any:
+    """A field that joined a record after its version was published. It is left out of the JSON while
+    it has its default, so that the hash of an older record stays what it was."""
+    return field(default=default, metadata={"added": True})
 
 
 # --- Run -------------------------------------------------------------------------------------
@@ -126,8 +165,8 @@ class Agent:
 class Policy:
     """Set by the agent's owner before the run."""
 
-    identity_fields: dict[str, tuple[str, ...]]
-    declared_claim_types: tuple[str, ...]
+    identity_fields: dict[str, Annotated[tuple[Name, ...], AtLeast(1), MaxItems(MAX_RECORDS)]]
+    declared_claim_types: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)]
     max_cost_per_success_microusd: int | None
 
 
@@ -137,32 +176,32 @@ class Request:
 
     id: str
     source: str
-    tool: str
+    tool: Name
     fields: dict[str, Any]
-    count: int
+    count: Positive
 
 
 @dataclass(frozen=True, slots=True)
 class Tool:
-    name: str
+    name: Name
     version: str
     side_effect: SideEffect
-    timeout_ms: int
-    input_fields: dict[str, str]
-    required_fields: tuple[str, ...]
+    timeout_ms: Positive
+    input_fields: dict[str, JsonType]
+    required_fields: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)]
     not_applicable: dict[str, str]
 
 
 @dataclass(frozen=True, slots=True)
 class CallError:
-    code: str
-    message: str
+    code: FreeText
+    message: FreeText
 
 
 @dataclass(frozen=True, slots=True)
 class Call:
     id: str
-    tool: str
+    tool: Name
     arguments: dict[str, Any]
     idempotency_key: str | None
     retry_of: str | None
@@ -178,7 +217,7 @@ class Effect:
     """One change read back from the target system, not from the agent."""
 
     id: str
-    tool: str
+    tool: Name
     call_id: str | None
     idempotency_key: str | None
     fields: dict[str, Any]
@@ -187,9 +226,9 @@ class Effect:
 @dataclass(frozen=True, slots=True)
 class Claim:
     id: str
-    type: str
+    type: Name
     text: str
-    tool: str | None
+    tool: Name | None
     subject: dict[str, Any]
     asserts: dict[str, Any]
 
@@ -213,22 +252,22 @@ class Fault:
 class Run:
     """One recorded run. A None collection was not recorded; an empty one was recorded as none."""
 
-    schema_version: str
+    schema_version: Literal["plotarmor.run/v1"]
     run_id: str
     title: str
     synthetic: bool
     scope: Scope
     agent: Agent
     policy: Policy
-    tools: tuple[Tool, ...]
-    calls: tuple[Call, ...]
-    requests: tuple[Request, ...] | None
-    effects: tuple[Effect, ...] | None
+    tools: Annotated[tuple[Tool, ...], MaxItems(MAX_RECORDS)]
+    calls: Annotated[tuple[Call, ...], MaxItems(MAX_RECORDS)]
+    requests: Annotated[tuple[Request, ...], MaxItems(MAX_RECORDS)] | None
+    effects: Annotated[tuple[Effect, ...], MaxItems(MAX_RECORDS)] | None
     final_message: str | None
-    claims: tuple[Claim, ...] | None
-    unclassified_text: tuple[str, ...]
-    usage: tuple[Usage, ...] | None
-    faults: tuple[Fault, ...] | None
+    claims: Annotated[tuple[Claim, ...], MaxItems(MAX_RECORDS)] | None
+    unclassified_text: Annotated[tuple[str, ...], MaxItems(MAX_RECORDS)]
+    usage: Annotated[tuple[Usage, ...], MaxItems(MAX_RECORDS)] | None
+    faults: Annotated[tuple[Fault, ...], MaxItems(MAX_RECORDS)] | None
 
     @classmethod
     def from_dict(cls, data: Any) -> Run:
@@ -266,7 +305,7 @@ class Finding:
     """`subject` is the tool name for a toolcert check and None for the others."""
 
     check: str
-    subject: str | None
+    subject: Name | None
     status: Status
     required: bool
     summary: str
@@ -277,7 +316,7 @@ class Finding:
 @dataclass(frozen=True, slots=True)
 class Receipt:
     claim_id: str
-    type: str
+    type: Name
     text: str
     label: Label
     required: bool
@@ -289,7 +328,7 @@ class Receipt:
 class Action:
     """All effects that share one identity: the same tool and the same identity field values."""
 
-    tool: str
+    tool: Name
     identity: dict[str, Any]
     requested: int | None
     effect_ids: tuple[str, ...]
@@ -314,14 +353,14 @@ class Economics:
 
 @dataclass(frozen=True, slots=True)
 class RunResult:
-    schema_version: str
+    schema_version: Literal["plotarmor.result/v1"]
     engine_version: str
     run_id: str
-    run_sha256: str
+    run_sha256: Annotated[str, Match(r"[0-9a-f]{64}", "a sha256 in lower case hex")]
     scope: Scope
     agent: Agent
     verdict: Verdict
-    scope_note: str
+    scope_note: Literal["This result covers one recorded run. It is not a certificate for the agent version."]
     findings: tuple[Finding, ...]
     receipts: tuple[Receipt, ...]
     actions: tuple[Action, ...]
@@ -423,7 +462,10 @@ def loads(text: str | bytes) -> Any:
 
 def _plain(value: Any) -> Any:
     if is_dataclass(value):
-        return {f.name: _plain(getattr(value, f.name)) for f in fields(value)}
+        items = ((f, getattr(value, f.name)) for f in fields(value))
+        return {
+            f.name: _plain(item) for f, item in items if not (f.metadata.get("added") and item == f.default)
+        }
     if isinstance(value, StrEnum):
         return value.value
     if isinstance(value, Mapping):
@@ -450,18 +492,18 @@ def _check_depth(data: Any) -> None:
 def _obj(value: Any, where: str, cls: type) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ContractError(where, "must be an object")
-    names = {f.name for f in fields(cls)}
+    names = {f.name: f.default for f in fields(cls)}
     for key in value:
         if key not in names:
             raise ContractError(where, f"unknown key {key!r}")
     for name in sorted(names):
-        if name not in value:
+        if name not in value and names[name] is MISSING:
             raise ContractError(where, f"missing key {name!r}")
-    return value
+    return names | value
 
 
 def _text(value: Any, where: str) -> str:
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or not re.search(NOT_BLANK, value):
         raise ContractError(where, "must be a non-empty string")
     return value
 
@@ -478,7 +520,13 @@ def _bool(value: Any, where: str) -> bool:
     return value
 
 
+def whole(value: Any) -> Any:
+    """1.0 as 1. JSON and JavaScript do not tell them apart."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
 def _int(value: Any, where: str, least: int = 0) -> int:
+    value = whole(value)
     if isinstance(value, bool) or not isinstance(value, int) or value < least:
         raise ContractError(where, f"must be a whole number, {least} or more")
     if value > MAX_INT:
@@ -573,8 +621,8 @@ def _parse_tool(value: Any, where: str) -> Tool:
     d = _obj(value, where, Tool)
 
     def json_type(item: Any, at: str) -> str:
-        if item not in JSON_TYPES:
-            raise ContractError(at, f"must be one of {', '.join(JSON_TYPES)}")
+        if item not in get_args(JsonType):
+            raise ContractError(at, f"must be one of {', '.join(get_args(JsonType))}")
         return item
 
     tool = Tool(

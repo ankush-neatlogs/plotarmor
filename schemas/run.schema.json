@@ -5,16 +5,17 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "type": "string",
-      "pattern": "\\S"
+      "enum": [
+        "plotarmor.run/v1"
+      ]
     },
     "run_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "title": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "synthetic": {
       "type": "boolean"
@@ -32,13 +33,15 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/Tool"
-      }
+      },
+      "maxItems": 1000
     },
     "calls": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Call"
-      }
+      },
+      "maxItems": 1000
     },
     "requests": {
       "anyOf": [
@@ -46,7 +49,8 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Request"
-          }
+          },
+          "maxItems": 1000
         },
         {
           "type": "null"
@@ -59,7 +63,8 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Effect"
-          }
+          },
+          "maxItems": 1000
         },
         {
           "type": "null"
@@ -70,7 +75,7 @@
       "anyOf": [
         {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         {
           "type": "null"
@@ -83,7 +88,8 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Claim"
-          }
+          },
+          "maxItems": 1000
         },
         {
           "type": "null"
@@ -94,8 +100,9 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "\\S"
-      }
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
+      "maxItems": 1000
     },
     "usage": {
       "anyOf": [
@@ -103,7 +110,8 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Usage"
-          }
+          },
+          "maxItems": 1000
         },
         {
           "type": "null"
@@ -116,7 +124,8 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Fault"
-          }
+          },
+          "maxItems": 1000
         },
         {
           "type": "null"
@@ -149,11 +158,11 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "version": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [
@@ -167,21 +176,25 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "arguments": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {}
         },
         "idempotency_key": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -192,7 +205,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -203,7 +216,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -226,6 +239,10 @@
           "anyOf": [
             {
               "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+              },
               "additionalProperties": {}
             },
             {
@@ -262,12 +279,10 @@
       "additionalProperties": false,
       "properties": {
         "code": {
-          "type": "string",
-          "pattern": "\\S"
+          "type": "string"
         },
         "message": {
-          "type": "string",
-          "pattern": "\\S"
+          "type": "string"
         }
       },
       "required": [
@@ -281,21 +296,21 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "type": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "text": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "^(?:[A-Za-z0-9_-]+)$"
             },
             {
               "type": "null"
@@ -304,10 +319,18 @@
         },
         "subject": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {}
         },
         "asserts": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {}
         }
       },
@@ -326,17 +349,17 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "call_id": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -347,7 +370,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -356,6 +379,10 @@
         },
         "fields": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {}
         }
       },
@@ -373,15 +400,15 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "name": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "call_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [
@@ -396,20 +423,27 @@
       "properties": {
         "identity_fields": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {
             "type": "array",
             "items": {
               "type": "string",
-              "pattern": "\\S"
-            }
+              "pattern": "^(?:[A-Za-z0-9_-]+)$"
+            },
+            "minItems": 1,
+            "maxItems": 1000
           }
         },
         "declared_claim_types": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
-          }
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
+          "maxItems": 1000
         },
         "max_cost_per_success_microusd": {
           "anyOf": [
@@ -436,23 +470,27 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "source": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "fields": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {}
         },
         "count": {
           "type": "integer",
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 9007199254740991
         }
       },
@@ -470,11 +508,11 @@
       "properties": {
         "org_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "project_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [
@@ -488,11 +526,11 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "version": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "side_effect": {
           "enum": [
@@ -502,28 +540,44 @@
         },
         "timeout_ms": {
           "type": "integer",
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 9007199254740991
         },
         "input_fields": {
           "type": "object",
-          "additionalProperties": {
+          "propertyNames": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
+          "additionalProperties": {
+            "enum": [
+              "string",
+              "integer",
+              "number",
+              "boolean",
+              "object",
+              "array",
+              "null"
+            ]
           }
         },
         "required_fields": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
-          }
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
+          "maxItems": 1000
         },
         "not_applicable": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+)$"
+          },
           "additionalProperties": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         }
       },
@@ -543,7 +597,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "kind": {
           "enum": [
@@ -555,7 +609,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"

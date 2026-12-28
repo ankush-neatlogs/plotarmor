@@ -66,7 +66,7 @@ def _text(value: str) -> str:
     return str(_quote(value))
 
 
-def _number(value: int | float) -> str:
+def _number(value: float) -> str:
     """As JavaScript writes the same number."""
     if isinstance(value, int):
         if -MAX_INT <= value <= MAX_INT:

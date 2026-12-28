@@ -141,9 +141,7 @@ def positions(records: int) -> Iterator[int]:
         records ^= lowest
 
 
-def finding(
-    check: str, parts: Sequence[Part], subject: str | None = None, met: str | None = None
-) -> Finding:
+def finding(check: str, parts: Sequence[Part], subject: str | None = None, met: str | None = None) -> Finding:
     """Combine the parts. `met` replaces the summary when every part is met."""
     status = min((part.status for part in parts), key=_WORST_FIRST.index)
     chosen = [part for part in parts if part.status is status]

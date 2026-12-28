@@ -6,15 +6,15 @@
   "properties": {
     "org_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "project_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "run_id": {
       "type": "string",
-      "pattern": "\\S"
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
     },
     "seq": {
       "type": "integer",
@@ -29,34 +29,64 @@
     "body": {
       "anyOf": [
         {
-          "$ref": "#/$defs/RunStarted"
+          "$ref": "#/$defs/RunStarted",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/Message"
+          "$ref": "#/$defs/Message",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/ToolCall"
+          "$ref": "#/$defs/ToolCall",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/ToolResult"
+          "$ref": "#/$defs/ToolResult",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/ShieldDecision"
+          "$ref": "#/$defs/ShieldDecision",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/FaultApplied"
+          "$ref": "#/$defs/FaultApplied",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/ModelUsage"
+          "$ref": "#/$defs/ModelUsage",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/Delegation"
+          "$ref": "#/$defs/Delegation",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/EffectsRead"
+          "$ref": "#/$defs/EffectsRead",
+          "required": [
+            "kind"
+          ]
         },
         {
-          "$ref": "#/$defs/RunEnded"
+          "$ref": "#/$defs/RunEnded",
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -81,17 +111,17 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "version": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "model": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -102,7 +132,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -143,17 +173,17 @@
       "properties": {
         "child_run_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "child_agent": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "call_id": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -177,17 +207,17 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "call_id": {
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -198,7 +228,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -207,6 +237,10 @@
         },
         "fields": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         }
       },
@@ -268,11 +302,11 @@
       "properties": {
         "fault_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "call_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "fault": {
           "enum": [
@@ -320,7 +354,7 @@
       "properties": {
         "message_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "role": {
           "enum": [
@@ -353,11 +387,11 @@
       "properties": {
         "usage_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "model": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "input_tokens": {
           "anyOf": [
@@ -411,7 +445,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "kind": {
@@ -431,15 +465,15 @@
       "properties": {
         "cursor_argument": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "next_cursor_field": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "items_field": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         }
       },
       "required": [
@@ -465,7 +499,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "sha256": {
@@ -505,23 +539,27 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "source": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "^(?:[A-Za-z0-9_-]+)$"
         },
         "fields": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         },
         "count": {
           "type": "integer",
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 9007199254740991
         }
       },
@@ -539,15 +577,15 @@
       "properties": {
         "org_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "project_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "run_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "agent": {
           "$ref": "#/$defs/AgentVersion"
@@ -568,7 +606,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -579,7 +617,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -590,7 +628,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -614,7 +652,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -693,7 +731,7 @@
       "properties": {
         "call_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "decision": {
           "enum": [
@@ -711,7 +749,7 @@
         },
         "reason": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "action_key": {
           "anyOf": [
@@ -752,7 +790,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -765,7 +803,7 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
               }
             },
             {
@@ -792,7 +830,7 @@
       "properties": {
         "call_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "tool": {
           "type": "string",
@@ -800,7 +838,7 @@
         },
         "tool_version": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "arguments": {
           "$ref": "#/$defs/Payload"
@@ -809,7 +847,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -820,7 +858,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -831,7 +869,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -842,7 +880,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -872,10 +910,14 @@
         },
         "version": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "input_schema": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {}
         },
         "side_effect": {
@@ -891,6 +933,10 @@
           "anyOf": [
             {
               "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+              },
               "additionalProperties": {}
             },
             {
@@ -914,21 +960,21 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "identity_fields": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "content_fields": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "idempotency": {
@@ -943,7 +989,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -954,7 +1000,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -973,6 +1019,10 @@
         },
         "errors": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {
             "enum": [
               "no_effect",
@@ -1000,14 +1050,18 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
         "not_applicable": {
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
           "additionalProperties": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         }
       },
@@ -1024,7 +1078,7 @@
       "properties": {
         "call_id": {
           "type": "string",
-          "pattern": "\\S"
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
         },
         "status": {
           "enum": [
@@ -1064,7 +1118,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "\\S"
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
