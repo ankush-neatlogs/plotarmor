@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from plotarmor.canonical import canonical_json
 from plotarmor.contract import ContractError
-from plotarmor.interfaces import Conflict, EventStore
+from plotarmor.interfaces import Conflict
 from plotarmor.schema import Event, sha256_of
 from plotarmor.storage.database import Cursor, Database, StorageError
 
@@ -50,8 +50,10 @@ class _Snapshot:
             "FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = ANY(%s)",
             (org_id, project_id, list(run_ids)),
         )
-        (found,) = self._cursor.fetchone()
-        return found
+        row = self._cursor.fetchone()
+        if row is None or row[0] is None:
+            raise StorageError("the snapshot lacks the event arrival time. Check the event store before use")
+        return int(row[0])
 
 
 class PostgresEventStore:
@@ -74,7 +76,7 @@ class PostgresEventStore:
         return self._insert(org_id, project_id, run_id, events, same_is_fine=True)
 
     @contextmanager
-    def snapshot(self, org_id: str, project_id: str) -> Iterator[EventStore]:
+    def snapshot(self, org_id: str, project_id: str) -> Iterator[_Snapshot]:
         with self._database.project(org_id, project_id, snapshot=True) as cursor:
             yield _Snapshot(cursor)
 

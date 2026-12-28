@@ -55,6 +55,15 @@ class StoredIdentityTest(unittest.TestCase):
             with self.subTest(passport.run_id, read="list"), self.assertRaises(StorageError):
                 records.list(ORG, PROJECT, Passport)
 
+    def test_a_missing_receipt_time_cannot_close_a_replay(self) -> None:
+        database = MagicMock()
+        cursor = database.project.return_value.__enter__.return_value
+        for row in (None, (None,)):
+            cursor.fetchone.return_value = row
+            with self.subTest(row=row), PostgresEventStore(database).snapshot(ORG, PROJECT) as snapshot:
+                with self.assertRaises(StorageError):
+                    snapshot.latest_received_ms(ORG, PROJECT, ("run-1",))
+
     def test_the_digest_of_the_record_must_match(self) -> None:
         passport = open_passport(started("run-1"))
         for digest in (passport.digest(), "0" * 64):
