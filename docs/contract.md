@@ -12,6 +12,17 @@
 - **Money** is a whole number of millionths of a US dollar (`microusd`). Refund amounts are whole minor units (cents).
 - **Scope.** A result covers one recorded run. It never certifies an agent version.
 
+## Changing this contract
+
+`Finding` and `RunResult` are shared with the pull request side. They stay at version 1 with these rules:
+
+- **Allowed in version 1:** a new optional field at the end, with a default that old data gets when it is read, and a new check name in `CHECKS`. The owner of the contract makes the change and tells the pull request side first.
+- **Not allowed:** removing or renaming a field or check, changing the meaning, type or order of a status or verdict, or making a check required that was not. That is `plotarmor.result/v2`, and version 1 is read for 12 months more.
+- **Who reads results** ignores unknown fields, shows unknown checks by name, and takes the verdict from `verdict`. It never works out its own.
+- **Who writes them** uses `check_run` only. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
+
+The records of the active product are in `plotarmor.schema`. [architecture.md](architecture.md) says how recorded events become a `Run`.
+
 ## The run
 
 | Field | Meaning |

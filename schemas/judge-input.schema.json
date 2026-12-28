@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JudgeInput",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "message": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "claim_types": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ClaimType"
+      }
+    },
+    "max_output_tokens": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "max_microusd": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.judge-input/v1"
+      ]
+    }
+  },
+  "required": [
+    "message",
+    "claim_types",
+    "max_output_tokens",
+    "max_microusd",
+    "timeout_ms"
+  ],
+  "$defs": {
+    "ClaimType": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "assert_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "description",
+        "tool"
+      ]
+    }
+  }
+}

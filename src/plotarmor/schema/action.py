@@ -1,0 +1,172 @@
+"""An external action, its key, and the stored claim that keeps it from happening twice.
+
+The key is made of the owner's identity fields and the piece of work. The agent's own keys, texts and
+other arguments never enter it.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, Literal
+
+from plotarmor.contract import ContractError
+from plotarmor.schema.base import Positive, Record, Sha256, ToolName, copy_json, sha256_of
+from plotarmor.schema.events import Payload
+from plotarmor.schema.run import RunContext
+from plotarmor.schema.tool import ToolDef
+
+ACTION_SCHEMA = "plotarmor.action/v1"
+
+
+class NoIdentity(Exception):
+    """The write cannot be recognized if it is repeated. The message says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalAction(Record):
+    """A write that the agent wants to make. `allowed` is how often the work may make it."""
+
+    org_id: str
+    project_id: str
+    work_id: str
+    tool: ToolName
+    identity: dict[str, Any]
+    content: dict[str, Any]
+    allowed: Positive = 1
+    schema_version: Literal["plotarmor.action/v1"] = "plotarmor.action/v1"
+
+    @property
+    def key(self) -> str:
+        return sha256_of(
+            [ACTION_SCHEMA, self.org_id, self.project_id, self.work_id, self.tool, self.identity]
+        )
+
+    @property
+    def content_sha256(self) -> str:
+        return sha256_of(self.content)
+
+    def validate(self) -> None:
+        if not self.identity or any(value is None for value in self.identity.values()):
+            raise ContractError("identity", "needs at least one field, and none may be null")
+
+    @classmethod
+    def of(cls, context: RunContext, tool: ToolDef, arguments: dict[str, Any]) -> ExternalAction:
+        """Raises NoIdentity if the tool or the call does not say which thing is acted on."""
+        if not tool.identity_fields:
+            raise NoIdentity(f"{tool.name} declares no identity fields")
+        lacks = [name for name in tool.identity_fields if arguments.get(name) is None]
+        if lacks:
+            raise NoIdentity(f"the call to {tool.name} has no {', '.join(lacks)}")
+        try:
+            identity = {name: normal(arguments[name]) for name in tool.identity_fields}
+            content = {name: normal(arguments.get(name)) for name in tool.content_fields}
+        except ContractError as exc:
+            raise NoIdentity(f"an identity or content field of {tool.name} is not JSON") from exc
+        asked = sum(
+            request.count
+            for request in context.requests or ()
+            if request.tool == tool.name
+            and all(normal(request.fields.get(name)) == value for name, value in identity.items())
+        )
+        # Without a request record, one is all that can be justified. The first write of anything is
+        # let through: the Shield stops repeats, and the referee judges what was asked for.
+        return cls(
+            context.org_id,
+            context.project_id,
+            context.work_id,
+            tool.name,
+            identity,
+            content,
+            max(asked, 1),
+        )
+
+
+def normal(value: Any) -> Any:
+    """One form for values that a repeated call may write differently: 50 and 50.0, or spaces."""
+    value = copy_json(value)
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        return unicodedata.normalize("NFC", value).strip()
+    if isinstance(value, list):
+        return [normal(item) for item in value]
+    if isinstance(value, dict):
+        return {key: normal(item) for key, item in value.items()}
+    return value
+
+
+class ActionState(StrEnum):
+    CLAIMED = "claimed"  # stored before the write. After `settles_at_ms` nobody is working on it
+    UNCERTAIN = "uncertain"  # the call ended without saying whether the write happened
+    DONE = "done"
+    FAILED = "failed"  # known to have had no effect, so it may run again
+
+
+class ConfirmedBy(StrEnum):
+    RESPONSE = "response"
+    READ_BACK = "read_back"
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt(Record):
+    """One try to make the write.
+
+    `known_effect_ids` holds the effects with this identity that were there before it, or None if
+    they could not be read. Without them, an old effect could be taken for this one.
+    `settles_at_ms`: from then on, an effect that cannot be found did not happen.
+    """
+
+    run_id: str
+    call_id: str
+    at_ms: int
+    settles_at_ms: int
+    known_effect_ids: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ActionRecord(Record):
+    """The stored state of one permitted write. An action that may happen n times has n slots."""
+
+    org_id: str
+    project_id: str
+    action_key: Sha256
+    slot: Positive
+    attempt_number: Positive
+    state: ActionState
+    tool: ToolName
+    content_sha256: Sha256
+    attempt: Attempt
+    effect_id: str | None = None
+    result: Payload | None = None
+    confirmed_by: ConfirmedBy | None = None
+    finished_at_ms: int | None = None
+
+    def validate(self) -> None:
+        if (self.state is ActionState.DONE) != (self.confirmed_by is not None):
+            raise ContractError("confirmed_by", "is for a done action, and only for it")
+        if (self.state is ActionState.CLAIMED) != (self.finished_at_ms is None):
+            raise ContractError("finished_at_ms", "is missing only while the action is claimed")
+        if self.state is not ActionState.DONE and (self.result or self.effect_id):
+            raise ContractError("result", "and effect_id are for a done action only")
+
+
+class ClaimOutcome(StrEnum):
+    """What the store answers. The first row that applies wins; see docs/architecture.md."""
+
+    RUN = "run"  # the claim is stored: make the write
+    RESOLVE = "resolve"  # an earlier attempt may have happened: find out first
+    WAIT = "wait"  # another call is making this write now
+    REPLAY = "replay"  # it is done
+    CONFLICT = "conflict"  # every permitted write is used, by other content
+
+
+@dataclass(frozen=True, slots=True)
+class Claim(Record):
+    """`record` is the slot that the outcome is about. `others` are the other slots of the action,
+    which a read-back needs to know whose effect it found."""
+
+    outcome: ClaimOutcome
+    record: ActionRecord
+    others: tuple[ActionRecord, ...] = ()

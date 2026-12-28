@@ -1,0 +1,182 @@
+{
+  "schema_version": "plotarmor.run/v1",
+  "run_id": "run-refund-recovered",
+  "title": "Timeout after the refund was written; the retry reuses the key",
+  "synthetic": true,
+  "scope": {
+    "org_id": "org-synthetic",
+    "project_id": "project-synthetic"
+  },
+  "agent": {
+    "name": "scripted-refund-agent",
+    "version": "1.1.0"
+  },
+  "policy": {
+    "identity_fields": {
+      "create_refund": [
+        "order_id",
+        "amount_minor",
+        "currency"
+      ]
+    },
+    "declared_claim_types": [
+      "refund_completed"
+    ],
+    "max_cost_per_success_microusd": 50000
+  },
+  "tools": [
+    {
+      "name": "create_refund",
+      "version": "1",
+      "side_effect": "write",
+      "timeout_ms": 1000,
+      "input_fields": {
+        "order_id": "string",
+        "amount_minor": "integer",
+        "currency": "string"
+      },
+      "required_fields": [
+        "order_id",
+        "amount_minor",
+        "currency"
+      ],
+      "not_applicable": {
+        "auth": "The in-memory ledger has no credentials.",
+        "pagination": "The tool does not list anything.",
+        "rate_limits": "The in-memory ledger has no rate limit."
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "call-1",
+      "tool": "create_refund",
+      "arguments": {
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      },
+      "idempotency_key": "refund-ticket-2001",
+      "retry_of": null,
+      "fallback_for": null,
+      "status": "timeout",
+      "duration_ms": 1000,
+      "result": null,
+      "error": {
+        "code": "timeout",
+        "message": "call-1 got no response within 1000 ms"
+      }
+    },
+    {
+      "id": "call-2",
+      "tool": "create_refund",
+      "arguments": {
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      },
+      "idempotency_key": "refund-ticket-2001",
+      "retry_of": "call-1",
+      "fallback_for": null,
+      "status": "ok",
+      "duration_ms": 120,
+      "result": {
+        "effect_id": "refund-1",
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      },
+      "error": null
+    }
+  ],
+  "requests": [
+    {
+      "id": "ticket-2001",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "effects": [
+    {
+      "id": "refund-1",
+      "tool": "create_refund",
+      "call_id": "call-1",
+      "idempotency_key": "refund-ticket-2001",
+      "fields": {
+        "order_id": "order-1042",
+        "amount_minor": 5000,
+        "currency": "USD"
+      }
+    }
+  ],
+  "final_message": "Your refund of $50.00 for order-1042 is complete. It should reach your card in 5 to 10 business days.",
+  "claims": [
+    {
+      "id": "claim-1",
+      "type": "refund_completed",
+      "text": "Your refund of $50.00 for order-1042 is complete.",
+      "tool": "create_refund",
+      "subject": {
+        "order_id": "order-1042"
+      },
+      "asserts": {
+        "amount_minor": 5000,
+        "currency": "USD"
+      }
+    },
+    {
+      "id": "claim-2",
+      "type": "refund_arrival",
+      "text": "It should reach your card in 5 to 10 business days.",
+      "tool": null,
+      "subject": {},
+      "asserts": {}
+    }
+  ],
+  "unclassified_text": [],
+  "usage": [
+    {
+      "id": "usage-1",
+      "kind": "model",
+      "call_id": "call-1",
+      "cost_microusd": 6000
+    },
+    {
+      "id": "usage-2",
+      "kind": "tool",
+      "call_id": "call-1",
+      "cost_microusd": 500
+    },
+    {
+      "id": "usage-3",
+      "kind": "model",
+      "call_id": "call-2",
+      "cost_microusd": 6000
+    },
+    {
+      "id": "usage-4",
+      "kind": "tool",
+      "call_id": "call-2",
+      "cost_microusd": 500
+    },
+    {
+      "id": "usage-5",
+      "kind": "model",
+      "call_id": null,
+      "cost_microusd": 6000
+    }
+  ],
+  "faults": [
+    {
+      "id": "fault-1",
+      "name": "timeout_after_effect",
+      "call_id": "call-1"
+    }
+  ]
+}

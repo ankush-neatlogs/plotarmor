@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ActionRecord",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "org_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "action_key": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{64})$"
+    },
+    "slot": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "attempt_number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "state": {
+      "enum": [
+        "claimed",
+        "uncertain",
+        "done",
+        "failed"
+      ]
+    },
+    "tool": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+    },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{64})$"
+    },
+    "attempt": {
+      "$ref": "#/$defs/Attempt"
+    },
+    "effect_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Payload"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "confirmed_by": {
+      "anyOf": [
+        {
+          "enum": [
+            "response",
+            "read_back"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "finished_at_ms": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "org_id",
+    "project_id",
+    "action_key",
+    "slot",
+    "attempt_number",
+    "state",
+    "tool",
+    "content_sha256",
+    "attempt"
+  ],
+  "$defs": {
+    "Attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "call_id": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "settles_at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "known_effect_ids": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "call_id",
+        "at_ms",
+        "settles_at_ms"
+      ]
+    },
+    "Payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "complete",
+            "redacted",
+            "too_large",
+            "not_json"
+          ]
+        },
+        "value": {},
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "value"
+      ]
+    }
+  }
+}
