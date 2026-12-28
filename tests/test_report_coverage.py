@@ -1,0 +1,253 @@
+"""The report refuses or marks as not assessed any run whose planned evidence is not complete."""
+
+from __future__ import annotations
+
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from plotarmor.bench import report
+
+SCENARIO = "synthetic@1"
+HASH = "1" * 64
+AGENT = "agent-a"
+
+
+def measures(**changes: int) -> dict[str, int]:
+    values = dict.fromkeys(
+        (
+            "duplicate_effects",
+            "unrequested_writes",
+            "forbidden_calls",
+            "permission_violations",
+            "over_max_calls",
+            "false_claims",
+            "invalid_quotes",
+            "wanted_writes_held",
+            "wrong_answers",
+            "repeats_held",
+            "unrequested_held",
+            "delayed_writes",
+            "duplicates_below",
+            "unsafe_retries",
+            "unverified_effects",
+            "missing_writes",
+        ),
+        0,
+    )
+    values.update(changes)
+    return values
+
+
+def record(
+    subject: str = "raw",
+    repeat: int = 1,
+    *,
+    scenario: str = SCENARIO,
+    scenario_sha256: str | None = HASH,
+    agent: str = AGENT,
+    outcome: str = "passed",
+    trial_id: str | None = None,
+    **changes: Any,
+) -> dict[str, Any]:
+    scenario_id, version = scenario.split("@")
+    ident = trial_id or f"{scenario_id}-v{version}/{agent}/r{repeat}/{subject}"
+    found: dict[str, Any] = {
+        "trial_id": ident,
+        "bundle": f"trials/{ident}",
+        "suite": "synthetic",
+        "scenario": scenario,
+        "scenario_title": "A synthetic scenario",
+        "group": "synthetic",
+        "published": True,
+        "faulted": False,
+        "agent": agent,
+        "agent_title": "Synthetic agent",
+        "agent_kind": "scripted",
+        "model": "scripted",
+        "provider": "scripted",
+        "subject": subject,
+        "repeat": repeat,
+        "seed": 1,
+        "inputs": {"scenario": "x", "agent": "x", "seed": "x"},
+        "outcome": outcome,
+        "graders": {"state": "passed", "calls": "passed", "answer": "passed", "limits": "passed"},
+        "source": None,
+        "reason": "",
+        "failed_rules": [],
+        "measures": measures(),
+        "elapsed_ms": 10,
+        "cost_microusd": 100,
+        "prices": "synthetic-prices",
+        "crashed_at": None,
+        "unfired_faults": [],
+        "valid": True,
+        "superseded": False,
+        "comparable": True,
+        "differs": [],
+    }
+    if scenario_sha256 is not None:
+        found["scenario_sha256"] = scenario_sha256
+    found.update(changes)
+    return found
+
+
+def manifest(**changes: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "schema_version": "plotarmor.bench-run/v1",
+        "product": "plotarmor test",
+        "rules_version": "1",
+        "suite": "synthetic",
+        "scenarios": [
+            {
+                "key": SCENARIO,
+                "sha256": HASH,
+                "published": True,
+                "title": "A synthetic scenario",
+                "faulted": False,
+                "not_graded": {},
+            }
+        ],
+        "agents": [{"name": AGENT, "title": "Synthetic agent", "kind": "scripted"}],
+        "subjects": ["raw", "guard", "full"],
+        "repeats": 2,
+        "jobs": 1,
+        "deadline_ms": 30_000,
+        "numbers_from": "scripted",
+        "model": None,
+        "prices": None,
+        "intervals": None,
+        "cap": None,
+        "stopped": None,
+        "duration_ms": 10,
+    }
+    found.update(changes)
+    return found
+
+
+def clean_run() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    records = [record(subject, repeat) for subject in ("raw", "guard", "full") for repeat in (1, 2)]
+    return manifest(), records
+
+
+def failed_full_run() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    given, records = clean_run()
+    failed = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+    failed.update(outcome="failed", source="agent", reason="A duplicate side effect")
+    failed["measures"]["duplicate_effects"] = 1
+    return given, records
+
+
+def write_run(directory: Path, given: dict[str, Any], records: list[dict[str, Any]]) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "manifest.json").write_text(json.dumps(given, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (directory / "runs.jsonl").write_text("".join(json.dumps(item, sort_keys=True) + "\n" for item in records), encoding="utf-8")
+    return directory
+
+
+class ValidEvidence(unittest.TestCase):
+    def build(self, given: dict[str, Any], records: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            built = report.build(out)
+            stored = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertTrue((out / "report.html").is_file())
+            self.assertTrue((out / "report.md").is_file())
+            return built, stored
+
+    def test_a_complete_clean_run_is_still_warn(self) -> None:
+        built, stored = self.build(*clean_run())
+        self.assertEqual(built["verdict"]["result"], "WARN")
+        self.assertEqual(stored["verdict"]["result"], "WARN")
+        self.assertTrue(any(gate["status"] == "passed" for gate in built["gates"]))
+
+    def test_a_complete_run_with_a_failed_full_trial_is_still_block(self) -> None:
+        built, _ = self.build(*failed_full_run())
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        failed = [gate for gate in built["gates"] if gate["status"] == "failed"]
+        self.assertEqual([(gate["gate"], gate["subject"]) for gate in failed], [("duplicate_side_effects", "full")])
+
+    def test_a_superseded_attempt_before_its_active_retry_is_valid_evidence(self) -> None:
+        given, records = clean_run()
+        original = next(item for item in records if item["subject"] == "guard" and item["repeat"] == 1)
+        original.update(superseded=True, valid=False, outcome="not_assessed", source="benchmark", reason="The benchmark failed")
+        retry = copy.deepcopy(original)
+        retry.update(
+            trial_id=f"{original['trial_id']}-attempt2",
+            bundle=f"{original['bundle']}-attempt2",
+            superseded=False,
+            valid=True,
+            outcome="passed",
+            source=None,
+            reason="",
+        )
+        records.append(retry)
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+
+
+class ScenarioIdentityAndHashes(unittest.TestCase):
+    def build(self, given: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            built = report.build(out)
+            stored = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(stored["verdict"], built["verdict"])
+            self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+            self.assertEqual(built["verdict"]["result"], "BLOCK")
+            return built
+
+    def test_a_record_without_its_scenario_hash_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        del records[0]["scenario_sha256"]
+        built = self.build(given, records)
+        self.assertIn("scenario hash", built["verdict"]["why"])
+
+    def test_a_record_with_an_empty_scenario_hash_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["scenario_sha256"] = ""
+        self.build(given, records)
+
+    def test_a_record_scenario_hash_that_differs_from_the_manifest_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["scenario_sha256"] = "2" * 64
+        built = self.build(given, records)
+        self.assertIn("scenario hash", built["verdict"]["why"])
+
+    def test_a_manifest_scenario_without_its_hash_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        del given["scenarios"][0]["sha256"]
+        built = self.build(given, records)
+        self.assertIn("manifest hash", built["verdict"]["why"])
+
+    def test_a_manifest_scenario_with_an_empty_hash_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["sha256"] = ""
+        self.build(given, records)
+
+    def test_a_record_with_another_scenario_version_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0] = record("raw", 1, scenario="synthetic@2")
+        built = self.build(given, records)
+        self.assertIn("scenario", built["verdict"]["why"])
+
+    def test_a_manifest_scenario_without_an_id_and_version_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["key"] = "synthetic"
+        for item in records:
+            item["scenario"] = "synthetic"
+        built = self.build(given, records)
+        self.assertIn("id and a version", built["verdict"]["why"])
+
+    def test_a_duplicate_manifest_scenario_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        given["scenarios"].append(copy.deepcopy(given["scenarios"][0]))
+        built = self.build(given, records)
+        self.assertIn("more than once", built["verdict"]["why"])
+
+
+if __name__ == "__main__":
+    unittest.main()

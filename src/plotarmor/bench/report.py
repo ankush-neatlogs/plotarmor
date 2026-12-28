@@ -25,8 +25,35 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import gates, html, metrics
+from plotarmor.bench.bundle import BundleError
 
 SCHEMA = "plotarmor.bench-report/v1"
+OUTCOMES = frozenset({"passed", "failed", "not_assessed", "inconclusive"})
+RECORD_FIELDS = (
+    "trial_id",
+    "bundle",
+    "scenario",
+    "scenario_title",
+    "agent",
+    "agent_title",
+    "subject",
+    "repeat",
+    "outcome",
+    "graders",
+    "source",
+    "reason",
+    "failed_rules",
+    "elapsed_ms",
+    "cost_microusd",
+    "valid",
+    "superseded",
+    "comparable",
+    "differs",
+    "measures",
+    "faulted",
+    "prices",
+)
+TEXT_FIELDS = ("trial_id", "bundle", "scenario", "scenario_title", "agent", "agent_title", "subject", "reason")
 SUBJECT_TITLES = {
     "raw": "Without PlotArmor",
     "observe": "Observe: recorded only",
@@ -53,9 +80,14 @@ def build(out: Path) -> dict[str, Any]:
     """Write every derived file of the run in `out` again, and return the report."""
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     records = read_records(out)
+    fatal, problems = _input_problems(manifest, records)
+    if fatal:
+        raise BundleError(f"{out} is not a valid benchmark report input: {'; '.join(fatal)}.")
     subjects = list(manifest["subjects"])
     measured = metrics.compute(records, subjects)
     judged = gates.apply(measured, records, subjects, manifest["suite"])
+    if problems:
+        judged = _not_assessed(judged, problems)
     failures = [
         {key: record[key] for key in ("trial_id", "bundle", "scenario", "agent", "subject", "repeat", "outcome", "source", "reason", "failed_rules", "superseded")}
         for record in records
@@ -78,8 +110,164 @@ def build(out: Path) -> dict[str, Any]:
     _write(out / "replay" / "index.json", _pretty(replay))
     _write(out / "report.json", _pretty(report))
     _write(out / "report.md", markdown(report))
-    _write(out / "report.html", html.render(report))
+    _write(out / "report.html", html.render(_renderable(report)))
     return report
+
+
+def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tuple[list[str], list[str]]:
+    fatal: list[str] = []
+    problems: list[str] = []
+    if not isinstance(manifest, Mapping):
+        return ["the manifest is not an object"], []
+    if not isinstance(manifest.get("suite"), str):
+        fatal.append("the manifest has no suite")
+    scenarios = manifest.get("scenarios")
+    if not isinstance(scenarios, list):
+        fatal.append("the manifest has no list of scenarios")
+        scenarios = []
+    agents = manifest.get("agents")
+    if not isinstance(agents, list):
+        fatal.append("the manifest has no list of agents")
+        agents = []
+    subjects = manifest.get("subjects")
+    if not isinstance(subjects, list):
+        fatal.append("the manifest has no list of subjects")
+        subjects = []
+    repeats = manifest.get("repeats")
+    if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
+        fatal.append("the manifest has no positive number of repeats")
+    scenario_hashes: dict[str, str | None] = {}
+    for index, scenario in enumerate(scenarios):
+        where = f"scenario {index + 1}"
+        if not isinstance(scenario, Mapping):
+            fatal.append(f"the manifest {where} is not an object")
+            continue
+        key = scenario.get("key")
+        if not isinstance(key, str):
+            fatal.append(f"the manifest {where} has no key")
+            continue
+        if key in scenario_hashes:
+            problems.append(f"the manifest lists scenario {key} more than once")
+        if _scenario_id_version(key) is None:
+            problems.append(f"scenario {key} does not name an id and a version")
+        sha = scenario.get("sha256")
+        if not isinstance(sha, str) or not sha.strip():
+            problems.append(f"scenario {key} has no manifest hash")
+            scenario_hashes[key] = None
+        else:
+            scenario_hashes[key] = sha
+        if not isinstance(scenario.get("title"), str):
+            fatal.append(f"scenario {key} has no title")
+        for name in ("published", "faulted"):
+            if name not in scenario:
+                fatal.append(f"scenario {key} has no {name}")
+    if scenarios and not scenario_hashes:
+        problems.append("the manifest lists no usable scenario")
+    agent_names: list[str] = []
+    for index, agent in enumerate(agents):
+        where = f"agent {index + 1}"
+        if not isinstance(agent, Mapping):
+            fatal.append(f"the manifest {where} is not an object")
+            continue
+        name = agent.get("name")
+        if not isinstance(name, str):
+            fatal.append(f"the manifest {where} has no name")
+            continue
+        if not isinstance(agent.get("title"), str):
+            fatal.append(f"agent {name} has no title")
+        if name in agent_names:
+            problems.append(f"the manifest lists agent {name} more than once")
+        else:
+            agent_names.append(name)
+    if not agent_names and not fatal:
+        problems.append("the manifest lists no agents")
+    subject_names: list[str] = []
+    for subject in subjects:
+        if not isinstance(subject, str):
+            fatal.append("a subject in the manifest is not a name")
+            continue
+        if subject in subject_names:
+            problems.append(f"the manifest lists subject {subject} more than once")
+        else:
+            subject_names.append(subject)
+    if not subject_names and not fatal:
+        problems.append("the manifest lists no subjects")
+    for index, record in enumerate(records):
+        where = f"record {index + 1}"
+        if not isinstance(record, Mapping):
+            fatal.append(f"the {where} is not an object")
+            continue
+        missing = [name for name in RECORD_FIELDS if name not in record]
+        if missing:
+            fatal.append(f"the {where} has no {', '.join(missing)}")
+            continue
+        wrong = [name for name in TEXT_FIELDS if not isinstance(record[name], str)]
+        if wrong:
+            fatal.append(f"the {where} has a field that is not text: {', '.join(wrong)}")
+            continue
+        if not isinstance(record["outcome"], str):
+            fatal.append(f"the {where} has no outcome")
+            continue
+        if record["outcome"] not in OUTCOMES:
+            problems.append(f"trial {record['trial_id']} has an unknown outcome {record['outcome']!r}")
+        if isinstance(record["repeat"], bool) or not isinstance(record["repeat"], int):
+            fatal.append(f"the {where} has no whole repeat number")
+            continue
+        for name in ("valid", "superseded", "comparable"):
+            if not isinstance(record[name], bool):
+                fatal.append(f"the {where} field {name} is not true or false")
+        if not isinstance(record["measures"], Mapping):
+            fatal.append(f"the {where} has no measures")
+        trial_id = record["trial_id"]
+        scenario_key = record["scenario"]
+        if scenario_key not in scenario_hashes:
+            problems.append(f"trial {trial_id} names scenario {scenario_key}, which is not in the manifest")
+        record_sha = record.get("scenario_sha256")
+        if not isinstance(record_sha, str) or not record_sha.strip():
+            problems.append(f"trial {trial_id} has no scenario hash")
+        elif scenario_key in scenario_hashes:
+            manifest_sha = scenario_hashes[scenario_key]
+            if manifest_sha is not None and record_sha != manifest_sha:
+                problems.append(f"the scenario hash of trial {trial_id} does not match the manifest")
+    return fatal, problems
+
+
+def _scenario_id_version(key: str) -> tuple[str, int] | None:
+    if key.count("@") != 1:
+        return None
+    name, version = key.split("@")
+    if not name or not version.isdigit():
+        return None
+    number = int(version)
+    if number < 1 or str(number) != version:
+        return None
+    return name, number
+
+
+def _not_assessed(judged: Mapping[str, Any], problems: Sequence[str]) -> dict[str, Any]:
+    reason = problems[0]
+    more = f" and {len(problems) - 1} more" if len(problems) > 1 else ""
+    why = f"the report input is not valid: {reason}{more}"
+    found = [{**gate, "status": "not_assessed", "why": why} if gate["status"] == "passed" else dict(gate) for gate in judged["gates"]]
+    absolute = [gate for gate in found if gate["kind"] == "absolute" and gate["status"] != "passed"]
+    relative = [gate for gate in found if gate["kind"] == "relative" and gate["status"] != "passed"]
+    verdict = "BLOCK" if absolute else "WARN" if relative else "PASS"
+    return {
+        "verdict": verdict,
+        "why": f"{gates._why(absolute, relative)} The report input is not valid: {reason}{more}.",
+        "gates": found,
+        "not_passed": [gate for gate in found if gate["status"] != "passed"],
+    }
+
+
+def _renderable(report: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy for the page, with a missing manifest hash shown as empty rather than raising."""
+    run = report["run"]
+    scenarios = run.get("scenarios", [])
+    if all(isinstance(scenario, Mapping) and isinstance(scenario.get("sha256"), str) for scenario in scenarios):
+        return dict(report)
+    fixed = [{**scenario, "sha256": ""} if isinstance(scenario, Mapping) and not isinstance(scenario.get("sha256"), str) else scenario for scenario in scenarios]
+    return {**report, "run": {**run, "scenarios": fixed}}
 
 
 def _row(record: Mapping[str, Any]) -> dict[str, Any]:
