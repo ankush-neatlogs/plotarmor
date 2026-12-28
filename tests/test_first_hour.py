@@ -1,0 +1,129 @@
+"""DOC-002: a new user follows the README and then the quickstart, word for word, in a clean folder.
+
+Every block of commands runs in a shell, every program is saved under the name that the page gives it,
+and every output that a page shows is compared with the real one. Only the clone comes from this
+checkout and not from GitHub: git is told so, and the command stays as it is.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
+SERVE = ".venv/bin/plotarmor serve"
+BLOCK = re.compile(r"(?P<before>[^\n]*)\n\n```(?P<kind>\w+)\n(?P<text>.*?)```", re.DOTALL)
+
+
+@unittest.skipUnless(shutil.which("uv") and shutil.which("git"), "needs uv and git, as the pages say")
+class FirstHourTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        origin = self.home / "github" / "plotarmor.git"
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout  # fmt: skip
+        for name in filter(None, listed.split("\0")):
+            if not name.startswith("web/") and (ROOT / name).is_file():
+                (origin / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, origin / name)
+        self.env = {name: value for name, value in os.environ.items() if name in ("PATH", "HOME", "TMPDIR", "LANG")}
+        self.env |= {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.file://{origin.parent}/.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/ankush-neatlogs/",
+        }
+        who = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+        for command in (["init", "-q"], ["add", "-A"], [*who, "commit", "-q", "-m", "clean"]):
+            subprocess.run(["git", *command], cwd=origin, check=True, env=self.env, capture_output=True)
+        self.folder = self.home / "user"
+        self.folder.mkdir()
+
+    def follow(self, page: str) -> int:
+        """Do what the page says. Returns how many blocks there were."""
+        text = (ROOT / page).read_text(encoding="utf-8")
+        blocks = list(BLOCK.finditer(text))
+        self.assertEqual(len(blocks), text.count("\n```") // 2, f"{page} has a block that this test does not see")
+        output = ""
+        for number, block in enumerate(blocks, 1):
+            with self.subTest(page, block=number):
+                kind, content = block["kind"], block["text"]
+                if kind == "sh":
+                    output = self.shell(content)
+                elif kind == "python":
+                    name = re.search(r"Save this as `([\w.]+)`", block["before"])
+                    if name:
+                        (self.folder / name[1]).write_text(content, encoding="utf-8")
+                    else:
+                        self.shell(f".venv/bin/python - <<'EOF'\n{content}EOF")
+                else:
+                    self.assertEqual(kind, "text")
+                    self.assertEqual(self.same_place(content), self.same_place(output))
+        return len(blocks)
+
+    def shell(self, commands: str) -> str:
+        """Run the lines in one shell. `cd` holds for the blocks after it, as in a terminal."""
+        served = [line for line in commands.splitlines() if line.startswith(SERVE)]
+        for line in served:
+            self.serve(line)
+            commands = commands.replace(line, "")
+        done = subprocess.run(
+            ["bash", "-e", "-c", f"{commands}\npwd > {self.home}/where"],
+            cwd=self.folder, env=self.env, capture_output=True, text=True, timeout=300,
+        )  # fmt: skip
+        self.assertEqual(done.returncode, 0, f"{commands}\n{done.stdout[-2000:]}\n{done.stderr[-2000:]}")
+        self.folder = Path((self.home / "where").read_text(encoding="utf-8").strip())
+        if ".venv/bin/python" in commands:
+            self.assertEqual(done.stderr, "", "a program of the page prints a warning")
+        return done.stdout
+
+    def serve(self, line: str) -> None:
+        """It runs until Ctrl-C. A test may only open a free port."""
+        process = subprocess.Popen(
+            ["bash", "-c", f"exec {line} --port 0"],
+            cwd=self.folder, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )  # fmt: skip
+        self.addCleanup(process.kill)
+        assert process.stdout is not None
+        self.assertIn("http://127.0.0.1:", process.stdout.readline())
+        process.send_signal(signal.SIGINT)
+        self.assertIn("Stopped", process.communicate(timeout=60)[0])
+
+    def same_place(self, text: str) -> str:
+        """The demo names a new directory each time."""
+        return re.sub(r"/\S*/plotarmor-demo-\w+", "DIR", text)
+
+    def test_the_readme(self) -> None:
+        self.assertGreaterEqual(self.follow("README.md"), 4)
+
+    def test_the_quickstart(self) -> None:
+        self.assertGreaterEqual(self.follow("docs/quickstart.md"), 7)
+        left = subprocess.run(
+            ["git", "status", "--short"], cwd=self.folder, env=self.env, capture_output=True, text=True, check=True
+        )
+        self.assertNotIn(".plotarmor", left.stdout)  # what an agent sent must not be committed by accident
+
+    def test_every_link_goes_somewhere(self) -> None:
+        for page in ("README.md", "docs/quickstart.md", "docs/wrapping-tools.md"):
+            text = (ROOT / page).read_text(encoding="utf-8")
+            for target, anchor in re.findall(r"\]\((?!https?:)([^)#]*)(?:#([^)]*))?\)", text):
+                file = (ROOT / page).parent / target if target else ROOT / page
+                with self.subTest(page, link=target, anchor=anchor):
+                    self.assertTrue(file.exists())
+                    if anchor:
+                        titles = re.findall(r"^#+ (.+)$", file.read_text(encoding="utf-8"), re.MULTILINE)
+                        ids = [re.sub(r"[^\w -]", "", title).lower().replace(" ", "-") for title in titles]
+                        self.assertIn(anchor, ids)
+
+
+if __name__ == "__main__":
+    unittest.main()
