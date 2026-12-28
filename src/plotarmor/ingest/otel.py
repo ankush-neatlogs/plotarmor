@@ -227,20 +227,58 @@ def _first_attr(attrs: dict[str, Any], *names: str) -> tuple[str | None, Any]:
     return None, None
 
 
-def _payload_marked(attrs: dict[str, Any], names: tuple[str, ...]) -> bool:
-    for name in names:
-        if name not in attrs:
-            continue
-        value = attrs[name]
-        if contains_clipped_marker(value):
-            return True
-        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
-            try:
-                if contains_clipped_marker(loads(value)):
-                    return True
-            except ContractError:
-                pass  # The payload parser reports invalid JSON on the selected span.
+def _alias_marked(value: Any) -> bool:
+    if contains_clipped_marker(value):
+        return True
+    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+        try:
+            return contains_clipped_marker(loads(value))
+        except ContractError:
+            return False
     return False
+
+
+def _alias_value(value: Any) -> Any:
+    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+        try:
+            return loads(value)
+        except ContractError:
+            return value
+    return value
+
+
+@dataclass(slots=True)
+class _ToolPayload:
+    key: str | None = None
+    raw: Any = None
+    present: bool = False
+    marked: bool = False
+    conflict: bool = False
+    keys: tuple[str, ...] = ()
+
+
+def _normalize_tool_payload(attrs: dict[str, Any], names: tuple[str, ...]) -> _ToolPayload:
+    keys = tuple(name for name in names if name in attrs)
+    if not keys:
+        return _ToolPayload()
+    first = keys[0]
+    signature = content_signature(_alias_value(attrs[first]))
+    marked = False
+    conflict = False
+    for name in keys:
+        value = attrs[name]
+        if _alias_marked(value):
+            marked = True
+        if content_signature(_alias_value(value)) != signature:
+            conflict = True
+    return _ToolPayload(
+        key=first,
+        raw=attrs[first],
+        present=True,
+        marked=marked,
+        conflict=conflict,
+        keys=keys,
+    )
 
 
 def _event_attrs(event: Any, ref: Ref, col: Collector) -> dict[str, Any]:
@@ -269,20 +307,22 @@ class _SpanEntry:
     start_ms: int | None = None
     end_ms: int | None = None
     clipped: bool = False
+    arguments: _ToolPayload = field(default_factory=_ToolPayload)
+    result: _ToolPayload = field(default_factory=_ToolPayload)
+
+    def ambiguous(self) -> bool:
+        return self.kind == "tool" and (self.arguments.conflict or self.result.conflict)
 
     def clipped_payloads(self) -> tuple[bool, bool]:
-        # Check every supported alias, both as raw text and as parsed JSON.
+        # Selection and import use the same normalized payloads.
         if self.clipped:
             return True, True
-        return (
-            _payload_marked(self.attrs, _ARGUMENT_KEYS),
-            _payload_marked(self.attrs, _RESULT_KEYS),
-        )
+        return self.arguments.marked, self.result.marked
 
-    def copy_order(self) -> tuple[bool, int, str]:
-        # Keep the less complete evidence with its own source, never a flag from a different copy.
+    def copy_order(self) -> tuple[bool, bool, int, str]:
+        # Keep a non-ambiguous copy with the less complete evidence and its own source.
         args, result = self.clipped_payloads()
-        return not self.clipped, -(int(args) + int(result)), self.signature
+        return self.ambiguous(), not self.clipped, -(int(args) + int(result)), self.signature
 
 
 def _time_field(span: dict[str, Any], names: tuple[str, ...], ref: Ref, col: Collector) -> int | None:
@@ -724,6 +764,22 @@ def read_otel(source: SourceText, context: Any) -> Collector:
     for _, entry in selected:
         entry.attrs = _attributes(entry.span.get("attributes"), entry.ref, col)
         entry.clipped = _clipped_flag(entry.attrs)
+        _, operation_raw = _first_attr(
+            entry.attrs, "gen_ai.operation.name", "gen_ai.operation"
+        )
+        operation = operation_raw.lower() if isinstance(operation_raw, str) else None
+        entry.kind = _classify(entry.attrs, operation)
+        entry.arguments = _normalize_tool_payload(entry.attrs, _ARGUMENT_KEYS)
+        entry.result = _normalize_tool_payload(entry.attrs, _RESULT_KEYS)
+        if entry.kind == "tool":
+            for field_name, payload in (("arguments", entry.arguments), ("result", entry.result)):
+                if payload.conflict:
+                    aliases = ", ".join(payload.keys)
+                    col.problem(
+                        "conflicting_tool_payload",
+                        f"tool {field_name} aliases disagree ({aliases}); span is not imported",
+                        entry.ref.with_path(field_name),
+                    )
         if entry.span_id is not None:
             identity: Any = ("id", entry.trace_id or "", entry.span_id)
         else:
@@ -735,9 +791,12 @@ def read_otel(source: SourceText, context: Any) -> Collector:
         if len(group) > 1:
             group.sort(key=_SpanEntry.copy_order)
         first = group[0]
+        if first.ambiguous():
+            continue
         if len(group) > 1:
-            needed_args = any(item.clipped_payloads()[0] for item in group)
-            needed_result = any(item.clipped_payloads()[1] for item in group)
+            usable = [item for item in group if not item.ambiguous()]
+            needed_args = any(item.clipped_payloads()[0] for item in usable)
+            needed_result = any(item.clipped_payloads()[1] for item in usable)
             kept_args, kept_result = first.clipped_payloads()
             if (needed_args and not kept_args) or (needed_result and not kept_result):
                 for item in group:
@@ -864,20 +923,20 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
     tool = _nonempty_str(attrs.get("gen_ai.tool.name")) or _nonempty_str(
         attrs.get("gen_ai.tool.call.name")
     )
-    args_key, args_raw = _first_attr(attrs, *_ARGUMENT_KEYS)
-    arguments_present = args_key is not None
+    args_payload = entry.arguments
+    arguments_present = args_payload.present
     arguments: Any = None
-    arguments_clipped = entry.clipped
+    arguments_clipped = entry.clipped or args_payload.marked
     if arguments_present:
-        arguments = _parse_embedded_field(args_raw, args_key or "arguments", entry.ref, col)
-        if contains_clipped_marker(args_raw) or contains_clipped_marker(arguments):
-            arguments_clipped = True
-            if not entry.clipped:
-                col.problem(
-                    "clipped_value",
-                    "tool arguments contain a clipping marker",
-                    entry.ref.with_path("arguments"),
-                )
+        arguments = _parse_embedded_field(
+            args_payload.raw, args_payload.key or "arguments", entry.ref, col
+        )
+        if args_payload.marked and not entry.clipped:
+            col.problem(
+                "clipped_value",
+                "tool arguments contain a clipping marker",
+                entry.ref.with_path("arguments"),
+            )
     call_id_key, call_id_raw = _first_attr(attrs, "gen_ai.tool.call.id")
     raw_call_id = _nonempty_str(call_id_raw) if isinstance(call_id_raw, str) else None
     del call_id_key
@@ -911,7 +970,8 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
         )
         return
     span_status_error, span_status_ok, status_message = _status_info(entry.span)
-    result_key_name, result_raw = _first_attr(attrs, *_RESULT_KEYS)
+    result_payload = entry.result
+    result_key_name = result_payload.key
     failed, error_code, error_message, exception_found = _error_from_span(
         entry, span_status_error, status_message, col
     )
@@ -946,16 +1006,16 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
                 entry.ref,
             )
             return
-        result_value = _parse_embedded_field(result_raw, result_key_name or "result", entry.ref, col)
-        result_clipped = entry.clipped
-        if contains_clipped_marker(result_raw) or contains_clipped_marker(result_value):
-            result_clipped = True
-            if not entry.clipped:
-                col.problem(
-                    "clipped_value",
-                    "tool result contains a clipping marker",
-                    entry.ref.with_path("result"),
-                )
+        result_value = _parse_embedded_field(
+            result_payload.raw, result_key_name or "result", entry.ref, col
+        )
+        result_clipped = entry.clipped or result_payload.marked
+        if result_payload.marked and not entry.clipped:
+            col.problem(
+                "clipped_value",
+                "tool result contains a clipping marker",
+                entry.ref.with_path("result"),
+            )
         col.results.append(
             RawResult(
                 call_key=entry.span_key,

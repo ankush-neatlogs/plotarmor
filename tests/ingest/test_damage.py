@@ -619,6 +619,102 @@ class MissingAndDamageTest(unittest.TestCase):
                     self.assertEqual(reply.body.result.state, PayloadState.CLIPPED)
                     self.assertEqual(reply.source_ref.sha256, digest)
 
+    def test_conflicting_alias_copy_does_not_replace_the_clipped_copy(self) -> None:
+        marker_cases = ('{"z":"[clipped]"}', r'{"z":"\u005bclipped]"}')
+        cases = []
+        for marker in marker_cases:
+            cases.append(("arguments", "gen_ai.tool.arguments", marker))
+            for alias in ("gen_ai.tool.result", "gen_ai.tool.call.output", "gen_ai.tool.output"):
+                cases.append(("result", alias, marker))
+        self.assertEqual(len(cases), 8)
+        for field, alias, marker in cases:
+            conflict = tool_span("s", extra=[attr(alias, marker)])
+            clipped = tool_span("s", arguments=marker) if field == "arguments" else tool_span("s", result=marker)
+            digest = hashlib.sha256(json.dumps(clipped).encode()).hexdigest()
+            for spans in ([conflict, clipped], [clipped, conflict]):
+                with self.subTest(field=field, alias=alias, marker=marker, first=spans[0] is conflict):
+                    result = read(otel(spans), context("conflict.json"))
+                    self.assertIn("conflicting_tool_payload", codes(result))
+                    self.assertIn("conflicting_duplicate_span", codes(result))
+                    self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
+                    _, call, reply = result.events
+                    self.assertEqual(call.source_ref.sha256, digest)
+                    self.assertEqual(reply.source_ref.sha256, digest)
+                    if field == "arguments":
+                        self.assertEqual(call.body.arguments.state, PayloadState.CLIPPED)
+                        self.assertFalse(call.body.arguments.has())
+                    else:
+                        self.assertEqual(reply.body.result.state, PayloadState.CLIPPED)
+                        self.assertFalse(reply.body.result.has())
+
+    def test_otel_conflicting_tool_aliases_refuse_the_span(self) -> None:
+        marker = '{"z":"[clipped]"}'
+        cases = [
+            ("arguments", tool_span("s", extra=[attr("gen_ai.tool.arguments", marker)])),
+            ("result", tool_span("s", extra=[attr("gen_ai.tool.result", marker)])),
+            (
+                "arguments",
+                tool_span("s", extra=[attr("gen_ai.tool.arguments", '{"order":"other"}')]),
+            ),
+            (
+                "result",
+                tool_span("s", extra=[attr("gen_ai.tool.output", '{"ok":false}')]),
+            ),
+        ]
+        for field, item in cases:
+            with self.subTest(field=field, attrs=item["attributes"]):
+                result = read(otel([item]), context("ambiguous.json"))
+                problems = [problem for problem in result.problems if problem.code == "conflicting_tool_payload"]
+                self.assertEqual(len(problems), 1)
+                self.assertIn(field, problems[0].place.path)
+                self.assertEqual(result.events, ())
+
+    def test_otel_equal_payload_aliases_import_once_with_their_state(self) -> None:
+        marker = '{"z":"[clipped]"}'
+        cases = (
+            (marker, PayloadState.CLIPPED),
+            ('{"ok":true}', PayloadState.COMPLETE),
+        )
+        for raw, state in cases:
+            with self.subTest(raw=raw):
+                item = tool_span("s", result=raw, extra=[attr("gen_ai.tool.result", raw)])
+                result = read(otel([item]), context("equal.json"))
+                self.assertNotIn("conflicting_tool_payload", codes(result))
+                self.assertEqual(kinds(result), ["run_started", "tool_call", "tool_result"])
+                reply = result.events[2]
+                self.assertEqual(reply.body.result.state, state)
+                if state is PayloadState.CLIPPED:
+                    self.assertFalse(reply.body.result.has())
+                    self.assertIn("clipped_value", codes(result))
+        formatted = tool_span("s", result='{"a":1}', extra=[attr("gen_ai.tool.result", '{ "a": 1 }')])
+        result = read(otel([formatted]), context("equal.json"))
+        self.assertNotIn("conflicting_tool_payload", codes(result))
+        self.assertEqual(result.events[2].body.result.value, {"a": 1})
+
+    def test_otel_supported_payload_aliases_import_with_their_state(self) -> None:
+        marker = '{"z":"[clipped]"}'
+        for alias in ("gen_ai.tool.call.arguments", "gen_ai.tool.arguments"):
+            with self.subTest(alias=alias):
+                item = tool_span("s1", arguments=None, extra=[attr(alias, marker)])
+                result = read(otel([item]), context("arguments.json"))
+                self.assertNotIn("conflicting_tool_payload", codes(result))
+                call = next(event.body for event in result.events if isinstance(event.body, ToolCall))
+                self.assertEqual(call.arguments.state, PayloadState.CLIPPED)
+                self.assertFalse(call.arguments.has())
+        for alias in (
+            "gen_ai.tool.call.result",
+            "gen_ai.tool.result",
+            "gen_ai.tool.call.output",
+            "gen_ai.tool.output",
+        ):
+            with self.subTest(alias=alias):
+                item = tool_span("s1", result=None, extra=[attr(alias, marker)])
+                result = read(otel([item]), context("result.json"))
+                self.assertNotIn("conflicting_tool_payload", codes(result))
+                reply = next(event.body for event in result.events if isinstance(event.body, ToolResult))
+                self.assertEqual(reply.result.state, PayloadState.CLIPPED)
+                self.assertFalse(reply.result.has())
+
     def test_duplicate_spans_with_disjoint_clipped_payloads_are_refused(self) -> None:
         args_clipped = tool_span("s1", arguments='{"z":"[clipped]"}')
         result_clipped = tool_span("s1", result='{"z":"[clipped]"}')

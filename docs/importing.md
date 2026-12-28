@@ -140,8 +140,11 @@ Codes include:
 - `clipped_value`: the source has a clipping marker or a clipped flag. The payload state is
   `clipped`, the visible value stays, and the problem marks the place. If copies of a call or
   result disagree about clipping, the importer reports a conflict and keeps the clipped copy.
-  For duplicate OTLP spans, it checks the span flags and tool payload markers before it selects a
-  copy. The source reference identifies the selected copy.
+  For duplicate OTLP spans, it checks the span flags and all supported tool payload aliases before it
+  selects a copy. The source reference identifies the selected copy.
+- `conflicting_tool_payload`: an OTLP tool span has two supported aliases for its arguments or
+  result that disagree. The span is not imported. Another copy without the conflict can still be
+  imported.
 - `redacted_value`: a payload holds a `[redacted]` placeholder. The payload state is `redacted`,
   the named fields are not whole, and the problem marks the place.
 - `conflicting_message`, `conflicting_final_message`, `conflicting_usage`,
@@ -163,7 +166,9 @@ Codes include:
 - `invalid_request`, `invalid_requests`: a request item is malformed. A requests record with only
   invalid items stays unknown, not empty.
 - `duplicate_span`, `duplicate_call`, `duplicate_result`, `duplicate_record`: an equal repeated
-  part is kept once. Conflicting duplicate spans keep a deterministic first copy.
+  part is kept once. Conflicting duplicate spans keep a deterministic copy. If duplicate OTLP copies
+  have clipped evidence in different tool payloads, no copy is imported. Each copy gets
+  `conflicting_duplicate_span`.
 - `clock_backwards`: a clock runs backwards. The call stays before its result, and the event time
   stays visibly flagged.
 - `unknown_span`: a span has no GenAI operation or attributes and is not imported.
