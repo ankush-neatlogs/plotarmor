@@ -36,7 +36,14 @@ Rates and differences of rates are shares: 0.02 is 2 points. A ratio is 1.0 for 
 
 `gate` answers `met`, `not met` or `cannot tell`. "Shown to be worse" in [benchmark.md](benchmark.md) is `not met`. A refused comparison can be passed to `gate` as it is, and cannot tell. Only `met` is true, and a refusal is false.
 
-`minimum_scenarios` is 6 unless the caller raises it. The benchmark passes the minimum that its own rules name. It cannot be lowered.
+`minimum_scenarios` is 6 unless the caller raises it. It cannot be lowered. The first suite of the benchmark passes 18.
+
+What a reader of a gate must know:
+
+- **Rare harm in scenarios that differ very strongly.** With harm in 5% of runs and 70% of the variance between scenarios, the interval held the truth only 89 to 90 times in 100 in the reviewer's own runs, not 95. A gate on such a measure is a little too sure.
+- **The p-value needs signs that are independent and equally likely.** It asks whether each scenario's difference is as likely to be above zero as below, each scenario by itself. Scenarios that share a cause, such as one fault used in several of them, make it too small.
+- **A ratio is the ratio of a typical scenario, not of the two bills.** A cheap scenario counts as much as a dear one. The ratio of the totals is `candidate / baseline` of the result, without an interval.
+- **A measure without any spread cannot tell.** That is decided: 100% on both sides in every scenario is stated as what was seen, and its gate stays "cannot tell".
 
 ## The scenario is the unit
 
@@ -56,7 +63,7 @@ The percentile bootstrap of the first version is gone. In its review the interva
 
 ## The p-value
 
-If the candidate changed nothing, a scenario's value is as likely to be above zero as below. The p-value is the share of all sign patterns of the scenarios whose mean is at least as far from zero as the observed one. Up to 30 scenarios every pattern is counted. Above that, 20000 patterns are drawn with the seed that the result names. Patterns whose sums differ by less than a billionth of the largest possible sum are a tie.
+If the candidate changed nothing, a scenario's value is as likely to be above zero as below. The p-value is the share of all sign patterns of the scenarios whose mean is at least as far from zero as the observed one. Up to 30 scenarios with a value other than zero every pattern is counted. A scenario with a value of zero is the same under both signs and is left out. Above 30, 20000 patterns are drawn with the seed that the result names. Patterns whose sums differ by less than a billionth of the largest possible sum are a tie.
 
 The p-value assumes less than the interval. So the interval is made to hold "no change" whenever the p-value is not below 5%. The reverse can happen: a p-value below 5% with an interval that still holds no change, when one scenario is far from the others. The gate goes by the interval.
 
@@ -73,6 +80,8 @@ Some harm, in a few scenarios:
 No harm:
 
 > 0 of 90 trials in 18 scenarios. This does not show that it never happens. With 95% confidence the true rate is below 3.3% if all trials are independent, and below 15.3% if trials of one scenario always end alike. The truth is between the two. More repeats move only the first number; more scenarios move both.
+
+Below `minimum_scenarios`, or if not every scenario was run by the same agents, there is only the count, also for a count of zero.
 
 A count of zero has no interval around zero. It has an upper bound: the largest rate at which seeing nothing still has a chance of 5%. How much the trials of one scenario resemble each other cannot be learned from a side on which nothing happened, so both ends are given. With 18 scenarios the cautious bound is 15.3%, with 30 it is 9.5%, and with 60 it is 4.9%. In the simulation below, a rate with the bound for independent trials held the truth as few as 73 times in 100, and with the cautious one at least 96.
 
@@ -96,7 +105,7 @@ For these two sides the difference is -13.3 points, with an interval from -24.8 
 | `too_few_scenarios` | Fewer than 6 scenarios, or than the caller's minimum | The count |
 | `missing_pairs` | A run has no partner on the other side | The keys, in `missing` |
 | `uneven_agents` | Not every scenario was run by the same agents | Each agent alone, with `by_agent` |
-| `no_spread` | Every scenario gives the same value, up to rounding | The value, as what was seen |
+| `no_spread` | Every scenario gives the same value, up to rounding | The value, as what was seen: the ratio itself for a ratio |
 | `not_positive` | A ratio to or from a scenario whose mean is zero | The difference |
 
 `no_spread` is the one to expect. If success is 100% on both sides in every scenario, or a scripted agent costs the same with and without PlotArmor, there is nothing to make an interval from, and the gate cannot tell. The sentence gives the value.

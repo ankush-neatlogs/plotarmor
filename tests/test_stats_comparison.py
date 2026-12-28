@@ -327,6 +327,11 @@ class RatioTest(unittest.TestCase):
         result = paired_ratio(before, after)
         assert isinstance(result, NotEnoughData)
         self.assertEqual(result.reason, RefusalReason.NO_SPREAD)
+        self.assertIn("All 8 scenarios give the same value, 2, for candidate divided by baseline", result.detail)
+        self.assertNotIn("0.693", result.detail)
+        third = paired_ratio(runs([[3.0]] * 6), runs([[1.0]] * 6))
+        assert isinstance(third, NotEnoughData)
+        self.assertIn("the same value, 0.333333,", third.detail)
 
 
 class VarianceTest(unittest.TestCase):

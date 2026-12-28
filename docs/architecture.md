@@ -219,7 +219,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `sandbox/` | Fake systems, one `ToolPack` per file | `PACKS` | Tool packs |
 | `models/`, `reference/` | Model client with record and replay. The support agent | | Models |
 | `agents/` | `AgentAdapter`s, and one run of an agent in a sandbox | `run_trial(...)` | Agents |
-| `stats/` | Intervals, bootstrap, comparisons | | Statistics |
+| `stats/` | Intervals, comparisons over scenarios, gates, refusals | | Statistics |
 | `toolcert/` | Calls the tools through the recorder of `runtime/` and checks what they declare | `certify(tool, ...)`, `assess(events)` | ToolCert |
 | `chaosbench/`, `stability/` | Repeats runs with and without faults, and measures them | `run_chaos`, `run_stability` | Reliability |
 | `receipts/`, `judge/` | Claims from the final message, matched to records. The model call | `check_message` | Receipts |

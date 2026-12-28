@@ -140,7 +140,7 @@ def paired_ratio(
         )
     logs = [math.log(new) - math.log(old) for old, new in zip(before, after, strict=True)]
     measure = "candidate divided by baseline, geometric mean over scenarios"
-    result = _comparison(measure, paired[0], before, after, logs, ROUNDING, confidence)
+    result = _comparison(measure, paired[0], before, after, logs, ROUNDING, confidence, math.exp)
     if isinstance(result, NotEnoughData):
         return result
     on_log = result.interval
@@ -255,14 +255,15 @@ def _comparison(
     values: Sequence[float],
     rounding: float,
     confidence: float,
+    shown: Callable[[float], float] = float,
 ) -> Comparison | NotEnoughData:
-    """Make the interval and the p-value from one value for each scenario."""
+    """Make the interval and the p-value from one value for each scenario. `shown` turns a value into what is reported."""
 
     count = len(values)
     if max(values) - min(values) <= rounding:
         return NotEnoughData(
             RefusalReason.NO_SPREAD,
-            f"All {count} scenarios give the same value, {_mean(values):.6g}, for {measure}. With no spread between "
+            f"All {count} scenarios give the same value, {shown(_mean(values)):.6g}, for {measure}. With no spread between "
             "scenarios there is nothing to make an interval from. State the value as what was seen, not as a result.",
             available=count,
         )

@@ -109,11 +109,26 @@ class EventRateTest(unittest.TestCase):
         self.assertLess(many.bound_if_independent, few.bound_if_independent / 9)
         self.assertLess(more_scenarios.upper, few.upper * 0.6)
 
-    def test_zero_in_one_scenario_says_almost_nothing(self) -> None:
-        result = event_rate(runs([[0] * 30]))
-        assert isinstance(result, EventRate)
-        self.assertAlmostEqual(result.upper, 0.95)
-        self.assertIn("in 1 scenario.", result.sentence)
+    def test_a_count_of_zero_or_of_all_below_the_minimum_of_scenarios_is_only_a_count(self) -> None:
+        for table, minimum, observed, needed in (
+            ([[0] * 5] * 18, 20, 0, 2),
+            ([[1] * 5] * 18, 20, 90, 2),
+            ([[0] * 30], 6, 0, 5),
+            ([[1] * 30] * 5, 6, 150, 1),
+        ):
+            result = event_rate(runs(table), minimum_scenarios=minimum)
+            assert isinstance(result, NotEnoughData)
+            self.assertEqual(
+                (result.reason, result.number_needed, result.observed),
+                (RefusalReason.TOO_FEW_SCENARIOS, needed, observed),
+            )
+        self.assertIn("0 of 90 trials. Show the count.", event_rate(runs(NO_HARM), minimum_scenarios=20).detail)  # type: ignore[union-attr]
+        self.assertIsInstance(event_rate(runs(NO_HARM), minimum_scenarios=18), EventRate)
+
+    def test_a_count_of_zero_with_different_agents_in_the_scenarios_is_refused(self) -> None:
+        result = event_rate(runs(NO_HARM, ("a", "b"))[:-5])
+        assert isinstance(result, NotEnoughData)
+        self.assertEqual((result.reason, result.observed), (RefusalReason.UNEVEN_AGENTS, 0))
 
     def test_every_trial_is_the_mirror_of_none(self) -> None:
         result = event_rate(runs([[1] * 5] * 18))
@@ -151,6 +166,14 @@ class EventRateTest(unittest.TestCase):
         self.assertAlmostEqual(result.lower, independent.lower)
         self.assertAlmostEqual(result.upper, independent.upper)
         self.assertIn("Wilson", result.method)
+        self.assertEqual(
+            result.sentence,
+            "6 of 18 trials, in 6 of 6 scenarios. The rate over the scenarios is 33.3%, and its 95% interval is 16.3% "
+            "to 56.3%. Every scenario gave the same rate, so the interval is made from the trials, as if they were "
+            "independent.",
+        )
+        self.assertNotIn("made from the scenarios", result.sentence)
+        self.assertIn("made from the scenarios, not from the trials", event_rate(runs(HARM)).sentence)  # type: ignore[union-attr]
 
     def test_few_scenarios_with_some_events_give_a_count(self) -> None:
         result = event_rate(runs(HARM[:5]))

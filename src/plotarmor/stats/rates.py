@@ -32,6 +32,8 @@ from ._base import (
     _wilson,
 )
 
+_OVER_TRIALS = "Wilson score interval over the trials, because every scenario gave the same rate"
+
 
 @dataclass(frozen=True, slots=True)
 class Proportion:
@@ -73,11 +75,16 @@ class EventRate:
         level = f"{self.confidence:.0%}"
         where = f"{self.scenarios} scenario{'' if self.scenarios == 1 else 's'}"
         if self.bound_if_independent is None:
+            made = (
+                "Every scenario gave the same rate, so the interval is made from the trials, as if they were independent."
+                if self.method == _OVER_TRIALS
+                else "Trials of one scenario resemble each other, so the interval is made from the scenarios, not "
+                "from the trials."
+            )
             return (
                 f"{self.events} of {self.trials} trials, in {self.scenarios_with_events} of {where}. The rate over "
                 f"the scenarios is {_percent(self.rate)}, and its {level} interval is {_percent(self.lower)} to "
-                f"{_percent(self.upper)}. Trials of one scenario resemble each other, so the interval is made from "
-                "the scenarios, not from the trials."
+                f"{_percent(self.upper)}. {made}"
             )
         if self.events == 0:
             never, side, cautious = "never", "below", self.upper
@@ -134,6 +141,7 @@ def event_rate(
     Each value is 1.0 if the event happened in the run and 0.0 if not. A count of zero gets no
     interval around zero but an upper bound, in two forms, because how much the trials of a
     scenario resemble each other cannot be learned from a side on which nothing happened.
+    Below `minimum_scenarios` there is a count and nothing else, also for a count of zero.
     """
 
     _confidence(confidence)
@@ -148,6 +156,9 @@ def event_rate(
     hit = sum(1 for agents in cells.values() if any(value for found in agents.values() for value in found))
     if trials < MINIMUM_RUNS:
         return _too_few_runs(trials, MINIMUM_RUNS, events)
+    refusal = _uneven_or_few(cells, minimum_scenarios, f"{events} of {trials} trials. Show the count. ")
+    if refusal is not None:
+        return NotEnoughData(refusal.reason, refusal.detail, refusal.number_needed, refusal.available, events)
     if events in (0, trials):
         independent = -math.expm1(math.log1p(-confidence) / trials)
         alike = -math.expm1(math.log1p(-confidence) / scenarios)
@@ -155,15 +166,12 @@ def event_rate(
         if events == 0:
             return EventRate(0, trials, scenarios, 0, 0.0, 0.0, alike, confidence, independent, method)
         return EventRate(events, trials, scenarios, hit, 1.0, 1 - alike, 1.0, confidence, 1 - independent, method)
-    refusal = _uneven_or_few(cells, minimum_scenarios, f"{events} of {trials} trials. Show the count. ")
-    if refusal is not None:
-        return NotEnoughData(refusal.reason, refusal.detail, refusal.number_needed, refusal.available, events)
     rates = _scenario_means(cells)
     rate = _mean(rates)
     if max(rates) - min(rates) <= ROUNDING:
         # Scenarios that agree this well show no sign that their trials resemble each other.
         lower, upper = _wilson(rate * trials, float(trials), NormalDist().inv_cdf((1 + confidence) / 2))
-        method = "Wilson score interval over the trials, because every scenario gave the same rate"
+        method = _OVER_TRIALS
     else:
         lower, upper = _interval_over_scenarios(rates, confidence)
         lower, upper = max(0.0, lower), min(1.0, upper)
