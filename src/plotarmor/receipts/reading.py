@@ -158,7 +158,7 @@ class _Form(StrEnum):
     REQUESTED = "requested"
 
 
-_ADVERB = "(?:just|now|also|already|successfully|gladly|happily|personally)"
+_ADVERB = "(?:just|now|also|successfully|gladly|happily|personally)"
 _HAVE = "(?:have|has|had)"
 _BE = "(?:is|are|was|were|(?:have|has) been)"
 _NOT = (
@@ -213,7 +213,7 @@ def _compile_json(rule_json: str) -> _Compiled:
     forms = {
         _Form.DONE: (
             f"{active}{done}(?: you)?(?: {thing})?{ending}",
-            f"{what}{more} {_BE} (?:{_ADVERB} )*{done}{ending}",
+            "(?!)" if r.active_only else f"{what}{more} {_BE} (?:{_ADVERB} )*{done}{ending}",
             f"{value}{more} {done}{ending}",
             f"{active}{made} (?:you )?(?:{noun}|{many}){ending}",
             f"(?:{noun}|{many}) (?:(?:{_BE}|{_HAVE}) (?:{_ADVERB} )*)?{states}{ending}",
@@ -566,6 +566,10 @@ _DOUBTS = {
         "if unless once when whenever until provided assuming should could would may might can will shall"
         " going want wish like please maybe perhaps possibly probably likely pending scheduled soon shortly later"
         " tomorrow being requested request started eligible expect expected hope plan able test example sample"
+    ),
+    # The records hold what this run did. They cannot settle what was so before it.
+    "It may speak of the time before this run.": (
+        "already earlier previously before beforehand ago last yesterday since originally"
     ),
     "It repeats what somebody else said.": (
         "said says wrote told mentioned asked asks claims claimed according colleague heard reported"

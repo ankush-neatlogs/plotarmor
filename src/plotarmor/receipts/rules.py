@@ -29,6 +29,9 @@ class ClaimRule(Record):
     A sentence is read only if every word in it is known, so a rule needs no list of exceptions. A
     type without words is left to the judge.
 
+    `active_only` is for something that often happened before the run. "You were charged $25" may be
+    history, which the records of this run cannot settle, so only "I charged" is read.
+
     High risk means: the claim is always required, the judge may not read it, and it is proven only
     if the message names every field of the type.
     """
@@ -43,6 +46,7 @@ class ClaimRule(Record):
     base: tuple[str, ...] = ()
     make: tuple[str, ...] = ()
     things: tuple[str, ...] = ()
+    active_only: bool = False
     high_risk: bool = False
 
     @property
@@ -119,6 +123,7 @@ CHARGE = ClaimRule(
     done=("charged",),
     base=("charge",),
     things=("order", "card"),
+    active_only=True,
 )
 EMAIL = ClaimRule(
     ClaimType("email_sent", "An email was sent.", "send_email", ("to",)),

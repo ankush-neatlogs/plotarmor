@@ -129,6 +129,7 @@ class RulesTest(unittest.TestCase):
             "I refunded $50 for order-7 by mistake.", "I have not refunded order-7 and closed ticket-7.",
             "I refunded $50 in total for order-7 and order-8.", "I refunded order-7 twice.",
             "Refunds of $20 were issued for order-7.", "You refunded order-7.", "Hello Refund completed!",
+            "Order-7 has already been refunded $50.", "You were charged $50 for order-7.",
             "I pretended to refund $50 for order-7.", "❌ Refund of $50 for order-7 completed",
         ]:  # fmt: skip
             with self.subTest(text):
