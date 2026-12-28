@@ -1,0 +1,229 @@
+{
+  "format": "custom",
+  "events": [
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 1,
+      "at_ms": 1700000000000,
+      "body": {
+        "context": {
+          "org_id": "org-demo",
+          "project_id": "project-demo",
+          "run_id": "run-1",
+          "agent": {
+            "name": "synthetic-support",
+            "version": "1.0",
+            "model": null,
+            "provider": null,
+            "prompt_sha256": null,
+            "config_sha256": null
+          },
+          "plane": "production",
+          "mode": "observe",
+          "task_id": null,
+          "parent_run_id": null,
+          "root_run_id": null,
+          "requests": [
+            {
+              "id": "req-c",
+              "source": "ops",
+              "tool": "refund",
+              "fields": {
+                "order": "o10"
+              },
+              "count": 1
+            }
+          ],
+          "certificate_id": null,
+          "synthetic": false
+        },
+        "tools": [
+          {
+            "name": "refund",
+            "version": "unknown",
+            "input_schema": {
+              "type": "object"
+            },
+            "side_effect": "unknown",
+            "output_schema": null,
+            "timeout_ms": null,
+            "permissions": [],
+            "identity_fields": [],
+            "content_fields": [],
+            "idempotency": "unknown",
+            "key_argument": null,
+            "effect_id_field": null,
+            "read_back": null,
+            "errors": {},
+            "on_shield_failure": "refuse",
+            "pagination": null,
+            "redact": [],
+            "not_applicable": {}
+          }
+        ],
+        "kind": "run_started"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 2,
+      "at_ms": 1700000000000,
+      "body": {
+        "usage_id": "usage-8be9dfa43b4316cd",
+        "model": "gpt-custom",
+        "input_tokens": 7,
+        "output_tokens": 2,
+        "cached_input_tokens": null,
+        "cost_microusd": null,
+        "chose": [
+          "m1"
+        ],
+        "kind": "model_usage"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 3,
+      "at_ms": 1700000000000,
+      "body": {
+        "call_id": "k1",
+        "tool": "refund",
+        "tool_version": "v2",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o10"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": "ik-1",
+        "model_call_id": "m1",
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 4,
+      "at_ms": 1700000000300,
+      "body": {
+        "call_id": "k1",
+        "status": "ok",
+        "duration_ms": 300,
+        "result": {
+          "state": "complete",
+          "value": {
+            "ok": true
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "error": null,
+        "effect_id": null,
+        "kind": "tool_result"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 5,
+      "at_ms": 1700000000400,
+      "body": {
+        "message_id": "msg-38f88cf992c14f9f",
+        "role": "agent",
+        "content": {
+          "state": "complete",
+          "value": "All done",
+          "removed": [],
+          "sha256": null
+        },
+        "final": true,
+        "kind": "message"
+      },
+      "schema_version": "plotarmor.event/v1"
+    }
+  ],
+  "refs": [
+    {
+      "source": "custom_good.json",
+      "line": 1,
+      "column": 1,
+      "path": "$",
+      "sha256": "58f3eb47fc30629a8ccc49c6b934a45ee378b3d19af75059e53400b2daa858b3"
+    },
+    {
+      "source": "custom_good.json",
+      "line": 12,
+      "column": 3,
+      "path": "$[1]",
+      "sha256": "f28397b60bddb7e375f8e2ada2182470e9f908649c0dd1a63e2c952e3053b90d"
+    },
+    {
+      "source": "custom_good.json",
+      "line": 2,
+      "column": 3,
+      "path": "$[0]",
+      "sha256": "38e277746ecded0f213ce98fd71fb62e20c8fa3c1d0f7348d20e6c8045970825"
+    },
+    {
+      "source": "custom_good.json",
+      "line": 20,
+      "column": 3,
+      "path": "$[2]",
+      "sha256": "c886f0a1976d04513f2b5d457e5526ff7f7482186a7fb2d2a4ca1520fa3130f0"
+    },
+    {
+      "source": "custom_good.json",
+      "line": 27,
+      "column": 3,
+      "path": "$[3]",
+      "sha256": "2581d2fb24150abf57b5dc94a7ee198e804385cdf71314740f6c4f1e61952bcc"
+    }
+  ],
+  "problems": [],
+  "supported": [
+    "final_message",
+    "idempotency_keys",
+    "requests",
+    "results",
+    "timings",
+    "tokens",
+    "tool_calls"
+  ],
+  "present": [
+    "final_message",
+    "idempotency_keys",
+    "requests",
+    "results",
+    "timings",
+    "tokens",
+    "tool_calls"
+  ],
+  "gaps": [
+    {
+      "capability": "errors",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "effects",
+      "cause": "format",
+      "status": "not_assessed"
+    }
+  ]
+}

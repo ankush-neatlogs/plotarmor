@@ -1,0 +1,393 @@
+{
+  "format": "custom",
+  "events": [
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 1,
+      "at_ms": 0,
+      "body": {
+        "context": {
+          "org_id": "org-demo",
+          "project_id": "project-demo",
+          "run_id": "run-1",
+          "agent": {
+            "name": "synthetic-support",
+            "version": "1.0",
+            "model": null,
+            "provider": null,
+            "prompt_sha256": null,
+            "config_sha256": null
+          },
+          "plane": "production",
+          "mode": "observe",
+          "task_id": null,
+          "parent_run_id": null,
+          "root_run_id": null,
+          "requests": null,
+          "certificate_id": null,
+          "synthetic": false
+        },
+        "tools": [
+          {
+            "name": "bad_tool_",
+            "version": "unknown",
+            "input_schema": {
+              "type": "object"
+            },
+            "side_effect": "unknown",
+            "output_schema": null,
+            "timeout_ms": null,
+            "permissions": [],
+            "identity_fields": [],
+            "content_fields": [],
+            "idempotency": "unknown",
+            "key_argument": null,
+            "effect_id_field": null,
+            "read_back": null,
+            "errors": {},
+            "on_shield_failure": "refuse",
+            "pagination": null,
+            "redact": [],
+            "not_applicable": {}
+          },
+          {
+            "name": "refund",
+            "version": "unknown",
+            "input_schema": {
+              "type": "object"
+            },
+            "side_effect": "unknown",
+            "output_schema": null,
+            "timeout_ms": null,
+            "permissions": [],
+            "identity_fields": [],
+            "content_fields": [],
+            "idempotency": "unknown",
+            "key_argument": null,
+            "effect_id_field": null,
+            "read_back": null,
+            "errors": {},
+            "on_shield_failure": "refuse",
+            "pagination": null,
+            "redact": [],
+            "not_applicable": {}
+          }
+        ],
+        "kind": "run_started"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 2,
+      "at_ms": 0,
+      "body": {
+        "call_id": "c3",
+        "tool": "refund",
+        "tool_version": "unknown",
+        "arguments": {
+          "state": "complete",
+          "value": {},
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 3,
+      "at_ms": 1700000000000,
+      "body": {
+        "call_id": "c1",
+        "tool": "refund",
+        "tool_version": "unknown",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o1"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 4,
+      "at_ms": 1700000000010,
+      "body": {
+        "call_id": "c2",
+        "tool": "bad_tool_",
+        "tool_version": "unknown",
+        "arguments": {
+          "state": "complete",
+          "value": {},
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 5,
+      "at_ms": 1700000000050,
+      "body": {
+        "usage_id": "usage-33b3408c0ba0012e",
+        "model": "gpt-bad",
+        "input_tokens": null,
+        "output_tokens": 2,
+        "cached_input_tokens": null,
+        "cost_microusd": null,
+        "chose": [],
+        "kind": "model_usage"
+      },
+      "schema_version": "plotarmor.event/v1"
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 6,
+      "at_ms": 1700000000070,
+      "body": {
+        "call_id": "c4",
+        "tool": "refund",
+        "tool_version": "unknown",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o4"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1"
+    }
+  ],
+  "refs": [
+    {
+      "source": "custom_bad.json",
+      "line": 1,
+      "column": 1,
+      "path": "$",
+      "sha256": "8aa10a0c405556c8cd0b320f4bd9cecd7a1c62aac1fbae666e4a7c093ee95a9e"
+    },
+    {
+      "source": "custom_bad.json",
+      "line": 10,
+      "column": 3,
+      "path": "$[8]",
+      "sha256": "e6a54b4e4feee3214e14ba16fcdd24c614cf5bdc2b46face36ff8171b506e633"
+    },
+    {
+      "source": "custom_bad.json",
+      "line": 3,
+      "column": 3,
+      "path": "$[1]",
+      "sha256": "6be352935e6209c8847f8d3dcde76ff18dff516ad8a4bd7001d97ca77c5a2f30"
+    },
+    {
+      "source": "custom_bad.json",
+      "line": 5,
+      "column": 3,
+      "path": "$[3]",
+      "sha256": "ecea439a3500e2a7a05f641738ed70eab695c1b3c5e8b12b904a47942dbfde85"
+    },
+    {
+      "source": "custom_bad.json",
+      "line": 9,
+      "column": 3,
+      "path": "$[7]",
+      "sha256": "eee5276a4d9fc57db52ea0b412944f20e6f3304feafb4a4fcb5070ea17173830"
+    },
+    {
+      "source": "custom_bad.json",
+      "line": 12,
+      "column": 3,
+      "path": "$[10]",
+      "sha256": "c086cfd6a5f64ffab09aae50b15af8dee041da57139b4c3f530bb2bc1f4a7849"
+    }
+  ],
+  "problems": [
+    {
+      "code": "missing_kind",
+      "line": 2,
+      "column": 3,
+      "path": "$[0]",
+      "sha256": "33354ada476680feff7449975dcbcb87cae270cef9203d8107081d58e72556f1"
+    },
+    {
+      "code": "call_without_result",
+      "line": 3,
+      "column": 3,
+      "path": "$[1]",
+      "sha256": "6be352935e6209c8847f8d3dcde76ff18dff516ad8a4bd7001d97ca77c5a2f30"
+    },
+    {
+      "code": "duplicate_call",
+      "line": 4,
+      "column": 3,
+      "path": "$[2]",
+      "sha256": "6be352935e6209c8847f8d3dcde76ff18dff516ad8a4bd7001d97ca77c5a2f30"
+    },
+    {
+      "code": "call_without_result",
+      "line": 5,
+      "column": 3,
+      "path": "$[3]",
+      "sha256": "ecea439a3500e2a7a05f641738ed70eab695c1b3c5e8b12b904a47942dbfde85"
+    },
+    {
+      "code": "tool_name_normalized",
+      "line": 5,
+      "column": 3,
+      "path": "$[3].tool",
+      "sha256": "ecea439a3500e2a7a05f641738ed70eab695c1b3c5e8b12b904a47942dbfde85"
+    },
+    {
+      "code": "missing_result",
+      "line": 6,
+      "column": 3,
+      "path": "$[4]",
+      "sha256": "c4a730cef43bdaf01b89e5d1f688552fa2b80ea1351594140a343257e0a40f53"
+    },
+    {
+      "code": "result_without_call",
+      "line": 7,
+      "column": 3,
+      "path": "$[5]",
+      "sha256": "046916e03823ee3cf52e7fbeb13dbd9147435eba9e70750f1ad5df8d7f478691"
+    },
+    {
+      "code": "invalid_role",
+      "line": 8,
+      "column": 3,
+      "path": "$[6]",
+      "sha256": "08ab990cc2d3204b8e6db76347549086ee3e7e7033236ff5e6fa324ca680934b"
+    },
+    {
+      "code": "invalid_token_count",
+      "line": 9,
+      "column": 3,
+      "path": "$[7].in_tokens",
+      "sha256": "eee5276a4d9fc57db52ea0b412944f20e6f3304feafb4a4fcb5070ea17173830"
+    },
+    {
+      "code": "call_without_result",
+      "line": 10,
+      "column": 3,
+      "path": "$[8]",
+      "sha256": "e6a54b4e4feee3214e14ba16fcdd24c614cf5bdc2b46face36ff8171b506e633"
+    },
+    {
+      "code": "invalid_timestamp",
+      "line": 10,
+      "column": 3,
+      "path": "$[8].ts",
+      "sha256": "e6a54b4e4feee3214e14ba16fcdd24c614cf5bdc2b46face36ff8171b506e633"
+    },
+    {
+      "code": "unknown_kind",
+      "line": 11,
+      "column": 3,
+      "path": "$[9]",
+      "sha256": "7d874290ee18d1875ccadee7ccd50eecd7e9bca3c9889c442f020c456384d304"
+    },
+    {
+      "code": "call_without_result",
+      "line": 12,
+      "column": 3,
+      "path": "$[10]",
+      "sha256": "c086cfd6a5f64ffab09aae50b15af8dee041da57139b4c3f530bb2bc1f4a7849"
+    },
+    {
+      "code": "clipped_value",
+      "line": 12,
+      "column": 3,
+      "path": "$[10]",
+      "sha256": "c086cfd6a5f64ffab09aae50b15af8dee041da57139b4c3f530bb2bc1f4a7849"
+    }
+  ],
+  "supported": [
+    "errors",
+    "final_message",
+    "results",
+    "tokens",
+    "tool_calls"
+  ],
+  "present": [
+    "tokens",
+    "tool_calls"
+  ],
+  "gaps": [
+    {
+      "capability": "results",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "errors",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "timings",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "idempotency_keys",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "final_message",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "requests",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "effects",
+      "cause": "format",
+      "status": "not_assessed"
+    }
+  ]
+}
