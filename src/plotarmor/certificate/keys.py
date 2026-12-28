@@ -136,7 +136,7 @@ class LocalKey:
         from cryptography.hazmat.primitives import serialization as form
 
         pem = key.private_bytes(form.Encoding.PEM, form.PrivateFormat.PKCS8, form.NoEncryption())
-        file = Path(path)
+        file = Path(path).expanduser()
         file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
             # Created with these permissions, so there is no moment in which others can read it.
@@ -158,7 +158,7 @@ class LocalKey:
         module = ed25519()
         from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
-        file = Path(path)
+        file = Path(path).expanduser()
         try:
             with file.open("rb") as source:
                 mode = os.fstat(source.fileno()).st_mode
