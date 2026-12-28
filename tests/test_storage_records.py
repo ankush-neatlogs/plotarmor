@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 from dataclasses import replace
+from unittest.mock import MagicMock
 
 import psycopg
 
@@ -11,7 +13,7 @@ from plotarmor.contract import ContractError
 from plotarmor.interfaces import Conflict
 from plotarmor.passport import open_passport
 from plotarmor.schema import AgentVersion, Event, Mode, Passport, Plane, PriceTable, RunContext, RunStarted
-from plotarmor.storage import PostgresEventStore, PostgresRecordStore
+from plotarmor.storage import PostgresEventStore, PostgresRecordStore, StorageError
 from plotarmor.storage.records import fields_of, record_id
 from tests.certificate_support import good_run
 from tests.postgres_support import PostgresCase
@@ -22,6 +24,51 @@ ORG, PROJECT = "org-1", "project-1"
 def started(run_id: str, org: str = ORG, agent: str = "agent", plane: Plane = Plane.BUILD) -> Event:
     context = RunContext(org, PROJECT, run_id, AgentVersion(agent, "1"), plane, Mode.OBSERVE)
     return Event(org, PROJECT, run_id, 1, 1_000, RunStarted(context, ()))
+
+
+class StoredIdentityTest(unittest.TestCase):
+    def row(self, **columns: object) -> MagicMock:
+        database = MagicMock()
+        cursor = database.project.return_value.__enter__.return_value
+
+        def select(query: str, params: tuple[object, ...]) -> None:
+            names = query.removeprefix("SELECT ").partition(" FROM")[0].split(", ")
+            row = tuple(columns[name] for name in names)
+            cursor.fetchone.return_value = row
+            cursor.fetchall.return_value = [row]
+
+        cursor.execute.side_effect = select
+        return database
+
+    def test_a_passport_cannot_redirect_a_lookup_or_appear_in_another_project(self) -> None:
+        for passport in (open_passport(started("run-1", org="private")), open_passport(started("run-2"))):
+            database = self.row(
+                position=1, record_id="run-1", record=json.dumps(passport.to_dict()), sha256=passport.digest()
+            )
+            records = PostgresRecordStore(database)
+            with self.subTest(passport.run_id, read="get"):
+                with self.assertRaises(StorageError) as caught:
+                    records.get(ORG, PROJECT, Passport, "run-1")
+                self.assertNotIn("private", str(caught.exception))
+            with self.subTest(passport.run_id, read="list"), self.assertRaises(StorageError):
+                records.list(ORG, PROJECT, Passport)
+
+    def test_the_digest_of_the_record_must_match(self) -> None:
+        passport = open_passport(started("run-1"))
+        for digest in (passport.digest(), "0" * 64):
+            records = PostgresRecordStore(self.row(record=json.dumps(passport.to_dict()), sha256=digest))
+            if digest == passport.digest():
+                self.assertEqual(records.get(ORG, PROJECT, Passport, "run-1"), passport)
+            else:
+                with self.assertRaises(StorageError):
+                    records.get(ORG, PROJECT, Passport, "run-1")
+
+    def test_events_must_match_the_project_run_and_sequence_of_the_row(self) -> None:
+        event = started("run-1")
+        for org, run, seq in (("org-2", "run-1", 1), (ORG, "run-2", 1), (ORG, "run-1", 2)):
+            database = self.row(seq=seq, event=json.dumps(event.to_dict()), sha256=event.digest())
+            with self.subTest(org=org, run=run, seq=seq), self.assertRaises(StorageError):
+                PostgresEventStore(database).read(org, PROJECT, run)
 
 
 class StoreCase(PostgresCase):

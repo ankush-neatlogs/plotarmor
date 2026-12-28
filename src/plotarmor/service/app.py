@@ -351,7 +351,7 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
     @app.get("/v1/runs/{run_id:path}/result")
     def result(run_id: str, who: Read) -> dict[str, Any]:
         found = runs.settle(database, events, records, who.org_id, who.project_id, run_id)
-        judged = None if found is None else runs.result_of(events, records, found)
+        judged = None if found is None else runs.result_of(events, records, who.org_id, who.project_id, run_id, found)
         if judged is None:
             raise Refused(404, "not_found", NOT_FOUND)
         return judged.to_dict()

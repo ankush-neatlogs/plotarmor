@@ -9,7 +9,7 @@ from plotarmor.canonical import canonical_json
 from plotarmor.contract import ContractError
 from plotarmor.interfaces import Conflict
 from plotarmor.schema import Event, sha256_of
-from plotarmor.storage.database import Database
+from plotarmor.storage.database import Database, StorageError
 
 PAGE = 1_000
 
@@ -36,12 +36,23 @@ class PostgresEventStore:
     def read(self, org_id: str, project_id: str, run_id: str, after_seq: int = 0, limit: int = PAGE) -> Sequence[Event]:
         with self._database.project(org_id, project_id) as cursor:
             cursor.execute(
-                "SELECT event FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = %s "
+                "SELECT seq, sha256, event FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = %s "
                 "AND seq > %s ORDER BY seq LIMIT %s",
                 (org_id, project_id, run_id, after_seq, min(limit, PAGE)),
             )
             rows = cursor.fetchall()
-        return [Event.from_dict(json.loads(text)) for (text,) in rows]
+        events = []
+        for seq, sha256, text in rows:
+            try:
+                event = Event.from_dict(json.loads(text))
+                if (event.org_id, event.project_id, event.run_id, event.seq) != (org_id, project_id, run_id, seq):
+                    raise ValueError("wrong event identity")
+                if event.digest() != sha256:
+                    raise ValueError("wrong event digest")
+            except ValueError as exc:
+                raise StorageError("the event store is damaged. Check the database before use") from exc
+            events.append(event)
+        return events
 
     def _insert(
         self, org_id: str, project_id: str, run_id: str, events: Sequence[Event], same_is_fine: bool = False

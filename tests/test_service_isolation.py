@@ -102,6 +102,24 @@ class IsolationTest(ServiceCase):
             self.assertEqual(self.over_http(scope), [], scope)
         self.unchanged()
 
+    def test_misplaced_rows_never_speak_for_the_project_of_the_key(self) -> None:
+        with psycopg.connect(self.admin_url) as connection:
+            connection.execute(
+                "UPDATE plotarmor.records SET org_id = %s, project_id = %s WHERE org_id = %s AND project_id = %s",
+                (*THEIRS, *OURS),
+            )
+            connection.execute(
+                "UPDATE plotarmor.events SET project_id = %s WHERE org_id = %s AND project_id = %s",
+                (SAME_ORG[1], *OURS),
+            )
+        for path in ("passport", "result"):
+            status, body = self.call("GET", f"/v1/runs/{self.run_id}/{path}", self.key(*THEIRS))
+            self.assertEqual((status, body["error"]["code"]), (503, "store_failed"))
+            self.assertNotIn(OURS[0], str(body))
+        for path in ("/v1/passports", "/v1/action-receipts"):
+            self.assertEqual(self.call("GET", path, self.key(*THEIRS))[0], 503)
+        self.assertEqual(self.call("GET", f"/v1/runs/{self.run_id}/events", self.key(*SAME_ORG))[0], 503)
+
     def test_the_probe_over_http_sees_what_the_owner_sees(self) -> None:
         """The known good case of the probe: with the right key, all of it is there."""
         leaks = self.over_http(OURS)

@@ -16,7 +16,7 @@ from typing import Any
 from plotarmor import passport
 from plotarmor.contract import ContractError, RunResult
 from plotarmor.engine import check_run
-from plotarmor.interfaces import Conflict
+from plotarmor.interfaces import Conflict, check_scope
 from plotarmor.runtime import read_earlier, read_work, to_run
 from plotarmor.schema import ActionReceipt, Event, Passport, sha256_of
 from plotarmor.storage import Database, PostgresEventStore, PostgresRecordStore
@@ -72,15 +72,19 @@ def settle_open(
             logger.warning("the passport of a run cannot be made final: %s", exc.path)
 
 
-def result_of(events: PostgresEventStore, records: PostgresRecordStore, found: Passport) -> RunResult | None:
+def result_of(
+    events: PostgresEventStore, records: PostgresRecordStore, org_id: str, project_id: str, run_id: str, found: Passport
+) -> RunResult | None:
     """The referee's result that a final passport names, or None if it names none, or if the events no
     longer give that result."""
     if found.result_sha256 is None:
         return None
-    scope = (found.org_id, found.project_id)
-    stored = records.get(*scope, RunResult, found.run_id)
+    check_scope(org_id, project_id, found)
+    if found.run_id != run_id:
+        raise ContractError("run_id", "does not match the passport")
+    stored = records.get(org_id, project_id, RunResult, run_id)
     if stored is None:
-        stored, _ = judge(events, *scope, found.run_id)
+        stored, _ = judge(events, org_id, project_id, run_id)
         if stored is not None and sha256_of(stored.to_dict()) == found.result_sha256:
             _keep(records, stored)
     if stored is None or sha256_of(stored.to_dict()) != found.result_sha256:

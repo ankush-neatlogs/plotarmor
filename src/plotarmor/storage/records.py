@@ -11,7 +11,7 @@ from plotarmor.canonical import canonical_json
 from plotarmor.contract import ContractError, RunResult
 from plotarmor.interfaces import Conflict, Page, check_scope
 from plotarmor.schema import Passport, PriceTable, Record, Scenario, UnverifiedCertificate, sha256_of
-from plotarmor.storage.database import Database
+from plotarmor.storage.database import Database, StorageError
 
 R = TypeVar("R", bound="Record | RunResult")
 MOST = 200
@@ -61,6 +61,17 @@ def _text(value: Any) -> str | None:
     return None
 
 
+def _record(org_id: str, project_id: str, kind: type[R], id: str, sha256: str, text: str) -> R:
+    try:
+        record = kind.from_dict(json.loads(text))
+        check_scope(org_id, project_id, record)
+        if record_id(record) != id or sha256_of(record.to_dict()) != sha256:
+            raise ValueError("wrong identity or digest")
+    except ValueError as exc:
+        raise StorageError("the record store is damaged. Check the database before use") from exc
+    return record  # type: ignore[return-value]
+
+
 class PostgresRecordStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -101,12 +112,12 @@ class PostgresRecordStore:
     def get(self, org_id: str, project_id: str, kind: type[R], id: str) -> R | None:
         with self._database.project(org_id, project_id) as cursor:
             cursor.execute(
-                "SELECT record FROM plotarmor.records "
+                "SELECT sha256, record FROM plotarmor.records "
                 "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s",
                 (org_id, project_id, kind.__name__, id),
             )
             row = cursor.fetchone()
-        return None if row is None else kind.from_dict(json.loads(row[0]))  # type: ignore[return-value]
+        return None if row is None else _record(org_id, project_id, kind, id, *row)
 
     def list(
         self,
@@ -123,13 +134,13 @@ class PostgresRecordStore:
         limit, before = min(limit, MOST), _position(cursor)
         with self._database.project(org_id, project_id) as db:
             db.execute(
-                "SELECT position, record FROM plotarmor.records "
+                "SELECT position, record_id, sha256, record FROM plotarmor.records "
                 "WHERE org_id = %s AND project_id = %s AND kind = %s AND fields @> %s::jsonb "
                 "AND (%s::bigint IS NULL OR position < %s) ORDER BY position DESC LIMIT %s",
                 (org_id, project_id, kind.__name__, json.dumps(dict(where or {})), before, before, limit + 1),
             )
             rows = db.fetchall()
-        records = tuple(kind.from_dict(json.loads(text)) for _, text in rows[:limit])
+        records = tuple(_record(org_id, project_id, kind, *row[1:]) for row in rows[:limit])
         return Page(records, _cursor(rows[limit - 1][0]) if len(rows) > limit else None)
 
 
