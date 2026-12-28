@@ -40,7 +40,7 @@ class RunContext(Record):
 
     `task_id` names the piece of work, such as a ticket or a queue message. It stays the same when
     the work is started again, so a write is recognized after a crash and across sub-agents. When it
-    is None the run id takes its place, and a new run is new work.
+    is None the first run of the delegation chain takes its place, and a new run is new work.
 
     `requests` says what was asked for, from a source outside the agent. None means unknown.
     """
@@ -60,7 +60,9 @@ class RunContext(Record):
 
     @property
     def work_id(self) -> str:
-        return f"task:{self.task_id}" if self.task_id is not None else f"run:{self.run_id}"
+        if self.task_id is not None:
+            return f"task:{self.task_id}"
+        return f"run:{self.root_run_id or self.run_id}"
 
     def validate(self) -> None:
         if (self.parent_run_id is None) != (self.root_run_id is None):

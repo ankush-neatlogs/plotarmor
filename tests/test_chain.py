@@ -182,6 +182,10 @@ class ChainTest(unittest.TestCase):
         asyncio.run(cancel())
         self.assertEqual(self.recorder.events[-1].error.code, "CancelledError")
 
+    def test_a_shield_cannot_work_off_the_record(self) -> None:
+        with self.assertRaisesRegex(ValueError, "on record"):
+            Chain(None, RememberingShield(self.ledger))
+
     def test_refuses_faults_in_production(self) -> None:
         chain = Chain(self.recorder, faults=Faults(PLAN, self.recorder))
         with self.assertRaisesRegex(RuntimeError, "production"):
