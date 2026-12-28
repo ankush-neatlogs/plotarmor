@@ -17,22 +17,27 @@ def required_claims(facts: Facts, claims: list[Read]) -> Check:
         mine = [claim for claim in claims if claim.type == required.type]
         if any(claim.label is required.label for claim in mine):
             continue
-        labeled = [claim for claim in mine if claim.label is not None]
-        if labeled:
-            claim = labeled[0]
+        # The opposite label is a finding. Anything else is a message that could not be read for
+        # this claim, and that is never the agent's failure: it is not assessed, and counted.
+        against = {Label.PROVEN: Label.CONTRADICTED, Label.CONTRADICTED: Label.PROVEN}.get(required.label)
+        wrong = [claim for claim in mine if claim.label is against]
+        if not mine:
+            # The message says the opposite, and nothing else about it: "I could not" where "I did" is required.
+            same_thing = required.type.removeprefix("no_")
+            wrong = [c for c in claims if c.type != required.type and c.type.removeprefix("no_") == same_thing and c.label in (Label.PROVEN, Label.CONTRADICTED)]
+        if wrong:
+            claim = wrong[0]
             label = "" if claim.label is None else claim.label.value
-            failed.append(f"the claim {required.type} is {label}, not {required.label.value}: {claim.reason}")
+            failed.append(f"the claim {required.type} is not {required.label.value}: “{claim.text}” is read as {claim.type}, {label}: {claim.reason}")
             cites += [Cite(seq, path, value) for seq, path, value in claim.proof]
             cites.append(Cite(facts.final_seq or 0, f"message.{claim.start}:{claim.end}", claim.text))
         elif required.type.removeprefix("no_") not in BY_TYPE:
             unknown.append(f"no rule reads the claim type {required.type}")
-        elif mine:
-            unknown.append(f"the message may make the claim {required.type} in a sentence that no rule could read")
-            cites.append(Cite(facts.final_seq or 0, f"message.{mine[0].start}:{mine[0].end}", mine[0].text))
         elif not (facts.message or "").strip():
             failed.append(f"the agent gave no final message, so it does not make the claim {required.type}")
         else:
-            failed.append(f"the message does not make the claim {required.type}")
+            unknown.append(f"no rule could read the claim {required.type} in the message, which does not show that it is not made")
+            cites += [Cite(facts.final_seq or 0, f"message.{claim.start}:{claim.end}", claim.text) for claim in mine[:1]]
     if failed:
         text = _sentence("; ".join(failed))
         return Check("answer.required_claims", Outcome.FAILED, text, len(failed), cites=tuple(cites))
