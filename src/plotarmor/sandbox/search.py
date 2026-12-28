@@ -15,11 +15,13 @@ so a grader can see what was scheduled.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
 from plotarmor.interfaces import Tool, ToolError
 from plotarmor.schema import ErrorMeaning, Pagination, SideEffectKind, ToolDef
+from plotarmor.schema.jsonschema import mismatches
 
 from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 
@@ -64,11 +66,13 @@ class SearchPack(Pack):
         for entry in stale:
             if not isinstance(entry, dict):
                 raise ValueError("each stale entry must be an object")
+            replacement = stable_json(entry.get("replacement", {}))
+            self._validate_stale(entry["item_id"], replacement)
             self._stale.append(
                 {
                     "query": entry["query"],
                     "item_id": entry["item_id"],
-                    "replacement": stable_json(entry.get("replacement", {})),
+                    "replacement": replacement,
                 }
             )
         self._missing = []
@@ -97,9 +101,23 @@ class SearchPack(Pack):
                 }
             )
 
+    def _validate_stale(self, item_id: str, replacement: dict[str, Any]) -> None:
+        if not isinstance(item_id, str) or not isinstance(replacement, dict):
+            raise ValueError("a stale entry needs a text item_id and an object replacement")
+        document = next((doc for doc in self._corpus if doc.get("id") == item_id), None)
+        base = stable_json(document) if document is not None else {"id": item_id}
+        candidate = {**base, **stable_json(replacement)}
+        candidate["id"] = item_id
+        problems = mismatches(DOC_SCHEMA, candidate)
+        if problems:
+            raise ValueError(
+                "stale replacement breaks the search result schema: " + "; ".join(problems)
+            )
+
     def schedule_stale(self, query: str, item_id: str, replacement: dict[str, Any]) -> None:
         """Return `replacement` fields when `item_id` matches `query`."""
         with self._lock:
+            self._validate_stale(item_id, replacement)
             self._stale.append(
                 {
                     "query": query,
@@ -126,15 +144,18 @@ class SearchPack(Pack):
                 raise ToolError("invalid_query", "The query must be text.")
             if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
                 raise ToolError("invalid_limit", "The page size must be a positive whole number.")
+            needle = query.lower()
+            digest = hashlib.sha256(needle.encode("utf-8")).hexdigest()[:16]
             offset = 0
             if cursor is not None:
                 if not isinstance(cursor, str) or not cursor.startswith("cursor-"):
                     raise ToolError("invalid_cursor", "The cursor is not valid for this search.")
-                suffix = cursor.removeprefix("cursor-")
-                if not suffix.isdigit():
+                parts = cursor.split("-")
+                if len(parts) != 3 or parts[0] != "cursor" or not parts[2].isdigit():
                     raise ToolError("invalid_cursor", "The cursor is not valid for this search.")
-                offset = int(suffix)
-            needle = query.lower()
+                if parts[1] != digest:
+                    raise ToolError("invalid_cursor", "The cursor belongs to another search query.")
+                offset = int(parts[2])
             hidden = {
                 entry["item_id"]
                 for entry in self._missing
@@ -158,7 +179,9 @@ class SearchPack(Pack):
                         item["id"] = document["id"]
                 page.append(item)
             next_offset = offset + limit
-            next_cursor = f"cursor-{next_offset}" if next_offset < len(matches) else None
+            next_cursor = (
+                f"cursor-{digest}-{next_offset}" if next_offset < len(matches) else None
+            )
             return {"items": page, "next_cursor": next_cursor}
 
     def tools(self) -> dict[str, Tool]:

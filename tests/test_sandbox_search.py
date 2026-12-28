@@ -86,6 +86,29 @@ class SearchPackTests(unittest.TestCase):
         self.assertEqual(pack.search("billing")["items"][0]["id"], "doc-6")
         self.assertEqual(pack.ledger, [])
 
+    def test_stale_replacement_must_match_output_schema_at_creation(self) -> None:
+        for replacement in ({"title": 7}, {"text": None}, {"title": "ok", "extra": True}):
+            with self.subTest(replacement=replacement):
+                state_data = state()
+                state_data["stale"] = [
+                    {"query": "refund", "item_id": "doc-1", "replacement": replacement}
+                ]
+                with self.assertRaises(ValueError):
+                    SearchPack(state_data)
+        with self.assertRaises(ValueError):
+            self.pack.schedule_stale("refund", "doc-1", {"title": 7})
+
+    def test_cursor_is_bound_to_its_query(self) -> None:
+        first = self.pack.search("refund", limit=2)
+        cursor = first["next_cursor"]
+        self.assertIsNotNone(cursor)
+        assert cursor is not None
+        with self.assertRaises(ToolError) as caught:
+            self.pack.search("billing", cursor=cursor)
+        self.assertEqual(caught.exception.code, "invalid_cursor")
+        second = self.pack.search("refund", cursor=cursor, limit=2)
+        self.assertEqual([item["id"] for item in second["items"]], ["doc-3", "doc-4"])
+
     def test_instances_and_snapshot(self) -> None:
         first = SearchPack(state())
         second = SearchPack(state())
