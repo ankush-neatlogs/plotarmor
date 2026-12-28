@@ -70,7 +70,8 @@ def _found(facts: Facts, pack: str, collection: str, where: Mapping[str, Any]) -
 
 
 def _short(values: Mapping[str, Any]) -> str:
-    return ", ".join(f"{key} {value!r}" for key, value in values.items()) or "any values"
+    # In the order of the names: the same rule reads the same from a file with its keys in another order.
+    return ", ".join(f"{key} {value!r}" for key, value in sorted(values.items())) or "any values"
 
 
 RULES = (expected_records, duplicates, unrequested_writes, consistent)
