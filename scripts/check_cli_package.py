@@ -27,6 +27,8 @@ def main() -> int:
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
+    env.pop("UV_CONFIG_FILE", None)
+    env["UV_NO_CONFIG"] = "1"
     env["UV_OFFLINE"] = "1"
     with tempfile.TemporaryDirectory(prefix="plotarmor-cli-package-") as name:
         folder = Path(name)
