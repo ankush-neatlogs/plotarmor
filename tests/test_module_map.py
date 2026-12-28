@@ -41,7 +41,11 @@ MAY_IMPORT: dict[str, set[str]] = {
     "shield": BASE | {"shield.rules"},
     "shield.rules": BASE,  # the decision table, which every store uses
     "faults": BASE,
-    "runtime": BASE | {"chain", "shield", "faults"},
+    # `armor.check` hands the stored events to `review`, and loads it only then.
+    "runtime": BASE | {"chain", "shield", "faults", "review"},
+    # What a person reads about a run: the words for the checks, and the verdict with its reasons.
+    "words": BASE,
+    "review": ENGINE | {"runtime", "receipts", "words"},
     # Agents and fake systems. They must not know that PlotArmor exists.
     "sandbox": BASE,
     "models": BASE,
@@ -64,7 +68,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     "ingest": BASE,
     "storage": BASE | {"shield.rules"},
     "client": BASE,
-    "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts"},
+    # The runner hands each ledger to the graders, so it may import them. They may not import it.
+    "bench": BASE | {"agents", "sandbox", "runtime", "reference", "models", "stats", "toolcert", "receipts", "bench.graders"},
     # Python runs bench/__init__.py before a grader, so it may not bring in the product either.
     "bench.__init__": BASE,
     "bench.graders": BASE,

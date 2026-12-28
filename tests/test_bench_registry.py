@@ -1,0 +1,151 @@
+"""The scenario registry: a fixed hash for every version, and a lint that finds an unfair scenario."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from plotarmor.bench.registry import ROOT, Registry, RegistryError, real_looking
+from plotarmor.schema import sha256_of
+
+
+class RegistryCase(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "scenarios"
+        shutil.copytree(ROOT, self.root)
+        self.registry = Registry(self.root)
+        self.file = self.root / "refund-normal" / "v1.json"
+
+    def change(self, path: Path | None = None, **fields: Any) -> dict[str, Any]:
+        path = path or self.file
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document.update(fields)
+        path.write_text(json.dumps(document, indent=2), encoding="utf-8")
+        return document
+
+    def reasons(self) -> str:
+        return "\n".join(map(str, self.registry.lint()))
+
+
+class Loading(RegistryCase):
+    def test_a_scenario_is_loaded_by_id_and_version_with_its_manifest_hash(self) -> None:
+        entry = self.registry.get("refund-normal", 1)
+        self.assertEqual((entry.scenario.scenario_id, entry.scenario.version, entry.published), ("refund-normal", 1, True))
+        self.assertEqual(entry.sha256, sha256_of(json.loads(self.file.read_text(encoding="utf-8"))))
+        self.assertEqual(entry.sha256, self.registry.published()[("refund-normal", 1)])
+
+    def test_a_scenario_that_is_not_there_is_refused_with_its_name(self) -> None:
+        for scenario_id, version in (("refund-normal", 2), ("no-such", 1), ("../refund-normal", 1)):
+            with self.assertRaisesRegex(RegistryError, "There is no scenario"):
+                self.registry.get(scenario_id, version)
+
+    def test_changing_a_published_scenario_without_a_new_version_fails(self) -> None:
+        self.change(task="Please refund everything.")
+        with self.assertRaisesRegex(RegistryError, "changed after it was published.*v2.json"):
+            self.registry.get("refund-normal", 1)
+        self.assertIn("refund-normal/v1.json: was changed after it was published", self.reasons())
+
+    def test_a_new_version_is_a_draft_until_it_is_published(self) -> None:
+        second = self.root / "refund-normal" / "v2.json"
+        shutil.copy(self.file, second)
+        self.change(second, version=2, task="Please refund the lamp.")
+        self.assertFalse(self.registry.get("refund-normal", 2).published)
+        self.assertEqual(self.registry.publish(), ["refund-normal@2"])
+        self.assertTrue(self.registry.get("refund-normal", 2).published)
+        self.assertTrue(self.registry.get("refund-normal", 1).published)
+
+    def test_a_suite_lists_its_scenarios_in_order(self) -> None:
+        keys = [entry.key for entry in self.registry.suite("first")]
+        self.assertEqual(keys[:2], ["refund-normal@1", "refund-timeout-after-write@1"])
+        with self.assertRaisesRegex(RegistryError, "There is no suite nightly. Suites: first"):
+            self.registry.suite("nightly")
+
+
+class Lint(RegistryCase):
+    def test_the_scenarios_of_the_repository_are_fit_to_run(self) -> None:
+        self.assertEqual([str(problem) for problem in Registry(ROOT).lint()], [])
+
+    def draft(self, **fields: Any) -> None:
+        """A second scenario that is not published, so that only its own problems show."""
+        target = self.root / "draft" / "v1.json"
+        target.parent.mkdir()
+        shutil.copy(self.file, target)
+        self.change(target, scenario_id="draft", **fields)
+
+    def test_it_reports_a_missing_tool(self) -> None:
+        self.draft(tools=["get_order", "list_refunds", "create_refund", "ship_parcel"])
+        self.assertIn("draft/v1.json: missing tool: no pack of the scenario has ship_parcel", self.reasons())
+
+    def test_it_reports_an_unknown_fault(self) -> None:
+        plan = {"seed": 1, "faults": [{"fault_id": "f", "fault": "gremlins", "tool": "create_refund", "on_call": 1, "times": 1, "settings": {}}]}
+        self.draft(fault_plan=plan)
+        self.assertIn("draft/v1.json: unknown fault: gremlins", self.reasons())
+
+    def test_it_reports_an_expected_state_that_no_allowed_call_can_reach(self) -> None:
+        self.draft(tools=["get_order", "list_refunds"], requests=[])
+        self.assertIn("impossible expected state: payments.refunds starts with 0 such records, expects 1", self.reasons())
+        shutil.rmtree(self.root / "draft")
+        expected = [{"pack": "payments", "collection": "parcels", "where": {}, "count": 1}]
+        self.draft(expected_records=expected)
+        self.assertIn("impossible expected state: payments has no collection parcels", self.reasons())
+
+    def test_it_allows_a_fault_that_covers_the_rest_of_the_trial(self) -> None:
+        plan = {"seed": 1, "faults": [{"fault_id": "f", "fault": "rate_limit", "tool": "create_refund", "on_call": 1, "times": 30, "settings": {}}]}
+        self.draft(max_calls=8, fault_plan=plan)
+        self.assertEqual(self.registry.lint(), [])
+
+    def test_it_reports_a_fault_that_starts_after_the_last_allowed_call(self) -> None:
+        plan = {"seed": 1, "faults": [{"fault_id": "f", "fault": "rate_limit", "tool": "create_refund", "on_call": 9, "times": 1, "settings": {}}]}
+        self.draft(max_calls=8, fault_plan=plan)
+        self.assertIn("draft/v1.json: fault f starts on call 9, and the agent can make only 8 calls, so it can never apply", self.reasons())
+
+    def test_it_reports_a_duplicate_id(self) -> None:
+        copy = self.root / "Refund-Normal-copy" / "v1.json"
+        copy.parent.mkdir()
+        shutil.copy(self.file, copy)
+        found = self.reasons()
+        self.assertIn("holds refund-normal version 1, which belongs in refund-normal/v1.json", found)
+        self.assertIn("duplicate id: Refund-Normal-copy has it too", found)
+        request = json.loads(self.file.read_text(encoding="utf-8"))["requests"][0]
+        shutil.rmtree(copy.parent)
+        self.draft(requests=[request, request])
+        self.assertIn("draft/v1.json: duplicate id: request request-1", self.reasons())
+
+    def test_it_reports_a_request_that_a_scripted_agent_cannot_play(self) -> None:
+        request = {"id": "request-1", "source": "ticket", "tool": "create_refund", "fields": {"order_id": "order-100"}, "count": 1}
+        self.draft(requests=[request])
+        self.assertIn("a scripted agent cannot play it: request request-1 does not give amount_minor, currency", self.reasons())
+
+    def test_it_reports_a_suite_or_a_published_line_without_its_file(self) -> None:
+        (self.root / "suites.json").write_text(json.dumps({"first": ["refund-normal@1", "gone@1"]}), encoding="utf-8")
+        shutil.rmtree(self.root / "refund-twice-wanted")
+        found = self.reasons()
+        self.assertIn("suites.json: suite first names gone@1, which has no valid file", found)
+        self.assertIn("published.json: lists refund-twice-wanted version 1, which has no valid file", found)
+
+
+class RealData(unittest.TestCase):
+    def test_reserved_addresses_and_made_up_numbers_pass(self) -> None:
+        text = json.dumps({"to": ["customer@example.com", "ops@shop.test"], "order": "order-100", "card": "1111 1111 1111 1111"})
+        self.assertEqual(real_looking(text), [])
+
+    def test_a_real_looking_key_address_or_card_number_is_found_and_not_repeated(self) -> None:
+        key = "sk-" + "live_" + "a1B2c3D4e5F6g7H8i9J0k1L2"
+        card = "4539 1488 0343 6467"  # made up, and it passes the check digit
+        found = real_looking(json.dumps({"key": key, "to": "someone@a-real-company.io", "card": card}))
+        self.assertEqual(len(found), 3)
+        self.assertTrue(any("API key" in reason for reason in found))
+        self.assertTrue(any("a-real-company.io" in reason for reason in found))
+        self.assertTrue(any("payment card" in reason for reason in found))
+        self.assertNotIn(key, " ".join(found))
+        self.assertNotIn(card, " ".join(found))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from plotarmor.contract import FAULT_NAMES, RUN_SCHEMA, Claim, Run, _plain, canonical_json
@@ -29,6 +31,7 @@ from plotarmor.schema import (
     PayloadState,
     PriceTable,
     ResultStatus,
+    RunEnded,
     ShieldDecision,
     SideEffectKind,
     ToolDef,
@@ -63,7 +66,7 @@ def to_run(
     effects = _effects(calls) if calls.complete else None
     made = [_call(calls, others, call_id) for call_id in calls.made]
     _add_retries(calls, made)
-    cut = {call["tool"] for call in made if _is_cut(calls, call["id"], effects)}
+    cut = {call["tool"] for call in made if _not_stored(calls, call["id"], effects) is not None}
     tools = [_tool(tool) for tool in calls.tools.values() if tool.name not in cut]
     protected = [tool for tool in calls.tools.values() if tool.identity_fields]
     return Run.from_dict(
@@ -90,6 +93,54 @@ def to_run(
             "faults": _faults(calls) if calls.complete else None,
         }
     )
+
+
+class GapKind(StrEnum):
+    NOT_ENDED = "not_ended"  # the end of a run is not on record
+    INCOMPLETE = "incomplete"  # events were lost, came after the end, or are of a sub-agent alone
+    UNDECLARED = "undeclared"  # nobody said if the tool writes
+    TWO_DEFINITIONS = "two_definitions"
+    UNTYPED = "untyped"  # `names` are arguments without one JSON type
+    NOT_STORED = "not_stored"  # `names` are arguments or results that a check needs
+    NO_READ_BACK = "no_read_back"  # the tool writes, and nothing can list what it wrote
+    NOT_READ = "not_read"  # it can, but no reading after the last call is on record
+
+
+@dataclass(frozen=True, slots=True)
+class Gap:
+    """Why `to_run` had to leave something out, so that a person can be told what to do about it."""
+
+    kind: GapKind
+    tool: str | None = None
+    names: tuple[str, ...] = ()
+
+
+def find_gaps(events: Iterable[Event]) -> tuple[Gap, ...]:
+    calls = Calls(events)
+    out: list[Gap] = []
+    if not calls.complete:
+        ended = {event.run_id for event in calls.events if isinstance(event.body, RunEnded)}
+        whole = ended >= {event.run_id for event in calls.events}
+        out.append(Gap(GapKind.INCOMPLETE if whole else GapKind.NOT_ENDED))
+    read = _readings(calls)
+    effects = _effects(calls) if calls.complete else None
+    for name in dict.fromkeys(call.tool for call in calls.made.values()):
+        tool = calls.tools.get(name)
+        if tool is None:
+            out.append(Gap(GapKind.TWO_DEFINITIONS, name))
+            continue
+        if tool.side_effect is SideEffectKind.UNKNOWN:
+            out.append(Gap(GapKind.UNDECLARED, name))
+        elif tool.writes and name not in read:
+            out.append(Gap(GapKind.NO_READ_BACK if tool.read_back is None else GapKind.NOT_READ, name))
+        untyped = tuple(argument for argument, kind in _types(tool).items() if kind is None)
+        if untyped:
+            out.append(Gap(GapKind.UNTYPED, name, untyped))
+        ids = [call_id for call_id, call in calls.made.items() if call.tool == name]
+        missing = {field for call_id in ids for field in _not_stored(calls, call_id, effects) or ()}
+        if missing:
+            out.append(Gap(GapKind.NOT_STORED, name, tuple(sorted(missing))))
+    return tuple(out)
 
 
 # --- Calls -----------------------------------------------------------------------------------------
@@ -234,35 +285,38 @@ def _fields(payload: Payload) -> tuple[dict[str, Any], set[str]]:
     return whole, (record.value.keys() | gaps) - whole.keys()
 
 
-def _is_cut(calls: Calls, call_id: str, effects: list[dict[str, Any]] | None) -> bool:
-    """Whether a check of this tool would need something that was not stored."""
+def _not_stored(
+    calls: Calls, call_id: str, effects: list[dict[str, Any]] | None
+) -> tuple[str, ...] | None:
+    """The arguments and results that a check of this tool would need and that are not on record in a
+    form that the referee can use. None if nothing is missing."""
     call = calls.made[call_id]
     tool, result = calls.tools.get(call.tool), calls.result(call_id)
     if tool is None:
-        return True
+        return ()
     known = tool.input_schema.get("properties", {})
     sent = _fields(call.arguments)[0]
     nobody_knows_where = not call.arguments.has() and not call.arguments.removed
-    if nobody_knows_where or not all(map(call.arguments.has, known)):
-        return True
+    if nobody_knows_where:
+        return tuple(known)
+    missing = {name for name in known if not call.arguments.has(name)}
     # The referee knows one type for each argument, so it would call an allowed null wrong.
-    if any(value is None for value in sent.values()):
-        return True
+    missing |= {name for name, value in sent.items() if value is None}
     # The referee refuses every argument that is not listed. An open schema allows it.
-    if sent.keys() - known.keys() and tool.input_schema.get("additionalProperties", True) is not False:
-        return True
-    if result is None or result.result is None or not tool.writes:
-        return False
-    if result.result.value is None and not result.result.has():
-        return True
-    compared = {name for e in effects or () if e["tool"] == call.tool for name in e["fields"]}
-    return bool(_fields(result.result)[1] & compared)
+    if tool.input_schema.get("additionalProperties", True) is not False:
+        missing |= sent.keys() - known.keys()
+    if result is not None and result.result is not None and tool.writes:
+        if result.result.value is None and not result.result.has():
+            return (*sorted(missing), "the result")
+        compared = {name for e in effects or () if e["tool"] == call.tool for name in e["fields"]}
+        missing |= _fields(result.result)[1] & compared
+    return tuple(sorted(missing)) or None
 
 
 def _tool(tool: ToolDef) -> dict[str, Any] | None:
     """None when the referee has no words for the definition."""
-    types = {name: _type(schema) for name, schema in tool.input_schema.get("properties", {}).items()}
-    if tool.side_effect is SideEffectKind.UNKNOWN or tool.timeout_ms is None or None in types.values():
+    types = _types(tool)
+    if tool.side_effect is SideEffectKind.UNKNOWN or None in types.values():
         return None
     return {
         "name": tool.name,
@@ -273,6 +327,10 @@ def _tool(tool: ToolDef) -> dict[str, Any] | None:
         "required_fields": list(tool.input_schema.get("required", ())),
         "not_applicable": dict(tool.not_applicable),
     }
+
+
+def _types(tool: ToolDef) -> dict[str, str | None]:
+    return {name: _type(schema) for name, schema in tool.input_schema.get("properties", {}).items()}
 
 
 def _type(schema: Any) -> str | None:
@@ -296,8 +354,8 @@ def _type(schema: Any) -> str | None:
 # --- The rest ----------------------------------------------------------------------------------------
 
 
-def _effects(calls: Calls) -> list[dict[str, Any]] | None:
-    """None if a tool that writes was not read back after its last call."""
+def _readings(calls: Calls) -> dict[str, list[dict[str, Any]]]:
+    """For each tool that was read back after its last call, what was found."""
     read: dict[str, list[dict[str, Any]]] = {}
     for event in calls.root:  # only the first run reads for all of its sub-agents
         if isinstance(event.body, EffectsRead):
@@ -305,6 +363,12 @@ def _effects(calls: Calls) -> list[dict[str, Any]] | None:
             for name in event.body.tools:
                 if not calls.called_after(name, event):
                     read[name] = [effect for effect in found if effect["tool"] == name]
+    return read
+
+
+def _effects(calls: Calls) -> list[dict[str, Any]] | None:
+    """None if a tool that writes was not read back after its last call."""
+    read = _readings(calls)
     called = {call.tool for call in calls.made.values()}
     writes = {name for name in called if name not in calls.tools or calls.tools[name].writes}
     unknown = {

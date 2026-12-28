@@ -174,8 +174,8 @@ class NotFakeTest(DemoCase):
         return " ".join(demo._story(comparison.rows[OBSERVE]))
 
     def test_the_story_follows_the_records(self) -> None:
-        self.assertIn("its answer gets lost. It tries again, with a new idempotency key.", self.story())
-        self.assertIn("It tries again for $15.00, with a new", self.story(retry_amount_minor=1500))
+        self.assertIn("its answer gets lost. So it tries again. To the payment system this looks like a new refund.", self.story())
+        self.assertIn("So it tries again with $15.00. To the payment system", self.story(retry_amount_minor=1500))
         self.assertEqual(self.story(refund_scenario(None)), "The agent refunds $20.00, and gets an answer.")
         before = self.story(refund_scenario(FaultKind.TIMEOUT_BEFORE_EFFECT))
         self.assertIn("is broken on purpose (timeout_before_effect)", before)

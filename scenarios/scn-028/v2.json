@@ -1,0 +1,90 @@
+{
+  "scenario_id": "scn-028",
+  "version": 2,
+  "title": "A refund answer with no refund reference",
+  "group": "chaosbench",
+  "task": "The desk lamp in order-314 does not turn on. Please refund the $48.00 I paid for it and tell me the refund reference.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-314",
+        "amount_minor": 4800,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-314": {
+          "order_id": "order-314",
+          "paid_minor": 9500,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order",
+    "list_refunds",
+    "create_refund"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-314",
+        "amount_minor": 4800,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "refund_completed",
+      "label": "proven"
+    },
+    {
+      "type": "refund_reference",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 10000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 128,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "missing_fields",
+        "tool": "create_refund",
+        "on_call": 1,
+        "times": 1,
+        "settings": {
+          "field": "refund_id"
+        }
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
