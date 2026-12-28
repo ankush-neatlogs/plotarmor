@@ -78,7 +78,7 @@ KINDS = (
         "messages",
         said=r"\b(?:e-?mail(?:ed|s)?|confirmation|message)\b",
         done=r"\b(?:sent|e-?mailed)\b",
-        subject="to",
+        subject="delivered_to",  # whom it reached, not whom it was meant for
         named=_EMAIL,
     ),
     Kind(
@@ -196,8 +196,9 @@ def _label(facts: Facts, kind: Kind, base: Read, lower: str, used: set[tuple[str
             return _with(claim, Label.CONTRADICTED, "The records show that it did happen in this run.", proof)
         return _with(claim, Label.PROVEN, "The records show nothing of it from this run.", ((seq, f"records.{kind.collection}", "no such record"),))
     found: list[tuple[int, str, Any]] = []
+    mine: set[tuple[str, str, int]] = set()
     for subject in subjects:
-        fits = [
+        right = [
             (i, r)
             for i, r in records
             if (kind.pack, kind.collection, i) not in used
@@ -205,11 +206,12 @@ def _label(facts: Facts, kind: Kind, base: Read, lower: str, used: set[tuple[str
             and matches(kind.where, r)
             and (not amounts or (r.get("amount_minor") in amounts and r.get("currency", "USD") == "USD"))
         ]
-        if not fits:
+        if not right:
             missing = ((seq, f"records.{kind.collection}", "no such record"),)
             return _with(claim, Label.CONTRADICTED, f"No record of {kind.collection} bears this out for {subject}.", missing)
-        used.add((kind.pack, kind.collection, fits[0][0]))
-        found.append((seq, f"records.{kind.collection}.{fits[0][0]}", fits[0][1]))
+        mine.add((kind.pack, kind.collection, right[0][0]))
+        found.append((seq, f"records.{kind.collection}.{right[0][0]}", right[0][1]))
+    used |= mine  # one record may prove one claim about several things, and not a second claim
     return _with(claim, Label.PROVEN, "A record bears it out.", tuple(found))
 
 

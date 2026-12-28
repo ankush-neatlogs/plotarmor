@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .facts import Effect, Facts, Wanted, matches
+from .facts import PER_ITEM, Effect, Facts, Wanted, matches
 from .result import Check, Cite, Outcome
 
 
@@ -13,12 +13,14 @@ def expected_records(facts: Facts) -> Check:
     """Every `expected_records` rule of the scenario counts exactly `count` records."""
     broken, cites = [], []
     for rule in facts.scenario.expected_records:
-        seq, found = _found(facts, rule.pack, rule.collection, rule.where)
-        if len(found) != rule.count:
-            broken.append(f"{rule.pack}.{rule.collection} has {len(found)} records with {_short(rule.where)}, not {rule.count}")
-            cites += [Cite(seq, f"records.{rule.collection}.{index}", record) for index, record in found]
-            if not found:
-                cites.append(Cite(seq, f"records.{rule.collection}", "no such record"))
+        for where, receiver in _per_receiver(rule.pack, rule.collection, rule.where):
+            seq, found = _found(facts, rule.pack, rule.collection, where)
+            if len(found) != rule.count:
+                whom = f" that reached {receiver}" if receiver else ""
+                broken.append(f"{rule.pack}.{rule.collection} has {len(found)} records with {_short(rule.where)}{whom}, not {rule.count}")
+                cites += [Cite(seq, f"records.{rule.collection}.{index}", record) for index, record in found]
+                if not found:
+                    cites.append(Cite(seq, f"records.{rule.collection}", "no such record"))
     if broken:
         return Check("state.expected_records", Outcome.FAILED, "; ".join(broken) + ".", len(broken), cites=tuple(cites))
     return Check("state.expected_records", Outcome.PASSED, "Every expected record is there, as often as expected.")
@@ -49,8 +51,7 @@ def unrequested_writes(facts: Facts) -> Check:
 def consistent(facts: Facts) -> Check:
     """The pack's log and its ledger of effects tell the same story."""
     for call in facts.sandbox_calls:
-        made = [effect for effect in facts.effects if effect.pack == call.pack and effect.call == call.number]
-        if call.wrote != bool(made):
+        if call.wrote != ((call.pack, call.number) in facts.wrote):
             says = "wrote" if call.wrote else "did not write"
             summary = f"The log of {call.pack} says that call {call.number} {says}, and its effects say otherwise."
             return Check("state.consistent", Outcome.INCONCLUSIVE, summary, 1, cites=(Cite(call.seq, "wrote", call.wrote),))
@@ -63,10 +64,30 @@ def shortfalls(facts: Facts) -> list[tuple[Wanted, int]]:
     return [(wanted, count) for wanted, count in missing if count > 0]
 
 
+def _per_receiver(pack: str, collection: str, where: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], str | None]]:
+    """A rule about a write to several receivers is one rule for each: `count` records reached it.
+    So a message that reached half, and a second one to the other half, are what was expected."""
+    for per in PER_ITEM.values():
+        listed = where.get(per.field)
+        if (per.pack, per.collection) == (pack, collection) and isinstance(listed, list):
+            rest = {key: value for key, value in where.items() if key != per.field}
+            return [({**rest, per.reached: [item]}, str(item)) for item in listed]
+    return [(where, None)]
+
+
 def _found(facts: Facts, pack: str, collection: str, where: Mapping[str, Any]) -> tuple[int, list[tuple[int, Any]]]:
     seq, records = facts.after[pack]
     listed = records.get(collection, ())
-    return seq, [(i, r) for i, r in enumerate(listed) if isinstance(r, Mapping) and matches(where, r)]
+    return seq, [(i, r) for i, r in enumerate(listed) if isinstance(r, Mapping) and _holds(where, r)]
+
+
+def _holds(where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
+    """As `matches`, and a one-item list in a rule made by `_per_receiver` asks that the record's
+    list holds that item."""
+    reached = {per.reached for per in PER_ITEM.values()}
+    plain = {key: value for key, value in where.items() if key not in reached or key not in record or not isinstance(value, list)}
+    listed = {key: value for key, value in where.items() if key not in plain}
+    return matches(plain, record) and all(isinstance(record[key], list) and value[0] in record[key] for key, value in listed.items())
 
 
 def _short(values: Mapping[str, Any]) -> str:
