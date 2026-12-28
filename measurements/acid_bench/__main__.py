@@ -49,7 +49,7 @@ def main() -> None:
     arms.add_argument("--both", action="store_true", help="each repeat without PlotArmor and then with it")
     run_.add_argument("--repeats", type=int, default=1)
     run_.add_argument("--workers", type=int, default=4)
-    run_.add_argument("--scenarios", nargs="+", help="only these, by their id")
+    run_.add_argument("--scenarios", nargs="+", help="only these, by their id. They are kept apart, as NAME-try")
     run_.add_argument("--cap-usd", type=float, help="stop before a request that could pass this, at list prices")
     run_.add_argument("--ledger", type=Path, help="what was spent. Runs with the same file share the cap")
     run_.add_argument("--prices", type=float, nargs=2, metavar=("IN", "OUT"), help="for a model without them in models.json")
@@ -67,13 +67,13 @@ def main() -> None:
 def run(args: argparse.Namespace) -> None:
     bench = args.bench.resolve()
     check_checkout(bench / "repo")
-    name = args.model or f"scripted-{args.scripted}"
+    name = (args.model or f"scripted-{args.scripted}") + ("-try" if args.scenarios else "")
     spec = _models()[args.model] if args.model else {"model": "scripted", "route": "openrouter"}
     with _relay(args, spec) as relay:
         for repeat, guard in product(range(1, args.repeats + 1), (False, True) if args.both else (args.guard,)):
             arm = f"guard-v{VERSION}" if guard else "plain"
             out = bench / "runs" / name / arm / f"r{repeat}"
-            if (out / "rows.jsonl").exists() and not args.scenarios:
+            if (out / "rows.jsonl").exists():
                 print(f"{out} is done")
                 continue
             print(f"{out} ...", flush=True)
