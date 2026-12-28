@@ -35,7 +35,7 @@ from plotarmor.schema.events import (
     ToolCall,
     ToolResult,
 )
-from plotarmor.schema.faults import FaultKind, FaultPlan, FaultSpec
+from plotarmor.schema.faults import FaultKind, FaultPhase, FaultPlan, FaultSpec
 from plotarmor.schema.run import AgentVersion, Mode, Plane, RunContext
 from plotarmor.schema.tool import (
     ErrorMeaning,
@@ -50,7 +50,7 @@ from plotarmor.schema.tool import (
 __all__ = [
     "ActionRecord", "ActionState", "AgentVersion", "Attempt", "Body", "Claim",
     "ClaimOutcome", "ConfirmedBy", "ContractError", "Decision", "Delegation", "ErrorInfo", "ErrorMeaning",
-    "Event", "ExternalAction", "FaultApplied", "FaultKind", "FaultPlan", "FaultSpec",
+    "Event", "ExternalAction", "FaultApplied", "FaultKind", "FaultPhase", "FaultPlan", "FaultSpec",
     "Idempotency", "Message", "Mode", "ModelUsage", "NoIdentity", "OnFailure", "Pagination",
     "Payload", "PayloadState", "Plane", "ReadBack", "Record", "Request", "ResultStatus", "Role",
     "RunContext", "RunEnded", "RunOutcome", "RunStarted", "ShieldDecision", "SideEffectKind",

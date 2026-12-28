@@ -42,11 +42,13 @@ class Tool:
 
     `read_back` takes the identity fields and returns every effect that has them, or raises if it
     cannot tell. It must read the target system itself, not a cache. It may be async if the tool is.
+    `partial_write` is the tool owner's hook for a real partial effect. Faults never invent one.
     """
 
     definition: ToolDef
     function: Callable[..., Any]
     read_back: Callable[[Mapping[str, Any]], Any] | None = None
+    partial_write: Callable[[Mapping[str, Any]], Any] | None = None
 
     def __post_init__(self) -> None:
         if (self.read_back is None) != (self.definition.read_back is None):

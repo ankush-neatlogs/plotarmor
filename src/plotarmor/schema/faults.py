@@ -10,6 +10,13 @@ from plotarmor.contract import ContractError
 from plotarmor.schema.base import Positive, Record, ToolName
 
 
+class FaultPhase(StrEnum):
+    """Whether the tool ran before the fault reached the agent."""
+
+    BEFORE_EFFECT = "before_effect"
+    AFTER_EFFECT = "after_effect"
+
+
 class FaultKind(StrEnum):
     """`before_effect`: the tool does not run. `after_effect`: it ran, and the agent is not told."""
 
