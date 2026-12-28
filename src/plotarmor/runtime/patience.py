@@ -111,20 +111,21 @@ class PatientActions:
         self._store = store
         self._patience = Patience(seconds)
 
-    def claim(self, action: ExternalAction, attempt: Attempt) -> Claim:
-        return self._patience.call(self._store.claim, action, attempt)
+    def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
+        return self._patience.call(self._store.claim, action, attempt, now_ms)
 
-    def retry(self, record: ActionRecord, attempt: Attempt) -> ActionRecord | None:
-        return self._patience.call(self._store.retry, record, attempt)
+    def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
+        return self._patience.call(self._store.retry, record, attempt, now_ms)
 
     def finish(
         self,
         record: ActionRecord,
         state: ActionState,
-        at_ms: int,
+        now_ms: int,
         *,
         settles_at_ms: int | None = None,
         effect_id: str | None = None,
+        extra_effect_ids: tuple[str, ...] = (),
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
     ) -> bool:
@@ -132,9 +133,10 @@ class PatientActions:
             self._store.finish,
             record,
             state,
-            at_ms,
+            now_ms,
             settles_at_ms=settles_at_ms,
             effect_id=effect_id,
+            extra_effect_ids=extra_effect_ids,
             result=result,
             confirmed_by=confirmed_by,
         )
