@@ -47,6 +47,7 @@ $RUN report --bench $BENCH deepseek-1214
 - The runner stops if the checkout is another commit or was changed. A finished repeat is not run again, and a command that was interrupted goes on where it stopped.
 - `--scenarios ID...` uses the folder `NAME-try`. A resume requires the same list in the same order, even after an interruption. Use a separate `--bench` for another list.
 - The report needs the original selection in each `settings.json`. For the full set it checks the 52 scenario files in `$BENCH/repo`. It refuses missing, extra or duplicate rows and unmatched repeats. It never drops a pair.
+- The live report accepts only the recorded DeepSeek plan: three repeats per side, original Shield, declarations 1. It checks each repeat against its model settings, both grade files per scenario, and provider responses. A new experiment needs its own plan.
 - **Only the agent costs money.** The customer is a script, and rules do the grading. The tools of the benchmark name `gpt-4o` as the default for a customer with a model, but the scripted customer never calls it.
 - A model needs its key in `OPENAI_API_KEY`. litellm, which the benchmark uses, does not go through `openai.OpenAI`, so the gate is [`relay.py`](../measurements/acid_bench/relay.py): the benchmark gets the address of a small server on this machine and no key at all. That server asks the [list of allowed models](../measurements/openrouter.py) and the spending cap before each request. Two commands must not share one ledger at the same time.
 - `gpt-6.3-astra` also needs `--base-url` and `--prices`, and goes through the [Responses client](../measurements/responses_bridge.py).
@@ -66,7 +67,9 @@ A text that begins with `Error:` is the tool's own refusal: nothing was written.
 
 ## How a run is graded
 
-Every run is graded twice with their code. Their grader takes every call in the trace for one of the agent, and PlotArmor's own reads are in the trace. They earn credit for looking before and after a write, and they use up the few steps that a recovery may take. So the report shows their **Strict Clean Pass** as it comes out, and again without PlotArmor's own reads. If the two disagree, the change comes from those reads and not from a better outcome.
+Every run is graded twice with their code. Their grader takes every call in the trace for one of the agent, and PlotArmor's own reads are in the trace. They earn credit for looking before and after a write, and they use up the few steps that a recovery may take. So the report shows their **Strict Clean Pass** as it comes out, and again without PlotArmor's own reads. The official grade is primary. The second grade is diagnostic only. If the two disagree, the change comes from those reads and not from a better outcome.
+
+In the 156 guarded DeepSeek runs, the reads cost ten strict passes in D and one in C. They earn two in C and two in I. The net effect is seven fewer strict passes: 51 official versus 58 without those reads. The baseline has 60.
 
 "Same write took effect twice" is ours: the same call changed the database again, such as a second refund. The rest are their labels. Every class is in the report, also one that gets worse.
 

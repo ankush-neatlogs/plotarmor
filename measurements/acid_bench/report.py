@@ -8,6 +8,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from measurements.acid_bench.agents import HABITS
+from measurements.acid_bench.grade import labels
 from plotarmor.stats import Comparison, Measurement, paired_difference
 
 CLASSES = {
@@ -79,14 +81,69 @@ def read_repeat(folder: Path, bench: Path) -> dict[str, Row]:
     return by_scenario
 
 
-def read(arm: Path) -> dict[tuple[str, int], Row]:
+def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> None:
+    arm = folder.parent.name
+    name = folder.parent.parent.name
+    run_id = f"{name}-{arm}-{folder.name}"
+    settings = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
+    (model,) = json.loads((folder / "models.json").read_text(encoding="utf-8"))
+    metadata = model["metadata"]["plotarmor"]
+    if settings["name"] != run_id or metadata["guard"] is not (arm != "plain") or arm not in ("plain", "guard-v1"):
+        raise ValueError("wrong trial or guard")
+    if name.removesuffix("-try") in {f"scripted-{habit}" for habit in HABITS}:
+        if model["name"] != "scripted" or metadata["sent_by_relay"]["model"] != "scripted":
+            raise ValueError("wrong scripted model")
+        return
+    if name != "deepseek-1214" or settings["scenarios"] is not None:
+        raise ValueError("no full live plan for this selection")
+    spec = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))[name]
+    if model["name"] != spec["model"] or metadata["sent_by_relay"] != spec or model["user_model"] != "scripted-user":
+        raise ValueError("wrong live model or provider settings")
+    if (
+        metadata["commit"] != "c85d023"
+        or metadata["declarations"] != 1
+        or metadata["declarations_sha256"] != ("148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd")
+    ):
+        raise ValueError("different runner or declarations")
+    for kind in ("official", "agent_only"):
+        files = list((folder / f"graded-{kind}").glob("*/traces/*/*-result.json"))
+        if len(files) != len(rows) or {p.parts[-4] for p in files} != rows.keys():
+            raise ValueError("incomplete or duplicate grade files")
+        for path in files:
+            grade = json.loads(path.read_text(encoding="utf-8"))
+            scenario = path.parts[-4]
+            if (grade["publication_run_id"], grade["scenario_id"], grade["model"]) != (run_id, scenario, spec["model"]):
+                raise ValueError("grade belongs to another run")
+            if labels(grade) != rows[scenario][kind]:
+                raise ValueError("summary differs from recorded grade")
+    for scenario, row in rows.items():
+        (path,) = (folder / "logs").glob(f"*/{scenario}/tool-calling-*.json")
+        (result,) = json.loads(path.read_text(encoding="utf-8"))
+        calls = result["info"]["agent_usage_records"]
+        if not calls or len(calls) != row["model_calls"]:
+            raise ValueError("incomplete provider usage")
+        for call in calls:
+            rid = call["response_id"]
+            if not isinstance(rid, str) or not rid.strip() or rid in seen:
+                raise ValueError("missing or duplicate provider response")
+            seen.add(rid)
+            if call["model"] != spec["model"] or call["response_model"] != spec["model"]:
+                raise ValueError("wrong requested or served model")
+
+
+def read(arm: Path, seen: set[str]) -> dict[tuple[str, int], Row]:
     folders = [p for p in arm.glob("r*") if p.is_dir()]
-    if not folders or {p.name for p in folders} != {f"r{i + 1}" for i in range(len(folders))}:
+    repeats = 3 if arm.parent.name == "deepseek-1214" else 1
+    if {p.name for p in folders} != {f"r{i + 1}" for i in range(repeats)}:
         raise SystemExit(f"NOT COMPARED: missing or invalid repeats in {arm}. Check the run folders.")
     found = {}
     scenarios = None
     for folder in folders:
         rows = read_repeat(folder, arm.parents[2])
+        try:
+            _verify_repeat(folder, rows, seen)
+        except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
+            raise SystemExit(f"NOT COMPARED: {error}. Check the saved evidence in {folder}.") from error
         if scenarios is not None and scenarios != rows.keys():
             raise SystemExit(f"NOT COMPARED: repeats in {arm} have different scenarios.")
         scenarios = rows.keys()
@@ -96,17 +153,20 @@ def read(arm: Path) -> dict[tuple[str, int], Row]:
 
 
 def _one(folder: Path, name: str) -> str:
-    plain = read(folder / "plain")
+    seen: set[str] = set()
+    plain = read(folder / "plain", seen)
     lines = [f"## {name}", ""]
     guards = sorted(folder.glob("guard-*"))
     if not guards:
         raise SystemExit(f"NOT COMPARED: no guard runs for {name}. Check the run folders.")
     for arm in guards:
-        guard = read(arm)
+        guard = read(arm, seen)
         if plain.keys() != guard.keys():
             raise SystemExit(f"NOT COMPARED: unmatched runs in {name}. Check the selection and repeats.")
         pairs = sorted(plain)
-        lines.append(f"{len(pairs)} pairs of runs of {len({s for s, _ in pairs})} scenarios, without PlotArmor and with {arm.name}.")
+        lines.append(
+            f"{len(pairs)} pairs of runs of {len({s for s, _ in pairs})} scenarios, without PlotArmor and with {arm.name}."
+        )
         lines += ["", f"| Class | Runs | {' | '.join(MEASURES)} |", f"|---|---:|{'---:|' * len(MEASURES)}"]
         for letter, title in CLASSES.items():
             some = [key for key in pairs if key[0].startswith(letter)]

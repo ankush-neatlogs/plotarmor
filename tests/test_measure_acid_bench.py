@@ -363,26 +363,57 @@ class GradeTest(unittest.TestCase):
                 runner.main()
                 execute.assert_not_called()
 
+    @staticmethod
+    def manifest(out: Path, scenarios: list[str] | None, model: str) -> None:
+        name = f"{out.parent.parent.name}-{out.parent.name}-{out.name}"
+        (out / "settings.json").write_text(json.dumps({"scenarios": scenarios, "name": name}))
+        meta = {"guard": out.parent.name != "plain", "declarations": 1, "sent_by_relay": {"model": model}}
+        (out / "models.json").write_text(json.dumps([{"name": model, "metadata": {"plotarmor": meta}}]))
+
+    def test_same_size_wrong_model_or_trial_cannot_produce_a_comparison(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder)
+            name = "scripted-repeat-try"
+            pair = [runs / name / side / "r1" for side in ("plain", "guard-v1")]
+            for out in pair:
+                out.mkdir(parents=True)
+                self.manifest(out, ["A-01"], "scripted")
+                (out / "rows.jsonl").write_text(self.row("A-01", False))
+            for change in ("model", "trial", "guard", "both models"):
+                with self.subTest(change=change):
+                    for out in pair:
+                        self.manifest(out, ["A-01"], "another" if change == "both models" else "scripted")
+                    settings = pair[1] / "settings.json"
+                    models = pair[1] / "models.json"
+                    if change == "model":
+                        self.manifest(pair[1], ["A-01"], "another")
+                    elif change == "trial":
+                        settings.write_text(settings.read_text().replace("r1", "r2"))
+                    elif change == "guard":
+                        models.write_text(models.read_text().replace("true", "false"))
+                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                        report(runs, [name])
+
     def test_the_report_shows_changes_only_for_complete_pairs(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             runs = Path(folder)
             for arm in ("plain", "guard-v1"):
-                out = runs / "model" / arm / "r1"
+                out = runs / "scripted-repeat-try" / arm / "r1"
                 out.mkdir(parents=True)
-                (out / "settings.json").write_text(json.dumps({"scenarios": ["A-01", "I-07"]}))
+                self.manifest(out, ["A-01", "I-07"], "scripted")
                 lines = [self.row("A-01", arm != "plain"), self.row("I-07", arm == "plain")]
                 (out / "rows.jsonl").write_text("\n".join(lines))
-            text = report(runs, ["model"])
+            text = report(runs, ["scripted-repeat-try"])
             incomplete = [lines[0], json.dumps({"scenario": "I-07"})]
             for changed in (lines[1:], lines + lines[:1], [], lines + [self.row("S-01", False)], incomplete):
                 with self.subTest(rows=len(changed)):
                     (out / "rows.jsonl").write_text("\n".join(changed))
                     with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
-                        report(runs, ["model"])
+                        report(runs, ["scripted-repeat-try"])
             (out / "rows.jsonl").write_text("\n".join(lines))
-            (runs / "model" / "plain" / "r2").mkdir()
+            (runs / "scripted-repeat-try" / "plain" / "r2").mkdir()
             with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
-                report(runs, ["model"])
+                report(runs, ["scripted-repeat-try"])
         self.assertIn("only with PlotArmor: I-07 r1. Only without: A-01 r1.", text)
         self.assertIn("| Partial commit | 1 | 0 → 0 | 1 → 0 |", text)
 
