@@ -70,9 +70,16 @@ def passport_report(
         checks += [_section(name, final) for name in SectionName]
     draft = ClaimReport(
         "none", org_id, project_id, ClaimName.PASSPORT, f"passport/{__version__}", tuple(run_ids),
-        tuple(checks), created_at_ms, tuple(link(passport) for passport in final),
+        tuple(checks), _said(final, absent, checks), created_at_ms, tuple(link(passport) for passport in final),
     )  # fmt: skip
     return named(draft, "report_id", "report-passport")
+
+
+def _said(final: Sequence[Passport], absent: Sequence[str], checks: Sequence[Check]) -> str:
+    whole = all(check.status is Status.MET for check in checks)
+    if whole:
+        return f"All {len(final)} runs are on record, with nothing missing."
+    return f"{len(final)} of {len(final) + len(absent)} runs have a final record, and parts are missing."
 
 
 def _final(final: Sequence[Passport], absent: Sequence[str]) -> Check:

@@ -152,7 +152,7 @@ def report_from_results(
     versions = ", ".join(sorted({result.engine_version for result in results})) or __version__
     draft = ClaimReport(
         "none", org_id, project_id, claim, f"referee/{versions}", tuple(r.run_id for r in results),
-        checks, created_at_ms, records,
+        checks, " ".join(check.summary for check in checks), created_at_ms, records,
     )  # fmt: skip
     return named(draft, "report_id", f"report-{claim}")
 
@@ -200,6 +200,7 @@ class _Found:
     run_ids: tuple[str, ...] = ()
     records: tuple[RecordRef, ...] = ()
     record: object = None  # None: no lane reported this claim
+    headline: str | None = None
 
     def add(self, name: str, summary: str, missing: str, subject: str | None = None) -> None:
         self.checks += (gap(self.claim, name, summary, missing, subject),)
@@ -225,8 +226,24 @@ def _by_claim(
         if out[claim].record is not None:
             raise ContractError("results", f"report {claim} twice")
         records = (link(result), *(result.records if isinstance(result, ClaimReport) else ()))
-        out[claim] = _Found(claim, checks, version, result.run_ids, records, result)
+        said = _headline(result, checks)
+        out[claim] = _Found(claim, checks, version, result.run_ids, records, result, said)
     return out
+
+
+def _headline(result: Result, checks: Sequence[Check]) -> str:
+    if isinstance(result, ClaimReport):
+        return result.headline
+    if isinstance(result, OutcomeEconomics):
+        return checks[0].summary
+    proven, false, open_ = (
+        sum(getattr(count, name) for count in result.counts) for name in ("proven", "contradicted", "unproven")
+    )
+    total = proven + false + open_
+    if not total:
+        return f"The final messages of {len(result.run_ids)} runs make no claim that could be checked."
+    text = f"{proven} of {total} statements in {len(result.run_ids)} final messages are true by the records"
+    return f"{text}, {false} are false and {open_} could not be settled."
 
 
 # --- What they may have left out ---------------------------------------------------------------------
@@ -249,7 +266,9 @@ def _toolcert(checks: tuple[Check, ...], tools: Sequence[ToolDef]) -> tuple[Chec
 
 
 def _excused(tool: ToolDef, check: Check) -> bool:
-    return check.check.removeprefix("toolcert.") in tool.not_applicable
+    name = check.check.removeprefix("toolcert.")
+    # A tool that is declared as a read has nothing to repeat and nothing to read back.
+    return name in tool.not_applicable or (not tool.writes and name in ("idempotency", "read_back"))
 
 
 def _need_comparable(policy: Policy, found: dict[ClaimName, _Found]) -> None:
@@ -355,7 +374,7 @@ def _assessment(
                     item.add("limit", text, f"a limit for {check.check}", check.subject)
         status = combine(check.status for check in item.checks)
         claim = ClaimResult(
-            item.claim, status, item.checks, item.rules_version, item.run_ids, item.records
+            item.claim, status, item.checks, item.rules_version, item.run_ids, item.records, item.headline
         )
         claims.append(integrity.claim(claim))
     made = Assessment.from_dict({**draft, "claims": tuple(claims), "verdict": decide(claims)})

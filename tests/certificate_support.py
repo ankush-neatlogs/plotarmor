@@ -158,7 +158,7 @@ def good_checks(claim: s.ClaimName, run_id: str = "run-1") -> tuple[s.Check, ...
 
 def claim_report(claim: s.ClaimName, *checks: s.Check, run_ids: Sequence[str] = ("run-1", "run-2")) -> s.ClaimReport:
     given = checks or good_checks(claim)
-    draft = s.ClaimReport("none", ORG, PROJECT, claim, f"{claim}/1", tuple(run_ids), given, START + 1000)
+    draft = s.ClaimReport("none", ORG, PROJECT, claim, f"{claim}/1", tuple(run_ids), given, "As declared.", START + 1000)
     return named(draft, "report_id", "report")
 
 

@@ -387,6 +387,17 @@
           "items": {
             "$ref": "#/$defs/RecordRef"
           }
+        },
+        "headline": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

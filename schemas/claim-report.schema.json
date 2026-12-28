@@ -45,6 +45,10 @@
         "$ref": "#/$defs/Check"
       }
     },
+    "headline": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
     "created_at_ms": {
       "type": "integer",
       "minimum": 0,
@@ -78,6 +82,7 @@
     "rules_version",
     "run_ids",
     "checks",
+    "headline",
     "created_at_ms"
   ],
   "$defs": {

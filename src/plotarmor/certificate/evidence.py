@@ -160,12 +160,19 @@ class Integrity:
             if isinstance(found, str):
                 checks.append(gap(name, "record", "A result behind this claim cannot be found.", found))
                 continue
+            if claim.headline not in (None, found.get("headline", claim.headline)):
+                text = "The words of the claim are not those of its stored result."
+                checks.append(gap(name, "record", text, "the words of the stored result"))
             for check in self._reported(ref, name, found):
                 same = [c for c in checks if (c.check, c.subject) == (check.check, check.subject)]
                 if check not in claim.checks and all(c.status is not Status.NOT_ASSESSED for c in same):
                     text = f"The stored result says {check.status} for {check.check}, and the claim does not."
                     checks.append(gap(name, "record", text, "a claim that says what its result says"))
-        return replace(claim, status=combine(check.status for check in checks), checks=tuple(checks))
+        status = combine(check.status for check in checks)
+        said = claim.headline
+        if said is not None and checks != list(claim.checks):  # it speaks of a result that does not hold
+            said = next(check for check in checks if check.status is status).summary
+        return replace(claim, status=status, checks=tuple(checks), headline=said)
 
     def _reported(self, ref: RecordRef, name: ClaimName, record: dict[str, Any]) -> list[Check]:
         """The checks that a stored result holds, or gives."""

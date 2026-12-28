@@ -392,6 +392,7 @@ NEEDED_CHECKS: dict[ClaimName, tuple[str, ...]] = {
     _C.DRIFT: ("version", "model", "prompt", "config", "tools", "behavior", "side_effects"),
 }
 _MORE_CHECKS: dict[ClaimName, tuple[str, ...]] = {
+    _C.TOOLCERT: ("output", "read_back", "side_effect", "permissions"),
     _C.STABILITY: ("latency",),
     _C.RECEIPTS: ("sample",),
     _C.ECONOMICS: ("cost_drift",),
@@ -420,7 +421,8 @@ class ClaimReport(Record):
     Receipts have a `ReceiptReport`, economics has `OutcomeEconomics` and drift a `DriftReport`.
 
     `run_ids` are all runs that count, also those that failed. `records` are the stored records that
-    the checks were made from. `details` holds what only this lane reads.
+    the checks were made from. `headline` says in one plain sentence, with the numbers, what was
+    found. `details` holds what only this lane reads.
     """
 
     report_id: str
@@ -430,6 +432,7 @@ class ClaimReport(Record):
     rules_version: str
     run_ids: tuple[str, ...]
     checks: tuple[Check, ...]
+    headline: str
     created_at_ms: int
     records: tuple[RecordRef, ...] = ()
     details: dict[str, Any] = field(default_factory=dict)
@@ -446,7 +449,8 @@ class ClaimResult(Record):
     """The status follows from the checks: the first of not_met, inconclusive, not_assessed, met.
 
     To compute it again, take `records`, the results that the checks come from, with the rules of
-    `rules_version`. `run_ids` are the runs behind them, and their number is the sample size.
+    `rules_version`. `run_ids` are the runs behind them, and their number is the sample size. The
+    command line and the web page both show `headline`, so they cannot say different things.
     """
 
     claim: ClaimName
@@ -455,6 +459,7 @@ class ClaimResult(Record):
     rules_version: str | None = added(None)
     run_ids: tuple[str, ...] = added(())
     records: tuple[RecordRef, ...] = added(())
+    headline: str | None = added(None)
 
     def validate(self) -> None:
         _check_names(self.claim, self.checks)
