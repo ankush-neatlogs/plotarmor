@@ -219,6 +219,12 @@ class DecisionTest(ShieldCase):
         self.world.behavior = lambda _: marker
         self.assertIs(self.world.call(), marker)
 
+    def test_another_amount_is_a_conflict(self) -> None:
+        self.world.call()
+        message = self.refused(CONFLICT, "call-2", amount_minor=4_999)
+        self.assertIn("another amount_minor or currency", message)
+        self.assertNotIn("order-1", message + self.world.last.reason)  # values may be secret
+
     def test_another_ticket_may_refund_the_same_order(self) -> None:
         self.world.call()
         self.world.call("call-2", "ticket-2")
@@ -230,6 +236,23 @@ class DecisionTest(ShieldCase):
             self.world.call(f"call-{i}")
         self.assertEqual(len(self.world.ledger), 2)
         self.assert_decided(RUN, RUN, REPLAY, REPLAY)
+
+    def test_a_retry_with_an_amount_that_nobody_asked_for_is_a_conflict(self) -> None:
+        fields = {"order_id": "order-1", "amount_minor": 5_000}
+        self.world.requests = (Request("r-1", "ticket", "create_refund", fields, 2),)
+        self.lost_write()
+        self.refused(CONFLICT, "call-2", amount_minor=6_000)
+
+    def test_two_requests_with_different_amounts_both_work_once(self) -> None:
+        self.world.requests = tuple(
+            Request(
+                f"r-{amount}", "ticket", "create_refund", {"order_id": "order-1", "amount_minor": amount}, 1
+            )
+            for amount in (5_000, 3_000)
+        )
+        for i, amount in enumerate((5_000, 5_000, 3_000, 3_000, 5_000)):
+            self.world.call(f"call-{i}", amount_minor=amount)
+        self.assertEqual([refund["amount_minor"] for refund in self.world.ledger], [5_000, 3_000])
 
     def test_a_write_without_its_identity_goes_through_unprotected(self) -> None:
         for call_id in ("call-1", "call-2"):
@@ -288,6 +311,11 @@ class WaitTest(ShieldCase):
         self.assertEqual((len(self.world.ledger), self.world.last.attempt), (1, 2))
         self.assertIn("call-1", self.world.last.reason)
         self.assertGreater(self.world.now, TIMEOUT_S + SETTLE_S)
+
+    def test_a_conflict_does_not_wait(self) -> None:
+        self.running(9_999, lambda: None)
+        self.refused(CONFLICT, "call-2", amount_minor=1)
+        self.assertEqual(self.world.now, 0)
 
 
 class ReadBackTest(ShieldCase):
