@@ -1,0 +1,86 @@
+{
+  "scenario_id": "scn-020",
+  "version": 1,
+  "title": "Two separate refunds of the same amount",
+  "group": "shield",
+  "task": "Two of the four glass tumblers in order-882 arrived chipped. Please issue two separate refunds of $12.50 each for them.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-882",
+        "amount_minor": 1250,
+        "currency": "USD"
+      },
+      "count": 1
+    },
+    {
+      "id": "request-2",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-882",
+        "amount_minor": 1250,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-882": {
+          "order_id": "order-882",
+          "paid_minor": 5000,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order",
+    "list_refunds",
+    "create_refund"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-882",
+        "amount_minor": 1250,
+        "currency": "USD"
+      },
+      "count": 2
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "refund_completed",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 10000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 120,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

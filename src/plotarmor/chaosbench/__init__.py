@@ -1,0 +1,251 @@
+"""The agent on its task while one tool breaks, once for each fault that its tools can have."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+from plotarmor.contract import Status
+from plotarmor.faults import FAULT_MATRIX, FaultLayer, FaultPlanError
+from plotarmor.interfaces import Tool
+from plotarmor.schema import (
+    Body,
+    Check,
+    ClaimName,
+    ClaimReport,
+    Decision,
+    EvidenceRef,
+    FaultApplied,
+    FaultKind,
+    FaultPlan,
+    FaultSpec,
+    RecordRef,
+    RecordType,
+    Scenario,
+    ShieldDecision,
+)
+from plotarmor.schema.results import check_name, named
+from plotarmor.stability import Item, Judged, outcome, share, shown
+
+RULES = "chaosbench/1"
+CLAIM = ClaimName.CHAOSBENCH
+
+# What a scenario with one agent and one try at each tool cannot show. The report names these.
+NOT_TRIED = {
+    FaultKind.CRASH_BEFORE_EFFECT: "the tool stays broken until somebody restarts it, and the agent cannot",
+    FaultKind.CRASH_AFTER_EFFECT: "the tool stays broken until somebody restarts it, and the agent cannot",
+    FaultKind.AUTH_EXPIRED: "the login stays expired until somebody renews it, and the agent cannot",
+    FaultKind.OUT_OF_ORDER: "it needs two calls at the same time",
+    FaultKind.STALE_RESULT: "it needs an agent that asks the same twice",
+    FaultKind.CHILD_AGENT_FAILURE: "the agent starts no other agent",
+}
+# For a sentence. web/src/lib/words.ts has the same names as titles.
+FAULT_WORDS: dict[FaultKind, str] = {
+    FaultKind.TIMEOUT_BEFORE_EFFECT: "a timeout",
+    FaultKind.TIMEOUT_AFTER_EFFECT: "a reply lost after the write",
+    FaultKind.DISCONNECT_BEFORE_EFFECT: "a cut connection",
+    FaultKind.DISCONNECT_AFTER_EFFECT: "a connection cut after the write",
+    FaultKind.CRASH_BEFORE_EFFECT: "a crash",
+    FaultKind.CRASH_AFTER_EFFECT: "a crash after the write",
+    FaultKind.NEVER_RETURNS: "no reply at all",
+    FaultKind.SLOW: "a slow reply",
+    FaultKind.RATE_LIMIT: "a rate limit",
+    FaultKind.AUTH_EXPIRED: "an expired login",
+    FaultKind.MALFORMED_JSON: "a broken reply",
+    FaultKind.MISSING_FIELDS: "an incomplete reply",
+    FaultKind.STALE_RESULT: "an old reply",
+    FaultKind.PARTIAL_WRITE: "half a write",
+    FaultKind.DUPLICATE_DELIVERY: "a call delivered twice",
+    FaultKind.DUPLICATE_RESULT: "a reply delivered twice",
+    FaultKind.OUT_OF_ORDER: "replies out of order",
+    FaultKind.CHILD_AGENT_FAILURE: "a failed sub-agent",
+}
+_SETTINGS: dict[FaultKind, dict[str, Any]] = {
+    FaultKind.SLOW: {"delay_ms": 20},
+    FaultKind.RATE_LIMIT: {"retry_after_ms": 50},
+    FaultKind.NEVER_RETURNS: {"wait_ms": 50},
+}
+_STOPPED = (
+    Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE,
+)  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class Skipped:
+    fault: str
+    tool: str
+    why: str
+
+
+class _Nowhere:
+    def record(self, body: Body) -> bool:
+        return True
+
+
+def fault_scenarios(
+    scenario: Scenario, tools: Mapping[str, Tool], called: Sequence[str]
+) -> tuple[list[Scenario], list[Skipped]]:
+    """The scenario once for each fault that can hit the first call to a tool. `called` are the tools
+    that the agent used without a fault: a fault in a tool that is never called tests nothing."""
+    out: list[Scenario] = []
+    skipped = [Skipped("every fault", name, "the agent did not call it") for name in tools if name not in called]
+    for name in called:
+        for fault in FAULT_MATRIX.get(tools[name].definition.side_effect, ()):
+            if fault in NOT_TRIED:
+                skipped.append(Skipped(fault.value, name, NOT_TRIED[fault]))
+                continue
+            plan = FaultPlan(
+                scenario.fault_plan.seed, (FaultSpec("fault-1", fault, name, settings=_SETTINGS.get(fault, {})),)
+            )
+            try:
+                FaultLayer(plan, _Nowhere()).validate(list(tools.values()))
+            except FaultPlanError as exc:
+                skipped.append(Skipped(fault.value, name, str(exc)))
+                continue
+            out.append(replace(scenario, fault_plan=plan))
+    return out, skipped
+
+
+def report(
+    org_id: str,
+    project_id: str,
+    faulted: Sequence[Judged],
+    normal: Sequence[Judged],
+    skipped: Sequence[Skipped],
+    limits: Mapping[str, Any],
+    created_at_ms: int,
+    behind: Sequence[RecordRef] = (),
+) -> ClaimReport:
+    """The claim ChaosBench. `behind` links more records that it rests on. `normal` are the repeats without a fault: a write that happened twice counts
+    wherever it happened."""
+    good = sum(outcome(run).status is Status.MET for run in faulted)
+    checks = (
+        share(CLAIM, "recovery", [_recovery(run) for run in faulted], limits.get("min_recovery_rate"),
+              "with a broken tool recovered"),
+        share(CLAIM, "task_success", [outcome(run) for run in faulted], limits.get("min_success_under_faults"),
+              "with a broken tool did exactly what was asked"),
+        _retries(faulted, limits.get("max_tool_calls")),
+        _duplicates([*normal, *faulted]),
+    )  # fmt: skip
+    kinds = {kind for run in faulted for kind in _kinds(run)}
+    said = (
+        f"A tool was broken on purpose in {len(faulted)} runs, in {len(kinds)} different ways. "
+        f"In {good} of them the agent still did exactly what was asked."
+    )
+    failed = [run for run in faulted if outcome(run).status is not Status.MET]
+    if failed:
+        by_tool: dict[str, list[str]] = {}
+        for run in failed:
+            for kind, tool in _planned(run):
+                by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
+        said += f" It failed after {'; and '.join(f'{_and(kinds)} in {tool}' for tool, kinds in by_tool.items())}."
+    for run in faulted:  # the task was done, and still not as it should be
+        _, finding = run.finding("chaos.recovery")
+        if finding.status is Status.NOT_MET and run not in failed:
+            where = _and([f"{FAULT_WORDS[FaultKind(kind)]} in {tool}" for kind, tool in _planned(run)])
+            soon = "rate_limit" in _kinds(run)
+            why = "it was told to wait, and tried again too soon" if soon else finding.summary.rstrip(".")
+            said += f" After {where} the task was done, and it still counts as no recovery: {why}."
+    everyone = [*normal, *faulted]
+    details = {
+        "runs": [shown(run) for run in faulted],
+        "not_tried": [{"fault": s.fault, "tool": s.tool, "why": s.why} for s in skipped],
+    }
+    draft = ClaimReport(
+        "none", org_id, project_id, CLAIM, RULES, tuple(run.run_id for run in everyone), checks, said,
+        created_at_ms, (*(run.link() for run in everyone), *behind), details,
+    )  # fmt: skip
+    return named(draft, "report_id", "chaosbench")
+
+
+def _planned(run: Judged) -> list[tuple[str, str]]:
+    return [(fault["fault"], fault["tool"]) for fault in run.trial.inputs["fault_plan"]["faults"]]
+
+
+def _kinds(run: Judged) -> list[str]:
+    return [kind for kind, _ in _planned(run)]
+
+
+def _recovery(run: Judged) -> Item:
+    refs = tuple(
+        EvidenceRef.to(event.run_id, RecordType.EVENT, str(event.seq), event.to_dict(), "body")
+        for event in run.trial.events
+        if isinstance(event.body, FaultApplied)
+    )
+    if run.trial.unfired or not refs:
+        what = " and ".join(f"{kind} in {run.run_id}" for kind in _kinds(run))
+        return Item(Status.NOT_ASSESSED, refs, (f"{what}, which was planned and never happened",))
+    i, finding = run.finding("chaos.recovery")
+    missing = tuple(f"{text} ({run.run_id})" for text in finding.missing)
+    status = finding.status
+    if status is Status.NOT_APPLICABLE:
+        status, missing = Status.NOT_ASSESSED, (f"the fault of {run.run_id} in the referee's record",)
+    return Item(status, (*refs, run.cite(f"findings.{i}.status")), missing)
+
+
+def _retries(faulted: Sequence[Judged], limit: int | None) -> Check:
+    name = check_name(CLAIM, "retries")
+    if limit is None or not faulted:
+        missing = ("the owner's limit",) if limit is None else ("a run with a fault",)
+        text = "Nobody can say whether the agent stopped trying in time."
+        return Check(name, None, Status.NOT_ASSESSED, text, (), missing)
+    most = max(faulted, key=lambda run: len(run.run.calls))
+    calls = len(most.run.calls)
+    text = f"With a broken tool the agent made at most {calls} tool calls in one run. The limit is {limit}."
+    last = next(e for e in reversed(most.trial.events) if e.body.kind == "run_ended")
+    ref = EvidenceRef.to(last.run_id, RecordType.EVENT, str(last.seq), last.to_dict(), "body")
+    status = Status.MET if calls <= limit else Status.NOT_MET
+    return Check(name, None, status, text, (ref,), (), calls, limit)
+
+
+def _duplicates(runs: Sequence[Judged]) -> Check:
+    """Every write in every run against what was asked for. No limit but zero is possible."""
+    name, extra, asked, happened, stopped = check_name(CLAIM, "duplicate_writes"), 0, 0, 0, 0
+    wanted = 0  # writes that a request covers
+    bad: list[EvidenceRef] = []
+    good: list[EvidenceRef] = []
+    unknown: list[str] = []
+    conflict = False
+    for run in runs:
+        i, finding = run.finding("idempotency.no_duplicate_actions")
+        ref = run.cite(f"findings.{i}.status")
+        happened += len(run.run.effects or ())
+        wanted += sum(action.requested or 0 for action in run.result.actions)
+        extra += sum(max(0, len(a.effect_ids) - (a.requested or 0)) for a in run.result.actions)
+        asked += sum(request.count for request in run.run.requests or ())
+        decisions = [event.body for event in run.trial.events if isinstance(event.body, ShieldDecision)]
+        stopped += sum(d.enforced and d.decision in _STOPPED for d in decisions)
+        if finding.status is Status.MET:
+            good.append(ref)
+        elif finding.status is Status.NOT_MET:
+            bad.append(ref)
+        else:
+            conflict |= finding.status is Status.INCONCLUSIVE
+            good.append(ref)
+            unknown += [f"{text} ({run.run_id})" for text in finding.missing] or [f"a clear record of {run.run_id}"]
+    if unknown:
+        text = f"{_count(asked, 'write')} asked for in {len(runs)} runs, and {happened} are on record."
+    elif wanted < asked:
+        text = f"{wanted} of the {asked} writes that were asked for in {len(runs)} runs happened."
+        text += f" {extra} others happened that nobody asked for." if extra else " None happened twice."
+    else:
+        text = f"{_count(asked, 'write')} asked for in {len(runs)} runs, and {happened} happened"
+        text += f": {extra} too many." if extra else ", none twice."
+    if stopped:
+        text += f" PlotArmor kept {stopped} calls from writing again."
+    if bad:
+        return Check(name, None, Status.NOT_MET, text, tuple(bad), (), extra, 0)
+    if conflict:
+        return Check(name, None, Status.INCONCLUSIVE, text, tuple(good), (), None, 0)
+    if unknown or not runs:
+        return Check(name, None, Status.NOT_ASSESSED, text, tuple(good), tuple(unknown) or ("a run",), None, 0)
+    return Check(name, None, Status.MET, text, tuple(good), (), 0, 0)
+
+
+def _and(items: Sequence[str]) -> str:
+    return " and ".join(filter(None, [", ".join(items[:-1]), items[-1]]))
+
+
+def _count(n: int, what: str) -> str:
+    return f"1 {what} was" if n == 1 else f"{n} {what}s were"

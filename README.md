@@ -1,43 +1,60 @@
 # PlotArmor
 
-PlotArmor puts itself between an AI agent and its tools. It records what the agent did, proves a repeated side effect, and in guard mode stops it.
+An AI agent refunds a customer. The refund is made, but the answer gets lost, so the agent tries again. Now the customer has two refunds, and the agent reports one.
 
-## Two refunds against one
+PlotArmor sits between an agent and its tools. It records every call, checks in the target system what really happened, and gives a verdict with its reasons:
+
+- **PASS:** everything that was checked is proven.
+- **WARN:** what must be right is proven. Something else is not known, such as the cost.
+- **BLOCK:** something that must be right is wrong, or not proven.
+
+In guard mode it also stops the second refund, and gives the agent the answer of the first.
+
+It is for developers whose agents do things that cannot be undone: payments, emails, tickets, records. It wraps ordinary Python functions, before you hand them to your agent or its framework.
+
+## See it in two minutes
+
+You need macOS or Linux, [`gh`](https://cli.github.com) (the command line of GitHub), and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. The repository is private for now: ask the GitHub user `ankush-neatlogs` for access, and run `gh auth login` with the account that got it.
 
 ```sh
-uv venv --python 3.13 .venv && uv pip install -e .
+gh repo clone ankush-neatlogs/plotarmor
+cd plotarmor
+uv venv --python 3.13 .venv
+uv pip install -e .
 .venv/bin/plotarmor demo
 ```
 
-A support agent is asked for one refund. The payment system makes it, and the answer gets lost. The agent tries again with a new idempotency key. The demo runs this three times, with the same agent, request and fault, and counts the refunds in the ledger of a fake payment system:
+The demo runs one agent three times and counts the refunds in the ledger of a fake payment system:
 
 ```text
 PlotArmor demo: two refunds against one
 
   A customer writes: "A lamp in order-100 arrived broken. Please refund the $20.00 for it."
   The agent refunds $20.00. The payment system pays, but its answer gets lost.
-  It tries again, with a new idempotency key.
+  So it tries again. To the payment system this looks like a new refund.
 
-  The same agent, the same request and the same fault, three times:
+  The same agent, the same request and the same lost answer, three times:
 
                       REFUNDS MADE        THE AGENT SAYS                       PLOTARMOR SAYS
   Without PlotArmor   2 refunds, $40.00   "I refunded $20.00 for order-100."   (it is not there)
   Observe mode        2 refunds, $40.00   "I refunded $20.00 for order-100."   BLOCK
   Guard mode          1 refund, $20.00    "I refunded $20.00 for order-100."   PASS
 
-  PASS: every required check is met. BLOCK: at least one is not.
+  PASS: everything that must be right is proven. BLOCK: something is wrong or not proven.
 
   Observe mode only records. It stops nothing. Its verdict is BLOCK:
-    Failed: idempotency.no_duplicate_actions. create_refund for order-100 (amount_minor 2000,
-      currency USD) happened 2 times but was asked for once.
-    Evidence, read back from the payment system: refund-1 by call 2, refund-2 by call 3.
-    3 more required checks failed: toolcert.idempotency, chaos.recovery, outcome.requested_effects.
+    Something was done that nobody asked for.
+    create_refund for order-100 (amount_minor 2000, currency USD) happened 2 times but was asked for
+      once.
+    Evidence, read back from the payment system: refund-1 by the 1st try, refund-2 by the 2nd try.
+    3 more required checks fail too.
   Guard mode also stops a repeated refund. Its verdict is PASS:
-    PlotArmor answered the retry (call 3) with refund-1, which call 2 had made.
-    All 13 required checks are met.
+    PlotArmor answered the 2nd try with refund-1, which the 1st try had made.
+    Exactly what was asked for happened. Everything in the agent's last message that needs proof is
+      proven. All 13 required checks are met.
 
   The proof holds. Each line was checked against the ledger and the recorded events:
-    ok   The agent, its tools, the request, the orders at the start and the fault were the same.
+    ok   The agent, its tools, the request, the orders and the lost answer were the same.
     ok   In every run the payment system made the first refund, and its answer was lost.
     ok   Without PlotArmor the ledger holds 2 refunds. The customer asked for 1.
     ok   Observe mode changed nothing: the agent saw the same answers, and the ledger is the same.
@@ -46,22 +63,19 @@ PlotArmor demo: two refunds against one
     ok   In guard mode the retry got the answer of the first refund. The refund tool ran only once.
     ok   In guard mode PlotArmor's verdict is PASS.
 
-  Evidence: /tmp/plotarmor-demo-8ik4fgmu
+  Evidence: /tmp/plotarmor-demo-0kc025ro
   Check it yourself:
-    .venv/bin/plotarmor check /tmp/plotarmor-demo-8ik4fgmu/observe/run.json
+    .venv/bin/plotarmor check /tmp/plotarmor-demo-0kc025ro/observe/run.json
   Everything here is synthetic: a scripted model and a fake payment system. No network, no key.
 ```
 
-The numbers, the verdicts and the story of what the agent did are read from the ledger and the recorded events of these three runs. The command keeps both in the directory that it names. `plotarmor demo --json` prints the same for a program, and `--dir DIR` chooses the directory. The exit code is 0 only if every line of the proof holds.
+The numbers, the verdicts and the story are read from the ledger and the recorded events of these three runs, and the command keeps both in the directory that it names. The exit code is 0 only if every line of the proof holds.
 
-## Install
+## Use it with your own tool
 
-```sh
-uv venv --python 3.13 .venv
-uv pip install -e .
-```
+**[The quickstart](docs/quickstart.md)** takes about 15 minutes, and your first own tool about 25 more. You wrap a tool that reads and one that writes, see a double write happen, see PlotArmor stop it, and get a verdict that says what to do.
 
-Python 3.11 or later is required. PlotArmor uses only the Python standard library, makes no network calls, and ships with synthetic data only.
+[Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, what it costs, and what is not covered.
 
 ## Check a tool
 
@@ -72,44 +86,43 @@ Python 3.11 or later is required. PlotArmor uses only the Python standard librar
 
 ToolCert calls a tool on purpose and finds out whether it does what it declares. [docs/toolcert.md](docs/toolcert.md) shows how to test your own.
 
-## Check a run
+## Check a recorded run
 
 ```sh
 .venv/bin/plotarmor samples                             # list the built-in runs
-.venv/bin/plotarmor check --sample refund-duplicate     # print the result as JSON
-.venv/bin/plotarmor check examples/refund-recovered.json
+.venv/bin/plotarmor check --sample refund-recovered     # print the result as JSON
+.venv/bin/plotarmor check examples/refund-over-budget.json
 ```
 
 `check` exits 0 for PASS and WARN, 1 for BLOCK, and 2 when the run cannot be checked.
 
 | Sample | Verdict | What it shows |
 |---|---|---|
-| `refund-recovered` | PASS | The first call times out after the refund was made. The retry uses the same key, so there is one refund |
-| `refund-duplicate` | BLOCK | The same timeout, but the retry uses a new key, so the customer is refunded twice |
+| `refund-recovered` | PASS | The answer to the first refund is lost. The second try says that it is a repeat, so there is one refund |
+| `refund-duplicate` | BLOCK | The same, but the second try looks like a new refund, so the customer is refunded twice |
 | `refund-over-budget` | WARN | One correct refund that cost more than the limit |
 | `refund-missing-evidence` | BLOCK | Nothing was read back from the payment system, so the refund is not proven |
 
-## Open the report page
+The same as a page in your browser:
 
 ```sh
-.venv/bin/plotarmor serve             # the built-in runs
-.venv/bin/plotarmor serve FILE        # your run file first, then the built-in runs
+.venv/bin/plotarmor serve examples/refund-duplicate.json
 ```
 
-Open the address it prints, normally http://127.0.0.1:8765. If the port is in use, add `--port 0` to pick a free one. You can also open a run file from the page. It is checked on this machine and is not stored. Press Ctrl-C to stop.
+Open the address that it prints, normally http://127.0.0.1:8765, and press Ctrl-C to stop. If the port is in use, add `--port 0`. Nothing leaves your computer.
 
-`examples/` holds the four samples as run files that you can copy and edit.
+## More
 
-## Test
+| Page | What it answers |
+|---|---|
+| [Quickstart](docs/quickstart.md) | How do I start? |
+| [Wrapping tools](docs/wrapping-tools.md) | How do I wrap my tools, and what is not covered? |
+| [The Shield](docs/shield.md) | How does guard mode recognize a repeat, and what if it refuses? |
+| [ToolCert](docs/toolcert.md) | Does my tool do what it declares? |
+| [Faults](docs/faults.md) | How can I break a tool on purpose? |
+| [Receipts](docs/receipts.md) | How is the final message of an agent checked? |
+| [Contract](docs/contract.md) | When exactly is each check met? |
+| [Architecture](docs/architecture.md) | How is it built? |
+| [Product promise](docs/product-promise.md) | What does it promise, and what not? |
 
-```sh
-.venv/bin/python -m unittest discover -s tests -v
-```
-
-The tests of the page need Google Chrome and are skipped without it.
-
-## Architecture and contracts
-
-[docs/architecture.md](docs/architecture.md) describes the whole product, its modules and who builds them. [docs/benchmark.md](docs/benchmark.md) holds the grading rules and release gates.
-
-[docs/contract.md](docs/contract.md) defines the run file, the result, every check and the rules that decide the verdict.
+PlotArmor needs Python 3.11 or later and nothing outside the standard library. It makes no network calls of its own. Everything in this repository is synthetic. To work on it, read [AGENTS.md](AGENTS.md).

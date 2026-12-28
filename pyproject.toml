@@ -11,6 +11,9 @@ dependencies = []
 dynamic = ["version"]
 classifiers = ["Private :: Do Not Upload"]
 
+[project.optional-dependencies]
+sign = ["cryptography>=43"]
+
 [project.scripts]
 plotarmor = "plotarmor.cli:main"
 
@@ -22,6 +25,7 @@ packages = ["src/plotarmor"]
 
 [dependency-groups]
 dev = [
+    "cryptography>=43",
     "mypy==2.5.0",
     "pip-audit==2.9.0",
     "ruff==0.17.8",

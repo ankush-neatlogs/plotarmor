@@ -149,5 +149,6 @@
     "run-2"
   ],
   "certificate_id": null,
+  "verdict": "WARN",
   "schema_version": "plotarmor.passport/v1"
 }

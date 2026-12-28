@@ -19,6 +19,7 @@ class DocsTest(unittest.TestCase):
             done = subprocess.run(
                 [sys.executable, "-c", code], cwd=directory, capture_output=True, text=True, timeout=60
             )
+            self.assertEqual(done.stderr, "")
         self.assertEqual(done.returncode, 0, done.stderr)
         expected = ["1 run_started", "2 tool_call", "3 tool_result", "4 message", "5 run_ended", "met"]
         self.assertEqual(done.stdout.splitlines(), expected, done.stderr)

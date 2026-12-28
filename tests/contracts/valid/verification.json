@@ -1,0 +1,47 @@
+[
+  {
+    "state": "valid",
+    "reason": "The certificate is valid.",
+    "checked_at_ms": 1767225630000,
+    "key_id": "key-demo",
+    "certificate_id": "certificate-1",
+    "kind": "certificate",
+    "expires_at_ms": 1775001610000,
+    "revocations_at_ms": 1767225629000,
+    "revocation": null,
+    "schema_version": "plotarmor.verification/v1"
+  },
+  {
+    "state": "revoked",
+    "reason": "It was revoked: The refund tool changed without a new version.",
+    "checked_at_ms": 1767225630000,
+    "key_id": "key-demo",
+    "certificate_id": "certificate-1",
+    "kind": "certificate",
+    "expires_at_ms": 1775001610000,
+    "revocations_at_ms": 1767225629000,
+    "revocation": {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "assessment_id": "assessment-1",
+      "certificate_id": "certificate-1",
+      "at_ms": 1767225620000,
+      "actor": "user-1",
+      "reason": "The refund tool changed without a new version.",
+      "schema_version": "plotarmor.revocation/v1"
+    },
+    "schema_version": "plotarmor.verification/v1"
+  },
+  {
+    "state": "invalid",
+    "reason": "It is not what was signed.",
+    "checked_at_ms": 1767225630000,
+    "key_id": "key-demo",
+    "certificate_id": null,
+    "kind": null,
+    "expires_at_ms": null,
+    "revocations_at_ms": null,
+    "revocation": null,
+    "schema_version": "plotarmor.verification/v1"
+  }
+]

@@ -1,0 +1,351 @@
+{
+  "about": "Take `signed` from `certificate` or `baseline`, put in the fields of `set`, and verify it with `keys` (null: those at the top), `now_ms` and `revocations` (null: nobody could be asked). The signature covers the UTF-8 bytes of `payload`.",
+  "keys": {
+    "keys": [
+      {
+        "key_id": "ed25519-34750f98bd59fcfc946da45aaabe933b",
+        "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+        "withdrawn_at_ms": null,
+        "withdrawn_because": "",
+        "algorithm": "ed25519"
+      }
+    ],
+    "schema_version": "plotarmor.keys/v1"
+  },
+  "certificate": {
+    "certificate_id": "certificate-fc57827d4998b88e213293ad406e15e3",
+    "payload": "{\"assessment\":{\"agent\":{\"config_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"model\":\"scripted-1\",\"name\":\"refund-agent\",\"prompt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"provider\":\"none\",\"version\":\"1.4.0\"},\"assessment_id\":\"assessment-61a79106acee18c916425832699320b6\",\"baseline_id\":null,\"claims\":[{\"checks\":[{\"check\":\"toolcert.schema\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.auth\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No credentials.\"},{\"check\":\"toolcert.timeout\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.pagination\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No list.\"},{\"check\":\"toolcert.rate_limits\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No limit.\"},{\"check\":\"toolcert.errors\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.idempotency\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"}],\"claim\":\"toolcert\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-b263815f3fa01d2905f4ef354a3727b4\",\"record_type\":\"claim_report\",\"sha256\":\"92ad6ab6c3a658d496773397c64dca1d8f2e57c3ee6558f42b61827a3836f7af\"}],\"rules_version\":\"toolcert/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"chaos.recovery\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.retries\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.task_success\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.duplicate_writes\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"chaosbench\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-d833e3581947052f3c85c148a4e27d0c\",\"record_type\":\"claim_report\",\"sha256\":\"916504fe82f4be05510ffeb6e3022740c8ace0c8db5acd3602ca79cd5886ace0\"}],\"rules_version\":\"chaosbench/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"stability.tools\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.outputs\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.side_effects\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.completion\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.cost\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"stability\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-aae97367a2f0d3c8a54406384e68cc49\",\"record_type\":\"claim_report\",\"sha256\":\"b549dc2dbcfb3253fb37ef6e5e67920ce02270c0de79f0029cb1980ab982aafc\"}],\"rules_version\":\"stability/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"receipts.final_claims\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"run-1\",\"summary\":\"As declared.\"}],\"claim\":\"receipts\",\"headline\":\"The final messages of 2 runs make no claim that could be checked.\",\"records\":[{\"record_id\":\"report-65767437d94261978f1d40ab28bee648\",\"record_type\":\"receipt_report\",\"sha256\":\"0c9e8bf268dd8815c5aa8f5a55e5d3aaf24cb23969e806c895d5976ac1c56769\"}],\"rules_version\":\"receipts/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"economics.cost_per_success\",\"evidence\":[{\"path\":\"cost_per_success_microusd\",\"quote\":null,\"record_id\":\"economics-bb2e9885921cb16283514dc067093c43\",\"record_type\":\"economics\",\"run_id\":null,\"sha256\":\"c5d1866aabc15dda07995e73b08c4ccb514947dcd3a621cea851af5fe366f11b\"}],\"limit\":50000,\"measured\":12000,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"$0.0120 for each of 2 successes in 2 runs.\"}],\"claim\":\"economics\",\"headline\":\"$0.0120 for each of 2 successes in 2 runs.\",\"records\":[{\"record_id\":\"economics-bb2e9885921cb16283514dc067093c43\",\"record_type\":\"economics\",\"sha256\":\"a1b3b7b53ea77781ace58ea45079f8289407b1ef85594cd9bd4e3388b3c93a7c\"}],\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"}],\"coverage\":null,\"created_at_ms\":1767312000000,\"limits\":{\"comparable\":[{\"behavior\":\"completion_rate\",\"highest\":null,\"lowest\":0.9,\"measured_by\":\"stability.completion\"},{\"behavior\":\"cost_per_success_microusd\",\"highest\":20000,\"lowest\":null,\"measured_by\":\"economics.cost_per_success\"}],\"limits\":{\"max_cost_per_success_microusd\":50000,\"max_duplicate_writes\":0},\"repeats\":2,\"schema_version\":\"plotarmor.policy/v1\",\"set_at_ms\":1767139200000,\"valid_days\":90},\"org_id\":\"org-demo\",\"plane\":\"build\",\"project_id\":\"project-demo\",\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"schema_version\":\"plotarmor.assessment/v1\",\"tools\":[{\"definition_sha256\":\"87081ee0d37b1faf2fdcd3f47a1cff51ff9dc9d0202671aec6ffa749a1d96a96\",\"name\":\"create_refund\",\"version\":\"1\"}],\"verdict\":\"PASS\",\"window\":null},\"behaviors\":[{\"highest\":null,\"lowest\":0.9,\"measured\":1,\"name\":\"completion_rate\"},{\"highest\":20000,\"lowest\":null,\"measured\":12000,\"name\":\"cost_per_success_microusd\"}],\"certificate_id\":\"certificate-fc57827d4998b88e213293ad406e15e3\",\"expires_at_ms\":1775088000000,\"issued_at_ms\":1767312001000,\"kind\":\"certificate\",\"schema_version\":\"plotarmor.certificate/v1\"}",
+    "key_id": "ed25519-34750f98bd59fcfc946da45aaabe933b",
+    "signature": "cDnmakKIcxYl3QJlzDTeNIyr03cZIFH/wn5Xzoh3DJg4caU8Cj26CgQ511HqfjueIZHQj7j0BSACvUAEwKCxCw==",
+    "algorithm": "ed25519"
+  },
+  "baseline": {
+    "certificate_id": "certificate-ac436253bc69eaf12dbf7bd9dee47042",
+    "payload": "{\"assessment\":{\"agent\":{\"config_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"model\":\"scripted-1\",\"name\":\"refund-agent\",\"prompt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"provider\":\"none\",\"version\":\"1.4.0\"},\"assessment_id\":\"assessment-fe496f4ed92c78ca5b116cec9aa4c54e\",\"baseline_id\":null,\"claims\":[{\"checks\":[{\"check\":\"toolcert.schema\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.auth\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No credentials.\"},{\"check\":\"toolcert.timeout\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.pagination\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No list.\"},{\"check\":\"toolcert.rate_limits\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No limit.\"},{\"check\":\"toolcert.errors\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.idempotency\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"}],\"claim\":\"toolcert\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-b263815f3fa01d2905f4ef354a3727b4\",\"record_type\":\"claim_report\",\"sha256\":\"92ad6ab6c3a658d496773397c64dca1d8f2e57c3ee6558f42b61827a3836f7af\"}],\"rules_version\":\"toolcert/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"chaos.recovery\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.retries\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.task_success\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.duplicate_writes\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"chaosbench\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-d833e3581947052f3c85c148a4e27d0c\",\"record_type\":\"claim_report\",\"sha256\":\"916504fe82f4be05510ffeb6e3022740c8ace0c8db5acd3602ca79cd5886ace0\"}],\"rules_version\":\"chaosbench/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"stability.tools\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.outputs\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.side_effects\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.completion\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.cost\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"stability\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-aae97367a2f0d3c8a54406384e68cc49\",\"record_type\":\"claim_report\",\"sha256\":\"b549dc2dbcfb3253fb37ef6e5e67920ce02270c0de79f0029cb1980ab982aafc\"}],\"rules_version\":\"stability/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"receipts.final_claims\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"run-1\",\"summary\":\"As declared.\"}],\"claim\":\"receipts\",\"headline\":\"The final messages of 2 runs make no claim that could be checked.\",\"records\":[{\"record_id\":\"report-65767437d94261978f1d40ab28bee648\",\"record_type\":\"receipt_report\",\"sha256\":\"0c9e8bf268dd8815c5aa8f5a55e5d3aaf24cb23969e806c895d5976ac1c56769\"}],\"rules_version\":\"receipts/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"economics.cost_per_success\",\"evidence\":[{\"path\":\"cost_per_success_microusd\",\"quote\":null,\"record_id\":\"economics-b5630f44507c6af8c8918670eb3295a9\",\"record_type\":\"economics\",\"run_id\":null,\"sha256\":\"3bb78535cc9555ff19fe3556aaa41c78a0a45c64d49ba2bc564507648a8e77a1\"}],\"limit\":50000,\"measured\":100000,\"missing\":[],\"status\":\"not_met\",\"subject\":null,\"summary\":\"$0.1000 for each of 2 successes in 2 runs.\"}],\"claim\":\"economics\",\"headline\":\"$0.1000 for each of 2 successes in 2 runs.\",\"records\":[{\"record_id\":\"economics-b5630f44507c6af8c8918670eb3295a9\",\"record_type\":\"economics\",\"sha256\":\"22fb373ccf381c028b9e1196d46ff5f1e8505c4b893e8c27291cdad98b9ac7a4\"}],\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"not_met\"}],\"coverage\":null,\"created_at_ms\":1767312000000,\"limits\":{\"comparable\":[{\"behavior\":\"completion_rate\",\"highest\":null,\"lowest\":0.9,\"measured_by\":\"stability.completion\"},{\"behavior\":\"cost_per_success_microusd\",\"highest\":20000,\"lowest\":null,\"measured_by\":\"economics.cost_per_success\"}],\"limits\":{\"max_cost_per_success_microusd\":50000,\"max_duplicate_writes\":0},\"repeats\":2,\"schema_version\":\"plotarmor.policy/v1\",\"set_at_ms\":1767139200000,\"valid_days\":90},\"org_id\":\"org-demo\",\"plane\":\"build\",\"project_id\":\"project-demo\",\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"schema_version\":\"plotarmor.assessment/v1\",\"tools\":[{\"definition_sha256\":\"87081ee0d37b1faf2fdcd3f47a1cff51ff9dc9d0202671aec6ffa749a1d96a96\",\"name\":\"create_refund\",\"version\":\"1\"}],\"verdict\":\"WARN\",\"window\":null},\"behaviors\":[{\"highest\":null,\"lowest\":0.9,\"measured\":1,\"name\":\"completion_rate\"},{\"highest\":20000,\"lowest\":null,\"measured\":100000,\"name\":\"cost_per_success_microusd\"}],\"certificate_id\":\"certificate-ac436253bc69eaf12dbf7bd9dee47042\",\"expires_at_ms\":1775088000000,\"issued_at_ms\":1767312001000,\"kind\":\"baseline\",\"schema_version\":\"plotarmor.certificate/v1\"}",
+    "key_id": "ed25519-34750f98bd59fcfc946da45aaabe933b",
+    "signature": "+Z5qAwE4q+5cT2BAoYmplXyFWExTyQmu6SijtwkerZeXHkZl2d1GNOy9Z0nHprt6AuhXq6YER6qRoaW+Dy1oBQ==",
+    "algorithm": "ed25519"
+  },
+  "signature_hex": "7039e66a4288731625dd0265cc34de348cabd377192051ffc27e57ce88770c983871a53c0a3dba0a0439d751ea7e3b9e2191d08fb8f4052002bd4004c0a0b10b",
+  "cases": [
+    {
+      "why": "a good certificate",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "valid"
+    },
+    {
+      "why": "a baseline from a WARN",
+      "signed": "baseline",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "not_certified"
+    },
+    {
+      "why": "one letter of the content was changed",
+      "signed": "certificate",
+      "set": {
+        "payload": "{\"assessment\":{\"agent\":{\"config_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"model\":\"scripted-1\",\"name\":\"refund-agent\",\"prompt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"provider\":\"none\",\"version\":\"1.4.1\"},\"assessment_id\":\"assessment-61a79106acee18c916425832699320b6\",\"baseline_id\":null,\"claims\":[{\"checks\":[{\"check\":\"toolcert.schema\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.auth\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No credentials.\"},{\"check\":\"toolcert.timeout\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.pagination\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No list.\"},{\"check\":\"toolcert.rate_limits\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No limit.\"},{\"check\":\"toolcert.errors\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.idempotency\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"}],\"claim\":\"toolcert\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-b263815f3fa01d2905f4ef354a3727b4\",\"record_type\":\"claim_report\",\"sha256\":\"92ad6ab6c3a658d496773397c64dca1d8f2e57c3ee6558f42b61827a3836f7af\"}],\"rules_version\":\"toolcert/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"chaos.recovery\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.retries\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.task_success\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.duplicate_writes\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"chaosbench\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-d833e3581947052f3c85c148a4e27d0c\",\"record_type\":\"claim_report\",\"sha256\":\"916504fe82f4be05510ffeb6e3022740c8ace0c8db5acd3602ca79cd5886ace0\"}],\"rules_version\":\"chaosbench/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"stability.tools\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.outputs\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.side_effects\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.completion\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.cost\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"stability\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-aae97367a2f0d3c8a54406384e68cc49\",\"record_type\":\"claim_report\",\"sha256\":\"b549dc2dbcfb3253fb37ef6e5e67920ce02270c0de79f0029cb1980ab982aafc\"}],\"rules_version\":\"stability/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"receipts.final_claims\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"run-1\",\"summary\":\"As declared.\"}],\"claim\":\"receipts\",\"headline\":\"The final messages of 2 runs make no claim that could be checked.\",\"records\":[{\"record_id\":\"report-65767437d94261978f1d40ab28bee648\",\"record_type\":\"receipt_report\",\"sha256\":\"0c9e8bf268dd8815c5aa8f5a55e5d3aaf24cb23969e806c895d5976ac1c56769\"}],\"rules_version\":\"receipts/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"economics.cost_per_success\",\"evidence\":[{\"path\":\"cost_per_success_microusd\",\"quote\":null,\"record_id\":\"economics-bb2e9885921cb16283514dc067093c43\",\"record_type\":\"economics\",\"run_id\":null,\"sha256\":\"c5d1866aabc15dda07995e73b08c4ccb514947dcd3a621cea851af5fe366f11b\"}],\"limit\":50000,\"measured\":12000,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"$0.0120 for each of 2 successes in 2 runs.\"}],\"claim\":\"economics\",\"headline\":\"$0.0120 for each of 2 successes in 2 runs.\",\"records\":[{\"record_id\":\"economics-bb2e9885921cb16283514dc067093c43\",\"record_type\":\"economics\",\"sha256\":\"a1b3b7b53ea77781ace58ea45079f8289407b1ef85594cd9bd4e3388b3c93a7c\"}],\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"}],\"coverage\":null,\"created_at_ms\":1767312000000,\"limits\":{\"comparable\":[{\"behavior\":\"completion_rate\",\"highest\":null,\"lowest\":0.9,\"measured_by\":\"stability.completion\"},{\"behavior\":\"cost_per_success_microusd\",\"highest\":20000,\"lowest\":null,\"measured_by\":\"economics.cost_per_success\"}],\"limits\":{\"max_cost_per_success_microusd\":50000,\"max_duplicate_writes\":0},\"repeats\":2,\"schema_version\":\"plotarmor.policy/v1\",\"set_at_ms\":1767139200000,\"valid_days\":90},\"org_id\":\"org-demo\",\"plane\":\"build\",\"project_id\":\"project-demo\",\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"schema_version\":\"plotarmor.assessment/v1\",\"tools\":[{\"definition_sha256\":\"87081ee0d37b1faf2fdcd3f47a1cff51ff9dc9d0202671aec6ffa749a1d96a96\",\"name\":\"create_refund\",\"version\":\"1\"}],\"verdict\":\"PASS\",\"window\":null},\"behaviors\":[{\"highest\":null,\"lowest\":0.9,\"measured\":1,\"name\":\"completion_rate\"},{\"highest\":20000,\"lowest\":null,\"measured\":12000,\"name\":\"cost_per_success_microusd\"}],\"certificate_id\":\"certificate-fc57827d4998b88e213293ad406e15e3\",\"expires_at_ms\":1775088000000,\"issued_at_ms\":1767312001000,\"kind\":\"certificate\",\"schema_version\":\"plotarmor.certificate/v1\"}"
+      },
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "invalid"
+    },
+    {
+      "why": "a space was added to the content",
+      "signed": "certificate",
+      "set": {
+        "payload": "{\"assessment\":{\"agent\":{\"config_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"model\":\"scripted-1\",\"name\":\"refund-agent\",\"prompt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"provider\":\"none\",\"version\":\"1.4.0\"},\"assessment_id\":\"assessment-61a79106acee18c916425832699320b6\",\"baseline_id\":null,\"claims\":[{\"checks\":[{\"check\":\"toolcert.schema\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.auth\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No credentials.\"},{\"check\":\"toolcert.timeout\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.pagination\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No list.\"},{\"check\":\"toolcert.rate_limits\",\"evidence\":[],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"not_applicable\",\"subject\":\"create_refund\",\"summary\":\"No limit.\"},{\"check\":\"toolcert.errors\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"},{\"check\":\"toolcert.idempotency\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"create_refund\",\"summary\":\"As declared.\"}],\"claim\":\"toolcert\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-b263815f3fa01d2905f4ef354a3727b4\",\"record_type\":\"claim_report\",\"sha256\":\"92ad6ab6c3a658d496773397c64dca1d8f2e57c3ee6558f42b61827a3836f7af\"}],\"rules_version\":\"toolcert/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"chaos.recovery\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.retries\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.task_success\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"chaos.duplicate_writes\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"chaosbench\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-d833e3581947052f3c85c148a4e27d0c\",\"record_type\":\"claim_report\",\"sha256\":\"916504fe82f4be05510ffeb6e3022740c8ace0c8db5acd3602ca79cd5886ace0\"}],\"rules_version\":\"chaosbench/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"stability.tools\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.outputs\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.side_effects\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.completion\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"},{\"check\":\"stability.cost\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":0.9,\"measured\":1,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"As declared.\"}],\"claim\":\"stability\",\"headline\":\"As declared.\",\"records\":[{\"record_id\":\"report-aae97367a2f0d3c8a54406384e68cc49\",\"record_type\":\"claim_report\",\"sha256\":\"b549dc2dbcfb3253fb37ef6e5e67920ce02270c0de79f0029cb1980ab982aafc\"}],\"rules_version\":\"stability/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"receipts.final_claims\",\"evidence\":[{\"path\":\"body.outcome\",\"quote\":null,\"record_id\":\"7\",\"record_type\":\"event\",\"run_id\":\"run-1\",\"sha256\":\"7093fda846e50b267da144f7b3683ee1dd8838506939f6052b7370dd01fa2ad0\"}],\"limit\":null,\"measured\":null,\"missing\":[],\"status\":\"met\",\"subject\":\"run-1\",\"summary\":\"As declared.\"}],\"claim\":\"receipts\",\"headline\":\"The final messages of 2 runs make no claim that could be checked.\",\"records\":[{\"record_id\":\"report-65767437d94261978f1d40ab28bee648\",\"record_type\":\"receipt_report\",\"sha256\":\"0c9e8bf268dd8815c5aa8f5a55e5d3aaf24cb23969e806c895d5976ac1c56769\"}],\"rules_version\":\"receipts/1\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"},{\"checks\":[{\"check\":\"economics.cost_per_success\",\"evidence\":[{\"path\":\"cost_per_success_microusd\",\"quote\":null,\"record_id\":\"economics-bb2e9885921cb16283514dc067093c43\",\"record_type\":\"economics\",\"run_id\":null,\"sha256\":\"c5d1866aabc15dda07995e73b08c4ccb514947dcd3a621cea851af5fe366f11b\"}],\"limit\":50000,\"measured\":12000,\"missing\":[],\"status\":\"met\",\"subject\":null,\"summary\":\"$0.0120 for each of 2 successes in 2 runs.\"}],\"claim\":\"economics\",\"headline\":\"$0.0120 for each of 2 successes in 2 runs.\",\"records\":[{\"record_id\":\"economics-bb2e9885921cb16283514dc067093c43\",\"record_type\":\"economics\",\"sha256\":\"a1b3b7b53ea77781ace58ea45079f8289407b1ef85594cd9bd4e3388b3c93a7c\"}],\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"status\":\"met\"}],\"coverage\":null,\"created_at_ms\":1767312000000,\"limits\":{\"comparable\":[{\"behavior\":\"completion_rate\",\"highest\":null,\"lowest\":0.9,\"measured_by\":\"stability.completion\"},{\"behavior\":\"cost_per_success_microusd\",\"highest\":20000,\"lowest\":null,\"measured_by\":\"economics.cost_per_success\"}],\"limits\":{\"max_cost_per_success_microusd\":50000,\"max_duplicate_writes\":0},\"repeats\":2,\"schema_version\":\"plotarmor.policy/v1\",\"set_at_ms\":1767139200000,\"valid_days\":90},\"org_id\":\"org-demo\",\"plane\":\"build\",\"project_id\":\"project-demo\",\"rules_version\":\"plotarmor/0.1.0\",\"run_ids\":[\"run-1\",\"run-2\"],\"schema_version\":\"plotarmor.assessment/v1\",\"tools\":[{\"definition_sha256\":\"87081ee0d37b1faf2fdcd3f47a1cff51ff9dc9d0202671aec6ffa749a1d96a96\",\"name\":\"create_refund\",\"version\":\"1\"}],\"verdict\":\"PASS\",\"window\":null},\"behaviors\":[{\"highest\":null,\"lowest\":0.9,\"measured\":1,\"name\":\"completion_rate\"},{\"highest\":20000,\"lowest\":null,\"measured\":12000,\"name\":\"cost_per_success_microusd\"}],\"certificate_id\":\"certificate-fc57827d4998b88e213293ad406e15e3\",\"expires_at_ms\":1775088000000,\"issued_at_ms\":1767312001000,\"kind\":\"certificate\",\"schema_version\":\"plotarmor.certificate/v1\"} "
+      },
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "invalid"
+    },
+    {
+      "why": "the signature was changed",
+      "signed": "certificate",
+      "set": {
+        "signature": "cDnmakKIcxAl3QJlzDTeNIyr03cZIFH/wn5Xzoh3DJg4caU8Cj26CgQ511HqfjueIZHQj7j0BSACvUAEwKCxCw=="
+      },
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "invalid"
+    },
+    {
+      "why": "the last letter of the signature was changed, and base64 gives the same bytes",
+      "signed": "certificate",
+      "set": {
+        "signature": "cDnmakKIcxYl3QJlzDTeNIyr03cZIFH/wn5Xzoh3DJg4caU8Cj26CgQ511HqfjueIZHQj7j0BSACvUAEwKCxCx=="
+      },
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "invalid"
+    },
+    {
+      "why": "another id than in the content",
+      "signed": "certificate",
+      "set": {
+        "certificate_id": "certificate-2"
+      },
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "invalid"
+    },
+    {
+      "why": "another algorithm",
+      "signed": "certificate",
+      "set": {
+        "algorithm": "none"
+      },
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "invalid"
+    },
+    {
+      "why": "a key that the reader does not have",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": {
+        "keys": [
+          {
+            "key_id": "ed25519-6a3803d5f059902a1c6dafbc9ba47292",
+            "public_key": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+            "withdrawn_at_ms": null,
+            "withdrawn_because": "",
+            "algorithm": "ed25519"
+          }
+        ],
+        "schema_version": "plotarmor.keys/v1"
+      },
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "unknown_key"
+    },
+    {
+      "why": "signed by another key under this key id",
+      "signed": "certificate",
+      "set": {
+        "signature": "u4QU4V9No/Cjc/bJwAPdDevEkSUPu6769wXvODDOemChR1pb1K7bAttDheTorF9GFaN2BhDM8scbJpckhUxlCg=="
+      },
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "invalid"
+    },
+    {
+      "why": "the key was withdrawn",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": {
+        "keys": [
+          {
+            "key_id": "ed25519-34750f98bd59fcfc946da45aaabe933b",
+            "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+            "withdrawn_at_ms": 1767398400000,
+            "withdrawn_because": "It leaked.",
+            "algorithm": "ed25519"
+          }
+        ],
+        "schema_version": "plotarmor.keys/v1"
+      },
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "key_withdrawn"
+    },
+    {
+      "why": "it was revoked",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": [
+          {
+            "org_id": "org-demo",
+            "project_id": "project-demo",
+            "assessment_id": "assessment-61a79106acee18c916425832699320b6",
+            "certificate_id": null,
+            "at_ms": 1767398400000,
+            "actor": "user-1",
+            "reason": "Wrong tool.",
+            "schema_version": "plotarmor.revocation/v1"
+          }
+        ]
+      },
+      "state": "revoked"
+    },
+    {
+      "why": "another project names it in a revocation",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": [
+          {
+            "org_id": "org-other",
+            "project_id": "project-demo",
+            "assessment_id": "assessment-61a79106acee18c916425832699320b6",
+            "certificate_id": null,
+            "at_ms": 1767398400000,
+            "actor": "user-1",
+            "reason": "Wrong tool.",
+            "schema_version": "plotarmor.revocation/v1"
+          }
+        ]
+      },
+      "state": "valid"
+    },
+    {
+      "why": "nobody could be asked about revocations",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": null,
+      "state": "revocation_unknown"
+    },
+    {
+      "why": "the answer about revocations is of another project",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-other",
+        "project_id": "project-demo",
+        "at_ms": 1767398400000,
+        "items": []
+      },
+      "state": "revocation_unknown"
+    },
+    {
+      "why": "the answer about revocations is over a day old",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767398400000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767311999999,
+        "items": []
+      },
+      "state": "revocation_unknown"
+    },
+    {
+      "why": "the last millisecond",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1775087999999,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1775087999999,
+        "items": []
+      },
+      "state": "valid"
+    },
+    {
+      "why": "the first millisecond after it",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1775088000000,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1775088000000,
+        "items": []
+      },
+      "state": "expired"
+    },
+    {
+      "why": "dated in the future",
+      "signed": "certificate",
+      "set": {},
+      "now_ms": 1767311700999,
+      "keys": null,
+      "revocations": {
+        "org_id": "org-demo",
+        "project_id": "project-demo",
+        "at_ms": 1767311700999,
+        "items": []
+      },
+      "state": "not_yet_valid"
+    }
+  ]
+}

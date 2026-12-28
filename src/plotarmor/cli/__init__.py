@@ -9,6 +9,7 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TextIO
 
 from plotarmor import __version__, engine, fixtures, server
 from plotarmor.contract import ContractError, Run, Verdict
@@ -19,7 +20,13 @@ class _InputError(Exception):
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    given = list(sys.argv[1:] if argv is None else argv)
+    if given[:1] == ["bench"]:
+        # The benchmark has its own commands and options. Imported here: `check` does not need it.
+        from plotarmor.bench import command
+
+        return command.main(given[1:])
+    args = _parser().parse_args(given)
     try:
         if args.command == "check":
             return _check(args.file, args.sample)
@@ -29,6 +36,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _demo(args.dir, args.json)
         if args.command == "toolcert":
             return _toolcert(args)
+        if args.command == "assess":
+            return _assess(args)
+        if args.command == "show":
+            return _show(args.dir, args.port, sys.stdout)
     except _InputError as exc:
         print(f"plotarmor: {exc}", file=sys.stderr)
         return 2
@@ -69,6 +80,10 @@ def _parser() -> argparse.ArgumentParser:
         "--dir", metavar="DIR", help="keep the evidence here, in a new or empty directory; default: a new temporary one"
     )
 
+    commands.add_parser(
+        "bench", help="measure harm without PlotArmor and with it, on the same tasks and broken tools", add_help=False
+    )
+
     toolcert = commands.add_parser(
         "toolcert",
         help="call a tool on purpose and check that it does what it declares",
@@ -90,6 +105,36 @@ def _parser() -> argparse.ArgumentParser:
     toolcert.add_argument("--plan", action="store_true", help="say which calls it would make, and stop")
     toolcert.add_argument("--json", action="store_true", help="print the result and its evidence as JSON")
 
+    assess = commands.add_parser(
+        "assess",
+        help="test a version of an agent and say PASS, WARN or BLOCK",
+        description="Test the tools of an agent, run it several times on one task, break its tools on purpose, "
+        "check what it said and what it cost, and join all of it into one report. Without --agent it takes "
+        "the built-in support agent, which follows a script. The systems are fake, and nothing is paid for.",
+        epilog="Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when it could not be decided.",
+    )
+    assess.add_argument(
+        "--agent", metavar="MODULE:NAME", help="your AgentAdapter, or a function without arguments that makes one"
+    )
+    task = assess.add_mutually_exclusive_group()
+    task.add_argument("--task", choices=("refund", "email"), default="refund", help="a built-in task; default: refund")
+    task.add_argument("--scenario", metavar="FILE", help="your own task, as a scenario in JSON; its faults are not used")
+    assess.add_argument("--guard", action="store_true", help="assess the agent with PlotArmor's guard switched on")
+    assess.add_argument("--repeats", type=_repeats, default=5, metavar="N", help="default: %(default)s, at least 2")
+    assess.add_argument(
+        "--key", metavar="FILE", help="sign the certificate with this key; it is made if the file does not exist"
+    )
+    assess.add_argument(
+        "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
+    )
+    assess.add_argument("--json", action="store_true", help="print the report as JSON")
+    assess.add_argument("--serve", action="store_true", help="then show the report as web pages")
+    assess.add_argument("--port", type=_port, default=0, help="for --serve; default: a free one")
+
+    show = commands.add_parser("show", help="show the records of an assessment as web pages")
+    show.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` filled")
+    show.add_argument("--port", type=_port, default=0, help="default: a free one")
+
     serve = commands.add_parser("serve", help="open the local UI")
     serve.add_argument("file", nargs="?", metavar="FILE", help="a run file to show with the samples")
     serve.add_argument("--host", default="127.0.0.1", help="default: %(default)s")
@@ -102,6 +147,12 @@ def _parser() -> argparse.ArgumentParser:
 def _port(text: str) -> int:
     if not (text.isascii() and text.isdigit() and len(text) <= 5 and int(text) <= 65535):
         raise argparse.ArgumentTypeError("must be a whole number from 0 to 65535")
+    return int(text)
+
+
+def _repeats(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and 2 <= int(text) <= 1000):
+        raise argparse.ArgumentTypeError("must be a whole number from 2 to 1000")
     return int(text)
 
 
@@ -160,6 +211,66 @@ def _toolcert(args: argparse.Namespace) -> int:
         # A traceback would exit with 1, which says that a tool was tested and is not certified.
         detail = " ".join(f"{type(exc).__name__}: {exc}".split())
         raise _InputError(f"toolcert: internal error, nothing is certified: {detail}") from exc
+
+
+def _assess(args: argparse.Namespace) -> int:
+    from plotarmor.certificate import LocalKey, SigningKeyError
+    from plotarmor.cli import assess, show, target
+    from plotarmor.cli.tasks import TASKS
+
+    if args.serve and not show.built():
+        raise _InputError(_NO_PAGES)  # before the work, and not after it
+    try:
+        key = None
+        if args.key is not None:
+            key = LocalKey.load(args.key) if Path(args.key).expanduser().exists() else LocalKey.create(args.key)
+        done = assess.assess(
+            args.dir or tempfile.mkdtemp(prefix="plotarmor-assess-"),
+            agent=TASKS[args.task].agent if args.agent is None else target.agent(args.agent),
+            scenario=TASKS[args.task].scenario() if args.scenario is None else target.scenario(args.scenario),
+            guard=args.guard,
+            repeats=args.repeats,
+            key=key,
+            tell=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+        said = assess.to_text(done, args.json)
+    except OSError as exc:
+        raise _InputError(f"assess: {exc.filename or args.dir}: {exc.strerror or exc}") from exc
+    except (ContractError, SigningKeyError, target.TargetError, ValueError, TypeError) as exc:
+        raise _InputError(f"assess: {exc}") from exc
+    except Exception as exc:
+        # A traceback would exit with 1, which says that the agent was assessed and is blocked.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"assess: internal error, nothing is decided: {detail}") from exc
+    print(said, flush=True)
+    if args.serve:
+        # With --json, stdout holds the report and nothing else.
+        _show(str(done.directory), args.port, sys.stderr, f"results/{done.assessment.assessment_id}")
+    return assess.exit_code(done)
+
+
+_NO_PAGES = "the web pages are not built yet. Run once: cd web && npm ci && npm run build"
+
+
+def _show(directory: str, port: int, out: TextIO, page: str = "") -> int:
+    from plotarmor.cli import show
+
+    if not (Path(directory) / "records").is_dir():
+        raise _InputError(f"show: {directory} holds no records. `plotarmor assess --dir DIR` makes them")
+    if not show.built():
+        raise _InputError(_NO_PAGES)
+    page = page or show.newest_page(directory)
+    try:
+        httpd = show.create_server(directory, port)
+    except (OSError, ContractError) as exc:
+        raise _InputError(f"show: {getattr(exc, 'strerror', None) or exc}") from exc
+    with httpd:
+        try:
+            print(f"Open http://127.0.0.1:{httpd.server_address[1]}/{page} (Ctrl-C to stop)", file=out, flush=True)
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\nStopped.", file=out)
+    return 0
 
 
 def _read_file(file: str) -> Run:

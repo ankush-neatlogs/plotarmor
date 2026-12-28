@@ -70,7 +70,7 @@ class Probes:
         self._tool, self._def = test.tool, test.tool.definition
         run_id = f"toolcert-{uuid.uuid4().hex}"
         agent = AgentVersion("toolcert", "1")
-        context = RunContext("local", "toolcert", run_id, agent, Plane.BUILD, Mode.OBSERVE, synthetic=True)
+        context = RunContext("local", "trials", run_id, agent, Plane.BUILD, Mode.OBSERVE, synthetic=True)
         self._clock = Clock(test.now_ms, test.wait_ms)
         self._log = Log(context, self._clock)
         self._caller = Caller(test.tool, self._log)

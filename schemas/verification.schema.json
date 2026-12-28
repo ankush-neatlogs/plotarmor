@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Verification",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "state": {
+      "enum": [
+        "invalid",
+        "unknown_key",
+        "key_withdrawn",
+        "revoked",
+        "mismatch",
+        "not_yet_valid",
+        "expired",
+        "revocation_unknown",
+        "not_certified",
+        "valid"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
+    "checked_at_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "key_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "certificate_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "kind": {
+      "anyOf": [
+        {
+          "enum": [
+            "certificate",
+            "baseline"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "expires_at_ms": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revocations_at_ms": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revocation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Revocation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.verification/v1"
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "reason",
+    "checked_at_ms"
+  ],
+  "$defs": {
+    "Revocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "org_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "project_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "assessment_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "certificate_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "schema_version": {
+          "enum": [
+            "plotarmor.revocation/v1"
+          ]
+        }
+      },
+      "required": [
+        "org_id",
+        "project_id",
+        "assessment_id",
+        "certificate_id",
+        "at_ms",
+        "actor",
+        "reason"
+      ]
+    }
+  }
+}

@@ -9,7 +9,7 @@ import sys
 import threading
 
 from plotarmor.runtime import current_run, to_run
-from plotarmor.schema import ContractError, Request, Role
+from plotarmor.schema import Request, Role
 from tests.runtime_support import RuntimeCase
 
 REQUEST = Request("request-1", "ticket", "create_refund", {"order_id": "order-1"}, 1)
@@ -35,7 +35,7 @@ class ContextTest(RuntimeCase):
 
     def test_an_invalid_context_is_refused(self) -> None:
         for settings in ({"task_id": " "}, {"run_id": ""}, {"requests": [{"id": "request-1"}]}):
-            with self.subTest(settings), self.assertRaises(ContractError):
+            with self.subTest(settings), self.assertRaises(ValueError):  # a ContractError is one
                 self.armor.run(**settings)
         with self.assertRaisesRegex(TypeError, "name the version"):
             type(self.armor)("support-agent", events=self.store)

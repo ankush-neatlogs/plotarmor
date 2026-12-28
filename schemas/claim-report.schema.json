@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ClaimReport",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "report_id": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
+    "org_id": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
+    "claim": {
+      "enum": [
+        "toolcert",
+        "chaosbench",
+        "stability",
+        "receipts",
+        "economics",
+        "passport",
+        "idempotency",
+        "drift"
+      ]
+    },
+    "rules_version": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
+    "run_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Check"
+      }
+    },
+    "headline": {
+      "type": "string",
+      "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+    },
+    "created_at_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RecordRef"
+      }
+    },
+    "details": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+      },
+      "additionalProperties": {}
+    },
+    "schema_version": {
+      "enum": [
+        "plotarmor.claim-report/v1"
+      ]
+    }
+  },
+  "required": [
+    "report_id",
+    "org_id",
+    "project_id",
+    "claim",
+    "rules_version",
+    "run_ids",
+    "checks",
+    "headline",
+    "created_at_ms"
+  ],
+  "$defs": {
+    "Check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "met",
+            "not_met",
+            "not_assessed",
+            "inconclusive",
+            "not_applicable"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
+        "measured": {},
+        "limit": {}
+      },
+      "required": [
+        "check",
+        "subject",
+        "status",
+        "summary"
+      ]
+    },
+    "EvidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record_type": {
+          "enum": [
+            "event",
+            "run_result",
+            "action_receipt",
+            "claim_receipt",
+            "economics",
+            "price_table",
+            "tool_definition",
+            "scenario",
+            "passport",
+            "claim_report",
+            "receipt_report",
+            "drift"
+          ]
+        },
+        "record_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})$"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Quote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "record_type",
+        "record_id",
+        "path",
+        "sha256"
+      ]
+    },
+    "Quote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "text"
+      ]
+    },
+    "RecordRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_type": {
+          "enum": [
+            "event",
+            "run_result",
+            "action_receipt",
+            "claim_receipt",
+            "economics",
+            "price_table",
+            "tool_definition",
+            "scenario",
+            "passport",
+            "claim_report",
+            "receipt_report",
+            "drift"
+          ]
+        },
+        "record_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})$"
+        }
+      },
+      "required": [
+        "record_type",
+        "record_id",
+        "sha256"
+      ]
+    }
+  }
+}

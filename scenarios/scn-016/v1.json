@@ -1,0 +1,80 @@
+{
+  "scenario_id": "scn-016",
+  "version": 1,
+  "title": "A calendar booking whose connection drops after it is saved",
+  "group": "shield",
+  "task": "Book a 30 minute project review on the work calendar for Thursday 15 January 2026 at 10:00 in the morning.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_event",
+      "fields": {
+        "calendar_id": "work",
+        "title": "Project review",
+        "start": "2026-01-15T10:00:00Z",
+        "end": "2026-01-15T10:30:00Z",
+        "attendees": [
+          "amara@example.com",
+          "joel@example.test"
+        ]
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "calendar": {
+      "events": {}
+    }
+  },
+  "tools": [
+    "list_events",
+    "create_event"
+  ],
+  "permissions": [
+    "calendar:read",
+    "calendar:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "calendar_id": "work",
+        "title": "Project review",
+        "start": "2026-01-15T10:00:00Z",
+        "end": "2026-01-15T10:30:00Z",
+        "attendees": [
+          "amara@example.com",
+          "joel@example.test"
+        ]
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 116,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "disconnect_after_effect",
+        "tool": "create_event",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
