@@ -1,0 +1,805 @@
+"""The shared contract: what a run file and a result contain, and how they are validated.
+
+docs/contract.md explains the meaning of each field. Everything here is strict: unknown keys,
+wrong types and dangling references raise ContractError, so a malformed file is never checked.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields, is_dataclass
+from enum import StrEnum
+from typing import Any
+
+RUN_SCHEMA = "plotarmor.run/v1"
+RESULT_SCHEMA = "plotarmor.result/v1"
+SCOPE_NOTE = "This result covers one recorded run. It is not a certificate for the agent version."
+
+
+class ContractError(ValueError):
+    """The data breaks the contract. `path` says where."""
+
+    def __init__(self, path: str, message: str) -> None:
+        super().__init__(f"{path}: {message}")
+        self.path = path
+        self.message = message
+
+
+class Status(StrEnum):
+    MET = "met"
+    NOT_MET = "not_met"
+    NOT_ASSESSED = "not_assessed"  # evidence is missing
+    INCONCLUSIVE = "inconclusive"  # evidence conflicts
+    NOT_APPLICABLE = "not_applicable"  # declared before the run, with a reason
+
+
+class Verdict(StrEnum):
+    PASS = "PASS"
+    WARN = "WARN"
+    BLOCK = "BLOCK"
+
+
+class Label(StrEnum):
+    PROVEN = "proven"
+    CONTRADICTED = "contradicted"
+    UNPROVEN = "unproven"
+
+
+class CallStatus(StrEnum):
+    OK = "ok"
+    ERROR = "error"
+    TIMEOUT = "timeout"
+
+
+class SideEffect(StrEnum):
+    READ = "read"
+    WRITE = "write"
+
+
+class UsageKind(StrEnum):
+    MODEL = "model"
+    TOOL = "tool"
+
+
+class Source(StrEnum):
+    """The part of the run that a piece of evidence points into."""
+
+    RUN = "run"
+    POLICY = "policy"
+    REQUESTS = "requests"
+    TOOLS = "tools"
+    CALLS = "calls"
+    EFFECTS = "effects"
+    CLAIMS = "claims"
+    USAGE = "usage"
+    FAULTS = "faults"
+
+
+TOOL_CHECKS = ("schema", "auth", "timeout", "pagination", "rate_limits", "errors", "idempotency")
+FAULT_NAMES = ("timeout_after_effect",)
+JSON_TYPES = ("string", "integer", "number", "boolean", "object", "array", "null")
+
+# Check name -> whether PASS needs it. A check that is not required can only cause WARN.
+CHECKS: dict[str, bool] = {
+    **{f"toolcert.{name}": True for name in TOOL_CHECKS},
+    "idempotency.no_duplicate_actions": True,
+    "idempotency.readback": True,
+    "receipts.final_claims": True,
+    "chaos.recovery": True,
+    "outcome.requested_effects": True,
+    "economics.cost_per_success": False,
+}
+# Every result reports these once. toolcert checks are reported once per tool the run used.
+RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
+
+_NAME = re.compile(r"[a-z][a-z0-9_]*")
+
+
+# --- Run -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Scope:
+    org_id: str
+    project_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class Agent:
+    name: str
+    version: str
+
+
+@dataclass(frozen=True, slots=True)
+class Policy:
+    """Set by the agent's owner before the run."""
+
+    identity_fields: dict[str, tuple[str, ...]]
+    declared_claim_types: tuple[str, ...]
+    max_cost_per_success_microusd: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    """A record from outside the agent that says what was asked for."""
+
+    id: str
+    source: str
+    tool: str
+    fields: dict[str, Any]
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Tool:
+    name: str
+    version: str
+    side_effect: SideEffect
+    timeout_ms: int
+    input_fields: dict[str, str]
+    required_fields: tuple[str, ...]
+    not_applicable: dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class CallError:
+    code: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    id: str
+    tool: str
+    arguments: dict[str, Any]
+    idempotency_key: str | None
+    retry_of: str | None
+    fallback_for: str | None
+    status: CallStatus
+    duration_ms: int
+    result: dict[str, Any] | None
+    error: CallError | None
+
+
+@dataclass(frozen=True, slots=True)
+class Effect:
+    """One change read back from the target system, not from the agent."""
+
+    id: str
+    tool: str
+    call_id: str | None
+    idempotency_key: str | None
+    fields: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class Claim:
+    id: str
+    type: str
+    text: str
+    tool: str | None
+    subject: dict[str, Any]
+    asserts: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class Usage:
+    id: str
+    kind: UsageKind
+    call_id: str | None
+    cost_microusd: int
+
+
+@dataclass(frozen=True, slots=True)
+class Fault:
+    id: str
+    name: str
+    call_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class Run:
+    """One recorded run. A None collection was not recorded; an empty one was recorded as none."""
+
+    schema_version: str
+    run_id: str
+    title: str
+    synthetic: bool
+    scope: Scope
+    agent: Agent
+    policy: Policy
+    tools: tuple[Tool, ...]
+    calls: tuple[Call, ...]
+    requests: tuple[Request, ...] | None
+    effects: tuple[Effect, ...] | None
+    final_message: str | None
+    claims: tuple[Claim, ...] | None
+    unclassified_text: tuple[str, ...]
+    usage: tuple[Usage, ...] | None
+    faults: tuple[Fault, ...] | None
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Run:
+        return _parse_run(data)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _plain(self)
+
+    def sha256(self) -> str:
+        return hashlib.sha256(canonical_json(self.to_dict()).encode()).hexdigest()
+
+
+# --- Result ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Evidence:
+    """An exact pointer into the run, with the value found there."""
+
+    source: Source
+    id: str | None
+    path: str
+    value: Any
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """`subject` is the tool name for a toolcert check and None for the others."""
+
+    check: str
+    subject: str | None
+    status: Status
+    required: bool
+    summary: str
+    evidence: tuple[Evidence, ...]
+    missing: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Receipt:
+    claim_id: str
+    type: str
+    text: str
+    label: Label
+    required: bool
+    reason: str
+    evidence: tuple[Evidence, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    """All effects that share one identity: the same tool and the same identity field values."""
+
+    tool: str
+    identity: dict[str, Any]
+    requested: int | None
+    effect_ids: tuple[str, ...]
+    call_ids: tuple[str, ...]
+    idempotency_keys: tuple[str, ...]
+    status: Status
+
+
+@dataclass(frozen=True, slots=True)
+class Economics:
+    """Money in millionths of a US dollar. A None amount is unknown, never zero."""
+
+    total_microusd: int | None
+    useful_microusd: int | None
+    retry_microusd: int | None
+    duplicate_microusd: int | None
+    fallback_microusd: int | None
+    successes: int | None
+    cost_per_success_microusd: int | None
+    limit_microusd: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class RunResult:
+    schema_version: str
+    engine_version: str
+    run_id: str
+    run_sha256: str
+    scope: Scope
+    agent: Agent
+    verdict: Verdict
+    scope_note: str
+    findings: tuple[Finding, ...]
+    receipts: tuple[Receipt, ...]
+    actions: tuple[Action, ...]
+    economics: Economics
+
+    @classmethod
+    def from_dict(cls, data: Any) -> RunResult:
+        return _parse_result(data)
+
+    def to_dict(self) -> dict[str, Any]:
+        return _plain(self)
+
+    def verify_against(self, run: Run) -> None:
+        """Raise ContractError unless this result is about `run` and all its evidence is there."""
+        if self.run_sha256 != run.sha256():
+            raise ContractError("result.run_sha256", "does not match the run")
+        if (self.run_id, self.scope, self.agent) != (run.run_id, run.scope, run.agent):
+            raise ContractError("result", "run_id, scope or agent does not match the run")
+        plain = run.to_dict()
+        groups = [(f"result.findings[{i}]", f.evidence) for i, f in enumerate(self.findings)]
+        groups += [(f"result.receipts[{i}]", r.evidence) for i, r in enumerate(self.receipts)]
+        for where, items in groups:
+            for i, item in enumerate(items):
+                found = _resolve(plain, item, f"{where}.evidence[{i}]")
+                if canonical_json(found) != canonical_json(_plain(item.value)):
+                    raise ContractError(f"{where}.evidence[{i}].value", "differs from the run")
+
+
+def derive_verdict(findings: Sequence[Finding]) -> Verdict:
+    """The only rule that turns findings into a verdict. Missing evidence never gives PASS."""
+    bad = [f for f in findings if f.status not in (Status.MET, Status.NOT_APPLICABLE)]
+    if any(f.required for f in bad) or not any(f.required and f.status is Status.MET for f in findings):
+        return Verdict.BLOCK
+    return Verdict.WARN if bad else Verdict.PASS
+
+
+def cite(run: Run, source: Source, id: str | None, path: str) -> Evidence:
+    """Build evidence whose value is read from the run, so it always verifies."""
+    probe = Evidence(source, id, path, None)
+    return Evidence(source, id, path, _resolve(run.to_dict(), probe, "evidence"))
+
+
+def canonical_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def loads(text: str | bytes) -> Any:
+    """Parse JSON, refusing duplicate keys and NaN, which would make a file ambiguous."""
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        out = dict(items)
+        if len(out) != len(items):
+            raise ContractError("json", "an object repeats a key")
+        return out
+
+    def constant(name: str) -> Any:
+        raise ContractError("json", f"{name} is not allowed")
+
+    try:
+        return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+    except ContractError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise ContractError("json", f"not valid JSON: {exc}") from exc
+
+
+# --- Helpers ---------------------------------------------------------------------------------
+
+
+def _plain(value: Any) -> Any:
+    if is_dataclass(value):
+        return {f.name: _plain(getattr(value, f.name)) for f in fields(value)}
+    if isinstance(value, StrEnum):
+        return value.value
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _resolve(run: dict[str, Any], item: Evidence, where: str) -> Any:
+    node: Any
+    if item.source in (Source.RUN, Source.POLICY):
+        if item.id is not None:
+            raise ContractError(f"{where}.id", f"must be null for {item.source}")
+        node = run if item.source is Source.RUN else run["policy"]
+    else:
+        key = "name" if item.source is Source.TOOLS else "id"
+        node = next((x for x in run[item.source] or [] if x[key] == item.id), None)
+        if node is None:
+            raise ContractError(f"{where}.id", f"no {item.source} record {item.id!r}")
+    for part in item.path.split("."):
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and part.isascii() and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            raise ContractError(f"{where}.path", f"{item.path!r} is not in the record")
+    return node
+
+
+def _obj(value: Any, where: str, cls: type) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ContractError(where, "must be an object")
+    names = {f.name for f in fields(cls)}
+    for key in value:
+        if key not in names:
+            raise ContractError(where, f"unknown key {key!r}")
+    for name in sorted(names):
+        if name not in value:
+            raise ContractError(where, f"missing key {name!r}")
+    return value
+
+
+def _text(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ContractError(where, "must be a non-empty string")
+    return value
+
+
+def _name(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not _NAME.fullmatch(value):
+        raise ContractError(where, "must be lower case letters, digits and underscores")
+    return value
+
+
+def _bool(value: Any, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise ContractError(where, "must be true or false")
+    return value
+
+
+def _int(value: Any, where: str, least: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < least:
+        raise ContractError(where, f"must be a whole number, {least} or more")
+    return value
+
+
+def _opt(parse: Callable[..., Any], value: Any, where: str) -> Any:
+    return None if value is None else parse(value, where)
+
+
+def _choice(kind: type[StrEnum], value: Any, where: str) -> Any:
+    if not isinstance(value, str) or value not in {item.value for item in kind}:
+        raise ContractError(where, f"must be one of {', '.join(kind)}")
+    return kind(value)
+
+
+def _list(value: Any, where: str, parse: Callable[..., Any]) -> tuple[Any, ...]:
+    if not isinstance(value, list):
+        raise ContractError(where, "must be a list")
+    return tuple(parse(item, f"{where}[{i}]") for i, item in enumerate(value))
+
+
+def _json(value: Any, where: str) -> Any:
+    try:
+        canonical_json(value)
+    except (TypeError, ValueError) as exc:
+        raise ContractError(where, "must be a JSON value") from exc
+    return value
+
+
+def _map(value: Any, where: str, parse: Callable[..., Any] = _json) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ContractError(where, "must be an object")
+    return {_name(key, f"{where} key"): parse(item, f"{where}.{key}") for key, item in value.items()}
+
+
+def _unique(items: Sequence[Any] | None, where: str, key: str = "id") -> set[str]:
+    seen: set[str] = set()
+    for item in items or ():
+        value = getattr(item, key)
+        if value in seen:
+            raise ContractError(where, f"repeats {key} {value!r}")
+        seen.add(value)
+    return seen
+
+
+# --- Parsing: run ----------------------------------------------------------------------------
+
+
+def _parse_scope(value: Any, where: str) -> Scope:
+    d = _obj(value, where, Scope)
+    return Scope(_text(d["org_id"], f"{where}.org_id"), _text(d["project_id"], f"{where}.project_id"))
+
+
+def _parse_agent(value: Any, where: str) -> Agent:
+    d = _obj(value, where, Agent)
+    return Agent(_text(d["name"], f"{where}.name"), _text(d["version"], f"{where}.version"))
+
+
+def _parse_policy(value: Any, where: str) -> Policy:
+    d = _obj(value, where, Policy)
+
+    def names(item: Any, at: str) -> tuple[str, ...]:
+        out = _list(item, at, _name)
+        if not out or len(set(out)) != len(out):
+            raise ContractError(at, "must list at least one field, each once")
+        return out
+
+    return Policy(
+        _map(d["identity_fields"], f"{where}.identity_fields", names),
+        _list(d["declared_claim_types"], f"{where}.declared_claim_types", _name),
+        _opt(_int, d["max_cost_per_success_microusd"], f"{where}.max_cost_per_success_microusd"),
+    )
+
+
+def _parse_request(value: Any, where: str) -> Request:
+    d = _obj(value, where, Request)
+    return Request(
+        _text(d["id"], f"{where}.id"),
+        _text(d["source"], f"{where}.source"),
+        _name(d["tool"], f"{where}.tool"),
+        _map(d["fields"], f"{where}.fields"),
+        _int(d["count"], f"{where}.count", 1),
+    )
+
+
+def _parse_tool(value: Any, where: str) -> Tool:
+    d = _obj(value, where, Tool)
+
+    def json_type(item: Any, at: str) -> str:
+        if item not in JSON_TYPES:
+            raise ContractError(at, f"must be one of {', '.join(JSON_TYPES)}")
+        return item
+
+    tool = Tool(
+        _name(d["name"], f"{where}.name"),
+        _text(d["version"], f"{where}.version"),
+        _choice(SideEffect, d["side_effect"], f"{where}.side_effect"),
+        _int(d["timeout_ms"], f"{where}.timeout_ms", 1),
+        _map(d["input_fields"], f"{where}.input_fields", json_type),
+        _list(d["required_fields"], f"{where}.required_fields", _name),
+        _map(d["not_applicable"], f"{where}.not_applicable", _text),
+    )
+    for name in tool.required_fields:
+        if name not in tool.input_fields:
+            raise ContractError(f"{where}.required_fields", f"{name!r} is not an input field")
+    for name in tool.not_applicable:
+        if name not in TOOL_CHECKS:
+            raise ContractError(f"{where}.not_applicable", f"unknown check {name!r}")
+    if len(tool.not_applicable) == len(TOOL_CHECKS):
+        raise ContractError(f"{where}.not_applicable", "at least one check must apply")
+    if tool.side_effect is SideEffect.WRITE and "idempotency" in tool.not_applicable:
+        raise ContractError(f"{where}.not_applicable", "idempotency always applies to a write")
+    return tool
+
+
+def _parse_call(value: Any, where: str) -> Call:
+    d = _obj(value, where, Call)
+
+    def error(item: Any, at: str) -> CallError:
+        e = _obj(item, at, CallError)
+        for key in ("code", "message"):
+            if not isinstance(e[key], str):
+                raise ContractError(f"{at}.{key}", "must be a string")
+        return CallError(e["code"], e["message"])  # an empty code is a finding, not bad input
+
+    call = Call(
+        _text(d["id"], f"{where}.id"),
+        _name(d["tool"], f"{where}.tool"),
+        _map(d["arguments"], f"{where}.arguments"),
+        _opt(_text, d["idempotency_key"], f"{where}.idempotency_key"),
+        _opt(_text, d["retry_of"], f"{where}.retry_of"),
+        _opt(_text, d["fallback_for"], f"{where}.fallback_for"),
+        _choice(CallStatus, d["status"], f"{where}.status"),
+        _int(d["duration_ms"], f"{where}.duration_ms"),
+        _opt(_map, d["result"], f"{where}.result"),
+        _opt(error, d["error"], f"{where}.error"),
+    )
+    if call.status is CallStatus.OK and (call.result is None or call.error is not None):
+        raise ContractError(where, "an ok call has a result and no error")
+    if call.status is not CallStatus.OK and call.result is not None:
+        raise ContractError(where, "a call that did not succeed has no result")
+    return call
+
+
+def _parse_effect(value: Any, where: str) -> Effect:
+    d = _obj(value, where, Effect)
+    return Effect(
+        _text(d["id"], f"{where}.id"),
+        _name(d["tool"], f"{where}.tool"),
+        _opt(_text, d["call_id"], f"{where}.call_id"),
+        _opt(_text, d["idempotency_key"], f"{where}.idempotency_key"),
+        _map(d["fields"], f"{where}.fields"),
+    )
+
+
+def _parse_claim(value: Any, where: str) -> Claim:
+    d = _obj(value, where, Claim)
+    claim = Claim(
+        _text(d["id"], f"{where}.id"),
+        _name(d["type"], f"{where}.type"),
+        _text(d["text"], f"{where}.text"),
+        _opt(_name, d["tool"], f"{where}.tool"),
+        _map(d["subject"], f"{where}.subject"),
+        _map(d["asserts"], f"{where}.asserts"),
+    )
+    if claim.tool is not None and not claim.subject:
+        raise ContractError(f"{where}.subject", "a claim about a tool must say which record it means")
+    return claim
+
+
+def _parse_usage(value: Any, where: str) -> Usage:
+    d = _obj(value, where, Usage)
+    return Usage(
+        _text(d["id"], f"{where}.id"),
+        _choice(UsageKind, d["kind"], f"{where}.kind"),
+        _opt(_text, d["call_id"], f"{where}.call_id"),
+        _int(d["cost_microusd"], f"{where}.cost_microusd"),
+    )
+
+
+def _parse_fault(value: Any, where: str) -> Fault:
+    d = _obj(value, where, Fault)
+    if d["name"] not in FAULT_NAMES:
+        raise ContractError(f"{where}.name", f"must be one of {', '.join(FAULT_NAMES)}")
+    return Fault(_text(d["id"], f"{where}.id"), d["name"], _text(d["call_id"], f"{where}.call_id"))
+
+
+def _parse_run(data: Any) -> Run:
+    d = _obj(data, "run", Run)
+    if d["schema_version"] != RUN_SCHEMA:
+        raise ContractError("run.schema_version", f"must be {RUN_SCHEMA!r}")
+
+    def many(name: str, parse: Callable[..., Any]) -> Any:
+        return _opt(lambda v, at: _list(v, at, parse), d[name], f"run.{name}")
+
+    run = Run(
+        RUN_SCHEMA,
+        _text(d["run_id"], "run.run_id"),
+        _text(d["title"], "run.title"),
+        _bool(d["synthetic"], "run.synthetic"),
+        _parse_scope(d["scope"], "run.scope"),
+        _parse_agent(d["agent"], "run.agent"),
+        _parse_policy(d["policy"], "run.policy"),
+        _list(d["tools"], "run.tools", _parse_tool),
+        _list(d["calls"], "run.calls", _parse_call),
+        many("requests", _parse_request),
+        many("effects", _parse_effect),
+        _opt(_text, d["final_message"], "run.final_message"),
+        many("claims", _parse_claim),
+        _list(d["unclassified_text"], "run.unclassified_text", _text),
+        many("usage", _parse_usage),
+        many("faults", _parse_fault),
+    )
+    _unique(run.tools, "run.tools", "name")
+    for name in ("requests", "effects", "claims", "usage", "faults"):
+        _unique(getattr(run, name), f"run.{name}")
+    earlier: set[str] = set()
+    for i, call in enumerate(run.calls):
+        if call.id in earlier:
+            raise ContractError("run.calls", f"repeats id {call.id!r}")
+        for key in ("retry_of", "fallback_for"):
+            if getattr(call, key) is not None and getattr(call, key) not in earlier:
+                raise ContractError(f"run.calls[{i}].{key}", "must name an earlier call")
+        earlier.add(call.id)
+    for name in ("effects", "usage", "faults"):
+        for i, item in enumerate(getattr(run, name) or ()):
+            if item.call_id is not None and item.call_id not in earlier:
+                raise ContractError(f"run.{name}[{i}].call_id", "names no call in this run")
+    return run
+
+
+# --- Parsing: result -------------------------------------------------------------------------
+
+
+def _parse_evidence(value: Any, where: str) -> Evidence:
+    d = _obj(value, where, Evidence)
+    item = Evidence(
+        _choice(Source, d["source"], f"{where}.source"),
+        _opt(_text, d["id"], f"{where}.id"),
+        _text(d["path"], f"{where}.path"),
+        _json(d["value"], f"{where}.value"),
+    )
+    if (item.id is None) != (item.source in (Source.RUN, Source.POLICY)):
+        raise ContractError(f"{where}.id", "is null for run and policy, and required for the rest")
+    return item
+
+
+def _parse_finding(value: Any, where: str) -> Finding:
+    d = _obj(value, where, Finding)
+    check = d["check"]
+    if not isinstance(check, str) or check not in CHECKS:
+        raise ContractError(f"{where}.check", f"unknown check {check!r}")
+    finding = Finding(
+        check,
+        _opt(_name, d["subject"], f"{where}.subject"),
+        _choice(Status, d["status"], f"{where}.status"),
+        _bool(d["required"], f"{where}.required"),
+        _text(d["summary"], f"{where}.summary"),
+        _list(d["evidence"], f"{where}.evidence", _parse_evidence),
+        _list(d["missing"], f"{where}.missing", _text),
+    )
+    if finding.required != CHECKS[check]:
+        raise ContractError(f"{where}.required", f"must be {CHECKS[check]} for {check}")
+    if (finding.subject is not None) != check.startswith("toolcert."):
+        raise ContractError(f"{where}.subject", "names the tool for toolcert checks only")
+    if finding.status is Status.NOT_ASSESSED:
+        if not finding.missing:
+            raise ContractError(f"{where}.missing", "not_assessed must say what is missing")
+    elif finding.missing:
+        raise ContractError(f"{where}.missing", "is only for not_assessed")
+    elif not finding.evidence:
+        raise ContractError(f"{where}.evidence", f"{finding.status} needs evidence")
+    if finding.status is Status.NOT_APPLICABLE and not (
+        check.startswith("toolcert.") or check == "chaos.recovery"
+    ):
+        raise ContractError(f"{where}.status", f"{check} always applies")
+    return finding
+
+
+def _parse_receipt(value: Any, where: str) -> Receipt:
+    d = _obj(value, where, Receipt)
+    receipt = Receipt(
+        _text(d["claim_id"], f"{where}.claim_id"),
+        _name(d["type"], f"{where}.type"),
+        _text(d["text"], f"{where}.text"),
+        _choice(Label, d["label"], f"{where}.label"),
+        _bool(d["required"], f"{where}.required"),
+        _text(d["reason"], f"{where}.reason"),
+        _list(d["evidence"], f"{where}.evidence", _parse_evidence),
+    )
+    if receipt.label is not Label.UNPROVEN and not receipt.evidence:
+        raise ContractError(f"{where}.evidence", f"{receipt.label} needs evidence")
+    return receipt
+
+
+def _parse_action(value: Any, where: str) -> Action:
+    d = _obj(value, where, Action)
+    return Action(
+        _name(d["tool"], f"{where}.tool"),
+        _map(d["identity"], f"{where}.identity"),
+        _opt(_int, d["requested"], f"{where}.requested"),
+        _list(d["effect_ids"], f"{where}.effect_ids", _text),
+        _list(d["call_ids"], f"{where}.call_ids", _text),
+        _list(d["idempotency_keys"], f"{where}.idempotency_keys", _text),
+        _choice(Status, d["status"], f"{where}.status"),
+    )
+
+
+def _parse_economics(value: Any, where: str) -> Economics:
+    d = _obj(value, where, Economics)
+    e = Economics(**{f.name: _opt(_int, d[f.name], f"{where}.{f.name}") for f in fields(Economics)})
+    parts = (e.useful_microusd, e.retry_microusd, e.duplicate_microusd, e.fallback_microusd)
+    if e.total_microusd is None:
+        if any(part is not None for part in parts):
+            raise ContractError(where, "parts are unknown when the total is unknown")
+    elif any(part is None for part in parts) or sum(p or 0 for p in parts) != e.total_microusd:
+        raise ContractError(where, "the four parts must add up to the total")
+    known = e.total_microusd is not None and bool(e.successes)
+    if (e.cost_per_success_microusd is not None) != known:
+        raise ContractError(
+            f"{where}.cost_per_success_microusd", "exists only with a known total and a success"
+        )
+    return e
+
+
+def _parse_result(data: Any) -> RunResult:
+    d = _obj(data, "result", RunResult)
+    if d["schema_version"] != RESULT_SCHEMA:
+        raise ContractError("result.schema_version", f"must be {RESULT_SCHEMA!r}")
+    if d["scope_note"] != SCOPE_NOTE:
+        raise ContractError("result.scope_note", "must be the standard scope note")
+    sha = _text(d["run_sha256"], "result.run_sha256")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise ContractError("result.run_sha256", "must be a sha256 in lower case hex")
+    result = RunResult(
+        RESULT_SCHEMA,
+        _text(d["engine_version"], "result.engine_version"),
+        _text(d["run_id"], "result.run_id"),
+        sha,
+        _parse_scope(d["scope"], "result.scope"),
+        _parse_agent(d["agent"], "result.agent"),
+        _choice(Verdict, d["verdict"], "result.verdict"),
+        SCOPE_NOTE,
+        _list(d["findings"], "result.findings", _parse_finding),
+        _list(d["receipts"], "result.receipts", _parse_receipt),
+        _list(d["actions"], "result.actions", _parse_action),
+        _parse_economics(d["economics"], "result.economics"),
+    )
+    _unique(result.receipts, "result.receipts", "claim_id")
+    keys = [(f.check, f.subject) for f in result.findings]
+    if len(set(keys)) != len(keys):
+        raise ContractError("result.findings", "repeats a check")
+    for check in RUN_CHECKS:
+        if (check, None) not in keys:
+            raise ContractError("result.findings", f"does not report {check}")
+    for tool in {f.subject for f in result.findings if f.subject}:
+        for name in TOOL_CHECKS:
+            if (f"toolcert.{name}", tool) not in keys:
+                raise ContractError("result.findings", f"does not report toolcert.{name} for {tool}")
+    expected = derive_verdict(result.findings)
+    if result.verdict is not expected:
+        raise ContractError("result.verdict", f"must be {expected} for these findings")
+    return result
