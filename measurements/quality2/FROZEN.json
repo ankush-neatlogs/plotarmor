@@ -1,0 +1,16 @@
+{
+  "files": {
+    "measurements/quality2/__init__.py": "e5602786943d71c0ac5b5710d2b4d86595812b8434ec7f332b6e12e35187f513",
+    "measurements/quality2/__main__.py": "c4d36ef86c59c255aa509db0a9b969497b77587393bbd943216e08dd7cccf134",
+    "measurements/quality2/agents.py": "848ed45bbe20e837f7c34cebae0caf552f3d84f55732762a946fccdd0b7f45d0",
+    "measurements/quality2/labels.json": "a4b1a6797d15c2f2c2df359a6586991cec529eb68979cab9986d22f502e2350e",
+    "measurements/quality2/runner.py": "d654e2beea99bdc4810ff81f48301eebfcce7c8379d9f0ddbdcd389030e7c183",
+    "measurements/quality2/scenarios/calendar_cancel.json": "291660b3a02b8c27bb15fa3dcf17c86c37cf6c3eb73e147de4c19fd0d8949620",
+    "measurements/quality2/scenarios/files_write.json": "bf29a16f8d69b20cebb67237daa607c9a709e82e358291394546efa79742a8d1",
+    "measurements/quality2/scenarios/payments_refund.json": "a208d17164a4fccec5b18038fd3135d61c19e3df3204e706d303906c504da031",
+    "measurements/quality2/scenarios/tickets_close.json": "4a8e5529d651f0d141b638f7f28402d578ee2ca8727960a56085ceb408071692",
+    "measurements/quality2/selfcheck.py": "cf4e661e79f1f3c56f68ee2413cb43c630ad4084be541b2cbc9b6bacafb6645b",
+    "measurements/quality2/tools.py": "1a44fd0dc92345186c5a40027d15190135595584adbe06c341cb2d83881498a5"
+  },
+  "schema": "quality2.frozen/v1"
+}

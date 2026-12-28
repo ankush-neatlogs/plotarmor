@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from measurements.quality2 import runner
@@ -107,21 +107,22 @@ class Quality2RunnerTest(unittest.TestCase):
         return {"verdict": "BLOCK", "report": report, "text": f"{expected}: not_met"}
 
     def test_runner_with_stand_ins(self):
-        self.assertNotIn("plotarmor.toolcert", sys.modules)
-        self.assertNotIn("plotarmor.cli", sys.modules)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "result.json"
-            result = runner.run_all(
-                tool_runner=self.fake_tool,
-                agent_runner=self.fake_agent,
-                out_path=out,
-                commit="testcommit",
-            )
+            with mock.patch.object(
+                runner, "real_toolcert_runner", side_effect=AssertionError("real ToolCert called")
+            ), mock.patch.object(
+                runner, "real_agent_runner", side_effect=AssertionError("real assess called")
+            ):
+                result = runner.run_all(
+                    tool_runner=self.fake_tool,
+                    agent_runner=self.fake_agent,
+                    out_path=out,
+                    commit="testcommit",
+                )
             saved = json.loads(out.read_text())
         self.assertEqual(result["commit"], "testcommit")
         self.assertEqual(saved["commit"], "testcommit")
-        self.assertNotIn("plotarmor.toolcert", sys.modules)
-        self.assertNotIn("plotarmor.cli", sys.modules)
         summary = result["summary"]
         self.assertEqual(summary["tool_good"]["total"], 40)
         self.assertEqual(summary["tool_good"]["certified"], 28)
