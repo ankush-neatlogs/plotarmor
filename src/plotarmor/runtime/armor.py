@@ -6,41 +6,17 @@ import functools
 import inspect
 import logging
 import os
-import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar, Token
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Self, TypeVar, Unpack, overload
+from typing import Any, TypeVar, Unpack, overload
 
-from plotarmor.chain import Chain
-from plotarmor.contract import Effect
-from plotarmor.interfaces import ActionStore, EventStore, Invocation, Layer, Tool
-from plotarmor.runtime.effects import adrive, attributed, drive, reading
-from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
-from plotarmor.runtime.log import StoredRunLog
-from plotarmor.runtime.patience import PatientActions, Patience
-from plotarmor.runtime.payloads import payload
+from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
+from plotarmor.runtime.layers import Execution
+from plotarmor.runtime.patience import Patience, PatientActions
+from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id
 from plotarmor.runtime.store import SqliteEventStore, read_work
 from plotarmor.runtime.tools import Binder, Declared, check_function, describe
-from plotarmor.schema import (
-    AgentVersion,
-    Body,
-    Delegation,
-    EffectsRead,
-    Event,
-    FaultPlan,
-    Message,
-    Mode,
-    ModelUsage,
-    Plane,
-    Record,
-    Request,
-    Role,
-    RunContext,
-    RunOutcome,
-    ToolDef,
-)
+from plotarmor.schema import AgentVersion, Event, FaultPlan, Mode, Plane, Request, RunContext, ToolDef
 
 logger = logging.getLogger("plotarmor")
 
@@ -50,44 +26,11 @@ StorePath = str | os.PathLike[str]
 
 
 @dataclass(frozen=True, slots=True)
-class _About:
-    """What the program knows about the next call."""
-
-    model_call_id: str | None
-    retry_of: str | None
-    fallback_for: str | None
-
-
-@dataclass(frozen=True, slots=True)
 class _Wrapped:
     """Marks a wrapped tool. A decorator around it copies the mark, so it says whose it is."""
 
     tool: Tool
     wrapper: Callable[..., Any]
-
-
-_active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
-_call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
-_about: ContextVar[_About | None] = ContextVar("plotarmor_about", default=None)
-
-
-def current_run() -> Run | None:
-    """The run that this code belongs to, or None."""
-    return _active.get()
-
-
-@dataclass(frozen=True, slots=True)
-class Handoff(Record):
-    """What a sub-agent needs to carry on the same work, also in another process: send `to_dict()`."""
-
-    org_id: str
-    project_id: str
-    run_id: str  # of the child
-    parent_run_id: str
-    root_run_id: str
-    mode: Mode
-    task_id: str | None = None
-    requests: tuple[Request, ...] | None = None
 
 
 class Armor:
@@ -122,7 +65,9 @@ class Armor:
             raise TypeError("the AgentVersion already has a version")
         if Mode(mode) is Mode.GUARD and actions is None:
             raise ValueError('guard mode needs a place for its claims: Armor(..., actions="claims.db")')
-        self.events: EventStore = SqliteEventStore(events) if isinstance(events, (str, os.PathLike)) else events
+        self.events: EventStore = (
+            SqliteEventStore(events) if isinstance(events, (str, os.PathLike)) else events
+        )
         self._context = RunContext(
             organization,
             project,
@@ -209,7 +154,7 @@ class Armor:
 
         else:
 
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
+            def wrapper(*args: Any, **kwargs: Any) -> Any:  # type: ignore[misc]
                 with self._prepare(tool, binder, args, kwargs) as (run, call):
                     return run._chain.call(call)
 
@@ -219,23 +164,21 @@ class Armor:
         wrapper.__plotarmor__ = _Wrapped(tool, wrapper)  # type: ignore[attr-defined]
         return wrapper
 
-    def _prepare(
-        self, tool: Tool, binder: Binder, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> _OneCall:
-        run = _active.get()
+    def _prepare(self, tool: Tool, binder: Binder, args: tuple[Any, ...], kwargs: dict[str, Any]) -> OneCall:
+        run = current_run()
         own = run is None or run._pid != os.getpid()
         if own:
             run = self._run_for_one_call(tool.definition, run)
         assert run is not None
         execution = Execution(tool.function, args, kwargs)
-        call_id = f"call-{uuid.uuid4().hex[:16]}"
+        call_id = new_id("call")
         try:
             arguments = binder.bind(args, kwargs)
             run._announce(tool, call_id, execution)
         except Exception as exc:  # noqa: BLE001 - the call must go on
             run._log.lose(exc)
             arguments = dict(kwargs)
-        return _OneCall(run, Invocation(run.context, tool, call_id, arguments, execution), own)
+        return OneCall(run, Invocation(run.context, tool, call_id, arguments, execution), own)
 
     # --- Runs ----------------------------------------------------------------------------------
 
@@ -257,8 +200,9 @@ class Armor:
         Inside another run of the same project this is a sub-agent: it carries on the same work.
         With `handoff` it does so for a run in another process.
         """
-        parent = _active.get()
-        actions, inherited = self._actions, {}
+        parent = current_run()
+        actions: ActionStore | None = self._actions
+        inherited: dict[str, Tool] = {}
         if handoff is not None:
             parent = None
             if not self._same_scope(handoff):
@@ -273,7 +217,9 @@ class Armor:
             raise ValueError('faults are for tests: use Armor(..., plane="build")')
         if context.mode is Mode.GUARD and actions is None:
             raise ValueError("this work is in guard mode, so the sub-agent needs actions=... too")
-        return Run(self, context, {**inherited, **self._tools}, actions, faults, parent)
+        return Run(
+            self.events, self._patience, context, {**inherited, **self._tools}, actions, faults, parent
+        )
 
     def read(self, run_id: str) -> list[Event]:
         """The stored events of a run and of its sub-agents."""
@@ -292,7 +238,7 @@ class Armor:
         return RunContext(
             base.org_id,
             base.project_id,
-            handoff.run_id if handoff else _new_run_id() if run_id is None else run_id,
+            handoff.run_id if handoff else new_id("run") if run_id is None else run_id,
             base.agent,
             base.plane,
             handoff.mode if handoff else base.mode,
@@ -323,266 +269,16 @@ class Armor:
                 where,
             )
         if parent is not None and self._same_scope(parent.context):
-            handoff = parent._handoff(None)
+            context = self._new_context(parent._handoff(None), None, None, None)
             actions, tools = self._actions or parent._actions, {**parent._tools, **self._tools}
-            run = Run(self, self._new_context(handoff, None, None, None), tools, actions, None)
+            run = Run(self.events, self._patience, context, tools, actions, None)
         else:
-            run = Run(self, self._new_context(None, None, None, None), dict(self._tools), None, None)
-            if self._actions is not None:
-                run._chain = Chain(Recorder(run._log), Unprotected(run._log))
+            context = self._new_context(None, None, None, None)
+            run = Run(
+                self.events, self._patience, context, dict(self._tools), self._actions, None, outside=True
+            )
         run._log.start()
         return run
-
-
-class Run:
-    """One run. Use it with `with`, or call `start()` and `end()`."""
-
-    def __init__(
-        self,
-        armor: Armor,
-        context: RunContext,
-        tools: dict[str, Tool],
-        actions: ActionStore | None,
-        faults: FaultPlan | None,
-        parent: Run | None = None,
-    ) -> None:
-        self.context = context
-        self._parent = parent
-        self._tools = tools
-        self._actions = actions
-        self._pid = os.getpid()
-        self._events_store = armor.events
-        self._log = StoredRunLog(
-            armor.events, armor._patience, context, tuple(tool.definition for tool in tools.values())
-        )
-        self._call_ids: dict[str, str] = {}  # by the id that the model gave the call
-        self._outer: Token[Run | None] | None = None
-        self._state = "new"
-        shield = None if actions is None else ShieldGuard(_shield(actions, self._log), self._log)
-        self._chain = Chain(Recorder(self._log), shield, None if faults is None else _faults(faults, self._log))
-
-    @property
-    def id(self) -> str:
-        return self.context.run_id
-
-    @property
-    def lost_events(self) -> int:
-        """How many events could not be stored. Above 0, the record is incomplete."""
-        return self._log.lost_events
-
-    def start(self) -> Self:
-        if self._state != "new":
-            raise RuntimeError(f"run {self.id} was already started. Make a new one with armor.run()")
-        self._state = "started"
-        if self._parent is not None and self._parent._pid == os.getpid():
-            self._parent._delegated(self.id, self.context.agent.name)
-        self._outer = _active.set(self)
-        self._log.start()
-        return self
-
-    def end(self, outcome: RunOutcome | str = RunOutcome.COMPLETED, reason: str = "") -> None:
-        """Say how the run ended, not whether the agent did well. Only the first time counts."""
-        if self._state != "started":
-            return
-        outcome = RunOutcome(outcome)
-        self._state = "ended"
-        if self._outer is not None:
-            _reset(_active, self._outer)
-        self._log.end(outcome, reason)
-
-    def __enter__(self) -> Self:
-        return self.start()
-
-    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
-        self.end(*_outcome(error))
-
-    # --- What only the program knows --------------------------------------------------------------
-
-    def message(self, content: Any, role: Role | str = Role.USER) -> None:
-        """Record a message that is part of the run, such as the task."""
-        self._note(lambda: Message(_new_id("message"), Role(role), payload(content)))
-
-    def final(self, content: Any) -> None:
-        """Record the message that the user received at the end. Its claims are checked."""
-        self._note(lambda: Message(_new_id("message"), Role.AGENT, payload(content), final=True))
-
-    def usage(
-        self,
-        model: str,
-        *,
-        input_tokens: int | None = None,
-        output_tokens: int | None = None,
-        cached_input_tokens: int | None = None,
-        cost_microusd: int | None = None,
-        chose: Iterable[str] = (),
-    ) -> None:
-        """Record one model turn. Leave out what you do not know: it is then unknown, not zero.
-
-        `chose` holds the ids that the model gave the tool calls of this turn.
-        """
-        self._note(
-            lambda: ModelUsage(
-                _new_id("usage"),
-                model,
-                input_tokens,
-                output_tokens,
-                cached_input_tokens,
-                cost_microusd,
-                tuple(chose),
-            )
-        )
-
-    @contextmanager
-    def calling(
-        self,
-        model_call_id: str | None = None,
-        *,
-        retry_of: str | None = None,
-        fallback_for: str | None = None,
-    ) -> Iterator[None]:
-        """Around one tool call: the id that the model gave it, and the id of the earlier call that
-        it repeats or stands in for."""
-        token = _about.set(_About(model_call_id, retry_of, fallback_for))
-        try:
-            yield
-        finally:
-            _reset(_about, token)
-
-    # --- What happened in the target system ---------------------------------------------------------
-
-    def read_effects(self) -> EffectsRead:
-        """Read back what this run and its sub-agents wrote, and record it.
-
-        Call it after the last tool call, also after the end of the run. It waits until each write
-        must be visible (`settle_ms`, and `timeout_ms` for a call that never ended). A tool that
-        cannot be read back is left out.
-        """
-        return self._read(drive(reading(self._events(), self._tools)))
-
-    async def aread_effects(self) -> EffectsRead:
-        """The same for tools with an async `read_back`."""
-        return self._read(await adrive(reading(self._events(), self._tools)))
-
-    def record_effects(self, tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
-        """Record effects that someone else read: all that `tools` had since the run started."""
-        return self._read(attributed(self._events(), tools, effects))
-
-    def _read(self, body: EffectsRead) -> EffectsRead:
-        self._log.record(body)
-        return body
-
-    def _events(self) -> list[Event]:
-        c = self.context
-        return list(read_work(self._events_store, c.org_id, c.project_id, c.run_id))
-
-    # --- Threads and sub-agents -------------------------------------------------------------------
-
-    def bind(self, functions: T) -> T:
-        """Make a function belong to this run wherever it is called, such as in a thread pool. Also
-        takes a dict, list or tuple of functions."""
-        bound: Any
-        if isinstance(functions, Mapping):
-            bound = {name: self.bind(function) for name, function in functions.items()}
-        elif isinstance(functions, (list, tuple)):
-            bound = type(functions)([self.bind(function) for function in functions])
-        else:
-            bound = self._bind(functions)
-        return bound
-
-    def _bind(self, function: Any) -> Any:
-        if inspect.iscoroutinefunction(function):
-
-            @functools.wraps(function)
-            async def inside(*args: Any, **kwargs: Any) -> Any:
-                token = _active.set(self)
-                try:
-                    return await function(*args, **kwargs)
-                finally:
-                    _reset(_active, token)
-
-        else:
-
-            @functools.wraps(function)
-            def inside(*args: Any, **kwargs: Any) -> Any:
-                token = _active.set(self)
-                try:
-                    return function(*args, **kwargs)
-                finally:
-                    _reset(_active, token)
-
-        return inside
-
-    def delegate(self, agent: str, *, run_id: str | None = None) -> Handoff:
-        """Record that this run starts a sub-agent. The sub-agent uses `armor.run(handoff=...)`.
-
-        In the same process you do not need this: `armor.run()` inside a run does it."""
-        handoff = self._handoff(run_id)
-        self._delegated(handoff.run_id, agent)
-        return handoff
-
-    def _delegated(self, child_run_id: str, agent: str) -> None:
-        self._note(lambda: Delegation(child_run_id, agent, _call_id.get()))
-
-    def _handoff(self, run_id: str | None) -> Handoff:
-        c = self.context
-        return Handoff(
-            c.org_id,
-            c.project_id,
-            _new_run_id() if run_id is None else run_id,
-            parent_run_id=c.run_id,
-            root_run_id=c.root_run_id or c.run_id,
-            mode=c.mode,
-            task_id=c.task_id,
-            requests=c.requests,
-        )
-
-    # --- For the wrapped tools --------------------------------------------------------------------
-
-    def _announce(self, tool: Tool, call_id: str, execution: Execution) -> None:
-        about = _about.get()
-        if about is not None:
-            if about.model_call_id is not None:
-                self._call_ids[about.model_call_id] = call_id
-            execution.model_call_id = about.model_call_id
-            execution.retry_of = self._call_ids.get(about.retry_of or "")
-            execution.fallback_for = self._call_ids.get(about.fallback_for or "")
-        name = tool.definition.name
-        known = self._tools.get(name)
-        if known is not tool and (known is None or known.definition != tool.definition):
-            self._tools[name] = tool
-            logger.warning(
-                "%s was wrapped after run %s started, so its definition is not on record. "
-                "Wrap the tools first.",
-                name,
-                self.id,
-            )
-
-    def _note(self, make: Callable[[], Body]) -> None:
-        try:
-            body = make()
-        except Exception as exc:  # noqa: BLE001 - a wrong token count must not stop the agent
-            self._log.lose(exc)
-        else:
-            self._log.record(body)
-
-
-class _OneCall:
-    """One call: which call this is, for sub-agents, and the end of a run that is only this call."""
-
-    __slots__ = ("_call", "_own", "_run", "_token")
-
-    def __init__(self, run: Run, call: Invocation, own: bool) -> None:
-        self._run, self._call, self._own = run, call, own
-
-    def __enter__(self) -> tuple[Run, Invocation]:
-        self._token = _call_id.set(self._call.call_id)
-        return self._run, self._call
-
-    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
-        _reset(_call_id, self._token)
-        if self._own:
-            outcome, code = _outcome(error)
-            self._run._log.end(outcome, f"one call outside a run {code}".strip())
 
 
 def _tool_of(function: Any) -> Tool | None:
@@ -590,33 +286,12 @@ def _tool_of(function: Any) -> Tool | None:
     if isinstance(function, Tool):
         return function
     mark = getattr(function, "__plotarmor__", None)
-    mine = isinstance(mark, _Wrapped) and mark.wrapper is getattr(function, "__func__", function)
-    return mark.tool if mine else None
+    if isinstance(mark, _Wrapped) and mark.wrapper is getattr(function, "__func__", function):
+        return mark.tool
+    return None
 
 
-def _outcome(error: BaseException | None) -> tuple[RunOutcome, str]:
-    if error is None:
-        return RunOutcome.COMPLETED, ""
-    outcome = RunOutcome.FAILED if isinstance(error, Exception) else RunOutcome.CANCELLED
-    return outcome, type(error).__name__
-
-
-def _reset(variable: ContextVar[Any], token: Token[Any]) -> None:
-    try:
-        variable.reset(token)
-    except ValueError:  # it ends in another context than it started in, which has its own value
-        pass
-
-
-def _new_id(kind: str) -> str:
-    return f"{kind}-{uuid.uuid4().hex[:16]}"
-
-
-def _new_run_id() -> str:
-    return f"run-{uuid.uuid4().hex}"
-
-
-# Imported when they are used: an agent that only records needs neither.
+# Imported when it is used: an agent that only records does not need it.
 
 
 def _action_store(actions: ActionStore | StorePath) -> ActionStore:
@@ -625,15 +300,3 @@ def _action_store(actions: ActionStore | StorePath) -> ActionStore:
     from plotarmor.shield import SqliteActionStore
 
     return SqliteActionStore(actions)
-
-
-def _shield(actions: ActionStore, log: StoredRunLog) -> Layer:
-    from plotarmor.shield import Shield
-
-    return Shield(actions, log)
-
-
-def _faults(plan: FaultPlan, log: StoredRunLog) -> Layer:
-    from plotarmor.faults import FaultLayer
-
-    return FaultLayer(plan, log)

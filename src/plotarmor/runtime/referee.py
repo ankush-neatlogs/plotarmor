@@ -15,7 +15,6 @@ from plotarmor.contract import FAULT_NAMES, RUN_SCHEMA, Claim, Run, _plain, cano
 from plotarmor.runtime.effects import Calls
 from plotarmor.runtime.payloads import parse_record
 from plotarmor.schema import (
-    ContractError,
     Decision,
     EffectsRead,
     ErrorMeaning,

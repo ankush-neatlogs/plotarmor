@@ -173,7 +173,10 @@ def _is_complete(runs: dict[str, list[Event]], first: RunContext) -> bool:
         if events[-1].seq != len(events) or not ends or any(end.lost_events for end in ends):
             return False
     named = {
-        event.body.child_run_id for mine in runs.values() for event in mine if isinstance(event.body, Delegation)
+        event.body.child_run_id
+        for mine in runs.values()
+        for event in mine
+        if isinstance(event.body, Delegation)
     }
     return named <= runs.keys()
 
@@ -296,7 +299,9 @@ def _settled_at(calls: Calls, tool: ToolDef) -> int:
 def _effect(tool: ToolDef, found: FoundEffect) -> Effect:
     fields = copy_json(dict(found.fields))
     key = fields.pop(tool.key_argument, None) if tool.key_argument else None
-    return Effect(found.effect_id, tool.name, None, key if isinstance(key, str) and key.strip() else None, fields)
+    return Effect(
+        found.effect_id, tool.name, None, key if isinstance(key, str) and key.strip() else None, fields
+    )
 
 
 def _without_secrets(tool: ToolDef, effect: Effect) -> Effect:
@@ -326,8 +331,8 @@ def _attribute(
     definition = calls.tools.get(tool)
     out = []
     for effect in effects:
-        call_id = effect.call_id or reported.get(effect.id) or keys.get(effect.idempotency_key or "")
-        if not call_id and effect.id not in reported:
+        maker = effect.call_id or reported.get(effect.id) or keys.get(effect.idempotency_key or "")
+        if not maker and effect.id not in reported:
             action = _action_of(calls, definition, effect)
             older = before if before is not None else _seen_before(calls, mine, action)
             if older is None:
@@ -335,8 +340,8 @@ def _attribute(
             if effect.id in older:
                 continue
             likely = [c for c in mine if calls.may_have_written(c) and _same(calls.action(c), action)]
-            call_id = likely[0] if len(likely) == 1 else None
-        out.append(replace(effect, call_id=call_id if call_id in calls.made else None))
+            maker = likely[0] if len(likely) == 1 else None
+        out.append(replace(effect, call_id=maker if maker in calls.made else None))
     return out
 
 

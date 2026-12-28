@@ -27,7 +27,9 @@ from tests.runtime_support import BrokenEvents, RuntimeCase
 
 REFUND = {"order_id": "order-1", "amount": 50}
 REQUEST = Request("request-1", "ticket", "create_refund", REFUND, 1)
-CLAIM = Claim("claim-1", "refund_completed", "I refunded 50.", "create_refund", {"order_id": "order-1"}, {"amount": 50})
+CLAIM = Claim(
+    "claim-1", "refund_completed", "I refunded 50.", "create_refund", {"order_id": "order-1"}, {"amount": 50}
+)
 PRICES = PriceTable("1", {"model-1": ModelPrice(1_000_000, 2_000_000)}, {"create_refund": 5, "look": 0})
 
 
@@ -119,7 +121,11 @@ class JudgedTest(ToRunCase):
         judged = self.judge(armor.read(run.id))
         self.assertEqual([call.retry_of for call in judged.calls], [None, judged.calls[0].id])
         self.assertEqual([effect.call_id for effect in judged.effects], [call.id for call in judged.calls])
-        for check in ("idempotency.no_duplicate_actions", "outcome.requested_effects", "toolcert.idempotency"):
+        for check in (
+            "idempotency.no_duplicate_actions",
+            "outcome.requested_effects",
+            "toolcert.idempotency",
+        ):
             self.assertIs(self.status[check], Status.NOT_MET, check)
         self.assertIs(self.result.verdict, Verdict.BLOCK)
 
@@ -163,7 +169,12 @@ class JudgedTest(ToRunCase):
             return [FoundEffect("mail-1", identity)]
 
         tool = armor.tool(
-            send, side_effect="write", identity_fields=("to",), timeout_ms=9, effect_id_field="id", read_back=read_back
+            send,
+            side_effect="write",
+            identity_fields=("to",),
+            timeout_ms=9,
+            effect_id_field="id",
+            read_back=read_back,
         )
 
         async def agent() -> Any:
@@ -189,7 +200,9 @@ class JudgedTest(ToRunCase):
                     replace(result, call_id="call-2"),
                 ]
                 run = self.judge(self.numbered(events[0], bodies))
-                self.assertEqual({call.idempotency_key for call in run.calls}, {"key-1" if key_argument else "a" * 64})
+                self.assertEqual(
+                    {call.idempotency_key for call in run.calls}, {"key-1" if key_argument else "a" * 64}
+                )
                 self.assertEqual(len(run.calls), 2)
                 self.assertEqual(run.effects[0].call_id, call.call_id)
                 self.assertIs(self.result.verdict, Verdict.PASS, [f.summary for f in self.result.findings])
@@ -247,7 +260,9 @@ class MissingTest(ToRunCase):
 
     def test_a_call_that_never_ended(self) -> None:
         events = self.good_run()
-        cut = [event for event in events if event.body.kind not in ("tool_result", "run_ended", "effects_read")]
+        cut = [
+            event for event in events if event.body.kind not in ("tool_result", "run_ended", "effects_read")
+        ]
         run = self.missing(cut, "toolcert.timeout", "outcome.requested_effects")
         self.assertEqual((run.calls[0].status, run.calls[0].error.code), ("timeout", "never_ended"))
 

@@ -40,7 +40,8 @@ class DelegationTest(RuntimeCase):
                 return send(text)
 
         with self.armor.run(task_id="ticket-1", requests=[REQUEST]) as run:
-            self.assertEqual(asyncio.run(ask_mail_agent("hello")), "sent")
+            with run.calling("toolu_1"):
+                self.assertEqual(asyncio.run(ask_mail_agent("hello")), "sent")
             self.assertIs(current_run(), run)
         delegation = self.bodies("delegation", run.id)[0]
         self.assertEqual(delegation.child_agent, "mail-agent")
@@ -48,10 +49,16 @@ class DelegationTest(RuntimeCase):
         started = self.bodies("run_started", delegation.child_run_id)[0]
         child = started.context
         self.assertEqual((child.parent_run_id, child.root_run_id), (run.id, run.id))
+        self.assertEqual((child.mode, child.plane), (run.context.mode, run.context.plane))
         self.assertEqual((child.work_id, child.requests), (run.context.work_id, (REQUEST,)))
         self.assertEqual(child.agent, AgentVersion("mail-agent", "2"))
         self.assertEqual({tool.name for tool in started.tools}, {"ask_mail_agent", "send"})
         self.assertEqual(self.kinds(child.run_id), ["run_started", "tool_call", "tool_result", "run_ended"])
+        self.assertIsNone(self.bodies("tool_call", child.run_id)[0].model_call_id)
+
+    def test_without_a_task_the_first_run_is_the_work(self) -> None:
+        with self.armor.run() as run, self.armor.run() as child, self.armor.run() as grandchild:
+            self.assertEqual({r.context.work_id for r in (run, child, grandchild)}, {f"run:{run.id}"})
 
     def test_parallel_sub_agents_and_a_grandchild(self) -> None:
         async def agent(depth: int) -> None:

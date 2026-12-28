@@ -250,7 +250,17 @@ class ObserveTest(ModeCase):
         self.assertLess(time.monotonic() - started, 5)
 
     def test_no_shield_can_change_a_call(self) -> None:
-        shields = (raises_first, raises_last, hides_the_error, replaces, refuses, answers, waits, reads, repeats)
+        shields = (
+            raises_first,
+            raises_last,
+            hides_the_error,
+            replaces,
+            refuses,
+            answers,
+            waits,
+            reads,
+            repeats,
+        )
         for handle in shields:
             with self.subTest(handle.__name__):
                 self.use(shield_that(handle))

@@ -17,7 +17,7 @@ from typing import Any
 
 from plotarmor.interfaces import Tool, ToolTimeout
 from plotarmor.runtime import read_run
-from plotarmor.schema import PayloadState, ResultStatus, RunOutcome, SideEffectKind, ToolDef
+from plotarmor.schema import PayloadState, Request, ResultStatus, RunOutcome, SideEffectKind, ToolDef
 from tests.runtime_support import RuntimeCase
 
 
@@ -123,7 +123,12 @@ class WrappingTest(RuntimeCase):
             (other, {}, ValueError, "two different tools"),
             (parts.__class__, {}, TypeError, "not a function"),
             (len, {"colour": "red"}, TypeError, "no setting colour"),
-            (len, {"identity_fields": ("order_id",), "timeout_ms": 1}, ValueError, "does not define 'order_id'"),
+            (
+                len,
+                {"identity_fields": ("order_id",), "timeout_ms": 1},
+                ValueError,
+                "does not define 'order_id'",
+            ),
         ]
         for function, declared, error, message in cases:
             with self.subTest(message), self.assertRaisesRegex(error, message):
@@ -231,7 +236,9 @@ class RecordingTest(RuntimeCase):
         with self.assertRaises(KeyboardInterrupt), self.armor.run():
             raise KeyboardInterrupt
         ends = [(end.outcome, end.reason) for end in self.bodies("run_ended")]
-        self.assertEqual(ends, [(RunOutcome.FAILED, "ValueError"), (RunOutcome.CANCELLED, "KeyboardInterrupt")])
+        self.assertEqual(
+            ends, [(RunOutcome.FAILED, "ValueError"), (RunOutcome.CANCELLED, "KeyboardInterrupt")]
+        )
 
     def test_a_result_that_is_not_there_yet_is_never_recorded_as_ok(self) -> None:
         async def later() -> str:
@@ -269,7 +276,9 @@ class RedactionTest(RuntimeCase):
             record = {"customer": {"email": email, "id": 1}, "apiKey": "k-123", "next_page_token": "p2"}
             return json.dumps(record) if as_text else record
 
-        with self.armor.run():
+        request = Request("request-1", "ticket", "lookup", {"email": "a@example.com", "id": 1}, 1)
+        with self.armor.run(requests=[request]) as run:
+            self.assertEqual(run.context.requests, (request,))
             headers = {"Authorization": "Bearer t-123", "Accept": "json"}
             lookup("a@example.com", headers)
             lookup("a@example.com", headers, as_text=True)

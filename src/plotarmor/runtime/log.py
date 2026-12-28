@@ -159,6 +159,4 @@ class StoredRunLog:
         if not self._warned:
             self._warned = True
             what = why if isinstance(why, str) else type(why).__name__
-            logger.warning(
-                "PlotArmor could not record an event of run %s: %s", self._context.run_id, what
-            )
+            logger.warning("PlotArmor could not record an event of run %s: %s", self._context.run_id, what)

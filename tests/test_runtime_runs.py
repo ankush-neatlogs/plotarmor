@@ -25,9 +25,13 @@ class ContextTest(RuntimeCase):
         self.assertIsNone(current_run())
         context = self.bodies("run_started")[0].context
         self.assertEqual(context, run.context)
-        self.assertEqual((context.org_id, context.project_id, context.run_id), ("org-demo", "support", "run-1"))
+        self.assertEqual(
+            (context.org_id, context.project_id, context.run_id), ("org-demo", "support", "run-1")
+        )
         self.assertEqual((context.work_id, context.requests), ("task:ticket-1", (REQUEST,)))
-        self.assertEqual((context.plane, context.synthetic, context.certificate_id), ("build", True, "cert-1"))
+        self.assertEqual(
+            (context.plane, context.synthetic, context.certificate_id), ("build", True, "cert-1")
+        )
 
     def test_an_invalid_context_is_refused(self) -> None:
         for settings in ({"task_id": " "}, {"run_id": ""}, {"requests": [{"id": "request-1"}]}):
@@ -48,8 +52,12 @@ class ContextTest(RuntimeCase):
             look("order-2")
             run.final("It is on its way.")
         asked, final = self.bodies("message")
-        self.assertEqual((asked.role, asked.content.value, asked.final), (Role.USER, "Where is my order?", False))
-        self.assertEqual((final.role, final.content.value, final.final), (Role.AGENT, "It is on its way.", True))
+        self.assertEqual(
+            (asked.role, asked.content.value, asked.final), (Role.USER, "Where is my order?", False)
+        )
+        self.assertEqual(
+            (final.role, final.content.value, final.final), (Role.AGENT, "It is on its way.", True)
+        )
         usage = self.bodies("model_usage")[0]
         self.assertEqual((usage.input_tokens, usage.cost_microusd, usage.chose), (10, None, ("toolu_1",)))
         first, second, third = self.bodies("tool_call")
