@@ -14,6 +14,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from plotarmor.canonical import canonical_json
 from plotarmor.interfaces import FoundEffect
 from plotarmor.schema import ActionRecord, ActionState, Decision, ExternalAction, ToolDef, TotalMoved
 from plotarmor.schema.action import normal
@@ -49,7 +50,8 @@ def refusal(
     total = tool.total
     if total is not None and _shows(tool, total.field):
         if moved is not None and (total.step_field is None or _shows(tool, total.step_field)):
-            known.append(f"{total.field} went from {moved.before:.12g} to {moved.after:.12g}, which shows it.")
+            before, after = canonical_json(moved.before), canonical_json(moved.after)
+            known.append(f"{total.field} went from {before} to {after}, which shows it.")
         if because is not None:
             known.append(f"{total.field} cannot show it, because {because}.")
     if any(slot.state is ActionState.DONE for slot in live):

@@ -16,6 +16,7 @@ from plotarmor.schema import (
     EvidenceRef,
     ExternalAction,
     NoIdentity,
+    PayloadState,
     RecordType,
     ResultStatus,
     RunStarted,
@@ -26,6 +27,7 @@ from plotarmor.schema import (
     ToolResult,
     sha256_of,
 )
+from plotarmor.schema.jsonschema import mismatches, unsupported
 
 _STOPPED = (Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE)
 
@@ -92,6 +94,19 @@ def _says_so(tool: ToolDef, result: ToolResult) -> bool:
     does one that only accepts a job."""
     if tool.job is not None or result.status is not ResultStatus.OK:
         return False
+    schema, answer = tool.output_schema, result.result
+    if schema is not None:
+        if answer is None or unsupported(schema) or mismatches(schema, answer.value):
+            return False
+        # A redacted id need not hide the status. Only a simple object schema lets us rule out
+        # constraints on missing values without seeing them.
+        if not answer.has() and not (
+            answer.state is PayloadState.REDACTED
+            and isinstance(answer.value, dict)
+            and schema.keys() <= {"type", "required", "properties"}
+            and all(answer.has(field) for field in schema.get("properties", {}))
+        ):
+            return False
     return tool.effect_id_field is None or result.effect_id is not None or result.effect_hidden
 
 

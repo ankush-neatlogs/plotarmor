@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
+from fractions import Fraction
 from itertools import chain, combinations, islice
 from typing import Any
 
@@ -408,7 +409,7 @@ def total_read(action: ExternalAction, tool: ToolDef, answer: FoundTotal | None,
         return None
     given = _exact({**action.identity, **action.content}.get(tool.total.step_field or "", 1))
     factor = _exact(tool.total.step)
-    step = None if given is None or factor is None else _exact(factor * given)
+    step = None if given is None or factor is None else factor * given
     settle_ms = tool.total.settle_ms
     if answer is None:
         return TotalRead("", None, _kept(step), at_ms, settle_ms)
@@ -419,7 +420,7 @@ def total_read(action: ExternalAction, tool: ToolDef, answer: FoundTotal | None,
     return TotalRead(sha256_of(which), _kept(value), _kept(step), at_ms, settle_ms)
 
 
-def _exact(value: Any) -> Decimal | None:
+def _exact(value: Any) -> Fraction | None:
     """The number that is written there: 0.1 is a tenth, and not the binary fraction next to it. None if it is
     no number, or if a record cannot keep it as it is."""
     if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
@@ -427,11 +428,16 @@ def _exact(value: Any) -> Decimal | None:
     if not -MAX_INT <= value <= MAX_INT:  # also NaN and Infinity
         return None
     number = value if isinstance(value, Decimal) else Decimal(repr(value))
-    return number if Decimal(repr(float(number))) == number else None
+    # Arithmetic on Decimal would round both products and differences in the caller's context.
+    digits = repr(float(number))
+    return Fraction(digits) if Decimal(digits) == number else None
 
 
-def _kept(number: Decimal | None) -> float | None:
-    return None if number is None else float(number)
+def _kept(number: Fraction | None) -> float | None:
+    if number is None or abs(number) > MAX_INT:
+        return None
+    value = float(number)
+    return value if Fraction(repr(value)) == number else None
 
 
 OVERLAPS = Reading(Meaning.UNKNOWN, why="another write moved it at the same time, or may have")
@@ -455,9 +461,14 @@ def total_meaning(tool: ToolDef, claim: Claim, now: TotalRead | None) -> Reading
     ended_ms = mine.attempt.settles_at_ms if mine.finished_at_ms is None else mine.finished_at_ms
     if now.at_ms <= ended_ms:  # this reading can be older than the first one, or than our write
         return Reading(Meaning.TOO_EARLY, settled_at_ms=ended_ms + 1)
-    change = Decimal(repr(now.value)) - Decimal(repr(first.value))
+    # The original deadline includes the first reader's delay. A slower copy can predate even
+    # the first reading, so neither a change nor its absence proves anything yet.
+    extra_ms = now.settle_ms - first.settle_ms
+    if extra_ms > 0 and now.at_ms <= mine.attempt.settles_at_ms + extra_ms:
+        return Reading(Meaning.UNKNOWN, why="this copy may still be behind")
+    change = Fraction(repr(now.value)) - Fraction(repr(first.value))
     moved = TotalMoved(tool.total.field, first.value, now.value, first.step)
-    if change == Decimal(repr(first.step)):
+    if change == Fraction(repr(first.step)):
         return Reading(Meaning.HAPPENED, moved=moved)
     if change != 0:
         return Reading(Meaning.UNKNOWN, why="it moved by something else")

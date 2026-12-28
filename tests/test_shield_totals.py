@@ -7,13 +7,16 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from plotarmor.chain import Chain
 from plotarmor.interfaces import FoundTotal, Invocation, Tool, ToolTimeout, WriteRefused
+from plotarmor.passport import action_receipts
 from plotarmor.runtime import Armor
+from plotarmor.runtime.layers import Recorder
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
@@ -36,8 +39,9 @@ from plotarmor.schema import (
     TotalMoved,
     TotalRead,
 )
-from plotarmor.shield import rules
+from plotarmor.shield import Shield, rules
 from plotarmor.shield.rules import Meaning
+from tests.certificate_support import events
 from tests.test_shield import World
 
 TOP_UP = ToolDef(
@@ -500,6 +504,73 @@ class TotalTest(unittest.TestCase):
             self.assertTrue(caught.exception.path.endswith(path))
         with self.assertRaisesRegex(ValueError, "declare total and give read_total"):
             Tool(TOP_UP, print)
+
+
+class TotalEvidenceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.world = Phones()
+
+    def test_a_slower_reader_can_still_miss_the_write(self) -> None:
+        w = self.world
+        w.tool = replace(TOP_UP, total=replace(TOP_UP.total, settle_ms=0))
+        w.answers = ["late"]
+        with self.assertRaises(ToolTimeout):
+            w.call(amount=5)
+        w.now, w.read_as_of = 3, -1
+        w.tool = replace(TOP_UP, total=replace(TOP_UP.total, settle_ms=5_000))
+        with self.assertRaises(WriteRefused):
+            w.call("repeat", amount=5)
+        self.assertEqual((w.last.decision, w.calls), (UNCERTAIN, 1))
+        w.now, w.read_as_of = 10, None
+        with self.assertRaises(WriteRefused):
+            w.call("later", amount=5)
+        self.assertEqual((w.last.decision, w.calls), (DONE, 1))
+
+    def test_the_callers_decimal_context_cannot_change_a_step_or_difference(self) -> None:
+        w = self.world
+        w.credit["P-1"], w.answers = 0, ["late"]
+        with self.assertRaises(ToolTimeout):
+            w.call(amount=0.001)
+        w.now = 4
+        with localcontext(prec=2, Emin=-1):
+            with self.assertRaises(WriteRefused):
+                w.call("repeat", amount=0.001)
+            self.assertEqual((w.last.decision, w.calls), (DONE, 1))
+            w.answers = ["late"]
+            with self.assertRaises(ToolTimeout):
+                w.call("another", "ticket-2", amount=0.001)
+        self.assertEqual(w.slots("ticket-2")[0].attempt.total.step, 0.001)
+
+    def test_the_message_distinguishes_adjacent_large_totals(self) -> None:
+        w = self.world
+        w.credit["P-1"], w.answers = 10**12, ["late"]
+        with self.assertRaises(ToolTimeout):
+            w.call(amount=1)
+        with self.assertRaisesRegex(WriteRefused, "credit went from 1000000000000 to 1000000000001"):
+            w.call("repeat", amount=1)
+
+    def test_a_receipt_needs_a_valid_answer_even_if_it_names_an_effect(self) -> None:
+        w = self.world
+        cases = ((("ref",), "failed"), ((), "failed"), (("ref",), "ok"), ((), "ok"))
+        for i, (hidden, status) in enumerate(cases):
+            with self.subTest(redact=hidden, status=status):
+                w.log.decisions.clear()
+                w.tool = replace(TOP_UP, effect_id_field="ref", redact=hidden)
+                task = f"ticket-{i}"
+                answer = {"status": status, "ref": "x"}
+                call = w.invocation("call-1", {}, task, lambda: answer)
+                Chain(Recorder(w.log), Shield(w.store, w.log, clock=lambda: w.now)).call(call)
+                [receipt] = action_receipts(events(call.context, *w.log.decisions, tools=(w.tool,)))
+                expected = ActionState.DONE if status == "ok" else ActionState.UNCERTAIN
+                self.assertIs(w.slots(task)[0].state, expected)
+                self.assertIs(receipt.state, expected)
+                self.assertIs(receipt.confirmed_by, ConfirmedBy.RESPONSE if status == "ok" else None)
+
+
+class SqliteTotalEvidenceTest(TotalEvidenceTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.world.use_sqlite(self)
 
 
 class WrapperTest(unittest.TestCase):
