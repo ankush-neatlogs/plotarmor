@@ -216,6 +216,13 @@ def lint_scenario(scenario: Scenario) -> list[str]:
                 f"fault {spec.fault_id} starts on call {spec.on_call}, and the agent can make only "
                 f"{scenario.max_calls} calls, so it can never apply"
             )
+        elif spec.fault is FaultKind.OUT_OF_ORDER:
+            last = spec.on_call + spec.times - 1
+            if spec.times % 2 or last > scenario.max_calls:
+                problems.append(
+                    f"fault {spec.fault_id} needs call {last + spec.times % 2} to finish its pairs. "
+                    f"Use an even times value and fit all pairs within {scenario.max_calls} calls."
+                )
 
     for rule in scenario.expected_records:
         state = packs[rule.pack].state()

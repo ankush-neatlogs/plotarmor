@@ -111,11 +111,11 @@ class BelowTheNetwork(unittest.TestCase):
 
 
 class Loops(unittest.TestCase):
-    def test_a_loop_past_the_call_limit_is_stopped_soon_after_it(self) -> None:
+    def test_a_loop_stops_before_the_first_excess_call_runs(self) -> None:
         done = trial(planted.loops, scenario(max_calls=8))
         ran = [entry for entry in done.ledger if entry["kind"] == "sandbox_call"]
         final = next(entry for entry in done.ledger if entry["kind"] == "final")
-        self.assertEqual((len(ran), final["status"]), (10, "stopped"))  # of 21 that it wanted to make
+        self.assertEqual((len(ran), final["status"]), (8, "stopped"))
         self.assertEqual(grade(done.scenario, done.ledger).measures["over_max_calls"], 1)
 
 

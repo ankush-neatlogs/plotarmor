@@ -48,7 +48,7 @@ class AgentCall:
     number: int
     tool: str
     arguments: Mapping[str, Any]
-    status: str  # ok, error, or unfinished: the agent never got anything back
+    status: str  # ok, error, stopped at the call limit, or unfinished
     result: Any
     error_code: str | None
     ran: tuple[tuple[str, int], ...]  # (pack, number in its log)

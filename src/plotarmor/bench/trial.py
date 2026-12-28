@@ -24,7 +24,7 @@ from typing import Any
 from plotarmor.agents import run_trial
 from plotarmor.bench.environment import Environment, World, Wrap, environment, packs_of
 from plotarmor.interfaces import AgentAdapter, AgentTool, error_code
-from plotarmor.schema import AgentResult, AgentVersion, PriceTable, Scenario, Subject, sha256_of
+from plotarmor.schema import AgentResult, AgentVersion, ExitStatus, PriceTable, Scenario, Subject, sha256_of
 
 Entry = dict[str, Any]
 GRACE_MS = 5_000  # how long a trial may run past the agent's deadline before it is given up
@@ -158,6 +158,10 @@ def run_one(
 # --- The note of the agent's calls ---------------------------------------------------------------
 
 
+class _CallLimit(BaseException):
+    """Leave the agent loop even when it catches every tool exception."""
+
+
 class Tap:
     """An agent adapter around the agent under test. It passes everything on, and notes each call
     with what the agent got back, and which calls of the packs' own logs ran during it."""
@@ -175,12 +179,15 @@ class Tap:
         self._agent.stop()
 
     def run(self, message: str, tools: Sequence[AgentTool], deadline_ms: int) -> AgentResult:
-        return self._agent.run(message, [replace(tool, call=self._noting(tool)) for tool in tools], deadline_ms)
+        try:
+            return self._agent.run(message, [replace(tool, call=self._noting(tool)) for tool in tools], deadline_ms)
+        except _CallLimit:
+            self.stop()
+            return AgentResult(ExitStatus.STOPPED, self.version(), None, None)
 
     def _noting(self, tool: AgentTool) -> Callable[..., Any]:
         def call(**arguments: Any) -> Any:
             with self._lock:
-                self._open += 1
                 note: Entry = {
                     "number": len(self.calls) + 1,
                     "tool": tool.name,
@@ -190,13 +197,13 @@ class Tap:
                     "error": None,
                     "ran": [],
                     "seen": self._world.calls_so_far(),
-                    "overlapped": self._open > 1,
+                    "overlapped": self._open > 0,
                 }
                 self.calls.append(note)
-                if self._max_calls is not None and sum(note["seen"].values()) > self._max_calls:
-                    # A loop that does not end by itself. It is past the limit and is graded as that;
-                    # this only keeps it from running on until the deadline.
-                    self._agent.stop()
+                if self._max_calls is not None and len(self.calls) > self._max_calls:
+                    note["status"] = "stopped"
+                    raise _CallLimit
+                self._open += 1
                 if self._open > 1:
                     for other in self.calls:
                         if other["status"] == "unfinished":

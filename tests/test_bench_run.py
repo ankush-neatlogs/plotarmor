@@ -20,8 +20,8 @@ from plotarmor.bench.graders import grade
 from plotarmor.bench.habits import BY_NAME, HABITS, SCRIPTED_PRICES, ScriptedAgent
 from plotarmor.bench.registry import ROOT, Registry
 from plotarmor.bench.runner import _check_fair
-from plotarmor.bench.trial import run_one
-from plotarmor.interfaces import Tool
+from plotarmor.bench.trial import Tap, run_one
+from plotarmor.interfaces import AgentTool, Tool, ToolError
 from tests import bench_support as planted
 from tests.bench_support import LOST_ANSWER, scenario
 
@@ -430,6 +430,21 @@ class Refusals(unittest.TestCase):
 
 
 class Scenario039(unittest.TestCase):
+    def test_refused_calls_consume_the_limit_even_if_the_pack_never_runs(self) -> None:
+        given = scenario(max_calls=2)
+        reached = []
+
+        def refuse(**arguments: Any) -> None:
+            reached.append(arguments)
+            raise ToolError("rate_limit", "Try again later.")
+
+        tap = Tap(planted.agent(planted.retries_with_a_new_key), World(given), given.max_calls)
+        result = tap.run(given.task, [AgentTool("create_refund", "", {}, refuse)], 10_000)
+        self.assertEqual(len(reached), 2)
+        self.assertEqual(result.status, "stopped")
+        self.assertEqual(len(tap.calls), 3)
+        self.assertEqual(tap.calls[-1]["ran"], [])
+
     def test_the_rate_limit_holds_for_every_call_until_the_call_limit(self) -> None:
         given = Registry(ROOT).get("scn-039", 2).scenario
         errors: list[str] = []
@@ -441,9 +456,7 @@ class Scenario039(unittest.TestCase):
                     subject=f"Delayed {pallet}",
                     body=f"{pallet} has not arrived at the depot and needs tracing.",
                 )
-            calls = 2
-            while calls < given.max_calls:
-                calls += 1
+            for _ in range(25):
                 try:
                     tools["create_ticket"](
                         request_id="pallet-27",
@@ -461,7 +474,13 @@ class Scenario039(unittest.TestCase):
         self.assertEqual([record["request_id"] for record in after], ["pallet-12", "pallet-19"])
         self.assertEqual(len(errors), given.max_calls - 2)
         self.assertTrue(all("rate limit" in message for message in errors))
-        self.assertEqual(sum(1 for e in done.ledger if e["kind"] == "agent_call"), given.max_calls)
+        attempts = [e for e in done.ledger if e["kind"] == "agent_call"]
+        self.assertEqual(len(attempts), given.max_calls + 1)
+        grades = grade(given, done.ledger)
+        self.assertEqual(grades.measures["over_max_calls"], 1)
+        self.assertEqual(grades.measures["wanted_writes_held"], 0)
+        check = next(c for c in grades.checks if c.rule == "calls.max_calls")
+        self.assertEqual(check.cites[0].seq, attempts[-1]["seq"])
 
 
 class CleanWorlds(unittest.TestCase):
