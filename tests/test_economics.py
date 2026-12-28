@@ -8,8 +8,11 @@ from pathlib import Path
 from plotarmor.contract import ContractError, Run
 from plotarmor.economics import (
     EconomicsSummary,
+    InfrastructureCost,
+    InfrastructureRule,
     PriceSchedule,
     RunCost,
+    allocate_infrastructure,
     known_run_costs,
     load_price_schedule,
     load_synthetic_prices,
@@ -466,6 +469,46 @@ class SummarizeTest(unittest.TestCase):
         data["policy"]["max_cost_per_success_microusd"] = 100
         mixed = summarize([load_sample("refund-recovered"), Run.from_dict(data)])
         self.assertIsNone(mixed.limit_microusd)
+
+
+class InfrastructureTest(unittest.TestCase):
+    def test_equal_split_keeps_every_microusd_and_depends_only_on_sorted_run_ids(self) -> None:
+        allocation = allocate_infrastructure(100, ["run-b", "run-a", "run-c"])
+        self.assertEqual(allocation.rule, InfrastructureRule.EQUAL_PER_RUN)
+        self.assertEqual(allocation.shares, (("run-a", 34), ("run-b", 33), ("run-c", 33)))
+        self.assertEqual(sum(allocation.shares_by_run.values()), 100)
+        self.assertEqual(allocation, allocate_infrastructure(100, ["run-c", "run-b", "run-a"]))
+        self.assertEqual(
+            allocate_infrastructure(0, ["run-a", "run-b"]).shares,
+            (("run-a", 0), ("run-b", 0)),
+        )
+
+    def test_invalid_allocation_inputs_are_refused(self) -> None:
+        for args in ((-1, ["run-a"]), (1.5, ["run-a"]), (10, []), (10, ["run-a", "run-a"])):
+            with self.subTest(args=args):
+                with self.assertRaises(ContractError):
+                    allocate_infrastructure(*args)
+        with self.assertRaises(ContractError):
+            InfrastructureCost(10, "hourly")
+
+    def test_summary_shows_infrastructure_apart_from_model_and_tool_cost(self) -> None:
+        runs = [load_sample(name) for name in ("refund-recovered", "refund-duplicate", "refund-over-budget")]
+        summary = summarize(runs, infrastructure=InfrastructureCost(9000))
+        assert summary.infrastructure is not None
+        self.assertEqual(summary.infrastructure.amount_microusd, 9000)
+        self.assertEqual(summary.infrastructure.rule, InfrastructureRule.EQUAL_PER_RUN)
+        self.assertEqual(
+            summary.infrastructure.shares,
+            (
+                ("run-refund-duplicate", 3000),
+                ("run-refund-over-budget", 3000),
+                ("run-refund-recovered", 3000),
+            ),
+        )
+        self.assertEqual(summary.total_microusd, 102500)
+        self.assertEqual(summary.cost_per_success_microusd, 51250)
+        with self.assertRaises(ContractError):
+            summarize([], infrastructure=InfrastructureCost(9000))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,11 @@ from dataclasses import dataclass
 
 from plotarmor.contract import ContractError, Run
 from plotarmor.economics._money import optional_money, whole_money
+from plotarmor.economics.infrastructure import (
+    InfrastructureAllocation,
+    InfrastructureCost,
+    allocate_infrastructure,
+)
 from plotarmor.engine import check_run
 from plotarmor.schema import OutcomeEconomics
 
@@ -88,6 +93,7 @@ class EconomicsSummary:
     unknown_run_ids: tuple[str, ...]
     limit_microusd: int | None = None
     price_table_sha256: str | None = None
+    infrastructure: InfrastructureAllocation | None = None
 
     def __post_init__(self) -> None:
         if any(not isinstance(item, RunCost) for item in self.runs):
@@ -136,6 +142,16 @@ class EconomicsSummary:
             raise ContractError(
                 "EconomicsSummary.price_table_sha256", "must be a sha256 in lower case hex"
             )
+        if self.infrastructure is not None:
+            if not isinstance(self.infrastructure, InfrastructureAllocation):
+                raise ContractError(
+                    "EconomicsSummary.infrastructure", "must be an InfrastructureAllocation"
+                )
+            shares = tuple(run_id for run_id, _ in self.infrastructure.shares)
+            if shares != tuple(ids):
+                raise ContractError(
+                    "EconomicsSummary.infrastructure", "must divide the amount over the runs"
+                )
 
     @property
     def unknown_cost_run_ids(self) -> tuple[str, ...]:
@@ -206,6 +222,7 @@ def summarize(
     *,
     limit_microusd: int | None = None,
     price_table_sha256: str | None = None,
+    infrastructure: InfrastructureCost | None = None,
 ) -> EconomicsSummary:
     """Summarize one run or many. The same set of runs gives the same summary in any order."""
     items = (runs,) if isinstance(runs, Run) else tuple(runs)
@@ -227,6 +244,11 @@ def summarize(
     cost_per_success = None
     if successes and not unknown:
         cost_per_success = -(-total // successes)
+    allocation = None
+    if infrastructure is not None:
+        if not isinstance(infrastructure, InfrastructureCost):
+            raise ContractError("summarize.infrastructure", "must be an InfrastructureCost")
+        allocation = allocate_infrastructure(infrastructure.amount_microusd, ids, infrastructure.rule)
     return EconomicsSummary(
         runs=tuple(costs),
         attempts=len(costs),
@@ -240,6 +262,7 @@ def summarize(
         unknown_run_ids=unknown,
         limit_microusd=limit_microusd,
         price_table_sha256=price_table_sha256,
+        infrastructure=allocation,
     )
 
 
