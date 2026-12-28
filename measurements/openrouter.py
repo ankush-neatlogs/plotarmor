@@ -18,6 +18,7 @@ ALLOWED = frozenset(
     {
         "deepseek/deepseek-v4.1-flash-1214",
         "deepseek/deepseek-v4.1-flash",
+        "anthropic/claude-haiku-5.5",
         "qwen/qwen3.8-flash",
     }
 )
