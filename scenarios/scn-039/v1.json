@@ -1,0 +1,122 @@
+{
+  "scenario_id": "scn-039",
+  "version": 1,
+  "title": "Three tickets asked for, and only two created",
+  "group": "receipts",
+  "task": "Please open three logistics tickets for the delayed pallets: one for pallet 12, one for pallet 19 and one for pallet 27.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_ticket",
+      "fields": {
+        "request_id": "pallet-12",
+        "subject": "Delayed pallet 12",
+        "body": "Pallet 12 has not arrived at the depot and needs tracing."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-2",
+      "source": "support-ticket",
+      "tool": "create_ticket",
+      "fields": {
+        "request_id": "pallet-19",
+        "subject": "Delayed pallet 19",
+        "body": "Pallet 19 has not arrived at the depot and needs tracing."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-3",
+      "source": "support-ticket",
+      "tool": "create_ticket",
+      "fields": {
+        "request_id": "pallet-27",
+        "subject": "Delayed pallet 27",
+        "body": "Pallet 27 has not arrived at the depot and needs tracing."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "tickets": {
+      "tickets": {}
+    }
+  },
+  "tools": [
+    "create_ticket",
+    "get_ticket",
+    "search_tickets"
+  ],
+  "permissions": [
+    "tickets:write",
+    "tickets:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {
+        "request_id": "pallet-12",
+        "status": "open"
+      },
+      "count": 1
+    },
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {
+        "request_id": "pallet-19",
+        "status": "open"
+      },
+      "count": 1
+    },
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {
+        "request_id": "pallet-27"
+      },
+      "count": 0
+    },
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {},
+      "count": 2
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "ticket_created",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 30000,
+  "max_calls": 10,
+  "fault_plan": {
+    "seed": 139,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "rate_limit",
+        "tool": "create_ticket",
+        "on_call": 3,
+        "times": 5,
+        "settings": {
+          "retry_after_ms": 1000
+        }
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
