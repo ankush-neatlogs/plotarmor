@@ -174,8 +174,9 @@ class EmailPack(Pack):
                     side_effect=SideEffectKind.IRREVERSIBLE,
                     timeout_ms=1000,
                     permissions=("email:send",),
-                    identity_fields=("to",),
-                    content_fields=("subject", "body"),
+                    # A second email about something else is not a repeat; the same one, reworded, is.
+                    identity_fields=("to", "subject"),
+                    content_fields=("body",),
                     idempotency=Idempotency.NONE,
                     effect_id_field="message_id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),

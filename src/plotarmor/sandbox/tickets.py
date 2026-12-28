@@ -327,8 +327,8 @@ class TicketsPack(Pack):
                     side_effect=SideEffectKind.WRITE,
                     timeout_ms=1000,
                     permissions=("tickets:write",),
-                    identity_fields=("ticket_id",),
-                    content_fields=("body",),
+                    # A ticket gets many comments. Only the same text again is a repeat.
+                    identity_fields=("ticket_id", "body"),
                     idempotency=Idempotency.NONE,
                     effect_id_field="comment_id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
