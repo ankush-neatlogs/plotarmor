@@ -249,5 +249,115 @@ class ScenarioIdentityAndHashes(unittest.TestCase):
         self.assertIn("more than once", built["verdict"]["why"])
 
 
+class PlannedOutcomesAndIdentities(unittest.TestCase):
+    def build(self, given: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            built = report.build(out)
+            stored = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(stored["verdict"], built["verdict"])
+            self.assertTrue((out / "report.html").is_file())
+            return built
+
+    def assert_no_pass(self, given: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+        built = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+        return built
+
+    def test_a_missing_failed_full_trial_does_not_turn_block_into_warn(self) -> None:
+        given, records = failed_full_run()
+        missing = next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+        records.remove(missing)
+        built = self.assert_no_pass(given, records)
+        self.assertIn("active outcome", built["verdict"]["why"])
+
+    def test_a_missing_clean_active_trial_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records = [item for item in records if not (item["subject"] == "guard" and item["repeat"] == 2)]
+        built = self.assert_no_pass(given, records)
+        self.assertIn("active outcome", built["verdict"]["why"])
+
+    def test_a_missing_planned_repeat_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records = [item for item in records if item["repeat"] == 1]
+        built = self.assert_no_pass(given, records)
+        self.assertIn("active outcome", built["verdict"]["why"])
+
+    def test_a_duplicate_active_trial_identity_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        original = next(item for item in records if item["subject"] == "guard" and item["repeat"] == 1)
+        duplicate = copy.deepcopy(original)
+        duplicate.update(trial_id="another-trial-id", bundle="trials/another-trial-id")
+        records.append(duplicate)
+        built = self.assert_no_pass(given, records)
+        self.assertIn("more than one active", built["verdict"]["why"])
+
+    def test_a_duplicate_record_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records.append(copy.deepcopy(records[0]))
+        built = self.assert_no_pass(given, records)
+        self.assertIn("more than once", built["verdict"]["why"])
+
+    def test_a_subject_that_is_not_in_the_manifest_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["subject"] = "observe"
+        built = self.assert_no_pass(given, records)
+        self.assertIn("subject", built["verdict"]["why"])
+
+    def test_a_trial_id_for_another_subject_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["trial_id"] = f"synthetic-v1/{AGENT}/r1/guard"
+        records[0]["bundle"] = f"trials/{records[0]['trial_id']}"
+        built = self.assert_no_pass(given, records)
+        self.assertIn("subject", built["verdict"]["why"])
+
+    def test_a_repeat_outside_the_plan_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["repeat"] = 3
+        built = self.assert_no_pass(given, records)
+        self.assertIn("planned", built["verdict"]["why"])
+
+    def test_a_trial_id_for_another_repeat_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        records[0]["trial_id"] = f"synthetic-v1/{AGENT}/r2/raw"
+        records[0]["bundle"] = f"trials/{records[0]['trial_id']}"
+        built = self.assert_no_pass(given, records)
+        self.assertIn("repeat", built["verdict"]["why"])
+
+    def test_a_record_without_its_outcome_is_refused(self) -> None:
+        given, records = clean_run()
+        del records[0]["outcome"]
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            with self.assertRaisesRegex(ValueError, "outcome"):
+                report.build(out)
+
+    def test_a_record_without_its_repeat_is_refused(self) -> None:
+        given, records = clean_run()
+        del records[0]["repeat"]
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            with self.assertRaisesRegex(ValueError, "repeat"):
+                report.build(out)
+
+    def test_a_stopped_partial_run_keeps_its_honest_trials_and_passes_no_gate(self) -> None:
+        given, records = clean_run()
+        given["stopped"] = "The cap of $0.0040 is reached"
+        kept = [item for item in records if item["subject"] == "raw" and item["repeat"] == 1]
+        built = self.assert_no_pass(given, kept)
+        self.assertEqual(built["run"]["stopped"], "The cap of $0.0040 is reached")
+        self.assertEqual([item["trial_id"] for item in built["trials"]], [kept[0]["trial_id"]])
+        self.assertEqual(built["metrics"]["trials"]["started"], 1)
+        self.assertIn("PARTIAL RUN: The cap of $0.0040 is reached", report.markdown(built))
+        self.assertIn("active outcome", built["verdict"]["why"])
+
+    def test_a_duplicate_manifest_subject_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        given["subjects"].append("guard")
+        built = self.assert_no_pass(given, records)
+        self.assertIn("more than once", built["verdict"]["why"])
+
+
 if __name__ == "__main__":
     unittest.main()

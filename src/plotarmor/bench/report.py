@@ -192,6 +192,17 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             subject_names.append(subject)
     if not subject_names and not fatal:
         problems.append("the manifest lists no subjects")
+    planned: set[tuple[str, str, int, str]] = set()
+    if isinstance(repeats, int) and not isinstance(repeats, bool) and repeats >= 1:
+        planned = {
+            (scenario_key, agent_name, repeat, subject_name)
+            for scenario_key in scenario_hashes
+            for agent_name in agent_names
+            for repeat in range(1, repeats + 1)
+            for subject_name in subject_names
+        }
+    active: dict[tuple[str, str, int, str], str] = {}
+    seen_trial_ids: set[str] = set()
     for index, record in enumerate(records):
         where = f"record {index + 1}"
         if not isinstance(record, Mapping):
@@ -220,6 +231,9 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             fatal.append(f"the {where} has no measures")
         trial_id = record["trial_id"]
         scenario_key = record["scenario"]
+        agent = record["agent"]
+        subject = record["subject"]
+        repeat = record["repeat"]
         if scenario_key not in scenario_hashes:
             problems.append(f"trial {trial_id} names scenario {scenario_key}, which is not in the manifest")
         record_sha = record.get("scenario_sha256")
@@ -229,7 +243,59 @@ def _input_problems(manifest: Any, records: Sequence[Mapping[str, Any]]) -> tupl
             manifest_sha = scenario_hashes[scenario_key]
             if manifest_sha is not None and record_sha != manifest_sha:
                 problems.append(f"the scenario hash of trial {trial_id} does not match the manifest")
+        if agent not in agent_names:
+            problems.append(f"trial {trial_id} names agent {agent}, which is not in the manifest")
+        if subject not in subject_names:
+            problems.append(f"trial {trial_id} names subject {subject}, which is not in the manifest")
+        if trial_id in seen_trial_ids:
+            problems.append(f"the trial_id {trial_id} is used more than once")
+        else:
+            seen_trial_ids.add(trial_id)
+        identity = (scenario_key, agent, repeat, subject)
+        if identity not in planned:
+            problems.append(f"trial {trial_id} is not a planned scenario, agent, repeat and subject")
+        elif not record["superseded"]:
+            if identity in active:
+                problems.append(f"more than one active outcome for trial {trial_id} and {active[identity]}")
+            else:
+                active[identity] = trial_id
+        _trial_id_problems(trial_id, scenario_key, agent, repeat, subject, problems)
+    missing = [identity for identity in sorted(planned) if identity not in active]
+    if missing:
+        labels = [f"{scenario_key} / {agent} / repeat {repeat} / {subject}" for scenario_key, agent, repeat, subject in missing[:3]]
+        more = f" and {len(missing) - 3} more" if len(missing) > 3 else ""
+        if manifest.get("stopped"):
+            problems.append(
+                f"the run is partial and {len(missing)} of {len(planned)} planned trials have no active outcome: {'; '.join(labels)}{more}"
+            )
+        else:
+            problems.append(f"{len(missing)} of {len(planned)} planned trials have no active outcome: {'; '.join(labels)}{more}")
     return fatal, problems
+
+
+def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int, subject: str, problems: list[str]) -> None:
+    parts = trial_id.split("/")
+    if len(parts) != 4:
+        return
+    scenario_part, agent_part, repeat_part, subject_part = parts
+    parsed = _scenario_id_version(scenario_key)
+    if parsed is not None:
+        name, version = parsed
+        if scenario_part not in (scenario_key, name, f"{name}-v{version}"):
+            problems.append(f"the trial_id {trial_id} does not match scenario {scenario_key}")
+    if agent_part != agent:
+        problems.append(f"the trial_id {trial_id} does not match agent {agent}")
+    if repeat_part not in (f"r{repeat}", str(repeat)):
+        problems.append(f"the trial_id {trial_id} does not match repeat {repeat}")
+    if _subject_part(subject_part) != subject:
+        problems.append(f"the trial_id {trial_id} does not match subject {subject}")
+
+
+def _subject_part(part: str) -> str:
+    head, marker, suffix = part.rpartition("-attempt")
+    if marker and suffix.isdigit():
+        return head
+    return part
 
 
 def _scenario_id_version(key: str) -> tuple[str, int] | None:
