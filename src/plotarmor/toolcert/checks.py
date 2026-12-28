@@ -79,6 +79,10 @@ def _check(facts: Facts, name: str, decide: Callable[[Facts], Iterable[Part]]) -
 
 
 def _does_not_apply(facts: Facts, name: str) -> tuple[str, Evidence] | None:
+    if name == "auth" and any(step.facts["case"] in AUTH_CASES for step in facts.of(Probe.AUTH)):
+        return None
+    if name == "rate_limits" and facts.one(Probe.RATE_LIMITED):
+        return None
     if name in facts.tool.not_applicable:
         return facts.tool.not_applicable[name], facts.defined(f"not_applicable.{name}")
     if name in ("idempotency", "read_back") and not facts.tool.writes:
@@ -222,7 +226,7 @@ def _hints_only(facts: Facts, invalid: list[Step]) -> Iterator[Part]:
     rules = facts.tool.input_schema["properties"]
     evidence = tuple(ref for step in taken for ref in facts.call(step.calls[0]) + facts.seen(step))
     for line in dict.fromkeys(check_line(facts.tool, step, rules[step.facts["field"]]) for step in taken):
-        yield Part(OPEN, text, evidence, f"in the function: `{line}`")
+        yield Part(OPEN, text, evidence, f"in the function: `{line}`" if line else "an input check in the function")
 
 
 def _wrong_input(facts: Facts, step: Step) -> Part:
@@ -248,7 +252,7 @@ def _wrong_input(facts: Facts, step: Step) -> Part:
         return Part(MET, "", evidence)  # `_hints_only` tells about all of them together
     if name == key_like(tool):
         return Part(NOT_MET, f"{what} It takes {name} and does nothing with it: leave it out of input_schema.", evidence)
-    fix = f"Add to the tool: `{line}`." if line else 'Refuse it in the tool, or leave out "additionalProperties": False.'
+    fix = f"Add to the tool: `{line}`." if line else "Refuse this input in the tool."
     if line and any(word in step.about for word in ("below the", "above the", "not allowed", "too ")):
         fix += " Or widen the input schema."
     return Part(NOT_MET, f"{what} {fix}", evidence)
@@ -270,6 +274,9 @@ def _refusal(facts: Facts, step: Step, call: Call, accepted: str) -> Part:
         return Part(NOT_MET, f"{accepted}{wrote}.", evidence)
     if step.wrote:
         return Part(NOT_MET, f"{facts.tool.name} refused {step.about}, but wrote all the same.", evidence)
+    if step.probe in (Probe.AUTH, Probe.RATE_LIMITED) and not step.seen.get("ran"):
+        text = f"Python rejected the arguments for {step.about} before the hook ran."
+        return Part(OPEN, text, evidence + facts.cite(step.seen_note), "a hook with the tool's arguments")
     if call.status is not ResultStatus.ERROR:
         text = f"{facts.tool.name} gave no answer to {step.about}, so nobody knows if it was refused."
         return Part(OPEN, text, evidence, f"an answer to {step.about}")

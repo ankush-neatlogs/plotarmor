@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
+import keyword
 from typing import Any
 
 from plotarmor.contract import canonical_json
 from plotarmor.schema import ToolDef
 from plotarmor.toolcert.facts import Facts, Step, is_valid
-from plotarmor.toolcert.plan import types
 
 
 def upper(text: str) -> str:
@@ -29,21 +29,45 @@ def not_here(check: str, reason: str, otherwise: str) -> str:
 
 
 _PYTHON = {
-    "string": ("str", "text"), "integer": ("int", "a whole number"), "number": ("(int, float)", "a number"),
+    "string": ("str", "text"), "integer": ("int", "a whole number"), "number": ("int, float", "a number"),
     "boolean": ("bool", "true or false"), "array": ("list", "a list"), "object": ("dict", "an object"),
 }  # fmt: skip
+
+
+def _wrong(name: str, rule: Any) -> str:
+    """A condition for the JSON types that Python hints can express."""
+    if not isinstance(rule, dict):
+        return ""
+    if "anyOf" in rule:
+        parts = [_wrong(name, option) for option in rule["anyOf"]]
+        return " and ".join(f"({part})" for part in parts) if all(parts) else ""
+    if "enum" in rule:
+        return f"{name} not in {tuple(rule['enum'])!r}"
+    kind = rule.get("type")
+    if isinstance(kind, list):
+        return _wrong(name, {"anyOf": [{"type": option} for option in kind]})
+    if kind == "null":
+        return f"{name} is not None"
+    if kind == "number":
+        return f"type({name}) not in ({_PYTHON[kind][0]})"
+    if not isinstance(kind, str) or kind not in _PYTHON:
+        return ""
+    condition = f"type({name}) is not {_PYTHON[kind][0]}"
+    if kind == "array" and (inner := _wrong("item", rule.get("items"))):
+        condition += f" or any({inner} for item in {name})"
+    return condition
 
 
 def check_line(tool: ToolDef, step: Step, rule: Any) -> str:
     """The line of Python that would have refused this call."""
     name, about = step.facts["field"], step.about
-    if name not in tool.input_schema.get("properties", {}):
+    if name not in tool.input_schema.get("properties", {}) or not name.isidentifier() or keyword.iskeyword(name):
         return ""
     if f"without {name}" in about:
         return f'if {name} is None: raise ValueError("{name} is missing")'
     where = about.removeprefix(f"a call with {name}")
-    if where[:1] in "[." or " without " in where:
-        return f'raise ValueError("{name} is wrong") when an item or a field in it is'
+    if where.startswith(".") or " without " in where:
+        return ""
     rule = rule if isinstance(rule, dict) else {}
     if "enum" in rule:
         return f'if {name} not in {tuple(rule["enum"])!r}: raise ValueError("{name} is not allowed")'
@@ -55,12 +79,13 @@ def check_line(tool: ToolDef, step: Step, rule: Any) -> str:
         return f'if len({name}) < {rule.get("minLength", rule.get("minItems", 1))}: raise ValueError("{name} is too short")'
     if "too long" in about:
         return f'if len({name}) > {rule.get("maxLength")}: raise ValueError("{name} is too long")'
-    kinds = [kind for kind in ("string", "integer", "number", "boolean", "array", "object") if kind in types(rule, tool.input_schema)]
-    if not kinds:
-        return f'raise ValueError("{name} is wrong") when it is'
-    python, words = _PYTHON[kinds[0]]
-    empty = f"{name} is not None and " if "null" in types(rule, tool.input_schema) else ""
-    return f'if {empty}not isinstance({name}, {python}): raise ValueError("{name} must be {words}")'
+    condition = _wrong(name, rule)
+    if not condition:
+        return ""
+    words = _PYTHON.get(str(rule.get("type")), ("", "one of the declared types"))[1]
+    if rule.get("items"):
+        words = "a list of the declared item type"
+    return f'if {condition}: raise ValueError("{name} must be {words}")'
 
 
 def seen_schema(facts: Facts) -> str:

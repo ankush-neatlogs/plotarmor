@@ -74,7 +74,7 @@ You need no complete definition to begin. Say whether the tool writes, give one 
 
 ```text
   open Input      send_voucher took amount as text, and wrote it. Python does not check type hints, and a model can
-                  send anything. Missing: in the function: `if not isinstance(amount, int): raise
+                  send anything. Missing: in the function: `if type(amount) is not int: raise
                   ValueError("amount must be a whole number")`.
   open Output     send_voucher does not say what it returns. Missing: `output_schema={"type": "object", ...}`.
 ```
