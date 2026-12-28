@@ -51,6 +51,8 @@ class Tool:
 
     `read_back` takes the identity fields and returns every effect that has them, or raises if it
     cannot tell. It must read the target system itself, not a cache. It may be async if the tool is.
+    It gets the identity in its normal form, such as text without spaces around it, and must find an
+    effect that was written with another form of it.
 
     `write_part` is for sandbox tools: make some of the write and raise. The `partial_write` fault
     calls it with the arguments in place of the tool.
@@ -179,22 +181,33 @@ class RunLog(Protocol):
 
 
 class ActionStore(Protocol):
-    """Every method is one atomic step, also between processes."""
+    """Every method is one atomic step, also between processes.
 
-    def claim(self, action: ExternalAction, attempt: Attempt) -> Claim:
+    A store decides with its own clock. The times that a caller gives come from any steady clock of
+    the caller, and `now_ms` is what that clock says at the call. Only the lengths of time between
+    them count: the store moves them to its own clock before it uses or saves them. So the times in a
+    record are the store's, and make sense only next to `Claim.now_ms`.
+
+    `plotarmor.shield.rules` has these tables as functions without I/O.
+    """
+
+    def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         """Decide what this call may do and, if it may write, store the claim first.
 
-        `attempt.at_ms` is the current time. The first row that applies wins:
+        A slot is live unless it is `failed`. A new write is permitted if no slot is live, or if there
+        are fewer live slots than `action.allowed` and fewer with this content than
+        `action.allowed_same`. The first row that applies wins:
 
-        1. a slot is `failed`: RUN in that slot, with the next attempt number;
+        1. a slot is `failed`, and a new write is permitted: RUN in that slot, with the next attempt
+           number;
         2. a slot with this content is `uncertain`, or `claimed` and past settles_at_ms: RESOLVE;
-        3. there are fewer slots than `action.allowed`: RUN in a new slot;
+        3. a new write is permitted: RUN in a new slot;
         4. a slot with this content is `claimed`: WAIT;
         5. a slot with this content is `done`: REPLAY, with the one that finished last;
         6. otherwise CONFLICT.
         """
 
-    def retry(self, record: ActionRecord, attempt: Attempt) -> ActionRecord | None:
+    def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
         """Claim the slot of `record` again after its write is known not to have happened. None if
         the stored slot is no longer in the state and attempt of `record`: ask `claim` again."""
 
@@ -202,15 +215,26 @@ class ActionStore(Protocol):
         self,
         record: ActionRecord,
         state: ActionState,
-        at_ms: int,
+        now_ms: int,
         *,
         settles_at_ms: int | None = None,
         effect_id: str | None = None,
+        extra_effect_ids: tuple[str, ...] = (),
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
     ) -> bool:
-        """End the attempt of `record`, which is claimed or uncertain. `settles_at_ms` replaces the
-        one of the attempt. False, with no change, if the stored slot has moved on."""
+        """End the attempt of `record`, which is claimed or uncertain. `settles_at_ms` can move the
+        settle time of the attempt to later, and never to earlier. False, with no change, if the stored
+        slot has moved on.
+
+        One effect never belongs to two slots with the same `target_key`. If another slot has
+        `effect_id`:
+
+        - confirmed by read-back, this one is not finished: False;
+        - confirmed by the tool's own answer, it takes the effect from a slot that has it by read-back,
+          and that slot is `uncertain` again. If the other slot has it by an answer too, the write had
+          no effect of its own, and this slot is done without an `effect_id`.
+        """
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:
         """All slots of an action, in order."""
