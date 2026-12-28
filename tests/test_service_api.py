@@ -3,6 +3,8 @@ with their passports and receipts, and what the log may hold."""
 
 from __future__ import annotations
 
+import http.client
+import json
 import logging
 import time
 import unittest
@@ -166,6 +168,14 @@ class ErrorTest(ServiceCase):
         status, body = self.call("POST", "/v1/actions:find", key, {"action_key": "a" * 200})
         self.assertEqual((status, body["error"]["code"]), (413, "too_large"))
         self.assertIn("larger than 200 bytes", body["error"]["message"])
+        # A body that does not say how long it is gets the same answer, once that much has arrived.
+        connection = http.client.HTTPConnection(self.url.removeprefix("http://"), timeout=30)
+        self.addCleanup(connection.close)
+        parts = (b'{"action_key": "', *(b"a" * 50 for _ in range(10)), b'"}')
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        connection.request("POST", "/v1/actions:find", body=iter(parts), headers=headers, encode_chunked=True)
+        response = connection.getresponse()
+        self.assertEqual((response.status, json.loads(response.read())["error"]["code"]), (413, "too_large"))
 
 
 class RunTest(ServiceCase):

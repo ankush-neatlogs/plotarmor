@@ -161,18 +161,25 @@ class _Outside:
         if not said.isdigit() or int(said) > self.most:
             await _error(too_large.status, too_large.code, too_large.message)(scope, receive, send)
             return
-        seen, answered = 0, False
+        seen, over, answered = 0, False, False
 
         async def limited() -> Message:
-            nonlocal seen
+            nonlocal seen, over
             message = await receive()
             seen += len(message.get("body", b""))
             if seen > self.most:
+                over = True
                 raise too_large  # the app is reading the body, so it has not answered yet
             return message
 
         async def sending(message: Message) -> None:
             nonlocal answered
+            if over:
+                # Whatever the app makes of a body that it could not read, the answer is this one.
+                if not answered:
+                    answered = True
+                    await _error(too_large.status, too_large.code, too_large.message)(scope, receive, send)
+                return
             answered = True
             await send(message)
 
