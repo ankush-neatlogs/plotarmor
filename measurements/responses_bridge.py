@@ -1,6 +1,6 @@
 """Run somebody else's benchmark, unchanged, on a model that speaks only the OpenAI Responses API.
 
-    OPENAI_API_KEY=... python -m measurements.responses_bridge --ledger spent.jsonl --cap-usd 5 \\
+    OPENAI_API_KEY=... python -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --cap-usd 5 \\
         --price-in 0.10 --price-out 0.50 --max-output 128000 -- repo/run.py --base-url http://127.0.0.1:18765/v1 ...
 
 The benchmark believes that it uses `openai.OpenAI` and its chat API. PlotArmor's own client sends each
@@ -23,6 +23,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -62,7 +63,11 @@ def _amount(value: Any, name: str) -> float:
 class Ledger:
     """What was spent at list prices, with durable reservations for requests in flight."""
 
-    def __init__(self, path: Path, cap_usd: float, price_in: float, price_out: float, max_output: int) -> None:
+    def __init__(
+        self, path: Path, cap_usd: float, price_in: float, price_out: float, max_output: int, *, model: str
+    ) -> None:
+        if not isinstance(model, str) or not model or model != model.strip():
+            raise ValueError("give the exact model name")
         if isinstance(max_output, bool) or not isinstance(max_output, int) or max_output <= 0:
             raise ValueError("max_output must be a positive integer")
         self._path = path.resolve()
@@ -70,11 +75,21 @@ class Ledger:
         self._in = _amount(price_in, "price_in")
         self._out = _amount(price_out, "price_out")
         self._max = max_output
+        self._input_price, self._output_price = Fraction(str(self._in)), Fraction(str(self._out))
+        self._budget = {"model": model, "cap": self._cap, "in": self._in, "out": self._out, "max": self._max}
         self._lock = _lock_for(self._path)
         self._pending: dict[str, _Reservation] = {}
         with self._locked() as file:
             spent, reserved, _ = self._state(file)
-            self.spent = spent + reserved
+            self.spent = float(spent + reserved)
+
+    @property
+    def output_limit(self) -> int:
+        return self._max
+
+    def check_model(self, model: str) -> None:
+        if model != self._budget["model"]:
+            raise CapReached("the model does not match the reserved budget")
 
     @contextmanager
     def _locked(self) -> Iterator[Any]:
@@ -87,47 +102,45 @@ class Ledger:
                 os.fsync(file.fileno())
                 fcntl.flock(file.fileno(), fcntl.LOCK_UN)
 
-    def _state(self, file: Any) -> tuple[float, float, dict[str, float]]:
-        spent = 0.0
-        reservations: dict[str, float] = {}
+    def _state(self, file: Any, *, for_request: bool = False) -> tuple[Fraction, Fraction, dict[str, Fraction]]:
+        spent = Fraction()
+        reservations: dict[str, Fraction] = {}
+        issued: set[str] = set()
         file.seek(0)
-        for number, line in enumerate(file.read().splitlines(), 1):
-            try:
-                record = json.loads(line)
-            except (TypeError, ValueError, json.JSONDecodeError) as error:
-                raise ValueError(f"invalid ledger evidence on line {number}") from error
+        for number, line in enumerate(file, 1):
+            if not line.endswith("\n"):
+                raise ValueError(f"incomplete ledger record on line {number}")
+            record = json.loads(line)
             if not isinstance(record, dict):
                 raise ValueError(f"invalid ledger evidence on line {number}")
+            usd = Fraction(str(_amount(record.get("usd"), f"ledger usd on line {number}")))
             kind = record.get("kind")
             if kind is None:
-                spent += _amount(record.get("usd"), f"ledger usd on line {number}")
-                if not math.isfinite(spent):
-                    raise ValueError(f"invalid ledger total on line {number}")
+                if for_request:
+                    raise CapReached("legacy debits have no reservation identity; reconcile before reuse")
+                spent += usd
                 continue
-            if kind == "reserve":
-                reservation = record.get("reservation")
-                if not isinstance(reservation, str) or not reservation or reservation in reservations:
-                    raise ValueError(f"invalid ledger reservation on line {number}")
-                reservations[reservation] = _amount(record.get("usd"), f"ledger usd on line {number}")
-                continue
-            if kind == "settle":
-                reservation = record.get("reservation")
-                if not isinstance(reservation, str) or reservation not in reservations:
+            reservation = record.get("reservation")
+            if not isinstance(reservation, str) or not reservation:
+                raise ValueError(f"invalid ledger reservation on line {number}")
+            if kind == "reserve" and reservation not in issued:
+                if record.get("budget") != self._budget:
+                    raise CapReached("the ledger belongs to a different or unknown budget")
+                if usd != Fraction(str(self._cost(record.get("request_bytes"), self._max))):
+                    raise ValueError(f"wrong reservation amount on line {number}")
+                issued.add(reservation)
+                reservations[reservation] = usd
+            elif kind == "settle" and reservation in reservations:
+                expected = reservations[reservation]
+                if record.get("known") is True:
+                    expected = Fraction(str(self._cost(record.get("input_tokens"), record.get("output_tokens"))))
+                if not isinstance(record.get("known"), bool) or usd != expected:
                     raise ValueError(f"invalid ledger settlement on line {number}")
-                if "known" in record and not isinstance(record["known"], bool):
-                    raise ValueError(f"invalid ledger settlement on line {number}")
-                spent += _amount(record.get("usd"), f"ledger usd on line {number}")
-                if not math.isfinite(spent):
-                    raise ValueError(f"invalid ledger total on line {number}")
+                spent += usd
                 del reservations[reservation]
-                continue
-            raise ValueError(f"invalid ledger record on line {number}")
-        reserved = 0.0
-        for amount in reservations.values():
-            reserved += amount
-            if not math.isfinite(reserved):
-                raise ValueError("invalid ledger reservations total")
-        return spent, reserved, reservations
+            else:
+                raise ValueError(f"invalid ledger record on line {number}")
+        return spent, sum(reservations.values(), Fraction()), reservations
 
     @staticmethod
     def _append(file: Any, record: Mapping[str, Any]) -> None:
@@ -136,62 +149,56 @@ class Ledger:
         file.flush()
         os.fsync(file.fileno())
 
+    def _cost(self, inputs: int, outputs: int) -> float:
+        if type(inputs) is not int or inputs < 0 or type(outputs) is not int or outputs < 0:
+            raise ValueError("invalid input or output count")
+        exact = (inputs * self._input_price + outputs * self._output_price) / 1_000_000
+        # A floating-point approximation must not lower a charge at the cap.
+        amount = float(exact)
+        return math.nextafter(amount, math.inf) if Fraction(str(amount)) < exact else amount
+
     def hold(self, request_bytes: int) -> _Reservation:
-        if isinstance(request_bytes, bool) or not isinstance(request_bytes, int) or request_bytes < 0:
-            raise ValueError("request_bytes must be a non-negative integer")
-        try:
-            most = (request_bytes * self._in + self._max * self._out) / 1e6
-        except (OverflowError, ValueError) as error:
-            raise ValueError("request cost is not finite") from error
-        if not math.isfinite(most):
-            raise ValueError("request cost is not finite")
+        most = self._cost(request_bytes, self._max)
         with self._locked() as file:
-            spent, reserved, _ = self._state(file)
-            if spent + reserved + most > self._cap:
-                occupied = spent + reserved
+            spent, reserved, _ = self._state(file, for_request=True)
+            if spent + reserved + Fraction(str(most)) > Fraction(str(self._cap)):
+                occupied = float(spent + reserved)
                 raise CapReached(f"${occupied:.2f} spent; the next request could pass the cap of ${self._cap:.2f}")
             reservation = secrets.token_hex(16)
-            self._append(file, {"at": time.time(), "kind": "reserve", "reservation": reservation, "usd": most})
+            self._append(
+                file,
+                {
+                    "at": time.time(),
+                    "kind": "reserve",
+                    "reservation": reservation,
+                    "usd": most,
+                    "request_bytes": request_bytes,
+                    "budget": self._budget,
+                },
+            )
             token = _Reservation(most, reservation)
             self._pending[reservation] = token
-            self.spent = spent + reserved + most
+            self.spent = float(spent + reserved) + most
             return token
 
     def settle(self, held: float, answer: ModelResponse | None, note: str = "") -> None:
-        if isinstance(held, _Reservation):
+        with self._locked() as file:
+            if not isinstance(held, _Reservation) or self._pending.get(held.reservation) is not held:
+                raise ValueError("settle the original reservation with its owner")
             reservation = held.reservation
             reserved_amount = float(held)
-        else:
-            reserved_amount = _amount(held, "held")
-            matches = [token for token in self._pending.values() if float(token) == reserved_amount]
-            if len(matches) != 1:
-                raise ValueError("held must be a reservation returned by hold")
-            reservation = matches[0].reservation
-        with self._locked() as file:
-            spent, reserved, reservations = self._state(file)
-            if reservation not in reservations or reservations[reservation] != reserved_amount:
+            spent, reserved, reservations = self._state(file, for_request=True)
+            if reservations.get(reservation) != Fraction(str(reserved_amount)):
                 raise ValueError("reservation is not open in the ledger")
-            known = False
-            usd = reserved_amount
+            usage = getattr(answer, "usage", None)
+            inputs = getattr(usage, "input_tokens", None)
+            outputs = getattr(usage, "output_tokens", None)
             try:
-                usage = answer.usage if answer is not None else None
-                input_tokens = usage.input_tokens if usage is not None else None
-                output_tokens = usage.output_tokens if usage is not None else None
-                valid = (
-                    isinstance(input_tokens, int)
-                    and not isinstance(input_tokens, bool)
-                    and input_tokens >= 0
-                    and isinstance(output_tokens, int)
-                    and not isinstance(output_tokens, bool)
-                    and output_tokens >= 0
-                )
-                if valid:
-                    measured = (input_tokens * self._in + output_tokens * self._out) / 1e6
-                    if math.isfinite(measured):
-                        known = True
-                        usd = max(reserved_amount, measured)
-            except (AttributeError, TypeError, ValueError, OverflowError):
-                pass
+                usd = self._cost(inputs, outputs)
+                known = True
+            except (TypeError, ValueError, OverflowError):
+                usd = reserved_amount
+                known = False
             record = {
                 "at": time.time(),
                 "kind": "settle",
@@ -200,9 +207,11 @@ class Ledger:
                 "known": known,
                 "note": str(note),
             }
+            if known:
+                record.update(input_tokens=inputs, output_tokens=outputs)
             self._append(file, record)
             self._pending.pop(reservation, None)
-            self.spent = spent + usd + reserved - reserved_amount
+            self.spent = float(spent + reserved - reservations[reservation]) + usd
 
 
 class ProviderError(Exception):
@@ -228,6 +237,7 @@ class ChatClient:
         extra_body: Mapping[str, Any] | None = None,
         **unknown: Any,
     ) -> SimpleNamespace:
+        self._ledger.check_model(model)
         if unknown or tool_choice != "auto":
             raise TypeError(f"not translated: {sorted(unknown) or tool_choice}")
         reasoning = (extra_body or {}).get("reasoning")
@@ -253,6 +263,9 @@ class ChatClient:
         except BaseException:
             self._ledger.settle(held, None, "stopped")
             raise
+        if answer.model_id != model:
+            self._ledger.settle(held, None, "wrong or missing response model")
+            raise CapReached("the response does not confirm the requested model")
         self._ledger.settle(held, answer)
         return _completion(answer)
 
@@ -296,6 +309,7 @@ def _completion(answer: ModelResponse) -> SimpleNamespace:
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", required=True, choices=["gpt-6.3-astra"])
     parser.add_argument("--ledger", type=Path, required=True)
     for name in ("--cap-usd", "--price-in", "--price-out"):
         parser.add_argument(name, type=float, required=True)
@@ -303,7 +317,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("script")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    ledger = Ledger(args.ledger, args.cap_usd, args.price_in, args.price_out, args.max_output)
+    ledger = Ledger(args.ledger, args.cap_usd, args.price_in, args.price_out, args.max_output, model=args.model)
 
     import openai  # the benchmark's own dependency, not one of PlotArmor
 

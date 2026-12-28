@@ -2,25 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from measurements import openrouter
 from measurements.openrouter import ALLOWED, NotAllowed, check
+from measurements.responses_bridge import CapReached, Ledger
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
-SCRIPT = """
-import sys
-from openai import OpenAI
-client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key="synthetic", max_retries=0)
-try:
-    client.chat.completions.create(model=sys.argv[1], messages=[], extra_body={"models": sys.argv[2:]})
-except Exception as exc:
-    print("taken for a passing failure", exc)
-"""
 
 
 class GateTest(unittest.TestCase):
@@ -29,7 +21,15 @@ class GateTest(unittest.TestCase):
             check(URL, {"model": name})
         with self.assertRaises(NotAllowed):
             check(URL, {"model": "anthropic/claude-haiku-5.5"})
-        refused = ["openai/gpt-6-sol", "openai/gpt-6-luna", "google/gemini-3.8-flash", "meta/muse-wonder", "anthropic/claude-opus-5.6", "", None]
+        refused = [
+            "openai/gpt-6-sol",
+            "openai/gpt-6-luna",
+            "google/gemini-3.8-flash",
+            "meta/muse-wonder",
+            "anthropic/claude-opus-5.6",
+            "",
+            None,
+        ]
         for model in refused:
             with self.subTest(model), self.assertRaises(NotAllowed):
                 check(URL, {"model": model})
@@ -55,17 +55,40 @@ class GateTest(unittest.TestCase):
         with self.assertRaises(NotAllowed):
             check(URL, {"model": model, "max_tokens": 4096}, output_limit=2048)
 
-    @unittest.skipUnless(importlib.util.find_spec("openai"), "needs the openai package")
-    def test_the_script_of_a_benchmark_cannot_get_around_it(self) -> None:
+    def test_only_the_budgeted_model_and_output_can_reserve(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            name = "deepseek/deepseek-v4.1-flash-1214"
+            ledger = Ledger(Path(folder) / "ledger", 1, 0.15, 0.6, 4096, model=name)
+            body = {"model": name, "max_tokens": 4096, "messages": []}
+            for override in (
+                {"model": "qwen/qwen3.8-flash"},
+                {"max_tokens": 4097},
+                {"n": 2},
+                {"max_completion_tokens": 1},
+            ):
+                with self.subTest(override=override), self.assertRaises((NotAllowed, CapReached)):
+                    openrouter.reserve(ledger, {**body, **override})
+            self.assertEqual(ledger.spent, 0)
+            data, held = openrouter.reserve(ledger, body)
+            self.assertIn(name.encode(), data)
+            self.assertEqual(ledger.spent, held)
+            with self.assertRaises(CapReached):
+                openrouter.confirm(ledger, held, {"model": "qwen/qwen3.8-flash"})
+            self.assertEqual(ledger.spent, held)
+
+    def test_unbudgeted_script_stops_before_it_can_run(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / "run.py"
-            script.write_text(SCRIPT)
-            for models in (["openai/gpt-6-sol"], ["deepseek/deepseek-v4.1-flash", "google/gemini-3.8-flash"]):
-                with self.subTest(models):
-                    done = subprocess.run([sys.executable, "-m", "measurements.openrouter", str(script), *models], capture_output=True, text=True, timeout=60)
-                    self.assertNotEqual(done.returncode, 0)
-                    self.assertIn("NotAllowed", done.stderr)
-                    self.assertEqual(done.stdout, "")
+            script.write_text("print('executed')")
+            done = subprocess.run(
+                [sys.executable, "-m", "measurements.openrouter", str(script)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("budget", done.stderr)
+            self.assertEqual(done.stdout, "")
 
 
 if __name__ == "__main__":

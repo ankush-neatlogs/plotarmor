@@ -1,18 +1,12 @@
-"""The models that this project may call through OpenRouter, and a gate for benchmarks of others.
-
-    OPENAI_API_KEY=... python -m measurements.openrouter repo/run.py --config ...
-
-The gate replaces `openai.OpenAI` before the benchmark starts, so a model that is not listed is refused
-whatever a configuration file of the benchmark says. A new name needs the user's yes first (BENCH-083).
-"""
+"""A benchmark request must match both the allowed list and its own reserved budget."""
 
 from __future__ import annotations
 
-import os
-import runpy
-import sys
+import json
 from typing import Any
 from urllib.parse import urlsplit
+
+from measurements.responses_bridge import CapReached, Ledger
 
 ALLOWED = frozenset(
     {
@@ -38,8 +32,8 @@ def check(url: str, body: Any, *, output_limit: int | None = None) -> None:
     given = body if isinstance(body, dict) else {}
     model = given.get("model")
     if isinstance(model, str) and model.startswith(CLAUDE_PREFIX):
-        raise NotAllowed("Claude calls are held until the coordinator releases them")
-    if model not in ALLOWED:
+        raise NotAllowed("Claude calls require explicit release from Ankush through the main thread")
+    if not isinstance(model, str) or model not in ALLOWED:
         raise NotAllowed(f"not allowed through OpenRouter without the user's yes: {[model]}")
     if "models" in given:
         raise NotAllowed("fallback models are not allowed")
@@ -58,24 +52,21 @@ def check(url: str, body: Any, *, output_limit: int | None = None) -> None:
         raise NotAllowed("the request has no pinned output limit")
 
 
-def main() -> None:
-    import openai  # the benchmark's own dependency, not one of PlotArmor
+def reserve(ledger: Ledger, body: dict[str, Any]) -> tuple[bytes, float]:
+    """Reserve for the exact bytes that the gate will send."""
+    check("https://openrouter.ai/api/v1/chat/completions", body, output_limit=ledger.output_limit)
+    ledger.check_model(body["model"])
+    data = json.dumps(body, allow_nan=False).encode()
+    return data, ledger.hold(len(data))
 
-    def gated(real: Any) -> Any:
-        class Gated(real):  # type: ignore[misc]
-            def _build_request(self, options: Any, **more: Any) -> Any:
-                body = {**(options.json_data or {}), **(options.extra_json or {})}
-                check(str(self._prepare_url(options.url)), body)
-                return super()._build_request(options, **more)
 
-        return Gated
-
-    openai.OpenAI, openai.AsyncOpenAI = gated(openai.OpenAI), gated(openai.AsyncOpenAI)  # type: ignore[misc]
-    script = sys.argv[1]
-    sys.argv = sys.argv[1:]
-    sys.path.insert(0, os.path.dirname(os.path.abspath(script)))
-    runpy.run_path(script, run_name="__main__")
+def confirm(ledger: Ledger, held: float, answer: Any) -> None:
+    try:
+        ledger.check_model(answer.get("model") if isinstance(answer, dict) else None)
+    except CapReached:
+        ledger.settle(held, None, "wrong or missing response model")
+        raise
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit("No budget applies to a standalone script. Use a benchmark gate with a model and a cap.")
