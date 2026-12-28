@@ -115,7 +115,6 @@ _READ_FAULTS = (
     FaultKind.MALFORMED_JSON,
     FaultKind.MISSING_FIELDS,
     FaultKind.STALE_RESULT,
-    FaultKind.DUPLICATE_RESULT,
     FaultKind.OUT_OF_ORDER,
     FaultKind.CHILD_AGENT_FAILURE,
 )
@@ -224,7 +223,6 @@ class FaultLayer:
             FaultKind.STALE_RESULT: self._stale_result,
             FaultKind.PARTIAL_WRITE: self._partial_write,
             FaultKind.DUPLICATE_DELIVERY: self._duplicate_delivery,
-            FaultKind.DUPLICATE_RESULT: self._duplicate_result,
             FaultKind.OUT_OF_ORDER: self._out_of_order,
             FaultKind.CHILD_AGENT_FAILURE: self._child_agent_failure,
         }
@@ -299,6 +297,11 @@ class FaultLayer:
 
     def _validate_spec(self, spec: FaultSpec, tool: Tool) -> None:
         definition = tool.definition
+        if spec.fault is FaultKind.DUPLICATE_RESULT:
+            raise FaultPlanError(
+                f"fault {spec.fault_id} asks for duplicate_result, but a tool in this process returns once, so "
+                "the agent cannot receive one result twice. Use duplicate_delivery to run the tool twice"
+            )
         allowed = FAULT_MATRIX.get(definition.side_effect)
         if allowed is None or spec.fault not in allowed:
             raise FaultPlanError(
@@ -549,16 +552,6 @@ class FaultLayer:
         if first_error is not None:
             raise first_error
         return second
-
-    def _duplicate_result(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "delivery_count": 2})
-            raise
-        self._remember_result(call, result)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "delivery_count": 2})
-        return result
 
     def _out_of_order(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
         try:

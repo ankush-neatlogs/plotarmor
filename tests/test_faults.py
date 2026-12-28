@@ -7,6 +7,7 @@ from typing import Any
 
 from plotarmor.chain import Chain
 from plotarmor.faults import (
+    FAULT_MATRIX,
     AuthenticationExpired,
     ChildAgentFailure,
     FaultLayer,
@@ -205,6 +206,14 @@ class FaultLayerTest(unittest.TestCase):
         second.join()
         self.assertEqual(len(calls), 2)
         self.assertEqual(log.events[-1].call_id, "call-2")
+
+    def test_a_duplicate_result_cannot_happen_in_a_process(self) -> None:
+        for side_effect, faults in FAULT_MATRIX.items():
+            self.assertNotIn(FaultKind.DUPLICATE_RESULT, faults)
+            tool = Tool(definition("lookup", side_effect), lambda **_: {})
+            layer = FaultLayer(FaultPlan(1, (FaultSpec("f", FaultKind.DUPLICATE_RESULT, "lookup"),)), Log())
+            with self.assertRaisesRegex(FaultPlanError, "returns once.*Use duplicate_delivery"):
+                layer.validate([tool])
 
     def test_builder_is_stable_and_child_failure_is_before_effect(self) -> None:
         tools = [
