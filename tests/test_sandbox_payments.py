@@ -273,6 +273,16 @@ class PaymentsPackTests(unittest.TestCase):
             result = tool.function(*args, **kwargs)
             self.assertEqual(mismatches(definition.output_schema, result), ())
 
+    def test_a_key_that_is_not_text_is_refused(self) -> None:
+        """The schema says text. ToolCert found that a number went through and moved money."""
+        for name in ("create_refund", "charge_order"):
+            tool = self.pack.tools()[name]
+            with self.subTest(name), self.assertRaises(ToolError) as raised:
+                tool.function("order-100", 500, "USD", idempotency_key=12345)
+            self.assertEqual(raised.exception.code, "invalid_key")
+            self.assertIn("invalid_key", tool.definition.errors)
+        self.assertEqual(self.pack.ledger, [])
+
 
 if __name__ == "__main__":
     unittest.main()

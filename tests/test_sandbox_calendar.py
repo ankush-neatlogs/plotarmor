@@ -110,6 +110,22 @@ class CalendarPackTests(unittest.TestCase):
         self.assertNotEqual(first.snapshot(), second.snapshot())
         self.assertEqual(first.snapshot(), first.snapshot())
 
+    def test_list_refuses_what_is_not_text(self) -> None:
+        """ToolCert found that a number got an empty list, which looks like a free calendar."""
+        for arguments in ({"calendar_id": 1}, {"calendar_id": "work", "start": 1}):
+            with self.subTest(arguments), self.assertRaises(ToolError) as raised:
+                self.pack.list_events(**arguments)  # type: ignore[arg-type]
+            self.assertEqual(raised.exception.code, "invalid_query")
+
+    def test_every_write_to_one_event_has_its_own_effect_id(self) -> None:
+        """With the id of the event, the referee could not read a run that made and cancelled it."""
+        self.pack.create_event("work", "Sync", "2025-01-01T09", "2025-01-01T10")
+        self.pack.move_event("event-1", "2025-01-02T09", "2025-01-02T10")
+        self.pack.move_event("event-1", "2025-01-03T09", "2025-01-03T10")
+        self.pack.cancel_event("event-1")
+        ids = [effect.id for effect in self.pack.effects()]
+        self.assertEqual(len(set(ids)), 4, ids)
+
 
 if __name__ == "__main__":
     unittest.main()
