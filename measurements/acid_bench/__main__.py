@@ -30,7 +30,7 @@ from measurements.acid_bench.declarations import VERSION
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.relay import Relay, openrouter, responses
 from measurements.acid_bench.report import read_repeat, report, selection
-from measurements.responses_bridge import CapReached, Ledger, bind_run, exact_price
+from measurements.responses_bridge import CapReached, Ledger, bind_run, budget_object, exact_price
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMIT = "c8ed9f76862cf4d48382441e0630c621bcfe0415"
@@ -292,7 +292,7 @@ def _ours() -> dict[str, Any]:
 
 
 def _models() -> dict[str, Any]:
-    return json.loads((Path(__file__).parent / "models.json").read_text(encoding="utf-8"))
+    return budget_object((Path(__file__).parent / "models.json").read_text(encoding="utf-8"))
 
 
 def _write(path: Path, value: Any) -> None:
