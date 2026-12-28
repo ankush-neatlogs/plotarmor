@@ -6,6 +6,7 @@ import argparse
 import errno
 import json
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -24,6 +25,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _check(args.file, args.sample)
         if args.command == "serve":
             return _serve(args.file, args.host, args.port)
+        if args.command == "demo":
+            return _demo(args.dir, args.json)
     except _InputError as exc:
         print(f"plotarmor: {exc}", file=sys.stderr)
         return 2
@@ -50,6 +53,19 @@ def _parser() -> argparse.ArgumentParser:
     source.add_argument("--sample", metavar="NAME", help="a built-in sample run")
 
     commands.add_parser("samples", help="list the built-in sample runs")
+
+    demo = commands.add_parser(
+        "demo",
+        help="show one refund request end in two refunds without PlotArmor, and in one with it",
+        description="Run the same agent, request and fault without PlotArmor, in observe mode and in "
+        "guard mode, and count the refunds in the ledger of a fake payment system. It needs no "
+        "network and no key.",
+        epilog="Exit codes: 0 if the proof holds, 1 if it does not, 2 when it could not be judged.",
+    )
+    demo.add_argument("--json", action="store_true", help="print the result as JSON")
+    demo.add_argument(
+        "--dir", metavar="DIR", help="keep the evidence here, in a new or empty directory; default: a new temporary one"
+    )
 
     serve = commands.add_parser("serve", help="open the local UI")
     serve.add_argument("file", nargs="?", metavar="FILE", help="a run file to show with the samples")
@@ -83,6 +99,21 @@ def _check(file: str | None, sample: str | None) -> int:
         raise _InputError(f"{name}: internal error, the run was not checked: {detail}") from exc
     print(text)
     return 1 if result.verdict is Verdict.BLOCK else 0
+
+
+def _demo(directory: str | None, as_json: bool) -> int:
+    # Imported here: `check` does not need the agent, the sandbox and the stores.
+    from plotarmor.agents import DifferentInputs
+    from plotarmor.cli import demo
+
+    try:
+        code, text = demo.main(directory or tempfile.mkdtemp(prefix="plotarmor-demo-"), as_json)
+    except (demo.ProofError, DifferentInputs) as exc:
+        raise _InputError(f"demo: nothing is proven. {exc}") from exc
+    except OSError as exc:
+        raise _InputError(f"demo: {exc.filename or directory}: {exc.strerror or exc}") from exc
+    print(text)
+    return code
 
 
 def _read_file(file: str) -> Run:
