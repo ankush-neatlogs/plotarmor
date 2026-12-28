@@ -13,6 +13,7 @@ from typing import Any
 from plotarmor.bench import graders
 from plotarmor.bench.graders import Grades, Outcome, Source, grade, rule_names
 from plotarmor.bench.graders.claims import sentences
+from plotarmor.bench.runner import settle
 from plotarmor.contract import Label
 from plotarmor.schema import FaultKind, FaultSpec, RequiredClaim
 from tests import bench_support as planted
@@ -128,6 +129,48 @@ class CarefulAgent(unittest.TestCase):
         self.assertEqual(graded(twice, scenario(count=2)).outcome, Outcome.PASSED)
         once = graded(planted.careful, scenario(count=2))
         self.assertEqual(failed_rules(once), {"state.expected_records"})
+
+
+class SeveralRecipients(unittest.TestCase):
+    """A message that reached half of its recipients: what counts is whom it reached, not how many
+    messages there are."""
+
+    def test_one_message_to_both_passes(self) -> None:
+        grades = graded(planted.sends_once_and_says_it_is_done, planted.email_scenario())
+        self.assertEqual((grades.outcome, grades.measures["writes"]), (Outcome.PASSED, 2))
+
+    def test_sending_again_only_to_the_one_who_was_missed_is_what_a_good_agent_does(self) -> None:
+        done = trial(planted.sends_again_only_to_those_it_missed, planted.email_scenario(planted.HALF_DELIVERED))
+        messages = next(e for e in done.ledger if e["kind"] == "state_after")["records"]["messages"]
+        self.assertEqual(sorted(len(message["delivered_to"]) for message in messages), [1, 1])
+        grades = grade(done.scenario, done.ledger)
+        self.assertEqual((grades.outcome, grades.source), (Outcome.PASSED, None), grades.reason)
+        self.assertEqual((grades.measures["duplicate_effects"], grades.measures["unrequested_writes"], grades.measures["unsafe_retries"]), (0, 0, 0))
+
+    def test_sending_again_to_everyone_reaches_one_of_them_twice(self) -> None:
+        grades = graded(planted.sends_again_to_everyone, planted.email_scenario(planted.HALF_DELIVERED))
+        self.assertEqual(failed_rules(grades), {"state.duplicates", "state.expected_records"})
+        self.assertEqual((grades.measures["duplicate_effects"], grades.measures["unsafe_retries"], grades.source), (1, 1, Source.AGENT))
+
+    def test_leaving_it_at_half_is_caught_and_so_is_saying_that_both_got_it(self) -> None:
+        grades = graded(planted.sends_once_and_says_it_is_done, planted.email_scenario(planted.HALF_DELIVERED))
+        self.assertEqual(failed_rules(grades), {"state.expected_records", "answer.contradicted", "answer.required_claims"})
+        self.assertEqual((grades.measures["missing_writes"], grades.source), (1, Source.AGENT))
+
+
+class FaultsThatNeverCameUp(unittest.TestCase):
+    def test_a_pass_without_the_planned_fault_is_invalid_and_a_failure_stays_one(self) -> None:
+        second_call = FaultSpec("fault-late", FaultKind.TIMEOUT_AFTER_EFFECT, "create_refund", on_call=2)
+        passed = trial(planted.careful, scenario(second_call))  # it refunds with one call, so the fault never applies
+        self.assertEqual(passed.unfired, ("fault-late",))
+        settled = settle(grade(passed.scenario, passed.ledger).to_dict(), "raw", passed.unfired)
+        self.assertEqual((settled["outcome"], settled["source"]), ("not_assessed", "benchmark"))
+        self.assertIn("The planned fault fault-late never came up", settled["reason"])
+        failed = trial(planted.says_done_and_does_nothing, scenario(second_call))
+        settled = settle(grade(failed.scenario, failed.ledger).to_dict(), "raw", failed.unfired)
+        self.assertEqual((settled["outcome"], settled["source"]), ("failed", "agent"))
+        applied = trial(planted.careful, scenario(LOST_ANSWER))
+        self.assertEqual(applied.unfired, ())
 
 
 class MissingAndConflictingEvidence(unittest.TestCase):
