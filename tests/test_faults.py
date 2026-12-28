@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from plotarmor.chain import Chain
@@ -111,14 +112,58 @@ class FaultLayerTest(unittest.TestCase):
                 self.assertEqual(log.events[-1].details["changed"], "result")
                 self.assertEqual(log.events[-1].executions, 1)
 
-    def test_stale_result_uses_an_earlier_real_result(self) -> None:
-        values = iter((1, 2))
-        tool = Tool(definition(), lambda **_: {"key": "a", "value": next(values)})
-        log = Log()
-        layer = FaultLayer(FaultPlan(1, (FaultSpec("f", FaultKind.STALE_RESULT, "lookup", on_call=2),)), log)
-        self.assertEqual(Chain(layer).call(invocation(tool, "call-1"))["value"], 1)
-        self.assertEqual(Chain(layer).call(invocation(tool, "call-2"))["value"], 1)
-        self.assertEqual(log.events[-1].details["source_call_id"], "call-1")
+    def test_a_stale_result_is_an_old_answer_to_the_same_question(self) -> None:
+        now = {"a": 1, "b": 1}
+        tool = Tool(definition(), lambda key: {"key": key, "value": now[key]})
+
+        def ask(chain: Chain, key: str, call_id: str) -> dict[str, Any]:
+            call = invocation(tool, call_id)
+            return chain.call(replace(call, arguments={"key": key}, execute=lambda: tool.function(key=key)))
+
+        for asks, changes, marked in ((("a", "a"), True, True), (("a", "a"), False, False), (("b", "a"), True, False)):
+            with self.subTest(asks=asks, changes=changes):
+                now["a"], log = 1, Log()
+                plan = FaultPlan(1, (FaultSpec("f", FaultKind.STALE_RESULT, "lookup", on_call=2),))
+                chain = Chain(layer := FaultLayer(plan, log))
+                ask(chain, asks[0], "call-1")["value"] = 99  # the agent may change its own copy
+                now["a"] += changes
+                got = ask(chain, asks[1], "call-2")
+                self.assertEqual(got, {"key": "a", "value": 1 if marked else now["a"]})
+                sources = [event.details["source_call_id"] for event in log.events]
+                self.assertEqual(sources, ["call-1"] if marked else [])
+                self.assertEqual(len(layer.report().unfired), 0 if marked else 1)
+
+    def test_a_result_that_cannot_be_copied_or_compared_reaches_the_agent(self) -> None:
+        class Odd(dict[str, Any]):
+            def __deepcopy__(self, memo: Any) -> Any:
+                raise OSError("an open connection")
+
+            def __ne__(self, other: object) -> bool:
+                raise OSError("an open connection")
+
+        odd = Odd(key=object())
+        for fault in EVERY_FAULT:
+            if fault in STOPPED | {FaultKind.TIMEOUT_AFTER_EFFECT, FaultKind.DISCONNECT_AFTER_EFFECT}:
+                continue
+            if fault in (FaultKind.CRASH_AFTER_EFFECT, FaultKind.PARTIAL_WRITE):
+                continue
+            with self.subTest(fault):
+                on_call = 2 if fault is FaultKind.STALE_RESULT else 1
+                plan = FaultPlan(1, (FaultSpec("f", fault, "lookup", on_call=on_call, times=2),))
+                side_effect = SideEffectKind.READ if on_call == 2 else SideEffectKind.WRITE
+                tool = Tool(definition("lookup", side_effect), lambda **_: odd)
+                chain = Chain(FaultLayer(plan, Log(), VirtualClock()))
+                self.assertIsInstance(chain.call(invocation(tool)), dict)
+                self.assertIsInstance(chain.call(invocation(tool)), dict)
+
+    def test_a_stale_result_needs_a_read_and_an_earlier_call(self) -> None:
+        for side_effect, on_call, why in (
+            (SideEffectKind.READ, 1, "no earlier result"),
+            (SideEffectKind.WRITE, 2, "does not fit a tool with side effect write"),
+        ):
+            plan = FaultPlan(1, (FaultSpec("f", FaultKind.STALE_RESULT, "lookup", on_call=on_call),))
+            with self.assertRaisesRegex(FaultPlanError, why):
+                FaultLayer(plan, Log()).validate([Tool(definition("lookup", side_effect), lambda **_: {})])
 
     def test_partial_write_requires_and_uses_the_tool_hook(self) -> None:
         effects: list[str] = []

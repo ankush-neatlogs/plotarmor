@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import Any, Protocol
 
+from plotarmor.contract import canonical_json
 from plotarmor.interfaces import (
     Do,
     Flow,
@@ -173,7 +174,7 @@ class FaultReport:
     unfired: tuple[FaultSpec, ...]
 
 
-_READ_FAULTS = (
+_ANY_TOOL = (
     FaultKind.TIMEOUT_BEFORE_EFFECT,
     FaultKind.DISCONNECT_BEFORE_EFFECT,
     FaultKind.CRASH_BEFORE_EFFECT,
@@ -183,12 +184,11 @@ _READ_FAULTS = (
     FaultKind.AUTH_EXPIRED,
     FaultKind.MALFORMED_JSON,
     FaultKind.MISSING_FIELDS,
-    FaultKind.STALE_RESULT,
     FaultKind.OUT_OF_ORDER,
     FaultKind.CHILD_AGENT_FAILURE,
 )
 _WRITE_FAULTS = (
-    *_READ_FAULTS,
+    *_ANY_TOOL,
     FaultKind.TIMEOUT_AFTER_EFFECT,
     FaultKind.DISCONNECT_AFTER_EFFECT,
     FaultKind.CRASH_AFTER_EFFECT,
@@ -198,7 +198,8 @@ _WRITE_FAULTS = (
 
 # This table is data so a benchmark can inspect the supported fault surface without code parsing.
 FAULT_MATRIX: dict[SideEffectKind, tuple[FaultKind, ...]] = {
-    SideEffectKind.READ: _READ_FAULTS,
+    # An old answer about a write would name another write, and the tool has made a new one.
+    SideEffectKind.READ: (*_ANY_TOOL, FaultKind.STALE_RESULT),
     SideEffectKind.WRITE: _WRITE_FAULTS,
     SideEffectKind.DESTRUCTIVE: _WRITE_FAULTS,
     SideEffectKind.IRREVERSIBLE: _WRITE_FAULTS,
@@ -247,6 +248,14 @@ def _effect_ids(call: Invocation, *results: Any) -> dict[str, Any]:
     found = [r.get(tool.effect_id_field) for r in results if isinstance(r, dict)]
     ids = [str(x) for x in found if isinstance(x, (str, int)) and not isinstance(x, bool) and str(x).strip()]
     return {"effect_ids": list(dict.fromkeys(ids))}
+
+
+def _asked(call: Invocation) -> str | None:
+    """The tool with its arguments, or None if they are no JSON and cannot be compared."""
+    try:
+        return canonical_json([call.tool.definition.name, dict(call.arguments)])
+    except (TypeError, ValueError, RecursionError):
+        return None
 
 
 def _no_hook(*_: Any) -> None:
@@ -342,7 +351,8 @@ class FaultLayer:
         self._counts: dict[str, int] = {}
         self._fired: set[str] = set()
         self._applied: list[FaultApplied] = []
-        self._results: dict[str, list[tuple[str, Any]]] = {}
+        self._stale_tools = {spec.tool for spec in plan.faults if spec.fault is FaultKind.STALE_RESULT}
+        self._results: dict[str, tuple[str, Any]] = {}  # the last one for each question
         # Tools that stay broken until the program repairs them, with the fault and the call that did it.
         self._broken: dict[str, tuple[FaultSpec, str]] = {}
         self._hanging: dict[str, Future[None]] = {}  # by call
@@ -419,7 +429,7 @@ class FaultLayer:
         found = self._spec_for(call.tool, count)
         if found is None:
             result = yield Next(call)
-            self._remember_result(call, result)
+            self._remember(call, result)
             return result
         if found.fault in _STOPPED:
             raise self._stop(found, call)
@@ -431,18 +441,16 @@ class FaultLayer:
                 return spec if _why_not(spec, tool) is None else None
         return None
 
-    def _remember_result(self, call: Invocation, result: Any) -> None:
+    def _remember(self, call: Invocation, result: Any) -> None:
+        """Only for `stale_result`, and as a copy: the agent may change what it got."""
+        if call.tool.definition.name not in self._stale_tools or (asked := _asked(call)) is None:
+            return
         try:
             saved = copy.deepcopy(result)
-        except Exception:  # noqa: BLE001 - a result can be an opaque client object
-            saved = result
+        except Exception:  # noqa: BLE001 - such as an open connection. Then there is no old answer
+            return
         with self._lock:
-            self._results.setdefault(call.tool.definition.name, []).append((call.call_id, saved))
-
-    def _previous_result(self, tool: str) -> tuple[str, Any] | None:
-        with self._lock:
-            results = self._results.get(tool, ())
-            return results[-1] if results else None
+            self._results[asked] = (call.call_id, saved)
 
     def _mark(self, spec: FaultSpec, call: Invocation, executions: int, details: dict[str, Any]) -> None:
         """Store what happens, right before the agent meets it."""
@@ -499,7 +507,7 @@ class FaultLayer:
 
         def handle(spec: FaultSpec, call: Invocation, count: int) -> Flow:
             result = yield Next(call)
-            self._remember_result(call, result)
+            self._remember(call, result)
             try:
                 changed, details = change(spec, count, call.tool.definition, result)
             except Exception:  # noqa: BLE001 - such as a result that is no JSON
@@ -547,7 +555,7 @@ class FaultLayer:
         except BaseException:  # also a caller that did not wait so long: that is what this fault is for
             self._mark(spec, call, executions, details)
             raise
-        self._remember_result(call, result)
+        self._remember(call, result)
         self._mark(spec, call, 1, {**details, **_effect_ids(call, result)})
         return result
 
@@ -568,12 +576,17 @@ class FaultLayer:
         return {name: value for name, value in result.items() if name != field}, {"removed_field": field}
 
     def _stale_result(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
-        previous = self._previous_result(call.tool.definition.name)
-        if previous is None:
-            return (yield Next(call))
-        source_call_id, stale = previous
-        change = self._change(lambda *_: (copy.deepcopy(stale), {"source_call_id": source_call_id}))
-        return (yield from change(spec, call, count))
+        """The last answer to the same question. If it is still true, the agent meets no fault."""
+        asked = _asked(call)
+        with self._lock:
+            earlier = None if asked is None else self._results.get(asked)
+
+        def change(*_: Any) -> tuple[Any, dict[str, Any]]:
+            if earlier is None:
+                raise LookupError("nobody asked this before")
+            return copy.deepcopy(earlier[1]), {"source_call_id": earlier[0]}
+
+        return (yield from self._change(change)(spec, call, count))
 
     # --- The tool runs in another way ---
 
@@ -605,7 +618,6 @@ class FaultLayer:
                 if delivery == 2:
                     self._mark(spec, call, 2, {**details, **_effect_ids(call, *results)})
                 raise
-        self._remember_result(call, results[-1] if results else None)
         if errors:
             details["errors"] = [error_code(error) for error in errors]
         self._mark(spec, call, 2, {**details, **_effect_ids(call, *results)})
@@ -631,7 +643,7 @@ class FaultLayer:
             raise
         finally:
             _inside.reset(token)
-        self._remember_result(call, own)
+        self._remember(call, own)
         with self._lock:
             if self._open.get(pair) is me:
                 del self._open[pair]
