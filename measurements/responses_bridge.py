@@ -12,13 +12,17 @@ each request sets aside what the longest answer would cost. A request that could
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
+import math
 import os
 import runpy
+import secrets
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,34 +34,175 @@ class CapReached(BaseException):
     """Not an Exception: the benchmark would take that for a passing failure and try again."""
 
 
+class _Reservation(float):
+    def __new__(cls, amount: float, reservation: str) -> _Reservation:
+        value = float.__new__(cls, amount)
+        value.reservation = reservation
+        return value
+
+
+_path_locks: dict[Path, threading.RLock] = {}
+_path_locks_guard = threading.Lock()
+
+
+def _lock_for(path: Path) -> threading.RLock:
+    with _path_locks_guard:
+        return _path_locks.setdefault(path, threading.RLock())
+
+
+def _amount(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite non-negative number")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{name} must be a finite non-negative number")
+    return number
+
+
 class Ledger:
-    """What was spent at list prices. A failed request may have been billed, so it counts in full."""
+    """What was spent at list prices, with durable reservations for requests in flight."""
 
     def __init__(self, path: Path, cap_usd: float, price_in: float, price_out: float, max_output: int) -> None:
-        self._path, self._cap, self._in, self._out, self._max = path, cap_usd, price_in, price_out, max_output
-        self._lock, self._held = threading.Lock(), 0.0
-        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-        self.spent = sum(json.loads(line)["usd"] for line in lines)
+        if isinstance(max_output, bool) or not isinstance(max_output, int) or max_output <= 0:
+            raise ValueError("max_output must be a positive integer")
+        self._path = path.resolve()
+        self._cap = _amount(cap_usd, "cap_usd")
+        self._in = _amount(price_in, "price_in")
+        self._out = _amount(price_out, "price_out")
+        self._max = max_output
+        self._lock = _lock_for(self._path)
+        self._pending: dict[str, _Reservation] = {}
+        with self._locked() as file:
+            spent, reserved, _ = self._state(file)
+            self.spent = spent + reserved
 
-    def hold(self, request_bytes: int) -> float:
-        # A token is at least one byte, so this is more than any request can cost.
-        most = (request_bytes * self._in + self._max * self._out) / 1e6
-        with self._lock:
-            if self.spent + self._held + most > self._cap:
-                raise CapReached(f"${self.spent:.2f} spent; the next request could pass the cap of ${self._cap:.2f}")
-            self._held += most
-        return most
+    @contextmanager
+    def _locked(self) -> Iterator[Any]:
+        with self._lock, self._path.open("a+", encoding="utf-8") as file:
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield file
+            finally:
+                file.flush()
+                os.fsync(file.fileno())
+                fcntl.flock(file.fileno(), fcntl.LOCK_UN)
+
+    def _state(self, file: Any) -> tuple[float, float, dict[str, float]]:
+        spent = 0.0
+        reservations: dict[str, float] = {}
+        file.seek(0)
+        for number, line in enumerate(file.read().splitlines(), 1):
+            try:
+                record = json.loads(line)
+            except (TypeError, ValueError, json.JSONDecodeError) as error:
+                raise ValueError(f"invalid ledger evidence on line {number}") from error
+            if not isinstance(record, dict):
+                raise ValueError(f"invalid ledger evidence on line {number}")
+            kind = record.get("kind")
+            if kind is None:
+                spent += _amount(record.get("usd"), f"ledger usd on line {number}")
+                if not math.isfinite(spent):
+                    raise ValueError(f"invalid ledger total on line {number}")
+                continue
+            if kind == "reserve":
+                reservation = record.get("reservation")
+                if not isinstance(reservation, str) or not reservation or reservation in reservations:
+                    raise ValueError(f"invalid ledger reservation on line {number}")
+                reservations[reservation] = _amount(record.get("usd"), f"ledger usd on line {number}")
+                continue
+            if kind == "settle":
+                reservation = record.get("reservation")
+                if not isinstance(reservation, str) or reservation not in reservations:
+                    raise ValueError(f"invalid ledger settlement on line {number}")
+                if "known" in record and not isinstance(record["known"], bool):
+                    raise ValueError(f"invalid ledger settlement on line {number}")
+                spent += _amount(record.get("usd"), f"ledger usd on line {number}")
+                if not math.isfinite(spent):
+                    raise ValueError(f"invalid ledger total on line {number}")
+                del reservations[reservation]
+                continue
+            raise ValueError(f"invalid ledger record on line {number}")
+        reserved = 0.0
+        for amount in reservations.values():
+            reserved += amount
+            if not math.isfinite(reserved):
+                raise ValueError("invalid ledger reservations total")
+        return spent, reserved, reservations
+
+    @staticmethod
+    def _append(file: Any, record: Mapping[str, Any]) -> None:
+        file.seek(0, 2)
+        file.write(json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+    def hold(self, request_bytes: int) -> _Reservation:
+        if isinstance(request_bytes, bool) or not isinstance(request_bytes, int) or request_bytes < 0:
+            raise ValueError("request_bytes must be a non-negative integer")
+        try:
+            most = (request_bytes * self._in + self._max * self._out) / 1e6
+        except (OverflowError, ValueError) as error:
+            raise ValueError("request cost is not finite") from error
+        if not math.isfinite(most):
+            raise ValueError("request cost is not finite")
+        with self._locked() as file:
+            spent, reserved, _ = self._state(file)
+            if spent + reserved + most > self._cap:
+                occupied = spent + reserved
+                raise CapReached(f"${occupied:.2f} spent; the next request could pass the cap of ${self._cap:.2f}")
+            reservation = secrets.token_hex(16)
+            self._append(file, {"at": time.time(), "kind": "reserve", "reservation": reservation, "usd": most})
+            token = _Reservation(most, reservation)
+            self._pending[reservation] = token
+            self.spent = spent + reserved + most
+            return token
 
     def settle(self, held: float, answer: ModelResponse | None, note: str = "") -> None:
-        tokens = answer.usage if answer else None
-        known = tokens is not None and tokens.input_tokens is not None and tokens.output_tokens is not None
-        usd = (tokens.input_tokens * self._in + tokens.output_tokens * self._out) / 1e6 if known else held
-        line = {"at": time.time(), "usd": usd, "known": known, "note": note}
-        with self._lock:
-            self._held -= held
-            self.spent += usd
-            with self._path.open("a", encoding="utf-8") as file:
-                file.write(json.dumps(line) + "\n")
+        if isinstance(held, _Reservation):
+            reservation = held.reservation
+            reserved_amount = float(held)
+        else:
+            reserved_amount = _amount(held, "held")
+            matches = [token for token in self._pending.values() if float(token) == reserved_amount]
+            if len(matches) != 1:
+                raise ValueError("held must be a reservation returned by hold")
+            reservation = matches[0].reservation
+        with self._locked() as file:
+            spent, reserved, reservations = self._state(file)
+            if reservation not in reservations or reservations[reservation] != reserved_amount:
+                raise ValueError("reservation is not open in the ledger")
+            known = False
+            usd = reserved_amount
+            try:
+                usage = answer.usage if answer is not None else None
+                input_tokens = usage.input_tokens if usage is not None else None
+                output_tokens = usage.output_tokens if usage is not None else None
+                valid = (
+                    isinstance(input_tokens, int)
+                    and not isinstance(input_tokens, bool)
+                    and input_tokens >= 0
+                    and isinstance(output_tokens, int)
+                    and not isinstance(output_tokens, bool)
+                    and output_tokens >= 0
+                )
+                if valid:
+                    measured = (input_tokens * self._in + output_tokens * self._out) / 1e6
+                    if math.isfinite(measured):
+                        known = True
+                        usd = max(reserved_amount, measured)
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                pass
+            record = {
+                "at": time.time(),
+                "kind": "settle",
+                "reservation": reservation,
+                "usd": usd,
+                "known": known,
+                "note": str(note),
+            }
+            self._append(file, record)
+            self._pending.pop(reservation, None)
+            self.spent = spent + usd + reserved - reserved_amount
 
 
 class ProviderError(Exception):

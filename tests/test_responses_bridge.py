@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -79,6 +82,103 @@ class BridgeTest(unittest.TestCase):
             self.ask(client)
         self.assertEqual(self.provider.seen, [])
         self.assertFalse(issubclass(CapReached, Exception))  # or the benchmark would try again
+
+    def test_reservation_is_persisted_before_provider_dispatch(self) -> None:
+        observed: list[list[dict[str, Any]]] = []
+
+        def answer(_: Any) -> Any:
+            observed.append([json.loads(line) for line in self.path.read_text().splitlines()])
+            return stream(wire(events(message("ok"))))
+
+        self.provider.answer = answer
+        self.ask(self.client())
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(observed[0][0]["kind"], "reserve")
+
+    def test_invalid_budget_values_are_rejected(self) -> None:
+        cases = (
+            (float("nan"), 1.0, 1.0, 50),
+            (float("inf"), 1.0, 1.0, 50),
+            (1.0, float("nan"), 1.0, 50),
+            (1.0, 1.0, float("inf"), 50),
+            (1.0, -1.0, 1.0, 50),
+            (1.0, 1.0, 1.0, 0),
+        )
+        for values in cases:
+            with self.subTest(values), self.assertRaises(ValueError):
+                Ledger(self.path, *values)
+
+    def test_invalid_ledger_evidence_fails_closed(self) -> None:
+        for evidence in ('{"usd": NaN}', "not json", '{"kind": "reserve", "usd": 1}'):
+            with self.subTest(evidence):
+                self.path.write_text(evidence + "\n")
+                with self.assertRaises(ValueError):
+                    Ledger(self.path, 10.0, 1.0, 1.0, 50)
+                self.path.unlink()
+
+    def test_existing_ledger_records_remain_readable(self) -> None:
+        self.path.write_text('{"at": 0, "usd": 1.25, "known": true, "note": "old"}\n')
+        self.assertEqual(Ledger(self.path, 10.0, 1.0, 1.0, 50).spent, 1.25)
+
+    def test_two_process_owners_cannot_hold_the_same_budget(self) -> None:
+        ready = self.path.with_name("ready")
+        go = self.path.with_name("go")
+        code = """
+from pathlib import Path
+import sys
+import time
+from measurements.responses_bridge import CapReached, Ledger
+
+ledger = Ledger(Path(sys.argv[1]), 1.0, 0.0, 1e6, 1)
+print("ready", flush=True)
+while not Path(sys.argv[3]).exists():
+    time.sleep(0.001)
+try:
+    ledger.hold(0)
+    print("held", flush=True)
+except CapReached:
+    print("refused", flush=True)
+"""
+        processes = [
+            subprocess.Popen([sys.executable, "-c", code, str(self.path), str(ready), str(go)], stdout=subprocess.PIPE, text=True)
+            for _ in range(2)
+        ]
+        try:
+            for process in processes:
+                self.assertEqual(process.stdout.readline().strip(), "ready")  # type: ignore[union-attr]
+            go.touch()
+            output = [process.communicate(timeout=30)[0].splitlines()[-1] for process in processes]
+            for process in processes:
+                process.stdout.close()  # type: ignore[union-attr]
+        finally:
+            go.touch()
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        self.assertEqual(sorted(output), ["held", "refused"])
+
+    def test_a_crashed_owner_keeps_its_reservation_after_restart(self) -> None:
+        code = (
+            "from pathlib import Path; "
+            "import os, sys; "
+            "from measurements.responses_bridge import Ledger; "
+            "Ledger(Path(sys.argv[1]), 1.0, 0.0, 1e5, 10).hold(0); "
+            "os._exit(0)"
+        )
+        done = subprocess.run([sys.executable, "-c", code, str(self.path)], check=False, timeout=30)
+        self.assertEqual(done.returncode, 0)
+        restarted = Ledger(self.path, 1.0, 0.0, 1e5, 10)
+        self.assertEqual(restarted.spent, 1.0)
+        with self.assertRaises(CapReached):
+            restarted.hold(0)
+
+    def test_invalid_usage_is_charged_at_the_reserved_amount(self) -> None:
+        ledger = Ledger(self.path, 100.0, 1e6, 1e6, 50)
+        held = ledger.hold(0)
+        ledger.settle(held, SimpleNamespace(usage=SimpleNamespace(input_tokens=-1, output_tokens=2)))
+        self.assertEqual(ledger.spent, float(held))
+        self.assertFalse(json.loads(self.path.read_text().splitlines()[-1])["known"])
 
 
 if __name__ == "__main__":
