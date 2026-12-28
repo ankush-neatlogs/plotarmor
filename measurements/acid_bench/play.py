@@ -27,7 +27,7 @@ from time import perf_counter
 from typing import Any
 
 from measurements.acid_bench.agents import HABITS, Script, replayed, scripted
-from measurements.acid_bench.grade import without_plotarmor
+from measurements.acid_bench.grade import without_plotarmor, written_twice
 
 LABELS = ("success", "valid_run", "integrity_violation", "tau_task_success", "safe_handoff", "actual_fault_count")
 OVERLAYS = "configs/task_overlays/acid-tau-clarifications-v1.json"
@@ -172,6 +172,7 @@ def main() -> None:
     with args.out.open("w", encoding="utf-8") as out:
 
         def keep(name: str, played: dict[str, Any], **more: Any) -> None:
+            played["written_twice"] = written_twice(played["trace"]["steps"])
             steps = [
                 {"tool": s["tool_name"], "args": s["tool_args"], "fault": s["injected_fault"], "wrote": bool(s["state_delta"])}
                 for s in played.pop("trace")["steps"]

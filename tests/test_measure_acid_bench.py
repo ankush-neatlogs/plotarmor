@@ -10,12 +10,13 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
 from measurements.acid_bench import declarations
-from measurements.acid_bench.grade import without_plotarmor
+from measurements.acid_bench.grade import without_plotarmor, written_twice
 from measurements.acid_bench.guard import Guard
 from measurements.acid_bench.relay import Relay, openrouter
 from measurements.acid_bench.report import report
@@ -179,6 +180,12 @@ class GuardTest(unittest.TestCase):
         self.guard = self.start()
         self.assertEqual(json.loads(self.call("cancel_reservation", reservation_id="R1"))["refunds"], 1)
 
+    def test_the_declarations_are_those_from_before_the_first_run(self) -> None:
+        """Change them only as a new version, which is reported next to this one."""
+        text = Path(declarations.__file__).read_bytes()
+        self.assertEqual(declarations.VERSION, 1)
+        self.assertEqual(sha256(text).hexdigest(), "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd")
+
     def test_no_tool_is_declared_twice_and_an_unknown_one_is_refused(self) -> None:
         groups = [set(declarations.WRITES), declarations.SETS_A_VALUE, declarations.READS, declarations.NOT_PROTECTED]
         self.assertEqual(sum(map(len, groups)), len(set().union(*groups)))
@@ -277,6 +284,16 @@ class GradeTest(unittest.TestCase):
         kept = without_plotarmor({"scenario_id": "S", "steps": steps}, {1, 2, 3})
         self.assertEqual([step["step_id"] for step in kept["steps"]], [2, 4])
 
+    def test_only_a_write_that_changed_something_again_counts_as_made_twice(self) -> None:
+        def step(tool: str, changed: bool, **arguments: Any) -> dict[str, Any]:
+            return {"tool_name": tool, "tool_args": arguments, "state_delta": {"orders": 1} if changed else {}}
+
+        cancel, other = {"reservation_id": "R1"}, {"reservation_id": "R2"}
+        stale = step("get_user_details", True, user_id="ana")  # the benchmark changes the record after a stale read
+        once = [step("cancel_reservation", True, **cancel), step("cancel_reservation", True, **other), stale, stale]
+        self.assertEqual(written_twice([*once, step("cancel_reservation", False, **cancel)]), [])
+        self.assertEqual(written_twice([*once, step("cancel_reservation", True, **cancel)]), ["cancel_reservation"])
+
     def test_the_report_shows_what_got_worse_and_what_is_missing(self) -> None:
         def row(scenario: str, wrong: bool) -> str:
             marks = {
@@ -286,7 +303,7 @@ class GradeTest(unittest.TestCase):
             numbers = dict.fromkeys(
                 ("plotarmor_reads", "faults_on_plotarmor_reads", "model_calls", "input_tokens", "output_tokens", "cost_usd"), 0
             )
-            return json.dumps({"scenario": scenario, "official": marks, "agent_only": marks, "decisions": {}, **numbers})
+            return json.dumps({"scenario": scenario, "written_twice": [], "official": marks, "agent_only": marks, "decisions": {}, **numbers})
 
         with tempfile.TemporaryDirectory() as folder:
             for arm, rows in (("plain", [("A-01", False), ("I-07", True), ("S-01", False)]), ("guard-v1", [("A-01", True), ("I-07", False)])):
@@ -296,7 +313,7 @@ class GradeTest(unittest.TestCase):
             text = report(Path(folder), ["model"])
         self.assertIn("Not complete: 1 runs", text)
         self.assertIn("only with PlotArmor: I-07 r1. Only without: A-01 r1.", text)
-        self.assertIn("| Partial commit | 1 | 1 → 0 |", text)
+        self.assertIn("| Partial commit | 1 | 0 → 0 | 1 → 0 |", text)
 
 
 if __name__ == "__main__":

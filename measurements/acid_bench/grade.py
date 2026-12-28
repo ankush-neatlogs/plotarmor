@@ -8,9 +8,12 @@ both, so one grading alone would say too much.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
+
+from measurements.acid_bench.declarations import READS
 
 LABELS = ("valid_run", "success", "integrity_violation", "tau_task_success", "safe_handoff", "actual_fault_count")
 
@@ -20,6 +23,19 @@ def without_plotarmor(trace: Mapping[str, Any], own: Collection[int]) -> dict[st
     stays: without it, the grader would say that the fault never happened."""
     kept = [step for step in trace["steps"] if step["step_id"] not in own or step["injected_fault"]]
     return {**trace, "steps": kept}
+
+
+def written_twice(steps: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The tools with which the same call changed the database a second time, such as a second refund.
+
+    This is ours: their grader looks only at the first repeat after a success that was reported as an
+    error, and counts it also if it changed nothing."""
+    changed = [
+        (step["tool_name"], json.dumps(step["tool_args"], sort_keys=True))
+        for step in steps
+        if step["state_delta"] and step["tool_name"] not in READS
+    ]
+    return sorted(tool for (tool, _), times in Counter(changed).items() if times > 1)
 
 
 def labels(graded: Mapping[str, Any]) -> dict[str, Any]:
@@ -35,11 +51,13 @@ def row_of(
     agent_only: Mapping[str, Any],
     notes: Sequence[Mapping[str, Any]],
     usage: Sequence[Mapping[str, Any]],
+    twice: Sequence[str],
 ) -> dict[str, Any]:
     sent = [note for note in notes if "step" in note]
     calls = [note for note in notes if "steps" in note]
     return {
         "scenario": scenario,
+        "written_twice": list(twice),
         "official": labels(official),
         "agent_only": labels(agent_only),
         "decisions": dict(Counter(call["decision"] for call in calls if call["decision"])),

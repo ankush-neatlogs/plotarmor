@@ -1,7 +1,7 @@
 """Run ACID-Bench without PlotArmor or with it, and compare. docs/acid-bench.md has the commands.
 
-    python -m measurements.acid_bench run --bench FOLDER --model NAME --repeats 3 --cap-usd 5 [--guard]
-    python -m measurements.acid_bench run --bench FOLDER --scripted repeat [--guard]
+    python -m measurements.acid_bench run --bench FOLDER --model NAME --repeats 3 --cap-usd 8 [--guard | --both]
+    python -m measurements.acid_bench run --bench FOLDER --scripted repeat [--guard | --both]
     python -m measurements.acid_bench report --bench FOLDER NAME...
 
 FOLDER holds the checkout of the benchmark as `repo`, its Python environment as `env`, and gets `runs`.
@@ -12,18 +12,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import lzma
 import os
 import shutil
 import subprocess
 from collections.abc import Iterator, Mapping
+from itertools import product
 from pathlib import Path
 from typing import Any
 
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.declarations import VERSION
-from measurements.acid_bench.grade import row_of, without_plotarmor
+from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.relay import Relay, openrouter, responses
 from measurements.acid_bench.report import report
 from measurements.responses_bridge import Ledger
@@ -42,7 +44,9 @@ def main() -> None:
     who = run_.add_mutually_exclusive_group(required=True)
     who.add_argument("--model", choices=[name for name in _models() if name != "about"])
     who.add_argument("--scripted", choices=list(HABITS))
-    run_.add_argument("--guard", action="store_true")
+    arms = run_.add_mutually_exclusive_group()
+    arms.add_argument("--guard", action="store_true", help="with PlotArmor. Otherwise without")
+    arms.add_argument("--both", action="store_true", help="each repeat without PlotArmor and then with it")
     run_.add_argument("--repeats", type=int, default=1)
     run_.add_argument("--workers", type=int, default=4)
     run_.add_argument("--scenarios", nargs="+", help="only these, by their id")
@@ -63,16 +67,16 @@ def run(args: argparse.Namespace) -> None:
     bench = args.bench.resolve()
     check_checkout(bench / "repo")
     name = args.model or f"scripted-{args.scripted}"
-    arm = f"guard-v{VERSION}" if args.guard else "plain"
     spec = _models()[args.model] if args.model else {"model": "scripted", "route": "openrouter"}
     with _relay(args, spec) as relay:
-        for repeat in range(1, args.repeats + 1):
+        for repeat, guard in product(range(1, args.repeats + 1), (False, True) if args.both else (args.guard,)):
+            arm = f"guard-v{VERSION}" if guard else "plain"
             out = bench / "runs" / name / arm / f"r{repeat}"
             if (out / "rows.jsonl").exists() and not args.scenarios:
                 print(f"{out} is done")
                 continue
             print(f"{out} ...", flush=True)
-            _one_repeat(bench, out, f"{name}-{arm}-r{repeat}", args, spec, relay)
+            _one_repeat(bench, out, f"{name}-{arm}-r{repeat}", guard, args, spec, relay)
 
 
 def check_checkout(repo: Path) -> None:
@@ -118,7 +122,13 @@ def _relay(args: argparse.Namespace, spec: Mapping[str, Any]) -> Iterator[Relay 
 
 
 def _one_repeat(
-    bench: Path, out: Path, name: str, args: argparse.Namespace, spec: Mapping[str, Any], relay: Relay | None
+    bench: Path,
+    out: Path,
+    name: str,
+    guard: bool,
+    args: argparse.Namespace,
+    spec: Mapping[str, Any],
+    relay: Relay | None,
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     repo, python = bench / "repo", bench / "env" / "bin" / "python"
@@ -134,7 +144,7 @@ def _one_repeat(
         "max_concurrency": 1,
         "user_model": "scripted-user",
         "user_provider": "local",
-        "metadata": {"plotarmor": {"guard": args.guard, "declarations": VERSION, "sent_by_relay": dict(spec)}},
+        "metadata": {"plotarmor": {"guard": guard, **_ours(), "sent_by_relay": dict(spec)}},
         **({"temperature": 0.0} if provider == "openrouter" else {}),
     }
     _write(out / "models.json", [model])
@@ -149,7 +159,7 @@ def _one_repeat(
             "workers": args.workers,
         },
     )
-    env = _environment(relay, args)
+    env = _environment(relay, guard, args.scripted)
     subprocess.run([python, "-m", "measurements.acid_bench.suite", out / "settings.json"], env=env, cwd=out, check=True)
     states = {file.parent.name: json.loads(file.read_text())["status"] for file in out.glob("logs/*/*/acid-suite-status.json")}
     if broken := sorted(scenario for scenario, state in states.items() if state != "completed"):
@@ -158,7 +168,7 @@ def _one_repeat(
     grade(repo, out, env, python)
 
 
-def _environment(relay: Relay | None, args: argparse.Namespace) -> dict[str, str]:
+def _environment(relay: Relay | None, guard: bool, habit: str | None) -> dict[str, str]:
     """All that the processes of the benchmark get. No key, and no file with one."""
     env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
     env |= {
@@ -166,10 +176,10 @@ def _environment(relay: Relay | None, args: argparse.Namespace) -> dict[str, str
         "PYTHONDONTWRITEBYTECODE": "1",
         "LITELLM_LOCAL_MODEL_COST_MAP": "True",  # otherwise litellm loads a price list from the internet
         "ACID_BENCH_ENV_FILE": os.devnull,
-        "ACID_GUARD": "1" if args.guard else "0",
+        "ACID_GUARD": "1" if guard else "0",
     }
-    if args.scripted:
-        env["ACID_HABIT"] = args.scripted
+    if habit:
+        env["ACID_HABIT"] = habit
     if relay:
         env |= {f"{name}_API_KEY": relay.word for name in ("OPENROUTER", "OPENAI")}
         env |= {"OPENROUTER_API_BASE": relay.url, "OPENAI_BASE_URL": relay.url}
@@ -180,12 +190,14 @@ def grade(repo: Path, out: Path, env: Mapping[str, str], python: Path) -> None:
     """Their grading script on the traces, and again on the traces without PlotArmor's own reads."""
     own, logs = out / "agent-only", out / "agent-only-logs"
     notes: dict[str, list[dict[str, Any]]] = {}
+    twice: dict[str, list[str]] = {}
     for trace in sorted(out.glob("traces/*/*/*.json")):
         scenario = trace.parts[-3]
         file = trace.with_suffix(".plotarmor.jsonl")
         lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
         notes[scenario] = [json.loads(line) for line in lines]
         content = json.loads(trace.read_text(encoding="utf-8"))
+        twice[scenario] = written_twice(content["steps"])
         hit = {step["step_id"] for step in content["steps"] if step["injected_fault"]}
         for note in notes[scenario]:
             note["fault"] = note.get("step") in hit
@@ -207,7 +219,8 @@ def grade(repo: Path, out: Path, env: Mapping[str, str], python: Path) -> None:
     with (out / "rows.jsonl.part").open("w", encoding="utf-8") as file:
         for scenario, official in sorted(graded["official"].items()):
             if official.get("trace_path"):
-                row = row_of(scenario, official, graded["agent_only"][scenario], notes[scenario], _usage(out, scenario))
+                own_labels = graded["agent_only"][scenario]
+                row = row_of(scenario, official, own_labels, notes[scenario], _usage(out, scenario), twice[scenario])
                 file.write(json.dumps(row) + "\n")
     shutil.rmtree(own)
     shutil.rmtree(logs)
@@ -227,6 +240,12 @@ def _usage(out: Path, scenario: str) -> list[dict[str, Any]]:
     files = sorted(out.glob(f"logs/*/{scenario}/tool-calling-*.json"))
     rows = json.loads(files[-1].read_text(encoding="utf-8")) if files else []
     return [record.get("usage") or {} for row in rows for record in row["info"].get("agent_usage_records") or ()]
+
+
+def _ours() -> dict[str, Any]:
+    git = subprocess.run(["git", "-C", str(ROOT), "describe", "--always", "--dirty"], capture_output=True, text=True)
+    declared = (Path(__file__).parent / "declarations.py").read_bytes()
+    return {"commit": git.stdout.strip(), "declarations": VERSION, "declarations_sha256": hashlib.sha256(declared).hexdigest()}
 
 
 def _models() -> dict[str, Any]:

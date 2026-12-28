@@ -26,6 +26,7 @@ def _database_right(row: Row) -> bool:
 
 
 MEASURES: dict[str, Callable[[Row], bool]] = {
+    "Same write took effect twice": lambda row: bool(row["written_twice"]),
     "Final database right": _database_right,
     "Strict Clean Pass": lambda row: row["official"]["strict_clean"],
     "Strict Clean Pass, agent's calls only": lambda row: row["agent_only"]["strict_clean"],
@@ -63,7 +64,7 @@ def _one(folder: Path, name: str) -> str:
             some = [key for key in pairs if key[0].startswith(letter)]
             cells = [f"{sum(m(plain[k]) for k in some)} → {sum(m(guard[k]) for k in some)}" for m in MEASURES.values()]
             lines.append(f"| {title} | {len(some)} | {' | '.join(cells)} |")
-        lines += ["", *(_change(title, measure, pairs, plain, guard) for title, measure in list(MEASURES.items())[:4])]
+        lines += ["", *(_change(title, measure, pairs, plain, guard) for title, measure in list(MEASURES.items())[:5])]
         lines += ["", _what_guard_did([guard[key] for key in pairs]), "", _cost(pairs, plain, guard)]
         better, worse = _moved(pairs, plain, guard)
         lines += ["", f"Final database right only with PlotArmor: {better}. Only without: {worse}."]
