@@ -8,7 +8,7 @@
 - **Missing evidence is never a pass.** It is `not_assessed`, and the finding says what is missing. Conflicting evidence is `inconclusive`.
 - **Evidence is exact.** Every piece of evidence is a pointer into the run (`source`, `id`, `path`) with the value found there. `RunResult.verify_against(run)` checks each one. Build evidence with `cite()`.
 - **One text form.** Values are compared and hashed in the form of RFC 8785, so 1.0 and 1 are the same number. A whole number that a 64-bit float cannot hold exactly is refused.
-- **Input limits.** Text must be valid Unicode, and a run may nest at most 100 levels. A list in a run holds at most 1,000 items. Counts, durations and costs, and the sum of the costs, are at most 2^53 - 1, which is the largest whole number that JavaScript reads exactly.
+- **Input limits.** Text must be valid Unicode, and a run may nest at most 100 levels. Each list of records in a run, such as `calls`, holds at most 1,000 items. Counts, durations and costs, and the sum of the costs, are at most 2^53 - 1, which is the largest whole number that JavaScript reads exactly.
 - **`null` is not `[]`.** A `null` collection was never recorded. An empty list was recorded, and there was nothing.
 - **Money** is a whole number of millionths of a US dollar (`microusd`). Refund amounts are whole minor units (cents).
 - **Scope.** A result covers one recorded run. It never certifies an agent version.
@@ -20,7 +20,10 @@
 - **Allowed in version 1:** a new optional field at the end, with a default that old data gets when it is read. It is left out of the JSON while it has that default, so the hash of an older record does not change. A new check name in `CHECKS` is allowed too. The owner of the contract makes the change and tells the pull request side first.
 - **Not allowed:** removing or renaming a field or check, changing the meaning, type or order of a status or verdict, or making a check required that was not. That is `plotarmor.result/v2`, and version 1 is read for 12 months more.
 - **Who reads results** ignores unknown fields, shows unknown checks by name, and takes the verdict from `verdict`. It never works out its own.
-- **Who writes them** uses `check_run` only. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
+- **Frozen since 2026-12-28.** Earlier commits also called themselves version 1, but nobody outside this repository read them. Until then `required` became false for `toolcert.auth`, `toolcert.pagination` and `toolcert.rate_limits`. A reader takes `required` from each finding and keeps no list of its own.
+- **What `check_run` does not see:** whether the recorded claims are all that the final message says. `plotarmor.receipts.check_message` reads the message itself, so show its result, not that of `check_run` alone.
+- **`not_applicable`** in a tool record is the word of the tool's owner. Nothing checks the reason, so show it.
+- **Who writes them** uses `check_run`, or `check_message`, which calls it. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
 
 The records of the active product are in `plotarmor.schema`. [architecture.md](architecture.md) says how recorded events become a `Run`.
 
@@ -69,7 +72,7 @@ If the tool's contract lists the check in `not_applicable`, the status is `not_a
 | Check | Met when |
 |---|---|
 | `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number, and 1.0 is an integer |
-| `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met`. The time in `shield_ms` does not count: the tool did not work then. `not_assessed` for a call that never ended or whose duration is unknown |
+| `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met`. The time in `shield_ms` does not count: the tool did not work then. `not_assessed` for a call that never ended, or for an `ok` or `error` whose duration is unknown |
 | `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met`. `not_assessed` for a call that never ended |
 | `toolcert.idempotency` | Every call to a write tool has an idempotency key or an `action_key`, and a retry of a write that timed out or never ended reuses the key of that call. A clear error of another try in between does not settle the first call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. It is no gamble if both calls have the same `action_key`. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
 | `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable. That gives WARN, never PASS and never BLOCK |
@@ -203,10 +206,13 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor assess [--guard] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent, run it several times, break its tools on purpose, check what it said and what it cost, and say PASS, WARN or BLOCK. [assess.md](assess.md) explains the report |
 | `plotarmor show DIR [--port PORT]` | Show the records of an assessment as web pages, on this machine only |
 | `plotarmor demo [--json] [--dir DIR]` | Run the same agent, request and fault without PlotArmor, in observe mode and in guard mode, and count the refunds in the ledger of a fake payment system. `--json` prints `plotarmor.demo/v1` in place of the text. The evidence of each run is kept in `DIR`, which must be new or empty; without it, in a new temporary directory that the output names |
+| `plotarmor toolcert MODULE:NAME [--environment sandbox\|test] [--tool NAME] [--plan] [--json]` | Call a tool on purpose and check that it does what it declares. `--sandbox NAME` takes a built-in fake system in place of your own tools. `--plan` only says which calls it would make. `--json` prints `plotarmor.toolcert-report/v1`, with every recorded event. See [toolcert.md](toolcert.md) |
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
 
 Exit codes for `demo`: 0 if every line of its proof holds, 1 if one does not, 2 when nothing could be proven: the runs differ in more than PlotArmor's switches, PlotArmor's reading of the payment system is not what its ledger holds, the directory is in use, or the demo itself failed.
+
+Exit codes for `toolcert`: 0 if every tool is certified (or for `--plan` and a list of tools), 1 if one is not, also because evidence is missing, 2 when the input is wrong or the test could not run.
 
 ## Local HTTP API
 

@@ -69,7 +69,7 @@ class Plan:
 
     def line(self) -> str:
         """In short, for a test of many tools."""
-        effects = f"{_count(self.effects, 'effect')}, never more than {self.max_effects}"
+        effects = f"{_count(self.effects, 'effect')}, and it stops at {self.max_effects}"
         return f"{self.tool.name}: about {self.calls} calls, {effects if self.tool.writes else 'which should only read'}"
 
     def text(self) -> str:
@@ -80,7 +80,7 @@ class Plan:
         else:
             lines.append(f"If the tool does what it declares, {_count(self.effects, 'effect')} will stay there:")
             lines += [f"  - {step.about}: {step.effects}" for step in self.steps if step.effects]
-        lines.append(f"A tool with a defect can write more. The test stops before it could pass {self.max_effects}.")
+        lines.append(f"A tool with a defect can write more than one effect in a call. The test starts no call after {self.max_effects} effects.")
         return "\n".join(lines)
 
 

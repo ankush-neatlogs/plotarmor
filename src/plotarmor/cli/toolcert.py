@@ -143,20 +143,23 @@ def _tool(found: Any) -> Tool | None:
 
 
 def _found(name: str, module: ModuleType) -> str:
-    """The tools and tests in a module, and what their definitions do not say."""
-    lines = []
+    """The tools and tests in a module, and what their definitions do not say. Plain functions count
+    only if there is nothing else: most are helpers."""
+    lines, plain = [], []
     for attribute, value in vars(module).items():
         if attribute.startswith("_"):
             continue
         own = inspect.isfunction(value) and value.__module__ == module.__name__
         if isinstance(value, ToolTest):
             lines.append(f"  {name}:{attribute}  a test of {value.tool.definition.name}")
-        elif _tool_of(value) is not None or (own and not _makes_tests(value)):
-            tool = _tool(value)
-            assert tool is not None
-            lines.append(f"  {name}:{attribute}  {_gaps(tool)}")
-        elif own:
+        elif (known := _tool_of(value)) is not None:
+            lines.append(f"  {name}:{attribute}  a tool that {_gaps(known)}")
+        elif own and _makes_tests(value):
             lines.append(f"  {name}:{attribute}  makes tests")
+        elif own:
+            plain.append((attribute, value))
+    if not lines:
+        lines = [f"  {name}:{a}  a function that {_gaps(describe(value, {}))}" for a, value in plain]
     if not lines:
         raise TargetError(f"{name} has no tools")
     return "\n".join([f"Found in {name}:", *lines])

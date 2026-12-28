@@ -63,6 +63,15 @@ uv pip install -e .
 
 Python 3.11 or later is required. PlotArmor uses only the Python standard library, makes no network calls, and ships with synthetic data only.
 
+## Check a tool
+
+```sh
+.venv/bin/plotarmor toolcert --sandbox payments --tool create_refund   # certified
+.venv/bin/plotarmor toolcert --sandbox broken-refund                   # refused: it ignores its idempotency key
+```
+
+ToolCert calls a tool on purpose and finds out whether it does what it declares. [docs/toolcert.md](docs/toolcert.md) shows how to test your own.
+
 ## Check a run
 
 ```sh
