@@ -214,6 +214,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `schema/`, `interfaces.py`, `chain.py` | Contracts and the chain | records, protocols, `Chain` | Foundation |
 | `contract.py`, `engine.py`, `_*.py`, `fixtures/`, `server.py`, `ui/` | The referee, and the temporary page and samples | `check_run(run)` | Referee |
 | `runtime/` | Wraps tools, starts and ends runs, recorder, `RunLog`, SQLite events, events to `Run` | `Armor`, `SqliteEventStore`, `to_run` | Runtime |
+| `review.py`, `words.py` | The verdict on a run for a person, with reasons and next steps. One table of plain words for all checks, for every text that a person reads | `armor.check(run)`, `in_words(check, status, tool)` | Runtime |
 | `shield/` | The Shield layer, SQLite claims, receipts of actions | `Shield(store, log)`, `SqliteActionStore(path)` | Shield |
 | `faults/` | The fault layer, and plans from a seed | `FaultLayer(plan, log)`, `build_plan(seed, tools)` | Faults |
 | `sandbox/` | Fake systems, one `ToolPack` per file | `PACKS` | Tool packs |
@@ -243,7 +244,7 @@ Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated),
 |---|---|
 | Those of the first run and of all its sub-agents | One `Run`, named after the first. A sub-agent alone has `effects`, `usage` and `faults` None: it shows only a part of the work |
 | The record is incomplete: a gap in `seq`, no `run_ended`, anything but `effects_read` after it, `lost_events` over 0, or a named sub-agent without events | `effects`, `usage` and `faults` are None |
-| `run_started`, `tool_added` | `scope`, `agent`, `requests`, `tools`. A tool is left out, so that its checks are `not_assessed`, if two definitions share its name, its side effect is `unknown`, it has no `timeout_ms`, or an argument has no single type |
+| `run_started`, `tool_added` | `scope`, `agent`, `requests`, `tools`. A tool is left out, so that its checks are `not_assessed`, if two definitions share its name, its side effect is `unknown`, or an argument has no single type. A missing `timeout_ms` costs only the timeout check |
 | Policy | `identity_fields` are the tool's identity and content fields together. The claim types and the cost limit are not events: the owner passes them to `to_run` |
 | `tool_result` `ok`, `error`, `timeout` | The same status |
 | `cancelled`, or an error that the tool marks as `unknown`, or that it does not declare and `FAULT_ERRORS` has as `unknown` | `timeout`, which means "outcome unknown", with its code |

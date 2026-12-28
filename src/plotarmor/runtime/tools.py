@@ -5,13 +5,16 @@ from __future__ import annotations
 import enum
 import functools
 import inspect
+import logging
+import traceback
 import types
 import typing
 from collections.abc import Callable, Mapping
 from typing import Any, Literal, TypedDict, Union, get_args, get_origin
 
-from plotarmor.interfaces import Tool
+from plotarmor.interfaces import FoundEffect, Tool
 from plotarmor.schema import (
+    ContractError,
     ErrorMeaning,
     Idempotency,
     OnFailure,
@@ -20,6 +23,8 @@ from plotarmor.schema import (
     SideEffectKind,
     ToolDef,
 )
+
+logger = logging.getLogger("plotarmor")
 
 _JSON_TYPES = {
     str: "string", int: "integer", float: "number", bool: "boolean",
@@ -30,7 +35,11 @@ _JSON_TYPES = {
 class Declared(TypedDict, total=False):
     """What the owner can say about a tool. ToolDef explains each field.
 
-    `read_back` is the function itself, and `settle_ms` how long after a write it may miss it.
+    `read_back` is a function that gets the identity fields and their values, such as
+    `{"order_id": "order-1"}`, and returns all records in the target system that have them. It
+    returns each one as the tool does, with the names of the arguments and the `effect_id_field`, or
+    as a FoundEffect if the tool answers in another form. `settle_ms` is how long after a write it may
+    still miss it. One field name may be given as plain text.
     """
 
     name: str
@@ -39,9 +48,9 @@ class Declared(TypedDict, total=False):
     output_schema: dict[str, Any] | None
     side_effect: SideEffectKind | Literal["read", "write", "destructive", "irreversible", "unknown"]
     timeout_ms: int | None
-    permissions: tuple[str, ...]
-    identity_fields: tuple[str, ...]
-    content_fields: tuple[str, ...]
+    permissions: tuple[str, ...] | str
+    identity_fields: tuple[str, ...] | str
+    content_fields: tuple[str, ...] | str
     idempotency: Idempotency | Literal["none", "key", "natural", "unknown"]
     key_argument: str | None
     effect_id_field: str | None
@@ -50,7 +59,7 @@ class Declared(TypedDict, total=False):
     errors: Mapping[str, ErrorMeaning | Literal["no_effect", "unknown"]]
     on_shield_failure: OnFailure | Literal["refuse", "allow"]
     pagination: Pagination | None
-    redact: tuple[str, ...]
+    redact: tuple[str, ...] | str
     not_applicable: Mapping[str, str]
 
 
@@ -59,7 +68,8 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
     given: dict[str, Any] = dict(declared)
     unknown = given.keys() - Declared.__annotations__.keys()
     if unknown:
-        raise TypeError(f"a tool has no setting {', '.join(sorted(unknown))}")
+        known = ", ".join(Declared.__annotations__)
+        raise TypeError(f"a tool has no setting {', '.join(sorted(unknown))}. It has: {known}")
     name = given.pop("name", None) or _name(function)
     read_back = given.pop("read_back", None)
     settle_ms = given.pop("settle_ms", None)
@@ -73,12 +83,136 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
     for mapping in ("errors", "not_applicable"):
         if mapping in given:
             given[mapping] = dict(given[mapping])
-    definition = ToolDef(name=name, read_back=ReadBack(settle_ms or 0) if read_back else None, **given)
-    return Tool(definition, function, read_back)
+    for names in ("identity_fields", "content_fields", "redact", "permissions"):
+        if isinstance(given.get(names), str):
+            given[names] = (given[names],)
+    if given.get("identity_fields") and given.get("timeout_ms") is None:
+        raise ValueError(
+            f"{name}: add timeout_ms, the longest time in milliseconds that one call can still be writing, "
+            "such as timeout_ms=30_000. PlotArmor needs it to know when a lost write can no longer happen"
+        )
+    try:
+        definition = ToolDef(name=name, read_back=ReadBack(settle_ms or 0) if read_back else None, **given)
+    except ContractError as exc:
+        raise ContractError(f"{name}: {exc.path.removeprefix('ToolDef.')}", exc.message) from None
+    return Tool(definition, function, None if read_back is None else _finder(definition, function, read_back))
+
+
+def advice(tool: Tool) -> str | None:
+    """Why guard mode cannot protect this tool, and the line of code that changes it."""
+    definition = tool.definition
+    if definition.side_effect is SideEffectKind.READ or definition.protected:
+        return None
+    names = list(definition.input_schema.get("properties", {}))
+    key = next((name for name in names if name.endswith("_id")), names[0] if names else "order_id")
+    writes = f'side_effect="write", identity_fields="{key}", timeout_ms=30_000'
+    if definition.side_effect is SideEffectKind.UNKNOWN:
+        return (
+            f"{definition.name} is not protected: PlotArmor does not know if it writes. Say it where you "
+            f'wrap it:\n    it only reads:  armor.tool(side_effect="read", timeout_ms=5_000)\n'
+            f"    it writes:      armor.tool({writes})\n    {_IDENTITY}"
+        )
+    return (
+        f"{definition.name} is not protected: nothing says which calls are the same write. "
+        f"Wrap it with:\n    armor.tool({writes})\n    {_IDENTITY}"
+    )
+
+
+_IDENTITY = "identity_fields names the arguments that say what is acted on, such as the customer or the order."
+
+
+# --- Reading back --------------------------------------------------------------------------------
+
+
+def _finder(definition: ToolDef, function: Callable[..., Any], read_back: Callable[..., Any]) -> Callable[..., Any]:
+    """`read_back` with its answer as FoundEffects. A mistake in it is told once, in the log, where it
+    happens: later it would only look like missing evidence."""
+    told: set[str] = set()
+    name = definition.name
+
+    def tell(text: str) -> None:
+        if text not in told:
+            told.add(text)
+            logger.warning("%s: %s", name, text)
+
+    def failed(error: Exception) -> None:
+        # The place and not the text, which can hold data.
+        at = traceback.extract_tb(error.__traceback__)[-1]
+        tell(f"read_back failed with {type(error).__name__} in {at.filename}, line {at.lineno}")
+
+    def found(answer: Any) -> list[FoundEffect]:
+        if answer is None or isinstance(answer, (str, Mapping)):
+            tell("read_back must return a list of records. Without any, return an empty list")
+            raise TypeError("read_back returned no list")
+        return [effect(item) for item in answer]
+
+    def effect(item: Any) -> FoundEffect:
+        if isinstance(item, FoundEffect):
+            if item.result is None:
+                tell(
+                    "read_back gives no result, so after a lost answer the agent is refused and does not "
+                    "get the first answer. Return FoundEffect(id, fields, result=what the tool returned)"
+                )
+            return item
+        if not isinstance(item, Mapping):
+            tell(f"read_back must return records as dicts, not {type(item).__name__}")
+            raise TypeError("read_back returned something else than records")
+        if definition.effect_id_field is None:
+            tell('add effect_id_field, the name of the field that holds the id of a record, such as "refund_id"')
+            raise ValueError("effect_id_field is missing")
+        needed = (definition.effect_id_field, *definition.identity_fields, *definition.content_fields)
+        lacks = [field for field in needed if field not in item]
+        if lacks:
+            tell(
+                f"read_back returned a record without {', '.join(lacks)}. "
+                "Give the fields the same names as the arguments and the result of the tool"
+            )
+            raise ValueError("read_back returned a record without all fields")
+        record = dict(item)
+        if returns_text:
+            tell(
+                "it returns text, so read_back cannot rebuild its answer from a dict. "
+                "Return FoundEffect(id, fields, result=the text)"
+            )
+        return FoundEffect(str(record[definition.effect_id_field]), record, None if returns_text else record)
+
+    try:
+        returns_text = typing.get_type_hints(_plain(function)).get("return") is str
+    except Exception:  # noqa: BLE001 - such as a type that exists only for the type checker
+        returns_text = False
+
+    async def later(answer: Any) -> list[FoundEffect]:
+        try:
+            answer = await answer
+        except Exception as exc:
+            failed(exc)
+            raise
+        return found(answer)
+
+    if inspect.iscoroutinefunction(read_back):
+
+        @functools.wraps(read_back)
+        async def finder(identity: Mapping[str, Any]) -> Any:
+            return await later(read_back(identity))
+
+    else:
+
+        @functools.wraps(read_back)
+        def finder(identity: Mapping[str, Any]) -> Any:  # type: ignore[misc]
+            try:
+                answer = read_back(identity)
+            except Exception as exc:
+                failed(exc)
+                raise
+            return later(answer) if inspect.isawaitable(answer) else found(answer)
+
+    return finder
 
 
 def check_function(function: Any) -> None:
     """Refuse what cannot be recorded truthfully, while the program starts and not during a call."""
+    if isinstance(function, str):
+        raise TypeError(f'give the function, or use it as a decorator: @armor.tool(name="{function}")')
     plain = _plain(function)
     what = getattr(function, "name", None) or getattr(function, "__name__", None) or repr(type(function))
     if not inspect.isroutine(plain):

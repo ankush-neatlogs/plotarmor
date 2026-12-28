@@ -2,21 +2,41 @@
 
 from __future__ import annotations
 
+import atexit
 import functools
 import inspect
 import logging
 import os
-from collections.abc import Callable, Iterable, Mapping
+import shutil
+import tempfile
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar, Unpack, overload
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Self, TypeVar, Unpack, overload
 
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
+from plotarmor.runtime.referee import GapKind, find_gaps
 from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, why_no_run
 from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
-from plotarmor.runtime.tools import Binder, Declared, check_function, describe
-from plotarmor.schema import AgentVersion, Event, FaultPlan, Mode, Plane, Request, RunContext, ToolDef
+from plotarmor.runtime.tools import Binder, Declared, advice, check_function, describe
+from plotarmor.schema import (
+    AgentVersion,
+    Event,
+    FaultKind,
+    FaultPlan,
+    FaultSpec,
+    Mode,
+    Plane,
+    PriceTable,
+    Request,
+    RunContext,
+    ToolDef,
+)
+
+if TYPE_CHECKING:
+    from plotarmor.review import Report
 
 logger = logging.getLogger("plotarmor")
 
@@ -47,7 +67,7 @@ class Armor:
         agent: str | AgentVersion,
         version: str | None = None,
         *,
-        events: EventStore | StorePath,
+        events: EventStore | StorePath | None = None,
         actions: ActionStore | StorePath | None = None,
         organization: str = "local",
         project: str = "default",
@@ -63,8 +83,15 @@ class Armor:
             agent = AgentVersion(agent, version)
         elif version is not None:
             raise TypeError("the AgentVersion already has a version")
+        if events is None:
+            raise TypeError(
+                'say where to keep the records: Armor("my-agent", "1", events="plotarmor.db"), or try '
+                'PlotArmor out with Armor.local("my-agent")'
+            )
         if Mode(mode) is Mode.GUARD and actions is None:
-            raise ValueError('guard mode needs a place for its claims: Armor(..., actions="claims.db")')
+            raise ValueError(
+                'guard mode needs a file in which it remembers every write: Armor(..., actions="claims.db")'
+            )
         self.events: EventStore = (
             SqliteEventStore(events) if isinstance(events, (str, os.PathLike)) else events
         )
@@ -84,6 +111,38 @@ class Armor:
             self._actions = PatientActions(_action_store(actions, store_timeout), store_timeout)
         self._tools: dict[str, Tool] = {}
         self._told: set[str] = set()
+
+    @classmethod
+    def local(
+        cls,
+        agent: str | AgentVersion,
+        version: str | None = None,
+        *,
+        folder: StorePath = ".plotarmor",
+        **settings: Any,
+    ) -> Self:
+        """For your own computer and for tests: the records are kept in `folder`, and the plane is "build".
+
+        So faults are allowed, and PlotArmor looks at the target system before each run and waits for
+        that. `settings` are those of `Armor`, such as `mode="guard"`.
+
+        In guard mode it remembers the writes only until the program ends. A fake target system in
+        memory forgets them too and counts its ids from 1 again, and an old claim would then be taken
+        for a new one with the same id. To test a restart, give a file: `actions="claims.db"`.
+        """
+        home = Path(folder)
+        home.mkdir(parents=True, exist_ok=True)
+        ignore = home / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("*\n", encoding="utf-8")  # it holds what the agent sent and received
+        if isinstance(agent, str) and version is None:
+            version = "dev"
+        defaults: dict[str, Any] = {"events": home / "events.db", "plane": Plane.BUILD}
+        if Mode(settings.get("mode", Mode.OBSERVE)) is Mode.GUARD and "actions" not in settings:
+            scratch = tempfile.mkdtemp(prefix="plotarmor-")
+            atexit.register(shutil.rmtree, scratch, ignore_errors=True)
+            defaults["actions"] = Path(scratch) / "claims.db"
+        return cls(agent, version, **{**defaults, **settings})
 
     @property
     def tools(self) -> Mapping[str, Tool]:
@@ -143,6 +202,14 @@ class Armor:
         if known is not None and known.definition != tool.definition:
             raise ValueError(f"two different tools are called {name!r}. Give one of them another name")
         self._tools[name] = tool
+        if self._context.mode is Mode.GUARD:
+            self._tell(f"wrap {name}", advice(tool))
+
+    def _tell(self, topic: str, text: str | None) -> None:
+        """Say something once, where the developer sees it while they still know what they did."""
+        if text is not None and topic not in self._told:
+            self._told.add(topic)
+            logger.warning("%s", text)
 
     def _wrap(self, tool: Tool) -> Callable[..., Any]:
         binder = Binder(tool)
@@ -188,9 +255,9 @@ class Armor:
         self,
         *,
         task_id: str | None = None,
-        requests: Iterable[Request] | None = None,
+        requests: Iterable[Request | Mapping[str, Any]] | None = None,
         run_id: str | None = None,
-        faults: FaultPlan | None = None,
+        faults: FaultPlan | Mapping[str, FaultKind | str] | None = None,
         handoff: Handoff | None = None,
         read_before: bool | None = None,
     ) -> Run:
@@ -198,7 +265,11 @@ class Armor:
 
         `task_id` names the piece of work, such as the ticket number. Use the same one when the work
         is started again, so that a write is recognized. `requests` is what was asked for, from a
-        source outside the agent.
+        source outside the agent, such as `{"tool": "create_refund", "fields": {"order_id": "order-1"}}`.
+        `count` is how often, and 1 if you leave it out.
+
+        `faults` breaks calls on purpose, in the build plane only. `{"create_refund":
+        "timeout_after_effect"}` loses the answer to the first refund, after it was made.
 
         Inside another run of the same project this is a sub-agent: it carries on the same work.
         With `handoff` it does so for a run in another process.
@@ -208,6 +279,8 @@ class Armor:
         plane, where the run waits for it, for at most `store_timeout`. In production it is off, and
         if you turn it on, the agent does not wait: an answer after the first call is not used.
         """
+        plan = FaultPlan(1, _first_calls(faults)) if isinstance(faults, Mapping) else faults
+        asked = None if requests is None else [_request(r, i) for i, r in enumerate(requests, 1)]
         parent = current_run()
         actions: ActionStore | None = self._actions
         inherited: dict[str, Tool] = {}
@@ -220,9 +293,9 @@ class Armor:
             actions, inherited = actions or parent._actions, parent._tools
         else:
             parent = None
-        context = self._new_context(handoff, task_id, requests, run_id)
-        if faults is not None and context.plane is Plane.PRODUCTION:
-            raise ValueError('faults are for tests: use Armor(..., plane="build")')
+        context = self._new_context(handoff, task_id, asked, run_id)
+        if plan is not None and context.plane is Plane.PRODUCTION:
+            raise ValueError('faults are for tests: use Armor.local(...) or Armor(..., plane="build")')
         if context.mode is Mode.GUARD and actions is None:
             raise ValueError("this work is in guard mode, so the sub-agent needs actions=... too")
         return Run(
@@ -231,9 +304,55 @@ class Armor:
             context,
             {**inherited, **self._tools},
             actions,
-            faults,
+            plan,
             parent,
             read_before=context.plane is Plane.BUILD if read_before is None else read_before,
+        )
+
+    def check(
+        self,
+        run: Run | str,
+        *,
+        says: Mapping[str, str | Sequence[str]] | None = None,
+        max_cost_usd: float | None = None,
+        tool_cost_usd: float | Mapping[str, float] | None = None,
+        prices: PriceTable | Iterable[PriceTable] | None = None,
+    ) -> Report:
+        """The verdict on a run that has ended, with its reasons and what to do. Print it.
+
+        It reads the target system back first, if that is not on record yet.
+
+        `says` holds the sentences with which the agent reports what a tool did, such as
+        `{"create_refund": "I refunded {amount} for {order_id}."}`. Only a sentence that fits is
+        compared with the records. Anything else that the agent says is not proven.
+
+        `tool_cost_usd` is the price of one call, for all tools or by name, and `prices` holds those of
+        the models. What nobody gives is unknown, never zero.
+        """
+        from plotarmor.review import review
+
+        run_id = run if isinstance(run, str) else run.id
+        if not isinstance(run, str):
+            run._must_have_ended()
+            waiting = [gap.tool for gap in find_gaps(self.read(run_id)) if gap.kind is GapKind.NOT_READ]
+            later = [n for n in waiting if inspect.iscoroutinefunction(run._tools[n or ""].read_back)]
+            if later:
+                raise RuntimeError(
+                    f"{', '.join(map(str, later))}: read_back is async. "
+                    "Use `await run.aread_effects()` before armor.check(run)"
+                )
+            if waiting:
+                run.read_effects()
+        events = self.read(run_id)
+        if not events:
+            raise LookupError(f"no run {run_id!r} is on record here. Was it started, and with the same events file?")
+        return review(
+            events,
+            self.read_earlier(run_id),
+            says=says,
+            max_cost_usd=max_cost_usd,
+            tool_cost_usd=tool_cost_usd,
+            prices=prices,
         )
 
     def read(self, run_id: str) -> list[Event]:
@@ -279,15 +398,14 @@ class Armor:
         It is recorded, but nobody can say which work it belongs to, so the Shield cannot recognize
         a repeat. A forked process still knows the work of its parent.
         """
-        if tool.name not in self._told:
-            self._told.add(tool.name)
-            where = why_no_run() if parent is None else "in a process forked from its run"
-            logger.warning(
-                "%s was called %s, so it is recorded as a run of its own. "
-                "In a thread pool, submit run.bind(function).",
-                tool.name,
-                where,
-            )
+        where = why_no_run() if parent is None else "in a process forked from its run"
+        guard = self._context.mode is Mode.GUARD and tool.writes and parent is None
+        unsafe = ", and guard mode cannot recognize a repeat of it" if guard else ""
+        self._tell(
+            f"call {tool.name}",
+            f"{tool.name} was called {where}, so it is recorded as a run of its own{unsafe}. Call the agent "
+            "inside `with armor.run(...) as run:`. In a thread pool, submit run.bind(function).",
+        )
         if parent is not None and self._same_scope(parent.context):
             context = self._new_context(parent._handoff(None), None, None, None)
             actions, tools = self._actions or parent._actions, {**parent._tools, **self._tools}
@@ -299,6 +417,26 @@ class Armor:
             )
         run._log.start()
         return run
+
+
+def _request(given: Request | Mapping[str, Any], number: int) -> Request:
+    if isinstance(given, Request):
+        return given
+    lacks = {"tool", "fields"} - given.keys()
+    if lacks:
+        raise ValueError(
+            f"request {number} lacks {' and '.join(sorted(lacks))}. Write it like this: "
+            '{"tool": "create_refund", "fields": {"order_id": "order-1", "amount": 50}}'
+        )
+    return Request(**{"id": f"request-{number}", "source": "the program", "count": 1, **given})
+
+
+def _first_calls(faults: Mapping[str, FaultKind | str]) -> tuple[FaultSpec, ...]:
+    kinds = ", ".join(FaultKind)
+    for tool, kind in faults.items():
+        if kind not in {item.value for item in FaultKind}:
+            raise ValueError(f"{tool}: there is no fault {kind!r}. Choose one of {kinds}")
+    return tuple(FaultSpec(f"fault-{i}", FaultKind(k), tool) for i, (tool, k) in enumerate(faults.items(), 1))
 
 
 def _tool_of(function: Any) -> Tool | None:

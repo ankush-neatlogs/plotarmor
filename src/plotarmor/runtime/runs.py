@@ -7,6 +7,7 @@ import contextvars
 import functools
 import inspect
 import logging
+import math
 import os
 import threading
 import uuid
@@ -15,6 +16,7 @@ from concurrent import futures
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from plotarmor.chain import Chain
@@ -283,6 +285,14 @@ class Run:
         if self._parent is not None:
             self._parent._calls(name)
 
+    def _must_have_ended(self) -> None:
+        if self._state == "new":
+            raise RuntimeError(
+                f"run {self.id} was never started. Use `with armor.run(...) as run:` around the agent"
+            )
+        if self._state == "started":
+            raise RuntimeError(f"run {self.id} is still going. Call armor.check(run) after the `with` block")
+
     # --- What only the program knows --------------------------------------------------------------
 
     def message(self, content: Any, role: Role | str = Role.USER) -> None:
@@ -301,11 +311,13 @@ class Run:
         output_tokens: int | None = None,
         cached_input_tokens: int | None = None,
         cost_microusd: int | None = None,
+        cost_usd: float | None = None,
         chose: Iterable[str] = (),
     ) -> None:
         """Record one model turn. Leave out what you do not know: it is then unknown, not zero.
 
-        `chose` holds the ids that the model gave the tool calls of this turn.
+        Give the cost in dollars or in millionths of one. `chose` holds the ids that the model gave the
+        tool calls of this turn.
         """
         self._note(
             lambda: ModelUsage(
@@ -314,7 +326,7 @@ class Run:
                 input_tokens,
                 output_tokens,
                 cached_input_tokens,
-                cost_microusd,
+                cost_microusd if cost_usd is None else microusd(cost_usd),
                 tuple(chose),
             )
         )
@@ -534,6 +546,11 @@ def _reset(variable: ContextVar[Any], token: Token[Any]) -> None:
         variable.reset(token)
     except ValueError:  # it ends in another context than it started in, which has its own value
         pass
+
+
+def microusd(dollars: float) -> int:
+    """Rounded up, so that a cost never looks smaller than it is."""
+    return math.ceil(Decimal(str(dollars)) * 1_000_000)
 
 
 def new_id(kind: str) -> str:
