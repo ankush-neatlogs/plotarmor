@@ -255,7 +255,9 @@ class DatabasePack(Pack):
                     permissions=("database:write",),
                     identity_fields=("table", "row_id"),
                     content_fields=("values",),
-                    idempotency=Idempotency.NATURAL,
+                    # A repeat adds no row, but it gets an error. After a lost answer the agent
+                    # would take its own row for somebody else's, so the Shield has to answer.
+                    idempotency=Idempotency.UNKNOWN,
                     effect_id_field="id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={
