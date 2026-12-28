@@ -56,7 +56,7 @@ agent -> recorder -> Shield -> faults -> tool
 |---|---|---|
 | Recorder | Stores `tool_call` | Stores `tool_result`: what the agent received, also after an error or a cancellation |
 | Shield | Only for a write. Stores the claim, then `shield_decision`. It may answer or refuse a repeat, and then nothing below runs | Stores how the write ended |
-| Faults | Build plane only. May skip the tool | May hide or change the result. Stores `fault_applied` before the agent sees the fault |
+| Faults | Build plane only. May skip the tool | May hide or change the result. Stores `fault_applied` before the agent sees the fault, and only if it does. [faults.md](faults.md) has every fault |
 | Tool | The agent's own function, with its own arguments | |
 
 - Every layer is one generator, which serves sync, async and parallel calls. `Chain.call` drives it for a sync tool, `Chain.acall` for an async one.
@@ -215,7 +215,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `contract.py`, `engine.py`, `_*.py`, `fixtures/`, `server.py`, `ui/` | The referee, and the temporary page and samples | `check_run(run)` | Referee |
 | `runtime/` | Wraps tools, starts and ends runs, recorder, `RunLog`, SQLite events, events to `Run` | `Armor`, `SqliteEventStore`, `to_run` | Runtime |
 | `shield/` | The Shield layer, SQLite claims, receipts of actions | `Shield(store, log)`, `SqliteActionStore(path)` | Shield |
-| `faults/` | The fault layer, one function for each fault | `FaultLayer(plan, log)` | Faults |
+| `faults/` | The fault layer, and plans from a seed | `FaultLayer(plan, log)`, `build_plan(seed, tools)` | Faults |
 | `sandbox/` | Fake systems, one `ToolPack` per file | `PACKS` | Tool packs |
 | `models/`, `reference/` | Model client with record and replay. The support agent | | Models |
 | `agents/` | `AgentAdapter`s, and one run of an agent in a sandbox | `run_trial(...)` | Agents |
@@ -246,7 +246,7 @@ Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated),
 | `run_started`, `tool_added` | `scope`, `agent`, `requests`, `tools`. A tool is left out, so that its checks are `not_assessed`, if two definitions share its name, its side effect is `unknown`, it has no `timeout_ms`, or an argument has no single type |
 | Policy | `identity_fields` are the tool's identity and content fields together. The claim types and the cost limit are not events: the owner passes them to `to_run` |
 | `tool_result` `ok`, `error`, `timeout` | The same status |
-| `cancelled`, or an error that the tool marks as `unknown` | `timeout`, which means "outcome unknown", with its code |
+| `cancelled`, or an error that the tool marks as `unknown`, or that it does not declare and `FAULT_ERRORS` has as `unknown` | `timeout`, which means "outcome unknown", with its code |
 | No result | `never_ended`, with the time that the call had lasted at least |
 | `refused` | `error`, with the code of the refusal |
 | An argument or result that is stored in part | Its whole fields. If a check needs a missing one, the tool loses its definition |
@@ -254,7 +254,9 @@ Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated),
 | `retry_of` missing | The nearest earlier call to the same tool that was not `ok` and did not run at the same time, with the same action key, or the same arguments |
 | `effects_before` | Nothing. What was there before the run is no effect of it. It shows that an effect which appears later is new. If a `task_id` is set, an old effect may be of an earlier run of the task: then the tool counts as not read back, unless the new effects alone are more than was asked for |
 | `effects_read` | `effects`, if the tool was not called again later. None if a tool that writes was called and not read. A tool with side effect `unknown` does not hide the others |
-| `fault_applied` | `faults`. If the referee does not know the fault yet, `faults` is None |
+| `shield_decision`, in guard mode | `shield_ms` is the time until the last `run` was stored, or all of the call if the Shield answered or refused. A `run` also gives `action_key` |
+| `fault_applied` | `faults`. If the referee does not know the fault yet, `faults` is None. The `effect_ids` of the event also say which call made an effect: the first one that the tool reported it to. A call with 0 `executions` made none |
+| `run_ended` | `unfired_faults` stay in the events. The run did not test them |
 | `model_usage` | `usage`, priced with the table that applied then. If any price is unknown, `usage` is None |
 
 The `Finding` of the referee is about one run. A `Check` is the same thing for evidence from many runs or from a tool test, and refers to stored records with an `EvidenceRef`.

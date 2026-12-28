@@ -11,10 +11,11 @@ import os
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent import futures
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
@@ -45,9 +46,21 @@ from plotarmor.schema import (
     ToolDef,
 )
 
+if TYPE_CHECKING:
+    from plotarmor.faults import FaultLayer
+
 logger = logging.getLogger("plotarmor")
 
 T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class _Running:
+    """A call that has not ended, and the thread that it is on."""
+
+    call_id: str
+    thread: int
+    done: futures.Future[None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +129,7 @@ class Run:
         definitions = tuple(tool.definition for tool in tools.values())
         self._defined = {tool.name: [tool] for tool in definitions}
         self._log = StoredRunLog(events, patience, _without_secrets(context, definitions), definitions)
+        self._running: dict[str, _Running] = {}
         self._call_ids: dict[str, str] = {}  # by the id that the model gave the call
         self._outer: Token[Run | None] | None = None
         self._state = "new"
@@ -130,9 +144,8 @@ class Run:
         if actions is not None:
             guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
             shield = guarded or Unprotected(self._log)
-        self._chain = Chain(
-            Recorder(self._log), shield, None if faults is None else _faults(faults, self._log)
-        )
+        self._faults = None if faults is None else _faults(faults, self._log)
+        self._chain = Chain(Recorder(self._log), shield, self._faults)
 
     @property
     def id(self) -> str:
@@ -146,6 +159,8 @@ class Run:
     def start(self) -> Self:
         if self._state != "new":
             raise RuntimeError(f"run {self.id} was already started. Make a new one with armor.run()")
+        if self._faults is not None:
+            self._faults.validate(list(self._tools.values()))
         self._state = "started"
         if self._parent is not None and self._parent._pid == os.getpid():
             self._parent._delegated(self.id, self.context.agent.name)
@@ -166,11 +181,28 @@ class Run:
         if self._state != "started":
             return
         outcome = RunOutcome(outcome)
+        held = self._close()
+        me = threading.get_ident()  # a call on this thread is a task that cannot go on before we return
+        futures.wait([call.done for call in held if call.thread != me], self._log.patience)
+        self._store_end(outcome, reason, held)
+
+    def _close(self) -> list[_Running]:
+        """No more calls belong to the run. Returns those that a planned fault held until now, and
+        that end now: their threads must not stay behind."""
         with self._read_lock:
             self._state = "ended"
         if self._outer is not None:
             _reset(_active, self._outer)
-        self._log.end(outcome, reason)
+        if self._faults is None:
+            return []
+        with self._read_lock:
+            held = [self._running[call_id] for call_id in self._faults.hanging if call_id in self._running]
+        self._faults.finish()
+        return held
+
+    def _store_end(self, outcome: RunOutcome, reason: str, held: list[_Running]) -> None:
+        unfired = () if self._faults is None else self._faults.report().unfired
+        self._log.end(outcome, reason, unfired, [call.call_id for call in held if not call.done.done()])
 
     async def __aenter__(self) -> Self:
         """Like `with`, and it also waits for an async `read_back`."""
@@ -193,7 +225,15 @@ class Run:
     ) -> None:
         if self._reader is not None:
             self._reader.cancel()
-        self.end(*_outcome(error))
+        if self._state != "started":
+            return
+        held = self._close()
+        try:
+            if held:
+                ends = [asyncio.wrap_future(call.done) for call in held]
+                await asyncio.wait(ends, timeout=self._log.patience)
+        finally:
+            self._store_end(*_outcome(error), held)
 
     def __enter__(self) -> Self:
         for name in self._to_read:
@@ -334,6 +374,21 @@ class Run:
         c = self.context
         return list(read_work(self._events_store, c.org_id, c.project_id, c.run_id))
 
+    # --- Faults of a test ---------------------------------------------------------------------------
+
+    def restart(self, tool: str) -> None:
+        """Start the process of a tool again after a planned crash. Until then each call to it fails.
+
+        Give the agent a way to call this, or call it yourself, as in the real system. Without such a
+        fault it does nothing, so a program can use it in every run."""
+        if self._faults is not None:
+            self._faults.restart(tool)
+
+    def renew_auth(self, tool: str) -> None:
+        """Renew the login of a tool after a planned expiry. The rest is as for `restart`."""
+        if self._faults is not None:
+            self._faults.renew_auth(tool)
+
     # --- Threads and sub-agents -------------------------------------------------------------------
 
     def bind(self, functions: T) -> T:
@@ -438,9 +493,16 @@ class OneCall:
     def __enter__(self) -> tuple[Run, Invocation]:
         # What the program said is about this call, and not about those that the tool makes itself.
         self._tokens = _call_id.set(self._call.call_id), _about.set(None)
+        if self._run._faults is not None:
+            running = _Running(self._call.call_id, threading.get_ident(), futures.Future())
+            with self._run._read_lock:
+                self._run._running[running.call_id] = running
         return self._run, self._call
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
+        if self._run._faults is not None:
+            with self._run._read_lock:
+                self._run._running.pop(self._call.call_id).done.set_result(None)
         _reset(_call_id, self._tokens[0])
         _reset(_about, self._tokens[1])
         if self._own:
@@ -486,7 +548,7 @@ def _shield(actions: ActionStore, log: StoredRunLog) -> Layer:
     return Shield(actions, log)
 
 
-def _faults(plan: FaultPlan, log: StoredRunLog) -> Layer:
+def _faults(plan: FaultPlan, log: StoredRunLog) -> FaultLayer:
     from plotarmor.faults import FaultLayer
 
     return FaultLayer(plan, log)

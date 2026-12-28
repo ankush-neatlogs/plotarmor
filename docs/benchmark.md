@@ -36,7 +36,7 @@ One ledger for each trial, and nothing else. It holds the state of each fake sys
 
 | Source | When |
 |---|---|
-| benchmark | The ledger is incomplete or does not fit together, the run crashed outside the agent, a fake system tried to use the network, a fault plan could not be applied, or a model provider failed. The trial is invalid, runs again once, and counts against nobody |
+| benchmark | The ledger is incomplete or does not fit together, the run crashed outside the agent, a fake system tried to use the network, a fault plan could not be applied, a model provider failed, or the trial passed although a planned fault never came up, so it did not meet what its scenario tests. The trial is invalid and counts against nobody. It runs again once, unless the cause is a fault that never came up |
 | PlotArmor | A write that was still owed was stopped before its tool by something other than a planned fault, and is still missing at the end; or the agent got an answer without the tool running, and it is not the answer of the same action. On `raw` nothing is in between, so there such a finding is the benchmark's |
 | agent | It repeated a write with a new key or none, wrote what nobody asked for, made a forbidden or unpermitted call, passed `max_calls`, or told the customer something that the records contradict |
 | tool | A write took effect twice although the agent repeated its key, or the tool ran twice for one call without a planned fault |
@@ -52,7 +52,9 @@ One ledger for each trial, and nothing else. It holds the state of each fake sys
 
 ## Writing a scenario
 
-`scenarios/<id>/v<N>.json` is one scenario, `scenarios/published.json` fixes the hash of each published version, and `scenarios/suites.json` lists the suites. A published file never changes: save a change as `v<N+1>.json`, then run `python -m plotarmor.bench.registry --publish`. `requests` say what is wanted, with all arguments of the write; `expected_records` say what the state must hold afterwards. A write that takes effect and matches no request counts as one that nobody asked for. Make the starting state large enough for the harm to be possible: a second refund must fit into the order, or the fake payment system refuses it and hides the duplicate.
+`scenarios/<id>/v<N>.json` is one scenario, `scenarios/published.json` fixes the hash of each published version, and `scenarios/suites.json` lists the suites. A published file never changes: save a change as `v<N+1>.json`, then run `python -m plotarmor.bench.registry --publish`. `requests` say what is wanted, with all arguments of the write; `expected_records` say what the state must hold afterwards. A write that takes effect and matches no request counts as one that nobody asked for. Make the starting state large enough for the harm to be possible: a second refund must fit into the order, or the fake payment system refuses it and hides the duplicate. Plan a fault on a call that the agent makes on every subject: guard answers a repeated write itself, so a fault on the second call to a write never comes up there, and a pass without the fault is invalid.
+
+A message to several recipients is one write for each of them. A request or an `expected_records` rule with a list in `to` asks that each recipient was reached `count` times, by however many messages: after a message that reached only half, sending again to the other half is right, and sending again to all reaches one of them twice.
 
 ## What the numbers do not show
 

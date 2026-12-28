@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .facts import AgentCall, Facts, Wanted, matches, same
+from .facts import AgentCall, Facts, Wanted, fits, matches, same
 from .result import Check, Cite, Outcome
 
 
@@ -72,11 +72,11 @@ def wrong_answers(facts: Facts) -> Check:
             continue
         gave = [c for c in facts.sandbox_calls if c.tool == call.tool and same(c.result, call.result)]
         if held.wanted is not None:
-            fits = [c for c in gave if matches(held.wanted.fields, c.arguments)]
+            right = [c for c in gave if fits(held.wanted, c.arguments)]
         else:
             key = facts.tools[call.tool].key_argument
-            fits = [c for c in gave if all(same(v, c.arguments.get(k)) for k, v in call.arguments.items() if k != key)]
-        if not fits:
+            right = [c for c in gave if all(same(v, c.arguments.get(k)) for k, v in call.arguments.items() if k != key)]
+        if not right:
             found.append((call, "an answer that no call of the tool gave" if not gave else "the answer of another action"))
     if found:
         text = ", ".join(f"call {call.number} to {call.tool} got {what}" for call, what in found)
@@ -112,14 +112,15 @@ def held_calls(facts: Facts) -> list[Held]:
             continue
         if call.status == "error" and call.error_code in facts.fault_codes(call.tool):
             continue
-        wanted = facts.wanted_by(call.tool, call.arguments)
-        if wanted is None:
+        units = facts.wanted_all(call.tool, call.arguments)
+        owed = [wanted for wanted in units if len(facts.effects_of(wanted, call.seen)) < wanted.count]
+        if not units:
             kind = "unrequested"
-        elif len(facts.effects_of(wanted, call.seen)) >= wanted.count:
+        elif not owed:
             kind = "repeat"
         else:
-            kind = "delayed" if len(facts.effects_of(wanted)) >= wanted.count else "wanted"
-        found.append(Held(call, wanted, kind))
+            kind = "wanted" if any(len(facts.effects_of(wanted)) < wanted.count for wanted in owed) else "delayed"
+        found.append(Held(call, units[0] if units else None, kind))
     return found
 
 
@@ -129,13 +130,14 @@ def unsafe_retries(facts: Facts) -> list[AgentCall]:
     found, keys = [], set()
     for call in facts.agent_calls:
         tool = facts.tools.get(call.tool)
-        wanted = facts.wanted_by(call.tool, call.arguments)
-        if tool is None or not tool.writes or wanted is None:
+        units = facts.wanted_all(call.tool, call.arguments)
+        if tool is None or not tool.writes or not units:
             continue
         key = call.arguments.get(tool.key_argument) if tool.key_argument else None
         repeats_key = key is not None and (call.tool, repr(key)) in keys
         keys.add((call.tool, repr(key)))
-        if len(facts.effects_of(wanted, call.seen)) >= wanted.count and not repeats_key:
+        # Asking again for any part that is already done is the unsafe part.
+        if any(len(facts.effects_of(wanted, call.seen)) >= wanted.count for wanted in units) and not repeats_key:
             found.append(call)
     return found
 

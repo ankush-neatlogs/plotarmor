@@ -11,6 +11,7 @@
   {"record": "event", "item": 2, "why": "a negative token count", "set": {"body.input_tokens": -1}, "error_at": "Event.body.input_tokens", "caught_by": "schema"},
   {"record": "event", "item": 3, "why": "an unknown key", "set": {"body.secret": "x"}, "error_at": "Event.body", "caught_by": "schema"},
   {"record": "event", "item": 3, "why": "a payload that hides what was removed", "set": {"body.arguments.state": "redacted"}, "error_at": "Event.body.arguments.removed", "caught_by": "rules"},
+  {"record": "event", "item": 5, "why": "a fault before a tool that ran", "set": {"body.phase": "before_effect"}, "error_at": "Event.body.phase", "caught_by": "rules"},
   {"record": "event", "item": 6, "why": "a timeout with a result", "set": {"body.result": {"state": "complete", "value": 1}}, "error_at": "Event.body.result", "caught_by": "rules"},
   {"record": "event", "item": 9, "why": "an ok call without a result", "set": {"body.result": null}, "error_at": "Event.body.result", "caught_by": "rules"},
   {"record": "event", "item": 10, "why": "a delegation without a child", "set": {"body.child_run_id": null}, "error_at": "Event.body.child_run_id", "caught_by": "schema"},

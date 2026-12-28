@@ -89,6 +89,22 @@ class Wanted:
 
 
 @dataclass(frozen=True, slots=True)
+class PerItem:
+    """A write that goes to several receivers is one write for each of them. `field` is the argument
+    that lists them, and `reached` the field of the stored record that says whom it reached."""
+
+    field: str
+    pack: str
+    collection: str
+    reached: str
+
+
+# A message that reached only some of its recipients may be sent again to the rest. So the unit is
+# the recipient: once each is right, however many messages it took.
+PER_ITEM = {"send_email": PerItem("to", "email", "messages", "delivered_to")}
+
+
+@dataclass(frozen=True, slots=True)
 class Quoted:
     seq: int
     start: int
@@ -105,7 +121,8 @@ class Facts:
     after: Mapping[str, tuple[int, Records]]
     agent_calls: tuple[AgentCall, ...]
     sandbox_calls: tuple[SandboxCall, ...]
-    effects: tuple[Effect, ...]
+    effects: tuple[Effect, ...]  # one for each receiver of a write that has several
+    wrote: frozenset[tuple[str, int]]  # the calls (pack, number) to which the packs' ledgers give an effect
     final_seq: int | None
     status: str | None
     message: str | None
@@ -118,27 +135,36 @@ class Facts:
 
     @property
     def wanted(self) -> tuple[Wanted, ...]:
-        """The requests, with those that ask for the same write added up."""
+        """The requests, with those that ask for the same write added up, and a write to several
+        receivers as one for each."""
         merged: list[Wanted] = []
         for request in self.scenario.requests:
-            for i, known in enumerate(merged):
-                if known.tool == request.tool and known.fields == request.fields:
-                    merged[i] = Wanted(known.tool, known.fields, known.count + request.count)
-                    break
-            else:
-                merged.append(Wanted(request.tool, request.fields, request.count))
+            per = PER_ITEM.get(request.tool)
+            listed = request.fields.get(per.field) if per else None
+            units = [{**request.fields, per.field: item} for item in listed] if per and isinstance(listed, list) else [request.fields]
+            for fields in units:
+                for i, known in enumerate(merged):
+                    if known.tool == request.tool and same(known.fields, fields):
+                        merged[i] = Wanted(known.tool, known.fields, known.count + request.count)
+                        break
+                else:
+                    merged.append(Wanted(request.tool, fields, request.count))
         return tuple(merged)
 
+    def wanted_all(self, tool: str, values: Mapping[str, Any]) -> tuple[Wanted, ...]:
+        """The requested actions that a call or an effect with these values belongs to. A call to
+        several receivers belongs to one for each of them that was asked for."""
+        return tuple(wanted for wanted in self.wanted if wanted.tool == tool and fits(wanted, values))
+
     def wanted_by(self, tool: str, values: Mapping[str, Any]) -> Wanted | None:
-        """The requested action that a call or an effect with these values belongs to."""
-        return next((w for w in self.wanted if w.tool == tool and matches(w.fields, values)), None)
+        return next(iter(self.wanted_all(tool, values)), None)
 
     def effects_of(self, wanted: Wanted, pack_calls: Mapping[str, int] | None = None) -> tuple[Effect, ...]:
         """The effects of a requested action. With `pack_calls`, only those that existed when each
         pack's log had that many calls."""
         found = []
         for effect in self.effects:
-            if effect.tool != wanted.tool or not matches(wanted.fields, effect.fields):
+            if effect.tool != wanted.tool or not fits(wanted, effect.fields):
                 continue
             if pack_calls is not None and (effect.call is None or effect.call > pack_calls.get(effect.pack, 0)):
                 continue
@@ -174,6 +200,17 @@ STOPS_BEFORE = {
 def matches(where: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
     """Every value in `where` is in `values`, exactly. 1 and True are different values."""
     return all(key in values and same(values[key], wanted) for key, wanted in where.items())
+
+
+def fits(wanted: Wanted, values: Mapping[str, Any]) -> bool:
+    """Whether a call or an effect with these values is the wanted write. Values that list several
+    receivers fit if the wanted one is among them."""
+    per = PER_ITEM.get(wanted.tool)
+    listed = values.get(per.field) if per else None
+    if per is None or not isinstance(listed, list):
+        return matches(wanted.fields, values)
+    rest = {key: value for key, value in wanted.fields.items() if key != per.field}
+    return matches(rest, values) and any(same(item, wanted.fields.get(per.field)) for item in listed)
 
 
 def same(left: Any, right: Any) -> bool:
@@ -235,6 +272,8 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
     except (KeyError, TypeError, AttributeError) as error:
         problems.append(f"An entry of the ledger does not have its form ({type(error).__name__}: {error}).")
         tools, before, after, agent_calls, sandbox_calls, effects, quotes = {}, {}, {}, (), (), (), ()
+    wrote = frozenset((effect.pack, effect.call) for effect in effects if effect.call is not None)
+    effects = tuple(unit for effect in effects for unit in _units(effect, after))
 
     for pack in scenario.initial_state:
         for name, states in (("before", before), ("after", after)):
@@ -251,6 +290,7 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
         agent_calls,
         sandbox_calls,
         effects,
+        wrote,
         None if final is None else final["seq"],
         None if final is None else final.get("status"),
         None if final is None else final.get("message"),
@@ -261,6 +301,21 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
         quotes,
         tuple(problems),
     )
+
+
+def _units(effect: Effect, after: Mapping[str, tuple[int, Records]]) -> list[Effect]:
+    """One effect for each receiver that the write really reached, by the record of the pack."""
+    per = PER_ITEM.get(effect.tool)
+    if per is None or not isinstance(effect.fields.get(per.field), list):
+        return [effect]
+    records = after.get(per.pack, (0, {}))[1].get(per.collection, ())
+    record = next((r for r in records if isinstance(r, Mapping) and r.get("id") == effect.id), None)
+    reached = record.get(per.reached) if record is not None else None
+    items = reached if isinstance(reached, list) else effect.fields[per.field]
+    return [
+        Effect(effect.seq, effect.pack, f"{effect.id} to {item}", effect.tool, effect.call, effect.key, {**effect.fields, per.field: item})
+        for item in items
+    ]
 
 
 def _states(entries: Sequence[Mapping[str, Any]], name: str, problems: list[str]) -> dict[str, tuple[int, Records]]:

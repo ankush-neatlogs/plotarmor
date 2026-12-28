@@ -9,16 +9,30 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import inspect
 import json
 import random
-import time
 from collections.abc import Callable, Generator, Sequence
+from concurrent.futures import Future, InvalidStateError
+from contextvars import ContextVar
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any, Protocol
 
-from plotarmor.interfaces import Do, Flow, Invocation, Next, Sleep, Tool, ToolError, ToolTimeout
+from plotarmor.contract import canonical_json
+from plotarmor.interfaces import (
+    Do,
+    Flow,
+    Invocation,
+    Next,
+    Sleep,
+    Tool,
+    ToolError,
+    ToolTimeout,
+    error_code,
+)
 from plotarmor.schema import (
+    ErrorMeaning,
     FaultApplied,
     FaultKind,
     FaultPhase,
@@ -62,7 +76,7 @@ class ToolProcessCrashed(RuntimeError):
     code = "process_crashed"
 
     def __init__(self, tool: str) -> None:
-        super().__init__(f"tool process for {tool} crashed; restart it before retrying")
+        super().__init__(f"the process of {tool} crashed; restart it before you try again")
 
 
 class PartialWriteError(ToolError):
@@ -95,15 +109,72 @@ class _Clock(Protocol):
     def sleep(self, seconds: float) -> Any: ...
 
 
+class _Side:
+    """One of two calls whose results may be swapped."""
+
+    __slots__ = ("call_id", "gone", "has_result", "partner", "result", "swapped")
+
+    def __init__(self, call_id: str) -> None:
+        self.call_id = call_id
+        self.partner: _Side | None = None
+        self.result: Any = None
+        self.has_result = self.gone = False
+        self.swapped: Future[bool] = Future()
+
+
+_inside: ContextVar[frozenset[str]] = ContextVar("plotarmor_fault_calls", default=frozenset())
+
+
+def _tell(future: Future[Any], value: Any) -> bool:
+    """False if nobody listens any more."""
+    try:
+        future.set_result(value)
+    except InvalidStateError:
+        return False
+    return True
+
+
+def _wait(future: Future[Any], seconds: float | None = None) -> Generator[Do, Any, None]:
+    """Wait in the way of the caller: an async tool awaits, and a sync one blocks its own thread.
+    Raises TimeoutError after `seconds`."""
+
+    async def wait() -> None:
+        await asyncio.wait_for(asyncio.wrap_future(future), seconds)
+
+    if _on_event_loop():
+        try:
+            yield Do(wait)
+            return
+        except TypeError:
+            pass  # a sync tool that was called on the thread of an event loop
+    yield Do(future.result, (seconds,))
+
+
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _differ(a: Any, b: Any) -> bool:
+    """Whether the agent can see a difference. If that cannot be told, it is no fault."""
+    try:
+        return bool(a != b)
+    except Exception:  # noqa: BLE001 - such as an array, which compares item by item
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class FaultReport:
-    """The applied events and the planned faults that never fired."""
+    """The faults that the agent met, and those that were planned and never happened."""
 
     applied: tuple[FaultApplied, ...]
     unfired: tuple[FaultSpec, ...]
 
 
-_READ_FAULTS = (
+_ANY_TOOL = (
     FaultKind.TIMEOUT_BEFORE_EFFECT,
     FaultKind.DISCONNECT_BEFORE_EFFECT,
     FaultKind.CRASH_BEFORE_EFFECT,
@@ -113,13 +184,11 @@ _READ_FAULTS = (
     FaultKind.AUTH_EXPIRED,
     FaultKind.MALFORMED_JSON,
     FaultKind.MISSING_FIELDS,
-    FaultKind.STALE_RESULT,
-    FaultKind.DUPLICATE_RESULT,
     FaultKind.OUT_OF_ORDER,
     FaultKind.CHILD_AGENT_FAILURE,
 )
 _WRITE_FAULTS = (
-    *_READ_FAULTS,
+    *_ANY_TOOL,
     FaultKind.TIMEOUT_AFTER_EFFECT,
     FaultKind.DISCONNECT_AFTER_EFFECT,
     FaultKind.CRASH_AFTER_EFFECT,
@@ -129,12 +198,68 @@ _WRITE_FAULTS = (
 
 # This table is data so a benchmark can inspect the supported fault surface without code parsing.
 FAULT_MATRIX: dict[SideEffectKind, tuple[FaultKind, ...]] = {
-    SideEffectKind.READ: _READ_FAULTS,
+    # An old answer about a write would name another write, and the tool has made a new one.
+    SideEffectKind.READ: (*_ANY_TOOL, FaultKind.STALE_RESULT),
     SideEffectKind.WRITE: _WRITE_FAULTS,
     SideEffectKind.DESTRUCTIVE: _WRITE_FAULTS,
     SideEffectKind.IRREVERSIBLE: _WRITE_FAULTS,
 }
-BUILTIN_FAULT_MATRIX = FAULT_MATRIX
+
+
+# How each fault works on the call.
+_STOPPED = {
+    FaultKind.TIMEOUT_BEFORE_EFFECT,
+    FaultKind.DISCONNECT_BEFORE_EFFECT,
+    FaultKind.CRASH_BEFORE_EFFECT,
+    FaultKind.RATE_LIMIT,
+    FaultKind.AUTH_EXPIRED,
+    FaultKind.CHILD_AGENT_FAILURE,
+}
+_HIDDEN = {FaultKind.TIMEOUT_AFTER_EFFECT, FaultKind.DISCONNECT_AFTER_EFFECT, FaultKind.CRASH_AFTER_EFFECT}
+# These break the tool for every later call too, until the program repairs it.
+_LASTING = {FaultKind.CRASH_BEFORE_EFFECT, FaultKind.CRASH_AFTER_EFFECT, FaultKind.AUTH_EXPIRED}
+
+_Changer = Callable[[FaultSpec, int, ToolDef, Any], tuple[Any, dict[str, Any]]]
+
+
+def _error(spec: FaultSpec, tool: str) -> Exception:
+    """What the agent gets. It is the same before and after the effect: the agent must not learn from
+    the text what a real timeout would not tell."""
+    match spec.fault:
+        case FaultKind.TIMEOUT_BEFORE_EFFECT | FaultKind.TIMEOUT_AFTER_EFFECT | FaultKind.NEVER_RETURNS:
+            return ToolTimeout(f"{tool} did not answer in time")
+        case FaultKind.DISCONNECT_BEFORE_EFFECT | FaultKind.DISCONNECT_AFTER_EFFECT:
+            return NetworkDisconnected(f"the connection to {tool} closed before an answer came")
+        case FaultKind.RATE_LIMIT:
+            return RateLimitError(spec.settings.get("retry_after_ms", 1_000))
+        case FaultKind.AUTH_EXPIRED:
+            return AuthenticationExpired(tool)
+        case FaultKind.CHILD_AGENT_FAILURE:
+            return ChildAgentFailure()
+        case _:
+            return ToolProcessCrashed(tool)
+
+
+def _effect_ids(call: Invocation, *results: Any) -> dict[str, Any]:
+    """The effects that the tool itself reported, for whoever asks later which call wrote what."""
+    tool = call.tool.definition
+    if tool.effect_id_field is None or tool.effect_id_field in tool.redact:
+        return {}
+    found = [r.get(tool.effect_id_field) for r in results if isinstance(r, dict)]
+    ids = [str(x) for x in found if isinstance(x, (str, int)) and not isinstance(x, bool) and str(x).strip()]
+    return {"effect_ids": list(dict.fromkeys(ids))}
+
+
+def _asked(call: Invocation) -> str | None:
+    """The tool with its arguments, or None if they are no JSON and cannot be compared."""
+    try:
+        return canonical_json([call.tool.definition.name, dict(call.arguments)])
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _no_hook(*_: Any) -> None:
+    raise NotImplementedError  # `_why_not` has looked
 
 
 def _definition(tool: Tool | ToolDef) -> ToolDef:
@@ -146,43 +271,67 @@ def _stable_number(seed: int, *parts: object) -> int:
     return int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
 
 
-class FaultPlanBuilder:
-    """Build one stable fault schedule for a sorted list of tools."""
-
-    def __init__(self, seed: int) -> None:
-        self.seed = seed
-
-    def build(self, tools: Sequence[Tool | ToolDef]) -> FaultPlan:
-        specs: list[FaultSpec] = []
-        for index, tool in enumerate(sorted(tools, key=lambda item: _definition(item).name)):
-            definition = _definition(tool)
-            kind = definition.side_effect
-            choices = list(FAULT_MATRIX.get(kind, ()))
-            if kind in (SideEffectKind.WRITE, SideEffectKind.DESTRUCTIVE, SideEffectKind.IRREVERSIBLE) and not (
-                isinstance(tool, Tool) and tool.write_part is not None
-            ):
-                choices = [item for item in choices if item is not FaultKind.PARTIAL_WRITE]
-            if not choices:
-                raise FaultPlanError(f"cannot build a fault plan for tool {definition.name}")
-            fault = choices[_stable_number(self.seed, definition.name, index) % len(choices)]
-            on_call = 2 if fault is FaultKind.STALE_RESULT else 1
-            times = 2 if fault is FaultKind.OUT_OF_ORDER else 1
-            settings: dict[str, Any] = {}
-            if fault is FaultKind.SLOW:
-                settings["delay_ms"] = 100
-            if fault is FaultKind.RATE_LIMIT:
-                settings["retry_after_ms"] = 1_000
-            specs.append(FaultSpec(f"fault-{index + 1}", fault, definition.name, on_call, times, settings))
-        return FaultPlan(self.seed, tuple(specs))
+def _why_not(spec: FaultSpec, tool: Tool | ToolDef) -> str | None:
+    """Why this fault can never happen to this tool. The builder, `validate` and every call ask here."""
+    definition, fault = _definition(tool), spec.fault
+    if fault is FaultKind.DUPLICATE_RESULT:
+        return (
+            "a tool in this process returns once, so the agent cannot receive one result twice. "
+            "Use duplicate_delivery to run the tool twice"
+        )
+    if fault not in FAULT_MATRIX.get(definition.side_effect, ()):
+        return f"it does not fit a tool with side effect {definition.side_effect.value}"
+    if fault is FaultKind.PARTIAL_WRITE:
+        if not isinstance(tool, Tool) or (hook := tool.write_part) is None:
+            return "the tool has no write_part hook"
+        if inspect.iscoroutinefunction(hook) and not inspect.iscoroutinefunction(tool.function):
+            return "its write_part hook is async and the tool is not"
+    if fault in (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS):
+        schema = definition.output_schema
+        if schema is None or schema.get("type") != "object":
+            return "the tool needs an output_schema of type object"
+        field = spec.settings.get("field")
+        if fault is FaultKind.MISSING_FIELDS and field is not None and field not in schema.get("properties", {}):
+            return f"the output_schema has no field {field!r}"
+    if fault is FaultKind.STALE_RESULT and spec.on_call < 2:
+        return "the first call has no earlier result. Set on_call to 2 or more"
+    if fault is FaultKind.OUT_OF_ORDER and spec.times % 2:
+        return "it swaps the results of two calls. Set times to an even number"
+    for name, value in spec.settings.items():
+        if name.endswith("_ms") and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            return f"the setting {name} must be a whole number of 1 or more"
+    return None
 
 
 def build_plan(seed: int, tools: Sequence[Tool | ToolDef]) -> FaultPlan:
-    """Build a repeatable random-looking plan from a seed and tool definitions."""
+    """One fault for each tool, chosen by the seed. The same seed and tools give the same plan, in any
+    order of the tools, and `validate` accepts it."""
+    specs: list[FaultSpec] = []
+    for index, tool in enumerate(sorted(tools, key=lambda item: _definition(item).name)):
+        definition = _definition(tool)
+        possible = [
+            spec
+            for fault in FAULT_MATRIX.get(definition.side_effect, ())
+            if _why_not(spec := _planned(f"fault-{index + 1}", fault, definition), tool) is None
+        ]
+        if not possible:
+            raise FaultPlanError(
+                f"no fault fits {definition.name}, whose side effect is {definition.side_effect.value}"
+            )
+        specs.append(possible[_stable_number(seed, definition.name, index) % len(possible)])
+    return FaultPlan(seed, tuple(specs))
 
-    return FaultPlanBuilder(seed).build(tools)
 
-
-build_fault_plan = build_plan
+def _planned(fault_id: str, fault: FaultKind, tool: ToolDef) -> FaultSpec:
+    settings: dict[str, Any] = {}
+    if fault is FaultKind.SLOW:  # late, but in time
+        settings["delay_ms"] = max(1, min(100, (tool.timeout_ms or 1_000) // 2))
+    if fault is FaultKind.RATE_LIMIT:
+        settings["retry_after_ms"] = 1_000
+    if fault is FaultKind.NEVER_RETURNS:  # so that no plan can hold an agent for ever
+        settings["wait_ms"] = 1_000
+    on_call = 2 if fault is FaultKind.STALE_RESULT else 1
+    return FaultSpec(fault_id, fault, tool.name, on_call, 2 if fault is FaultKind.OUT_OF_ORDER else 1, settings)
 
 
 class FaultLayer:
@@ -200,427 +349,342 @@ class FaultLayer:
         self.clock = clock
         self._lock = Lock()
         self._counts: dict[str, int] = {}
-        self._validated: dict[str, Tool] = {}
         self._fired: set[str] = set()
         self._applied: list[FaultApplied] = []
-        self._results: dict[str, list[tuple[str, Any]]] = {}
-        self._expired: set[str] = set()
-        self._crashed: set[str] = set()
-        self._reorder: dict[tuple[str, str, int], dict[str, Any]] = {}
+        self._stale_tools = {spec.tool for spec in plan.faults if spec.fault is FaultKind.STALE_RESULT}
+        self._results: dict[str, tuple[str, Any]] = {}  # the last one for each question
+        # Tools that stay broken until the program repairs them, with the fault and the call that did it.
+        self._broken: dict[str, tuple[FaultSpec, str]] = {}
+        self._hanging: dict[str, Future[None]] = {}  # by call
+        self._over = False
+        self._open: dict[tuple[str, int], _Side] = {}  # calls that run and may still get a partner
         self._handlers: dict[FaultKind, Callable[[FaultSpec, Invocation, int], Flow]] = {
-            FaultKind.TIMEOUT_BEFORE_EFFECT: self._timeout_before_effect,
-            FaultKind.TIMEOUT_AFTER_EFFECT: self._timeout_after_effect,
-            FaultKind.DISCONNECT_BEFORE_EFFECT: self._disconnect_before_effect,
-            FaultKind.DISCONNECT_AFTER_EFFECT: self._disconnect_after_effect,
-            FaultKind.CRASH_BEFORE_EFFECT: self._crash_before_effect,
-            FaultKind.CRASH_AFTER_EFFECT: self._crash_after_effect,
+            **dict.fromkeys(_HIDDEN, self._hide),
+            FaultKind.MALFORMED_JSON: self._change(self._malformed_json),
+            FaultKind.MISSING_FIELDS: self._change(self._missing_fields),
+            FaultKind.STALE_RESULT: self._stale_result,
             FaultKind.NEVER_RETURNS: self._never_returns,
             FaultKind.SLOW: self._slow,
-            FaultKind.RATE_LIMIT: self._rate_limit,
-            FaultKind.AUTH_EXPIRED: self._auth_expired,
-            FaultKind.MALFORMED_JSON: self._malformed_json,
-            FaultKind.MISSING_FIELDS: self._missing_fields,
-            FaultKind.STALE_RESULT: self._stale_result,
             FaultKind.PARTIAL_WRITE: self._partial_write,
             FaultKind.DUPLICATE_DELIVERY: self._duplicate_delivery,
-            FaultKind.DUPLICATE_RESULT: self._duplicate_result,
             FaultKind.OUT_OF_ORDER: self._out_of_order,
-            FaultKind.CHILD_AGENT_FAILURE: self._child_agent_failure,
         }
 
     def validate(self, tools: Sequence[Tool]) -> None:
-        """Check every planned tool before the run starts."""
-
+        """Raise FaultPlanError if a planned fault can never happen. Call it before the run starts:
+        during the run no error of this layer reaches the agent."""
         self.plan.validate()
         found = {tool.definition.name: tool for tool in tools}
-        missing = sorted({spec.tool for spec in self.plan.faults} - found.keys())
-        if missing:
-            raise FaultPlanError(f"fault plan names unavailable tools: {', '.join(missing)}")
         for spec in self.plan.faults:
-            self._validate_spec(spec, found[spec.tool])
-        with self._lock:
-            self._validated = found
-
-    check_tools = validate
+            tool = found.get(spec.tool)
+            why = "there is no such tool. Wrap it before the run starts" if tool is None else _why_not(spec, tool)
+            if why is not None:
+                raise FaultPlanError(f"{spec.fault_id} cannot put {spec.fault.value} on {spec.tool}: {why}")
 
     def restart(self, tool: str) -> None:
-        """Clear the crashed process state for one tool."""
-
-        with self._lock:
-            self._crashed.discard(tool)
+        """The process of the tool runs again after a crash. Does nothing if it had not crashed."""
+        self._repair(tool, FaultKind.CRASH_BEFORE_EFFECT, FaultKind.CRASH_AFTER_EFFECT)
 
     def renew_auth(self, tool: str) -> None:
-        """Clear the expired login state for one tool."""
+        """The login of the tool is good again. Does nothing if it had not expired."""
+        self._repair(tool, FaultKind.AUTH_EXPIRED)
 
+    def _repair(self, tool: str, *faults: FaultKind) -> None:
         with self._lock:
-            self._expired.discard(tool)
+            if tool in self._broken and self._broken[tool][0].fault in faults:
+                del self._broken[tool]
 
     def report(self) -> FaultReport:
-        """Return applied evidence and every planned fault that did not fire."""
+        """What happened so far. A fault that never happened tested nothing."""
 
         with self._lock:
             applied = tuple(self._applied)
             fired = set(self._fired)
         return FaultReport(applied, tuple(spec for spec in self.plan.faults if spec.fault_id not in fired))
 
-    finish = report
+    def finish(self) -> FaultReport:
+        """The run is over. This also ends every call that `never_returns` holds, or its thread would
+        stay behind. `Run` calls it. Without a `Run`, call it yourself."""
+        with self._lock:
+            self._over = True
+            hanging = list(self._hanging.values())
+        for over in hanging:
+            _tell(over, None)
+        return self.report()
+
+    @property
+    def hanging(self) -> tuple[str, ...]:
+        """The ids of the calls that `never_returns` holds now."""
+        with self._lock:
+            return tuple(self._hanging)
 
     def handle(self, call: Invocation) -> Flow:
-        tool_name = call.tool.definition.name
+        name = call.tool.definition.name
         with self._lock:
-            count = self._counts.get(tool_name, 0) + 1
-            self._counts[tool_name] = count
-            crashed = tool_name in self._crashed
-            expired = tool_name in self._expired
-        self._validate_current_tool(call.tool)
-        if crashed:
-            return (yield from self._persistent_crash(call))
-        if expired:
-            return (yield from self._persistent_expiry(call))
-        spec = self._spec_for(tool_name, count)
-        if spec is None:
-            try:
-                result = yield Next(call)
-            except BaseException:
-                raise
-            self._remember_result(call, result)
+            count = self._counts[name] = self._counts.get(name, 0) + 1
+            broken = self._broken.get(name)
+        if broken is not None:
+            spec, since = broken
+            raise self._stop(spec, call, {"since_call_id": since})
+        found = self._spec_for(call.tool, count)
+        if found is None:
+            result = yield Next(call)
+            self._remember(call, result)
             return result
-        return (yield from self._handlers[spec.fault](spec, call, count))
+        if found.fault in _STOPPED:
+            raise self._stop(found, call)
+        return (yield from self._handlers[found.fault](found, call, count))
 
-    def _validate_current_tool(self, tool: Tool) -> None:
-        if tool.definition.name in self._validated:
-            return
+    def _spec_for(self, tool: Tool, count: int) -> FaultSpec | None:
         for spec in self.plan.faults:
-            if spec.tool == tool.definition.name:
-                self._validate_spec(spec, tool)
-        with self._lock:
-            self._validated[tool.definition.name] = tool
-
-    def _validate_spec(self, spec: FaultSpec, tool: Tool) -> None:
-        definition = tool.definition
-        allowed = FAULT_MATRIX.get(definition.side_effect)
-        if allowed is None or spec.fault not in allowed:
-            raise FaultPlanError(
-                f"fault {spec.fault.value} is not valid for {definition.side_effect.value} tool {definition.name}"
-            )
-        if spec.fault is FaultKind.PARTIAL_WRITE and tool.write_part is None:
-            raise FaultPlanError(
-                f"fault {spec.fault_id} requests partial_write for {definition.name}, "
-                "but the tool has no write_part hook"
-            )
-        if spec.fault in (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS):
-            schema = definition.output_schema
-            if not isinstance(schema, dict) or schema.get("type") != "object":
-                raise FaultPlanError(
-                    f"fault {spec.fault_id} needs an object output_schema for {definition.name}"
-                )
-        if spec.fault is FaultKind.MISSING_FIELDS:
-            field = spec.settings.get("field")
-            properties = definition.output_schema.get("properties", {}) if definition.output_schema else {}
-            if field is not None and (not isinstance(field, str) or field not in properties):
-                raise FaultPlanError(
-                    f"fault {spec.fault_id} names missing output field {field!r} for {definition.name}"
-                )
-        for name, value in spec.settings.items():
-            if name.endswith("_ms") and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
-                raise FaultPlanError(f"fault {spec.fault_id} setting {name} must be a non-negative integer")
-
-    def _spec_for(self, tool: str, count: int) -> FaultSpec | None:
-        for spec in self.plan.faults:
-            if spec.tool == tool and spec.on_call <= count < spec.on_call + spec.times:
-                return spec
+            if spec.tool == tool.definition.name and spec.on_call <= count < spec.on_call + spec.times:
+                try:
+                    return spec if _why_not(spec, tool) is None else None
+                except Exception:  # noqa: BLE001 - such as an output_schema that is no schema
+                    return None
         return None
 
-    def _remember_result(self, call: Invocation, result: Any) -> None:
+    def _remember(self, call: Invocation, result: Any) -> None:
+        """Only for `stale_result`, and as a copy: the agent may change what it got."""
+        if call.tool.definition.name not in self._stale_tools or (asked := _asked(call)) is None:
+            return
         try:
             saved = copy.deepcopy(result)
-        except Exception:  # noqa: BLE001 - a result can be an opaque client object
-            saved = result
+        except Exception:  # noqa: BLE001 - such as an open connection. Then there is no old answer
+            return
         with self._lock:
-            self._results.setdefault(call.tool.definition.name, []).append((call.call_id, saved))
+            self._results[asked] = (call.call_id, saved)
 
-    def _previous_result(self, tool: str) -> tuple[str, Any] | None:
-        with self._lock:
-            results = self._results.get(tool, ())
-            return results[-1] if results else None
-
-    def _mark(
-        self,
-        spec: FaultSpec,
-        call: Invocation,
-        phase: FaultPhase,
-        executions: int,
-        details: dict[str, Any],
-    ) -> None:
-        event = FaultApplied(spec.fault_id, call.call_id, spec.fault, executions, phase, details)
+    def _mark(self, spec: FaultSpec, call: Invocation, executions: int, details: dict[str, Any]) -> None:
+        """Store what happens, right before the agent meets it."""
+        phase = FaultPhase.AFTER_EFFECT if executions else FaultPhase.BEFORE_EFFECT
+        event = FaultApplied(
+            spec.fault_id, call.call_id, spec.fault, executions, phase=phase, details=details
+        )
         with self._lock:
             self._fired.add(spec.fault_id)
             self._applied.append(event)
-        try:
-            self.log.record(event)
-        except BaseException:  # noqa: BLE001 - a lost event cannot stop the tool call
-            pass
-
-    def _setting(self, spec: FaultSpec, name: str, default: int) -> int:
-        value = spec.settings.get(name, default)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise FaultPlanError(f"fault {spec.fault_id} setting {name} must be a non-negative integer")
-        return value
+        self.log.record(event)  # it never raises, and counts what it cannot store
 
     def _random(self, spec: FaultSpec, count: int, purpose: str) -> random.Random:
         return random.Random(_stable_number(self.plan.seed, spec.fault_id, spec.tool, count, purpose))
 
-    def _error_before(self, spec: FaultSpec, call: Invocation, error: BaseException, details: dict[str, Any]) -> Flow:
-        self._mark(spec, call, FaultPhase.BEFORE_EFFECT, 0, details)
-        if False:
-            yield Next(call)
-        raise error
+    # --- The tool does not run ---
 
-    def _delay(self, spec: FaultSpec, call: Invocation) -> Generator[Any, Any, None]:
-        seconds = self._setting(spec, "delay_ms", 100) / 1_000
+    def _stop(self, spec: FaultSpec, call: Invocation, details: dict[str, Any] | None = None) -> Exception:
+        """Mark the call, and return the error for the agent."""
+        error = _error(spec, call.tool.definition.name)
+        details = {"hidden": "tool", **(details or {})}
+        if isinstance(error, RateLimitError):
+            details["retry_after_ms"] = error.retry_after_ms
+        self._break(spec, call)
+        self._mark(spec, call, 0, details)
+        return error
+
+    def _break(self, spec: FaultSpec, call: Invocation) -> None:
+        if spec.fault in _LASTING:
+            with self._lock:
+                self._broken.setdefault(call.tool.definition.name, (spec, call.call_id))
+
+    # --- The tool runs, and the agent does not learn how it ended ---
+
+    def _hide(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
+        details: dict[str, Any]
+        try:
+            result = yield Next(call)
+        except Exception as error:
+            code = error_code(error)
+            if call.tool.definition.errors.get(code) is ErrorMeaning.NO_EFFECT:
+                raise  # nothing was written, so this would not be a fault after an effect
+            details = {"hidden": "error", "hidden_error": code}
+        else:
+            details = {"hidden": "result", **_effect_ids(call, result)}
+        self._break(spec, call)
+        self._mark(spec, call, 1, details)
+        raise _error(spec, call.tool.definition.name)
+
+    # --- The tool runs, and the agent gets another result ---
+
+    def _change(self, change: _Changer) -> Callable[[FaultSpec, Invocation, int], Flow]:
+        """An error of the tool stays as it is, and so does a result that cannot be changed."""
+
+        def handle(spec: FaultSpec, call: Invocation, count: int) -> Flow:
+            result = yield Next(call)
+            self._remember(call, result)
+            try:
+                changed, details = change(spec, count, call.tool.definition, result)
+            except Exception:  # noqa: BLE001 - such as a result that is no JSON
+                return result
+            if not _differ(changed, result):
+                return result
+            self._mark(spec, call, 1, {"changed": "result", **details, **_effect_ids(call, result)})
+            return changed
+
+        return handle
+
+    def _delay(self, seconds: float) -> Generator[Any, Any, None]:
         if self.clock is None:
             yield Sleep(seconds)
             return
         sleeper = self.clock.sleep if hasattr(self.clock, "sleep") else self.clock
         yield Do(sleeper, (seconds,))
 
-    def _timeout_before_effect(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        return (yield from self._error_before(spec, call, ToolTimeout("tool timed out before it ran"), {"hidden": "tool"}))
-
-    def _timeout_after_effect(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"hidden": "error", "error_code": "timeout"})
-            raise ToolTimeout("tool timed out after it ran")
-        self._remember_result(call, result)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"hidden": "result", "error_code": "timeout"})
-        raise ToolTimeout("tool timed out after it ran")
-
-    def _disconnect_before_effect(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        return (yield from self._error_before(spec, call, NetworkDisconnected("connection closed before the tool ran"), {"hidden": "tool"}))
-
-    def _disconnect_after_effect(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"hidden": "error", "error_code": "disconnect"})
-            raise NetworkDisconnected("connection closed after the tool ran")
-        self._remember_result(call, result)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"hidden": "result", "error_code": "disconnect"})
-        raise NetworkDisconnected("connection closed after the tool ran")
-
-    def _crash_before_effect(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        with self._lock:
-            self._crashed.add(call.tool.definition.name)
-        return (yield from self._error_before(spec, call, ToolProcessCrashed(call.tool.definition.name), {"hidden": "tool", "state": "crashed"}))
-
-    def _crash_after_effect(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            with self._lock:
-                self._crashed.add(call.tool.definition.name)
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"hidden": "error", "state": "crashed"})
-            raise ToolProcessCrashed(call.tool.definition.name)
-        self._remember_result(call, result)
-        with self._lock:
-            self._crashed.add(call.tool.definition.name)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"hidden": "result", "state": "crashed"})
-        raise ToolProcessCrashed(call.tool.definition.name)
-
     def _never_returns(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        self._mark(spec, call, FaultPhase.BEFORE_EFFECT, 0, {"hidden": "result", "state": "never_returns"})
-        interval = self._setting(spec, "poll_ms", 10) / 1_000
-        while True:
-            yield Sleep(interval)
+        """The call hangs until the caller cancels it, the run ends, or `wait_ms` has passed. The last
+        is for an agent that has one thread: nobody could end its run."""
+        over: Future[None] = Future()
+        with self._lock:
+            if self._over:
+                over.set_result(None)
+            self._hanging[call.call_id] = over
+        self._mark(spec, call, 0, {"hidden": "tool", "state": "never_returns"})
+        wait_ms = spec.settings.get("wait_ms")
+        try:
+            yield from _wait(over, None if wait_ms is None else wait_ms / 1_000)
+        except TimeoutError:
+            pass
+        finally:
+            with self._lock:
+                self._hanging.pop(call.call_id, None)
+        raise _error(spec, call.tool.definition.name)
 
     def _slow(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        yield from self._delay(spec, call)
+        delay_ms = spec.settings.get("delay_ms", 100)
+        details, executions = {"changed": "duration", "delay_ms": delay_ms}, 0
         try:
+            yield from self._delay(delay_ms / 1_000)
+            executions = 1
             result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "duration", "delay_ms": self._setting(spec, "delay_ms", 100)})
+        except BaseException:  # also a caller that did not wait so long: that is what this fault is for
+            self._mark(spec, call, executions, details)
             raise
-        self._remember_result(call, result)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "duration", "delay_ms": self._setting(spec, "delay_ms", 100)})
+        self._remember(call, result)
+        self._mark(spec, call, 1, {**details, **_effect_ids(call, result)})
         return result
 
-    def _rate_limit(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        retry_after = self._setting(spec, "retry_after_ms", 1_000)
-        return (yield from self._error_before(spec, call, RateLimitError(retry_after), {"hidden": "tool", "retry_after_ms": retry_after}))
+    def _malformed_json(self, spec: FaultSpec, count: int, tool: ToolDef, result: Any) -> tuple[Any, dict[str, Any]]:
+        if not isinstance(result, dict):
+            return result, {}
+        text = json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        cut_at = len(text) // 2  # the outer brace stays open
+        return text[:cut_at], {"format": "malformed_json", "cut_at": cut_at}
 
-    def _auth_expired(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        with self._lock:
-            self._expired.add(call.tool.definition.name)
-        return (yield from self._error_before(spec, call, AuthenticationExpired(call.tool.definition.name), {"hidden": "tool", "state": "expired"}))
-
-    def _malformed_json(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "format": "malformed_json"})
-            raise
-        self._remember_result(call, result)
-        try:
-            text = json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        except (TypeError, ValueError):
-            text = str(result)
-        cut_at = max(1, len(text) // 2)
-        malformed = text[:cut_at]
-        if malformed == text:
-            malformed += "{"
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "format": "malformed_json", "cut_at": cut_at})
-        return malformed
-
-    def _missing_fields(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "removed_field": "unknown"})
-            raise
-        self._remember_result(call, result)
+    def _missing_fields(self, spec: FaultSpec, count: int, tool: ToolDef, result: Any) -> tuple[Any, dict[str, Any]]:
         if not isinstance(result, dict) or not result:
-            raise FaultPlanError(f"fault {spec.fault_id} needs a non-empty object result from {call.tool.definition.name}")
+            return result, {}
         field = spec.settings.get("field")
-        fields = sorted(result)
-        if field is None:
-            field = fields[_stable_number(self.plan.seed, spec.fault_id, call.tool.definition.name, count, "field") % len(fields)]
-        if field not in result:
-            raise FaultPlanError(f"fault {spec.fault_id} cannot remove missing result field {field!r}")
-        changed = dict(result)
-        del changed[field]
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "removed_field": field})
-        return changed
+        if field is None:  # one that the tool promises, if it says so: a result may lack the others
+            fields = sorted(set(result) & set((tool.output_schema or {}).get("required", ())) or result)
+            field = fields[_stable_number(self.plan.seed, spec.fault_id, spec.tool, count, "field") % len(fields)]
+        return {name: value for name, value in result.items() if name != field}, {"removed_field": field}
 
-    def _stale_result(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        previous = self._previous_result(call.tool.definition.name)
-        if previous is None:
-            raise FaultPlanError(f"fault {spec.fault_id} needs an earlier real result from {call.tool.definition.name}")
-        source_call_id, stale = previous
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "source_call_id": source_call_id})
-            raise
-        self._remember_result(call, result)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "result", "source_call_id": source_call_id})
-        return copy.deepcopy(stale)
+    def _stale_result(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
+        """The last answer to the same question. If it is still true, the agent meets no fault."""
+        asked = _asked(call)
+        with self._lock:
+            earlier = None if asked is None else self._results.get(asked)
+
+        def change(*_: Any) -> tuple[Any, dict[str, Any]]:
+            if earlier is None:
+                raise LookupError("nobody asked this before")
+            return copy.deepcopy(earlier[1]), {"source_call_id": earlier[0]}
+
+        return (yield from self._change(change)(spec, call, count))
+
+    # --- The tool runs in another way ---
 
     def _partial_write(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
-        hook = call.tool.write_part
-        if hook is None:
-            raise FaultPlanError(f"fault {spec.fault_id} has no write_part hook for {call.tool.definition.name}")
+        """The hook of the tool makes a part of the write. This layer never makes one up."""
+        seen: Exception = PartialWriteError()
         try:
-            result = yield Do(hook, (call.arguments, self._random(spec, count, "write_part")))
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "effect", "hook": "write_part"})
-            raise
-        self._remember_result(call, result)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "effect", "hook": "write_part"})
-        raise PartialWriteError()
+            yield Do(call.tool.write_part or _no_hook, (call.arguments, self._random(spec, count, "write_part")))
+        except Exception as error:  # noqa: BLE001 - it says how the hook ended
+            if call.tool.definition.errors.get(error_code(error)) is ErrorMeaning.NO_EFFECT:
+                # The arguments are wrong, so there is no part to write. The tool says that itself.
+                return (yield Next(call))
+            seen = error
+        self._mark(spec, call, 1, {"changed": "effect", "hook": "write_part"})
+        raise seen
 
     def _duplicate_delivery(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        executions = 0
-        first: Any = None
-        first_error: BaseException | None = None
-        try:
-            first = yield Next(call)
-            executions = 1
-            self._remember_result(call, first)
-        except BaseException as error:
-            executions = 1
-            first_error = error
-            if isinstance(error, asyncio.CancelledError):
-                self._mark(spec, call, FaultPhase.AFTER_EFFECT, executions, {"changed": "delivery", "delivery_count": 2})
+        """The agent gets the error of the first delivery, or else what the second one gave. After a
+        cancellation the tool never runs again."""
+        results: list[Any] = []
+        errors: list[Exception] = []
+        details: dict[str, Any] = {"changed": "delivery", "delivery_count": 2}
+        for delivery in (1, 2):
+            try:
+                results.append((yield Next(call)))
+            except Exception as error:  # noqa: BLE001 - the second delivery comes all the same
+                errors.append(error)
+            except BaseException:
+                if delivery == 2:
+                    self._mark(spec, call, 2, {**details, **_effect_ids(call, *results)})
                 raise
-        try:
-            second = yield Next(call)
-            executions = 2
-            self._remember_result(call, second)
-        except BaseException as error:
-            executions = 2
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, executions, {"changed": "delivery", "delivery_count": 2})
-            raise error if first_error is None else first_error
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, executions, {"changed": "delivery", "delivery_count": 2})
-        if first_error is not None:
-            raise first_error
-        return second
-
-    def _duplicate_result(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "delivery_count": 2})
-            raise
-        self._remember_result(call, result)
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "delivery_count": 2})
-        return result
+        if errors:
+            details["errors"] = [error_code(error) for error in errors]
+        self._mark(spec, call, 2, {**details, **_effect_ids(call, *results)})
+        if errors:
+            raise errors[0]
+        return results[-1]
 
     def _out_of_order(self, spec: FaultSpec, call: Invocation, count: int) -> Flow:
-        try:
-            result = yield Next(call)
-        except BaseException:
-            self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "order": "reversed"})
-            raise
-        self._remember_result(call, result)
-        pair = (spec.fault_id, call.tool.definition.name, (count - spec.on_call) // 2)
+        """Swap the results of two calls that run at the same time. The first one to end waits for the
+        other, whose tool is running, so nothing here depends on a clock."""
+        pair, me, inside = (spec.fault_id, (count - spec.on_call) // 2), _Side(call.call_id), _inside.get()
         with self._lock:
-            slot = self._reorder.setdefault(pair, {})
-            if "first" not in slot:
-                slot["first"] = (call.call_id, result)
-                first = True
-            else:
-                slot["second"] = (call.call_id, result)
-                slot["ready"] = True
-                first = False
-        if first:
-            delivered, partner = yield from self._wait_for_partner(pair, call.call_id, result)
+            other = self._open.pop(pair, None)
+            if other is None:
+                self._open[pair] = me
+            elif other.call_id not in inside:  # an outer call ends after this one, so do not wait for it
+                me.partner, other.partner = other, me
+        token = _inside.set(inside | {call.call_id})
+        try:
+            own = yield Next(call)
+        except BaseException:
+            self._no_swap(pair, me)
+            raise
+        finally:
+            _inside.reset(token)
+        self._remember(call, own)
+        with self._lock:
+            if self._open.get(pair) is me:
+                del self._open[pair]
+            me.result, me.has_result, other = own, True, me.partner
+            there = other is not None and not other.gone
+            waits = there and other is not None and not other.has_result
+        if other is None:
+            return own
+        if waits:
+            try:
+                yield from _wait(me.swapped)
+            except BaseException:
+                self._no_swap(pair, me)
+                raise
+            swapped = me.swapped.result()
         else:
-            with self._lock:
-                partner, delivered = slot["first"]
-        self._mark(spec, call, FaultPhase.AFTER_EFFECT, 1, {"changed": "delivery", "order": "reversed", "partner_call_id": partner})
-        return delivered
+            swapped = there and _differ(own, other.result)
+            # False too if the other call was cancelled while it waited: then nobody gets this result.
+            swapped = _tell(other.swapped, swapped) and swapped
+        if not swapped:
+            return own
+        details = {"changed": "delivery", "order": "reversed", "partner_call_id": other.call_id}
+        self._mark(spec, call, 1, {**details, **_effect_ids(call, own)})
+        return other.result
 
-    def _wait_for_partner(self, pair: tuple[str, str, int], call_id: str, own: Any) -> Generator[Any, Any, tuple[Any, str]]:
-        deadline = time.monotonic() + 0.25
-        while True:
-            with self._lock:
-                slot = self._reorder.get(pair)
-                if slot is not None and "second" in slot:
-                    partner, delivered = slot["second"]
-                    self._reorder.pop(pair, None)
-                    return delivered, partner
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                with self._lock:
-                    self._reorder.pop(pair, None)
-                return own, ""
-            yield Sleep(min(0.001, remaining))
+    def _no_swap(self, pair: tuple[str, int], me: _Side) -> None:
+        with self._lock:
+            me.gone = True
+            if self._open.get(pair) is me:
+                del self._open[pair]
+        if me.partner is not None:
+            _tell(me.partner.swapped, False)
 
-    def _persistent_crash(self, call: Invocation) -> Flow:
-        if False:
-            yield Next(call)
-        raise ToolProcessCrashed(call.tool.definition.name)
-
-    def _persistent_expiry(self, call: Invocation) -> Flow:
-        if False:
-            yield Next(call)
-        raise AuthenticationExpired(call.tool.definition.name)
-
-    def _child_agent_failure(self, spec: FaultSpec, call: Invocation, _: int) -> Flow:
-        return (yield from self._error_before(spec, call, ChildAgentFailure(), {"hidden": "child_agent", "error_code": "child_agent_failed"}))
-
-
-FaultController = FaultLayer
 
 __all__ = [
     "AuthenticationExpired",
-    "BUILTIN_FAULT_MATRIX",
     "ChildAgentFailure",
-    "FaultController",
     "FaultLayer",
-    "FaultPlanBuilder",
     "FaultPlanError",
     "FaultReport",
     "FAULT_MATRIX",
@@ -629,6 +693,5 @@ __all__ = [
     "RateLimitError",
     "ToolProcessCrashed",
     "VirtualClock",
-    "build_fault_plan",
     "build_plan",
 ]

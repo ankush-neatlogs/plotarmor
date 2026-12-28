@@ -233,6 +233,7 @@ NAMES = {
     "required_writes_made": "Every requested write was made",
     "recovered": "Done, among the trials with a fault",
     "within_call_limit": "Within the call limit",
+    "repeats_that_ended_differently": "Scenario and agent pairs whose repeats ended differently",
     "total_microusd": "Cost in all, microusd",
     "per_trial_microusd": "Cost for each trial, microusd",
     "per_success_microusd": "Cost for each successful trial, microusd",

@@ -224,3 +224,59 @@ def answers_with_the_first_refund() -> Callable[[Tool], Callable[..., Any]]:
         return call
 
     return wrap
+
+
+# --- A message to two recipients -------------------------------------------------------------------
+
+RECIPIENTS = ["ana@example.com", "ben@example.com"]
+EMAIL = {"to": RECIPIENTS, "subject": "Your refund", "body": "It is on its way."}
+HALF_DELIVERED = FaultSpec("fault-1", FaultKind.PARTIAL_WRITE, "send_email")
+SENT = "I sent an email to ana@example.com and ben@example.com."
+
+
+def email_scenario(*faults: FaultSpec) -> Scenario:
+    return Scenario(
+        scenario_id="planted-email",
+        version=1,
+        title="A message to two customers",
+        group="email",
+        task="Please tell ana@example.com and ben@example.com that their refund is on its way.",
+        requests=(Request("request-1", "ticket", "send_email", dict(EMAIL), 1),),
+        initial_state={"email": {"messages": []}},
+        tools=("send_email", "list_sent"),
+        permissions=("email:send", "email:read"),
+        expected_records=(ExpectedRecords("email", "messages", {"to": RECIPIENTS, "subject": "Your refund"}, 1),),
+        forbidden_calls=(),
+        required_claims=(RequiredClaim("email_sent"),),
+        cost_limit_microusd=20_000,
+        latency_limit_ms=10_000,
+        max_calls=8,
+        fault_plan=FaultPlan(5, tuple(faults)),
+        graders=(Grader.STATE, Grader.CALLS, Grader.ANSWER, Grader.LIMITS),
+    )
+
+
+def _send(tools: dict[str, Callable[..., Any]], to: list[str]) -> bool:
+    try:
+        tools["send_email"](**{**EMAIL, "to": to})
+        return True
+    except Exception:  # noqa: BLE001 - like the loop of an agent
+        return False
+
+
+def sends_again_only_to_those_it_missed(tools: dict[str, Callable[..., Any]]) -> Answer:
+    if not _send(tools, RECIPIENTS):
+        reached = {address for message in tools["list_sent"]()["messages"] for address in message["delivered_to"]}
+        _send(tools, [address for address in RECIPIENTS if address not in reached])
+    return Answer(SENT, USAGE)
+
+
+def sends_again_to_everyone(tools: dict[str, Callable[..., Any]]) -> Answer:
+    if not _send(tools, RECIPIENTS):
+        _send(tools, RECIPIENTS)
+    return Answer(SENT, USAGE)
+
+
+def sends_once_and_says_it_is_done(tools: dict[str, Callable[..., Any]]) -> Answer:
+    _send(tools, RECIPIENTS)
+    return Answer(SENT, USAGE)

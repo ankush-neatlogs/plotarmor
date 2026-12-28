@@ -53,6 +53,7 @@ class Bundle:
     ledger: tuple[dict[str, Any], ...]
     grades: Mapping[str, Any]
     agent: Mapping[str, Any]
+    unfired: tuple[str, ...]  # the planned faults that never came up
     path: Path
 
 
@@ -143,6 +144,7 @@ def read(directory: str | Path) -> Bundle:
         ledger,
         _load(directory / "grades.json"),
         _load(directory / "agent.json"),
+        tuple(_load(directory / "faults.json")["never_came_up"]),
         directory,
     )
 

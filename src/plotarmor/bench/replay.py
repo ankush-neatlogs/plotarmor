@@ -20,7 +20,7 @@ from typing import Any
 from plotarmor.bench import bundle, habits
 from plotarmor.bench.graders import grade
 from plotarmor.bench.live import RECORDING, replayed_agent
-from plotarmor.bench.runner import on_subject
+from plotarmor.bench.runner import settle
 from plotarmor.bench.trial import run_one
 from plotarmor.interfaces import AgentAdapter
 from plotarmor.schema import PriceTable
@@ -43,7 +43,7 @@ def regrade(directory: str | Path) -> list[str]:
     replay that holds. Raises BundleError for a bundle that is not complete."""
     stored = bundle.read(directory)
     again = grade(stored.scenario, stored.ledger).to_dict()
-    again = on_subject(again, stored.manifest["subject"])
+    again = settle(again, stored.manifest["subject"], stored.unfired)
     return _differences(_plain(stored.grades), _plain(again))
 
 
@@ -67,7 +67,7 @@ def rerun(directory: str | Path) -> list[str] | None:
         )
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    again = on_subject(grade(stored.scenario, done.ledger).to_dict(), stored.manifest["subject"])
+    again = settle(grade(stored.scenario, done.ledger).to_dict(), stored.manifest["subject"], done.unfired)
     found = _differences(_plain(verdict_of(stored.grades)), _plain(verdict_of(again)))
     changed = [name for name, value in done.inputs.items() if stored.manifest["inputs"].get(name) != value]
     return found + [f"the input {name} is not what it was" for name in sorted(changed)]
