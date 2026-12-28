@@ -300,6 +300,7 @@ def _run(mode: str, *, async_: bool, loop: str, folder: Path) -> dict[str, Any]:
                 "side_effect": "irreversible",
                 "identity_fields": "order_id",
                 "content_fields": "amount",
+                # No effect_id_field: read_back reads that field from an object result, not JSON text.
                 "timeout_ms": 5_000,
                 "read_back": ledger.read_back,
                 "not_applicable": NOT_APPLICABLE,
