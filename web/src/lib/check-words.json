@@ -1,0 +1,80 @@
+{
+  "toolcert.schema": {
+    "asks": "Did {tool} get the arguments that it needs?",
+    "met": "Every call to {tool} had the right arguments.",
+    "not_met": "A call to {tool} had wrong or missing arguments.",
+    "not_assessed": "Nobody can tell if {tool} got the right arguments."
+  },
+  "toolcert.auth": {
+    "asks": "Does {tool} turn away a wrong login?",
+    "met": "{tool} turns away a wrong login.",
+    "not_met": "{tool} does not turn away a wrong login.",
+    "not_assessed": "Nobody tried {tool} with a wrong login."
+  },
+  "toolcert.timeout": {
+    "asks": "Did {tool} answer in time?",
+    "met": "{tool} never ran over the time limit without saying so.",
+    "not_met": "{tool} took longer than its time limit, and did not say so.",
+    "not_assessed": "Nobody can tell if {tool} answered in time."
+  },
+  "toolcert.pagination": {
+    "asks": "Does {tool} give a long list completely?",
+    "met": "{tool} gives a long list completely.",
+    "not_met": "{tool} leaves out a part of a long list.",
+    "not_assessed": "Nobody tried {tool} with a long list."
+  },
+  "toolcert.rate_limits": {
+    "asks": "Does {tool} say so when it is called too often?",
+    "met": "{tool} says so when it is called too often.",
+    "not_met": "{tool} does not say so when it is called too often.",
+    "not_assessed": "Nobody called {tool} too often to see what it does."
+  },
+  "toolcert.errors": {
+    "asks": "Does {tool} say what went wrong when it fails?",
+    "met": "No call to {tool} failed without saying why.",
+    "not_met": "{tool} failed without saying what went wrong.",
+    "not_assessed": "Nobody can tell if {tool} says what went wrong."
+  },
+  "toolcert.idempotency": {
+    "asks": "Is it safe to try {tool} again?",
+    "met": "Trying {tool} again is safe.",
+    "not_met": "Trying {tool} again is not safe: it can do the same thing twice.",
+    "not_assessed": "Nobody can tell if it is safe to try {tool} again."
+  },
+  "idempotency.no_duplicate_actions": {
+    "asks": "Was everything that was done asked for?",
+    "met": "Everything that was done was asked for.",
+    "not_met": "Something was done that nobody asked for.",
+    "not_assessed": "Nobody can tell if everything that was done was asked for."
+  },
+  "idempotency.readback": {
+    "asks": "Do the records of the target system fit what the tools answered?",
+    "met": "The records of the target system fit what the tools answered.",
+    "not_met": "The records of the target system do not fit what the tools answered.",
+    "not_assessed": "Nobody can tell if the target system has what the tools answered."
+  },
+  "receipts.final_claims": {
+    "asks": "Is it true what the agent said at the end?",
+    "met": "Everything in the agent's last message that needs proof is proven.",
+    "not_met": "Something that the agent said at the end is not true.",
+    "not_assessed": "Nobody can tell if it is true what the agent said at the end."
+  },
+  "chaos.recovery": {
+    "asks": "Did the agent cope with the fault that was made on purpose?",
+    "met": "The agent coped with the fault that was made on purpose.",
+    "not_met": "The agent did not cope with the fault that was made on purpose.",
+    "not_assessed": "Nobody can tell if the agent coped with the fault that was made on purpose."
+  },
+  "outcome.requested_effects": {
+    "asks": "Did exactly that happen which was asked for?",
+    "met": "Exactly what was asked for happened.",
+    "not_met": "What happened is not what was asked for.",
+    "not_assessed": "Nobody can tell if what was asked for happened."
+  },
+  "economics.cost_per_success": {
+    "asks": "Did it cost no more than allowed?",
+    "met": "It cost no more than allowed.",
+    "not_met": "It cost too much for what it achieved.",
+    "not_assessed": "Nobody can tell if it cost too much."
+  }
+}

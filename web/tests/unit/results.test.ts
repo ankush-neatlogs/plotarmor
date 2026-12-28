@@ -12,7 +12,7 @@ const verified = (state: Verification["state"]): Verification => ({ state, reaso
 describe("what a certificate is called", () => {
   it("is certified only when it was verified, is in time and came from a pass", () => {
     expect(certificateMark(pick("certificate"), verified("valid"), now).text).toBe("Certified");
-    const others = [undefined, ...(["expired", "revoked", "invalid", "unknown_key", "key_withdrawn", "revocation_unknown", "mismatch", "not_yet_valid"] as const).map(verified)];
+    const others = [undefined, ...(["expired", "revoked", "invalid", "unknown_key", "not_checked", "key_withdrawn", "revocation_unknown", "mismatch", "not_yet_valid"] as const).map(verified)];
     for (const verification of others) {
       const mark = certificateMark(pick("certificate"), verification, now);
       expect(mark.text).not.toBe("Certified");
@@ -58,6 +58,8 @@ describe("the state of the agents", () => {
     expect(need("booking-agent", verified("valid"))).toBe("production");
     expect(need("outreach-agent", verified("revoked"))).toBe("certificate");
     expect(need("refund-agent", verified("valid"))).toBe("build");
+    expect(need("refund-agent", verified("not_checked"))).toBe("build");
+    expect(needOf({ ...state("refund-agent"), build: null }, verified("not_checked"), now)).toBe("unchecked");
     expect(need("access-agent")).toBe("untested");
     expect((["none", "production", "untested", "build"] as const).toSorted(byNeed)).toEqual(["production", "build", "untested", "none"]);
   });

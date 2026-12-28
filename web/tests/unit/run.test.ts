@@ -149,6 +149,11 @@ describe("runs that are easy to get wrong", () => {
     expect(headline(readRun(twice), closed, null).text).toBe("Create refund for order-1 happened twice. It was asked for once.");
   });
 
+  it("the sentence names things that are lists or have spaces so that it can be read", () => {
+    const events = refunds([{ id: "a", effect: "r1" }, { id: "b", effect: "r2" }]).map((event) => JSON.parse(JSON.stringify(event).replaceAll('"order-1"', '["ada@example.test","My order"]')) as Event);
+    expect(headline(readRun(events), closed, null).text).toBe("Create refund for ada@example.test, “My order” happened twice. It was asked for once.");
+  });
+
   it("parallel calls keep their own results and effects", () => {
     const [same, ...none] = actions(refunds([{ id: "a", effect: "r1" }, { id: "b", effect: "r2" }], { parallel: true }));
     expect(none).toEqual([]);

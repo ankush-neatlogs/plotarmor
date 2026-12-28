@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import io
 import json
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from plotarmor import certificate as c
 from plotarmor import schema as s
@@ -46,6 +48,12 @@ class BundleTest(unittest.TestCase):
                 changed = data[:i] + bytes([data[i] ^ 1]) + data[i + 1 :]
                 found = self.check({**self.files, name: changed})
                 self.assertTrue(found.problems, f"{name} byte {i}")
+
+    def test_without_the_package_for_signatures_it_says_so_and_certifies_nothing(self) -> None:
+        with mock.patch.object(sys.modules["plotarmor.certificate.sign"], "ed25519", side_effect=c.SigningNotInstalled):
+            found = self.check(self.files)
+        self.assertEqual((found.verification.state, found.certified), (V.NOT_CHECKED, False))
+        self.assertIn("the signature was not checked", found.problems[0])
 
     def test_it_is_where_the_guide_says(self) -> None:
         self.assertEqual(c.bundle.build(self.signed, self.project.evidence(), key()), self.files)

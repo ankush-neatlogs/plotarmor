@@ -1,14 +1,16 @@
 // One page for a result: the certificate or baseline that came from it, or a report when there is none.
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { Verification } from "../api/types.ts";
 import { queries } from "../api/queries.ts";
-import type { Assessment, Certificate, ClaimResult } from "../api/types.ts";
+import type { Assessment, Certificate, ClaimResult, Verification } from "../api/types.ts";
 import { date, dateTime, money, number, plural } from "../lib/format.ts";
+import type { Report } from "../lib/report.ts";
 import { areas, cause, certificateMark, isGuarded, isOpen, limitsOf, openChecks, verdictMark, type Area } from "../lib/results.ts";
-import { readable } from "../lib/text.ts";
+import { readable, shortIds } from "../lib/text.ts";
 import { checkTitle, CLAIM, look, STATUS, type Mark } from "../lib/words.ts";
-import { Async, CheckRow, Details, Empty, Fact, Facts, MarkView, Missing, Text, Time, useTitle, Value } from "../ui/parts.ts";
+import { useHash } from "../ui/hash.ts";
+import { Async, CheckRow, Details, Empty, Fact, Facts, Icon, Loading, MarkView, Missing, Problem, Text, Time, useTitle, Value } from "../ui/parts.ts";
+import { Areas, Joined } from "./report.tsx";
 
 const certificateRoute = getRouteApi("/certificates/$certificateId");
 const resultRoute = getRouteApi("/results/$resultId");
@@ -21,7 +23,7 @@ export function CertificatePage() {
   return (
     <Async query={query} what="this certificate" whole>
       {({ certificate, signed }) => (
-        <ResultView assessment={certificate.assessment} certificate={certificate} verification={verification.data}
+        <ResultView assessment={certificate.assessment} certificate={certificate} verification={verification.data} failure={verification.error?.message}
           checking={verification.isPending} signed={{ key: signed.key_id, algorithm: signed.algorithm }} />
       )}
     </Async>
@@ -36,16 +38,36 @@ export function ResultPage() {
   const verification = useQuery({ ...queries.verify(certificate?.certificate_id ?? ""), enabled: certificate !== undefined });
   return (
     <Async query={query} what="this result" whole>
-      {(assessment) => <ResultView assessment={assessment} certificate={certificate ?? null} verification={verification.data} checking={verification.isPending && certificate !== undefined} signed={null} />}
+      {(assessment) => <>{certificates.isError && <Problem error={certificates.error} what="the certificates" again={() => void certificates.refetch()} />}<ResultView assessment={assessment} certificate={certificate ?? null} verification={verification.data} failure={verification.error?.message} checking={verification.isPending && certificate !== undefined} signed={null} /></>}
     </Async>
   );
 }
 
 type Signed = { readonly key: string; readonly algorithm: string } | null;
 
-function ResultView({ assessment, certificate, verification, checking, signed }: {
-  assessment: Assessment; certificate: Certificate | null; verification: Verification | undefined; checking: boolean; signed: Signed;
-}) {
+type View = {
+  readonly assessment: Assessment; readonly certificate: Certificate | null; readonly verification: Verification | undefined;
+  readonly checking: boolean; readonly signed: Signed;
+  readonly failure: string | undefined; // why the certificate could not be verified at all
+};
+
+/** A result before release comes with a joined report, which was worked out again from the stored records. */
+function ResultView(view: View) {
+  const query = useQuery({ ...queries.report(view.assessment.assessment_id), enabled: view.assessment.plane === "build" });
+  if (query.isLoading) return <Loading what="the report" />;
+  return (
+    <>
+      {query.isError && <Problem error={query.error} what="the joined report" again={() => void query.refetch()} />}
+      <Result {...view} report={query.data ?? null} />
+    </>
+  );
+}
+
+function Result({ report, verification, checking, signed, failure, ...view }: View & { report: Report | null }) {
+  const assessment = report?.assessment ?? view.assessment;
+  // Records that were changed later no longer support a certificate, whatever its signature says.
+  const undone = view.certificate !== null && report !== null && report.certificate === null;
+  const certificate = undone ? null : view.certificate;
   const { agent, plane } = assessment;
   const now = Date.now();
   const mark: Mark = certificate
@@ -54,41 +76,52 @@ function ResultView({ assessment, certificate, verification, checking, signed }:
   useTitle(`${mark.text}: ${agent.name} ${agent.version}`);
   const open = openChecks(assessment);
   const lines = areas(assessment);
+  useHash(report !== null);
   const taken = verification?.revocation;
   return (
     <article>
       <header className="verdict" data-tone={mark.tone}>
-        <p className="over"><Text>{agent.name}</Text> <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}</p>
+        <p className="over"><Text>{agent.name}</Text> <span className="version"><Text>{agent.version}</Text></span> · {plane === "build" ? "tested before release" : "in production"}{report && <> · {report.verdict}</>}</p>
         <h1><MarkView mark={mark} large /></h1>
-        <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
-        <p className="quiet">{explain(assessment, certificate, mark)}{isGuarded(assessment) && " It is about the agent with PlotArmor's guard switched on."}</p>
+        <p className="lead">{taken ? <>Taken back on {date(taken.at_ms)}: <Text>{taken.reason}</Text></> : report ? <><strong><Text>{report.title}</Text></strong> <Text>{report.reason}</Text></> : <Text>{cause(assessment)}</Text>}</p>
+        <p className="quiet">{explain(assessment, certificate, mark, { undone, unsigned: report?.certificate?.signed === false ? report.certificate : null, reason: verification?.reason ?? failure, notChecked: verification?.state === "not_checked" })}
+          {isGuarded(assessment) && " It is about the agent with PlotArmor's guard switched on."}</p>
+        {certificate && verification?.state === "not_checked" && <p className="next"><Icon name="arrow" /> <span><Text>{verification.reason}</Text></span></p>}
+        {report?.next && <p className="next"><Icon name="arrow" /> <span><Text>{report.next}</Text></span></p>}
       </header>
 
-      {certificate && <Validity certificate={certificate} verification={verification} now={now} />}
+      {report && <Areas report={report} />}
+      {certificate && mark.tone !== "missing" && verification?.state !== "not_checked" && <Validity certificate={certificate} verification={verification} now={now} />}
+      {report && <Joined report={report} />}
       {certificate && <SinceThen certificate={certificate} />}
 
-      {open.length > 0 && (
+      {!report && open.length > 0 && (
         <section className="section" aria-labelledby="why">
           <h2 id="why">{assessment.verdict === "BLOCK" ? "What stands in the way" : "What keeps it from a pass"}</h2>
           <ul className="checks">{open.map(({ check }, index) => <CheckRow key={index} check={check} />)}</ul>
         </section>
       )}
 
-      <section className="section" aria-labelledby="claims">
+      {!report && <section className="section" aria-labelledby="claims">
         <h2 id="claims">{lines.length > 0 ? "What was checked" : "Claims"}</h2>
         <ul className="claims">{lines.length > 0
           ? lines.map((area) => <AreaRow key={area.name} area={area} result={assessment.assessment_id} />)
           : assessment.claims.map((claim) => <ClaimRow key={claim.claim} claim={claim} result={assessment.assessment_id} />)}</ul>
-      </section>
+      </section>}
 
-      <Covers assessment={assessment} certificate={certificate} signed={signed} />
+      <Covers assessment={assessment} certificate={certificate} signed={signed} directory={report?.directory} />
     </article>
   );
 }
 
-function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark): string {
+type State = { readonly undone: boolean; readonly unsigned: Report["certificate"]; readonly reason: string | undefined; readonly notChecked: boolean };
+
+function explain(assessment: Assessment, certificate: Certificate | null, mark: Mark, { undone, unsigned, reason, notChecked }: State): string {
+  if (undone) return "There is a certificate, but records behind it were changed or are gone. It proves nothing now.";
+  if (notChecked && certificate) return `Do not rely on this ${certificate.kind} yet.${unsigned ? " The evidence below is whole: it was checked again just now." : ""}`;
+  if (unsigned && assessment.verdict === "PASS") return `${(unsigned.state && unsigned.reason) || "Nobody signed this result."} So it is not a certificate that others can rely on.`;
   if (assessment.plane === "production") return "This compares production with the certificate. It does not certify a version.";
-  if (mark.text === "Not verified") return "The service could not confirm the signature and that the certificate was not taken back. Do not rely on it yet.";
+  if (mark.text === "Not verified") return `${reason ?? "Nobody could check the certificate."} Do not rely on it yet.`;
   if (mark.text === "Certified") return "This covers the version, tools and faults below, in the runs that were recorded. It says nothing about other versions.";
   if (certificate?.kind === "baseline") return "Every required claim was met, but not all. Production can be compared with this result. It is not a certificate.";
   if (assessment.verdict === "BLOCK") return "This is a report. No certificate was issued for this version.";
@@ -174,7 +207,7 @@ function SinceThen({ certificate }: { certificate: Certificate }) {
   );
 }
 
-function Covers({ assessment, certificate, signed }: { assessment: Assessment; certificate: Certificate | null; signed: Signed }) {
+function Covers({ assessment, certificate, signed, directory }: { assessment: Assessment; certificate: Certificate | null; signed: Signed; directory: string | undefined }) {
   const { agent, coverage, window } = assessment;
   return (
     <section className="section" aria-labelledby="covers">
@@ -187,13 +220,14 @@ function Covers({ assessment, certificate, signed }: { assessment: Assessment; c
         {coverage && <Fact name="Runs in this time">{coverage.total_runs === null ? <Missing>Nobody counted all runs</Missing> : `${number(coverage.covered_runs)} of ${number(coverage.total_runs)} are on record`}</Fact>}
         {coverage && <Fact name="Statements checked in">{plural(coverage.sampled_runs, "run")} of {number(coverage.covered_runs)}: <Text>{coverage.sampling_rule}</Text></Fact>}
         <Fact name="Made on"><Time at={assessment.created_at_ms} /></Fact>
+        {directory && <Fact name="All records are in"><Value value={directory} /></Fact>}
         {assessment.baseline_id && <Fact name="Compared with"><Link to="/certificates/$certificateId" params={{ certificateId: assessment.baseline_id }}><Text>{assessment.baseline_id}</Text></Link></Fact>}
       </Facts>
       <Details summary={`Limits set by the owner (${Object.keys(limitsOf(assessment)).length})`}>
         {() => <Facts>{Object.entries(limitsOf(assessment)).map(([name, value]) => <Fact key={name} name={readable(name.replace(/_microusd$/, ""))}>{name.endsWith("_microusd") && typeof value === "number" ? money(value) : <Value value={value} />}</Fact>)}</Facts>}
       </Details>
       <Details summary={`Runs (${assessment.run_ids.length})`}>
-        {() => <ul className="run-links">{assessment.run_ids.map((run) => <li key={run}><Link to="/runs/$runId" params={{ runId: run }}><Text>{run}</Text></Link></li>)}</ul>}
+        {() => <ul className="run-links">{assessment.run_ids.map((run) => <li key={run}><Link to="/runs/$runId" params={{ runId: run }}><Text>{shortIds(run)}</Text></Link></li>)}</ul>}
       </Details>
       <Details summary="Hashes and signature">
         {() => (

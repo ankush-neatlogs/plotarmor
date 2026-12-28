@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from plotarmor.certificate.evidence import unsupported
-from plotarmor.certificate.keys import KeyList, Signer, decode, ed25519
+from plotarmor.certificate.keys import KeyList, Signer, SigningNotInstalled, decode, ed25519
 from plotarmor.certificate.policy import DAY_MS
 from plotarmor.contract import Verdict, canonical_json, loads
 from plotarmor.interfaces import Conflict, RecordStore
@@ -131,6 +131,8 @@ def open_certificate(
             text = f"The key that signed it was withdrawn{because}"
             return Verification(State.KEY_WITHDRAWN, text, now_ms, key_id), None
         certificate = UnverifiedCertificate.from_dict(envelope).read_unverified()
+    except SigningNotInstalled as exc:
+        return _not_checked(envelope, keys, now_ms, revocations, exc), None
     except ContractError as exc:
         text = f"It cannot be read as a certificate: {exc}"
         return Verification(State.INVALID, text, now_ms, key_id), None
@@ -151,6 +153,26 @@ def open_certificate(
         revocation,
     )
     return answer, certificate if answer.usable else None
+
+
+def _not_checked(
+    envelope: dict[str, Any], keys: KeyList, now_ms: int, revocations: Revocations | None, why: SigningNotInstalled
+) -> Verification:
+    """Without the library there is no answer about the signature. What takes a certificate back for good
+    does not depend on it, and is said all the same."""
+    key_id = envelope["key_id"]
+    key = keys.find(key_id)
+    if key is not None and key.withdrawn_at_ms is not None:
+        because = f": {key.withdrawn_because}" if key.withdrawn_because else "."
+        return Verification(State.KEY_WITHDRAWN, f"The key that signed it was withdrawn{because}", now_ms, key_id)
+    try:
+        certificate = UnverifiedCertificate.from_dict(envelope).read_unverified()
+    except ContractError as exc:
+        return Verification(State.INVALID, f"It cannot be read as a certificate: {exc}", now_ms, key_id)
+    state, reason, revocation = _judge(certificate, now_ms, revocations, None)
+    if state is State.REVOKED:
+        return Verification(state, reason, now_ms, key_id, revocation=revocation)
+    return Verification(State.NOT_CHECKED, f"The signature was not checked. {why}", now_ms, key_id)
 
 
 def _judge(
