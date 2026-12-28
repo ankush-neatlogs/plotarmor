@@ -353,7 +353,9 @@ class FaultLayer:
         executions: int,
         details: dict[str, Any],
     ) -> None:
-        event = FaultApplied(spec.fault_id, call.call_id, spec.fault, executions, phase, details)
+        event = FaultApplied(
+            spec.fault_id, call.call_id, spec.fault, executions, phase=phase, details=details
+        )
         with self._lock:
             self._fired.add(spec.fault_id)
             self._applied.append(event)

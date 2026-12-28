@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import MISSING, dataclass, field, fields, is_dataclass
+from dataclasses import MISSING, Field, dataclass, field, fields, is_dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, get_args
 
@@ -487,7 +487,7 @@ def _plain(value: Any) -> Any:
     if is_dataclass(value):
         items = ((f, getattr(value, f.name)) for f in fields(value))
         return {
-            f.name: _plain(item) for f, item in items if not (f.metadata.get("added") and item == f.default)
+            f.name: _plain(item) for f, item in items if not (f.metadata.get("added") and item == _default(f))
         }
     if isinstance(value, StrEnum):
         return value.value
@@ -496,6 +496,10 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     return value
+
+
+def _default(field: Field[Any]) -> Any:
+    return field.default if field.default_factory is MISSING else field.default_factory()
 
 
 def _check_depth(data: Any) -> None:

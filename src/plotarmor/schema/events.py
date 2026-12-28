@@ -296,20 +296,21 @@ class ShieldDecision(Record):
 
 @dataclass(frozen=True, slots=True)
 class FaultApplied(Record):
-    """Stored before the fault reaches the agent. `executions` is how often the tool has really run
-    for this call. `details` says what the fault hid or changed."""
+    """Stored before the fault reaches the agent, and only if it does. `executions` is how often the
+    tool has really run for this call. docs/faults.md lists what `details` can hold, such as
+    `effect_ids`: the effects that the tool reported, also when the agent never saw them."""
 
     fault_id: str
     call_id: str
     fault: FaultKind
     executions: int
-    phase: FaultPhase = FaultPhase.AFTER_EFFECT
-    details: dict[str, Any] = field(default_factory=dict)
     kind: Literal["fault_applied"] = "fault_applied"
+    phase: FaultPhase | None = added(None)
+    details: dict[str, Any] = field(default_factory=dict, metadata={"added": True})
 
     def validate(self) -> None:
-        if self.executions < 0:
-            raise ContractError("executions", "must be 0 or more")
+        if self.phase is not None and (self.phase is FaultPhase.BEFORE_EFFECT) != (self.executions == 0):
+            raise ContractError("phase", "is before_effect if and only if the tool did not run")
 
 
 @dataclass(frozen=True, slots=True)
