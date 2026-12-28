@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import MISSING, dataclass, field, fields, is_dataclass
+from dataclasses import MISSING, Field, dataclass, field, fields, is_dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, get_args
 
@@ -82,7 +82,12 @@ class Source(StrEnum):
 
 
 TOOL_CHECKS = ("schema", "auth", "timeout", "pagination", "rate_limits", "errors", "idempotency")
-FAULT_NAMES = ("timeout_after_effect",)
+FAULT_NAMES = (
+    "timeout_before_effect", "timeout_after_effect", "disconnect_before_effect", "disconnect_after_effect",
+    "crash_before_effect", "crash_after_effect", "never_returns", "slow", "rate_limit", "auth_expired",
+    "malformed_json", "missing_fields", "stale_result", "partial_write", "duplicate_delivery",
+    "duplicate_result", "out_of_order", "child_agent_failure",
+)
 
 # Check name -> whether PASS needs it. A check that is not required can only cause WARN.
 CHECKS: dict[str, bool] = {
@@ -224,6 +229,8 @@ class Call:
     error: CallError | None
     answered_from: EarlierWrite | None = added(None)
     extra_effect_ids: tuple[str, ...] = added(())  # effects that the Shield found and cannot explain
+    shield_ms: int | None = added(None)  # the part of duration_ms in which the Shield held the call
+    action_key: str | None = added(None)  # the action for which the Shield let this write run
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,9 +268,16 @@ class Usage:
 
 @dataclass(frozen=True, slots=True)
 class Fault:
+    """A planned fault that the agent met. What is None is not on record."""
+
     id: str
     name: str
     call_id: str
+    executions: int | None = added(None)  # how often the tool really ran for this call
+    effect_ids: tuple[str, ...] = added(())  # what the tool said it wrote, also if the agent never saw it
+    hidden_error: str | None = added(None)  # the code of the tool's own error, in place of an answer
+    retry_after_ms: int | None = added(None)  # how long a rate limit told the agent to wait
+    retried_after_ms: int | None = added(None)  # when the next call reached the tool. None: there was none
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,7 +496,7 @@ def _plain(value: Any) -> Any:
     if is_dataclass(value):
         items = ((f, getattr(value, f.name)) for f in fields(value))
         return {
-            f.name: _plain(item) for f, item in items if not (f.metadata.get("added") and item == f.default)
+            f.name: _plain(item) for f, item in items if not (f.metadata.get("added") and item == _default(f))
         }
     if isinstance(value, StrEnum):
         return value.value
@@ -491,6 +505,10 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     return value
+
+
+def _default(field: Field[Any]) -> Any:
+    return field.default if field.default_factory is MISSING else field.default_factory()
 
 
 def _check_depth(data: Any) -> None:
@@ -697,6 +715,8 @@ def _parse_call(value: Any, where: str) -> Call:
         _opt(error, d["error"], f"{where}.error"),
         _opt(earlier, d["answered_from"], f"{where}.answered_from"),
         _list(d["extra_effect_ids"], f"{where}.extra_effect_ids", _text),
+        _opt(_int, d["shield_ms"], f"{where}.shield_ms"),
+        _opt(_text, d["action_key"], f"{where}.action_key"),
     )
     if call.status is CallStatus.OK and (call.result is None or call.error is not None):
         raise ContractError(where, "an ok call has a result and no error")
@@ -704,6 +724,8 @@ def _parse_call(value: Any, where: str) -> Call:
         raise ContractError(where, "a call that did not succeed has no result")
     if call.status is CallStatus.NEVER_ENDED and call.error is not None:
         raise ContractError(f"{where}.error", "a call that never ended has no error")
+    if call.shield_ms is not None and (call.duration_ms is None or call.shield_ms > call.duration_ms):
+        raise ContractError(f"{where}.shield_ms", "is a part of duration_ms")
     if call.status is not CallStatus.OK and call.answered_from is not None:
         raise ContractError(f"{where}.answered_from", "is for an ok call")
     return call
@@ -764,7 +786,16 @@ def _parse_fault(value: Any, where: str) -> Fault:
     d = _obj(value, where, Fault)
     if d["name"] not in FAULT_NAMES:
         raise ContractError(f"{where}.name", f"must be one of {', '.join(FAULT_NAMES)}")
-    return Fault(_text(d["id"], f"{where}.id"), d["name"], _text(d["call_id"], f"{where}.call_id"))
+    return Fault(
+        _text(d["id"], f"{where}.id"),
+        d["name"],
+        _text(d["call_id"], f"{where}.call_id"),
+        _opt(_int, d["executions"], f"{where}.executions"),
+        _list(d["effect_ids"], f"{where}.effect_ids", _text),
+        _opt(_text, d["hidden_error"], f"{where}.hidden_error"),
+        _opt(_int, d["retry_after_ms"], f"{where}.retry_after_ms"),
+        _opt(_int, d["retried_after_ms"], f"{where}.retried_after_ms"),
+    )
 
 
 def _parse_run(data: Any) -> Run:

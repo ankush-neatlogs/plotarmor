@@ -171,6 +171,8 @@ class TicketsPack(Pack):
                 raise ToolError("empty_update", "Give at least one field to update.")
             if "status" in changes and changes["status"] not in ("open", "pending"):
                 raise ToolError("invalid_status", "Status must be open or pending.")
+            if not all(isinstance(value, str) for value in changes.values()):
+                raise ToolError("invalid_update", "The priority and the assignee must be text.")
             changed = any(ticket.get(key) != value for key, value in changes.items())
             if changed:
                 ticket.update(changes)
@@ -203,7 +205,8 @@ class TicketsPack(Pack):
             ticket = self._ticket(ticket_id)
             if ticket["status"] != "closed":
                 ticket["status"] = "closed"
-                self._record(ticket_id, "close_ticket", {"ticket_id": ticket_id}, ticket)
+                # A ticket can be opened and closed again, so its own id would name two effects.
+                self._record(f"close-{len(self._ledger) + 1}", "close_ticket", {"ticket_id": ticket_id}, ticket)
             return stable_json(ticket)
 
     def _read_back_create(self, identity: Mapping[str, Any]) -> tuple[FoundEffect, ...]:
@@ -308,6 +311,7 @@ class TicketsPack(Pack):
                         "ticket_not_found": ErrorMeaning.NO_EFFECT,
                         "empty_update": ErrorMeaning.NO_EFFECT,
                         "invalid_status": ErrorMeaning.NO_EFFECT,
+                        "invalid_update": ErrorMeaning.NO_EFFECT,
                     },
                     not_applicable=no_pagination,
                 ),
@@ -351,7 +355,6 @@ class TicketsPack(Pack):
                     permissions=("tickets:write",),
                     identity_fields=("ticket_id",),
                     idempotency=Idempotency.NATURAL,
-                    effect_id_field="ticket_id",
                     read_back=ReadBack(settle_ms=self._visibility_delay_ms),
                     errors={"ticket_not_found": ErrorMeaning.NO_EFFECT},
                     not_applicable=no_pagination,

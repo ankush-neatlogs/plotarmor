@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
+from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import Do, Flow, Invocation, Next, Sleep, ToolTimeout, WriteRefused
 from plotarmor.runtime import Armor
 from plotarmor.schema import (
@@ -38,7 +39,7 @@ class FakeClaims:
         self.done: dict[str, list[Any]] = {}
         self.before: Callable[[str], None] = lambda method: None
 
-    def claim(self, action: ExternalAction, attempt: Any) -> Any:
+    def claim(self, action: ExternalAction, attempt: Any, now_ms: int) -> Any:
         self.before("claim")
         earlier = self.done.get(action.key)
         self.done.setdefault(action.key, [attempt, None])
@@ -56,7 +57,7 @@ class FakeShield:
 
     def handle(self, call: Invocation) -> Flow:
         action = ExternalAction.of(call.context, call.tool.definition, dict(call.arguments))
-        earlier = self.store.claim(action, call.call_id)
+        earlier = self.store.claim(action, call.call_id, 0)
         enforced = call.context.mode is Mode.GUARD
         decision = Decision.REPLAY if earlier else Decision.RUN
         self.log.record(ShieldDecision(call.call_id, decision, enforced, "fake", action.key, 1))
@@ -71,9 +72,10 @@ def shield_that(handle: Callable[[Invocation], Flow]) -> type:
     return type("Shield", (), {"__init__": lambda self, *_: None, "handle": staticmethod(handle)})
 
 
-class FakeFaults:
+class FakeFaults(FaultLayer):
     def __init__(self, plan: FaultPlan, log: Any) -> None:
-        self.plan, self.log, self.left = plan, log, 1
+        super().__init__(plan, log)
+        self.left = 1
 
     def handle(self, call: Invocation) -> Flow:
         result = yield Next(call)

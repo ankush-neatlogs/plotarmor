@@ -5,11 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import pkgutil
 import sqlite3
 from typing import Any
 
-import plotarmor
 from plotarmor.contract import Claim, Request, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.interfaces import FoundEffect, ToolTimeout, WriteRefused
@@ -18,7 +16,6 @@ from plotarmor.schema import Decision, PriceTable
 from tests.runtime_support import RuntimeCase
 
 REFUND = {"order_id": "order-1", "amount": 50}
-HERE = {module.name for module in pkgutil.iter_modules(plotarmor.__path__, "plotarmor.")}
 PRICES = PriceTable("1", {}, {"create_refund": 5})
 
 
@@ -247,7 +244,3 @@ class RealShieldTest(RuntimeCase):
         with self.assertLogs("plotarmor", logging.WARNING):
             refund(**REFUND)
         self.assertEqual(self.decisions(), ["unprotected"])
-
-
-if "plotarmor.shield" not in HERE:
-    del RealShieldTest  # CI fails on a skipped test. Remove these two lines when the Shield is here.

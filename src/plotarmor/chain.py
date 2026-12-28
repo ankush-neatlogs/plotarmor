@@ -39,9 +39,13 @@ class Chain:
             raise exc.args[0] from None
 
     async def acall(self, invocation: Invocation) -> Any:
-        """The same for an async tool."""
+        """The same for an async tool, or for a sync one that an async agent calls."""
         self._refuse_faults_in_production(invocation)
-        return await self._arun(0, invocation)
+        try:
+            return await self._arun(0, invocation)
+        except _Stopped as exc:
+            # Python lets no StopIteration out of a coroutine. The layers saw the tool's own error.
+            raise RuntimeError("the tool raised StopIteration") from exc.args[0]
 
     def _refuse_faults_in_production(self, invocation: Invocation) -> None:
         if self._has_faults and invocation.context.plane is Plane.PRODUCTION:
@@ -74,7 +78,7 @@ class Chain:
 
     async def _arun(self, depth: int, call: Invocation) -> Any:
         if depth == len(self._layers):
-            result = call.execute()
+            result = _execute(call)
             return await result if inspect.isawaitable(result) else result
         flow = self._layers[depth].handle(call)
         value: Any = None

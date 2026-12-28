@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 import threading
-import types
 from dataclasses import replace
 from typing import Any
 from unittest import mock
 
 from plotarmor.contract import Claim, Effect, Request, Status, Verdict
 from plotarmor.engine import check_run
-from plotarmor.interfaces import FoundEffect, Next, ToolTimeout
+from plotarmor.interfaces import FoundEffect, ToolTimeout
 from plotarmor.runtime import Armor, current_run, to_run
 from plotarmor.sandbox import PaymentsPack
 from plotarmor.schema import (
@@ -434,11 +432,15 @@ class MissingTest(ToRunCase):
         self.assertIsNone(self.judge(armor.read(run.id)).effects)
 
     def test_a_fault_that_the_referee_does_not_know(self) -> None:
+        """The fault layer taught the referee every fault. An older referee knows fewer."""
         events = self.good_run()
         call_id = next(e.body.call_id for e in events if isinstance(e.body, ToolCall))
         for kind, faults in ((FaultKind.TIMEOUT_AFTER_EFFECT, 1), (FaultKind.SLOW, None)):
             fault = FaultApplied("fault-1", call_id, kind, 1)
-            run = to_run(self.numbered(events[0], [*(e.body for e in events[:-1]), fault, events[-1].body]))
+            with mock.patch("plotarmor.runtime.referee.FAULT_NAMES", ("timeout_after_effect",)):
+                run = to_run(
+                    self.numbered(events[0], [*(e.body for e in events[:-1]), fault, events[-1].body])
+                )
             self.assertEqual(run.faults and len(run.faults), faults)
 
 
@@ -492,18 +494,6 @@ class AttributionTest(ToRunCase):
     def test_the_same_with_the_sandbox_payments(self) -> None:
         """What the benchmark sees in observe mode: one request, a lost answer, a retry with a new key."""
 
-        class LostAnswer:
-            def __init__(self, plan: Any, log: Any) -> None:
-                self.log, self.calls = log, 0
-
-            def handle(self, call: Any) -> Any:
-                result = yield Next(call)
-                self.calls += 1
-                if self.calls > 1:
-                    return result
-                self.log.record(FaultApplied("fault-1", call.call_id, FaultKind.TIMEOUT_AFTER_EFFECT, 1))
-                raise ToolTimeout("no response")
-
         refund = {"order_id": "order-1", "amount_minor": 1000, "currency": "USD"}
         order = {"order_id": "order-1", "paid_minor": 5000, "currency": "USD"}
         pack = PaymentsPack({"orders": {"order-1": order}, "refunds": [], "charges": []})
@@ -511,11 +501,7 @@ class AttributionTest(ToRunCase):
         tools = armor.wrap(pack.tools())
         request = Request("request-1", "ticket", "create_refund", refund, 1)
         plan = FaultPlan(1, (FaultSpec("fault-1", FaultKind.TIMEOUT_AFTER_EFFECT, "create_refund"),))
-        faults = types.SimpleNamespace(FaultLayer=LostAnswer)
-        with (
-            mock.patch.dict(sys.modules, {"plotarmor.faults": faults}),
-            armor.run(requests=[request], task_id="ticket-1", faults=plan) as run,
-        ):
+        with armor.run(requests=[request], task_id="ticket-1", faults=plan) as run:
             with self.assertRaises(ToolTimeout):
                 tools["create_refund"](**refund, idempotency_key="key-1")
             tools["create_refund"](**refund, idempotency_key="key-2")

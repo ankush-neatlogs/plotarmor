@@ -40,6 +40,7 @@ export type ActionRecord = {
   readonly result: Payload | null;
   readonly confirmed_by: "response" | "read_back" | null;
   readonly finished_at_ms: number | null;
+  readonly extra_effect_ids: readonly (string)[];
 };
 
 export type Agent = {
@@ -287,6 +288,7 @@ export type ExternalAction = {
   readonly identity: Readonly<Record<string, unknown>>;
   readonly content: Readonly<Record<string, unknown>>;
   readonly allowed: number;
+  readonly allowed_same: number;
   readonly schema_version: "plotarmor.action/v1";
 };
 
@@ -589,7 +591,7 @@ export type Scope = {
 
 export type ShieldDecision = {
   readonly call_id: string;
-  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "unprotected" | "shield_failed";
+  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "not_needed" | "unprotected" | "shield_failed";
   readonly enforced: boolean;
   readonly reason: string;
   readonly action_key: string | null;

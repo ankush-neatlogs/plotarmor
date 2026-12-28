@@ -6,6 +6,7 @@ import argparse
 import errno
 import json
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -24,6 +25,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _check(args.file, args.sample)
         if args.command == "serve":
             return _serve(args.file, args.host, args.port)
+        if args.command == "demo":
+            return _demo(args.dir, args.json)
+        if args.command == "toolcert":
+            return _toolcert(args)
     except _InputError as exc:
         print(f"plotarmor: {exc}", file=sys.stderr)
         return 2
@@ -50,6 +55,40 @@ def _parser() -> argparse.ArgumentParser:
     source.add_argument("--sample", metavar="NAME", help="a built-in sample run")
 
     commands.add_parser("samples", help="list the built-in sample runs")
+
+    demo = commands.add_parser(
+        "demo",
+        help="show one refund request end in two refunds without PlotArmor, and in one with it",
+        description="Run the same agent, request and fault without PlotArmor, in observe mode and in "
+        "guard mode, and count the refunds in the ledger of a fake payment system. It needs no "
+        "network and no key.",
+        epilog="Exit codes: 0 if the proof holds, 1 if it does not, 2 when it could not be judged.",
+    )
+    demo.add_argument("--json", action="store_true", help="print the result as JSON")
+    demo.add_argument(
+        "--dir", metavar="DIR", help="keep the evidence here, in a new or empty directory; default: a new temporary one"
+    )
+
+    toolcert = commands.add_parser(
+        "toolcert",
+        help="call a tool on purpose and check that it does what it declares",
+        description="Call a tool on purpose, in a sandbox or a test account, and check that it does what its "
+        "definition says: wrong input, repeats, errors, time limits and more. docs/toolcert.md shows how to "
+        "test your own tools.",
+        epilog="Exit codes: 0 if every tool is certified, 1 if one is not, 2 when the test could not run.",
+    )
+    toolcert.add_argument(
+        "target", nargs="?", metavar="MODULE:NAME", help="your tool or its ToolTest; with MODULE alone, list its tools"
+    )
+    toolcert.add_argument(
+        "--sandbox", metavar="NAME", help="try it on a built-in fake system, such as payments or broken-refund"
+    )
+    toolcert.add_argument("--tool", metavar="NAME", help="only this tool")
+    toolcert.add_argument(
+        "--environment", choices=("sandbox", "test"), help="where a tool without a ToolTest runs; it makes real calls"
+    )
+    toolcert.add_argument("--plan", action="store_true", help="say which calls it would make, and stop")
+    toolcert.add_argument("--json", action="store_true", help="print the result and its evidence as JSON")
 
     serve = commands.add_parser("serve", help="open the local UI")
     serve.add_argument("file", nargs="?", metavar="FILE", help="a run file to show with the samples")
@@ -83,6 +122,44 @@ def _check(file: str | None, sample: str | None) -> int:
         raise _InputError(f"{name}: internal error, the run was not checked: {detail}") from exc
     print(text)
     return 1 if result.verdict is Verdict.BLOCK else 0
+
+
+def _demo(directory: str | None, as_json: bool) -> int:
+    # Imported here: `check` does not need the agent, the sandbox and the stores.
+    from plotarmor.cli import demo
+
+    try:
+        code, text = demo.main(directory or tempfile.mkdtemp(prefix="plotarmor-demo-"), as_json)
+    except (demo.ProofError, demo.DifferentInputs) as exc:
+        raise _InputError(f"demo: nothing is proven. {exc}") from exc
+    except OSError as exc:
+        raise _InputError(f"demo: {exc.filename or directory}: {exc.strerror or exc}") from exc
+    except Exception as exc:
+        # A traceback would exit with 1, which says that the proof was judged and does not hold.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"demo: internal error, nothing is proven: {detail}") from exc
+    print(text)
+    return code
+
+
+def _toolcert(args: argparse.Namespace) -> int:
+    from plotarmor.cli import toolcert
+
+    try:
+        return toolcert.main(
+            args.target,
+            args.sandbox,
+            environment=args.environment,
+            only=args.tool,
+            plan=args.plan,
+            as_json=args.json,
+        )
+    except (toolcert.TargetError, ValueError, TypeError) as exc:
+        raise _InputError(f"toolcert: {exc}") from exc
+    except Exception as exc:
+        # A traceback would exit with 1, which says that a tool was tested and is not certified.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"toolcert: internal error, nothing is certified: {detail}") from exc
 
 
 def _read_file(file: str) -> Run:
