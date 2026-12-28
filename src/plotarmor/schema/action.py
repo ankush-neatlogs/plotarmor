@@ -18,6 +18,7 @@ from plotarmor.schema.run import RunContext
 from plotarmor.schema.tool import ToolDef
 
 ACTION_SCHEMA = "plotarmor.action/v1"
+TARGET_SCHEMA = "plotarmor.target/v1"
 
 
 class NoIdentity(Exception):
@@ -26,7 +27,12 @@ class NoIdentity(Exception):
 
 @dataclass(frozen=True, slots=True)
 class ExternalAction(Record):
-    """A write that the agent wants to make. `allowed` is how often the work may make it."""
+    """A write that the agent wants to make.
+
+    `allowed` is how often the work may make it, and `allowed_same` how often with this very content. It
+    is 0 when the requests ask for other content only. The first write of anything goes through all the
+    same: the Shield stops repeats, and the referee judges what was asked for.
+    """
 
     org_id: str
     project_id: str
@@ -35,6 +41,7 @@ class ExternalAction(Record):
     identity: dict[str, Any]
     content: dict[str, Any]
     allowed: Positive = 1
+    allowed_same: int = 1
     schema_version: Literal["plotarmor.action/v1"] = "plotarmor.action/v1"
 
     @property
@@ -42,6 +49,12 @@ class ExternalAction(Record):
         return sha256_of(
             [ACTION_SCHEMA, self.org_id, self.project_id, self.work_id, self.tool, self.identity]
         )
+
+    @property
+    def target_key(self) -> str:
+        """The thing that is acted on, whatever the piece of work. A read-back finds the effects of
+        every action with this key."""
+        return sha256_of([TARGET_SCHEMA, self.org_id, self.project_id, self.tool, self.identity])
 
     @property
     def content_sha256(self) -> str:
@@ -64,14 +77,18 @@ class ExternalAction(Record):
             content = {name: normal(arguments.get(name)) for name in tool.content_fields}
         except ContractError as exc:
             raise NoIdentity(f"an identity or content field of {tool.name} is not JSON") from exc
-        asked = sum(
-            request.count
+        requests = [
+            request
             for request in context.requests or ()
             if request.tool == tool.name
             and all(normal(request.fields.get(name)) == value for name, value in identity.items())
-        )
-        # Without a request record, one is all that can be justified. The first write of anything is
-        # let through: the Shield stops repeats, and the referee judges what was asked for.
+        ]
+        same = [
+            request
+            for request in requests
+            if all(normal(request.fields.get(name, value)) == value for name, value in content.items())
+        ]
+        # Without a request record, one is all that can be justified.
         return cls(
             context.org_id,
             context.project_id,
@@ -79,7 +96,8 @@ class ExternalAction(Record):
             tool.name,
             identity,
             content,
-            max(asked, 1),
+            max(sum(request.count for request in requests), 1),
+            sum(request.count for request in same) if requests else 1,
         )
 
 
@@ -98,7 +116,7 @@ def normal(value: Any) -> Any:
 
 
 class ActionState(StrEnum):
-    CLAIMED = "claimed"  # stored before the write. After `settles_at_ms` nobody is working on it
+    CLAIMED = "claimed"  # stored before the write. After `settles_at_ms` nobody is working on it any more
     UNCERTAIN = "uncertain"  # the call ended without saying whether the write happened
     DONE = "done"
     FAILED = "failed"  # known to have had no effect, so it may run again
@@ -114,8 +132,11 @@ class Attempt(Record):
     """One try to make the write.
 
     `known_effect_ids` holds the effects with this identity that were there before it, or None if
-    they could not be read. Without them, an old effect could be taken for this one.
-    `settles_at_ms`: from then on, an effect that cannot be found did not happen.
+    they could not be read. Without them, an old effect could be taken for this one. `settles_at_ms`:
+    from then on, an effect that cannot be found did not happen. The write must start early enough for
+    that to be true.
+
+    In a record both times are by the clock of the store. They are for comparing, not for showing.
     """
 
     run_id: str
@@ -127,7 +148,11 @@ class Attempt(Record):
 
 @dataclass(frozen=True, slots=True)
 class ActionRecord(Record):
-    """The stored state of one permitted write. An action that may happen n times has n slots."""
+    """The stored state of one permitted write. An action that may happen n times has n slots.
+
+    `extra_effect_ids` are effects that a read-back found beyond what the slots can explain, for example
+    because a proxy below the Shield delivered one call twice. The Shield cannot undo them.
+    """
 
     org_id: str
     project_id: str
@@ -142,14 +167,15 @@ class ActionRecord(Record):
     result: Payload | None = None
     confirmed_by: ConfirmedBy | None = None
     finished_at_ms: int | None = None
+    extra_effect_ids: tuple[str, ...] = ()
 
     def validate(self) -> None:
         if (self.state is ActionState.DONE) != (self.confirmed_by is not None):
             raise ContractError("confirmed_by", "is for a done action, and only for it")
         if (self.state is ActionState.CLAIMED) != (self.finished_at_ms is None):
             raise ContractError("finished_at_ms", "is missing only while the action is claimed")
-        if self.state is not ActionState.DONE and (self.result or self.effect_id):
-            raise ContractError("result", "and effect_id are for a done action only")
+        if self.state is not ActionState.DONE and (self.result or self.effect_id or self.extra_effect_ids):
+            raise ContractError("result", "and effect ids are for a done action only")
 
 
 class ClaimOutcome(StrEnum):
@@ -164,9 +190,13 @@ class ClaimOutcome(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Claim(Record):
-    """`record` is the slot that the outcome is about. `others` are the other slots of the action,
-    which a read-back needs to know whose effect it found."""
+    """`record` is the slot that the outcome is about, and `now_ms` the time of the store.
+
+    `others` is for RESOLVE and WAIT: every other slot with the same `target_key`, also those of other
+    pieces of work. A read-back finds the effects of all of them, and needs to know whose it found.
+    """
 
     outcome: ClaimOutcome
     record: ActionRecord
+    now_ms: int
     others: tuple[ActionRecord, ...] = ()

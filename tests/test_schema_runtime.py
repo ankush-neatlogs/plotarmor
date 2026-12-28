@@ -122,6 +122,31 @@ class ActionTest(unittest.TestCase):
         self.assertEqual([asked("order-1", "order-1"), asked("order-1", "order-2"), asked()], [2, 1, 1])
         self.assertEqual(action(arguments).allowed, 1)
 
+    def test_requests_say_how_often_with_this_content(self) -> None:
+        def asked(amount: int, *requests: dict[str, Any]) -> tuple[int, int]:
+            records = tuple(
+                s.Request(f"r-{i}", "ticket", "create_refund", {"order_id": "order-1"} | fields, 1)
+                for i, fields in enumerate(requests)
+            )
+            made = action({"order_id": "order-1", "amount_minor": amount}, requests=records)
+            return made.allowed, made.allowed_same
+
+        five, three, any_amount = {"amount_minor": 5}, {"amount_minor": 3}, dict[str, Any]()
+        self.assertEqual(asked(5, five, five), (2, 2))
+        self.assertEqual(asked(5, five, three), (2, 1))
+        self.assertEqual(asked(6, five, five), (2, 0))
+        self.assertEqual(asked(6, five, any_amount), (2, 1))
+        self.assertEqual(asked(6), (1, 1))
+
+    def test_the_target_is_the_same_for_other_work_only(self) -> None:
+        arguments = {"order_id": "order-1", "amount_minor": 5000}
+        ours = action(arguments)
+        self.assertEqual(ours.target_key, action(arguments | {"amount_minor": 1}, task_id="t").target_key)
+        self.assertNotEqual(ours.target_key, ours.key)
+        for changes in ({"org_id": "o"}, {"project_id": "p"}):
+            self.assertNotEqual(ours.target_key, action(arguments, **changes).target_key)
+        self.assertNotEqual(ours.target_key, action(arguments | {"order_id": "order-2"}).target_key)
+
     def test_a_write_without_its_identity_has_no_key(self) -> None:
         with self.assertRaisesRegex(s.NoIdentity, "no order_id"):
             action({"amount_minor": 5000})
