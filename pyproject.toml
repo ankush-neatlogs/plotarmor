@@ -20,7 +20,7 @@ path = "src/plotarmor/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/plotarmor"]
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
     "mypy==1.15.0",
     "pip-audit==2.9.0",
@@ -33,6 +33,9 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/board.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.11"

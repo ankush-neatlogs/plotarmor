@@ -473,7 +473,7 @@ wheels = [
 name = "plotarmor"
 source = { editable = "." }
 
-[package.optional-dependencies]
+[package.dev-dependencies]
 dev = [
     { name = "mypy" },
     { name = "pip-audit" },
@@ -481,12 +481,13 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "mypy", marker = "extra == 'dev'", specifier = "==1.15.0" },
-    { name = "pip-audit", marker = "extra == 'dev'", specifier = "==2.9.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = "==0.9.7" },
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = "==1.15.0" },
+    { name = "pip-audit", specifier = "==2.9.0" },
+    { name = "ruff", specifier = "==0.9.7" },
 ]
-provides-extras = ["dev"]
 
 [[package]]
 name = "py-serializable"
