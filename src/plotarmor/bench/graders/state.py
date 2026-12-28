@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -92,7 +93,8 @@ def _holds(where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
 
 def _short(values: Mapping[str, Any]) -> str:
     # In the order of the names: the same rule reads the same from a file with its keys in another order.
-    return ", ".join(f"{key} {value!r}" for key, value in sorted(values.items())) or "any values"
+    told = (f"{key} {json.dumps(value, sort_keys=True, ensure_ascii=False)}" for key, value in sorted(values.items()))
+    return ", ".join(told) or "any values"
 
 
 RULES = (expected_records, duplicates, unrequested_writes, consistent)
