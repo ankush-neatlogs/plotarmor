@@ -90,7 +90,7 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 
 | Label of a receipt | Meaning | What to do |
 |---|---|---|
-| `proven` | A record in the target system has all that the statement says, and does not say that it is unfinished | Nothing |
+| `proven` | A record in the target system has all that the statement says, and does not say that it is not done | Nothing |
 | `contradicted` | The target system was read, and it has no such record, or one with other values. This is wrong also for a type that is not in `claim_types` | The customer was told something false. Correct that first. Then repair the agent: let it word its message from the result of the tool |
 | `unproven` | Nothing on record settles it. `receipt.reason` says why | See the next table |
 
@@ -110,7 +110,7 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 | `The policy does not say which claims must be proven.` | Pass `claim_types` to `to_run`. `armor.check` does it by itself |
 | No receipt, and text in `checked.reading.unclassified` | `part.quote.text` is the text, and `part.why` the reason. Let the agent say it plainly, or give the sentence with `says` or a `ClaimRule` |
 | `checked.reading` is None | No whole final message is on record. Call `run.final(text)` with the last message |
-| `... has status processing, and nothing says that this means done.` | Look what the status means. If the work is done, let `read_back` return `"done"` there. If it failed, let `read_back` leave the record out. If it is going on, the agent spoke too early |
+| `... has the status processing: it is not done, so the statement is not proven.` | The record says itself that the refund is not made yet, so the agent spoke too early. Let it say what is true, such as "I have started the refund". If the record says that it failed, the refund was not made: [which records to return](wrapping-tools.md#say-what-a-tool-does) |
 | A statement that something did not happen, such as "I could not refund order-7", is unproven beside "I refunded $50 for order-7." | The records cannot tell a first try that failed from a false statement. Let the agent report only how it ended |
 | Nothing was read back | Declare `read_back` for the tool, and call `run.read_effects()` before `armor.read(...)` |
 | `No rule can match this claim to a record.` | The sentence speaks of the future or a condition, such as "will be refunded". No record can settle that. Let the agent report what was done |

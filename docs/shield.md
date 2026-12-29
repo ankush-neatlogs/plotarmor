@@ -113,6 +113,7 @@ Answer these questions for each write tool, where you wrap it:
 
 - A write that is still going on, such as a refund with the status `processing`, must be in the list. If you leave it out, the Shield takes it for lost and makes a second one.
 - A write that failed, so that nothing was done, must not be in it. If you return it, the agent's next try is answered with the failed record, and the refund is never made. The Shield does not look at a `status`.
+- If the tool itself answers with a record that says `failed`, that answer ends the write, also if `read_back` leaves the record out. Let the tool raise an error instead, and declare it in `errors` if it guarantees that nothing was written.
 
 A tool that only sets a state, such as a status or the content of a file, needs none of this. Declare `idempotency: natural`, and every call goes through. Do not declare it for a tool that adds something or sends something.
 
