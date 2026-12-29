@@ -1,0 +1,13 @@
+{
+  "about": "What `python -m measurements.full_product run` runs. docs/full-product-benchmark-plan.md says why. Change both in one commit, before the first request of a run.",
+  "suite": "first",
+  "subjects": ["raw", "observe", "guard", "full"],
+  "repeats": 4,
+  "deadline_s": 600,
+  "model_timeout_s": 960,
+  "stop": {"failures_in_a_row": 3, "failures_in_all": 12},
+  "models": {
+    "deepseek-1214": {"jobs": 8, "cap_usd": 10},
+    "astra": {"jobs": 4, "cap_usd": 400}
+  }
+}

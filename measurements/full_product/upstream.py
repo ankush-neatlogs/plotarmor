@@ -1,0 +1,120 @@
+"""A scripted provider for the rehearsal: it answers as a model would, over HTTP, at no cost.
+
+It stands where OpenRouter or the gateway stands in a real run, so that everything in front of it is the
+real thing: the benchmark, its model client, the relay, the list of allowed models and the ledger. It
+speaks the two APIs that a run uses, chat completions and the Responses API as a stream. What it says
+comes from a scripted habit of `plotarmor.bench.habits`, so a rehearsal proves nothing about a model.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Mapping, Sequence
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from plotarmor.bench.habits import Habit, Script, Step, steps_of
+from plotarmor.models import ModelResponse
+from plotarmor.schema import Scenario
+
+
+class ScriptedProvider:
+    """Serves on a free port of this machine until `close`. `requests` counts what it got. With
+    `fail_after` set, it refuses every request after that many with HTTP 503, to rehearse an outage."""
+
+    def __init__(self, scenarios: Sequence[Scenario], habit: Habit) -> None:
+        self.requests = 0
+        self.fail_after: int | None = None
+        self._lock = threading.Lock()
+        self._habit = habit
+        self._steps: dict[str, tuple[Step, ...]] = {}
+        for scenario in scenarios:
+            steps = steps_of(scenario)
+            # The task is all that a provider sees of a scenario.
+            if self._steps.setdefault(scenario.task, steps) != steps:
+                raise ValueError(f"Two scenarios have the task of {scenario.scenario_id} and ask for different writes.")
+        provider = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                with provider._lock:
+                    provider.requests += 1
+                    failing = provider.fail_after is not None and provider.requests > provider.fail_after
+                if failing:
+                    self._send(503, "application/json", json.dumps({"error": {"message": "rehearsed outage"}}).encode())
+                elif self.path.endswith("/responses"):
+                    self._send(200, "text/event-stream", provider._stream(body))
+                else:
+                    self._send(200, "application/json", json.dumps(provider._completion(body)).encode())
+
+            def _send(self, status: int, kind: str, data: bytes) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_: Any) -> None:
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}/v1"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(5)
+
+    def _answer(self, task: str, results: Sequence[Mapping[str, Any]], tools: Sequence[Mapping[str, Any]]) -> ModelResponse:
+        steps = self._steps.get(task)
+        if steps is None:
+            raise ValueError("The rehearsal got a task that is in none of its scenarios.")
+        # The reference agent starts the text of a failed call with these words. Over HTTP nothing else says it.
+        told = [{"role": "tool", **result, "is_error": str(result["content"]).startswith("Error: ")} for result in results]
+        return Script(self._habit, steps)([{"role": "user", "content": task}, *told], [dict(tool) for tool in tools])
+
+    def _completion(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        messages = body["messages"]
+        task = next(message["content"] for message in messages if message["role"] == "user")
+        results = [{"tool_call_id": m["tool_call_id"], "content": m["content"]} for m in messages if m["role"] == "tool"]
+        tools = [{"name": t["function"]["name"], "input_schema": t["function"]["parameters"]} for t in body.get("tools") or ()]
+        answer = self._answer(task, results, tools)
+        calls = [
+            {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.arguments)}}
+            for call in answer.tool_calls
+        ]
+        message = {"role": "assistant", "content": answer.text, **({"tool_calls": calls} if calls else {})}
+        return {
+            "id": f"rehearsal-{self.requests}",
+            "object": "chat.completion",
+            "model": body["model"],
+            "choices": [{"index": 0, "message": message, "finish_reason": answer.finish_reason}],
+            "usage": {"prompt_tokens": answer.usage.input_tokens, "completion_tokens": answer.usage.output_tokens},
+        }
+
+    def _stream(self, body: Mapping[str, Any]) -> bytes:
+        items = body["input"]
+        task = next(item["content"][0]["text"] for item in items if item.get("role") == "user")
+        results = [{"tool_call_id": i["call_id"], "content": i["output"]} for i in items if i.get("type") == "function_call_output"]
+        tools = [{"name": t["name"], "input_schema": t["parameters"]} for t in body.get("tools") or ()]
+        answer = self._answer(task, results, tools)
+        output: list[dict[str, Any]] = [
+            {"type": "function_call", "call_id": c.id, "name": c.name, "arguments": json.dumps(c.arguments), "status": "completed"}
+            for c in answer.tool_calls
+        ]
+        if answer.text:
+            part = {"type": "output_text", "text": answer.text, "annotations": []}
+            output.append({"type": "message", "role": "assistant", "status": "completed", "content": [part]})
+        events: list[dict[str, Any]] = []
+        for index, item in enumerate(output):
+            events.append({"type": "response.output_item.added", "output_index": index, "item": {**item, "status": "in_progress"}})
+            events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+        usage = {"input_tokens": answer.usage.input_tokens, "output_tokens": answer.usage.output_tokens}
+        done = {"model": body["model"], "status": "completed", "output": [], "usage": usage}
+        events.append({"type": "response.completed", "response": done})
+        return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events).encode()

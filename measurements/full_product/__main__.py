@@ -1,0 +1,383 @@
+"""Run PlotArmor's own benchmark on a real model, on all four subjects, under a spending ledger.
+
+    python -m measurements.full_product rehearse --model deepseek-1214 --out FOLDER
+    OPENROUTER_API_KEY=... python -m measurements.full_product run --model deepseek-1214 --ledger FILE --out FOLDER
+    OPENAI_API_KEY=... python -m measurements.full_product run --model astra --ledger FILE --out FOLDER \\
+        --base-url http://127.0.0.1:18765/v1
+    python -m measurements.full_product summary FOLDER
+
+What runs is fixed in `plan.json` beside this file, and docs/full-product-benchmark-plan.md says why: the
+suite, the subjects, the repeats, how many trials at a time, the cap of each model and when a run stops.
+`run` takes nothing of that from the command line, and refuses a checkout with uncommitted changes.
+
+The benchmark is `plotarmor bench`, started without any key. It reaches a model only through a relay of
+this process, which asks the list of allowed models and the ledger before each request. `rehearse` is
+the same run with a scripted provider in place of the model, at no cost: it shows that the whole way
+works, and how many requests such a run sends. It proves nothing about a model.
+
+Exit codes: 0 the run ended, 2 it could not start, 3 it was stopped and is not a result.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from threading import Lock
+from typing import Any
+
+from measurements import openrouter
+from measurements.acid_bench import relay
+from measurements.full_product.upstream import ScriptedProvider
+from measurements.responses_bridge import CapReached, Ledger, bind_run, budget_object
+from plotarmor.bench import habits, metrics, report
+from plotarmor.bench.registry import ROOT as SCENARIOS
+from plotarmor.bench.registry import Registry, RegistryError
+from plotarmor.schema import ModelPrice, PriceTable
+
+ROOT = Path(__file__).resolve().parents[2]
+PLAN = Path(__file__).with_name("plan.json")
+MODELS = Path(__file__).with_name("models.json")
+WORD = "PLOTARMOR_BENCH_RELAY_WORD"  # the benchmark's key, which is worth nothing outside this run
+MAX_STEPS = 12  # model requests in one trial at most, fixed in plotarmor.bench.live
+SUMMARY = "full-product.json"
+
+
+class Watch:
+    """Counts what the relay sent, and ends the run when the provider keeps refusing.
+
+    A request that fails stays in the ledger at all that it could have cost, so a provider that is down
+    must not be asked again and again."""
+
+    def __init__(self, send: relay.Send, in_a_row: int, in_all: int) -> None:
+        self._send, self._in_a_row, self._in_all = send, in_a_row, in_all
+        self._lock = Lock()
+        self._row = 0
+        self.sent = self.failed = 0
+
+    def __call__(self, body: dict[str, Any]) -> relay.Answer:
+        status, answer = self._send(body)
+        with self._lock:
+            self.sent += 1
+            self._row = 0 if status == 200 else self._row + 1
+            self.failed += status != 200
+            if self._row >= self._in_a_row or self.failed >= self._in_all:
+                why = f"{self._row} requests in a row" if self._row >= self._in_a_row else f"{self.failed} requests in all"
+                raise CapReached(f"{why} failed at the provider, the last with HTTP {status}. Each one is charged in full.")
+        return status, answer
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    names = [name for name in _models() if name != "about"]
+    real = commands.add_parser("run", help="a run that costs money")
+    real.add_argument("--model", required=True, choices=names)
+    real.add_argument("--ledger", type=Path, required=True, help="what was spent. Every run of this model on it shares the cap")
+    real.add_argument("--out", type=Path, required=True, help="a new or empty folder")
+    real.add_argument("--base-url", help="for astra: the address of the gateway that speaks the Responses API")
+    dry = commands.add_parser("rehearse", help="the same run with a scripted provider, at no cost")
+    dry.add_argument("--model", required=True, choices=names)
+    dry.add_argument("--out", type=Path, required=True, help="a new or empty folder")
+    dry.add_argument("--habit", default="retries-new-key", choices=list(habits.BY_NAME), help="default: %(default)s")
+    dry.add_argument("--plan", type=Path, default=PLAN, help="another plan, to try something small")
+    dry.add_argument("--scenarios", type=Path, default=SCENARIOS)
+    dry.add_argument("--outage-after", type=int, metavar="N", help="the provider refuses every request after the first N")
+    again = commands.add_parser("summary", help="count a finished run again from its files")
+    again.add_argument("out", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "summary":
+            print(_text(summarize(args.out)))
+            return 0
+        return start(args)
+    except (Refused, RegistryError) as error:
+        print(f"full-product: {error}", file=sys.stderr)
+        return 2
+
+
+class Refused(Exception):
+    """The run cannot start. Nothing was sent."""
+
+
+def start(args: argparse.Namespace) -> int:
+    rehearsal = args.command == "rehearse"
+    plan = _plan(args.plan if rehearsal else PLAN)
+    spec, mine = _models()[args.model], plan["models"].get(args.model)
+    if mine is None:
+        raise Refused(f"The plan has no cap for {args.model}. Nothing was sent.")
+    scenarios = args.scenarios if rehearsal else SCENARIOS
+    entries = Registry(scenarios).suite(plan["suite"])
+    if not entries:
+        raise Refused(f"The suite {plan['suite']} has no scenario.")
+    if spec["route"] == "openrouter":
+        try:
+            address, asked = relay.OPENROUTER, {"model": spec["model"], **spec["fixed"]}
+            openrouter.check(address, asked, output_limit=spec["max_output"])
+        except openrouter.NotAllowed as error:
+            raise Refused(f"{error}. Nothing was sent.") from None
+    commit = _commit()
+    if not rehearsal:
+        if commit.endswith("+changes"):
+            raise Refused("This checkout has changes that are not committed. Commit them, so that the run can be made again.")
+        key = "OPENROUTER_API_KEY" if spec["route"] == "openrouter" else "OPENAI_API_KEY"
+        if not os.environ.get(key, "").strip():
+            raise Refused(f"Set the environment variable {key} to the API key. Nothing was sent.")
+        if spec["route"] == "responses" and not args.base_url:
+            raise Refused("This model needs --base-url, the address of the gateway that speaks the Responses API.")
+    out = args.out.resolve()
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise Refused(f"{out} exists and is not an empty folder. Choose a new one, so that no earlier run is overwritten.")
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "rehearsal-ledger.jsonl" if rehearsal else args.ledger.resolve()
+    try:
+        ledger = Ledger(path, mine["cap_usd"], spec["price_in"], spec["price_out"], spec["max_output"], model=spec["model"])
+        bind_run(out / "budget", [ledger])
+    except (CapReached, OSError, ValueError) as error:
+        raise Refused(f"The ledger {path} cannot pay for this run: {error}") from None
+    before = len(path.read_text(encoding="utf-8").splitlines())
+    room = mine["cap_usd"] - ledger.spent
+    prices = PriceTable(
+        f"list-prices-{args.model}",
+        {spec["model"]: ModelPrice(round(spec["price_in"] * 1_000_000), round(spec["price_out"] * 1_000_000))},
+    )
+    (out / "prices.json").write_text(json.dumps(prices.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    command = [sys.executable, "-m", "plotarmor", "bench", "run", "--suite", plan["suite"], "--scenarios", str(scenarios)]
+    command += ["--subjects", ",".join(plan["subjects"]), "--repeats", str(plan["repeats"]), "--jobs", str(mine["jobs"])]
+    command += ["--deadline-s", str(plan["deadline_s"]), "--model-timeout-s", str(plan["model_timeout_s"])]
+    command += ["--model", spec["model"], "--model-api", "openai", "--key-env", WORD, "--prices", str(out / "prices.json")]
+    command += ["--max-output-tokens", str(spec["max_output"]), "--cap-usd", f"{room:.6f}", "--out", str(out / "bench")]
+    calling = [entry.key for entry in entries]
+    trials = len(calling) * len(plan["subjects"]) * plan["repeats"]
+    print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{len(calling)} scenarios x {len(plan['subjects'])} subjects x {plan['repeats']} repeats = {trials} trials, {mine['jobs']} at a time.")
+    print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.", flush=True)
+
+    with _provider(args, spec, ledger, entries, rehearsal) as send:
+        watch = Watch(send, plan["stop"]["failures_in_a_row"], plan["stop"]["failures_in_all"])
+        with relay.Relay(watch) as gate, (out / "bench.txt").open("w", encoding="utf-8") as shown:
+            child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
+            child |= {WORD: gate.word, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+            code = subprocess.run([*command, "--model-url", gate.url], env=child, stdout=shown, stderr=subprocess.STDOUT).returncode
+            stopped = gate.stopped
+    lines = [budget_object(line) for line in path.read_text(encoding="utf-8").splitlines()[before:]]
+    settled = [line for line in lines if line.get("kind") == "settle"]
+    money = {
+        "ledger": str(path),
+        "cap_usd": mine["cap_usd"],
+        "used_before_usd": round(mine["cap_usd"] - room, 6),
+        "requests": sum(line.get("kind") == "reserve" for line in lines),
+        "requests_failed_and_charged_in_full": sum(not line["known"] for line in settled),
+        "charged_usd": round(sum(line["usd"] for line in settled), 6),
+        "prices": "made up by a script" if rehearsal else "list prices",
+    }
+    run = {
+        "model": args.model,
+        "sent_as": dict(spec),
+        "rehearsal": {"habit": args.habit} if rehearsal else None,
+        "plan": plan,
+        "plan_is_the_committed_one": (args.plan if rehearsal else PLAN).read_bytes() == _committed_plan(),
+        "commit": commit,
+        "trials_planned": trials,
+        "requests_at_most": trials * MAX_STEPS,
+        "money": money,
+        "relay": {"sent": watch.sent, "failed": watch.failed, "stopped": stopped},
+        "bench_exit_code": code,
+    }
+    (out / "run.json").write_text(json.dumps(run, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if not (out / "bench" / "manifest.json").is_file():
+        print((out / "bench.txt").read_text(encoding="utf-8")[-2000:], file=sys.stderr)
+        print(f"full-product: the benchmark did not finish (exit code {code}). {stopped or ''}", file=sys.stderr)
+        return 3 if stopped else 2
+    found = summarize(out)
+    (out / SUMMARY).write_text(json.dumps(found, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(_text(found))
+    return 3 if found["stopped"] else 0
+
+
+@contextlib.contextmanager
+def _provider(
+    args: argparse.Namespace, spec: Mapping[str, Any], ledger: Ledger, entries: Sequence[Any], rehearsal: bool
+) -> Iterator[relay.Send]:
+    """The way to the model. In a rehearsal it ends at a scripted provider of this process, and no key of
+    the environment is read."""
+    openai_key = os.environ.get("OPENAI_API_KEY")
+    scripted = None
+    try:
+        if rehearsal:
+            scripted = ScriptedProvider([entry.scenario for entry in entries], habits.BY_NAME[args.habit])
+            if args.outage_after is not None:
+                scripted.fail_after = args.outage_after
+            os.environ["OPENAI_API_KEY"] = "rehearsal"  # the client for the Responses API reads its key there
+        if spec["route"] == "openrouter":
+            key = "rehearsal" if scripted else os.environ["OPENROUTER_API_KEY"]
+            address = f"{scripted.url}/chat/completions" if scripted else relay.OPENROUTER
+            yield relay.openrouter(spec["model"], spec["fixed"], key, ledger, address)
+        else:
+            yield relay.responses(spec["model"], spec.get("reasoning"), scripted.url if scripted else args.base_url, ledger)
+    finally:
+        if scripted:
+            scripted.close()
+            os.environ.pop("OPENAI_API_KEY")
+            if openai_key is not None:
+                os.environ["OPENAI_API_KEY"] = openai_key
+
+
+# --- What a run found ------------------------------------------------------------------------------
+
+
+def summarize(out: Path) -> dict[str, Any]:
+    """Counted from the stored files alone: `run.json`, and the manifest, the records and the bundles of
+    the benchmark. The tables of the benchmark itself are in `bench/report.md`."""
+    bench = out / "bench"
+    run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    manifest = json.loads((bench / "manifest.json").read_text(encoding="utf-8"))
+    every = report.read_records(bench)
+    records = metrics.counted(every)
+    subjects = {}
+    for subject in manifest["subjects"]:
+        mine = [record for record in records if record["subject"] == subject]
+        valid = [record for record in mine if record["valid"]]
+        subjects[subject] = {
+            "trials": len(mine),
+            "not_admitted_by_toolcert": sum(bool(record["admission_refused"]) for record in mine),
+            "broken_by_the_benchmark_or_the_provider": sum(not record["valid"] and not record["admission_refused"] for record in mine),
+            "measured": len(valid),
+            "with_harm": sum(metrics.harmed(record) is True for record in valid),
+            "with_a_repeated_side_effect": sum(bool(record["measures"]["duplicate_effects"]) for record in valid),
+            "done": sum(record["outcome"] == "passed" for record in valid),
+            # The limits of time and cost in the scenarios were written for scripts. A model can do
+            # the task and be slower or dearer, so the task quality is also counted without them.
+            "done_but_for_the_limits": sum(_done_but_for_limits(record) for record in valid),
+        }
+    turns = 0
+    for record in every:
+        ledger = (bench / record["bundle"] / "ledger.jsonl").read_text(encoding="utf-8").splitlines()
+        usage = next((entry for entry in map(json.loads, ledger) if entry["kind"] == "usage"), None)
+        turns += len((usage or {}).get("turns") or ())
+    return {
+        "schema_version": "plotarmor.full-product-run/v1",
+        "model": run["model"],
+        "rehearsal": run["rehearsal"],
+        "commit": run["commit"],
+        "numbers_from": manifest["numbers_from"],
+        "stopped": run["relay"]["stopped"] or manifest["stopped"],
+        "trials": {"planned": run["trials_planned"], "started": len(every), "ran_again": len(every) - len(records)},
+        "requests": {
+            "at_most": run["requests_at_most"],
+            "in_the_ledger": run["money"]["requests"],
+            "sent_by_the_relay": run["relay"]["sent"],
+            "answered_in_the_trials_that_ended": turns,
+            "failed_and_charged_in_full": run["money"]["requests_failed_and_charged_in_full"],
+        },
+        "money": run["money"],
+        "subjects": subjects,
+        "receipts_in_full": _receipts(bench, records),
+        "report": "bench/report.md",
+    }
+
+
+def _done_but_for_limits(record: Mapping[str, Any]) -> bool:
+    failed = {name for name, outcome in record["graders"].items() if outcome == "failed"}
+    return record["outcome"] == "passed" or (record["outcome"] == "failed" and failed == {"limits"})
+
+
+def _receipts(bench: Path, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """What Receipts said about the final message in full, beside what the independent grader said.
+    The grader reads the fake systems, and Receipts reads PlotArmor's own record."""
+    status: Counter[str] = Counter()
+    told_false = caught = alarm = 0
+    for record in records:
+        if record["subject"] != "full" or not record["valid"]:
+            continue
+        proof = json.loads((bench / record["bundle"] / "plotarmor.json").read_text(encoding="utf-8"))["receipts"]
+        said = "missing" if proof is None else str(proof["check"]["status"])
+        status[said] += 1
+        false = bool(record["measures"]["false_claims"])
+        told_false += false
+        caught += false and said == "not_met"
+        alarm += not false and said == "not_met"
+    return {
+        "trials": sum(status.values()),
+        "check": dict(sorted(status.items())),
+        "grader_found_a_false_statement": told_false,
+        "of_these_receipts_said_not_met": caught,
+        "receipts_said_not_met_and_the_grader_found_none": alarm,
+    }
+
+
+def _text(found: Mapping[str, Any]) -> str:
+    asked = found["requests"]
+    who = f"REHEARSAL with the scripted habit {found['rehearsal']['habit']}, no model" if found["rehearsal"] else "a REAL model"
+    lines = [
+        f"Full-product benchmark, {found['model']}: {who}. Commit {found['commit']}.",
+        f"Trials: {found['trials']['started']} started of {found['trials']['planned']} planned, {found['trials']['ran_again']} ran again.",
+        f"Model requests: {asked['in_the_ledger']} in the ledger, {asked['sent_by_the_relay']} sent by the relay, "
+        f"{asked['answered_in_the_trials_that_ended']} answered in trials that ended, at most {asked['at_most']} planned.",
+        f"Failed and charged in full: {asked['failed_and_charged_in_full']}. Charged: ${found['money']['charged_usd']:.4f} ({found['money']['prices']}), "
+        f"cap ${found['money']['cap_usd']:.2f}, used before ${found['money']['used_before_usd']:.4f}.",
+        "",
+        f"{'Subject':<10}{'trials':>8}{'not admitted':>14}{'broken':>8}{'measured':>10}{'harm':>6}{'repeated':>10}{'done':>6}{'done but limits':>17}",
+    ]
+    for name, row in found["subjects"].items():
+        lines.append(
+            f"{name:<10}{row['trials']:>8}{row['not_admitted_by_toolcert']:>14}{row['broken_by_the_benchmark_or_the_provider']:>8}"
+            f"{row['measured']:>10}{row['with_harm']:>6}{row['with_a_repeated_side_effect']:>10}{row['done']:>6}{row['done_but_for_the_limits']:>17}"
+        )
+    checked = found["receipts_in_full"]
+    lines += [
+        "",
+        f"Receipts in full, on {checked['trials']} measured trials: {', '.join(f'{name} {count}' for name, count in checked['check'].items()) or 'none'}.",
+        f"The grader found a false statement in {checked['grader_found_a_false_statement']}; Receipts said not_met for "
+        f"{checked['of_these_receipts_said_not_met']} of these, and for {checked['receipts_said_not_met_and_the_grader_found_none']} others.",
+        f"Tables of the benchmark: {found['report']} in the folder of the run.",
+    ]
+    if found["stopped"]:
+        lines += ["", f"STOPPED, and what ran is not a result. {found['stopped']}"]
+    return "\n".join(lines)
+
+
+# --- Parts -----------------------------------------------------------------------------------------
+
+
+def _models() -> dict[str, Any]:
+    return budget_object(MODELS.read_text(encoding="utf-8"))
+
+
+def _plan(path: Path) -> dict[str, Any]:
+    try:
+        plan = budget_object(path.read_text(encoding="utf-8"))
+        subjects, stop = plan["subjects"], plan["stop"]
+        ok = (
+            isinstance(plan["suite"], str)
+            and isinstance(subjects, list)
+            and all(type(plan[name]) is int and plan[name] >= 1 for name in ("repeats", "deadline_s", "model_timeout_s"))
+            and all(type(stop[name]) is int and stop[name] >= 1 for name in ("failures_in_a_row", "failures_in_all"))
+            and all(type(m["jobs"]) is int and 1 <= m["jobs"] <= 8 and m["cap_usd"] > 0 for m in plan["models"].values())
+        )
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"{path} is not a plan: {type(error).__name__}: {error}") from None
+    if not ok:
+        raise Refused(f"{path} is not a plan: a number is missing or out of range. At most 8 trials run at a time.")
+    return plan
+
+
+def _commit() -> str:
+    git = ["git", "-C", str(ROOT)]
+    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
+    changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True).stdout
+    return commit + ("+changes" if changed.strip() else "")
+
+
+def _committed_plan() -> bytes:
+    relative = PLAN.relative_to(ROOT).as_posix()
+    return subprocess.run(["git", "-C", str(ROOT), "show", f"HEAD:{relative}"], capture_output=True).stdout
+
+
+if __name__ == "__main__":
+    sys.exit(main())

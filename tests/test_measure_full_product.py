@@ -1,0 +1,232 @@
+"""The command that starts the full-product benchmark, tried the whole way with a scripted provider.
+
+No test here calls a model or reads a key: the provider is a script on a port of this machine.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from measurements import openrouter
+from measurements.full_product import __main__ as command
+from measurements.full_product.upstream import ScriptedProvider
+from plotarmor.bench import report
+from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, ScriptedAgent
+from plotarmor.bench.registry import Registry
+from plotarmor.bench.trial import run_one
+from tests.test_bench_run import small_registry
+
+SUBJECTS = ["raw", "observe", "guard", "full"]
+DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214"
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.scenarios = small_registry(self.root)
+        self.providers: list[ScriptedProvider] = []
+        self.bodies: list[tuple[str, dict[str, Any]]] = []
+        # No key of this machine may matter, so none is there.
+        without = {name: value for name, value in os.environ.items() if not name.endswith("_API_KEY")}
+        environment = patch.dict(os.environ, without, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def plan(self, **change: Any) -> Path:
+        plan = {
+            "suite": "small",
+            "subjects": SUBJECTS,
+            "repeats": 1,
+            "deadline_s": 45,
+            "model_timeout_s": 30,
+            "stop": {"failures_in_a_row": 3, "failures_in_all": 12},
+            "models": {"deepseek-1214": {"jobs": 1, "cap_usd": 1}, "astra": {"jobs": 2, "cap_usd": 100}},
+            **change,
+        }
+        path = self.root / "plan.json"
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        return path
+
+    def run_command(self, *args: str) -> tuple[int, str, str]:
+        case = self
+
+        class Watched(ScriptedProvider):
+            """The scripted provider, which also keeps what reached it."""
+
+            def __init__(self, *given: Any) -> None:
+                super().__init__(*given)
+                case.providers.append(self)
+                completion, stream = self._completion, self._stream
+                self._completion = lambda body: (case.bodies.append(("chat", body)), completion(body))[1]  # type: ignore[method-assign]
+                self._stream = lambda body: (case.bodies.append(("responses", body)), stream(body))[1]  # type: ignore[method-assign]
+
+        said, errors = io.StringIO(), io.StringIO()
+        with patch.object(command, "ScriptedProvider", Watched), contextlib.redirect_stdout(said), contextlib.redirect_stderr(errors):
+            code = command.main(list(args))
+        return code, said.getvalue(), errors.getvalue()
+
+    def rehearse(self, model: str, out: str, *extra: str, **change: Any) -> tuple[int, str, str]:
+        args = ["rehearse", "--model", model, "--out", str(self.root / out), "--plan", str(self.plan(**change))]
+        return self.run_command(*args, "--scenarios", str(self.scenarios), *extra)
+
+    def scripted(self, habit: str) -> dict[tuple[str, str], Any]:
+        """The same trials with the scripted agent in this process, with no provider at all."""
+        found = {}
+        for entry in Registry(self.scenarios).suite("small"):
+            for subject in SUBJECTS:
+                with tempfile.TemporaryDirectory() as home:
+                    agent = ScriptedAgent(BY_NAME[habit], entry.scenario)
+                    found[entry.key, subject] = run_one(entry.scenario, agent, subject, home, prices=SCRIPTED_PRICES)
+        return found
+
+
+class ARehearsal(Case):
+    def test_it_goes_the_whole_way_and_every_request_is_counted_three_times(self) -> None:
+        code, text, errors = self.rehearse("deepseek-1214", "run")
+        self.assertEqual((code, errors), (0, ""))
+        out = self.root / "run"
+        found = command.summarize(out)
+        expected = self.scripted("retries-new-key")
+        turns = sum(len(next(e for e in done.ledger if e["kind"] == "usage")["turns"]) for done in expected.values())
+        self.assertGreater(turns, 8)
+        (provider,) = self.providers
+        asked = found["requests"]
+        counted = (asked["in_the_ledger"], asked["sent_by_the_relay"], asked["answered_in_the_trials_that_ended"], provider.requests)
+        self.assertEqual(counted, (turns,) * 4)
+        self.assertEqual((asked["failed_and_charged_in_full"], asked["at_most"]), (0, 2 * 4 * 12))
+        self.assertIn(f"Model requests: {turns} in the ledger, {turns} sent by the relay, {turns} answered", text)
+        self.assertIn("REHEARSAL with the scripted habit retries-new-key, no model", text)
+        self.assertEqual((found["stopped"], found["numbers_from"], found["trials"]["started"]), (None, "model", 8))
+        manifest = json.loads((out / "bench" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual((manifest["subjects"], manifest["repeats"], manifest["jobs"], manifest["deadline_ms"]), (SUBJECTS, 1, 1, 45_000))
+        # Each request went through the list of allowed models with what the plan pins for it.
+        self.assertEqual({kind for kind, _ in self.bodies}, {"chat"})
+        for _, body in self.bodies:
+            self.assertEqual((body["model"], body["max_tokens"], body["reasoning"]), (DEEPSEEK, 4096, {"effort": "none"}))
+            self.assertEqual(body["provider"], {"order": ["DeepSeek"], "allow_fallbacks": False})
+        # Over the provider the trials end as they do with the scripted agent in this process.
+        records = {(record["scenario"], record["subject"]): record for record in report.read_records(out / "bench")}
+        self.assertEqual(set(records), set(expected))
+        for key, record in records.items():
+            done = expected[key]
+            self.assertEqual(record["model"], DEEPSEEK)
+            kinds = [entry["kind"] for entry in done.ledger]
+            stored = [json.loads(line)["kind"] for line in (out / "bench" / record["bundle"] / "ledger.jsonl").read_text().splitlines()]
+            self.assertEqual(stored, kinds, key)
+        lost = {subject: records["refund-timeout-after-write@1", subject]["measures"]["duplicate_effects"] for subject in SUBJECTS}
+        self.assertEqual(lost, {"raw": 1, "observe": 1, "guard": 0, "full": 0})
+        self.assertEqual(found["subjects"]["full"]["with_a_repeated_side_effect"], 0)
+        self.assertEqual(found["receipts_in_full"]["check"], {"met": 2})
+        self.assertEqual(json.loads((out / "full-product.json").read_text(encoding="utf-8")), found)
+        self.assertEqual(self.run_command("summary", str(out))[1].strip(), text.strip().split("\n", 2)[2])
+
+    def test_the_gateway_model_goes_through_the_responses_api(self) -> None:
+        code, _, errors = self.rehearse("astra", "run", "--habit", "looks-first")
+        self.assertEqual((code, errors), (0, ""))
+        found = command.summarize(self.root / "run")
+        expected = self.scripted("looks-first")
+        turns = sum(len(next(e for e in done.ledger if e["kind"] == "usage")["turns"]) for done in expected.values())
+        asked = found["requests"]
+        self.assertEqual((asked["in_the_ledger"], asked["answered_in_the_trials_that_ended"], self.providers[0].requests), (turns,) * 3)
+        self.assertEqual({(kind, body["model"]) for kind, body in self.bodies}, {("responses", "gpt-6.3-astra")})
+        self.assertEqual(found["subjects"]["guard"]["with_harm"], 0)
+        # The gateway ignores an output limit, so each request sets the longest answer aside: $5.12.
+        ledger = [json.loads(line) for line in (self.root / "run" / "rehearsal-ledger.jsonl").read_text().splitlines()]
+        self.assertTrue(all(line["usd"] > 5.12 for line in ledger if line["kind"] == "reserve"))
+
+    def test_an_outage_stops_the_run_and_each_refused_request_is_charged_in_full(self) -> None:
+        code, text, _ = self.rehearse("deepseek-1214", "run", "--outage-after", "2")
+        self.assertEqual(code, 3)
+        found = command.summarize(self.root / "run")
+        self.assertIn("3 requests in a row failed at the provider, the last with HTTP 503", found["stopped"])
+        self.assertIn("STOPPED, and what ran is not a result.", text)
+        # Two answers, three refusals, and then the relay sends nothing more.
+        self.assertEqual((self.providers[0].requests, found["requests"]["in_the_ledger"]), (5, 5))
+        self.assertEqual(found["requests"]["failed_and_charged_in_full"], 3)
+        ledger = [json.loads(line) for line in (self.root / "run" / "rehearsal-ledger.jsonl").read_text().splitlines()]
+        held = {line["reservation"]: line["usd"] for line in ledger if line["kind"] == "reserve"}
+        refused = [line for line in ledger if line["kind"] == "settle" and not line["known"]]
+        self.assertEqual([line["usd"] for line in refused], [held[line["reservation"]] for line in refused])
+        self.assertTrue(all(line["usd"] > 4096 * 0.6 / 1_000_000 for line in refused))
+        # A trial that the provider broke counts against nobody.
+        broken = [record for record in report.read_records(self.root / "run" / "bench") if not record["valid"]]
+        self.assertTrue(broken)
+        self.assertEqual({record["source"] for record in broken}, {"benchmark"})
+
+
+class StartingARun(Case):
+    def real(self, model: str, *extra: str) -> tuple[int, str, str]:
+        return self.run_command("run", "--model", model, "--ledger", str(self.root / "ledger.jsonl"), "--out", str(self.root / "run"), *extra)
+
+    def test_a_paid_run_needs_a_clean_checkout_a_key_and_for_the_gateway_its_address(self) -> None:
+        with patch.object(command, "_commit", return_value="abc+changes"):
+            code, _, errors = self.real("deepseek-1214")
+        self.assertEqual(code, 2)
+        self.assertIn("changes that are not committed", errors)
+        with patch.object(command, "_commit", return_value="abc"):
+            code, _, errors = self.real("deepseek-1214")
+            self.assertEqual(code, 2)
+            self.assertIn("Set the environment variable OPENROUTER_API_KEY to the API key. Nothing was sent.", errors)
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic-key-for-a-test"}):
+                code, _, errors = self.real("astra")
+        self.assertEqual(code, 2)
+        self.assertIn("needs --base-url", errors)
+        self.assertNotIn("synthetic-key-for-a-test", errors)
+        self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists() or self.providers)
+
+    def test_a_model_that_is_not_on_the_openrouter_list_does_not_start(self) -> None:
+        models = command._models()
+        models["deepseek-1214"] = {**models["deepseek-1214"], "model": "deepseek/another-model"}
+        with patch.object(command, "_models", return_value=models):
+            code, _, errors = self.rehearse("deepseek-1214", "run")
+        self.assertEqual(code, 2)
+        self.assertIn("not allowed through OpenRouter without the user's yes", errors)
+        self.assertFalse(self.providers)
+
+    def test_a_plan_with_more_than_eight_trials_at_a_time_or_no_cap_is_refused(self) -> None:
+        many = {"models": {"deepseek-1214": {"jobs": 20, "cap_usd": 1}}}
+        self.assertIn("At most 8 trials run at a time", self.rehearse("deepseek-1214", "a", **many)[2])
+        self.assertIn("The plan has no cap for astra", self.rehearse("astra", "b", **many | {"models": {"deepseek-1214": {"jobs": 1, "cap_usd": 1}}})[2])
+        self.assertFalse((self.root / "a").exists() or (self.root / "b").exists())
+
+    def test_an_earlier_run_is_never_overwritten(self) -> None:
+        (self.root / "run").mkdir()
+        (self.root / "run" / "kept.txt").write_text("an earlier run", encoding="utf-8")
+        code, _, errors = self.rehearse("deepseek-1214", "run")
+        self.assertEqual(code, 2)
+        self.assertIn("is not an empty folder", errors)
+
+
+class TheCommittedPlan(unittest.TestCase):
+    def test_it_names_the_four_subjects_in_order_and_both_models_with_their_pinned_settings(self) -> None:
+        plan = command._plan(command.PLAN)
+        self.assertEqual((plan["suite"], plan["subjects"]), ("first", SUBJECTS))
+        # With four subjects, four repeats put each subject first once in every scenario.
+        self.assertEqual(plan["repeats"] % len(plan["subjects"]), 0)
+        models = command._models()
+        self.assertEqual(set(plan["models"]), {"deepseek-1214", "astra"})
+        self.assertEqual(set(models) - {"about"}, set(plan["models"]))
+        tau2 = json.loads((command.ROOT / "measurements" / "tau2" / "models.json").read_text(encoding="utf-8"))
+        for name in plan["models"]:
+            for field in ("model", "route", "price_in", "price_out", "max_output"):
+                self.assertEqual(models[name][field], tau2[name][field], (name, field))
+        self.assertEqual(models["deepseek-1214"]["fixed"], tau2["deepseek-1214"]["fixed"])
+        deepseek = models["deepseek-1214"]
+        openrouter.check("https://openrouter.ai/api/v1/chat/completions", {"model": deepseek["model"], **deepseek["fixed"]}, output_limit=deepseek["max_output"])
+        self.assertEqual(models["astra"]["route"], "responses")  # never through OpenRouter
+        # One refused request of the gateway model is charged at more than five dollars, so few at a time.
+        self.assertLessEqual(plan["models"]["astra"]["jobs"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
