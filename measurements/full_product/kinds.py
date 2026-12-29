@@ -211,20 +211,33 @@ def plotarmor_result(
     }
 
 
-def _trial_line(record: Mapping[str, Any], truth: str, result: Mapping[str, Any] | None) -> str:
-    return json.dumps(
-        {
-            "scenario": record.get("scenario"),
-            "subject": record.get("subject"),
-            "repeat": record.get("repeat"),
-            "truth": truth,
-            "verdict": None if result is None else result.get("verdict"),
-            "checks_not_met": [] if result is None else result.get("checks_not_met", []),
-            "checks_open": [] if result is None else result.get("checks_open", []),
-            "open_text": [] if result is None else result.get("open_text", []),
-        },
-        sort_keys=True,
-    )
+def _write_trial(
+    stream: TextIO | None,
+    record: Mapping[str, Any],
+    status: str,
+    *,
+    reason: str | None = None,
+    truth: str = "not_assessed",
+    result: Mapping[str, Any] | None = None,
+) -> None:
+    if stream is None:
+        return
+    product = result or {}
+    row = {
+        "trial_id": record.get("trial_id"),
+        "scenario": record.get("scenario"),
+        "subject": record.get("subject"),
+        "repeat": record.get("repeat"),
+        "status": status,
+        "counted": status == "assessed",
+        "reason": reason,
+        "truth": truth,
+        "verdict": product.get("verdict"),
+        "checks_not_met": product.get("checks_not_met", []),
+        "checks_open": product.get("checks_open", []),
+        "open_text": product.get("open_text", []),
+    }
+    stream.write(json.dumps(row, sort_keys=True) + "\n")
 
 
 def _empty_cell() -> dict[str, Any]:
@@ -298,13 +311,13 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None, tria
     total = 0
     counted = 0
     unread = 0
-    trial_lines: list[str] = []
     with (bench / "runs.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
             if not line.strip():
                 continue
             record = json.loads(line)
             if record.get("superseded"):
+                _write_trial(trials, record, "superseded", reason="A later attempt replaced this trial.")
                 continue
             total += 1
             scenario_key = record["scenario"]
@@ -320,49 +333,47 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None, tria
                 cell["not_assessed"] += 1
                 if record.get("admission_refused"):
                     excluded["not_admitted"] += 1
+                    reason = record.get("reason") or "ToolCert refused admission before the agent ran."
+                    _write_trial(trials, record, "refused_before_start", reason=reason)
                 elif not record.get("valid", False):
                     excluded["benchmark_or_provider"] += 1
+                    reason = record.get("reason") or "The benchmark or provider did not produce a valid trial."
+                    _write_trial(trials, record, "invalid", reason=reason)
                 else:
                     excluded["not_comparable"] += 1
+                    _write_trial(trials, record, "invalid", reason="The trial inputs are not comparable.")
                 continue
             try:
                 stored = bundle.read(bench / record["bundle"])
                 truth, failed_rules = truth_from_grades(stored.grades)
+                reason = record.get("reason") or "The independent graders could not determine whether the trial was right."
             except (OSError, ValueError, TypeError, bundle.BundleError):
                 truth, failed_rules = "not_assessed", ()
+                reason = "The stored trial bundle could not be read."
             if truth == "not_assessed":
                 cell["not_assessed"] += 1
                 excluded["grader_not_assessed"] += 1
-                if trials is not None:
-                    trial_lines.append(_trial_line(record, truth, None))
+                _write_trial(trials, record, "not_assessed", reason=reason)
                 continue
             counted += 1
             cell[truth] += 1
             for rule in failed_rules:
                 cell["failed_rules"][rule] += 1
-            if subject not in PLOTARMOR_SUBJECTS:
-                if trials is not None:
-                    trial_lines.append(_trial_line(record, truth, None))
+            result = plotarmor_result(stored.path, stored.scenario, prices) if subject in PLOTARMOR_SUBJECTS else None
+            _write_trial(trials, record, "assessed", truth=truth, result=result)
+            if result is None:
                 continue
-            result = plotarmor_result(stored.path, stored.scenario, prices)
             unread += bool(result.get("unread"))
             status = result["status"]
             if truth == "wrong":
                 cell["wrong_status"][status] += 1
                 cell["wrong_verdict"][result.get("verdict") or "none"] += 1
-                if trials is not None:
-                    trial_lines.append(_trial_line(record, truth, result))
             else:
                 said = right_status(scenario_key, result, document)
                 cell["right_status"][said] += 1
                 cell["right_verdict"][result.get("verdict") or "none"] += 1
-                if trials is not None:
-                    trial_lines.append(_trial_line(record, truth, result))
                 if said == "false_alarm":  # all checks together, so that a trial counts once
                     cell["false_alarm_reasons"][" + ".join(sorted(set(result["not_met"])))] += 1
-    if trials is not None:
-        for line in trial_lines:
-            trials.write(line + "\n")
     all_subjects = {subject: _empty_cell() for subject in SUBJECTS}
     for row in rows.values():
         for subject in SUBJECTS:
@@ -469,7 +480,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("runs", nargs="+", type=Path)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--out", type=Path, help="write the JSON result to this file")
-    parser.add_argument("--trials", type=Path, help="write one JSON line for each counted trial")
+    parser.add_argument("--trials", type=Path, help="write one JSON line per input trial, including excluded attempts and reasons")
     args = parser.parse_args(argv)
     found = analyze_runs(args.runs, trials=args.trials)
     text = json.dumps(found, indent=2, sort_keys=True) + "\n" if args.json else "\n\n".join(markdown(row) for row in found["models"]) + "\n"
