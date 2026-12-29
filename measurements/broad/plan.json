@@ -4,7 +4,7 @@
     "open": {"commit": null, "shield_tree": null},
     "locked": {"commit": null, "shield_tree": null}
   },
-  "locked_half_sha256": null,
+  "locked_half_sha256": "e4bd7135a4918f788323c6c6afd9f0226d89ece8e4f149073601336ff30c3535",
   "suite": "broad",
   "subjects": ["observe", "full"],
   "deadline_s": 1800,
