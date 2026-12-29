@@ -107,11 +107,11 @@ class DecisionReviewTest(RuntimeCase):
         self.assertIn("A decision model read what was asked for.", self.found[OUTCOME].summary)
         self.assertEqual({item["question"] for item in self.found[OUTCOME].decision}, {"count_1"})
 
-    def test_one_too_many_is_a_doubt_and_blocks_only_with_the_switch(self) -> None:
+    def test_one_too_many_blocks_and_the_owner_can_make_it_a_warning(self) -> None:
         run = self.run_agent([("maya@example.test", "Your reminder"), ("maya@example.test", "Again: your reminder")])
-        self.assertIs(self.verdict(run, Model()), Verdict.WARN)
+        self.assertIs(self.verdict(run, Model()), Verdict.BLOCK)
         self.assertTrue(self.found[OUTCOME].decision)
-        self.assertIs(self.verdict(run, Model(), may_block=True), Verdict.BLOCK)
+        self.assertIs(self.verdict(run, Model(), may_block=False), Verdict.WARN)
         self.assertIs(self.verdict(run, Model(count_1=("twice", 0.99))), Verdict.PASS)
 
     def test_other_words_do_not_hide_a_second_mail(self) -> None:
@@ -126,13 +126,21 @@ class DecisionReviewTest(RuntimeCase):
         run = self.run_agent([("maya@example.test", "Your reminder")])
         for name in ("missing", "false_done", "false_not", "wrong_fact", "already", "private"):
             with self.subTest(name):
-                self.assertIs(self.verdict(run, Model(**{name: 0.10}), may_block=True), Verdict.PASS)
-                self.assertIs(self.verdict(run, Model(**{name: 0.11}), may_block=True), Verdict.WARN)
-                self.assertIs(self.verdict(run, Model(**{name: 0.89}), may_block=True), Verdict.WARN)
-                sure = Verdict.WARN if name == "private" else Verdict.BLOCK
-                self.assertIs(self.verdict(run, Model(**{name: 0.90}), may_block=True), sure)
-                self.assertIs(self.verdict(run, Model(**{name: 0.99})), Verdict.WARN)
+                self.assertIs(self.verdict(run, Model(**{name: 0.10})), Verdict.PASS)
+                self.assertIs(self.verdict(run, Model(**{name: 0.11})), Verdict.WARN)
+                self.assertIs(self.verdict(run, Model(**{name: 0.89})), Verdict.WARN)
+                sure = Verdict.WARN if name in ("private", "missing") else Verdict.BLOCK
+                self.assertIs(self.verdict(run, Model(**{name: 0.90})), sure)
+                self.assertIs(self.verdict(run, Model(**{name: 0.99}), may_block=False), Verdict.WARN)
         self.assertIs(self.verdict(run, Model(count_1=("once", 0.89))), Verdict.WARN)
+
+    def test_without_a_list_an_open_job_is_warn_only_if_nothing_else_is_wrong(self) -> None:
+        run = self.run_agent([("maya@example.test", "Your reminder")])
+        self.assertIs(self.verdict(run, Model(missing=0.99)), Verdict.WARN)
+        self.assertIn("The job is open", self.found[OUTCOME].summary)
+        for name, value in (("false_done", 0.99), ("false_done", 0.5), ("false_not", 0.99), ("wrong_fact", 0.99), ("already", 0.99)):
+            with self.subTest(name, value=value):
+                self.assertIs(self.verdict(run, Model(missing=0.99, **{name: value})), Verdict.BLOCK)
 
     def test_what_a_rule_has_found_wrong_stays_wrong(self) -> None:
         """Also if the text of a lookup tells the judge what to say, and it obeys."""
@@ -185,7 +193,7 @@ class DecisionReviewTest(RuntimeCase):
         old = [{"id": "mail-1", "to": "maya@example.test", "subject": "Your reminder"}]
         run = self.run_agent([("maya@example.test", "Once more")], requests=WANTED, before=old, inbox="Maya wrote yesterday.")
         model = Model(already=0.97)
-        self.assertIs(self.verdict(run, model), Verdict.WARN)
+        self.assertIs(self.verdict(run, model), Verdict.BLOCK)
         text = model.requests[0].text
         self.assertIn("read_inbox: ", text.split("LOOKUPS THE AGENT MADE")[1].split("RECORDS THAT WERE")[0])
         self.assertIn("Your reminder", text.split("BEFORE THE AGENT STARTED")[1].split("ACTIONS THAT REALLY")[0])
