@@ -320,7 +320,11 @@ The second row holds within one run, because the error is remembered only there.
 
 **Declare an error only if the target system guarantees that nothing was written when it comes.** A lost connection, a timeout, a crash or an internal error of the server never guarantees that: with such a declaration a refund that was made is made again. PlotArmor names the line for an error that it does not know, with this condition, and names none if the name of the error says that nobody can know.
 
-## When two are wanted
+### Bulk writes and row identity
+
+A bulk update can touch several rows. PlotArmor must know the rows of each write to prove that retries touch disjoint rows.
+
+If the tool record does not list the changed row IDs, PlotArmor does not guess. It leaves the duplicate check inconclusive and can return BLOCK, even when the final table has the requested values. Add row IDs to the effect record before relying on a retry after a partial update.
 
 The Shield never lets through more writes than the requests of the run ask for, and does not hold back one that is still wanted. If a ticket asks for two equal refunds, two calls make two, also if the answer to the first one was lost. Which of the two calls was meant as a retry does not matter: a third call is answered with a refund that is there, or makes the one that got lost.
 
