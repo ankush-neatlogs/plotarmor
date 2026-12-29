@@ -591,6 +591,10 @@ def after_batch_item(action: ExternalAction, tool: ToolDef, result: Any) -> Endi
     if word in {item.strip().casefold() for item in batch.not_done}:
         return Ending(ActionState.FAILED)
     if word not in {item.strip().casefold() for item in batch.done}:
+        if tool.job is not None:
+            job_id = _effect_id(result, tool.job.id_field)
+            if job_id is not None and _fits(tool, result):
+                return Ending(ActionState.ACCEPTED, job=AcceptedJob(job_id, to_store(tool, result)))
         return Ending(ActionState.UNCERTAIN)
     effect_id = None if tool.effect_id_field is None else _effect_id(result, tool.effect_id_field)
     if tool.effect_id_field is not None and effect_id is None:

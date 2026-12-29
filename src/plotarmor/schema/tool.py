@@ -212,6 +212,8 @@ class ToolDef(Record):
             for name in (*self.batch.identity_fields, *self.batch.content_fields):
                 if name not in item_properties:
                     raise ContractError("batch", f"item properties do not define {name!r}")
+            if self.key_argument is not None and self.key_argument not in properties:
+                raise ContractError("input_schema.properties", f"does not define {self.key_argument!r}")
             if self.output_schema is not None:
                 output_properties = self.output_schema.get("properties", {})
                 if self.batch.results_field not in output_properties:

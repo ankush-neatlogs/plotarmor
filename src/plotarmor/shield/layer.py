@@ -290,6 +290,7 @@ class Shield:
                     effect_id=end.effect_id,
                     result=end.result,
                     confirmed_by=ConfirmedBy.RESPONSE if end.state is ActionState.DONE else None,
+                    job=end.job,
                 )
             except Exception as exc:  # noqa: BLE001 - the store may fail after the target answered
                 _logger.warning("the end of a batch item was not stored: %s", type(exc).__name__)
