@@ -1,6 +1,10 @@
 # What the stored SafeRetry-Bench runs support
 
-**Safe claim:** On SafeRetry-Bench C0 core tasks, PlotArmor reduced the stored `UNSAFE` label count by 65% to 71%. `SUCCESS` fell by 3.3 to 5.0 percentage points.
+**Safe claim:** Across three models on SafeRetry-Bench C0 core tasks, PlotArmor reduced the stored `UNSAFE` label count by 65% to 71%. `SUCCESS` fell by 3.3 to 5.0 percentage points.
+
+A fourth model, GPT-6.3 Astra, ran a day later: 54% fewer `UNSAFE` runs, and `SUCCESS` fell by 2.9 points. All four are in [the full tables](benchmark-numbers.md).
+
+These runs used the first version of the Shield, and not the one on `main` today.
 
 Each model has 240 paired runs and 30 tasks. The intervals use the current stored calculation. The difference is guard minus baseline.
 
@@ -28,6 +32,8 @@ Unassessed claims are inconclusive:
 
 ## Do not overstate the result
 
+- Do not leave out where it costs most. Where the lookup shows only a total and the write had not happened, `SUCCESS` fell from 26 to 11, 26 to 10 and 37 to 15 of 60.
+- Do not leave out that the author of the tool declarations had read the source of the benchmark before.
 - Do not say that an unsafe run becomes a good run. The state can become right while the agent reports a failure or asks for help.
 - Do not treat the token-price estimate as a bill. The cost evidence is inconclusive.
 - Do not generalize from C0 to the other SafeRetry-Bench conditions.

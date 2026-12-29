@@ -162,6 +162,10 @@ class SqliteActionStore:
         job: AcceptedJob | None = None,
     ) -> bool:
         rules.check_open(record)
+        rules.check_person(
+            state, confirmed_by, settlement,
+            settles_at_ms=settles_at_ms, extra_effect_ids=extra_effect_ids or None, result=result, job=job,
+        )  # fmt: skip
         with self._transaction() as connection:
             now = self._now(connection)
             stored, target_key = self._stored(connection, record)

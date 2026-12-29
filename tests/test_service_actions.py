@@ -58,7 +58,7 @@ class EachWithItsKey:
         return self.of(record.org_id, record.project_id).retry(record, attempt, now_ms)
 
     def finish(self, record: ActionRecord, *args: Any, **ending: Any) -> bool:
-        if ending.get("settlement") is not None:
+        if ending.get("settlement") is not None or ending.get("confirmed_by") is ConfirmedBy.PERSON:
             person = self._case.scoped(record.org_id, record.project_id, "settle")
             return person.finish(record, *args, **ending)
         return self.of(record.org_id, record.project_id).finish(record, *args, **ending)

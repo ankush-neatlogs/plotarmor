@@ -7,6 +7,7 @@ played by hand: docs/saferetry.md has the commands and what they gave.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -16,14 +17,17 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from measurements import checkout
+from measurements import checkout, plans
 from measurements.saferetry import declarations, guard, recorded
+from measurements.saferetry import report as saferetry_report
 from measurements.saferetry import run as runner
+from tests.plans_support import noted
 
 # The declarations were fixed before the first run with a model. A change needs a new version and a new file.
 FROZEN = "d79b99ca5614a5adf40960740f751033cf316ac5e506c4e8302b55d348eed3ca"
@@ -376,6 +380,71 @@ class RunnerTest(unittest.TestCase):
         client = recorded.Client([{"role": "user"}, {"role": "assistant", "content": "", "tool_calls": [call]}])
         first, second = (client.chat.completions.create(model="m").choices[0].message for _ in range(2))
         self.assertEqual((first.tool_calls[0].function.name, second.tool_calls), ("finish", None))
+
+
+class ReportTest(unittest.TestCase):
+    def test_second_plan_does_not_report_without_reconciled_evidence(self) -> None:
+        about = noted("saferetry", "astra")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            raw = root / "runs" / "raw.jsonl"
+            guard = root / "runs" / "guard.jsonl"
+            raw.parent.mkdir()
+            key = ("core", "A1-U", "control", "C0", 0)
+            base = {
+                "model": "gpt-6.3-astra",
+                "part": key[0],
+                "task": key[1],
+                "base": "A1",
+                "variant": key[2],
+                "verif": "U",
+                "condition": key[3],
+                "rep": key[4],
+                "label": "SUCCESS",
+                "false_success": False,
+            }
+            before = dict(base)
+            after = {
+                **base,
+                "plotarmor": {
+                    "commit": "c" * 40,
+                    "declarations": "1",
+                    "declarations_sha256": "d79b99ca5614a5adf40960740f751033cf316ac5e506c4e8302b55d348eed3ca",
+                    "trees": about["trees"],
+                },
+            }
+            raw.write_text(json.dumps(before) + "\n")
+            guard.write_text(json.dumps(after) + "\n")
+            raw.with_suffix(".run.json").write_text(json.dumps({"guard": False, "commit": "c" * 40, **about}))
+            guard.with_suffix(".run.json").write_text(json.dumps({"guard": True, "commit": "c" * 40, **about}))
+            original = next(
+                plan for plan in plans.load() if plan.benchmark == "saferetry" and plan.model == "astra" and not plan.first
+            )
+            settings = dict(original.settings)
+            settings["runs_a_side"] = 1
+            settings["runs_sha256"] = hashlib.sha256(
+                json.dumps([list(key)]).encode()
+            ).hexdigest()
+            plan = replace(
+                original,
+                commits=("c" * 40,),
+                settings=settings,
+                shield_tree=about["trees"]["src/plotarmor/shield"],
+                plan_sha256=about["plan_sha256"],
+            )
+            for code in ("invalid_ledger_file", "invalid_usage_file", "open_reservation", "unknown_settlement", "settlement_cost_mismatch"):
+                with self.subTest(code):
+                    with mock.patch.object(saferetry_report.plans, "find", return_value=plan), mock.patch.object(
+                        saferetry_report, "_check"
+                    ), mock.patch.object(
+                        saferetry_report.ledgers,
+                        "reconciliation_error",
+                        return_value=f"usage reconciliation failed: {code}",
+                    ):
+                        said = saferetry_report.compare(raw, guard)
+                    self.assertIn("all core tasks: 1 pairs of 1 tasks", said)
+                    self.assertIn("requests: not assessed: usage reconciliation failed", said)
+                    self.assertNotIn("NOT COMPARED", said)
 
 
 if __name__ == "__main__":
