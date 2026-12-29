@@ -92,7 +92,24 @@ class AnthropicAdapterTest(unittest.TestCase):
             self.assertIs(type(wrapped), type(original))
             self.assertEqual(wrapped.to_dict(), original.to_dict())
 
-    def test_the_example_makes_two_refunds_or_one(self) -> None:
+    def test_native_name_preserves_the_previous_tool_digest(self) -> None:
+        from anthropic import beta_tool
+
+        @beta_tool
+        def lookup_order(order_id: str) -> dict[str, Any]:
+            """Look up one order."""
+            return {"order_id": order_id}
+
+        baseline = Armor.local("baseline-agent", folder=self.folder / "baseline")
+        self.addCleanup(baseline.events.close)
+        baseline.tool(lookup_order.func)
+        adapter.wrap(self.armor, [lookup_order])
+        self.assertEqual(
+            self.armor.tools["lookup_order"].definition.digest(),
+            baseline.tools["lookup_order"].definition.digest(),
+        )
+
+
         for loop in ("runner", "manual"):
             for async_ in (False, True):
                 for mode, refunds in (("observe", 2), ("guard", 1)):

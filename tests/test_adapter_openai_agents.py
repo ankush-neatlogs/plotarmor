@@ -63,7 +63,24 @@ class OpenAIAgentsAdapterTest(unittest.TestCase):
         self.assertIsInstance(wrapped, type(lookup_order))
         self.assertEqual(adapter.wrap(self.armor, {"lookup_order": lookup_order})["lookup_order"].name, "lookup_order")
 
-    def test_the_example_makes_two_refunds_or_one(self) -> None:
+    def test_native_name_preserves_the_previous_tool_digest(self) -> None:
+        from agents import function_tool
+
+        @function_tool
+        def lookup_order(order_id: str) -> dict[str, Any]:
+            """Look up one order."""
+            return {"order_id": order_id}
+
+        baseline = Armor.local("baseline-agent", folder=self.folder / "baseline")
+        self.addCleanup(baseline.events.close)
+        baseline.tool(lookup_order.__wrapped__)
+        adapter.wrap(self.armor, [lookup_order])
+        self.assertEqual(
+            self.armor.tools["lookup_order"].definition.digest(),
+            baseline.tools["lookup_order"].definition.digest(),
+        )
+
+
         for async_ in (False, True):
             for mode, refunds, verdict in (("observe", 2, Verdict.BLOCK), ("guard", 1, Verdict.WARN)):
                 with self.subTest(mode=mode, async_=async_):
