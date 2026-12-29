@@ -36,7 +36,7 @@ def result(
     direction: str,
     source: str = "plotarmor",
     model: str = "scripted agent",
-    harness: str = "The repository is real; the agent, fake system, and injected fault are synthetic.",
+    harness: str = "Real: the code of both commits. Made up: the agent's model, the payment system and the lost answer.",
     manual: bool = True,
     faults: list[str] | None = None,
     right_means: str = "",

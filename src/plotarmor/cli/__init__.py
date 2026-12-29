@@ -212,6 +212,7 @@ def _parser() -> argparse.ArgumentParser:
     compare.add_argument("--head-right-at-least", type=_count, metavar="N", help="improvement or no-change threshold")
     compare.add_argument("--base-right-at-most", type=_count, metavar="N", help="improvement base threshold")
     compare.add_argument("--expect", action="append", metavar="TOOL=TIMES", help="expected fake-system records")
+    compare.add_argument("--scenario-text", help="plain words for what this comparison tries")
     compare.add_argument("--question", help="the question for the result reader")
     compare.add_argument("--right-means", dest="right_means", help="what right means")
     compare.add_argument("--other-means", dest="other_means", help="what other means")
@@ -476,6 +477,7 @@ def _compare(args: argparse.Namespace) -> int:
             head_right_at_least=args.head_right_at_least,
             base_right_at_most=args.base_right_at_most,
             scenario=args.scenario,
+            scenario_text=args.scenario_text,
             question=args.question,
             right_means=args.right_means,
             other_means=args.other_means,

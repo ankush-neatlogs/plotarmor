@@ -148,13 +148,28 @@ class CompareCliTest(unittest.TestCase):
         with self.assertRaises(compare.CompareError):
             compare._validate_thresholds({"head_wrong_at_least": 8}, 5)
 
-    def test_unknown_fault_lists_known_faults(self) -> None:
+    def test_scenario_text_comes_from_file_or_fault(self) -> None:
+        given = compare._spec(
+            file="agent.py", scenario={"scenario": "A custom comparison.", "fault": {"tool": "create_refund", "kind": "timeout_after_effect"}, "expect": []},
+            base="a" * 40, head="b" * 40, fault=None, tool=None, repeats=10, identifier=None,
+            direction=None, head_wrong_at_least=None, head_right_at_least=None, base_right_at_most=None,
+            scenario_text=None, question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+        )
+        self.assertEqual(given.scenario, "A custom comparison.")
+        fallback = compare._spec(
+            file="agent.py", scenario={"fault": {"tool": "create_refund", "kind": "timeout_after_effect"}, "expect": []},
+            base="a" * 40, head="b" * 40, fault=None, tool=None, repeats=10, identifier=None,
+            direction=None, head_wrong_at_least=None, head_right_at_least=None, base_right_at_most=None,
+            scenario_text=None, question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+        )
+        self.assertEqual(fallback.scenario, "The answer of create_refund is lost after the refund was made")
+
         with self.assertRaisesRegex(compare.CompareError, "Known fault kinds"):
             compare._spec(
                 file="agent.py", scenario={}, base="a" * 40, head="b" * 40, fault="unknown",
                 tool="create_refund", repeats=10, identifier=None, direction=None,
                 head_wrong_at_least=None, head_right_at_least=None, base_right_at_most=None,
-                question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+                scenario_text=None, question=None, right_means=None, other_means=None, finding_id=None, expect=None,
             )
 
     def test_contract_difference_is_plain(self) -> None:
@@ -174,6 +189,19 @@ class AgentFileRunnerTest(unittest.TestCase):
 
 
 class CompareWriterTest(unittest.TestCase):
+    def test_default_harness_names_real_and_made_up_parts(self) -> None:
+        record = compare_result.result(
+            identifier="agent", scenario="A comparison.", base="a" * 8, head="b" * 8,
+            agent="agent.py", question="Does it work?", fault="A fault.", runs_per_side=1,
+            criterion="A rule.", base_outcome={"right": 1, "wrong": 0, "errors": 0, "other": 0},
+            head_outcome={"right": 1, "wrong": 0, "errors": 0, "other": 0}, outcome="not_reproduced",
+            direction="regression", faults=["A fault."],
+        )
+        self.assertEqual(
+            record["harness"],
+            "Real: the code of both commits. Made up: the agent's model, the payment system and the lost answer.",
+        )
+
     def test_writer_keeps_extra_fields_and_refuses_replacement(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "agent.run_result.json"

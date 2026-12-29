@@ -40,6 +40,7 @@ class CompareSpec:
     head: str
     agent: str
     question: str
+    scenario: str
     fault_kind: str
     fault_tool: str
     expect: tuple[Expected, ...]
@@ -199,6 +200,7 @@ def run(
     head_right_at_least: int | None = None,
     base_right_at_most: int | None = None,
     scenario: str | os.PathLike[str] | None = None,
+    scenario_text: str | None = None,
     question: str | None = None,
     right_means: str | None = None,
     other_means: str | None = None,
@@ -210,6 +212,7 @@ def run(
     spec = _spec(
         file=file,
         scenario=given,
+        scenario_text=scenario_text,
         base=base,
         head=head,
         fault=fault,
@@ -262,7 +265,7 @@ def run(
     contract_note = _contract_note(base_data.get("contracts", {}), head_data.get("contracts", {}))
     record = compare_result.result(
         identifier=spec.identifier,
-        scenario=spec.identifier,
+        scenario=spec.scenario,
         base=base_sha[:8],
         head=head_sha[:8],
         agent=str(relative),
@@ -328,6 +331,7 @@ def _spec(
     head_wrong_at_least: int | None,
     head_right_at_least: int | None,
     base_right_at_most: int | None,
+    scenario_text: str | None,
     question: str | None,
     right_means: str | None,
     other_means: str | None,
@@ -360,6 +364,9 @@ def _spec(
     selected_id = identifier or str(scenario.get("id", Path(selected_agent).stem))
     _identifier(selected_id)
     selected_question = question if question is not None else str(scenario.get("question", ""))
+    selected_scenario = scenario_text if scenario_text is not None else str(scenario.get("scenario", ""))
+    if not selected_scenario:
+        selected_scenario = _scenario_sentence(selected_kind, selected_tool)
     selected_right_means = right_means if right_means is not None else str(scenario.get("right_means", ""))
     selected_other_means = other_means if other_means is not None else str(scenario.get("other_means", ""))
     return CompareSpec(
@@ -368,6 +375,7 @@ def _spec(
         selected_head,
         selected_agent,
         selected_question,
+        selected_scenario,
         selected_kind,
         selected_tool,
         selected_expect,
@@ -670,6 +678,18 @@ def _fault_text(kind: str, tool: str) -> str:
         "disconnect_before_effect": "The connection is cut before the write",
     }
     return f"{words.get(kind, kind)} in {tool}."
+
+
+def _scenario_sentence(kind: str, tool: str) -> str:
+    words = {
+        "timeout_after_effect": f"The answer of {tool} is lost after the refund was made",
+        "disconnect_after_effect": f"The connection of {tool} is cut after the refund was made",
+        "crash_after_effect": f"The process of {tool} crashes after the refund was made",
+        "duplicate_delivery": f"The call of {tool} is delivered twice",
+        "timeout_before_effect": f"The answer of {tool} is lost before the refund was made",
+        "disconnect_before_effect": f"The connection of {tool} is cut before the refund was made",
+    }
+    return words.get(kind, f"The {kind.replace('_', ' ')} fault is injected in {tool}")
 
 
 def _git(root: Path, *arguments: str) -> str:

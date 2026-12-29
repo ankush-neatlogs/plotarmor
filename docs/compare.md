@@ -23,9 +23,9 @@ The default regression rule uses eight wrong runs. The base must have fewer wron
 plotarmor compare --scenario examples/refund_compare.scenario.json
 ```
 
-The scenario file supplies the agent, commits, question, fault, expected fake-system records, direction, run count, rule, `right_means`, and `finding_id`.
+The scenario file supplies the agent, commits, question, optional plain-language `scenario`, fault, expected fake-system records, direction, run count, rule, `right_means`, and `finding_id`.
 
-Command options replace scenario values. Unknown scenario fields are ignored. A free-text `rule` is refused. The scenario file does not grant consent. The agent file must still say `test_system=True`.
+Command options replace scenario values. Use `--scenario-text` when the result needs plain words without a scenario-file field. Unknown scenario fields are ignored. A free-text `rule` is refused. The scenario file does not grant consent. The agent file must still say `test_system=True`.
 
 ## Result
 
