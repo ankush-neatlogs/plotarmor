@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from tests.service_support import ServiceCase
 
 ROOT = Path(__file__).parent.parent
 
@@ -92,6 +95,26 @@ class ReferenceCommandsTest(unittest.TestCase):
             f"command headings differ from the code. Missing from the page: {missing}. Not in the code: {extra}",
         )
 
+    def test_the_documented_exit_codes_match_the_commands(self) -> None:
+        page = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
+        self.assertIn("Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when the run cannot be checked.", page)
+        cases = [
+            (["check", "--sample", "refund-recovered"], 0, "PASS"),
+            (["check", "--sample", "refund-duplicate"], 1, "BLOCK"),
+            (["check", "--sample", "no-such-sample"], 2, None),
+        ]
+        for args, expected, verdict in cases:
+            with self.subTest(command=" ".join(args)):
+                done = subprocess.run(
+                    [sys.executable, "-m", "plotarmor", *args],
+                    cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+                )  # fmt: skip
+                self.assertEqual(done.returncode, expected, done.stderr)
+                if verdict is not None:
+                    self.assertEqual(json.loads(done.stdout)["verdict"], verdict)
+                else:
+                    self.assertIn("no such sample", done.stderr)
+
 
 class ReferenceAddressesTest(unittest.TestCase):
     def routes(self) -> tuple[list[tuple[str, str, set[str], list[str], str]], dict[str, list[str]]]:
@@ -160,6 +183,16 @@ class ReferenceAddressesTest(unittest.TestCase):
                 self.assertIn(name, text, f"{heading} does not name the query parameter {name}")
             for field in bodies.get(endpoint, []):
                 self.assertIn(field, text, f"{heading} does not name the body field {field}")
+
+
+class ReceiptsAnswerTest(ServiceCase):
+    def test_the_receipts_answer_matches_the_documented_row(self) -> None:
+        key = self.key()
+        run = self.refund_run()
+        status, answer = self.call("GET", f"/v1/runs/{run}/receipts", key)
+        self.assertEqual((status, answer), (200, {"records": [], "next_cursor": None}))
+        page = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
+        self.assertIn('`200 {"records": [], "next_cursor": null}`', page)
 
 
 class RunbookTest(unittest.TestCase):

@@ -467,7 +467,7 @@ The body field types refer to the records in [plotarmor.schema](../src/plotarmor
 - Scope: `read`.
 - Query: `limit` (default 50, maximum 200), `cursor`.
 - Body: none.
-- Answer: `200 {"records": [ClaimReceipt], "next_cursor": "..."}` or `null`. The address returns an empty page when the run has no receipts.
+- Answer: `200 {"records": [ClaimReceipt], "next_cursor": "..."}` or `null`. A run with no receipts gives `200 {"records": [], "next_cursor": null}`.
 - Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `503 store_failed`.
 
 ### GET /v1/passports

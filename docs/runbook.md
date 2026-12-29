@@ -53,7 +53,7 @@ The service refuses to start as a superuser or a role with `BYPASSRLS`. It also 
 
 ## Settings
 
-Each setting can come from the environment variable, or from a file. Put the file name in the variable with the suffix `_FILE`. The service reads the text of the file and trims the space around it.
+The service reads the three database settings from environment variables or matching `_FILE` variables. The three settings are `PLOTARMOR_ADMIN_DATABASE_URL`, `PLOTARMOR_DATABASE_URL` and `PLOTARMOR_SERVICE_PASSWORD`. A `_FILE` variable names a file, and the service trims the space around its text. Other settings do not have a `_FILE` form.
 
 | Setting | Used by | Meaning |
 |---|---|---|
@@ -119,6 +119,8 @@ Make a backup with `pg_dump`:
 ```sh
 docker compose exec -T db pg_dump --username=postgres --format=custom plotarmor > plotarmor.dump
 ```
+
+**Warning:** `pg_restore --clean` deletes everything that is not in the dump, also what was written after it. Make a backup of the present state first.
 
 To restore, stop the agents and the service. Load the dump. Start the service again.
 
