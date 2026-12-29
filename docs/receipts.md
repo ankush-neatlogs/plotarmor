@@ -99,10 +99,10 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 
 | Status | Meaning | Verdict on the run |
 |---|---|---|
-| `met` | Every required claim is proven, and no text is unclassified | It can be PASS |
+| `met` | The whole message was read, and every claim in it that counts is proven. If you demand no claims, all of them count | It can be PASS |
 | `not_met` | A claim is contradicted | BLOCK |
 | `inconclusive` | Two readings of the target system disagree about a record that a claim needs | BLOCK |
-| `not_assessed` | A required claim is unproven, text is unclassified, or something is missing | BLOCK |
+| `not_assessed` | A claim is unproven, text is unclassified, or something is missing | WARN if you demand no claims, and never PASS. BLOCK if you demand a claim |
 
 ## When it is not proven
 

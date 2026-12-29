@@ -501,7 +501,10 @@ def _with_waste(facts: Facts, matching: Matching, cost: Part) -> Part:
             continue
         what = describe(first.tool, dict(sorted(first.arguments.items())))
         noun = "call" if extra == 1 else "calls"
-        summaries.append(f"{what} was called {len(calls)} times with the same answer: {extra} {noun} for nothing.")
+        summaries.append(
+            f"{what} was called {len(calls)} times with the same answer: {extra} {noun} for nothing. "
+            "Let the agent use the answer that it has, or allow more with max_identical_reads."
+        )
         evidence.extend(facts.cite(Source.TOOLS, first.tool, "side_effect"))
         for request in requests:
             evidence.extend(facts.cite(Source.REQUESTS, request.id, "count", "fields"))

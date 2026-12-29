@@ -355,34 +355,27 @@ def _unclassified_or_harmless(
     full_message: bool,
 ) -> Part:
     found = quote(message, start, end)
-    if full_message and _harmless(found.text, rules, record_values):
+    if full_message and _harmless(found.text):
         return Part(PartKind.NO_CLAIM, found, "the reader and rules found no claim", by)
     return unread(message, start, end, why, by)
 
 
-def _harmless(text: str, rules: Sequence[ClaimRule], record_values: Sequence[Any]) -> bool:
-    if re.search(r"[0-9$€£¥₹]", text):
-        return False
-    if find(text, tuple(field for rule in rules for field in rule.fields)):
-        return False
-    for value in record_values:
-        if isinstance(value, str) and value.strip() and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text):
-            return False
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and re.search(rf"(?<!\w){re.escape(str(value))}(?!\w)", text):
-            return False
-    words = set(re.findall(r"[a-z]+", text.lower()))
-    if words & {
-        "no", "not", "never", "unable", "cannot", "can't", "failed", "refused", "declined", "rejected",
-        "if", "once", "when", "will", "would", "could", "can", "may", "might", "should", "retry", "try",
-        "trying", "plan", "planned", "promise", "promised", "please", "ask", "asked", "check", "confirm",
-        "confirmed", "need", "needs", "recommend", "scheduled", "pending",
-    }:
-        return False
-    done = {word for rule in rules for word in rule.words}
-    done |= set(re.findall(r"[a-z]+", " ".join(rule.claim.tool or "" for rule in rules)))
-    done |= {
-        "done", "sent", "saved", "made", "changed", "moved", "deleted", "processed", "completed", "confirmed",
-        "booked", "updated", "created", "issued", "refunded", "charged", "emailed", "closed", "opened", "added",
-        "inserted", "paid", "open", "closed", "pending", "scheduled", "active", "marked", "recorded", "saved",
-    }
-    return not words & done
+# Whole sentences that state nothing. Every other sentence that no rule and no reader could place stays unread:
+# a list of dangerous words always misses one, and what nobody read is never a pass.
+_POLITE = re.compile(
+    r"(?:(?:hi|hello|hey)(?: there)?"  # no name: nobody can tell a name from a claim
+    r"|(?:thank you|thanks|many thanks)(?: (?:so|very) much)?(?: for (?:your (?:patience|message|understanding)|letting (?:me|us) know|reaching out))?"
+    r"|(?:(?:i|we) (?:am|are) |i'm |we're )?(?:so |very |really )?sorry(?: (?:for|about) (?:the|any|this|that|all this)(?: (?:trouble|inconvenience|delay|wait|mix-up|confusion))?(?: with (?:the|your) (?:order|delivery|refund|booking|request))?)?"
+    r"|(?:i|we) apologi[sz]e(?: for (?:the|any|this) (?:trouble|inconvenience|delay|wait|mix-up|confusion))?"
+    r"|(?:please )?let (?:me|us) know if (?:you need|there is|there's) anything else"
+    r"|is there anything else (?:i|we) can (?:do|help) (?:for|you)(?: with| you)?(?: today)?"
+    r"|how can (?:i|we) help(?: you)?(?: today)?"
+    r"|you're welcome|you are welcome"
+    r"|have a (?:nice|good|great|lovely) (?:day|evening|weekend)"
+    r"|(?:best|kind|warm) regards|best wishes)"
+)
+
+
+def _harmless(text: str) -> bool:
+    sentences = [part for part in re.split(r"[.!?,\n]+", text.lower().replace("\u2019", "'")) if part.strip()]
+    return bool(sentences) and all(_POLITE.fullmatch(" ".join(part.split())) for part in sentences)

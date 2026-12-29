@@ -14,6 +14,7 @@ from tests.test_first_run import ASKED, SAYS, FirstRunCase
 
 COST = "economics.cost_per_success"
 WARNING = "get_order for order-1 was called 40 times with the same answer: 39 calls for nothing."
+ADVICE = " Let the agent use the answer that it has, or allow more with max_identical_reads."
 
 
 class LookupTest(FirstRunCase):
@@ -45,7 +46,7 @@ class LookupTest(FirstRunCase):
         self.assertIn(WARNING, report.summary)
         self.assertNotIn("cost too much", str(report))
         (waste,) = [f for f in report.result.findings if f.status is Status.NOT_MET]
-        self.assertEqual((waste.check, waste.required, waste.summary), (COST, False, WARNING))
+        self.assertEqual((waste.check, waste.required, waste.summary), (COST, False, WARNING + ADVICE))
         self.assertEqual([e.id for e in waste.evidence if e.path == "result"], [c.id for c in report.run.calls[:-1]])
         RunResult.from_dict(report.result.to_dict()).verify_against(report.run)
         done = subprocess.run(
