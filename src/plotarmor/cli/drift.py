@@ -19,8 +19,7 @@ from typing import Any
 
 from plotarmor import certificate, passport
 from plotarmor.cli import assess
-from plotarmor.cli.assess import SCOPE
-from plotarmor.cli.records import DirectoryRecords
+from plotarmor.cli.records import DirectoryRecords, scope_for
 from plotarmor.cli.snapshot import snapshot
 from plotarmor.contract import ContractError, Status, Verdict, loads
 from plotarmor.drift import ObservedRun, compare
@@ -75,10 +74,11 @@ def main(directory: str, events: str, *, days: int, as_json: bool, now_ms: int) 
     """Raises CannotCompare, Unreadable, ContractError or an error of the file system or of SQLite."""
     window = Window(now_ms - days * DAY_MS, now_ms + 1)  # a run that starts just now belongs to it
     compared, found = check(directory, events, window)
+    project_scope = scope_for(directory)
     passed = not found.unknown and all(one.verdict is Verdict.PASS for one in compared)
     verdict = Verdict.PASS if passed else Verdict.BLOCK
     for project, count in sorted(found.elsewhere.items()):
-        _note(f"runs of this agent under {project}, not compared: {count}. The certificate is for {'/'.join(SCOPE)}")
+        _note(f"runs of this agent under {project}, not compared: {count}. The certificate is for {'/'.join(project_scope)}")
     if found.outside:
         _note(f"runs of this agent outside the {days} days, not compared: {found.outside}")
     if as_json:
@@ -98,42 +98,43 @@ def check(directory: str, events: str, window: Window) -> tuple[list[Compared], 
         raise CannotCompare(f"{directory} holds no records. `plotarmor assess --dir DIR --key FILE` makes them")
     if not Path(events).is_file():
         raise CannotCompare(f"there is no file {events}. Give the file that Armor gets as `events`")
-    signed = DirectoryRecords(directory).every(*SCOPE, UnverifiedCertificate)
+    project_scope = scope_for(directory)
+    signed = DirectoryRecords(directory).every(*project_scope, UnverifiedCertificate)
     if not signed:
         raise CannotCompare(f"{directory} holds no signed certificate. `plotarmor assess --key FILE` signs one")
     names = {item.read_unverified().assessment.agent.name for item in signed}
     with snapshot(events) as copy:
-        found = _find(copy, names, window)
+        found = _find(copy, names, window, project_scope)
     if not found.runs and not found.unknown:
-        raise CannotCompare(_nothing(events, names, found))
+        raise CannotCompare(_nothing(events, names, found, project_scope))
     works: dict[tuple[str, str, str | None], list[ObservedRun]] = {}
     for run in found.runs:
         about = run.start.context
         works.setdefault((about.agent.name, about.agent.version, about.certificate_id), []).append(run)
     in_order = sorted(works.items(), key=lambda item: str(item[0]))
-    return [_compared(directory, signed, runs, window) for _, runs in in_order], found
+    return [_compared(directory, signed, runs, window, project_scope) for _, runs in in_order], found
 
 
-def _find(file: Path, names: set[str], window: Window) -> Found:
+def _find(file: Path, names: set[str], window: Window, project_scope: tuple[str, str]) -> Found:
     """The production runs of these agents that nobody else started, in the order of their start. A run of this
     project whose start cannot be read may be one of them, so it is `unknown` and not left out."""
     mine: list[Event] = []
     unknown: list[str] = []
     elsewhere: Counter[str] = Counter()
     outside = 0
-    for scope, run_id, first in _firsts(file):
+    for found_scope, run_id, first in _firsts(file):
         if first is None or not isinstance(first.body, RunStarted):
             # What is left of it can still show that it started before the time.
             early = first is not None and first.at_ms is not None and first.at_ms < window.from_ms
-            if scope == SCOPE and not early:
+            if found_scope == project_scope and not early:
                 unknown.append(run_id)
             continue
         about = first.body.context
         if about.agent.name not in names or about.plane is not Plane.PRODUCTION or about.root_run_id is not None:
             continue
         inside = first.at_ms is not None and window.from_ms <= first.at_ms < window.to_ms
-        if scope != SCOPE:
-            elsewhere["/".join(scope)] += inside
+        if found_scope != project_scope:
+            elsewhere["/".join(found_scope)] += inside
         elif first.at_ms is None:
             unknown.append(run_id)
         elif inside:
@@ -145,7 +146,7 @@ def _find(file: Path, names: set[str], window: Window) -> Found:
     try:
         for event in sorted(mine, key=lambda event: (event.at_ms or 0, event.run_id)):
             try:
-                runs.append(ObservedRun(tuple(passport.read_work(store, *SCOPE, event.run_id))))
+                runs.append(ObservedRun(tuple(passport.read_work(store, *project_scope, event.run_id))))
             except ValueError:  # a later event cannot be read
                 unknown.append(event.run_id)
     finally:
@@ -169,18 +170,19 @@ def _firsts(file: Path) -> Iterator[tuple[tuple[str, str], str, Event | None]]:
             yield (org_id, project_id), run_id, first
 
 
-def _nothing(file: str, names: set[str], found: Found) -> str:
+def _nothing(file: str, names: set[str], found: Found, project_scope: tuple[str, str]) -> str:
     said = f"{file} has no production run of {' or '.join(sorted(names))} in this time"
     if found.elsewhere:
         return (
-            f"{said}. Its runs belong to {', '.join(found.elsewhere)}, and the certificate to {'/'.join(SCOPE)}. Record "
-            f'them with Armor(..., organization="{SCOPE[0]}", project="{SCOPE[1]}")'
+            f"{said}. Its runs belong to {', '.join(found.elsewhere)}, and the certificate to {'/'.join(project_scope)}. Record "
+            f'them with Armor(..., organization="{project_scope[0]}", project="{project_scope[1]}")'
         )
     return f"{said}. There are {found.outside} outside this time: choose more --days" if found.outside else said
 
 
 def _compared(
-    directory: str, signed: Sequence[UnverifiedCertificate], runs: Sequence[ObservedRun], window: Window
+    directory: str, signed: Sequence[UnverifiedCertificate], runs: Sequence[ObservedRun], window: Window,
+    project_scope: tuple[str, str],
 ) -> Compared:
     running, wanted = runs[-1].start.context.agent, runs[-1].start.context.certificate_id
     records, now = DirectoryRecords(directory), window.to_ms
@@ -189,8 +191,8 @@ def _compared(
     except FileNotFoundError:
         keys = certificate.KeyList(())
     baseline = certificate.resolve(
-        signed, keys, now, lambda about: certificate.revocations_of(records, *SCOPE, about, now),
-        org_id=SCOPE[0], project_id=SCOPE[1], agent=running, certificate_id=wanted,
+        signed, keys, now, lambda about: certificate.revocations_of(records, *project_scope, about, now),
+        org_id=project_scope[0], project_id=project_scope[1], agent=running, certificate_id=wanted,
     )  # fmt: skip
     if baseline is None:
         return Compared(running, len(runs), None, None)

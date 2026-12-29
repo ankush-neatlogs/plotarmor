@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.contract import Effect, canonical_json
 from plotarmor.interfaces import FoundEffect
 from plotarmor.runtime.payloads import payload
@@ -70,7 +71,7 @@ class Probes:
         self._tool, self._def = test.tool, test.tool.definition
         run_id = f"toolcert-{uuid.uuid4().hex}"
         agent = AgentVersion("toolcert", "1")
-        context = RunContext("local", "trials", run_id, agent, Plane.BUILD, Mode.OBSERVE, synthetic=True)
+        context = RunContext(ORGANIZATION, PROJECT, run_id, agent, Plane.BUILD, Mode.OBSERVE, synthetic=True)
         self._clock = Clock(test.now_ms, test.wait_ms)
         self._log = Log(context, self._clock)
         self._caller = Caller(test.tool, self._log)

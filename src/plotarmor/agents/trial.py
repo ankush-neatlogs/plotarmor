@@ -46,7 +46,8 @@ from plotarmor.schema import (
 )
 from plotarmor.shield import SqliteActionStore
 
-ORGANIZATION, PROJECT = "local", "trials"
+ORGANIZATION, PROJECT = "local", "default"
+LEGACY_PROJECT = "trials"
 
 
 @dataclass(frozen=True, slots=True)

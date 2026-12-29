@@ -18,7 +18,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli.assess import TOOL_TESTER, as_json, given, load, title, verify
 from plotarmor.cli.demo import DOCUMENT
-from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
+from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, scope_for
 from plotarmor.contract import ContractError, RunResult, loads
 from plotarmor.schema import (
     ActionReceipt,
@@ -54,6 +54,7 @@ class Shown:
     def __init__(self, directory: str | os.PathLike[str]) -> None:
         self.records = DirectoryRecords(directory)
         self.directory = Path(directory)
+        self.scope = scope_for(directory)
 
     def answer(self, method: str, path: str, query: Mapping[str, str]) -> Any:
         parts = [unquote(part) for part in path.removeprefix("/v1/").split("/")]
@@ -65,17 +66,17 @@ class Shown:
             case _ if method != "GET":
                 raise NotThere
             case ["runs", run_id, "events"]:
-                events = DirectoryEvents(self.directory).read(*SCOPE, run_id, 0)
+                events = DirectoryEvents(self.directory).read(*self.scope, run_id, 0)
                 if not events:
                     raise NotThere
                 return _page([event.to_dict() for event in events], query)
             case ["runs", run_id, "receipts"]:
-                mine = [r.to_dict() for r in self.records.every(*SCOPE, ClaimReceipt) if r.run_id == run_id]
+                mine = [r.to_dict() for r in self.records.every(*self.scope, ClaimReceipt) if r.run_id == run_id]
                 return _page(mine, query)
             case ["runs", run_id, part] if part in _ONE:
                 return self._one(_ONE[part], run_id)
             case [name] if name in _LISTS:
-                found = self.records.every(*SCOPE, _LISTS[name])
+                found = self.records.every(*self.scope, _LISTS[name])
                 # The test of a tool is no run of an agent. Its record can be opened, but it is not listed.
                 found = [r for r in found if not (isinstance(r, Passport) and r.agent.name == TOOL_TESTER)]
                 held = [self._held(r) if isinstance(r, Assessment) else r for r in found]
@@ -97,7 +98,7 @@ class Shown:
             raise NotThere from None
 
     def _one(self, kind: Any, record_id: str) -> Any:
-        found = self.records.get(*SCOPE, kind, record_id)
+        found = self.records.get(*self.scope, kind, record_id)
         if found is None:
             raise NotThere
         return (self._held(found) if isinstance(found, Assessment) else found).to_dict()
@@ -212,13 +213,13 @@ def newest_page(directory: str | os.PathLike[str]) -> str:
     start page."""
     if (Path(directory) / DOCUMENT).is_file():
         return "demo"
-    found = DirectoryRecords(directory).list(*SCOPE, Assessment, limit=1).records
+    found = DirectoryRecords(directory).list(*scope_for(directory), Assessment, limit=1).records
     return f"results/{found[0].assessment_id}" if found else ""
 
 
 def newest_text(directory: str | os.PathLike[str]) -> str:
     """What the page at `newest_page` says first, and what its certificate is worth now."""
-    found = DirectoryRecords(directory).list(*SCOPE, Assessment, limit=1).records
+    found = DirectoryRecords(directory).list(*scope_for(directory), Assessment, limit=1).records
     done = load(directory, found[0].assessment_id) if found else None
     return "" if done is None else f"{done.assessment.verdict}: {title(done)}\n{given(done)}\n"
 
