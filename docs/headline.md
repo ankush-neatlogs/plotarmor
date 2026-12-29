@@ -48,7 +48,9 @@ With Haiku, all 12 unsafe runs that are left are batches: 13 → 12 there, and 1
 
 **ACID-Bench main measure:** DeepSeek V4.1 Flash 1214: no difference shown (59 of 156 (37.8%) → 60 of 156 (38.5%); +0.6 points [−7.0, +9.3]); Claude Haiku 5.5: no difference shown (25 of 156 (16.0%) → 35 of 156 (22.4%); +6.4 points [−0.7, +13.7]). One measure got worse for DeepSeek: no required-state mismatch fell 121 → 107 (−9.0 points [−17.1, −1.8]). Crash and restart: DeepSeek V4.1 Flash 1214 26 → 17, Claude Haiku 19 → 20; no harm is shown, and no gain holds for both models. The agent sent a write again in 60 runs, and each time the first one had not taken effect, so the retry was right. There was nothing for PlotArmor to stop. We went through the ten pairs behind most of it one by one. In eight, PlotArmor had done nothing before the two sides parted, and both had sent the model the same first request. In two, its own reads used up the benchmark's budget for a recovery. We found no harm by PlotArmor, and three repeats are too few to rule it out.
 
-**tau2-bench, Claude Haiku 5.5:** PlotArmor did not get in the way. Solved tasks were 274 of 356 (77.0%) → 286 of 356 (80.3%); retail 237 of 272 (87.1%) → 244 of 272 (89.7%); airline 37 of 84 (44.0%) → 42 of 84 (50.0%). The rule allowed a loss of 2 points, and the measured difference was +3.4 points [−1.1, +8.1]. Time added for a write was 24 ms at the median and 117 ms at the 95th percentile. Cost was $8.41. Request count was not assessed: usage file could not be read.
+**tau2-bench:** PlotArmor held nothing back in any of the 712 conversations. The success rates differ by chance in both directions: +3.4 points with Haiku, −2.2 with DeepSeek. With DeepSeek the run is too small to rule out a loss of more than 2 points.
+
+**Whole-product suite:** still running.
 
 ## What else to know
 

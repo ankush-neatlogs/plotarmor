@@ -108,9 +108,9 @@ class HeadlineTest(unittest.TestCase):
         self.assertIn("We found no harm by PlotArmor, and three repeats are too few to rule it out.", page)
         self.assertIn("Claude Haiku 5.5: no difference shown", page)
         self.assertIn("Crash and restart: DeepSeek V4.1 Flash 1214 26 → 17, Claude Haiku 19 → 20", page)
-        self.assertIn("PlotArmor did not get in the way", page)
-        self.assertIn("Cost was $8.41", page)
-        self.assertIn("Request count was not assessed", page)
+        self.assertIn("PlotArmor held nothing back", page)
+        self.assertNotIn("Cost was $8.41", page)
+        self.assertNotIn("Request count was not assessed", page)
         self.assertNotIn("Tau task success", page)
         self.assertLess(page.index("three repeats are too few"), page.index("**tau2-bench"))
         for model, count in (("deepseek-1214", 3324), ("haiku", 2729)):

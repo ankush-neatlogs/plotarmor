@@ -144,7 +144,7 @@ The improved Shield uses new runs. The first Shield remains the baseline. These 
 | ACID-Bench, Claude Haiku 5.5 | improved Shield | Same write took effect twice | 1 of 156 (0.6%) → 0 of 156 (0.0%) | −0.6 points [−4.6, +0.6] | 156 pairs, 52 tasks | `62f0e6d`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
 | ACID-Bench, DeepSeek V4.1 Flash 1214 | improved Shield | side measure: Tau task success | 71 of 156 (45.5%) → 70 of 156 (44.9%) | −0.6 points [−7.8, +6.4] | 156 pairs, 52 tasks | `9c318fb`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
 | ACID-Bench, Claude Haiku 5.5 | improved Shield | side measure: Tau task success | 56 of 156 (35.9%) → 67 of 156 (42.9%) | +7.1 points [0.0, +14.2] | 156 pairs, 52 tasks | `62f0e6d`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
-| tau2-bench, DeepSeek V4.1 Flash 1214 | improved Shield | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| tau2-bench, DeepSeek V4.1 Flash 1214 | improved Shield | Solved tasks | 311 of 356 (87.4%) → 303 of 356 (85.1%) | −2.2 points [−6.5, +1.7] | 356 pairs, 89 tasks | `9c318fb`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [T] |
 | tau2-bench, Claude Haiku 5.5 | improved Shield | Solved tasks | 274 of 356 (77.0%) → 286 of 356 (80.3%) | +3.4 points [−1.1, +8.1] | 356 pairs, 89 tasks | `173808a`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [T] |
 <!-- end -->
 
@@ -261,7 +261,7 @@ The numbers of these measurements are only in reports. Their results are not in 
 
 ## Not measured
 
-- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. DeepSeek tau2-bench is still running; the whole-product suite is not measured.
+- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. The whole-product suite is not measured.
 - Conditions C1 to C3 of SafeRetry-Bench with PlotArmor.
 - Gemini 3 Flash and Gemini 3.8 Flash: the provider refused them ([why](../measurements/models.md#changes-to-the-list)).
 - The improved Shield for the whole product, the time of a shared service, and anything in production.

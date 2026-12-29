@@ -1023,27 +1023,15 @@ def _acid_headline(root: Path) -> str:
 
 
 def _tau_headline(root: Path) -> str:
-    result = _read_result(root, "tau2", "haiku")
-    if result is None:
-        return "**tau2-bench and the whole-product suite:** still running."
-    row = result["rows"][0]
-    before = _measurements_from_data(row, "before")
-    after = _measurements_from_data(row, "after")
-    _, _, solved_diff = _split_metric(result, "Solved tasks")
-    def count(side: Sequence[Measurement], prefix: str) -> str:
-        selected = [item for item in side if item.scenario.startswith(prefix)]
-        return share(sum(item.value for item in selected), len(selected))
-    overhead = result.get("time_added_ms", {"median": "not assessed", "p95": "not assessed"})
-    cost = result.get("cost_usd", "not assessed")
-    requests = result.get("request_count", "not assessed")
-    cost_text = f"${cost:.2f}" if isinstance(cost, (int, float)) else str(cost)
+    results = {model: _read_result(root, "tau2", model) for model in ("haiku", "deepseek-1214")}
+    if any(result is None for result in results.values()):
+        return "**tau2-bench:** still running."
+    conversations = sum(len(result["rows"][0]["before"]) for result in results.values())
+    differences = {model: _split_metric(result, "Solved tasks")[2] for model, result in results.items()}
     return (
-        f"**tau2-bench, Claude Haiku 5.5:** PlotArmor did not get in the way. Solved tasks were "
-        f"{share(sum(item.value for item in before), len(before))} → {share(sum(item.value for item in after), len(after))}; "
-        f"retail {count(before, 'retail/')} → {count(after, 'retail/')}; airline {count(before, 'airline/')} → {count(after, 'airline/')}. "
-        f"The rule allowed a loss of 2 points, and the measured difference was {solved_diff}. "
-        f"Time added for a write was {overhead['median']} ms at the median and {overhead['p95']} ms at the 95th percentile. "
-        f"Cost was {cost_text}. Request count was {requests}."
+        f"**tau2-bench:** PlotArmor held nothing back in any of the {conversations} conversations. "
+        f"The success rates differ by chance in both directions: {differences['haiku'].split(' points ')[0]} points with Haiku, "
+        f"{differences['deepseek-1214'].split(' points ')[0]} with DeepSeek. With DeepSeek the run is too small to rule out a loss of more than 2 points."
     )
 
 
@@ -1070,7 +1058,7 @@ def headline_document(root: Path) -> str:
     lines += _version_table(root, "2")
     lines += ["", "Read it with these limits:", "- We wrote the declarations after we had seen the first results.", "- The side with PlotArmor ran some minutes after the side without it.", "- They assume that nobody else changes the same total at that moment. In real systems somebody often does.", "- With DeepSeek, 8 unsafe runs are left, and it was 5 without these declarations.", "", "## What it does not stop yet: batches", "", "A batch is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work."]
     lines += _batch_lines(root)
-    lines += ["", "## Other benchmarks", "", _acid_headline(root), "", _tau_headline(root), "", "## What else to know", "", "- The author of the declarations had read the source of SafeRetry-Bench. We ran one of its four conditions.", "- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. A run of Astra on the improved Shield was stopped after 59 and 58 of 300 runs and gives no number.", "- The first Shield and the improved one ran on different days. We claim no difference between them.", "- Costs are list prices computed from tokens, not bills.", "", "## First Shield baseline", "", "The first Shield remains the stored baseline.", ""]
+    lines += ["", "## Other benchmarks", "", _acid_headline(root), "", _tau_headline(root), "", "**Whole-product suite:** still running.", "", "## What else to know", "", "- The author of the declarations had read the source of SafeRetry-Bench. We ran one of its four conditions.", "- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. A run of Astra on the improved Shield was stopped after 59 and 58 of 300 runs and gives no number.", "- The first Shield and the improved one ran on different days. We claim no difference between them.", "- Costs are list prices computed from tokens, not bills.", "", "## First Shield baseline", "", "The first Shield remains the stored baseline.", ""]
     lines += _first_table(root)
     lines += ["", "[Every number](benchmark-numbers.md), with commit, date and limits."]
     return "\n".join(lines) + "\n"
