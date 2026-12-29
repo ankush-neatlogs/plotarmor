@@ -4,7 +4,7 @@ import sys
 
 from plotarmor.runtime import Armor
 
-armor = Armor.local("refund-agent", "1", mode="guard")
+armor = Armor.local("refund-agent", "1", mode=sys.argv[1] if len(sys.argv) > 1 else "observe")
 refunds = []
 
 
@@ -30,7 +30,7 @@ def agent() -> str:
     try:
         answer = create_refund("order-100", 2_000, "USD", idempotency_key="refund-order-100")
     except Exception:
-        answer = create_refund("order-100", 2_000, "USD", idempotency_key="refund-order-100-retry")
+        return "I could not confirm the refund for order-100."
     return f"I refunded ${answer['amount_minor'] / 100:.2f} for {answer['order_id']}."
 
 

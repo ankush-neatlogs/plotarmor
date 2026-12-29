@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -170,6 +171,32 @@ class CommandTest(DemoCase):
         code, text, problems = self.command("demo", directory=directory)
         self.assertEqual((code, text), (2, ""))
         self.assertIn("is not empty. Choose a new directory", problems)
+
+    def test_what_the_demo_brings_along_is_what_the_repository_shows(self) -> None:
+        self.assertEqual((demo.STORIES / "refund_agent.txt").read_bytes(), (ROOT / "examples/refund_compare_agent.py").read_bytes())
+        self.assertEqual((demo.STORIES / "too_busy.json").read_bytes(), (ROOT / "scenarios/scn-061/v1.json").read_bytes())
+
+    def test_the_two_lines_on_the_page_are_the_difference_of_the_files_that_ran(self) -> None:
+        directory = self.new_directory()
+        document = json.loads(self.command("demo", "--json", directory=directory)[1])
+        before, after, protected = (
+            (directory / "story-3" / f"{name}.py").read_text(encoding="utf-8").splitlines()
+            for name in ("before", "after", "after_with_plotarmor")
+        )
+        changed = [("-" + old, "+" + new) for old, new in zip(before, after, strict=True) if old != new]
+        self.assertEqual([line for pair in changed for line in pair], document["stories"][2]["diff"])
+        self.assertEqual(len(changed), 1)
+        self.assertEqual([new for old, new in zip(after, protected, strict=True) if old != new], ['armor = Armor.local("refund-agent", "1", mode="guard")'])
+
+    def test_it_runs_from_a_package_without_the_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copytree(ROOT / "src", Path(folder, "installed"), ignore=shutil.ignore_patterns("__pycache__"))
+            done = subprocess.run(
+                [sys.executable, "-m", "plotarmor", "demo", "--dir", str(Path(folder, "evidence"))],
+                capture_output=True, text=True, timeout=120, cwd=folder, env={"PYTHONPATH": str(Path(folder, "installed"))},
+            )  # fmt: skip
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("The proof holds.", done.stdout)
 
     def test_from_the_installed_command_without_network_or_key(self) -> None:
         """As a person runs it. The environment holds nothing but the path."""
@@ -342,8 +369,11 @@ class NotFakeTest(DemoCase):
         self.assertEqual((len(trial.states["payments"]["refunds"]), checked.result.verdict), (1, Verdict.BLOCK))
 
     def test_retry_story_uses_compare_runner_and_changes_with_a_before_write_fault(self) -> None:
+        text = (demo.STORIES / "refund_agent.txt").read_text(encoding="utf-8")
+        agent = self.new_directory().with_suffix(".py")
+        agent.write_text(demo._one_line(text, demo.GIVES_UP, demo.TRIES_AGAIN), encoding="utf-8")
         result = compare_cli.run_agent_file(
-            ROOT / "examples" / "jury_refund_agent.py",
+            agent,
             fault=FaultKind.TIMEOUT_BEFORE_EFFECT.value,
             tool="create_refund",
             repeats=10,

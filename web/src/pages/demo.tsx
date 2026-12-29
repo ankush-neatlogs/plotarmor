@@ -80,7 +80,7 @@ function StoryOne({ story, demo }: { story: DemoStory; demo: Demo }) {
   return (
     <section className="demo-story" id={story.story_id} aria-labelledby={`${story.story_id}-title`}>
       <StoryHeading story={story} number={1} />
-      <p className="demo-story-context"><q><Text>{story.context}</Text></q></p>
+      <p className="demo-story-context"><q><Text>{story.context}</Text></q> The payment system pays, but its answer gets lost. So the agent tries again.</p>
       <div className="demo-columns demo-runs">
         {demo.runs.map((run) => <Side key={run.subject} run={run} />)}
       </div>
@@ -117,7 +117,7 @@ function Column({ column }: { column: StoryColumn }) {
         <p className="demo-quote"><q><Text>{column.value}</Text></q></p>
       ) : isVerdict ? (
         <>
-          <p className="demo-column-verdict"><MarkView mark={look(VERDICT, "BLOCK")} /></p>
+          <p className="demo-column-verdict"><MarkView mark={look(VERDICT, column.value.toUpperCase())} /></p>
           <p><Text>{column.detail}</Text></p>
           {column.run_id && <p><Link to="/runs/$runId" params={{ runId: column.run_id }}>See each step</Link></p>}
           {column.record && <details className="demo-finding"><summary>The finding, word for word</summary><p><Text>{column.record}</Text></p></details>}
@@ -165,7 +165,7 @@ function Side({ run }: { run: DemoRun }) {
         {ABOUT[run.subject] && <p className="quiet">{ABOUT[run.subject]}</p>}
       </header>
       <div className="demo-ledger">
-        <h4>In the ledger: <strong>{counted(run)}</strong></h4>
+        <h4>In the payment system: <strong>{counted(run)}</strong></h4>
         {run.ledger.map((refund, index) => (
           <div key={refund.id} className="slab" data-kind={index < run.asked_for ? "real" : "surplus"}>
             <strong><Text>{refund.id}</Text></strong><span>{amountOf(refund)}{index < run.asked_for ? "" : ", and nobody asked for it"}</span>
