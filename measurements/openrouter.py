@@ -21,6 +21,7 @@ ALLOWED = frozenset(
     }
 )
 CLAUDE_PREFIX = "anthropic/claude-"
+RELEASED_CLAUDE = "anthropic/claude-haiku-5.5"  # by Ankush, for benchmarks, on 29 December 2026
 _OUTPUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 
 
@@ -35,7 +36,7 @@ def check(url: str, body: Any, *, output_limit: int | None = None) -> None:
         raise NotAllowed(f"this gate only leads to OpenRouter, not to {address.hostname}")
     given = body if isinstance(body, dict) else {}
     model = given.get("model")
-    if isinstance(model, str) and model.startswith(CLAUDE_PREFIX):
+    if isinstance(model, str) and model.startswith(CLAUDE_PREFIX) and model != RELEASED_CLAUDE:
         raise NotAllowed("Claude calls require explicit release from Ankush through the main thread")
     if not isinstance(model, str) or model not in ALLOWED:
         raise NotAllowed(f"not allowed through OpenRouter without the user's yes: {[model]}")

@@ -6,25 +6,25 @@ Written on 29 December 2026, before any of these runs. The plan itself is data: 
 
 ## What runs
 
-| Benchmark | Runs a side | Astra, cap | DeepSeek 1214, cap |
+| Benchmark | Runs a side | DeepSeek 1214, cap | Claude Haiku 5.5, cap |
 |---|---|---:|---:|
-| SafeRetry-Bench, condition C0 | 300: 60 core tasks twice, 15 probe tasks four times | $1,500 | $5 |
-| ACID-Bench | 156: 52 scenarios, three repeats | $4,000 | $20 |
-| tau2-bench | 356: 68 retail and 21 airline tasks, four trials, seed 300 | $6,000, and $20 for the customer | $30, with the customer |
+| SafeRetry-Bench, condition C0 | 300: 60 core tasks twice, 15 probe tasks four times | $5 | $5 |
+| ACID-Bench | 156: 52 scenarios, three repeats | $20 | $7 |
+| tau2-bench | 356: 68 retail and 21 airline tasks, four trials, seed 300 | $30, with the customer | $10, and $20 for the customer |
 
-Qwen3.8 Flash runs SafeRetry-Bench too, as with the first Shield: the same 300 runs a side, $5, through OpenRouter. Claude Haiku 5.5 was measured with the first Shield only: no Claude model is a model under test unless Ankush releases it, and `measurements/openrouter.py` refuses them all.
+**Only these two models.** Ankush decided it on 29 December 2026, about 15:17 IST: Haiku 5.5 and DeepSeek through OpenRouter, and no OpenAI model under test. `measurements/openrouter.py` lets this one Claude model through and refuses every other. GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. SafeRetry with Astra on the second Shield had been started at 15:15 and was stopped at 15:18, with 59 runs without PlotArmor and 58 with it: it is not complete and gives no number. The rows of Astra stay in the plan file, because these runs were started from it.
 
 - **Two sides:** without PlotArmor, and with it in guard mode. Both start together, so a change of the provider meets both. Both are new. No side is taken from the first runs. This holds for every row but one:
 - **The one row with a single new side:** SafeRetry with declarations version 2 (BENCH-098) runs only with PlotArmor. It is compared with the side without PlotArmor of version 1, which is stored and ran earlier, at worst on another day. A change of the provider in between would look like an effect of PlotArmor. The report says so, and this row is never the headline.
-- **PlotArmor:** one full commit for everything. It is pinned when the large Shield is clean, by 30 December 2026, 10:00 IST at the latest. Until then the plan is open: nothing starts, and every report refuses it.
-- **Settings of the models:** DeepSeek gets at most 4,096 tokens for an answer, no reasoning, and one fixed provider, and OpenRouter enforces that limit. **Astra gets no limit at all,** because its gateway ignores one, and no reasoning setting, temperature or seed. So each request to Astra holds back what the longest possible answer of 128,000 tokens costs, $5.12, until the answer is there. The first runs were the same. Their configuration named 4,096 tokens, but the bridge never sent that, and the longest of 3,041 answers had 366.
-- **Declarations:** SafeRetry version 1, ACID version 1, tau2 version 2, the same as for the first Shield. **So these runs test only a part of the new Shield.** Settling a write by a total (IDEM-019) and by the status of a job (IDEM-020) work only for a tool whose owner declares the total or the job, and these versions declare neither. SafeRetry version 2 (BENCH-098) will declare both, as one more row and only for the large Shield. It is written from the tool descriptions, but after the first results were known. Version 1 stays the headline. If version 2 is not in the plan before the pin, it does not run.
+- **PlotArmor:** one Shield for everything, the git tree `90f25df0`. DeepSeek runs at the commit under `shields.second`. Haiku, and both models with declarations version 2, run at the one under `shields.second-later`: it is later because the first does not let Haiku through. It is pinned when the large Shield is clean, by 30 December 2026, 10:00 IST at the latest. Until then the plan is open: nothing starts, and every report refuses it.
+- **Settings of the models:** DeepSeek and Haiku get at most 4,096 tokens for an answer, no reasoning, and one fixed provider, and OpenRouter enforces that limit. **Astra gets no limit at all,** because its gateway ignores one, and no reasoning setting, temperature or seed. So each request to Astra holds back what the longest possible answer of 128,000 tokens costs, $5.12, until the answer is there. The first runs were the same. Their configuration named 4,096 tokens, but the bridge never sent that, and the longest of 3,041 answers had 366.
+- **Declarations:** SafeRetry version 1, ACID version 1, tau2 version 2, the same as for the first Shield. **So these runs test only a part of the new Shield.** Settling a write by a total (IDEM-019) and by the status of a job (IDEM-020) work only for a tool whose owner declares the total or the job, and these versions declare neither. SafeRetry version 2 (BENCH-098) has one guard-only row per model. It declares totals and job status from the tool descriptions, but after the first results were known. Version 1 stays the headline. If version 2 is not in the plan before its pin, it does not run.
 - **Results of the first Shield** stay as they are, under "first Shield". They have their own plans in the same file.
 - **Caps** are a stop at list prices and no expectation. The gateway of Astra refuses a request now and then, and the ledger then holds its largest possible cost of $5.12. The first Astra run on SafeRetry used $18.20 and held $308.58 for 60 refused or failed requests, so the caps are wide. On 29 December 2026, before the first call of these runs, Ankush raised the limit for Astra to $25,000 at list prices over all runs (BENCH-083); the one for DeepSeek stays at $200. All caps together, with everything held so far, the $200 for the tau2 trial of Astra, and the $2,500 and $20 of the benchmark of the whole product (BENCH-034), stay below both. A cap cannot be raised once its run has begun.
 
 ## Pin
 
-1. In `measurements/plans.json`, set `shields.second.commit` to the full commit, and `shields.second.shield_tree` to what `git rev-parse "${PIN}:src/plotarmor/shield"` prints, each with all 40 characters. Nothing else changes. Commit this on `main`.
+1. In `measurements/plans.json`, set `shields.second.commit` to the full commit, and `shields.second.shield_tree` to what `git rev-parse "${PIN}:src/plotarmor/shield"` prints, each with all 40 characters. Nothing else changes. Commit this on `main`. `shields.second-later` gets its own commit and the same tree.
 2. Make a clean worktree at the pinned commit itself, and start everything there. A commit cannot hold its own name, so the plan in that worktree is still open. `--plans` gives the pinned one from `main`. A start is refused if the plan is open, if the worktree is another commit or was changed, if the Shield on the disk is not the one of the plan, or if its plan there differs in more than the pin. The file is read once. The hash of the plan goes into the record of every run, and the reports need the same hash on both sides and in the file. It covers the row of the plan, its model, its benchmark and its Shield, without the pin. So other plans may join the file later, and nothing of this one may change.
 
 ```sh
@@ -40,34 +40,34 @@ export OPENROUTER_API_KEY=... GATEWAY_API_KEY=...
 
 One command starts both sides of one benchmark, the second ten seconds after the first, and ends with both. `--show` prints what it would start, says if a start would be refused, and starts nothing.
 
-**What runs side by side**
+**Side by side:** the two sides of a comparison always. The two models and the three benchmarks too: each comparison takes a lock of its own, such as `$EXT/openrouter-haiku-tau2.lock`, and the same one cannot be started twice. If OpenRouter refuses more than 2% of the requests, one benchmark is stopped and goes on later. The benchmark of the whole product (BENCH-034) may run beside them.
 
-| | Astra, through a third-party gateway | DeepSeek, through OpenRouter |
-|---|---|---|
-| The two sides of one benchmark | Yes, 4 requests at a time each | Yes |
-| Two benchmarks of the same model | **No.** 8 requests at a time worked, 20 did not | No, so that both models go through the list alike |
-| The other model | Yes, in a second terminal | Yes |
-| The benchmark of the whole product (BENCH-034) with Astra | **Never.** It uses the same gateway | Yes |
-
-A command takes `$EXT/astra-gateway.lock` or `$EXT/openrouter.lock` until it ends. A second one through the same provider is refused and starts nothing. A run with another runner takes the same file, or it must wait. Reviewers on Astra use this gateway too, without the lock: keep them few while Astra runs.
-
-**The order:** SafeRetry with every model first, because it is complete after about 20 minutes for each. Then the benchmark of the whole product, then tau2. ACID only if there is time. If the pin comes later than 10:00 IST, only SafeRetry runs.
+**The order:** all three at once for each model, SafeRetry version 1 before version 2. If the pin comes later than 10:00 IST, only SafeRetry runs.
 
 ```sh
-.venv/bin/python -m measurements.start saferetry  astra --ext $EXT --plans $PLANS --try      # the small trial, then look at it
-.venv/bin/python -m measurements.start saferetry  astra --ext $EXT --plans $PLANS
-.venv/bin/python -m measurements.start acid_bench astra --ext $EXT --plans $PLANS --try
-.venv/bin/python -m measurements.start acid_bench astra --ext $EXT --plans $PLANS
-.venv/bin/python -m measurements.start tau2       astra --ext $EXT --plans $PLANS --try
-.venv/bin/python -m measurements.start tau2       astra --ext $EXT --plans $PLANS
+.venv/bin/python -m measurements.start saferetry  haiku --ext $EXT --plans $PLANS --try      # the small trial, then look at it
+.venv/bin/python -m measurements.start saferetry  haiku --ext $EXT --plans $PLANS
+.venv/bin/python -m measurements.start acid_bench haiku --ext $EXT --plans $PLANS --try
+.venv/bin/python -m measurements.start acid_bench haiku --ext $EXT --plans $PLANS
+.venv/bin/python -m measurements.start tau2       haiku --ext $EXT --plans $PLANS --try
+.venv/bin/python -m measurements.start tau2       haiku --ext $EXT --plans $PLANS
 ```
 
-The same six commands with `deepseek-1214` in place of `astra`. Then the first two with `qwen`: they share the lock of OpenRouter with DeepSeek, so they run one after the other.
+The same six commands with `deepseek-1214` in place of `haiku`.
+
+The declarations version 2 rows use the stored raw side and only start `guard-2.jsonl`:
+
+```sh
+.venv/bin/python -m measurements.start saferetry deepseek-1214 --declarations 2 --ext $EXT --plans $PLANS
+.venv/bin/python -m measurements.start saferetry haiku         --declarations 2 --ext $EXT --plans $PLANS
+```
+
+They write to the ledger of version 1, with its cap, and start after it.
 
 - **After each trial** check: both sides ended with 0; the logs in `$EXT/logs` name the right model; the ledger has one `settle` for each `reserve`. The trial of SafeRetry is 8 runs a side that count and are not repeated. The trials of ACID and tau2 are kept apart and never count.
 - **If one side ends with anything but 0, the other one is ended too:** half a comparison is no result and costs money. What has run stays, as "not complete".
 - **A command that ended early** goes on where it stopped when it is given again. No finished run is repeated.
-- **How long:** by the first runs, Astra needs about 20 minutes for SafeRetry, and by its two small trials about an hour each for ACID and tau2. DeepSeek needed about 40 minutes for each of ACID and tau2. Three hours for all three leave about half an hour for the trials and for a pause of the gateway, and the estimate for ACID and tau2 with Astra rests on few runs.
+- **How long:** DeepSeek needed about 15 minutes for SafeRetry and about 40 minutes for each of ACID and tau2. Side by side, all three take about an hour for a model.
 
 ## Stop
 
@@ -104,10 +104,10 @@ Fixed before the runs. Each interval is 95%, by task, from pairs of the same tas
 From a checkout of `main` with the pin. An open plan, another commit, a missing run or other settings give `NOT COMPARED` and no number.
 
 ```sh
-R=$EXT/saferetry/runs/second-shield-astra
+R=$EXT/saferetry/runs/second-shield-haiku
 .venv/bin/python measurements/saferetry/run.py --repo $EXT/saferetry/repo --compare $R/raw.jsonl $R/guard.jsonl
-.venv/bin/python -m measurements.acid_bench report --bench $EXT/acid-bench-second-shield astra
-T=$EXT/tau2/runs/second-shield-astra/simulations
+.venv/bin/python -m measurements.acid_bench report --bench $EXT/acid-bench-second-shield haiku
+T=$EXT/tau2/runs/second-shield-haiku/simulations
 .venv/bin/python measurements/tau2/run.py --repo $EXT/tau2/repo --compare \
   $T/retail-raw $T/retail-guard $T/airline-raw $T/airline-guard
 ```
