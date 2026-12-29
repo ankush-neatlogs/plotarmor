@@ -4,7 +4,17 @@ What to say, what to type, what appears, and what to do if it does not. A test (
 
 **The one sentence:** an AI agent refunds a customer twice because an answer got lost. PlotArmor shows it before the release, and stops it after the release.
 
-## Before you start
+## Ten minutes before the show
+
+1. **Stop everything else** on the laptop: other agents, containers, builds, video calls, programs that you do not need. This decides if the demo takes 2 seconds or 20.
+2. Run the demo once as below, into `../fallback`. The first start after an install is the slowest, so it should not happen on stage.
+3. **Leave that one running,** with its pages open in a second browser window: the demo, one run in each mode, and the report. If the laptop is slow on stage, change to that window and go on.
+4. Have the pictures at hand, for the case that nothing works: [the demo](images/demo.png), [the run in observe mode](images/run-observe.png), [the run in guard mode](images/run-guard.png) and [the certified result](images/certified.png).
+5. Plug in the power, and turn off notifications and the screen saver.
+
+**If a command takes 20 seconds,** do not wait in silence and do not start it again. Say: "While it runs: it is not playing a recording. It starts the agent, breaks its tools and counts the refunds, right now, on this laptop."
+
+## Install it once
 
 You need macOS or Linux, [`gh`](https://cli.github.com), [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The GitHub account in `gh auth status` must have access to the repository.
 
@@ -14,14 +24,14 @@ cd plotarmor
 uv sync --python 3.13 --no-dev --extra sign
 ```
 
-Then make a copy to fall back on, and look at it once. Press Ctrl-C when it is open:
+Then the copy to fall back on. Leave it running, in a terminal of its own:
 
 ```sh
 .venv/bin/plotarmor demo --serve --dir ../fallback
 ```
 
-- Two terminals in this folder, at least 110 characters wide, with large letters.
-- One browser window with nothing else open, zoomed so that all three columns of the demo fit.
+- Two more terminals in this folder, at least 110 characters wide, with large letters.
+- One browser window for the stage, with nothing else open, zoomed so that all three columns of the demo fit.
 - After the clone and the install nothing needs the network.
 
 ## The five minutes
@@ -185,7 +195,9 @@ Two rehearsals on 29 December 2026, each from a fresh clone of GitHub at `6fe6fa
 | `assess --guard --serve`, until the address appears | 14.9 s | 17.1 s |
 | The page of the certified result | 0.8 s | 0.8 s |
 
-So the machine needs about 20 of the 300 seconds. The rest is yours to talk. No person has been timed with this script yet: do it once aloud.
+On the same laptop with much other work (a load of 11), a reviewer waited 19.8 s for the first demo, 9.2 s for the second, and 21 to 36 s for `assess --guard`. So stop everything else first.
+
+On a quiet machine the commands need about 20 of the 300 seconds. The rest is yours to talk. No person has been timed with this script yet: do it once aloud.
 
 ## If something fails
 
@@ -198,7 +210,8 @@ So the machine needs about 20 of the 300 seconds. The rest is yours to talk. No 
 | `address already in use` | You gave a `--port` that is taken. Leave it out |
 | `is not empty. Choose a new directory` | You gave a `--dir` that was used before. Leave it out, or name another |
 | `Signatures need the cryptography package` | The install was made without `--extra sign`. Run the install line again |
-| The demo itself breaks | Stay calm and show the copy: `.venv/bin/plotarmor show ../fallback` opens the pages of your rehearsal. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
+| The demo is slow | Go on talking, with the sentence above, and change to the window of the copy after 20 seconds |
+| The demo itself breaks | Stay calm and show the copy. If you have closed it, `.venv/bin/plotarmor show ../fallback` opens the same pages again, in less than a second. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
 | No browser at all | The table in the terminal tells the whole story. [This picture](images/demo.png) is the page |
 
 ## Likely questions, and honest answers

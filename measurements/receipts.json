@@ -1,0 +1,51 @@
+{
+  "commit": "0f0ac7c3dcbde90004ab843dd241d8e05f85338c",
+  "trees": {
+    "src/plotarmor/shield": "4c74022a76ecc1b87922e72509c0e39b02a574d9",
+    "src/plotarmor/runtime": "c9837d4e58037328a809b9154e0a6d77db045173",
+    "src/plotarmor": "e51f68991a29f709ae1ca85a3c5067d445172c02"
+  },
+  "date_utc": "2026-12-29T04:48:15+00:00",
+  "parts": {
+    "tuning": {
+      "messages": 138,
+      "statements": 115,
+      "false_proven": [
+        0,
+        54
+      ],
+      "false_contradicted": [
+        0,
+        71
+      ],
+      "left_unproven": [
+        37,
+        105
+      ],
+      "lost": [
+        0,
+        115
+      ]
+    },
+    "heldout": {
+      "messages": 94,
+      "statements": 85,
+      "false_proven": [
+        0,
+        38
+      ],
+      "false_contradicted": [
+        0,
+        56
+      ],
+      "left_unproven": [
+        26,
+        76
+      ],
+      "lost": [
+        0,
+        85
+      ]
+    }
+  }
+}

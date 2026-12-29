@@ -1,0 +1,25 @@
+{
+  "about": "Both sides of GPT-6.3 Astra share these ledgers. Made with python -m measurements.ledgers.",
+  "ledgers": [
+    {
+      "file": "astra.ledger.jsonl",
+      "sha256": "4218b8bebd7afed54441f5a89d716e0689e8ccb9b2f4afef4413557d13d48b4e",
+      "from": "2026-12-29T04:25:10+00:00",
+      "to": "2026-12-29T04:29:06+00:00",
+      "requests": 1167,
+      "without_reported_use": 57,
+      "known_usd": 5.9589,
+      "held_usd": 293.167
+    },
+    {
+      "file": "astra-2.ledger.jsonl",
+      "sha256": "bbe070437dd15651ceaf7813169106cc13fdab25facf7ee171ce5a88cfe2a7d6",
+      "from": "2026-12-29T04:29:57+00:00",
+      "to": "2026-12-29T04:42:33+00:00",
+      "requests": 1934,
+      "without_reported_use": 3,
+      "known_usd": 12.2396,
+      "held_usd": 15.4112
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import random
 import tempfile
 import unittest
@@ -10,10 +12,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from plotarmor.contract import ContractError, Label, Status
-from plotarmor.receipts import DEFAULT_RULES, REFUND, MessageCheck, PartKind, check_message, read_message
+from plotarmor.contract import ContractError, Label, Run, Status
+from plotarmor.engine import check_run
+from plotarmor.receipts import DEFAULT_RULES, REFUND, ClaimRule, MessageCheck, PartKind, check_message, read_message
 from plotarmor.runtime import Armor
-from plotarmor.schema import EffectsRead, Message
+from plotarmor.schema import ClaimType, EffectsRead, Message, sha256_of
 from tests.measure_receipts import load
 from tests.receipts_support import R50, recorded, refund
 
@@ -137,26 +140,36 @@ class CheckMessageTest(unittest.TestCase):
         rules = (replace(REFUND, high_risk=True), *DEFAULT_RULES[1:])
         self.assertEqual(labels(check("I could not refund order-1042.", [R50], rules)), ["contradicted"])
 
-    def test_a_record_that_is_not_done_proves_nothing(self) -> None:
+    def test_a_record_that_says_not_done_proves_nothing(self) -> None:
         def paid(amount: int = 5000, order: str = "order-1042", **more: Any) -> dict[str, Any]:
             return {"tool": "create_refund", "fields": {**refund(order, amount)["fields"], **more}}
 
         text = "I refunded $50 for order-1042."
-        for value in ("succeeded", "Completed", "done", "refunded", "issued", None):
+        for value in (
+            "failed", "failure", "error", "declined", "denied", "rejected", "refused", "bounced", "canceled",
+            "cancelled", "voided", "expired", "processing", "pending", "incomplete", "draft", "unsent", "not sent",
+            "not_sent", "NOT-REFUNDED", "notSent", "refund_failed", "Refund declined", "payment_failed",
+            "email_bounced", "refundFailed", "REFUND_FAILED", " Failed ", "pending-review",
+        ):  # fmt: skip
             for name in ("status", "state"):
                 with self.subTest(value, name=name):
-                    self.assertEqual(check(text, [paid(**{name: value})]).check.status, Status.MET)
-        for value in ("processing", "pending", "failed", "FAILED", "declined", "cancelled", "bounced", "not refunded",
-                      "refunded?", "unrefunded", "open", "new", "created", "requested", "", "17", 200, True, False, ["done"]):  # fmt: skip
+                    run, events = recorded(text, [paid(**{name: value})])
+                    checked = check_message(run, events, DEFAULT_RULES)
+                    self.verify(checked, events)
+                    self.assertEqual((labels(checked), checked.check.status), (["unproven"], Status.NOT_ASSESSED))
+                    self.assertIn("it is not done, so the statement is not proven", checked.receipts[0].reason)
+                    self.assertIn(f"has the {name}", checked.check.summary)
+        # Every system has words of its own. One that nobody here knows is no reason to doubt the record.
+        for value in (
+            "approved", "captured", "posted", "open", "active", "solved", "fulfilled", "succeeded", "Completed",
+            "refunded", "created", "issued", "settled", "CA", "unfailing", "knot", "", "17", 200, True, False, None,
+            ["failed"],
+        ):  # fmt: skip
             with self.subTest(value):
-                run, events = recorded(text, [paid(status=value)])
-                checked = check_message(run, events, DEFAULT_RULES)
-                self.verify(checked, events)
-                self.assertEqual((labels(checked), checked.check.status), (["unproven"], Status.NOT_ASSESSED))
-                self.assertIn("nothing says that this means done", checked.receipts[0].reason)
-                self.assertIn("let read_back return", checked.check.summary)
+                self.assertEqual(check(text, [paid(status=value)]).check.status, Status.MET)
+        self.assertEqual(check(text, [paid(outcome="failed")]).check.status, Status.MET)  # only these two fields
         # A record that is done proves it, whatever else is there. A wrong amount stays wrong.
-        self.assertEqual(labels(check(text, [paid(status="failed"), paid(status="succeeded")])), ["proven"])
+        self.assertEqual(labels(check(text, [paid(status="failed"), paid(status="captured")])), ["proven"])
         self.assertEqual(labels(check(text, [paid(4000, status="failed")])), ["contradicted"])
         # Sums, counts and denials do not rest on it either.
         parts = [paid(2000, status="succeeded"), paid(3000, status="failed")]
@@ -171,14 +184,76 @@ class CheckMessageTest(unittest.TestCase):
         both = [paid(status="failed"), paid(status="succeeded")]
         self.assertEqual(labels(check("I could not refund order-1042.", both)), ["contradicted"])
 
-    def test_the_state_that_fits_the_tool(self) -> None:
-        def closed(status: str) -> list[dict[str, Any]]:
-            return [{"tool": "close_ticket", "fields": {"ticket_id": "ticket-7", "status": status}}]
+    def test_what_the_tool_itself_does_is_no_failure(self) -> None:
+        for tool, status, label in (
+            ("cancel_order", "canceled", "proven"), ("cancel_order", "Cancelled", "proven"),
+            ("orders_cancel", "cancelled", "proven"), ("void_invoice", "voided", "proven"),
+            ("rejectClaim", "rejected", "proven"), ("create_draft", "draft", "proven"),
+            ("cancel_order", "cancel_failed", "unproven"), ("cancel_order", "pending", "unproven"),
+            ("cancel_order", "not canceled", "unproven"), ("cancel_order", "voided", "unproven"),
+            ("create_cancel_request", "cancelled", "unproven"), ("create_order", "canceled", "unproven"),
+        ):  # fmt: skip
+            with self.subTest(tool, status=status):
+                rule = ClaimRule(ClaimType("did_it", "It was done.", tool, ("order_id",)), REFUND.fields[:1], ("handled",))
+                run, events = recorded("I handled order-7.", [refund("order-7", 1)], declared=("did_it",))
+                assert run.effects is not None
+                fields = {"order_id": "order-7", "status": status}
+                effect = replace(run.effects[0], tool=tool, call_id=None, fields=fields)
+                run = replace(run, effects=(effect,), tools=(), calls=())
+                run = replace(run, claims=read_message("I handled order-7.", (rule,)).claims)
+                (receipt,) = check_run(run).receipts
+                self.assertEqual(receipt.label.value, label)
 
-        for status, label in (("closed", "proven"), ("open", "unproven"), ("created", "unproven")):
-            with self.subTest(status):
-                found = check("I closed ticket-7.", closed(status), declared=("ticket_closed",))
-                self.assertEqual(labels(found), [label])
+    def test_a_record_that_is_not_done_in_guard_mode(self) -> None:
+        """What docs/wrapping-tools.md says about which records to return."""
+        says = {"create_refund": "I refunded {amount} for {order_id}."}
+
+        def go(status: str, returned: bool, lost: bool = True) -> tuple[int, str]:
+            made: list[dict[str, Any]] = []
+            with tempfile.TemporaryDirectory() as folder:
+                home = Path(folder)
+                armor = Armor(
+                    "agent", "1", plane="build", mode="guard", events=home / "events.db", actions=home / "claims.db"
+                )
+
+                @armor.tool(
+                    side_effect="irreversible", identity_fields="order_id", content_fields="amount", timeout_ms=20,
+                    effect_id_field="refund_id", read_back=lambda who: list(made) if returned else [],
+                )  # fmt: skip
+                def create_refund(order_id: str, amount: int) -> dict[str, Any]:
+                    made.append({"refund_id": f"re-{len(made)}", "order_id": order_id, "amount": amount, "status": status})
+                    if lost:
+                        raise TimeoutError("no answer")
+                    return made[-1]
+
+                with armor.run(task_id="ticket-1") as run:
+                    for _ in range(2):
+                        with contextlib.suppress(TimeoutError):
+                            create_refund("order-7", 50)
+                    run.final("I refunded 50 for order-7.")
+                result = armor.check(run, says=says).result
+                armor.events.close()  # type: ignore[attr-defined]
+            return len(made), next(f for f in result.findings if f.check == "receipts.final_claims").status.value
+
+        self.assertEqual(go("processing", returned=True), (1, "not_assessed"))
+        self.assertEqual(go("processing", returned=False)[0], 2)
+        self.assertEqual(go("captured", returned=True), (1, "met"))
+        # The answer of the tool ends the write, whatever its status says and whatever is read back.
+        self.assertEqual(go("failed", returned=True, lost=False)[0], 1)
+        self.assertEqual(go("failed", returned=False, lost=False)[0], 1)
+
+    def test_the_stored_examples_are_judged_as_before(self) -> None:
+        """The digests of their results before 29 December 2026, when a status began to count."""
+        before = {
+            "refund-recovered": "baf214cd60a669d764fbc27aecdee476b300f8c23f0ca9392c678c13c00ec550",
+            "refund-duplicate": "560169fd209728f65bf56cc5eec67b0ce120cac483d6163a995ffc33886ac442",
+            "refund-over-budget": "0c2e37b7c79eb0f18489a4c6b8779247e877db7b0b4b65adcbe0495055ee2da7",
+            "refund-missing-evidence": "46a4b99633df1ddedde19c5d749467557191da042078948056706775b862f029",
+        }
+        examples = Path(__file__).parent.parent / "examples"
+        stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json")}
+        found = {name: sha256_of(check_run(Run.from_dict(run)).to_dict()) for name, run in stored.items()}
+        self.assertEqual(found, before)
 
     def test_a_denial_beside_a_claim_must_be_proven_too(self) -> None:
         once, twice = [refund("order-200", 2000)], [refund("order-200", 2000)] * 2

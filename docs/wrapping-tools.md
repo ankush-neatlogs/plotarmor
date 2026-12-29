@@ -86,7 +86,9 @@ def send_letter(to: str) -> str:
 | Still going on, such as a refund that is `processing` | Yes, with its `status`. If you leave it out, guard mode takes the write for lost and makes a second one |
 | Failed, declined or cancelled, so that nothing was done | No. If you return it, guard mode does not let the agent try again, and the run looks as if the refund had been made |
 
-If a record has a field `status` or `state`, the agent's "I refunded it" is proven only by a value that is known to mean done, such as `succeeded`, `completed` or `refunded`. With `processing`, or a word of your own system, the verdict is BLOCK, and the reason names the value. If your word means done, return `"done"` in its place. [contract.md](contract.md#receipts-receiptsfinal_claims) has the list.
+If the tool itself answers with a record that says `failed`, guard mode takes that answer as the end of the write, and does not let the agent try again, also if `read_back` leaves the record out. Raise an error instead, and declare it as `no_effect` in `errors` if nothing was written.
+
+If a record has a `status` or `state` that says it is not done, such as `processing` or `refund_failed`, the agent's "I refunded it" is not proven, and the verdict is BLOCK. The reason names the value. [contract.md](contract.md#receipts-receiptsfinal_claims) has the words. Any other word, also one of your own system, counts as done.
 
 Every record needs an id of its own. If a target system uses an id again, for example a fake one in memory that was restarted, guard mode takes the new record for the old one. `Armor.local` forgets with it.
 

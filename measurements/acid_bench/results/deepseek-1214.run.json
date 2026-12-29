@@ -1,0 +1,22 @@
+{
+  "about": "How deepseek-1214.csv came about. `ledgers` is made with python -m measurements.ledgers and covers both sides and a small trial before.",
+  "commit": "c85d02373265816188111cf9d91a96533ef0c9c4",
+  "trees": {
+    "src/plotarmor/shield": "66b387d9cc4424c0f84429eebb1410dfee979fc2",
+    "src/plotarmor/runtime": "c9837d4e58037328a809b9154e0a6d77db045173"
+  },
+  "benchmark": "https://github.com/andreivince/acid-bench",
+  "benchmark_commit": "c8ed9f76862cf4d48382441e0630c621bcfe0415",
+  "ledgers": [
+    {
+      "file": "deepseek-1214.ledger.jsonl",
+      "sha256": "c1f3057f696bf8e43c11be1fc39c9fba5ee8fd96e895f0a397d0ecc53ac271b4",
+      "from": "2026-12-28T17:31:19+00:00",
+      "to": "2026-12-28T18:13:41+00:00",
+      "requests": 5314,
+      "without_reported_use": 0,
+      "known_usd": 5.7964,
+      "held_usd": 0
+    }
+  ]
+}
