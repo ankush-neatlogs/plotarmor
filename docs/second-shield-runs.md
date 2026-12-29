@@ -24,7 +24,7 @@ Qwen3.8 Flash runs SafeRetry-Bench too, as with the first Shield: the same 300 r
 
 ## Pin
 
-1. In `measurements/plans.json`, set `shields.second.commit` to the full commit, and `shields.second.shield_tree` to what `git rev-parse $PIN:src/plotarmor/shield` prints, each with all 40 characters. Nothing else changes. Commit this on `main`.
+1. In `measurements/plans.json`, set `shields.second.commit` to the full commit, and `shields.second.shield_tree` to what `git rev-parse "${PIN}:src/plotarmor/shield"` prints, each with all 40 characters. Nothing else changes. Commit this on `main`.
 2. Make a clean worktree at the pinned commit itself, and start everything there. A commit cannot hold its own name, so the plan in that worktree is still open. `--plans` gives the pinned one from `main`. A start is refused if the plan is open, if the worktree is another commit or was changed, if the Shield on the disk is not the one of the plan, or if its plan there differs in more than the pin. The file is read once. The hash of the plan goes into the record of every run, and the reports need the same hash on both sides and in the file. It covers the row of the plan, its model, its benchmark and its Shield, without the pin. So other plans may join the file later, and nothing of this one may change.
 
 ```sh

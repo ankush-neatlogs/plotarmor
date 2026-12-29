@@ -87,7 +87,8 @@ class PlansTest(unittest.TestCase):
             data = json.loads(before)
 
     def test_open_or_null_pins_cannot_support_a_start_record(self) -> None:
-        plan = next(item for item in plans.load() if item.benchmark == "tau2" and item.model == "astra" and not item.first)
+        with pinned(None):
+            plan = next(item for item in plans.load() if item.benchmark == "tau2" and item.model == "astra" and not item.first)
         record = {"commit": SECOND, "trees": {"src/plotarmor/shield": SHIELD}, "plan_sha256": "a" * 64}
         with self.assertRaisesRegex(plans.NoPlan, "plan is open"):
             plans.check_start(plan, record)
@@ -222,7 +223,7 @@ class StartTest(unittest.TestCase):
         """The pinned commit cannot name itself, so the plan in its own checkout stays open."""
         later = json.loads(plans.FILE.read_text(encoding="utf-8"))
         never = "2999-01-01T00:00:00+05:30"  # the test must not end with the plan
-        later["shields"]["second"]["stop_at"] = never
+        later["shields"]["second"].update(stop_at=never, commit=None, shield_tree=None)
         with (
             tempfile.TemporaryDirectory() as folder, pinned(None, stop_at=never),
             mock.patch.object(start, "start", return_value=0) as started,

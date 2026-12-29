@@ -663,7 +663,7 @@ class GradeTest(unittest.TestCase):
         commit = "5" * 40
         with tempfile.TemporaryDirectory() as folder:
             runs = self.full(folder, commit)
-            with self.assertRaisesRegex(SystemExit, "no committed plan .* second Shield is not pinned yet"):
+            with pinned(None), self.assertRaisesRegex(SystemExit, "no committed plan .* second Shield is not pinned yet"):
                 report(runs, ["astra"])
             with pinned(commit):
                 said = report(runs, ["astra"])
