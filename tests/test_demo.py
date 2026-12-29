@@ -198,6 +198,15 @@ class CommandTest(DemoCase):
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertIn("The proof holds.", done.stdout)
 
+    def test_a_port_that_is_in_use_says_what_to_do(self) -> None:
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            code, _, problems = self.command("demo", "--serve", "--port", str(port))
+        self.assertEqual(code, 2)
+        self.assertIn(f"port {port} is in use. Leave out --port for a free one", problems)
+
     def test_from_the_installed_command_without_network_or_key(self) -> None:
         """As a person runs it. The environment holds nothing but the path."""
         done = subprocess.run(
