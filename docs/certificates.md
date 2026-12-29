@@ -72,6 +72,8 @@ It shows that the evidence is whole and that the verdict follows from the checks
 
 `c.resolve` finds the certificate of the running version, `drift.compare` compares, and `c.assess_production` gives the result of a window. No certificate, or one that expired, was revoked or is for another agent, means BLOCK.
 
+On one machine, `plotarmor drift DIR EVENTS` does the comparison: `DIR` is what `plotarmor assess --key FILE --dir DIR` filled, and `EVENTS` the file of `Armor(..., events=EVENTS)`. `assess` certifies for the organization `local` and the project `trials`, so record production runs with `Armor(..., project="trials")`. The command reads both and changes nothing.
+
 | Drift check | Compares |
 |---|---|
 | `version`, `model`, `prompt`, `config` | What each run reported with what was tested. Not reported is `not_assessed` |
