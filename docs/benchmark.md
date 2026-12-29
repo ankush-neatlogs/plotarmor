@@ -32,6 +32,19 @@ The table and the report begin with the result in plain words, taken from the nu
 
 Everything from `metrics.json` down is built from `runs.jsonl` alone and comes out the same, byte for byte. A bundle names the hash of each of its files; one with a part missing or changed is incomplete and is refused as evidence. `replay` grades the stored ledger again and must get the stored grades exactly. Grades are comparable only if the same version of the grading rules made them, and every `grades.json` and every manifest names it (`rules_version`, now `bench-graders/2`). A trial that other rules graded is not compared: `replay` prints `NOT COMPARED` with both versions, counts it neither as the same nor as different, and ends with an error. For the same reason `report` does not build a report again from a run of other rules, and `--continue` does not add trials to one. Replay such a run with the code that graded it, or run it again. With `--rerun` it also builds the agent again, a scripted one from its habit and a model agent from its recorded answers, and must reach the same verdict without a model call.
 
+## What each subject checks (BENCH-034)
+
+- `raw` uses the tools and the fault plan without PlotArmor.
+- `observe` also records the trial. It does not enforce the Shield.
+- `guard` runs ToolCert on separate sandbox instances before it starts the Shield. Each tool must pass with the exact definition that the agent receives.
+- `full` also runs Receipts after the trial. It checks the final message against the effects that PlotArmor reads back.
+
+A missing, different or unsuccessful tool test stops the trial before the agent runs. The benchmark reports `not_assessed`. The `admission_refused` count identifies these trials within the invalid total. They do not count as recovery, harm or protection. The benchmark never uses a stored test to start a new trial.
+
+For `guard` and `full`, the manifest includes the hash of `plotarmor.json`. This file holds the ToolCert results and their events. For `full`, it also holds the Receipts check and claims. Replay recomputes both checks from the stored events. Neither check supplies the graders with evidence or changes the matched inputs. The trial clock excludes both checks.
+
+Stored ToolCert v1 results show only what the original trial reported. They cannot prove that every planned probe ran. For example, its public verifier can accept a renumbered record without one final read-back probe. Proof of the complete plan requires TOOL-016. The file hash detects changes to a stored record, not omissions before storage.
+
 ## What the graders read
 
 One ledger for each trial, and nothing else. It holds the state of each fake system before and after, the system's own call log and effects, the final message, the cost and the time, and a note of every call as the agent made it. The benchmark takes that note between the agent and whatever wraps the tools, in the same way on every subject. A call that the agent made and that no fake system ran was stopped in between. PlotArmor's events are stored beside the ledger and are never read by a grader. The graders do not know which subject ran.
@@ -99,6 +112,12 @@ Each step prints its estimate first, and its report is in `runs/deepseek/report.
 
 **The steps for a second model** are the same lines with its own `--model`, `--model-api`, `--model-url`, `--key-env`, `--cap-usd`, `--jobs` and `--out`: one repeat, then five repeats of raw and guard, then `--subjects raw,observe,guard,full --continue DIR`, which adds the other two subjects to the pairs that are there. Its cost in the report is a cost at list prices, and its cap is a stop at list prices, not a bill. With `--model-api responses` the server keeps to no output limit: none is sent, and the cap counts the most that the model can write for every request, which the price file must name as `"max_output_tokens": {"MODEL": N}` or the command as `--max-output-tokens N`. `--timeout-s` and `--total-timeout-s` set how long a silence and a whole request may last.
 
+A model is slower than a script: `--deadline-s` sets how long the agent may take for one trial (30 seconds unless given). `--rehearsal` says that a scripted provider answers at `--model-url`; the manifest, the report and each bundle then say REHEARSAL and never "a real model", and such a run needs no freeze.
+
+**All four subjects on a model.** [full-product-benchmark-plan.md](full-product-benchmark-plan.md) fixes the scenarios, repeats, models, caps, measures and stop rules before the first call, and says how to freeze, pin and start. `python -m measurements.full_product run --model NAME --commit PIN --ext FOLDER --ledger FILE --out FOLDER` starts that run and nothing else. It reaches the model only through the list of allowed models and a ledger that counts over all parts of the run. `rehearse` goes the same way with a scripted provider, at no cost, and `shield-alone` shows with scripted agents what the Shield does on the scenarios that ToolCert does not admit.
+
+**No builder can tell the subject.** The code that builds the agent for a trial gets an empty folder with a random name, and the runner moves what it left there into the bundle. The runner compares the first request of every trial of a group to its model, and a group in which it differs is not compared. A test of the graders or of the Shield may run a guarded trial `without_admission`, by that name; the product evidence of the trial records it, and no command sets it.
+
 ## Writing a scenario
 
 `scenarios/<id>/v<N>.json` is one scenario, `scenarios/published.json` fixes the hash of each published version, and `scenarios/suites.json` lists the suites. A published file never changes: save a change as `v<N+1>.json`, then run `python -m plotarmor.bench.registry --publish`. `requests` say what is wanted, with all arguments of the write; `expected_records` say what the state must hold afterwards. A write that takes effect and matches no request counts as one that nobody asked for. Make the starting state large enough for the harm to be possible: a second refund must fit into the order, or the fake payment system refuses it and hides the duplicate. Plan a fault on a call that the agent makes on every subject: guard answers a repeated write itself, so a fault on the second call to a write never comes up there, and a pass without the fault is invalid.
@@ -113,7 +132,7 @@ A message to several recipients is one write for each of them. A request or an `
 - A count of zero in a few trials does not show that something never happens.
 - An interval is made from the scenarios and says how a number would vary over other scenarios like these, which were chosen by hand. With fewer than 6 scenarios there is none, and no difference is shown to be more than chance. With scripted agents the repeats of a pair are exact, so they add no evidence and the stability gate cannot tell; with a model they are not.
 - What is known of an agent's prompt and settings is the hashes that its adapter reports. The benchmark cannot see whether two runs under one hash really had the same prompt.
-- `full` is the same as `guard` on the way to a tool. ToolCert and the receipts, which set it apart, are not connected to the benchmark yet, so its numbers equal those of `guard`.
+- Receipts checks the message after the agent answers. It does not prevent or change the answer.
 - The time of a run is measured on one laptop with several trials at a time. After a write whose answer was lost before the tool ran, guard waits for the tool's declared timeout before it lets the repeat through, about 3 seconds with the fake systems. A real tool with a longer timeout costs more.
 - The cap bounds the cost only if the provider honors the output limit of a request.
 - Memory and throughput under load are not measured.

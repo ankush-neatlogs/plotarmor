@@ -9,8 +9,15 @@ import type { Report } from "../lib/report.ts";
 export const EVENTS_PER_PAGE = 200; // the most that the service gives at once
 export const MOST = 200;
 
-export type Page<T> = { readonly records: readonly T[]; readonly next_cursor: string | null };
+export type UnreadableRecord = {
+  readonly unreadable: true;
+  readonly file: string;
+  readonly message: string;
+};
 
+export const isUnreadable = (value: unknown): value is UnreadableRecord =>
+  typeof value === "object" && value !== null && (value as { unreadable?: unknown }).unreadable === true;
+export type Page<T> = { readonly records: readonly T[]; readonly next_cursor: string | null };
 export type Kind = "offline" | "no_key" | "not_permitted" | "not_found" | "refused" | "failed" | "unreadable";
 
 export class ApiError extends Error {
@@ -103,7 +110,7 @@ export const api = {
   /** Only `plotarmor show` and `plotarmor demo --serve` have it, for a directory that a demo filled. */
   demo: (signal?: AbortSignal) => send<Demo>("GET", "/demo", {}, signal),
   passports: (filter: RunFilter, cursor: string | undefined, limit: number, signal?: AbortSignal) =>
-    send<Page<Passport>>("GET", "/passports", {
+    send<Page<Passport | UnreadableRecord>>("GET", "/passports", {
       "agent.name": filter.agent, "agent.version": filter.version, plane: filter.plane,
       final: filter.state && String(filter.state === "ended"), cursor, limit,
     }, signal),
@@ -114,12 +121,12 @@ export const api = {
   receipts: (run: string, signal?: AbortSignal) => send<Page<ClaimReceipt>>("GET", `/runs/${id(run)}/receipts`, {}, signal),
   actions: (signal?: AbortSignal) => send<Page<ActionReceipt>>("GET", "/action-receipts", { limit: MOST }, signal),
   assessments: (cursor: string | undefined, limit: number, signal?: AbortSignal) =>
-    send<Page<Assessment>>("GET", "/assessments", { cursor, limit }, signal),
+    send<Page<Assessment | UnreadableRecord>>("GET", "/assessments", { cursor, limit }, signal),
   assessment: (assessment: string, signal?: AbortSignal) => send<Assessment>("GET", `/assessments/${id(assessment)}`, {}, signal),
   report: (assessment: string, signal?: AbortSignal) => send<Report>("GET", `/assessments/${id(assessment)}/report`, {}, signal),
-  certificates: async (signal?: AbortSignal): Promise<Page<Certificate>> => {
-    const page = await send<Page<UnverifiedCertificate>>("GET", "/certificates", { limit: MOST }, signal);
-    return { ...page, records: page.records.map(read) };
+  certificates: async (signal?: AbortSignal): Promise<Page<Certificate | UnreadableRecord>> => {
+    const page = await send<Page<UnverifiedCertificate | UnreadableRecord>>("GET", "/certificates", { limit: MOST }, signal);
+    return { ...page, records: page.records.map((item) => isUnreadable(item) ? item : read(item)) };
   },
   certificate: async (certificate: string, signal?: AbortSignal) => {
     const signed = await send<UnverifiedCertificate>("GET", `/certificates/${id(certificate)}`, {}, signal);

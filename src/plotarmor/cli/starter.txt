@@ -33,12 +33,11 @@ AGENT = AgentVersion(
     prompt_sha256=sha256_of("Your system prompt"),
     config_sha256=sha256_of({"temperature": 0}),
 )
-PROJECT = "trials"  # the certificate is for this project, so production has to record under the same name
 MODE = sys.argv[1] if len(sys.argv) > 1 else "observe"  # `plotarmor assess` says observe or guard here
 if MODE == "production":
-    armor = Armor(AGENT, project=PROJECT, mode="guard", events="events.db", actions="claims.db")
+    armor = Armor(AGENT, mode="guard", events="events.db", actions="claims.db")
 else:
-    armor = Armor.local(AGENT, project=PROJECT, mode=MODE)
+    armor = Armor.local(AGENT, mode=MODE)
 
 # 2. YOUR TEST SYSTEM, a dict in memory here. The real one belongs under `if MODE == "production":` only.
 refunds = {}

@@ -22,6 +22,7 @@ from unittest import mock
 
 from plotarmor import cli
 from plotarmor.agents import DifferentInputs, run_trial
+from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.bench.habits import BY_NAME, ScriptedAgent
 from plotarmor.bench.registry import Registry
 from plotarmor.cli import compare as compare_cli
@@ -130,7 +131,7 @@ class CommandTest(DemoCase):
             home = comparison.directory / subject.value
             store = SqliteEventStore(home / "events.db")
             self.addCleanup(store.close)
-            stored = tuple(read_run(store, "local", "trials", row.trial.run_id))
+            stored = tuple(read_run(store, ORGANIZATION, PROJECT, row.trial.run_id))
             self.assertEqual(stored, row.trial.events)
             lines = (home / "events.jsonl").read_text().splitlines()
             self.assertEqual([json.loads(line) for line in lines], [event.to_dict() for event in stored])

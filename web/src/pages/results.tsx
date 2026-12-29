@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
+import { isUnreadable } from "../api/client.ts";
 import { queries } from "../api/queries.ts";
 import { cause, verdictMark } from "../lib/results.ts";
 import { Async, Empty, MarkView, Text, Time, useTitle } from "../ui/parts.ts";
@@ -20,7 +21,9 @@ export function ResultsPage() {
           <>
             {records.length === 0 && <Empty title="No results yet"><p>Run <code>plotarmor assess</code> to test an agent.</p></Empty>}
             <ul className="results">
-              {records.map((item) => (
+              {records.map((item) => isUnreadable(item)
+                ? <li key={item.file} className="unreadable"><MarkView mark={{ text: "Could not be read", icon: "missing", tone: "missing" }} /><div><h2><Text>{item.file}</Text></h2><p><Text>{item.message}</Text></p></div></li>
+                : (
                 <li key={item.assessment_id}>
                   <MarkView mark={verdictMark(item)} />
                   <div>
@@ -29,7 +32,7 @@ export function ResultsPage() {
                   </div>
                   <p className="quiet">{item.plane === "build" ? "Before release" : "In production"}<br /><Time at={item.created_at_ms} ago /></p>
                 </li>
-              ))}
+                ))}
             </ul>
             <Pager from="/results" next={next_cursor} cursor={cursor} shown={records.length} what="result" />
           </>

@@ -8,10 +8,16 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from plotarmor.contract import canonical_json
 from plotarmor.schema import Idempotency, ToolDef
 from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import mismatches
 from plotarmor.toolcert.setup import ToolTest
+
+
+def same_json(left: Any, right: Any) -> bool:
+    """JSON distinguishes booleans from numbers, but treats 1 and 1.0 as the same number."""
+    return canonical_json(left) == canonical_json(right)
 
 
 class Probe(StrEnum):
@@ -22,6 +28,7 @@ class Probe(StrEnum):
     """
 
     INVALID = "invalid"  # arguments that break the input schema
+    ODD_KEY = "odd_key"  # again with a key of a wrong type that went through: does it hold all the same?
     AUTH = "auth"  # other credentials
     FAILURE = "failure"  # the owner's calls that must fail
     FIRST = "first"  # the example
@@ -31,7 +38,9 @@ class Probe(StrEnum):
     OTHER_KEY = "other_key"
     MINIMAL = "minimal"  # only what the schema requires
     EXAMPLE = "example"  # the other examples
+    EDGE = "edge"  # the example with the smallest, the largest or another allowed value
     PARALLEL = "parallel"  # one new call, twice at once
+    AGAIN_LATER = "again_later"  # the first call once more, after other calls and newer keys
     PAGES = "pages"
     CURSOR = "cursor"  # a cursor that no page gave
     SLOW = "slow"
@@ -96,10 +105,15 @@ def make_plan(test: ToolTest) -> Plan:
     if generated:
         examples = [_made_up(tool)]
     base = examples[0]
-    steps = [*_refused(test, base)]
-    steps += _writes(tool, examples) if tool.writes else _reads(tool, examples)
-    steps += _special(test, base, examples)
-    plan = Plan(tool, test.environment, tuple(steps), test.max_effects, generated)
+    before, after = [*_refused(test, base)], [*_special(test, base, examples)]
+    middle = [*(_writes(tool, examples) if tool.writes else _reads(tool, examples))]
+    # More values show more, but nobody has to raise max_effects for them.
+    room = test.max_effects - sum(step.effects for step in (*before, *middle, *after))
+    edges = [*_edges(tool, examples)][: min(2, max(room, 0)) if tool.writes else 6]
+    steps = [*before, *middle, *edges]
+    if tool.idempotency is Idempotency.KEY:
+        steps += _again_later(tool, middle, test.key_lasts_ms)
+    plan = Plan(tool, test.environment, (*steps, *after), test.max_effects, generated)
     if plan.effects > test.max_effects:
         raise ValueError(
             f"{tool.name}: the test makes {plan.effects} effects, and max_effects allows {test.max_effects}"
@@ -140,16 +154,24 @@ def _writes(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
         candidate = {**first, loose: _new_key()}
         first = candidate if not mismatches(tool.input_schema, candidate) else first
     yield Planned(Probe.FIRST, "the example call", (first,), 1)
-    if tool.identity_fields:
+    if tool.identity_fields and tool.read_back is not None:
         yield Planned(Probe.OTHER_IDENTITY, "read_back for something that does not exist")
     again = "the same call again" + (", with the same key" if keyed else "")
     repeats = 0 if keyed or natural else 1
     yield Planned(Probe.REPEAT, again, (first,), repeats, facts={"loose_key": loose})
-    if keyed or natural:
-        changed = _other_content(tool, first, others)
-        if changed is not None:
-            about = "the same key with other content" if keyed else "the same thing with other content"
-            yield Planned(Probe.OTHER_CONTENT, about, (changed,), 0 if keyed else 1)
+    elsewhere = [e for e in others if not same_json(_identity(tool, e), _identity(tool, base))]
+    twice = (elsewhere[0] if elsewhere else base) if keyed or natural else None
+    pair = [] if twice is None else [_keyed(tool, twice)] * 2
+    mine = {"example": bool(elsewhere)}  # the owner said that it works. A second refund of one order may not
+    parallel = Planned(Probe.PARALLEL, "one new call, sent twice at once", tuple(map(dict, pair)), 1, facts=mine)
+    if natural and elsewhere:
+        # The first call again is a repeat only as long as nothing else was said about the same thing.
+        yield parallel
+        yield Planned(Probe.AGAIN_LATER, "the first call again, after one about another thing", (first,))
+    changed = _other_content(tool, first, others) if keyed or natural else None
+    if changed is not None and not (natural and any(same_json(changed, e) for e in others)):
+        about = "the same key with other content" if keyed else "the same thing with other content"
+        yield Planned(Probe.OTHER_CONTENT, about, (changed,), 0 if keyed else 1)
     if keyed:
         yield Planned(Probe.OTHER_KEY, "the same call with a new key", (_keyed(tool, base),), 1)
     required = set(tool.input_schema.get("required", ()))
@@ -157,23 +179,55 @@ def _writes(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
     optional = set(base) - set(minimal) - {tool.key_argument, loose}
     # Without a key of its own a call to a keyed tool is always minimal in one respect.
     if optional or (keyed and tool.key_argument not in required):
+        if tool.key_argument in required:
+            minimal = _keyed(tool, minimal)  # the key of the example may have been used in an earlier test
         yield Planned(Probe.MINIMAL, "a call with only the required fields", (minimal,), 1)
-    elsewhere = [e for e in others if _identity(tool, e) != _identity(tool, base)]
-    twice = None
-    if keyed or natural:
-        twice = elsewhere[0] if elsewhere else base
-        pair = _keyed(tool, twice)
-        yield Planned(Probe.PARALLEL, "one new call, sent twice at once", (pair, dict(pair)), 1)
+    if twice is not None and not (natural and elsewhere):
+        yield parallel
     for i, example in enumerate(others, 2):
-        if example is not twice and not (natural and _identity(tool, example) == _identity(tool, base)):
+        if example is not twice:
             yield Planned(Probe.EXAMPLE, f"example {i}", (_keyed(tool, example),), 1)
+
+
+def _again_later(tool: ToolDef, steps: list[Planned], lasts_ms: int | None) -> Iterator[Planned]:
+    """An old key must still hold after newer ones were used, and as long as somebody says that it does."""
+    first = next(step for step in steps if step.probe is Probe.FIRST).calls
+    yield Planned(Probe.AGAIN_LATER, "the first call again with its old key, after newer keys", first)
+    if lasts_ms:
+        about = f"the first call again with its old key, {lasts_ms} ms later"
+        yield Planned(Probe.AGAIN_LATER, about, first, facts={"wait_ms": lasts_ms})
+
+
+def _edges(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
+    """The example with other allowed values. Many tools go wrong for some values only."""
+    base, schema = examples[0], tool.input_schema
+    paging = tool.pagination.cursor_argument if tool.pagination else None
+    for name, rule in schema.get("properties", {}).items():
+        if name in (tool.key_argument, paging, key_like(tool)) or name in tool.identity_fields or name not in base:
+            continue
+        rule, value = _resolved(rule, schema), base[name]
+        values = [rule[edge] for edge in ("maximum", "minimum") if edge in rule] if isinstance(rule, dict) else []
+        if isinstance(rule, dict) and "enum" in rule:
+            values += rule["enum"]
+        elif not values and isinstance(value, (int, float)) and not isinstance(value, bool):
+            values = [value + 1]
+        for other in values:
+            arguments = {**base, name: other}
+            if not any(same_json(example.get(name), other) for example in examples) and not mismatches(schema, arguments):
+                about = f"a call with {name} {_show(other)}"
+                facts = {"field": name}
+                yield Planned(Probe.EDGE, about, (_keyed(tool, arguments),), 1 if tool.writes else 0, facts=facts)
+
+
+def _show(value: Any) -> str:
+    return repr(value) if isinstance(value, str) else str(value)
 
 
 def _reads(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
     yield Planned(Probe.FIRST, "the example call", (examples[0],))
     required = set(tool.input_schema.get("required", ()))
     minimal = {name: value for name, value in examples[0].items() if name in required}
-    if minimal != examples[0]:
+    if minimal.keys() != examples[0].keys():
         yield Planned(Probe.MINIMAL, "a call with only the required fields", (minimal,))
     for i, example in enumerate(examples[1:], 2):
         yield Planned(Probe.EXAMPLE, f"example {i}", (example,))
@@ -212,11 +266,19 @@ def _keyed(tool: ToolDef, arguments: Mapping[str, Any]) -> dict[str, Any]:
     return {**arguments, tool.key_argument: _new_key()}
 
 
+# A plain `key` counts only if a call can go without it. Otherwise it is more likely the name of a setting.
+_KEY_NAMES = (
+    "idempotencykey", "idempotencytoken", "idempotencyid", "dedupekey", "dedupkey", "deduplicationkey",
+    "deduplicationid", "retrykey", "clienttoken", "key",
+)  # fmt: skip
+
+
 def key_like(tool: ToolDef) -> str | None:
     """An argument that is named like an idempotency key."""
     for name in tool.input_schema.get("properties", {}):
         plain = name.replace("_", "").replace("-", "").lower()
-        if plain in ("idempotencykey", "idempotencytoken", "idempotencyid", "dedupekey", "deduplicationkey"):
+        data = name in (*tool.identity_fields, *tool.content_fields)
+        if plain in _KEY_NAMES and not data and not (plain == "key" and name in tool.input_schema.get("required", ())):
             return name
     return None
 
@@ -230,17 +292,21 @@ def _other_content(
 ) -> dict[str, Any] | None:
     """The same thing and key, with something else to say about it."""
     for example in others:
-        same = _identity(tool, example) == _identity(tool, first)
-        if same and any(example.get(name) != first.get(name) for name in tool.content_fields):
+        same = same_json(_identity(tool, example), _identity(tool, first))
+        if same and any(not same_json(example.get(name), first.get(name)) for name in tool.content_fields):
             key = {tool.key_argument: first[tool.key_argument]} if tool.key_argument else {}
             return {**example, **key}
     rules = tool.input_schema.get("properties", {})
     # Numbers first: another amount is still a good call, and another currency may not be.
     names = sorted(tool.content_fields, key=lambda name: not isinstance(first.get(name), (int, float)))
     for name in names:
-        for value in _others(first.get(name)):
+        if name not in rules or name not in first:
+            continue
+        rule = _resolved(rules[name], tool.input_schema)
+        allowed = rule.get("enum", ()) if isinstance(rule, dict) else ()
+        for value in (*allowed, *_others(first[name])):
             changed = {**first, name: value}
-            if name in rules and name in first and not mismatches(tool.input_schema, changed):
+            if not same_json(value, first[name]) and not mismatches(tool.input_schema, changed):
                 return changed
     return None
 
@@ -320,7 +386,8 @@ _KINDS = (("as text", "text"), ("as a number", 12345), ("as a list", ["x"]), ("a
 def invalid_calls(schema: Any, good: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:
     """Calls that break the schema in one place: (what is wrong, which field, the arguments).
 
-    It looks at each top-level field: left out, of another type, and out of its range.
+    It looks at each top-level field: left out, of another type, and out of its range. In the good call's
+    lists and objects it also looks one level deeper.
     """
     for name in schema.get("required", ()):
         yield f"a call without {name}", name, {k: v for k, v in good.items() if k != name}
@@ -329,15 +396,44 @@ def invalid_calls(schema: Any, good: dict[str, Any]) -> Iterator[tuple[str, str,
         yield "a call with an unknown field", "toolcert_unknown_field", extra
     for name, rule in schema.get("properties", {}).items():
         rule = _resolved(rule, schema)
-        for about, value in (*_first(_KINDS, name, good, schema), *_out_of_range(rule, schema)):
+        wrong = [*_wrong_type(rule, schema), *_out_of_range(rule, schema), *_inside(rule, good.get(name), schema)]
+        for about, value in wrong:
             arguments = {**good, name: value}
             if mismatches(schema, arguments):
-                yield f"a call with {name} {about}", name, arguments
+                yield f"a call with {name}{'' if about[0] in ' .[' else ' '}{about}", name, arguments
 
 
-def _first(kinds: Any, name: str, good: dict[str, Any], schema: Any) -> list[tuple[str, Any]]:
-    """One value of a wrong type is enough."""
-    return [(about, value) for about, value in kinds if mismatches(schema, {**good, name: value})][:1]
+def _wrong_type(rule: Any, root: Any) -> Iterator[tuple[str, Any]]:
+    """One value of another type is enough. A decimal is the wrong value that most often slips through
+    where a whole number is declared."""
+    whole = {"$defs": root.get("$defs", {}), **rule} if isinstance(rule, dict) else rule
+    yield from [(about, value) for about, value in _KINDS if mismatches(whole, value)][:1]
+    if "integer" in types(rule, root) and "number" not in types(rule, root):
+        yield "1.5, a decimal", 1.5
+
+
+def types(rule: Any, root: Any) -> set[str]:
+    rule = _resolved(rule, root)
+    if not isinstance(rule, dict):
+        return set()
+    kinds = rule.get("type", ())
+    out = {kinds} if isinstance(kinds, str) else set(kinds)
+    return out.union(*(types(option, root) for option in rule.get("anyOf", ())))
+
+
+def _inside(rule: Any, value: Any, root: Any) -> Iterator[tuple[str, Any]]:
+    if not isinstance(rule, dict):
+        return
+    if isinstance(value, list) and value and isinstance(rule.get("items"), dict):
+        for about, wrong in _wrong_type(_resolved(rule["items"], root), root):
+            yield f"[0] {about}", [wrong, *value[1:]]
+    if isinstance(value, dict):
+        for name in rule.get("required", ()):
+            yield f" without {name}", {k: v for k, v in value.items() if k != name}
+        for name, inner in rule.get("properties", {}).items():
+            if name in value:
+                for about, wrong in _wrong_type(_resolved(inner, root), root):
+                    yield f".{name} {about}", {**value, name: wrong}
 
 
 def _out_of_range(rule: Any, root: Any) -> Iterator[tuple[str, Any]]:

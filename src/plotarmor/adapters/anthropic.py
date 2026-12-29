@@ -67,7 +67,7 @@ def _wrap_tool(armor: Armor, tool: Any, settings: dict[str, Any]) -> Any:
             f"{getattr(tool, 'name', tool)!r} has no Python function. "
             "Wrap the function before the framework makes the tool"
         )
-    wrapped = armor.tool(original, **settings)
+    wrapped = armor.tool(original, **{"name": tool.name, **settings})
     copy = type(tool)(
         wrapped,
         name=tool.name,

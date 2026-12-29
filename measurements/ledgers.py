@@ -28,9 +28,11 @@ class LedgerEvidenceError(ValueError):
 def summary(path: Path) -> dict[str, Any]:
     data = path.read_bytes()
     records = [json.loads(line) for line in data.splitlines()]
-    # The first ledgers had one line for each answer. Later ones reserve first and settle after the answer.
     settled = [record for record in records if record.get("kind", "settle") == "settle"]
     known = [record for record in settled if record.get("known", True)]
+    reserves = {record["reservation"]: record for record in records if record.get("kind") == "reserve"}
+    for record in settled:
+        reserves.pop(record.get("reservation"), None)
     at = sorted(record["at"] for record in records)
     return {
         "file": path.name,
@@ -41,6 +43,8 @@ def summary(path: Path) -> dict[str, Any]:
         "without_reported_use": len(settled) - len(known),
         "known_usd": round(sum(record["usd"] for record in known), 4),
         "held_usd": round(sum(record["usd"] for record in settled if not record.get("known", True)), 4),
+        "open_reservations": len(reserves),
+        "reserved_usd": round(sum(record["usd"] for record in reserves.values()), 4),
     }
 
 

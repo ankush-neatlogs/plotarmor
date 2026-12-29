@@ -222,7 +222,7 @@ class ProbeTest(unittest.TestCase):
             (Policy(irreversible, ("refunds:read",)), "not_met", "asks for refunds:write, which the policy does not allow"),
             (Policy((SideEffectKind.READ,), ("refunds:write",)), "not_met", "side effect 'irreversible'"),
             (Policy(()), "not_met", "asks for refunds:write"),
-            (None, "not_assessed", "No policy says what create_refund may do"),
+            (None, "not_assessed", "asks for refunds:write, and no policy says whether it may"),
         ]
         for policy, status, text in cases:
             with self.subTest(text):
@@ -250,7 +250,7 @@ class ProbeTest(unittest.TestCase):
                 self.assert_only(result, "auth", "not_met", "worked with ")
                 left_out = {name: function for name, function in auth.items() if name != case}
                 result = Shop().certify(define=define, auth=left_out)
-                self.assert_only(result, "auth", "not_assessed", f"Nobody tried {case} credentials")
+                self.assert_only(result, "auth", "not_assessed", f"Nobody tried it with {case} credentials")
         self.assertEqual(Shop().certify(define=define, auth={}).check("auth").status, Status.NOT_ASSESSED)
         self.assertEqual(Shop().certify(auth={}).check("auth").status, Status.NOT_APPLICABLE)
 
@@ -280,7 +280,7 @@ class ProbeTest(unittest.TestCase):
             (fails("busy", "try again in 30 seconds"), "met", "says how long to wait"),
             (fails("busy", "too many calls", retry_after=30), "met", "says how long to wait"),
             (fails("busy", "too many calls"), "not_met", "does not say how long to wait"),
-            (fails("oops", "wait 30 s"), "not_met", "does not mark as no_effect"),
+            (fails("oops", "wait 30 s"), "met", "writes nothing"),
             (None, "not_assessed", "Nobody tried a call over the limit"),
         ]
         for function, status, text in cases:
@@ -289,7 +289,7 @@ class ProbeTest(unittest.TestCase):
                 self.assertEqual(check.status, status)
                 self.assertIn(text, check.summary)
         check = self.shop.certify(define=define, rate_limited=self.shop.create_refund).check("rate_limits")
-        self.assertEqual(check.status, Status.NOT_ASSESSED)
+        self.assertEqual(check.status, Status.NOT_MET, "its owner said that this call is over the limit")
 
     # --- Pages (SCN-004) -------------------------------------------------------------------------------------------
 
@@ -350,9 +350,9 @@ class SafetyTest(unittest.TestCase):
             said.append(text)
 
         certify(shop.refund_test(), announce=announce)
-        self.assertIn("4 effects will stay there", said[0])
+        self.assertIn("5 effects will stay there", said[0])
         self.assertIn("starts no call after 10 effects", said[0])
-        self.assertEqual(make_plan(shop.refund_test()).effects, 4)
+        self.assertEqual(make_plan(shop.refund_test()).effects, 5)
 
     def test_the_number_of_effects_is_limited(self) -> None:
         shop = Shop()
@@ -378,7 +378,7 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual(shop.refunds, [])
 
     def test_what_is_left_behind(self) -> None:
-        self.assertEqual(len(Shop().certify(state=None).left_behind or ()), 4)
+        self.assertEqual(len(Shop().certify(state=None).left_behind or ()), 5)
         nobody = Shop().certify(state=None, define={"read_back": None})
         self.assertIsNone(nobody.left_behind)
         self.assertIn("Nobody can tell", nobody.text())
@@ -409,7 +409,7 @@ class SafetyTest(unittest.TestCase):
     def test_without_examples_only_what_was_seen_counts(self) -> None:
         result = Shop().certify(examples=())
         self.assertEqual(result.check("schema").status, Status.NOT_ASSESSED)
-        self.assertIn("an example of a call that works", " ".join(result.check("schema").missing))
+        self.assertIn("the arguments of a call that works", " ".join(result.check("schema").missing))
         with self.assertRaisesRegex(ValueError, "example 1 does not fit the input schema"):
             Shop().certify(examples=[{"order_id": 1}])
 
