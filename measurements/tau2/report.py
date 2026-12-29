@@ -15,7 +15,7 @@ import random
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from plotarmor.stats import Comparison, Measurement, gate, paired_difference
 MARGIN = 0.02  # docs/statistics.md: the loss in task success that the gate allows
 BROKEN = {"infrastructure_error", "unexpected_error"}  # of the provider or of the benchmark, not of the agent
 RECORD = "plotarmor.jsonl"
+ASTRA = "gpt-6.3-astra"
 
 
 @dataclass(frozen=True)
@@ -37,17 +38,24 @@ class Plan:
     seed: int = 300
     guard_commit: str = "aa530e7770e5a18323f50dd4aaecffd3a08dad5c"
 
+    @property
+    def agent_llm(self) -> str:
+        return ("openai/" if self.agent == ASTRA else "openrouter/") + self.agent
+
 
 # A saved folder cannot tell us whether the same trial is missing from both sides.
 DEEPSEEK_PLAN = Plan(tasks.CHOSEN, trials=4)
+# The Astra gate omits the unsupported model seed. The conversation seeds still apply.
+ASTRA_PLAN = replace(DEEPSEEK_PLAN, agent=ASTRA, guard_commit="a5553022ed061338a8e699ccce4faa35a8b9badd")
+RECORDED_PLANS = {plan.agent_llm: plan for plan in (DEEPSEEK_PLAN, ASTRA_PLAN)}
 
 
-def compare(folders: Sequence[Path], *, plan: Plan = DEEPSEEK_PLAN) -> str:
+def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
     if not folders or len(folders) % 2:
         raise SystemExit("tau2: give the folders in pairs: without guard, with guard")
     try:
-        raw, guarded, records = _pairs(folders, plan)
-        activity = _what_guard_did(records, plan)
+        raw, guarded, records, chosen = _pairs(folders, plan)
+        activity = _what_guard_did(records, chosen)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
         return f"NOT COMPARED: {error}. Check both result folders and the guard records."
     lines = []
@@ -98,12 +106,12 @@ def _check_responses(run: dict[str, Any], plan: Plan, seen: set[str]) -> None:
 
 
 def _pairs(
-    folders: Sequence[Path], plan: Plan
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    raw, guarded, records = [], [], []
+    folders: Sequence[Path], plan: Plan | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], Plan]:
+    raw: list[dict[str, Any]] = []
+    guarded: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
     seen: set[str] = set()
-    rng = random.Random(plan.seed)
-    seeds = [rng.randint(0, 1000000) for _ in range(plan.trials)]
     domains: set[str] = set()
     settings = None
     for before, after in zip(folders[::2], folders[1::2], strict=True):
@@ -121,15 +129,24 @@ def _pairs(
         if settings is not None and settings != common:
             raise ValueError("benchmark settings differ between domains")
         settings = common
-        if info["git_commit"] != tasks.COMMIT or info["seed"] != plan.seed or info["num_trials"] != plan.trials:
+        if plan is None:
+            plan = RECORDED_PLANS.get(info["agent_info"]["llm"])
+            if plan is None:
+                raise ValueError("no recorded plan for this agent")
+        if (
+            info["git_commit"] != tasks.COMMIT
+            or type(info["seed"]) is not int
+            or type(right["info"]["seed"]) is not int
+            or info["seed"] != plan.seed
+            or info["num_trials"] != plan.trials
+        ):
             raise ValueError("benchmark revision, seed or trial count differs from the plan")
         if domain not in plan.domains or {t["id"] for t in left["tasks"]} != set(plan.domains[domain]):
             raise ValueError("task set differs from the plan")
-        if (info["agent_info"]["llm"], info["user_info"]["llm"]) != (
-            "openrouter/" + plan.agent,
-            "openrouter/" + plan.customer,
-        ):
+        if info["agent_info"]["llm"] != plan.agent_llm or info["user_info"]["llm"] != "openrouter/" + plan.customer:
             raise ValueError("agent or customer differs from the plan")
+        rng = random.Random(plan.seed)
+        seeds = [rng.randint(0, 1000000) for _ in range(plan.trials)]
         a, b = _runs(left), _runs(right)
         for key in a:
             if not (a[key]["seed"] == b[key]["seed"] == seeds[key[1]]) or a[key]["id"] == b[key]["id"]:
@@ -154,9 +171,9 @@ def _pairs(
                     }
                 )
         records.extend(_records(after, domain, right["simulations"]))
-    if domains != plan.domains.keys():
+    if plan is None or domains != plan.domains.keys():
         raise ValueError("missing planned domain")
-    return raw, guarded, records
+    return raw, guarded, records, plan
 
 
 def _time(value: Any) -> bool:

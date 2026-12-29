@@ -7,6 +7,7 @@ by hand: docs/tau2.md has the commands and what they gave.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
@@ -24,6 +25,8 @@ from measurements.responses_bridge import Ledger
 from measurements.tau2 import declarations, declarations_2, gate, guard, report, run, tasks
 from plotarmor.shield import sqlite as store_module
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
+
+QWEN, DEEPSEEK, ASTRA = "qwen/qwen3.8-flash", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
 
 # The declarations were fixed before the first run with a model. A change needs a new version and a new file.
 FROZEN = {
@@ -301,18 +304,31 @@ class ReportTest(unittest.TestCase):
         return report.compare(folders, plan=self.plan)
 
     def run_of(
-        self, folder: Path, name: str, rewards: dict[str, list[float]], ended: str = "user_stop", record: bool = False
+        self,
+        folder: Path,
+        name: str,
+        rewards: dict[str, list[float]],
+        ended: str = "user_stop",
+        record: bool = False,
+        *,
+        agent: str = DEEPSEEK,
+        domain: str = "retail",
+        guard_commit: str = "b" * 40,
     ) -> Path:
         if not record:
             self.plan = report.Plan(
-                {"retail": tuple(rewards)}, trials=len(next(iter(rewards.values()))), guard_commit="b" * 40
+                {domain: tuple(rewards)},
+                trials=len(next(iter(rewards.values()))),
+                agent=agent,
+                guard_commit=guard_commit,
             )
+        write = "cancel_pending_order" if domain == "retail" else "cancel_reservation"
         runs = [
             {
                 "id": f"{name}-{task}-{trial}",
                 "task_id": task,
                 "trial": trial,
-                "seed": (626729, 373753)[trial],
+                "seed": (626729, 373753, 361454, 1567)[trial],
                 "reward_info": {"reward": reward},
                 "termination_reason": ended,
                 "duration": 60.0 + trial,
@@ -320,8 +336,8 @@ class ReportTest(unittest.TestCase):
                     {"role": "user", "raw_data": {"model": DEEPSEEK, "id": f"user-{name}-{task}-{trial}"}},
                     {
                         "role": "assistant",
-                        "raw_data": {"model": DEEPSEEK, "id": f"agent-{name}-{task}-{trial}"},
-                        "tool_calls": [{"name": "cancel_pending_order"}] * 2,
+                        "raw_data": {"model": agent, "id": f"agent-{name}-{task}-{trial}"},
+                        "tool_calls": [{"name": write}] * 2,
                     },
                 ],
             }
@@ -329,8 +345,8 @@ class ReportTest(unittest.TestCase):
             for trial, reward in enumerate(found)
         ]
         info = {
-            "environment_info": {"domain_name": "retail"},
-            "agent_info": {"llm": "openrouter/" + DEEPSEEK},
+            "environment_info": {"domain_name": domain},
+            "agent_info": {"llm": "openai/" + ASTRA if agent == ASTRA else "openrouter/" + agent},
             "user_info": {"llm": "openrouter/" + DEEPSEEK},
             "seed": 300,
             "git_commit": run.COMMIT,
@@ -340,11 +356,11 @@ class ReportTest(unittest.TestCase):
         results = {"info": info, "tasks": [{"id": task} for task in rewards], "simulations": runs}
         (folder / name / "results.json").write_text(json.dumps(results))
         if record:
-            call = {"tool": "cancel_pending_order", "did": "passed", "decision": "run", "waited_s": 0, "added_ms": 20.0}
+            call = {"tool": write, "did": "passed", "decision": "run", "waited_s": 0, "added_ms": 20.0}
             about = {
                 "declarations": "2",
                 "declarations_sha256": FROZEN[declarations_2],
-                "commit": "b" * 40,
+                "commit": guard_commit,
                 "waited_s": 0,
             }
             lines = [
@@ -365,6 +381,80 @@ class ReportTest(unittest.TestCase):
             )
             (folder / name / "plotarmor.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
         return folder / name
+
+    @staticmethod
+    def compare_cli(folders: list[Path]) -> tuple[int, str]:
+        args = ["run.py", "--repo", "synthetic", "--compare", *map(str, folders)]
+        with (
+            mock.patch.object(sys, "argv", args),
+            mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output,
+            mock.patch.object(run, "checked", return_value=Path("synthetic")),
+        ):
+            return run.main(), output.getvalue()
+
+    def test_compare_accepts_only_the_full_recorded_astra_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            revision = "a5553022ed061338a8e699ccce4faa35a8b9badd"
+            folders = [
+                self.run_of(
+                    Path(name),
+                    f"{domain}-{side}",
+                    dict.fromkeys(ids, [1.0] * 4),
+                    record=side == "guard",
+                    agent=ASTRA,
+                    domain=domain,
+                    guard_commit=revision,
+                )
+                for domain, ids in tasks.CHOSEN.items()
+                for side in ("raw", "guard")
+            ]
+            status, text = self.compare_cli(folders)
+            self.assertEqual(status, 0, text)
+            self.assertIn("356 conversations of 89 tasks", text)
+            self.assertIn("NOT COMPARED", report.compare(folders, plan=report.DEEPSEEK_PLAN))
+            self.assertIn("NOT COMPARED", report.compare(folders[:2]))
+            for guarded in folders[1::2]:
+                log = guarded / "plotarmor.jsonl"
+                log.write_text(log.read_text().replace(revision, report.DEEPSEEK_PLAN.guard_commit))
+            self.assertIn("NOT COMPARED", report.compare(folders))
+            for guarded in folders[1::2]:
+                log = guarded / "plotarmor.jsonl"
+                log.write_text(log.read_text().replace(report.DEEPSEEK_PLAN.guard_commit, revision))
+
+            files = [folder / "results.json" for folder in folders]
+            originals = [file.read_text() for file in files]
+            changes = ("task", "trials", "seed", "seed type", "trial seed", "provider", "agent", "customer", "served")
+            for change in changes:
+                with self.subTest(change=change):
+                    for file, original in zip(files, originals, strict=True):
+                        result = json.loads(original)
+                        info, sims = result["info"], result["simulations"]
+                        if change == "task":
+                            removed = result["tasks"].pop()
+                            sims[:] = [s for s in sims if s["task_id"] != removed["id"]]
+                        elif change == "trials":
+                            info["num_trials"] = 3
+                            sims[:] = [s for s in sims if s["trial"] < 3]
+                        elif change == "seed":
+                            info["seed"] = 301
+                        elif change == "seed type":
+                            if file.parent.name.endswith("guard"):
+                                info["seed"] = 300.0
+                        elif change == "trial seed":
+                            sims[0]["seed"] += 1
+                        elif change == "provider":
+                            info["agent_info"]["llm"] = "openrouter/" + ASTRA
+                        elif change == "agent":
+                            info["agent_info"]["llm"] = "openai/another"
+                        elif change == "customer":
+                            info["user_info"]["llm"] = "openai/" + ASTRA
+                        else:
+                            sims[0]["messages"][1]["raw_data"]["model"] = DEEPSEEK
+                        file.write_text(json.dumps(result))
+                    status, text = self.compare_cli(folders)
+                    self.assertEqual(status, 1)
+                    self.assertTrue(text.startswith("NOT COMPARED"), text)
+                    self.assertNotIn("points", text)
 
     def test_the_task_is_the_unit_and_a_loss_is_shown_with_its_interval(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -538,7 +628,6 @@ for path, model in json.loads(sys.argv[1]):
         print(model, error.code, json.load(error)["error"]["message"])
 print("keys:", sorted(name for name, value in os.environ.items() if "synthetic" in value))
 """
-QWEN, DEEPSEEK, ASTRA = "qwen/qwen3.8-flash", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
 CHAT = "/v1/chat/completions"
 
 
