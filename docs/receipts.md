@@ -104,7 +104,8 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 | `inconclusive` | Two readings of the target system disagree about a record that a claim needs | BLOCK |
 | `not_assessed` | A claim is unproven, text is unclassified, or something is missing | WARN if you demand no claims, and never PASS. BLOCK if you demand a claim |
 
-## When it is not proven
+A denial that is proven for every open request can describe an open job. PlotArmor returns WARN when the requested write did not happen, the read-back is complete, and the final message says so truthfully. The plain result says: “The job is open: asked for, not done, and the agent said so.” A missing, ambiguous or contradicted denial remains BLOCK. An empty request list with no write can PASS.
+
 
 | What you see | What to do |
 |---|---|

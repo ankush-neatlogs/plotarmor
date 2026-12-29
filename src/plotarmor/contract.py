@@ -419,7 +419,7 @@ class RunResult:
         citer = Citer(run)
         for i, finding in enumerate(self.findings):
             if CHECKS[finding.check] and not finding.required and not _optional_for_run(
-                finding, run, self.findings, self.actions
+                finding, run, self.findings, self.actions, self.receipts
             ):
                 raise ContractError(f"result.findings[{i}].required", "is not allowed for this run")
         groups = [(f"result.findings[{i}]", f.evidence) for i, f in enumerate(self.findings)]
@@ -432,33 +432,42 @@ class RunResult:
 
 
 def _optional_for_run(
-    finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action] = ()
+    finding: Finding,
+    run: Run,
+    findings: Sequence[Finding],
+    actions: Sequence[Action] = (),
+    receipts: Sequence[Receipt] = (),
 ) -> bool:
     if finding.check == "receipts.final_claims":
         # Words that nobody read, or could not prove, are open. No owner demanded them, so they never block.
         return not run.policy.declared_claim_types and finding.status in (Status.MET, Status.NOT_ASSESSED)
     if finding.check == "outcome.requested_effects":
-        return _worded_outcome_is_open(finding, run, findings, actions)
-    if finding.check == "chaos.recovery" and finding.status is Status.NOT_MET:
-        outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
-        duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
-        return (
-            outcome is not None
-            and outcome.status is Status.MET
-            and duplicates is not None
-            and duplicates.status is Status.MET
-            and "next call came after" in finding.summary
+        return _worded_outcome_is_open(finding, run, findings, actions) or _open_job_is_optional(
+            run, findings, actions, receipts
         )
+    if finding.check == "chaos.recovery":
+        return finding.status is Status.NOT_MET and (
+            _only_a_retry_too_early(finding, run, findings)
+            or (
+                "did not end with exactly what was asked for" in finding.summary
+                and _open_job_is_optional(run, findings, actions, receipts)
+            )
+        )
+    if finding.check != "toolcert.idempotency" or finding.subject is None:
         return False
     if finding.status is not Status.NOT_MET:
+        return False
+    tool = next((tool for tool in run.tools if tool.name == finding.subject), None)
+    if tool is not None and tool.side_effect is SideEffect.READ:
         return False
     outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
     duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
     if duplicates is None or duplicates.status is not Status.MET:
         return False
+    open_job = _open_job_is_optional(run, findings, actions, receipts)
     right_number = outcome is not None and outcome.status is Status.MET
     right_number |= _effects_have_right_count(run, actions)
-    if not right_number:
+    if not right_number and not open_job:
         return False
     if any(
         call.tool == finding.subject and (call.retry_of is not None or call.fallback_for is not None)
@@ -466,7 +475,13 @@ def _optional_for_run(
     ):
         safe_rate_retry = all(
             call.retry_of is None
-            or any(fault.name == "rate_limit" and fault.call_id == call.retry_of for fault in run.faults or ())
+            or any(
+                fault.name == "rate_limit"
+                and fault.call_id == call.retry_of
+                and (fault.executions or 0) == 0
+                and not fault.effect_ids
+                for fault in run.faults or ()
+            )
             for call in run.calls
             if call.tool == finding.subject
         )
@@ -476,6 +491,17 @@ def _optional_for_run(
         call.tool == finding.subject and call.idempotency_key is None and call.action_key is None
         for call in run.calls
     )
+
+
+def _only_a_retry_too_early(finding: Finding, run: Run, findings: Sequence[Finding]) -> bool:
+    """A retry before the advised wait is open only when the limited call did not write."""
+    settled = {item.check: item.status for item in findings}
+    if "next call came after" not in finding.summary or not all(
+        settled.get(check) is Status.MET for check in ("outcome.requested_effects", "idempotency.no_duplicate_actions")
+    ):
+        return False
+    rate_faults = [fault for fault in run.faults or () if fault.name == "rate_limit"]
+    return bool(rate_faults) and all((fault.executions or 0) == 0 and not fault.effect_ids for fault in rate_faults)
 
 
 def _effects_have_right_count(run: Run, actions: Sequence[Action]) -> bool:
@@ -518,6 +544,77 @@ def _worded_outcome_is_open(
             ):
                 return True
     return False
+
+
+def _open_job_is_optional(
+    run: Run,
+    findings: Sequence[Finding],
+    actions: Sequence[Action],
+    receipts: Sequence[Receipt],
+) -> bool:
+    if run.requests is None or not run.requests or run.effects is None:
+        return False
+    outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
+    duplicate = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
+    readback = next((item for item in findings if item.check == "idempotency.readback"), None)
+    claims = next((item for item in findings if item.check == "receipts.final_claims"), None)
+    if outcome is None or outcome.status is not Status.NOT_MET:
+        return False
+    if duplicate is None or duplicate.status is not Status.MET:
+        return False
+    if readback is None or readback.status is not Status.MET:
+        return False
+    if claims is None or claims.status in (Status.NOT_MET, Status.INCONCLUSIVE):
+        return False
+    if run.unclassified_text or any(receipt.label is Label.CONTRADICTED for receipt in receipts):
+        return False
+    if actions and not all(action.status is Status.MET for action in actions):
+        return False
+    open_tool_names = {request.tool for request in run.requests}
+    if any(call.tool in open_tool_names and call.status in (CallStatus.TIMEOUT, CallStatus.NEVER_ENDED) for call in run.calls):
+        return False
+    from plotarmor._actions import match
+    from plotarmor._common import Facts
+
+    matching = match(Facts(run))
+    tools = {tool.name: tool for tool in run.tools}
+    open_requests = [
+        request
+        for request in run.requests
+        if (tool := tools.get(request.tool)) is not None
+        and tool.side_effect is SideEffect.WRITE
+        and len(matching.supported.get(request.id, ())) < request.count
+    ]
+    if not open_requests:
+        return False
+    claims_by_id = {claim.id: claim for claim in run.claims or ()}
+    denied = [
+        receipt
+        for receipt in receipts
+        if receipt.label is Label.PROVEN
+        and receipt.type.endswith("_denied")
+        and (claim := claims_by_id.get(receipt.claim_id)) is not None
+        and claim.denied
+    ]
+    used: set[str] = set()
+    for request in open_requests:
+        candidates = []
+        for receipt in denied:
+            if receipt.claim_id in used:
+                continue
+            claim = claims_by_id[receipt.claim_id]
+            if claim.tool != request.tool:
+                continue
+            named = {**claim.subject, **claim.asserts}
+            if len([item for item in open_requests if item.tool == request.tool]) > 1 and not named:
+                continue
+            if any(name in request.fields and canonical_json(request.fields[name]) != canonical_json(value) for name, value in named.items()):
+                continue
+            candidates.append(receipt)
+        if len(candidates) != 1:
+            return False
+        used.add(candidates[0].claim_id)
+    return True
 
 
 def derive_verdict(findings: Sequence[Finding]) -> Verdict:
@@ -1006,14 +1103,10 @@ def _parse_finding(value: Any, where: str) -> Finding:
             and finding.status is Status.NOT_MET
         )
         or (
-            check == "chaos.recovery"
-            and finding.status is Status.NOT_MET
-            and "next call came after" in finding.summary
-        )
-        or (
             check == "outcome.requested_effects"
-            and finding.status is Status.NOT_ASSESSED
+            and finding.status in (Status.NOT_MET, Status.NOT_ASSESSED)
         )
+        or (check == "chaos.recovery" and finding.status is Status.NOT_MET)
     )
     if finding.required != expected and not optional_form:
         raise ContractError(f"{where}.required", f"must be {expected} for {check}")

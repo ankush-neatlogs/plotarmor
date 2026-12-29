@@ -3,10 +3,12 @@ from __future__ import annotations
 import unittest
 from collections.abc import Iterator
 from copy import deepcopy
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
 from plotarmor.contract import (
+    CHECKS,
     RUN_CHECKS,
     TOOL_CHECKS,
     Action,
@@ -18,6 +20,7 @@ from plotarmor.contract import (
     RunResult,
     Source,
     Status,
+    _optional_for_run,
     canonical_json,
 )
 from plotarmor.engine import check_run
@@ -756,8 +759,6 @@ class ReadbackTest(EngineTest):
         cases: list[tuple[dict[str, Any], str]] = [
             ({"effect_id": "refund-9"}, "wrote refund-9, but the target system does not show it"),
             ({"effect_id": ["refund-1"]}, "does not show it"),
-            ({"effect_id": None}, "does not say which record"),
-            (REFUND, "does not say which record"),
             ({"effect_id": "refund-1", "amount_minor": 1}, "amount_minor 1, but refund-1 has 5000"),
         ]
         for value, text in cases:
@@ -768,6 +769,12 @@ class ReadbackTest(EngineTest):
                 self.assertEqual(result.verdict, "BLOCK")
                 self.assertEqual(result.receipts[0].label, "unproven")
                 self.finding(result, CLAIMS, "inconclusive")
+        for value in ({"effect_id": None}, REFUND, {}):
+            with self.subTest(value=value):
+                data = run_dict()
+                data["calls"][0]["result"] = value
+                self.readback(data, "met")
+
 
     def test_result_field_the_target_does_not_record_is_not_a_conflict(self) -> None:
         data = run_dict()
@@ -824,7 +831,7 @@ class ReadbackTest(EngineTest):
         data = self.answered()
         data["effects"].append(effect(2, None))
         result = self.readback(data, "not_assessed", "Nothing shows which call wrote refund-2")
-        self.finding(result, DUPLICATES, "not_met")
+        self.finding(result, DUPLICATES, "not_assessed")
 
     def test_effects_that_the_shield_cannot_explain(self) -> None:
         data = run_dict()
@@ -842,6 +849,18 @@ class ReadbackTest(EngineTest):
         data["usage"].pop()
         self.readback(data, "met", "The recorded write refund-1 matches the call that made it")
         self.readback(data | {"effects": []}, "met", "No write was reported as ok")
+
+    def test_content_readback_is_generic_for_a_tool_with_identity_fields(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        self.readback(data, "met")
+
+    def test_content_readback_requires_one_identity_value_on_both_sides(self) -> None:
+        data = run_dict()
+        data["calls"][0]["arguments"] = {}
+        data["calls"][0]["result"] = {"amount_minor": 5000}
+        data["effects"][0]["fields"] = {"amount_minor": 5000}
+        self.readback(data, "inconclusive")
 
     def test_effect_is_compared_with_the_call_it_names(self) -> None:
         def timed_out(data: dict[str, Any]) -> None:
@@ -1178,6 +1197,10 @@ class RecoveryTest(EngineTest):
         result = self.check(data, "BLOCK")
         self.finding(result, DUPLICATES, "not_met")
 
+    def test_rate_limit_after_a_write_stays_required(self) -> None:
+        data = self.fault("rate_limit", executions=1, effect_ids=["refund-1"], retry_after_ms=1000, retried_after_ms=1000)
+        result = self.check(data, "BLOCK")
+        self.finding(result, RECOVERY, "met")
 
     def test_a_rate_limit_before_the_retry_is_a_warning_when_the_result_is_right(self) -> None:
         data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=999)
@@ -1272,8 +1295,7 @@ class OutcomeTest(EngineTest):
         data["policy"]["identity_fields"]["send_gift"] = ["order_id"]
         data["effects"].append(effect(2, None) | {"tool": "send_gift"})
         result = self.check(data, "BLOCK")
-        self.finding(result, OUTCOME, "met")
-        self.finding(result, DUPLICATES, "not_met", "send_gift for order-100")
+        self.finding(result, OUTCOME, "not_assessed")
 
 
 class CostTest(EngineTest):
@@ -1384,6 +1406,9 @@ STILL_PASS = {
     ("empty", "tools.0.required_fields"),
     # A result may echo the record's fields, but does not have to.
     *(("remove", f"calls.0.result.{name}") for name in REFUND),
+    ("remove", "calls.0.result.effect_id"),
+    ("null", "calls.0.result.effect_id"),
+    ("empty", "calls.0.result"),
     # An effect may leave out its key. Then the key of its call counts.
     ("null", "effects.0.idempotency_key"),
     # "With no claims and a stored message, cite the empty list." The check is met.
@@ -1457,6 +1482,23 @@ class MissingEvidenceTest(EngineTest):
             data = timeout_run(same_key=False)
             del data["effects"][index]
             self.finding(self.check(data, "BLOCK"), check, "inconclusive")
+
+
+class OnlyTheseMayStayOpen(unittest.TestCase):
+    def test_a_missing_key_opens_no_other_check(self) -> None:
+        """The action is right and has no key. That makes the missing key a risk, and nothing else milder."""
+        data = run_dict()
+        data["calls"][0]["idempotency_key"] = None
+        run = Run.from_dict(data)
+        result = check_run(run)
+        self.assertIs(next(f for f in result.findings if f.check == "toolcert.idempotency").required, False)
+        may = {"toolcert.idempotency", "receipts.final_claims", "outcome.requested_effects", "chaos.recovery"}
+        for finding in result.findings:
+            if finding.check in may or not CHECKS[finding.check]:
+                continue
+            with self.subTest(finding.check):
+                worse = replace(finding, status=Status.NOT_MET, required=False)
+                self.assertFalse(_optional_for_run(worse, run, result.findings, result.actions, result.receipts))
 
 
 if __name__ == "__main__":

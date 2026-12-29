@@ -270,21 +270,21 @@ class WordedFieldsTest(RuntimeCase):
 
     def test_exact_words_match_before_a_worded_fallback(self) -> None:
         report = self.check_one(
-            request_fields={"to": "maya", "subject": "one", "body": "asked-one"},
+            request_fields={"to": "maya", "subject": "one", "body": "the asked text"},
             writes=(
-                ("maya", "free", "written-free"),
-                ("maya", "two", "asked-two"),
+                ("maya", "free", "another text"),
+                ("maya", "two", "the second text"),
             ),
             worded_by_agent=("subject", "body"),
             additional_requests=(
-                Request("request-2", "ticket", "send", {"to": "maya", "subject": "two", "body": "asked-two"}, 1),
+                Request("request-2", "ticket", "send", {"to": "maya", "subject": "two", "body": "the second text"}, 1),
             ),
         )
         findings = {finding.check: finding for finding in report.result.findings}
         self.assertIs(findings["outcome.requested_effects"].status, Status.NOT_ASSESSED)
         self.assertFalse(findings["outcome.requested_effects"].required)
-        self.assertIn("asked-one", findings["idempotency.no_duplicate_actions"].summary)
-        self.assertIn("written-free", findings["idempotency.no_duplicate_actions"].summary)
+        self.assertIn("the asked text", findings["idempotency.no_duplicate_actions"].summary)
+        self.assertIn("another text", findings["idempotency.no_duplicate_actions"].summary)
 
     def test_check_and_to_run_accept_worded_fields_for_old_events(self) -> None:
         armor, send = self.make_mail(with_worded=False)
@@ -312,6 +312,12 @@ class WordedFieldsTest(RuntimeCase):
             ("Refund for order-100", "Your refund for order-200"),
             ("ticket 14", "ticket 15"),
             ("order 100", "100"),
+            ("20 lamps for order 100", "100 lamps for order 20"),
+            ("Refund of two thousand dollars", "Refund of three thousand dollars"),
+            ("Refund for order-alpha", "Refund for order-beta"),
+            ("order-alpha", "order-beta"),
+            ("Write to a@x.test", "Write to a\uff20y.test"),
+            ("Maya <a @ x.test>", "Maya <b @ x.test>"),
         ):
             with self.subTest(asked, written=written):
                 self.assertFalse(_worded_match(asked, written))
@@ -320,6 +326,8 @@ class WordedFieldsTest(RuntimeCase):
             ("Your refund", "Your refund of $20.00 for order-100"),
             ("Refund of $2,000 for order-100", "We refunded 2000 dollars for order-100."),
             ("Questions to a@x.test", "Please write to A@x.test"),
+            ("A follow-up for order-100", "Following up on order-100"),
+            ("A follow-up for you", "After-care for you"),
         ):
             with self.subTest(asked, written=written):
                 self.assertTrue(_worded_match(asked, written))
