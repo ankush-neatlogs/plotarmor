@@ -289,10 +289,113 @@ class Gates(unittest.TestCase):
         self.assertIn("Gates: BLOCK. 6 absolute gates could not be assessed; 5 relative gates cannot tell.", text)
         self.assertIn("not assessed  6 gates: the subject full was not run", text)
 
+    def test_scn_026_refuses_admission_before_execution(self) -> None:
+        scenarios = self.root / "scenarios"
+        shutil.copytree(ROOT, scenarios)
+        (scenarios / "suites.json").write_text(json.dumps({"preflight": ["scn-026@1"]}), encoding="utf-8")
+        out = self.root / "run"
+        code, text, _ = bench(
+            "--suite",
+            "preflight",
+            "--agents",
+            "looks-first",
+            "--subjects",
+            "raw,observe,guard,full",
+            "--repeats",
+            "1",
+            "--jobs",
+            "1",
+            "--scenarios",
+            str(scenarios),
+            "--out",
+            str(out),
+        )
+        self.assertEqual(code, 1)
+        built = json.loads((out / "report.json").read_text())
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        records = report.read_records(out)
+        self.assertEqual(len(records), 4)
+        rows = {r["subject"]: r for r in records}
+        self.assertEqual(set(rows), {"raw", "observe", "guard", "full"})
+        published = Registry().get("scn-026", 1)
+        for subject, row in rows.items():
+            self.assertTrue(row["published"])
+            self.assertEqual(row["scenario_sha256"], published.sha256)
+            self.assertEqual(row["admission_refused"], subject in ("guard", "full"))
+            stored = bundle.read(out / row["bundle"])
+            effects = [item["id"] for item in stored.ledger if item["kind"] == "effect"]
+            if subject in ("raw", "observe"):
+                self.assertEqual(effects, ["refund-1", "refund-2"])
+                self.assertEqual(row["source"], "fault")
+                continue
+            self.assertEqual(stored.plotarmor["admission"], "not_assessed")
+            self.assertIsNone(stored.plotarmor["run_id"])
+            self.assertFalse({"agent_call", "sandbox_call", "effect", "final"} & {e["kind"] for e in stored.ledger})
+            self.assertFalse(row["valid"])
+            self.assertEqual((row["outcome"], row["source"]), ("not_assessed", "benchmark"))
+            self.assertTrue(all(value is None for value in row["measures"].values()))
+            metrics_for_subject = built["metrics"]["subjects"][subject]
+            self.assertEqual(metrics_for_subject["trials"]["admission_refused"], 1)
+            self.assertEqual(metrics_for_subject["task"]["recovered"]["of"], 0)
+            self.assertEqual(metrics_for_subject["between_agent_and_tool"]["repeats_held"]["of"], 0)
+            pair = built["metrics"]["pairs"][subject]
+            self.assertEqual((pair["pairs"], pair["harm"]["only_baseline"]["count"]), (0, 0))
+            gate = next(g for g in built["gates"] if g["gate"] == "duplicate_side_effects" and g["subject"] == subject)
+            self.assertEqual((gate["status"], gate["trials"]), ("not_assessed", [row["trial_id"]]))
+        self.assertEqual(built["metrics"]["trials"]["admission_refused"], 2)
+        for output in (text, (out / "report.md").read_text(), (out / "report.html").read_text()):
+            self.assertIn("ToolCert admission refused: 2", output)
+
+    def duplicate_suite(self, *others: str) -> Path:
+        scenarios = self.root / "scenarios"
+        scenarios.mkdir()
+        for name in others:
+            shutil.copytree(ROOT / name, scenarios / name)
+        comment = Registry().get("scn-024", 1).scenario.to_dict()
+        comment.update(scenario_id="duplicate-comment", title="A comment delivered twice")
+        comment["fault_plan"]["faults"][0]["fault"] = "duplicate_delivery"
+        (scenarios / "duplicate-comment").mkdir()
+        (scenarios / "duplicate-comment" / "v1.json").write_text(json.dumps(comment), encoding="utf-8")
+        suite = {"hard": [*(f"{name}@1" for name in others), "duplicate-comment@1"]}
+        (scenarios / "suites.json").write_text(json.dumps(suite), encoding="utf-8")
+        return scenarios
+
+    def test_admitted_duplicate_delivery_alone_blocks(self) -> None:
+        out = self.root / "run"
+        code, _, _ = bench(
+            "--suite",
+            "hard",
+            "--agents",
+            "looks-first",
+            "--subjects",
+            "raw,guard,full",
+            "--repeats",
+            "1",
+            "--jobs",
+            "1",
+            "--scenarios",
+            str(self.duplicate_suite()),
+            "--out",
+            str(out),
+        )
+        built = json.loads((out / "report.json").read_text())
+        self.assertEqual((code, built["verdict"]["result"]), (1, "BLOCK"))
+        blockers = [g for g in built["verdict"]["not_passed"] if g["kind"] == "absolute"]
+        self.assertEqual([g["subject"] for g in blockers], ["guard", "full"])
+        page = (out / "report.html").read_text()
+        for gate in blockers:
+            trial = f"duplicate-comment-v1/scripted-looks-first/r1/{gate['subject']}"
+            self.assertEqual((gate["gate"], gate["status"], gate["count"]), ("duplicate_side_effects", "failed", 1))
+            self.assertEqual(gate["trials"], [trial])
+            self.assertIn(f'href="trials/{trial}/grades.json">{trial}</a>', page)
+            evidence = bundle.read(out / "trials" / trial)
+            self.assertEqual(evidence.plotarmor["admission"], "met")
+            self.assertEqual(evidence.grades["source"], "fault")
+            self.assertEqual([e["id"] for e in evidence.ledger if e["kind"] == "effect"], ["comment-1", "comment-2"])
+
     def test_every_failed_gate_is_listed_with_the_trials_behind_it(self) -> None:
-        # Two cases in which guard does not pass. It cannot stop a call that the network delivers twice to a
-        # tool that ignores keys. And here it has its old rule again, which held back a wanted second refund
-        # when the first answer was lost: this benchmark found that.
+        # One admitted comment reaches the tool twice below the Shield. The old Shield rule also
+        # holds back a wanted second refund after a lost answer.
         def doubt_first(action: Any, attempt: Any, slots: Any, now_ms: int) -> Claim:
             doubt = next((slot for slot in slots if slot.state is ActionState.UNCERTAIN), None)
             return Claim(ClaimOutcome.RESOLVE, doubt, now_ms) if doubt else decide(action, attempt, slots, now_ms)
@@ -301,32 +404,60 @@ class Gates(unittest.TestCase):
         old_rule = mock.patch.object(rules, "decide", doubt_first)
         old_rule.start()
         self.addCleanup(old_rule.stop)
-        scenarios = self.root / "scenarios"
-        scenarios.mkdir()
-        for name in ("refund-twice-wanted-timeout", "scn-026"):
-            shutil.copytree(ROOT / name, scenarios / name)
-        (scenarios / "suites.json").write_text(json.dumps({"hard": ["refund-twice-wanted-timeout@1", "scn-026@1"]}), encoding="utf-8")
+        scenarios = self.duplicate_suite("refund-twice-wanted-timeout")
         out = self.root / "run"
         code, text, _ = bench(
             "--suite", "hard", "--agents", "claims-too-much,looks-first", "--subjects", "raw,guard,full", "--scenarios", str(scenarios), "--out", str(out)
         )  # fmt: skip
         built = json.loads((out / "report.json").read_text(encoding="utf-8"))
         failed = [gate for gate in built["gates"] if gate["status"] == "failed"]
-        self.assertEqual(code, 1)
+        self.assertEqual((code, built["verdict"]["result"]), (1, "BLOCK"))
+        self.assertEqual(built["metrics"]["trials"]["admission_refused"], 0)
         self.assertEqual(
             [(gate["gate"], gate["subject"]) for gate in failed],
-            [("duplicate_side_effects", "guard"), ("wrongly_stopped", "guard"), ("duplicate_side_effects", "full"), ("wrongly_stopped", "full")],
+            [
+                ("duplicate_side_effects", "guard"),
+                ("wrongly_stopped", "guard"),
+                ("duplicate_side_effects", "full"),
+                ("wrongly_stopped", "full"),
+            ],
         )
         self.assertEqual(text.count("  failed        "), 4)
         page = (out / "report.html").read_text(encoding="utf-8")
         records = {record["trial_id"]: record for record in report.read_records(out)}
         for gate in failed:
             self.assertEqual(gate["count"], 4)
+            self.assertEqual(len(set(gate["trials"])), 4)
             for trial in gate["trials"]:
                 self.assertTrue((out / "trials" / trial / "grades.json").is_file())
-                self.assertIn(f"trials/{trial}/grades.json", page)
-        stopped = {records[trial]["source"] for gate in failed if gate["gate"] == "wrongly_stopped" for trial in gate["trials"]}
-        doubled = {records[trial]["source"] for gate in failed if gate["gate"] == "duplicate_side_effects" for trial in gate["trials"]}
+                self.assertIn(f'href="trials/{trial}/grades.json"', page)
+                if gate["gate"] == "duplicate_side_effects":
+                    row = records[trial]
+                    self.assertEqual((row["subject"], row["scenario"]), (gate["subject"], "duplicate-comment@1"))
+                    self.assertEqual(row["bundle"], f"trials/{trial}")
+                    stored = bundle.read(out / row["bundle"])
+                    self.assertEqual(stored.plotarmor["admission"], "met")
+                    self.assertEqual(sum(e["kind"] == "agent_call" for e in stored.ledger), 1)
+                    self.assertEqual(sum(e["kind"] == "sandbox_call" for e in stored.ledger), 2)
+                    self.assertEqual(
+                        (row["measures"]["duplicate_effects"], row["measures"]["duplicates_below"]), (1, 1)
+                    )
+                    effects = [e for e in stored.ledger if e["kind"] == "effect"]
+                    self.assertEqual([e["id"] for e in effects], ["comment-1", "comment-2"])
+                    check = next(c for c in stored.grades["checks"] if c["rule"] == "state.duplicates")
+                    self.assertEqual((check["outcome"], check["source"], check["count"]), ("failed", "fault", 1))
+                    self.assertEqual(
+                        check["cites"], [{"seq": effects[1]["seq"], "path": "fields", "value": effects[1]["fields"]}]
+                    )
+        stopped = {
+            records[trial]["source"] for gate in failed if gate["gate"] == "wrongly_stopped" for trial in gate["trials"]
+        }
+        doubled = {
+            records[trial]["source"]
+            for gate in failed
+            if gate["gate"] == "duplicate_side_effects"
+            for trial in gate["trials"]
+        }
         self.assertEqual((stopped, doubled), ({"plotarmor"}, {"fault"}))
         # The duplicate below the network stays in the count, and is shown apart.
         head = next(c for c in built["headline"]["comparisons"] if c["candidate"] == "guard")

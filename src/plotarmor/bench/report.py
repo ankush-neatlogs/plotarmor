@@ -714,7 +714,11 @@ def _renderable(report: Mapping[str, Any]) -> dict[str, Any]:
 
 def _row(record: Mapping[str, Any]) -> dict[str, Any]:
     keep = ("trial_id", "bundle", "scenario", "scenario_title", "agent", "agent_title", "subject", "repeat", "outcome", "graders", "source", "reason", "failed_rules", "elapsed_ms", "cost_microusd", "valid", "superseded", "comparable", "differs")
-    return {**{key: record[key] for key in keep}, "harm": metrics.harmed(record)}
+    return {
+        **{key: record[key] for key in keep},
+        "admission_refused": record.get("admission_refused"),
+        "harm": metrics.harmed(record),
+    }
 
 
 def _headline(manifest: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[str, Any]:
@@ -770,6 +774,16 @@ def partial(manifest: Mapping[str, Any]) -> str:
     return f"PARTIAL RUN: {manifest['stopped']} Only the trials that ended before that are counted."
 
 
+def trial_summary(counts: Mapping[str, int]) -> str:
+    refused = counts.get("admission_refused", 0)
+    failures = counts["invalid"] - refused
+    prefix = f"ToolCert admission refused: {refused}. " if refused else ""
+    return (
+        f"{prefix}The benchmark itself failed in {failures} trials, {counts['ran_again']} ran again, "
+        f"{counts['not_comparable']} cannot be compared."
+    )
+
+
 def table(report: Mapping[str, Any]) -> str:
     """The short table for the terminal."""
     run, head, measured = report["run"], report["headline"], report["metrics"]
@@ -782,7 +796,7 @@ def table(report: Mapping[str, Any]) -> str:
     if partial(run):
         lines += _wrap(partial(run))
     if counts["invalid"] or counts["not_comparable"] or counts["ran_again"]:
-        lines.append(f"The benchmark itself failed in {counts['invalid']} trials, {counts['ran_again']} ran again, {counts['not_comparable']} cannot be compared.")
+        lines.append(trial_summary(counts))
     for compared in head["comparisons"]:
         base, cand = compared["baseline"], compared["candidate"]
         lines += ["", f"{'Trials with harm, on ' + str(compared['pairs']) + ' pairs of trials':<62}{'without (' + base + ')':<16}{'with (' + cand + ')':<16}PlotArmor"]
@@ -840,7 +854,7 @@ def markdown(report: Mapping[str, Any]) -> str:
     counts = measured["trials"]
     lines += [
         f"{len(run['scenarios'])} scenarios, {len(run['agents'])} agents, {run['repeats']} repeats: {counts['started']} trials were started. "
-        f"The benchmark itself failed in {counts['invalid']}, and {counts['not_comparable']} cannot be compared.",
+        f"{trial_summary(counts)}",
         "",
     ]
     for compared in head["comparisons"]:

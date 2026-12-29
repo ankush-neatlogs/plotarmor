@@ -8,6 +8,7 @@
     agent.json       how to build the agent again: the habit of a scripted one, or a model recording
     ledger.jsonl     what the graders read (see graders/facts.py)
     events.jsonl     PlotArmor's own record of the run. Empty on the raw subject. No grader reads it
+    plotarmor.json   ToolCert tests for guard and full, and the Receipts check for full
     faults.json      which planned faults the fault layer applied, and which never came up
     transcript.json  the conversation of the agent, if it keeps one
     message.txt      the final message
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.bench.trial import Done
-from plotarmor.schema import Scenario
+from plotarmor.schema import Scenario, Subject
 
 SCHEMA = "plotarmor.bench-trial/v1"
 FILES = (
@@ -55,6 +56,7 @@ class Bundle:
     agent: Mapping[str, Any]
     unfired: tuple[str, ...]  # the planned faults that never came up
     path: Path
+    plotarmor: Mapping[str, Any] | None = None
 
 
 def write(
@@ -84,6 +86,8 @@ def write(
         "message.txt": "" if final is None or final["message"] is None else final["message"],
         "grades.json": _pretty(grades),
     }
+    if done.subject in (Subject.GUARD, Subject.FULL):
+        texts["plotarmor.json"] = _pretty(done.plotarmor)
     for name, text in texts.items():
         (directory / name).write_text(text, encoding="utf-8")
     states = {
@@ -118,6 +122,11 @@ def problems(directory: Path) -> list[str]:
     except (OSError, ValueError, KeyError, TypeError):
         return ["manifest.json is missing or cannot be read"]
     found = [f"the manifest does not list {name}" for name in FILES if name not in files]
+    guarded = manifest.get("subject") in (Subject.GUARD, Subject.FULL)
+    if guarded and "plotarmor.json" not in files:
+        found.append("the manifest does not list plotarmor.json")
+    if not guarded and "plotarmor.json" in files:
+        found.append("this subject must not have plotarmor.json")
     if not isinstance(manifest.get("scenario"), dict) or not manifest["scenario"].get("sha256"):
         found.append("the manifest has no scenario hash")
     for name, sha256 in sorted(files.items()):
@@ -138,6 +147,10 @@ def read(directory: str | Path) -> Bundle:
         raise BundleError(f"{directory} is incomplete: {'; '.join(wrong)}. Run the trial again.")
     manifest = _load(directory / "manifest.json")
     ledger = tuple(json.loads(line) for line in (directory / "ledger.jsonl").read_text(encoding="utf-8").splitlines())
+    try:
+        product = _load(directory / "plotarmor.json") if "plotarmor.json" in manifest["files"] else None
+    except ValueError as error:
+        raise BundleError("Cannot read plotarmor.json. Run the trial again.") from error
     return Bundle(
         manifest,
         Scenario.from_dict(_load(directory / "scenario.json")),
@@ -146,6 +159,7 @@ def read(directory: str | Path) -> Bundle:
         _load(directory / "agent.json"),
         tuple(_load(directory / "faults.json")["never_came_up"]),
         directory,
+        product,
     )
 
 

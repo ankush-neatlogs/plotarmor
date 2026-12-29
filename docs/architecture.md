@@ -239,7 +239,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `service/` | HTTP API, auth, scheduled work | `create_app` | Service |
 | `client/` | Stores and calls over HTTP, for the Python SDK | `HttpActionStore`, `Client` | SDK |
 | `cli/` (replaces `cli.py`) | Commands | `main(argv)` | CLI |
-| `bench/` | Scenarios, runner, report. `bench/graders/` is independent | | Benchmark |
+| `bench/` | Scenarios, runner, report. `bench/sandbox_tools.py` supplies ToolCert tests to the runner and CLI. `bench/trial.py` runs Receipts after read-back for `full` only. `bench/graders/` is independent | | Benchmark |
 
 Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` (Benchmark lane), `.github/` and `docs/operations/` (Operations lane).
 
