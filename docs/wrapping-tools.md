@@ -143,8 +143,8 @@ It prints `met`. `print(report)` shows the verdict, the reasons in plain words a
 | Tell PlotArmor | With | Otherwise |
 |---|---|---|
 | What was asked for, from a source outside the agent | `armor.run(requests=[...])` | Nobody can tell if a write was wanted: BLOCK |
-| The last message of the agent | `run.final(text)`, or `run.final(await agent())`. Something that is still to be awaited is refused with a `TypeError`: the agent has not run | Its claims are not proven: BLOCK |
-| How the agent words what a tool did | `armor.check(run, says={...})`. Sentences about refunds, charges, emails and tickets of the sandbox tools [are known](receipts.md) | The same |
+| The last message of the agent | `run.final(text)`, or `run.final(await agent())`. Something that is still to be awaited is refused with a `TypeError`: the agent has not run | What it said stays open: WARN, or BLOCK if you demand claims with `says=` |
+| How the agent words what a tool did | `armor.check(run, says={...})`. Sentences about refunds, charges, emails and tickets of the sandbox tools [are known](receipts.md) | A sentence that nobody can read stays open: WARN |
 | Which input text the agent may choose | `worded_by_agent=("body",)` in `armor.tool(...)` | A named field may differ only when both values are ordinary free text; an unnamed field stays exact |
 | What it cost, and your limit | `run.usage("model", cost_usd=0.002)`, `armor.check(run, tool_cost_usd=0, max_cost_usd=0.05)` | No limit: no cost comparison. A limit without prices or usage gives WARN |
 | How many consecutive identical lookups to allow | `armor.check(run, max_identical_reads=12)` | More than eight with the same answer give WARN, even without a cost limit |

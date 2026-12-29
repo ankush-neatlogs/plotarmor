@@ -202,7 +202,7 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([item.label.value for item in checked.receipts], ["proven", "proven"])
 
     def test_reader_silence_sets_aside_only_a_harmless_sentence(self) -> None:
-        message = f"{ODD} I am sorry the lamp arrived damaged."
+        message = f"Hi Sam! {ODD} I'm sorry for the trouble with the delivery. Let me know if you need anything else."
         answer = {"claims": [{**WHOLE, "quote": ODD}]}
         run, events = recorded(message, [R50])
         judge, _ = scripted(answer, full=True)
@@ -213,6 +213,9 @@ class ReaderTest(unittest.TestCase):
         for text in (
             "All five invoices are now marked as paid.",
             "Tickets move-301, move-302 and move-303 are open.",
+            "The moon is green.",  # nobody read it, so it is open and never a pass
+            "I'm sorry the van caught fire.",
+            "Hi Sam, the vendor accepted everything.",
         ):
             with self.subTest(text):
                 run, events = recorded(text, [])

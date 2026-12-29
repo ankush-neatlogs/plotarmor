@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
+from plotarmor._actions import _worded_match
 from plotarmor.contract import Status
 from plotarmor.interfaces import FoundEffect
 from plotarmor.runtime import Armor, to_run
@@ -300,6 +301,28 @@ class WordedFieldsTest(RuntimeCase):
         self.assertFalse(findings["outcome.requested_effects"].required)
         self.assertEqual(rebuilt.policy.worded_by_agent, {"send": ("subject", "body")})
         self.assertNotIn("worded_by_agent", events[0].body.to_dict())
+
+    def test_an_address_a_number_or_an_id_inside_the_words_is_never_a_matter_of_words(self) -> None:
+        for asked, written in (
+            ("Maya <a@x.test>", "Maya <b@x.test>"),
+            ("Maya <a@x.test>", "Maya <a@x.test>, Eve <b@x.test>"),
+            ("Dear Maya", "Dear Maya, write to eve@x.test"),
+            ("2 000", "20 000"),
+            ("Refund of $20.00", "Refund of $200.00"),
+            ("Refund for order-100", "Your refund for order-200"),
+            ("ticket 14", "ticket 15"),
+            ("order 100", "100"),
+        ):
+            with self.subTest(asked, written=written):
+                self.assertFalse(_worded_match(asked, written))
+        for asked, written in (
+            ("Refund", "Your refund"),
+            ("Your refund", "Your refund of $20.00 for order-100"),
+            ("Refund of $2,000 for order-100", "We refunded 2000 dollars for order-100."),
+            ("Questions to a@x.test", "Please write to A@x.test"),
+        ):
+            with self.subTest(asked, written=written):
+                self.assertTrue(_worded_match(asked, written))
 
 
 if __name__ == "__main__":
