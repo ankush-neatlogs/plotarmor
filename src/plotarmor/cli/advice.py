@@ -113,7 +113,7 @@ class Advice:
         blind += [name for name, tool in self._tools.items() if tool.side_effect is SideEffectKind.UNKNOWN]
         if blind and said.state is None:
             why = (
-                f"this returns everything that the test system holds, so that somebody sees whether {_and(blind)} "
+                f"this returns everything that the test system holds, so that somebody sees whether a call of {_and(blind)} "
                 "changes something that it should not."
             )
             if len(records) == 1:
@@ -299,12 +299,11 @@ class Advice:
                     'this lists the error. Write "no_effect" if it has surely changed nothing when it fails so. '
                     "ToolCert then tests that.",
                 )  # fmt: skip
-        if "errors" not in open_ or not tool.writes:
+        tested = [event for events in self._tested if events[0].body.tools[0].name == name for event in events]  # type: ignore[union-attr]
+        if "errors" not in open_ or not tool.writes or not tested:
             return
-        seen = {
-            event.body.error.code for events in self._tested for event in events
-            if isinstance(event.body, ToolResult) and event.body.error is not None
-        }  # fmt: skip
+        seen = {e.body.error.code for e in tested if isinstance(e.body, ToolResult) and e.body.error is not None}
+        seen |= self._said.tool_tests.get(name, {}).get("failures", {}).keys()  # there is a call for it already
         promised = [code for code, meaning in tool.errors.items() if meaning is ErrorMeaning.NO_EFFECT and code not in seen]
         for code in promised:
             call = f"CALL_WITH_{re.sub(r'[^A-Z0-9]+', '_', code.upper())}"

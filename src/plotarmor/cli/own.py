@@ -225,6 +225,14 @@ class OwnJob:
 
     def _run(self, plan: FaultPlan, home: str) -> Trial:
         self._start_fresh()
+        if self._first_before is None and self._said.state is not None:
+            try:
+                self._state()
+            except Exception as exc:
+                raise TargetError(
+                    f"state failed with {type(exc).__name__}: {exc}. It must return all records of the test system as "
+                    "dicts, in a list or in lists by name. None of your tools has run"
+                ) from exc
         guard = self._mode is Mode.GUARD
         armor = Armor(
             self.version, events=Path(home) / "events.db", actions=Path(home) / "claims.db" if guard else None,

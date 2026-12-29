@@ -329,6 +329,11 @@ class LeftOutTest(OwnAgentCase):
         self.assertEqual(code, 2)
         self.assertIn("fresh does not bring the test system back to its start", said)
 
+    def test_a_state_that_fails_is_said_before_anything_runs(self) -> None:
+        code, _, said = self.assess(self.small(declare="test_system=True, fresh=notes.clear, state=lambda: 1 / 0"))
+        self.assertEqual((code, self.calls()), (2, 0))
+        self.assertIn("state failed with ZeroDivisionError", said)
+
     def test_a_tool_that_the_agent_leaves_alone_is_not_called(self) -> None:
         other = '''
 @armor.tool(side_effect="destructive", timeout_ms=100)

@@ -136,9 +136,10 @@ def add(text: str, item: dict[str, str]) -> str:
         return re.sub(rf'"{found[1]}": "I booked .*?",?(?=}})', lambda _: line, text)
     found = re.fullmatch(r"In (?:(.+) of )?(?:armor\.assessment|the armor\.tool\(\.\.\.\) of (.+))", place)
     assert found is not None, place
-    inside = "".join(rf'(?:.|\n)*?"?{key}"?(?:=|: )\{{' for key in re.findall(r"\w+", found[1] or ""))
+    keys = re.findall(r"\w+", found[1] or "")
+    inside = "".join('(?:.|\\n)*?"?' + key + r'"?(?:=|: )\{' for key in keys)
     if found[2] is None:
-        return _after(text, rf"armor\.assessment\({inside or r'\s*agent,'}", line)
+        return _after(text, r"armor\.assessment\(" + (inside or r"\s*agent,"), line)
     for name in found[2].split(" and "):
         start = text.rindex("@armor.tool(", 0, text.index(f"def {name}("))
         text = text[:start] + _after(text[start:], rf"@armor\.tool\({inside}", line)
