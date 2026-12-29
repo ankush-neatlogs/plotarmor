@@ -16,7 +16,7 @@ from typing import Any
 from unittest import mock
 
 from plotarmor import certificate
-from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.agents.trial import LEGACY_PROJECT, ORGANIZATION, PROJECT
 from plotarmor.cli import assess, show
 from plotarmor.cli import records as records_module
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, Unreadable, write_json
@@ -28,10 +28,12 @@ from tests.test_passport import receipt
 SCOPE = (ORGANIZATION, PROJECT)
 
 
-def signed_directory(folder: Path, verdict: Verdict = Verdict.PASS) -> tuple[str, str]:
+def signed_directory(
+    folder: Path, verdict: Verdict = Verdict.PASS, *, scope: tuple[str, str] = SCOPE
+) -> tuple[str, str]:
     """A synthetic signed certificate and all its evidence, as files. Returns the ids of the certificate and
     of its assessment."""
-    with mock.patch.multiple(certificate_support, ORG=ORGANIZATION, PROJECT=PROJECT):
+    with mock.patch.multiple(certificate_support, ORG=scope[0], PROJECT=scope[1]):
         project = certificate_support.Project()
         made = project.certificate(verdict, created_at_ms=time.time_ns() // 1_000_000)
         key = certificate_support.key()
@@ -39,7 +41,7 @@ def signed_directory(folder: Path, verdict: Verdict = Verdict.PASS) -> tuple[str
         project.store(made.assessment)
     records, events = DirectoryRecords(folder), DirectoryEvents(folder)
     for record in (*project.records.rows.values(), signed):
-        records.put(*SCOPE, record)
+        records.put(*scope, record)
     runs: dict[str, list[Any]] = {}
     for (_org, _project, run_id, _seq), event in sorted(project.events.rows.items()):
         runs.setdefault(run_id, []).append(event)
@@ -188,6 +190,20 @@ class RevocationTest(SignedCase):
         self.revoke().write_text("{}", encoding="utf-8")
         with self.assertRaises(Unreadable):
             self.revoke()
+
+
+class LegacyScopeTest(unittest.TestCase):
+    def test_old_trials_directory_is_still_shown_and_verified(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        directory = Path(folder.name) / "old"
+        certificate_id, _ = signed_directory(directory, scope=(ORGANIZATION, LEGACY_PROJECT))
+        answer = assess.verify(directory, certificate_id)
+        self.assertIsNotNone(answer)
+        assert answer is not None
+        self.assertTrue(answer.usable)
+        listed = show.Shown(directory).answer("GET", "/v1/assessments", {})
+        self.assertTrue(listed["records"])
 
 
 class IndexTest(SignedCase):
