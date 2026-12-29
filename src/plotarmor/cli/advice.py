@@ -351,7 +351,7 @@ class Advice:
         names = _and([tool.name for tool in tools])
         self._add(
             "Above armor.assessment", "\n".join([code, *lines]),
-            f"your agent gives up when {names} fails once. It does no harm then, but it does not do its task either, "
+            f"your agent gives up when {names} fails once. It writes nothing then, and it does not do its task either, "
             "and a PASS needs that. A lookup can be made again safely, and this does it for an agent that calls "
             f"{names} by its name.",
         )  # fmt: skip

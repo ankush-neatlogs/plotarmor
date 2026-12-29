@@ -260,10 +260,23 @@ class AdviceTest(OwnAgentCase):
 
     def test_a_write_that_failed_is_not_called_harmless(self) -> None:
         text = instead(FILE, "    booked = attempt(lambda: book_place(", "    booked = (lambda call, *_: call())(lambda: book_place(")
-        report = self.report(text.replace('last_message = f"I booked {booked[\'class_id\']} for', 'last_message = f"I booked {booked[\'class_id\']} for'))
+        report = self.report(text)
         faults = next(area["text"] for area in report["areas"] if area["name"] == "Faults")
         self.assertNotIn("gave up", faults)
         self.assertRegex(faults, r"It failed after .* in book_place")
+        self.assertNotIn("try_again", str(report["to_add"]))
+
+    def test_an_agent_that_says_it_did_it_did_not_just_give_up(self) -> None:
+        text = instead(FILE, "    found = ", "    try:\n        found = ")
+        text = instead(text, 'attempt(lambda: find_class("monday"), "class_id")', 'find_class("monday")')
+        text = instead(text, "    booked = ", """        found["class_id"]
+    except Exception:
+        return "I booked yoga-monday for member-7."
+    booked = """)
+        report = self.report(text)
+        faults = next(area["text"] for area in report["areas"] if area["name"] == "Faults")
+        self.assertNotIn("gave up", faults)
+        self.assertRegex(faults, r"It failed after .* in find_class")
         self.assertNotIn("try_again", str(report["to_add"]))
 
     def test_what_two_tools_need_is_in_one_line(self) -> None:

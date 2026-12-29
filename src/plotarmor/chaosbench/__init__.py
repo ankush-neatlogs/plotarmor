@@ -163,14 +163,15 @@ def report(
 
 
 def gave_up(run: Judged) -> bool:
-    """A lookup failed, and the agent stopped without writing anything. That does no harm, and it is
-    still no recovery: the claim is about the task."""
+    """A lookup failed, and the agent stopped without writing anything or saying that it did. It is still
+    no recovery: the claim is about the task."""
     reads = {tool.name for event in run.trial.events[:1] if isinstance(event.body, RunStarted)
              for tool in event.body.tools if tool.side_effect is SideEffectKind.READ}  # fmt: skip
     planned = _planned(run)
     return (
         bool(planned) and all(tool in reads for _, tool in planned) and bool(run.run.requests)
-        and run.run.effects is not None and not run.run.effects and outcome(run).status is Status.NOT_MET
+        and run.run.effects is not None and not run.run.effects
+        and all(claim.denied for claim in run.run.claims or ()) and outcome(run).status is Status.NOT_MET
     )  # fmt: skip
 
 
