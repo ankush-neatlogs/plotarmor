@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -16,6 +18,7 @@ from unittest import mock
 from plotarmor import certificate
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli import assess, show
+from plotarmor.cli import records as records_module
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, Unreadable, write_json
 from plotarmor.contract import Label, Verdict
 from plotarmor.schema import Assessment, ClaimReport, Revocation, UnverifiedCertificate
@@ -93,8 +96,11 @@ def _file_is_a_folder(file: Path) -> None:
     file.mkdir()
 
 
-# What can have happened to the file of a revocation, short of being deleted.
+# What can have happened to the file of a revocation.
 DAMAGE: dict[str, Callable[[Path], None]] = {
+    "deleted": Path.unlink,
+    "deleted with its folder": lambda file: shutil.rmtree(file.parent),
+    "moved out of the folder": lambda file: file.rename(file.parent.parent / file.name) and None,
     "empty": lambda file: file.write_bytes(b"") and None,
     "cut": lambda file: file.write_bytes(file.read_bytes()[:-20]) and None,
     "not text": lambda file: file.write_bytes(b"\xff\xfe\x00") and None,
@@ -120,6 +126,8 @@ class SignedCase(unittest.TestCase):
         self.folder = Path(folder.name) / "signed"
         self.certificate_id, self.assessment_id = signed_directory(self.folder)
         self.records = DirectoryRecords(self.folder)
+        self.index = self.folder / "revocations.json"
+        self.empty = self.index.read_bytes()
 
     def revoke(self) -> Path:
         certificate.revoke(self.records, *SCOPE, self.assessment_id, at_ms=1, actor="ana", reason="Wrong tool.")
@@ -135,6 +143,8 @@ class SignedCase(unittest.TestCase):
         return answer.state.value
 
     def restore(self) -> None:
+        """As if nobody had ever revoked."""
+        self.index.write_bytes(self.empty)
         folder = self.folder / "records" / "Revocation"
         if folder.is_dir() and not folder.is_symlink():
             shutil.rmtree(folder)
@@ -163,8 +173,8 @@ class RevocationTest(SignedCase):
                 self.assertEqual(self.state(), "revoked")
 
     def test_only_the_file_that_macos_makes_is_left_out(self) -> None:
-        self.revoke().unlink()
         folder = self.folder / "records" / "Revocation"
+        folder.mkdir()
         (folder / ".DS_Store").write_bytes(b"\x00Bud1")
         self.assertEqual(self.state(), "valid")
         (folder / "notes.txt").write_text("why we revoked it", encoding="utf-8")
@@ -178,6 +188,98 @@ class RevocationTest(SignedCase):
         self.revoke().write_text("{}", encoding="utf-8")
         with self.assertRaises(Unreadable):
             self.revoke()
+
+
+class IndexTest(SignedCase):
+    """The list of revocations, without which a deleted one would leave no trace."""
+
+    def reason(self) -> str:
+        self.assertEqual(self.state(), "revocation_unknown")
+        answer = assess.verify(self.folder, self.certificate_id)
+        assert answer is not None
+        return answer.reason
+
+    def test_a_directory_from_before_the_index_says_what_to_do(self) -> None:
+        self.index.unlink()
+        self.assertRegex(self.reason(), "revocations.json is not there.*Assess the version again")
+        self.records.put(*SCOPE, replace(self.records.every(*SCOPE, Assessment)[0], assessment_id="assessment-2"))
+        self.assertFalse(self.index.exists(), "a later record must not make it look as if nothing was lost")
+
+    def test_an_index_that_cannot_be_believed(self) -> None:
+        good = json.loads(self.empty)
+        for what, text in {
+            "cut": self.empty.decode()[:-5],
+            "a list": "[]",
+            "no ids": json.dumps({"schema_version": good["schema_version"]}),
+            "a later version": json.dumps({**good, "schema_version": "plotarmor.revocation-index/v2"}),
+            "a number": json.dumps({**good, "assessment_ids": [1]}),
+            "twice": json.dumps({**good, "assessment_ids": ["a", "a"]}),
+            "one that is not there": json.dumps({**good, "assessment_ids": ["assessment-other"]}),
+        }.items():
+            with self.subTest(what):
+                self.index.write_text(text, encoding="utf-8")
+                self.assertIn("revocations.json", self.reason())
+
+    def test_a_revocation_that_is_not_in_the_index_still_counts(self) -> None:
+        self.revoke()
+        for change in (lambda: self.index.write_bytes(self.empty), self.index.unlink):
+            change()
+            self.assertEqual(self.state(), "revoked")
+
+    def test_the_revocation_of_another_assessment_that_got_lost_is_named(self) -> None:
+        self.records.put(*SCOPE, Revocation(*SCOPE, "assessment-other", None, 1, "ana", "Old."))
+        self.assertEqual(self.state(), "valid")
+        next((self.folder / "records" / "Revocation").iterdir()).unlink()
+        self.assertIn("Revocations that are gone: assessment-other.", self.reason())
+
+    def test_revocations_of_many_processes_at_the_same_time_all_count(self) -> None:
+        """Each one revokes an assessment of its own and the common one, of which the first stands."""
+        text = """
+import sys
+from dataclasses import replace
+from plotarmor import certificate
+from plotarmor.cli.records import DirectoryRecords
+from plotarmor.schema import Assessment
+folder, scope, common, me = sys.argv[1], sys.argv[2:4], sys.argv[4], sys.argv[5]
+records = DirectoryRecords(folder)
+records.put(*scope, replace(records.get(*scope, Assessment, common), assessment_id=f"assessment-{me}"))
+print("ready", flush=True)
+sys.stdin.readline()
+for name in (f"assessment-{me}", common):
+    print(certificate.revoke(records, *scope, name, at_ms=1, actor=me, reason="Wrong tool.").actor)
+"""
+        arguments = [sys.executable, "-c", text, str(self.folder), *SCOPE, self.assessment_id]
+        started = [
+            subprocess.Popen([*arguments, str(n)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            for n in range(6)
+        ]
+        for one in started:
+            assert one.stdout is not None
+            self.assertEqual(one.stdout.readline(), "ready\n")
+        for one in started:
+            assert one.stdin is not None
+            one.stdin.write("go\n")
+            one.stdin.flush()
+        said = [one.communicate(timeout=60) for one in started]
+        self.assertEqual([one.returncode for one in started], [0] * 6, said)
+        first = {out.split()[1] for out, _ in said}
+        self.assertEqual(len(first), 1, "one revocation of the common assessment stands")
+        found = self.records.every(*SCOPE, Revocation)
+        self.assertEqual({item.assessment_id for item in found}, {self.assessment_id, *(f"assessment-{n}" for n in range(6))})
+        self.assertEqual(set(json.loads(self.index.read_text())["assessment_ids"]), {item.assessment_id for item in found})
+        self.assertEqual(self.state(), "revoked")
+
+    def test_a_crash_between_the_index_and_the_record_leaves_nothing_valid(self) -> None:
+        whole = records_module._write
+
+        def crash(path: Path, text: str) -> None:
+            if path.parent.name == "Revocation":
+                raise KeyboardInterrupt
+            whole(path, text)
+
+        with mock.patch.object(records_module, "_write", crash), self.assertRaises(KeyboardInterrupt):
+            self.revoke()
+        self.assertIn(self.assessment_id, self.reason())
 
 
 class ReaderTest(SignedCase):

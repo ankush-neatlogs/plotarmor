@@ -41,6 +41,7 @@ from plotarmor.schema import (
     Passport,
     PriceTable,
     RecordType,
+    Revocation,
     Scenario,
     Subject,
     ToolCall,
@@ -497,8 +498,15 @@ def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verificati
     except (FileNotFoundError, ContractError):
         keys = certificate.KeyList(())
     about = signed.read_unverified().assessment
-    revocations = certificate.revocations_of(records, *SCOPE, about.assessment_id, now)
+    revocations, doubt = None, ""
+    try:
+        found = records.get(*SCOPE, Revocation, about.assessment_id)
+        revocations = certificate.Revocations(*SCOPE, now, () if found is None else (found,))
+    except Unreadable as exc:
+        doubt = str(exc)
     answer = certificate.verify(signed, keys, now, revocations, certificate.Expected(*SCOPE))
+    if answer.state is VerificationState.REVOCATION_UNKNOWN:
+        return replace(answer, reason=f"{answer.reason} {doubt}")
     evidence = DirectoryEvidence(directory, *SCOPE)
     if answer.usable and (gaps := certificate.unsupported(about, evidence)):
         text = f"The signature is good, but the evidence in this directory is not whole: {gaps[0]}"
