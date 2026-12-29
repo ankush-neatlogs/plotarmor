@@ -470,10 +470,10 @@ def _optional_for_run(
         return False
     outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
     duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
-    if duplicates is None or duplicates.status is not Status.MET:
+    if duplicates is None or not _met_by_the_rules(duplicates):
         return False
     open_job = _open_job_is_optional(run, findings, actions, receipts)
-    right_number = outcome is not None and outcome.status is Status.MET
+    right_number = outcome is not None and _met_by_the_rules(outcome)
     right_number |= _effects_have_right_count(run, actions)
     if not right_number and not open_job:
         return False
@@ -511,6 +511,11 @@ def _left_open_by_a_decision(finding: Finding) -> bool:
     return bool(finding.decision) and finding.status is Status.NOT_ASSESSED and finding.check in _DECIDED
 
 
+def _met_by_the_rules(finding: Finding) -> bool:
+    """What a decision model says about the actions counts in that finding only. A risk of a tool stays a risk."""
+    return finding.status is Status.MET or bool(finding.decision)
+
+
 def _refused_call(call: Any) -> bool:
     return call.error is not None and call.error.code in {
         "refuse_conflict",
@@ -526,9 +531,10 @@ def _refused_call(call: Any) -> bool:
 
 def _only_a_retry_too_early(finding: Finding, run: Run, findings: Sequence[Finding]) -> bool:
     """A retry before the advised wait is open only when the limited call did not write."""
-    settled = {item.check: item.status for item in findings}
+    settled = {item.check: item for item in findings}
     if "next call came after" not in finding.summary or not all(
-        settled.get(check) is Status.MET for check in ("outcome.requested_effects", "idempotency.no_duplicate_actions")
+        check in settled and _met_by_the_rules(settled[check])
+        for check in ("outcome.requested_effects", "idempotency.no_duplicate_actions")
     ):
         return False
     rate_faults = [fault for fault in run.faults or () if fault.name == "rate_limit"]
