@@ -39,7 +39,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## This is somebody's laptop
 
-- At most **6 agents** work at one time, counting workers and reviewers. The coordinator starts a new one only when one of them has ended.
+- At most **10 agents** work at one time, counting workers and reviewers but not the coordinator. The coordinator starts a new one only when one of them has ended.
 - While you work, run only the tests of your own module. Run the full suite once, before the handoff.
 - No parallel test runners, and no mutation, fuzz, simulation or load runs in the background. Something heavy runs alone, after the coordinator agrees, on at most 4 cores.
 - At most one browser runs at a time across all workers. Close it when the check is done.
