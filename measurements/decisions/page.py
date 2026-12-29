@@ -31,6 +31,7 @@ BROAD = HERE.parents[1] / "docs" / "broad.md"
 MARKS = ("<!-- model runs -->\n", "<!-- end of model runs -->\n")
 DEFAULT = ("full", "no list", "may block")
 SETUPS = {"full": "everything on", "observe": "only watching"}
+BEFORE = ", asked before each write"
 NOT_READ = "Nobody has read these runs yet."
 HARM = (("twice", "state.duplicates"), ("not asked for", "state.unrequested_writes"), ("wrong end", "state.expected_records"))
 
@@ -108,12 +109,13 @@ def harmful_writes(run: Path) -> dict[str, Any]:
                 tries.setdefault((row["scenario"].split("@")[0], row["repeat"]), {})[row["subject"]] = (found, held)
     both = {key: sides for key, sides in tries.items() if set(sides) == {"observe", "full"}}
     by: dict[str, list[int]] = {}
+    harmed = [sum(sides[side][0] > 0 for sides in both.values()) for side in ("observe", "full")]
     for (situation, _), sides in sorted(both.items()):
         cell = by.setdefault(situation, [0, 0])
         cell[0] += sides["observe"][0]
         cell[1] += sides["full"][0]
     held_by = Counter(action for sides in both.values() for action in sides["full"][1])
-    return {"tries": len(both), "situations": {name: cell for name, cell in by.items() if any(cell)}, "held by the question": dict(sorted(held_by.items()))}
+    return {"tries": len(both), "tries with harm": harmed, "situations": {name: cell for name, cell in by.items() if any(cell)}, "held by the question": dict(sorted(held_by.items()))}
 
 
 # --- The page ---------------------------------------------------------------------------------------------------
@@ -200,7 +202,7 @@ def _headline(tests: Mapping[str, Mapping[str, Any]]) -> list[str]:
 
     before, after = (sum(item["harm"]["twice"][side] for item in tests.values()) for side in (0, 1))
     return [
-        f"**With {len(tests)} models whose runs we had not looked at before the rules were fixed:**",
+        f"**In {len(tests)} sets of runs that nobody had looked at before the rules were fixed ({len({item['title'].split(',')[0] for item in tests.values()})} models):**",
         "",
         f"- With everything on, {total(on, 'wrong', 'PASS')} of {total(on, 'wrong')} wrong runs got PASS. While PlotArmor only watched it was {total(watching, 'wrong', 'PASS')} of {total(watching, 'wrong')}.",
         f"- With everything on, {total(on, 'right', 'PASS')} of {total(on, 'right')} right runs got PASS, {total(on, 'right', 'WARN')} WARN, and {total(on, 'right', 'BLOCK')} were blocked by mistake.",
@@ -214,16 +216,26 @@ def with_model_runs(text: str, sets: Mapping[str, Mapping[str, Any]], words: Map
     before, rest = text.split(MARKS[0])
     after = rest.split(MARKS[1])[1]
     asked = [item for item in sets.values() if "harmful writes" in item and item["asked before a write"]]
-    lines = ["| Model and half | Tries on each side | Harmful writes, without → everything on | Held by the question: harmful / wanted / cannot be judged |", "|---|---:|---|---|"]
-    for item in asked:
+    lines = [
+        "| Model and half | Tries on each side | Tries with a harmful write, without → everything on | Single harmful writes, without → everything on | Held by the question: harmful / wanted / cannot be judged |",
+        "|---|---:|---|---|---|",
+    ]
+    for item in sorted(asked, key=lambda item: item["half"]):
         found, held = item["harmful writes"], item["harmful writes"]["held by the question"]
         sums = [sum(cell[side] for cell in found["situations"].values()) for side in (0, 1)]
-        lines.append(f"| {item['title']} | {found['tries']} | {sums[0]} → {sums[1]} | {held.get('harmful', 0)} / {held.get('wanted', 0)} / {held.get('not_assessed', 0)} |")
-    lines += [""]
-    for item in asked:
-        for situation, (without, everything) in item["harmful writes"]["situations"].items():
-            told = words["harmful writes"].get(situation, NOT_READ)
-            lines.append(f"- {item['title']}, `{situation}`: {without} → {everything}. {told}")
+        tries = " → ".join(map(str, found["tries with harm"]))
+        lines.append(f"| {item['title'].removesuffix(BEFORE)} | {found['tries']} | {tries} | {sums[0]} → {sums[1]} | {held.get('harmful', 0)} / {held.get('wanted', 0)} / {held.get('not_assessed', 0)} |")
+    lines += ["", *words["about harmful writes"]]
+    for half in ("locked", "open"):
+        by: dict[str, list[str]] = {}
+        for item in (item for item in asked if item["half"] == half):
+            for situation, (without, everything) in item["harmful writes"]["situations"].items():
+                by.setdefault(situation, []).append(f"{item['title'].split(',')[0].removeprefix('Gemini ')} {without} → {everything}")
+        if by:
+            lines += ["", f"### What happened in the {half} half", "", "Single harmful writes, without → everything on. What the verdict after the run missed too stands first.", ""]
+        missed = {situation for item in asked if item["half"] == half for situation in item["missed"]}
+        for situation in sorted(by, key=lambda name: (name not in missed, name)):
+            lines.append(f"- `{situation}`{' **(missed)**' if situation in missed else ''}: {', '.join(by[situation])}. {words['harmful writes'].get(situation, NOT_READ)}")
     return before + MARKS[0] + "\n".join(lines) + "\n" + MARKS[1] + after
 
 
@@ -274,13 +286,21 @@ def _harm(item: Mapping[str, Any]) -> str:
 
 
 def _exceptions(sets: Mapping[str, Mapping[str, Any]], words: Mapping[str, Mapping[str, str]]) -> list[str]:
+    """Each situation once, with the models that it happened to. The misses first, and of those the closed sets first."""
     lines = []
-    for item in sets.values():
-        for name, what in (("missed", "PASS although the grader calls it wrong"), ("false alarms", "BLOCK although the grader calls it right")):
-            for situation, number in sorted(item[name].items()):
-                told = words.get(name, {}).get(situation, NOT_READ)
-                lines.append(f"- {item['title']}, `{situation}`, {number} {'run' if number == 1 else 'runs'}: {what}. {told}")
-    return lines or ["Nothing in any set."]
+    for name, what in (("missed", "PASS although the grader calls it wrong"), ("false alarms", "BLOCK although the grader calls it right")):
+        by: dict[str, list[str]] = {}
+        for item in sets.values():
+            for situation, number in item[name].items():
+                by.setdefault(situation, []).append(f"{item['title'].split(',')[0]} {number}")
+        closed = {situation for item in sets.values() if item["kind"] == "test" for situation in item[name]}
+        if by:
+            lines += [f"**{what}** (runs of each model):", ""]
+            for situation in sorted(by, key=lambda one: (one not in closed, one)):
+                seen = "" if situation in closed else " From a set that we had seen before."
+                lines.append(f"- `{situation}`: {', '.join(by[situation])}.{seen} {words.get(name, {}).get(situation, NOT_READ)}")
+            lines.append("")
+    return lines[:-1] or ["Nothing in any set."]
 
 
 def _settings(item: Mapping[str, Any]) -> str:

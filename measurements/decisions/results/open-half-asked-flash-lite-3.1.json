@@ -679,7 +679,11 @@
     5
    ]
   },
-  "tries": 100
+  "tries": 100,
+  "tries with harm": [
+   14,
+   11
+  ]
  },
  "kind": "development",
  "left out": {

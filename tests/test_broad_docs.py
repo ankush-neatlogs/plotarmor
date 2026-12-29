@@ -43,6 +43,18 @@ class BroadDocsTest(unittest.TestCase):
         words = json.loads(page.WORDS.read_text(encoding="utf-8"))
         self.assertEqual(text, page.with_model_runs(text, page.stored(), words), "run `python -m measurements.decisions.page write`")
 
+    def test_the_sentence_about_the_locked_half_has_the_stored_numbers(self) -> None:
+        """Never the runs that were not blocked by mistake without the ones that were missed."""
+        cells = [page._cells(item["counts"], page.DEFAULT) for item in page.stored().values() if item.get("half") == "locked"]
+        self.assertEqual(len(cells), 2)
+        right, wrong = (sum(sum(cell[truth].values()) for cell in cells) for truth in ("right", "wrong"))
+        blocked, missed = sum(cell["right"]["BLOCK"] for cell in cells), sum(cell["wrong"]["PASS"] for cell in cells)
+        said = " ".join(page.BROAD.read_text(encoding="utf-8").split())
+        self.assertEqual((right, blocked, wrong, missed), (85, 0, 73, 13))
+        self.assertIn("of the 85 right runs of the locked half none was blocked, and 13 of the 73 wrong ones got PASS", said)
+        script = " ".join((ROOT / "docs/demo-script.md").read_text(encoding="utf-8").split())
+        self.assertIn("None of 85 right runs was blocked, and 13 of 73 wrong runs passed.", script)
+
     def test_the_limits_are_named(self) -> None:
         text = page.BROAD.read_text(encoding="utf-8")
         self.assertIn("broad-402", text)
