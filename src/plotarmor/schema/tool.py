@@ -126,9 +126,9 @@ class ToolDef(Record):
 
     `identity_fields` are the arguments that say which thing the write acts on, such as the order.
     `content_fields` are the arguments that must not change in a repeat, such as the amount. `worded_by_agent`
-    names string arguments whose words the agent may choose when a request is matched. All other arguments,
-    such as a note or a key that the agent made up, are ignored when PlotArmor decides whether two calls are
-    the same write. All are top-level arguments.
+    names arguments whose values may vary when they hold ordinary free text. All other arguments, such as a
+    note or a key that the agent made up, are ignored when PlotArmor decides whether two calls are the same
+    write. All are top-level arguments.
 
     `timeout_ms` is the longest time that a call can still be working. The Shield relies on it.
     """
@@ -190,11 +190,6 @@ class ToolDef(Record):
                 raise ContractError(
                     "worded_by_agent",
                     f"must leave an identity field exact; {name!r} is the only identity field",
-                )
-            schema = properties[name]
-            if not isinstance(schema, dict) or schema.get("type") != "string":
-                raise ContractError(
-                    "worded_by_agent", f"field {name!r} must have a string schema; use a string field"
                 )
         if len(set(self.worded_by_agent)) != len(self.worded_by_agent):
             raise ContractError("worded_by_agent", "a field may appear once")

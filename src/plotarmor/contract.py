@@ -446,7 +446,6 @@ def _optional_for_run(
     duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
     if duplicates is None or duplicates.status is not Status.MET:
         return False
-    outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
     right_number = outcome is not None and outcome.status is Status.MET
     right_number |= _effects_have_right_count(run, actions)
     if not right_number:

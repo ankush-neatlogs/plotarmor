@@ -156,13 +156,22 @@ class WordedFieldsTest(RuntimeCase):
             effect_id_field="id",
             read_back=read_back,
         )
-        request = Request("request-1", "ticket", "send", {"to": "maya", "subject": "Asked", "body": "Asked"}, 1)
+        request = Request(
+            "request-1", "ticket", "send",
+            {"to": "maya@example.com", "subject": "Asked", "body": "Asked"}, 1,
+        )
         with armor.run(requests=[request]) as run:
             definition = armor.tools["send"].definition
-            before = ExternalAction.of(run.context, definition, {"to": "maya", "subject": "Asked", "body": "Asked"})
+            before = ExternalAction.of(
+                run.context, definition,
+                {"to": "maya@example.com", "subject": "Asked", "body": "Asked"},
+            )
             exact_definition = replace(definition, worded_by_agent=())
-            after = ExternalAction.of(run.context, exact_definition, {"to": "maya", "subject": "Asked", "body": "Asked"})
-            tool("maya", "Written subject", "Written body")
+            after = ExternalAction.of(
+                run.context, exact_definition,
+                {"to": "maya@example.com", "subject": "Asked", "body": "Asked"},
+            )
+            tool("maya@example.com", "Your refund", "Written body")
             run.final("Done.")
             run.read_effects()
         outcome = next(f for f in armor.check(run).result.findings if f.check == "outcome.requested_effects")
@@ -170,6 +179,7 @@ class WordedFieldsTest(RuntimeCase):
         self.assertFalse(outcome.required)
         self.assertEqual(before.key, after.key)
 
+    def test_a_text_field_not_named_as_worded_stays_exact(self) -> None:
         report = self.check_one(
             request_fields={"to": "maya", "subject": "Exact subject", "body": "Exact body"},
             writes=(("maya", "Exact subject", "Other body"),),
@@ -206,27 +216,35 @@ class WordedFieldsTest(RuntimeCase):
             side_effect="write",
             identity_fields="order_id",
             content_fields="amount",
-            worded_by_agent="note",
+            worded_by_agent="amount",
             timeout_ms=1000,
             effect_id_field="id",
             read_back=read_back,
         )
         request = Request("request-1", "ticket", "charge", {"order_id": "order-1", "amount": 50, "note": "Asked"}, 1)
         with armor.run(requests=[request]) as run:
-            tool("order-1", 60, "Written")
+            tool("order-1", 60, "Asked")
             run.final("Done.")
             run.read_effects()
         finding = next(f for f in armor.check(run).result.findings if f.check == "outcome.requested_effects")
         self.assertIs(finding.status, Status.NOT_MET)
 
-    def test_worded_by_agent_rejects_non_text_and_identity_fields(self) -> None:
+    def test_worded_by_agent_rejects_only_all_free_identity_fields(self) -> None:
         armor = self.make()
 
         def send(to: str, amount: int, subject: str) -> None:
             return None
 
-        with self.assertRaisesRegex(ContractError, "worded_by_agent.*amount.*string"):
-            armor.tool(send, side_effect="write", identity_fields=("to", "subject"), timeout_ms=1000, worded_by_agent="amount")
+        armor = self.make()
+        armor.tool(
+            send,
+            side_effect="write",
+            identity_fields=("to", "subject"),
+            content_fields="amount",
+            timeout_ms=1000,
+            worded_by_agent="amount",
+        )
+        armor = self.make()
         armor.tool(
             send,
             side_effect="write",
@@ -234,6 +252,7 @@ class WordedFieldsTest(RuntimeCase):
             timeout_ms=1000,
             worded_by_agent="to",
         )
+        armor = self.make()
         with self.assertRaisesRegex(ContractError, "worded_by_agent.*identity field"):
             armor.tool(send, side_effect="write", identity_fields="to", timeout_ms=1000, worded_by_agent="to")
 
