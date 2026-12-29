@@ -445,7 +445,7 @@ One container image runs in two roles: `api` and `worker`. Postgres is the only 
 
 Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash of the process. Claims are in a file with a rollback journal and `synchronous=EXTRA`: slower, but they survive a loss of power, and a copy of the one file is complete. In the design, events are sent at least once and stored once, by run and `seq`.
 
-**API** (planned), under `/v1`, JSON, cursor pages of at most 200. `plotarmor show` already answers the addresses that the web pages need: it lists and opens assessments and certificates, lists passports, action receipts and drift reports, gives the events, passport, result and receipts of a run, and verifies a certificate. It has no keys, because it serves this machine only. A key has scopes: `ingest`, `read`, `assess`, `admin`.
+**API** (planned), under `/v1`, JSON, cursor pages of at most 200. `plotarmor show` already answers the addresses that the web pages need: it lists and opens assessments and certificates, lists passports, action receipts and drift reports, gives the events, passport, result and receipts of a run, and verifies a certificate. It has no keys, because it serves this machine only. A key has scopes: `ingest`, `read`, `settle`, `assess`, `admin`. Only `settle` can end a write in the name of a person.
 
 | Resource | Methods |
 |---|---|
