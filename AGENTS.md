@@ -39,7 +39,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## This is somebody's laptop
 
-- At most **10 agents** work at one time, counting workers and reviewers but not the coordinator. The coordinator starts a new one only when one of them has ended.
+- At most **10 agents** work at one time, counting workers and reviewers but not the coordinator. Until 13:30 IST on 29 December 2026: 16, of which at most 5 on Astra while a benchmark run uses the same gateway. The coordinator starts a new one only when one of them has ended.
 - While you work, run only the tests of your own module. Run the full suite once, before the handoff.
 - No parallel test runners, and no mutation, fuzz, simulation or load runs in the background. Something heavy runs alone, after the coordinator agrees, on at most 4 cores.
 - At most one browser runs at a time across all workers. Close it when the check is done.
@@ -55,7 +55,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## Models
 
-**Until the user says otherwise (29 December 2026):** GPT-6.3 Astra does the work and the reviews, whatever the table says. No Claude model is used, not as a worker, a reviewer or a model under test.
+**29 December 2026:** Claude works again, on `claudeAgent-neatlogs`, as much as possible until 13:30 IST and then only if the user says so. GPT-6.3 Astra works beside it. Where both are free, Claude reviews what Astra wrote and Astra reviews what Claude wrote. No Claude model is a model under test.
 
 | Model | Target | Effort | Used for |
 |---|---|---|---|
