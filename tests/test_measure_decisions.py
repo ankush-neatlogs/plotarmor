@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from measurements.decisions import __main__ as decisions
 from plotarmor.bench import runner
@@ -33,6 +34,27 @@ class DecisionMeasurementTest(unittest.TestCase):
         plan = runner.Plan("first", (entry,), (agent,), subjects, repeats=1, prices=SCRIPTED_PRICES, jobs=1)
         records = runner.run(plan, bench, grade)
         (bench / "runs.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+        (self.run_ / "run.json").write_text(json.dumps({"trials_planned": len(records), "stopped": None, "rehearsal": None, "parts_that_were_killed": 0, "model": "scripted"}), encoding="utf-8")
+
+    def test_store_and_page_use_stored_answers_without_model_calls(self) -> None:
+        decisions.ask(self.run_, self.out, decisions.Rehearsed(), "evening-2", 2)
+        with tempfile.TemporaryDirectory() as output:
+            folder = Path(output)
+            with mock.patch.object(decisions, "RESULTS_DIR", folder / "results"), mock.patch.object(decisions, "PAGE", folder / "verdict-numbers.md"):
+                stored = decisions.store(self.run_, self.out, "evening-2", "scripted-evening-2", "development")
+                self.assertEqual(stored["requests"]["not_asked"], 0)
+                self.assertTrue((folder / "results/scripted-evening-2.json").is_file())
+                self.assertTrue(decisions.write_page())
+                self.assertTrue(decisions.write_page(check=True))
+                page = (folder / "verdict-numbers.md").read_text(encoding="utf-8")
+                self.assertIn("The grader is the benchmark's independent rule set", page)
+                self.assertIn("| full | owner's list | rules |", page)
+
+    def test_store_refuses_an_incomplete_run(self) -> None:
+        (self.run_ / "run.json").write_text(json.dumps({"trials_planned": 4, "stopped": None}), encoding="utf-8")
+        with tempfile.TemporaryDirectory() as output, self.assertRaisesRegex(ValueError, "incomplete"):
+            with mock.patch.object(decisions, "RESULTS_DIR", Path(output)):
+                decisions.store(self.run_, self.out, "evening-2", "bad", "development")
 
     def test_every_run_is_asked_twice_and_found_again(self) -> None:
         client = decisions.Rehearsed()

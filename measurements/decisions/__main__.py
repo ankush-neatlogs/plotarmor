@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import threading
 import time
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +45,9 @@ from plotarmor.schema import Event, PriceTable, ToolDef
 SUBJECTS = ("observe", "full")
 SETS = (DECISION_SET_EVENING_1, DECISION_SET_EVENING_2)
 COLUMNS = ("rules", "warn only", "may block")
+RESULTS_DIR = Path(__file__).with_name("results")
+PAGE = Path(__file__).parents[2] / "docs" / "verdict-numbers.md"
+PAGE_MARK = "decisions"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,10 +66,36 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--decisions", type=Path, required=True)
     one.add_argument("--set", choices=SETS, default=DECISION_SET_EVENING_2, dest="question_set")
     one.add_argument("--json", action="store_true")
+    one = commands.add_parser("store")
+    one.add_argument("run", type=Path)
+    one.add_argument("--decisions", type=Path, required=True)
+    one.add_argument("--set", choices=SETS, default=DECISION_SET_EVENING_2, dest="question_set")
+    one.add_argument("--name", required=True)
+    one.add_argument("--kind", choices=("development", "test"), required=True)
+    one = commands.add_parser("page")
+    one.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "score":
         found = score(args.run, args.decisions, args.question_set)
         print(json.dumps(found, indent=1, ensure_ascii=False) if args.json else table(found))
+        return 0
+    if args.command == "store":
+        try:
+            found = store(args.run, args.decisions, args.question_set, args.name, args.kind)
+        except (OSError, ValueError) as error:
+            print(f"decisions: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(found, ensure_ascii=False))
+        return 0
+    if args.command == "page":
+        try:
+            changed = write_page(check=args.check)
+        except (OSError, ValueError) as error:
+            print(f"decisions: {error}", file=sys.stderr)
+            return 2
+        if args.check and not changed:
+            print(f"decisions: {PAGE} is out of date", file=sys.stderr)
+            return 1
         return 0
     client = Rehearsed() if args.command == "rehearse" else GeminiDecision(max_microusd=round(args.max_usd * 1_000_000))
     done = ask(args.run, args.output, client, args.question_set, args.jobs)
@@ -206,6 +237,7 @@ def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2
                 about = {
                     "trial": row["bundle"], "list": listed, "column": column, "grader": failed_rules,
                     "user": stored.scenario.task, "message": checked.run.final_message, "why": _why(result.findings),
+                    "decision": _decision_details(result.findings),
                 }  # fmt: skip
                 if truth == "wrong" and verdict == "PASS":
                     wrong_pass.append(about)
@@ -235,12 +267,297 @@ def _left_out(row: Mapping[str, Any]) -> str | None:
     return None if row["valid"] else "not valid"
 
 
+
+def _complete_run(run: Path) -> dict[str, Any]:
+    info_path = run / "run.json"
+    ledger_path = run / "bench" / "runs.jsonl"
+    if not info_path.is_file() or not ledger_path.is_file():
+        raise ValueError("the run has no run.json or bench/runs.jsonl")
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    if info.get("rehearsal") is not None or info.get("stopped") is not None:
+        raise ValueError("the run did not finish")
+    if info.get("parts_that_were_killed", 0):
+        raise ValueError("the run has killed parts")
+    planned = info.get("trials_planned")
+    if not isinstance(planned, int) or planned < 1:
+        planned = info.get("plan", {}).get("trials_planned")
+    if not isinstance(planned, int) or planned < 1:
+        raise ValueError("the run does not state its planned trial count")
+    rows = 0
+    with ledger_path.open(encoding="utf-8") as stream:
+        for line in stream:
+            if line.strip() and not json.loads(line).get("superseded"):
+                rows += 1
+    if rows != planned:
+        raise ValueError(f"the run is incomplete: {rows} of {planned} trials")
+    return info
+
+
+def _request_digests(run: Path, question_set: str) -> set[str]:
+    prices = kinds._prices(run)
+    found: set[str] = set()
+    for _, stored in trials(run):
+        events = list(kinds._events(stored.path / "events.jsonl"))
+        worded = broad.worded(stored.scenario) if stored.scenario.scenario_id.startswith("broad-") else None
+        for owner_list in (True, False):
+            checked, tools = kinds.product_check(events, stored.scenario, prices, worded_by_agent=worded, owner_list=owner_list)
+            request, _, _ = build_decision_request(events, checked.run, tools, question_set=question_set)
+            found.add(request.digest())
+    return found
+
+
+def _answer_stats(decisions: Path, expected: set[str], question_set: str) -> dict[str, Any]:
+    asked = failed = 0
+    cost = 0
+    path = decisions / "answers.jsonl"
+    if not path.is_file():
+        return {"asked": 0, "failed": 0, "cost_microusd": 0}
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("set") != question_set or row.get("input_sha256") not in expected:
+                continue
+            if "output" in row:
+                asked += 1
+                usage = row["output"].get("usage", {})
+                value = usage.get("cost_microusd", 0)
+                if type(value) is int and value >= 0:
+                    cost += value
+            elif "failure" in row:
+                failed += 1
+    return {"asked": asked, "failed": failed, "cost_microusd": cost}
+
+
+def _exception_rows(found: Mapping[str, Any]) -> list[dict[str, Any]]:
+    rows = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for kind, key in (
+        ("wrong_pass", "wrong runs with PASS"),
+        ("right_block", "right runs with BLOCK"),
+        ("model_alone_block", "BLOCK by the model alone"),
+    ):
+        for item in found[key]:
+            identity = (kind, item["trial"], item["list"], item["column"])
+            if identity in seen:
+                continue
+            seen.add(identity)
+            probabilities = []
+            seen_questions: set[str] = set()
+            for detail in item.get("decision", []):
+                question = str(detail.get("question"))
+                if question in seen_questions:
+                    continue
+                seen_questions.add(question)
+                probabilities.append({"question": question, "answer": detail.get("answer"), "probability": detail.get("probability")})
+            reason = "; ".join(item.get("why", [])) or "No additional reason."
+            if len(reason) > 800:
+                reason = reason[:797] + "..."
+            rows.append({
+                "type": kind,
+                "trial": item["trial"],
+                "list": item["list"],
+                "column": item["column"],
+                "grader": item.get("grader", []),
+                "reason": reason,
+                "probabilities": probabilities,
+            })
+    return rows
+
+
+def store(run: Path, decisions: Path, question_set: str, name: str, kind: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+        raise ValueError("name must contain only letters, digits, dot, _ and -")
+    info = _complete_run(run)
+    expected = _request_digests(run, question_set)
+    expected_count = sum(2 for _ in trials(run))
+    found = score(run, decisions, question_set)
+    stats = _answer_stats(decisions, expected, question_set)
+    not_asked = expected_count - stats["asked"] - stats["failed"]
+    if not_asked < 0:
+        raise ValueError("the decision folder has duplicate answers")
+    output = {
+        "schema_version": "plotarmor.decision-measurement/v1",
+        "name": name,
+        "kind": kind,
+        "run": {
+            "model": info.get("sent_as", {}).get("model") or info.get("model"),
+            "commit": info.get("commit"),
+            "suite": info.get("plan", {}).get("suite"),
+            "half": info.get("plan", {}).get("half"),
+        },
+        "question_set": question_set,
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+        "requests": {"expected": expected_count, "asked": stats["asked"], "not_asked": not_asked, "failed": stats["failed"]},
+        "cost_usd": stats["cost_microusd"] / 1_000_000,
+        "counts": found["counts"],
+        "by_kind": found["by kind"],
+        "exceptions": _exception_rows(found),
+    }
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    target = RESULTS_DIR / f"{name}.json"
+    temporary = target.with_name(target.name + ".part")
+    temporary.write_text(json.dumps(output, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(target)
+    return {"file": str(target.relative_to(Path.cwd())) if target.is_relative_to(Path.cwd()) else target.name, **output}
+
+
+def _read_results() -> list[dict[str, Any]]:
+    if not RESULTS_DIR.is_dir():
+        return []
+    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(RESULTS_DIR.glob("*.json"))]
+
+
+def _count_text(rows: list[Any], subject: str, listed: str, column: str, truth: str) -> str:
+    counts = {tuple(item[:-1]): item[-1] for item in rows}
+    return " / ".join(str(counts.get((subject, listed, column, truth, verdict), 0)) for verdict in ("PASS", "WARN", "BLOCK"))
+
+
+def _result_table(result: Mapping[str, Any]) -> list[str]:
+    rows = result["counts"]
+    lines = [
+        f"### {result['name']} ({result['kind']}, {result['run'].get('model')}, {result['question_set']})",
+        "",
+        "| Setup | Requests | Judged by | Right PASS / WARN / BLOCK | Wrong PASS / WARN / BLOCK | Grader cannot say |",
+        "|---|---|---|---|---|---|",
+    ]
+    for subject in ("full", "observe"):
+        for listed in ("owner's list", "no list"):
+            for column in COLUMNS:
+                lines.append(
+                    f"| {subject} | {listed} | {column} | {_count_text(rows, subject, listed, column, 'right')} | "
+                    f"{_count_text(rows, subject, listed, column, 'wrong')} | {_count_text(rows, subject, listed, column, 'not_assessed')} |"
+                )
+    return lines
+
+
+def _page_body(results: list[dict[str, Any]]) -> str:
+    lines = [
+        "# Verdict numbers",
+        "",
+        "A verdict is PlotArmor's fixed result for one recorded run: PASS means no check is open, WARN means only optional checks are open, and BLOCK means a required check is open.",
+        "The grader is the benchmark's independent rule set; it knows the planned fault and does not read PlotArmor's verdict.",
+        "When the owner gives the list of requests, the list defines what the agent must do.",
+        "When nobody says what was asked for, the decision model may estimate the requests, but its answer does not replace the target-system records.",
+        "Rules decide first; a decision may close an open check, and its confidence stays beside the result.",
+        "",
+        "## Development and test sets",
+        "",
+        "Rules and questions changed after the Haiku run and after the open half of broad. They changed after looking at those results, and at nothing else.",
+        "The test sets opened once after their named commit. They are not opened by this worker.",
+        "",
+        "| Kind | Model or set | Question set | Status |",
+        "|---|---|---|---|",
+    ]
+    for result in results:
+        lines.append(f"| {result['kind']} | {result['run'].get('model')} ({result['name']}) | {result['question_set']} | Stored |")
+    lines += [
+        "| test | DeepSeek 1214 on first | — | Not opened yet |",
+        "| test | Gemini 3.5 Flash Lite on first | — | Not opened yet |",
+        "| test | Gemini 3.1 Flash Lite on first | — | Not opened yet |",
+        "| test | Gemini 3.5 and 3.1 Flash Lite on broad locked half | — | Not opened yet |",
+        "",
+        "## Counts",
+        "",
+    ]
+    for result in sorted(results, key=lambda item: (item["kind"], item["name"])):
+        lines += _result_table(result) + [""]
+    lines += [
+        "## Changes before the test sets",
+        "",
+        "- Open words return WARN instead of BLOCK when actions are right.",
+        "- An open job returns WARN when the agent truthfully says that the write did not happen.",
+        "- A record found by its content can settle a write when its identity is clear.",
+        "- A retry before its wait ends remains unsafe.",
+        "- Repeated identical lookups warn as cost and waste.",
+        "",
+        "## Question sets",
+        "",
+        "| Model | First set | Frozen set |",
+        "|---|---|---|",
+    ]
+    models = sorted({result["run"].get("model") for result in results})
+    for model in models:
+        found = [result for result in results if result["run"].get("model") == model]
+        sets = {result["question_set"] for result in found}
+        lines.append(f"| {model} | {'Stored' if 'evening-1' in sets else 'Not stored'} | {'Stored' if 'evening-2' in sets else 'Not stored'} |")
+    lines += [
+        "",
+        "## Known faults in our tests",
+        "",
+        "BENCH-102 records known faults in scn-054, scn-016, scn-024, broad-302 and broad-801. No grade changed because of these faults.",
+        "",
+        "## Exceptions",
+        "",
+        "The lists below show every wrong run with PASS and every right run with BLOCK. The probabilities are the stored model probabilities.",
+    ]
+    for result in results:
+        exceptions = result.get("exceptions", [])
+        if not exceptions:
+            continue
+        lines.append(f"### {result['name']}")
+        for item in exceptions:
+            probability = ", ".join(f"{d.get('question')}: {d.get('probability')}" for d in item.get("probabilities", []) if d.get("probability") is not None)
+            reason = item.get("reason", "No additional reason.")
+            lines.append(f"- {item['type']}: {item['trial']} — {reason} Probabilities: {probability or 'none'}.")
+    lines += [
+        "",
+        "## Cost and time",
+        "",
+    ]
+    for result in results:
+        request = result["requests"]
+        lines.append(f"- {result['name']}: {request['asked']} asked, {request['not_asked']} not asked, {request['failed']} failed; ${result['cost_usd']:.4f}; stored at {result['measured_at']}.")
+    lines += [
+        "",
+        "## What these numbers do not say",
+        "",
+        "These numbers do not predict production behaviour.",
+        "They do not measure customer data, real systems or future prompts.",
+        "They do not prove that the decision model is correct when its confidence is high.",
+        "The development sets are not holdout tests because their rules and questions changed after inspection.",
+        "The test sets remain unopened in this report.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def write_page(*, check: bool = False) -> bool:
+    new = _page_body(_read_results())
+    if not PAGE.is_file():
+        old = ""
+    else:
+        old = PAGE.read_text(encoding="utf-8")
+    start = f"<!-- numbers: {PAGE_MARK} -->"
+    end = "<!-- end -->"
+    block = start + "\n" + new + end
+    if start in old and end in old[old.index(start):]:
+        before, tail = old.split(start, 1)
+        _, after = tail.split(end, 1)
+        rendered = before + block + after
+    else:
+        rendered = block
+    if check:
+        return old == rendered
+    PAGE.parent.mkdir(parents=True, exist_ok=True)
+    PAGE.write_text(rendered, encoding="utf-8")
+    return True
+
 def _why(findings: tuple[Finding, ...]) -> list[str]:
     settled = (Status.MET, Status.NOT_APPLICABLE)
     return [
         f"{item.check}: {item.summary}" + "".join(f" [{d['question']}: {d['answer']} {d['probability']:.2f}]" for d in item.decision)
         for item in findings
         if item.status not in settled
+    ]
+
+
+def _decision_details(findings: tuple[Finding, ...]) -> list[dict[str, Any]]:
+    return [
+        {"question": d.get("question"), "answer": d.get("answer"), "probability": d.get("probability")}
+        for item in findings
+        for d in item.decision
+        if d.get("probability") is not None
     ]
 
 
