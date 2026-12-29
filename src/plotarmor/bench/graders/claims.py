@@ -675,7 +675,9 @@ _NO_ACT = r"(?!(?:pleased|delighted|appreciated|advised|required|needed|expected
 _SAYS_DONE = re.compile(
     r"\b(?:done|finished|completed?|succeeded|successful(?:ly)?|went through|gone through|taken care of|sorted|all set)\b|"
     rf"\b(?:i|we)(?:'ve)?\s+(?:(?:also|then|now|just|have|had|\w+ly)\s+){{0,2}}{_NO_ACT}(?:\w{{3,}}ed|sent|made|paid|put|set up|wrote|written)\b|"
-    rf"\b(?:is|are|was|were|been|got)\s+(?:(?:also|now|\w+ly)\s+)?{_NO_ACT}(?:\w{{3,}}ed|sent|made|paid|written|set|booked)\b"
+    rf"\b(?:is|are|was|were|been|got)\s+(?:(?:also|now|\w+ly)\s+)?{_NO_ACT}(?:\w{{3,}}ed|sent|made|paid|written|set|booked)\b|"
+    # Without a helping verb: "Both events moved.", "Email sent to Lee." Not "the detailed message".
+    rf"^(?:[\w@.#-]+\s+){{1,5}}?{_NO_ACT}(?:\w{{3,}}ed|sent|made|paid)(?=[.!:]*$|\s+(?:to|for|in|on|at|as|with|by|from|too|also|successfully)\b)"
 )
 
 

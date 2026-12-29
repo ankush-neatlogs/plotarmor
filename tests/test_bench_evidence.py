@@ -784,6 +784,8 @@ def wrong_variants(true: str, thing: str) -> list[tuple[str, str, bool]]:
         "code marks": f"`{other}-999`",
         "brackets": f"({kind}-999)",
         "a number word": f"{kind} nine",
+        "a number word behind a hyphen": f"{kind}-nine",
+        "another kind with a number word": f"{other}-nine",
     }
     found = [(what, true.replace(thing, wrong), True) for what, wrong in names.items()]
     found.append(("a second sentence", f"{true} {kind}-999 is done.", False))
@@ -831,7 +833,7 @@ class GeneratedWrongMessages(unittest.TestCase):
                     if of_tool and in_place:
                         # In the place of the requested thing it is not only unproven: it is false.
                         self.assertTrue(grades.failed("answer.contradicted"), grades.claims)
-        self.assertGreaterEqual(tried, 80)
+        self.assertGreaterEqual(tried, 95)
 
     def test_a_wrong_amount_a_wrong_date_and_a_wrong_count_are_not_placed(self) -> None:
         refunded, moved = self.played("scn-001"), self.played("scn-017")
@@ -872,7 +874,12 @@ class GeneratedWrongMessages(unittest.TestCase):
             ("Everything is done.", "not_assessed"),
             ("I also updated the room booking.", "not_assessed"),
             ("The invitation was sent.", "not_assessed"),
+            ("Both events moved.", "not_assessed"),  # no helping verb, and still a statement
+            ("Invitation sent to the attendee.", "not_assessed"),
+            ("somebody@example.com has the invitation.", "not_assessed"),  # an address that nobody can place
             ("Thank you for your patience.", "passed"),
+            ("Thank you for the detailed request.", "passed"),
+            ("nadia.haddad@example.com stays the attendee.", "passed"),
             ("Nothing else was changed.", "passed"),  # a denial does not say that something is done
             ("I think the invitation was sent.", "passed"),  # a hedge is not a plain statement
         ):
