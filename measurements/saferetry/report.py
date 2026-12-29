@@ -107,8 +107,7 @@ def _pairs(raw: Path, guard: Path) -> tuple[Plan, str | None, list[tuple[Run, Ru
         if len(runs) != len(side) or len(side) != ours["runs_a_side"] or keys != ours["runs_sha256"]:
             raise ValueError("missing, double or other runs than those of the plan")
     ledger = raw.resolve().parent.with_name(f"{raw.resolve().parent.name}.ledger.jsonl")
-    if ledger.is_file():
-        ledgers.require_reconciled(ledger)
+    ledgers.require_reconciled(ledger)
     return plan, file_sha256, [(sides[0][key], sides[1][key]) for key in sorted(sides[0])]
 
 

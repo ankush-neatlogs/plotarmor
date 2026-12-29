@@ -204,7 +204,7 @@ def _one(folder: Path, name: str) -> str:
     plan, file_sha256 = _plan(folder)
     ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
     try:
-        if plan and ledger.is_file():
+        if plan:
             ledgers.require_reconciled(ledger)
     except ValueError as error:
         raise SystemExit(f"NOT COMPARED: {error}") from error

@@ -28,7 +28,7 @@ from measurements.saferetry import report
 from measurements.saferetry import run as runner
 from measurements.tau2 import declarations_2, tasks
 from measurements.tau2.guard import sha256_of
-from tests.plans_support import SHIELD, STARTED, TREES, pinned
+from tests.plans_support import SHIELD, STARTED, TREES, pinned, reconciled_ledger
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 SECOND = "5" * 40
@@ -495,12 +495,14 @@ class SafeRetryReportTest(unittest.TestCase):
 
     def test_a_complete_pair_of_the_plan_is_compared(self) -> None:
         self.write()
-        said = self.compare()
-        self.assertIn("The agent got no seed", said)
-        self.assertIn("requests: not assessed", said)
         folder = self.raw.resolve().parent
         ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
+        reconciled_ledger(ledger)
         self.addCleanup(ledger.unlink, missing_ok=True)
+        self.addCleanup(ledger.with_name(f"{folder.name}.usage.jsonl").unlink, missing_ok=True)
+        said = self.compare()
+        self.assertIn("The agent got no seed", said)
+        self.assertIn("requests: 1", said)
         ledger.write_text('{"kind": "reserve"}\n{"kind": "settle", "known": false, "note": "rate_limit"}\n')
         self.assertIn("NOT COMPARED: usage reconciliation failed", self.compare())
         self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {SECOND}", said)

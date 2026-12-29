@@ -217,8 +217,7 @@ def _pairs(
         ledger_dir = folders[0].resolve().parents[1] / "ledgers"
         for name in plan.pinned.own["caps_usd"]:
             ledger = ledger_dir / f"{name}.jsonl"
-            if ledger.is_file():
-                ledgers.require_reconciled(ledger)
+            ledgers.require_reconciled(ledger)
     return raw, guarded, records, plan, plans.check_start(plan.pinned, *starts) if plan.pinned else None
 
 
