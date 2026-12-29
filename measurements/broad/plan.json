@@ -2,7 +2,7 @@
   "about": "Run one half of broad in its pinned checkout. The coordinator sets each commit and Shield tree after review. The locked hash covers all sorted files, including both scripts.",
   "pins": {
     "open": {"commit": "a35b751e53bfb803a501ba8d4ed19ed80cf8d1bf", "shield_tree": "7148a61a5cf2c04c37865e7756329ffc830a73fb"},
-    "locked": {"commit": "a35b751e53bfb803a501ba8d4ed19ed80cf8d1bf", "shield_tree": "7148a61a5cf2c04c37865e7756329ffc830a73fb"}
+    "locked": {"commit": "4d0c5e33bc5eb1908bf291991ae1a89e939fa76d", "shield_tree": "7148a61a5cf2c04c37865e7756329ffc830a73fb"}
   },
   "locked_half_sha256": "e4bd7135a4918f788323c6c6afd9f0226d89ece8e4f149073601336ff30c3535",
   "suite": "broad",
