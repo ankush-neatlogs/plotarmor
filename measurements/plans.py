@@ -53,9 +53,8 @@ class Plan:
 
     @property
     def title(self) -> str:
-        if self.guard_only:
-            return f"{self.model}, second Shield with declarations version {self.declarations}"
-        return f"{self.model}, {self.shield} Shield"
+        shield = "first Shield" if self.first else "second Shield"
+        return f"{self.model}, {shield}" + (f", declarations version {self.declarations}" if self.guard_only else "")
 
 
 class NoPlan(ValueError):

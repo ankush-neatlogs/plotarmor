@@ -106,7 +106,8 @@ def _pairs(raw: Path, guard: Path) -> tuple[Plan, str | None, list[tuple[Run, Ru
             raise ValueError("the notes do not say which side is which")
         file_sha256 = plans.check_start(plan, *notes[1:] if plan.guard_only else notes)
     if plan.guard_only:  # its other side is the one of the pair with version 1
-        (pair,) = [p for p in plans.load() if (p.benchmark, p.model, p.shield) == (plan.benchmark, plan.model, "second")]
+        pairs_of_it = [p for p in plans.load() if (p.benchmark, p.model) == (plan.benchmark, plan.model)]
+        (pair,) = [p for p in pairs_of_it if not p.first and not p.guard_only]
         plans.check_start(pair, notes[0])
         if pair.shield_tree != plan.shield_tree:
             raise ValueError("version 1 and version 2 ran on different Shields")

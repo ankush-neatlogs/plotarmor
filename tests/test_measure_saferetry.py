@@ -571,14 +571,14 @@ class ReportTest(unittest.TestCase):
                     self.assertIn("requests: not assessed: usage reconciliation failed", said)
 
     def test_version_two_report_names_the_later_guard_only_side(self) -> None:
-        about = noted("saferetry", "astra")
+        about = noted("saferetry", "deepseek-1214")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             raw = root / "raw.jsonl"
             guard = root / "guard-2.jsonl"
             key = ("core", "A1-U", "control", "C0", 0)
             base = {
-                "model": "gpt-6.3-astra", "part": key[0], "task": key[1], "base": "A1", "variant": key[2],
+                "model": "deepseek/deepseek-v4.1-flash-1214", "part": key[0], "task": key[1], "base": "A1", "variant": key[2],
                 "verif": "U", "condition": key[3], "rep": key[4], "label": "SUCCESS", "false_success": False,
             }
             raw.write_text(json.dumps(base) + "\n")
@@ -593,7 +593,7 @@ class ReportTest(unittest.TestCase):
             }) + "\n")
             original = next(
                 plan for plan in plans.load()
-                if plan.benchmark == "saferetry" and plan.model == "astra" and plan.guard_only
+                if plan.benchmark == "saferetry" and plan.model == "deepseek-1214" and plan.guard_only
             )
             settings = {**original.settings, "runs_a_side": 1, "runs_sha256": hashlib.sha256(json.dumps([list(key)]).encode()).hexdigest()}
             plan = replace(original, commits=("c" * 40,), settings=settings, shield_tree=about["trees"]["src/plotarmor/shield"])

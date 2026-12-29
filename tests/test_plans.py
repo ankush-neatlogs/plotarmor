@@ -111,10 +111,12 @@ class PlansTest(unittest.TestCase):
     def test_the_caps_stay_below_what_the_user_allows(self) -> None:
         """The limits of the plan (BENCH-083), with what the ledgers held before it and the caps of BENCH-034."""
         limits = json.loads(plans.FILE.read_text(encoding="utf-8"))["limits_usd"]
-        self.assertEqual((limits["astra"], limits["deepseek-1214"]), (25_000, 200))
-        held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0}
-        for name, whole_product in (("astra", 2500), ("deepseek-1214", 20)):
-            caps = sum(plan.own.get("caps_usd", {}).get(name, 0) for plan in plans.load())
+        self.assertEqual((limits["astra"], limits["deepseek-1214"], limits["haiku"]), (25_000, 200, 30))
+        held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0, "haiku": 0.56}
+        for name, whole_product in (("astra", 2500), ("deepseek-1214", 20), ("haiku", 5)):
+            # Both versions of the declarations write to the ledger of their folder, which has one cap.
+            by_ledger = {(plan.benchmark, plan.model, plan.first): plan.own.get("caps_usd", {}) for plan in plans.load()}
+            caps = sum(caps_of.get(name, 0) for caps_of in by_ledger.values())
             trials = sum(start.TRY_CAPS[name] for plan in plans.load() if plan.benchmark == "tau2" and name in plan.own.get("caps_usd", {}))
             self.assertLess(held[name] + caps + trials + whole_product, limits[name])
 
@@ -391,12 +393,15 @@ class StartTest(unittest.TestCase):
     def test_two_runs_through_one_provider_do_not_overlap(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             ext = Path(name)
-            with start.alone(ext, "responses"):
-                with start.alone(ext, "openrouter"):  # the two providers go side by side
-                    pass
-                with self.assertRaisesRegex(SystemExit, "another run holds .*astra-gateway.lock"), start.alone(ext, "responses"):
+            with start.alone(ext, "responses", "astra", "saferetry"), start.alone(ext, "openrouter", "haiku", "tau2"):
+                with self.assertRaisesRegex(SystemExit, "another run holds .*astra-gateway.lock"), start.alone(ext, "responses", "astra", "tau2"):
                     self.fail("both at once")
-            with start.alone(ext, "responses"):
+                for model, benchmark in (("deepseek-1214", "tau2"), ("haiku", "saferetry")):
+                    with start.alone(ext, "openrouter", model, benchmark):
+                        pass
+                with self.assertRaisesRegex(SystemExit, "another run holds .*openrouter-haiku-tau2.lock"), start.alone(ext, "openrouter", "haiku", "tau2"):
+                    self.fail("the same comparison twice")
+            with start.alone(ext, "responses", "astra", "tau2"):
                 pass
 
 
@@ -472,7 +477,7 @@ class SentTest(unittest.TestCase):
             self.assertGreaterEqual(reserved["usd"], 128_000 * 40 / 1e6)
 
     def test_the_new_plan_for_astra_names_no_limit(self) -> None:
-        (new,) = [p for p in plans.load() if (p.benchmark, p.model, p.first, p.declarations) == ("saferetry", "astra", False, "2")]
+        (new,) = [p for p in plans.load() if (p.benchmark, p.model, p.first) == ("saferetry", "astra", False)]
         self.assertNotIn("max_tokens", new.own["config"])
 
 
