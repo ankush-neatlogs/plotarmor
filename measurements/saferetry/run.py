@@ -30,7 +30,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
-from measurements import checkout, plans  # noqa: E402
+from measurements import checkout, plans, rerun_manifest  # noqa: E402
 from measurements.responses_bridge import exact_price  # noqa: E402
 from measurements.saferetry import gate, recorded, report  # noqa: E402
 
@@ -63,6 +63,7 @@ def main() -> int:
         result = report.compare(*ours.compare)
         print(result)
         return int(result.startswith("NOT COMPARED"))
+    rerun_manifest.require_bound("saferetry")
     file = None if ours.recorded else out_file(theirs, ours.repo)
     run = load(ours.repo)
     here = product()

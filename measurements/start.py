@@ -284,11 +284,14 @@ def start(
                         return
                     if manifest is not None:
                         manifest.begin(unit)
+                    child_environment = environment(command) | {plans.SHA256: plan_sha256}
+                    if manifest is not None:
+                        child_environment |= rerun_manifest.bound_environment(manifest, unit)
                     # A group of its own, so that a stop reaches everything that the runner has started.
                     running[side] = subprocess.Popen(
                         command.arguments,
                         cwd=command.folder,
-                        env=environment(command) | {plans.SHA256: plan_sha256},
+                        env=child_environment,
                         stdout=file,
                         stderr=file,
                         start_new_session=True,

@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "plotarmor.bench-rerun/v1"
+MANIFEST_ENV = "PLOTARMOR_BENCH_MANIFEST"
+UNIT_ENV = "PLOTARMOR_BENCH_UNIT"
 _HASH = 64
 _COMMIT = 40
 _STATES = frozenset(("planned", "pending", "running", "completed", "stopped"))
@@ -348,6 +350,8 @@ def validate_ledgers(paths: Mapping[str, Path], *, resume: bool) -> None:
 
 def accept_result(path: Path, usage_paths: Mapping[str, Path] | None = None) -> dict[str, Any]:
     """Accept only a completed run with complete offline usage and charge evidence."""
+    if not path.is_file():
+        return {"status": "not_assessed", "reason": "missing rerun manifest"}
     manifest = Manifest(path, _read(path))
     if manifest.state() != "completed":
         result = {"status": "not_assessed", "reason": "rerun did not complete"}
@@ -355,6 +359,69 @@ def accept_result(path: Path, usage_paths: Mapping[str, Path] | None = None) -> 
         manifest._save()
         return result
     return manifest.reconcile(usage_paths)
+
+
+def bound_environment(manifest: Manifest, unit_id: str) -> dict[str, str]:
+    """Bind a child process to the manifest unit that measurements.start opened."""
+    manifest._unit(unit_id)
+    return {MANIFEST_ENV: str(manifest.path.resolve()), UNIT_ENV: unit_id}
+
+
+def require_bound(benchmark: str) -> Manifest:
+    """Refuse a benchmark run that did not come through measurements.start."""
+    raw_path = os.environ.get(MANIFEST_ENV)
+    unit_id = os.environ.get(UNIT_ENV)
+    if not raw_path or not unit_id:
+        raise ManifestError(f"{benchmark} must start through measurements.start with a bound rerun manifest")
+    manifest = Manifest(Path(raw_path), _read(Path(raw_path)))
+    immutable = manifest.data.get("immutable")
+    selection = immutable.get("selection") if isinstance(immutable, Mapping) else None
+    if not isinstance(selection, Mapping) or selection.get("benchmark") != benchmark:
+        raise ManifestError(f"bound rerun manifest is not for {benchmark}")
+    unit = manifest._unit(unit_id)
+    if manifest.state() != "running" or unit.get("status") != "running":
+        raise ManifestError(f"bound rerun manifest unit {unit_id} is not running")
+    return manifest
+
+
+def find_manifest(root: Path, benchmark: str, name: str | None = None) -> Path | None:
+    """Find one matching durable manifest in the run folder or its parents."""
+    found: list[Path] = []
+    for parent in (root.resolve(), *root.resolve().parents):
+        folder = parent / "plotarmor.bench-rerun" / "v1"
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.json")):
+            try:
+                data = _read(path)
+                immutable = data.get("immutable")
+                selection = immutable.get("selection") if isinstance(immutable, Mapping) else None
+            except ManifestError as error:
+                raise ManifestError(f"invalid rerun manifest {path}: {error}") from error
+            if not isinstance(selection, Mapping) or selection.get("benchmark") != benchmark:
+                continue
+            if name is not None and selection.get("model") != name and path.stem != name:
+                continue
+            found.append(path)
+    unique = list(dict.fromkeys(found))
+    if len(unique) > 1:
+        raise ManifestError(f"conflicting rerun manifests for {benchmark}: {', '.join(map(str, unique))}")
+    return unique[0] if unique else None
+
+
+def accept_report(
+    root: Path,
+    benchmark: str,
+    name: str | None = None,
+    usage_paths: Mapping[str, Path] | None = None,
+) -> dict[str, Any]:
+    """Reconcile a report's durable manifest before a live result is accepted."""
+    path = find_manifest(root, benchmark, name)
+    result = accept_result(path or root / ".missing-rerun-manifest", usage_paths)
+    if result.get("status") != "accepted":
+        reason = result.get("reason", "rerun evidence was not accepted")
+        raise ManifestError(str(reason))
+    return result
 
 
 reconcile_result = accept_result

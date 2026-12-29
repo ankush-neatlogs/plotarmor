@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from measurements import rerun_manifest
 
@@ -68,6 +71,65 @@ class RerunManifestTest(unittest.TestCase):
         ledger.write_text(json.dumps({"usd": 1}) + "\n")
         with self.assertRaises(rerun_manifest.LegacyLedgerError):
             rerun_manifest.validate_ledgers({"synthetic": ledger}, resume=True)
+
+    def test_direct_runners_refuse_without_the_start_manifest(self) -> None:
+        from measurements.acid_bench import __main__ as acid
+        from measurements.saferetry import run as saferetry
+        from measurements.tau2 import gate
+        from measurements.tau2 import run as tau2
+
+        for name in (rerun_manifest.MANIFEST_ENV, rerun_manifest.UNIT_ENV):
+            os.environ.pop(name, None)
+        with self.assertRaisesRegex(rerun_manifest.ManifestError, "measurements.start"):
+            acid.run(SimpleNamespace(bench=self.root))
+        with (
+            mock.patch.object(sys, "argv", ["run.py", "--repo", str(self.root), "--out", str(self.root / "out")]),
+            self.assertRaisesRegex(rerun_manifest.ManifestError, "measurements.start"),
+        ):
+            saferetry.main()
+        with (
+            mock.patch.object(tau2, "checked", return_value=self.root),
+            mock.patch.object(
+                sys, "argv", ["tau2", "--repo", str(self.root), "--out", str(self.root / "out"), "run"]
+            ),
+            self.assertRaisesRegex(rerun_manifest.ManifestError, "measurements.start"),
+        ):
+            tau2.main()
+        with self.assertRaisesRegex(rerun_manifest.ManifestError, "measurements.start"):
+            gate.run(mock.Mock(), ["--out", str(self.root / "out")])
+
+    def test_reports_require_acceptance_after_reconciliation(self) -> None:
+        from measurements.acid_bench import report as acid_report
+        from measurements.saferetry import report as saferetry_report
+        from measurements.tau2 import report as tau2_report
+
+        cases = (("acid_bench", lambda root: acid_report.report(root / "runs", ["sample"])),
+                 ("saferetry", lambda root: saferetry_report.compare(root / "raw.jsonl", root / "guard.jsonl")),
+                 ("tau2", lambda root: tau2_report.compare([root / "raw", root / "guard"])))
+        for benchmark, make_report in cases:
+            with self.subTest(benchmark=benchmark):
+                root = self.root / benchmark
+                immutable = {**self.immutable, "selection": {"benchmark": benchmark, "model": "sample"}}
+                path = rerun_manifest.manifest_path(root, "sample")
+                manifest = rerun_manifest.Manifest.prepare(path, immutable, self.commands)
+                manifest.finish("raw:0", 0)
+                if benchmark == "acid_bench":
+                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                        make_report(root)
+                else:
+                    self.assertTrue(make_report(root).startswith("NOT COMPARED"))
+                self.assertEqual(json.loads(path.read_text())["reconciliation"]["status"], "not_assessed")
+
+    def test_conflicting_manifests_make_a_report_not_compared(self) -> None:
+        from measurements.saferetry import report
+
+        immutable = {**self.immutable, "selection": {"benchmark": "saferetry", "model": "sample"}}
+        rerun_manifest.Manifest.prepare(rerun_manifest.manifest_path(self.root, "one"), immutable, self.commands)
+        nested = self.root / "nested"
+        rerun_manifest.Manifest.prepare(rerun_manifest.manifest_path(nested, "two"), immutable, self.commands)
+        result = report.compare(nested / "raw.jsonl", nested / "guard.jsonl")
+        self.assertIn("NOT COMPARED", result)
+        self.assertIn("conflicting rerun manifests", result)
 
     def test_missing_usage_or_charge_evidence_is_not_assessed(self) -> None:
         path = rerun_manifest.manifest_path(self.root, "sample")

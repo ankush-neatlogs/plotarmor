@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from measurements import plans
+from measurements import plans, rerun_manifest
 from measurements.ledgers import requests
 from measurements.tau2 import declarations, declarations_2, tasks
 from measurements.tau2.guard import sha256_of
@@ -77,6 +77,10 @@ def committed(agent_llm: str, commits: Iterable[Any]) -> Plan:
 def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
     if not folders or len(folders) % 2:
         raise SystemExit("tau2: give the folders in pairs: without guard, with guard")
+    try:
+        rerun_manifest.accept_report(folders[0], "tau2")
+    except rerun_manifest.ManifestError as error:
+        return f"NOT COMPARED: {error}. Check both result folders and the guard records."
     try:
         raw, guarded, records, chosen, file_sha256 = _pairs(folders, plan)
         activity = _what_guard_did(records, chosen)

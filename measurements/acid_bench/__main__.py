@@ -25,7 +25,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
-from measurements import checkout, plans
+from measurements import checkout, plans, rerun_manifest
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.attempts import STOPPED, completed, set_aside
 from measurements.acid_bench.declarations import VERSION
@@ -64,10 +64,12 @@ def main() -> None:
     if args.command == "report":
         print(report(args.bench / "runs", args.names))
     else:
+        rerun_manifest.require_bound("acid_bench")
         run(args)
 
 
 def run(args: argparse.Namespace) -> None:
+    rerun_manifest.require_bound("acid_bench")
     bench = args.bench.resolve()
     check_checkout(bench / "repo")
     checkout.read_no_caches()

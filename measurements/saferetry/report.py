@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from measurements import plans
+from measurements import plans, rerun_manifest
 from measurements.ledgers import requests
 from measurements.plans import Plan
 from plotarmor.stats import Comparison, Measurement, paired_difference
@@ -37,6 +37,11 @@ def started(file: Path) -> Path:
 
 
 def compare(raw: Path, guard: Path) -> str:
+    try:
+        rerun_manifest.accept_report(raw, "saferetry")
+        rerun_manifest.accept_report(guard, "saferetry")
+    except rerun_manifest.ManifestError as error:
+        return f"NOT COMPARED: {error}. Check {raw} and {guard}."
     try:
         plan, file_sha256, pairs = _pairs(raw, guard)
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:

@@ -46,7 +46,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
-from measurements import openrouter  # noqa: E402
+from measurements import openrouter, rerun_manifest  # noqa: E402
 from measurements.responses_bridge import (  # noqa: E402
     CapReached,
     ChatClient,
@@ -250,6 +250,7 @@ def without_keys(environ: Mapping[str, str], address: str, word: str) -> dict[st
 
 
 def run(gate: Gate, command: Sequence[str]) -> int:
+    rerun_manifest.require_bound("tau2")
     options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     options.add_argument("--out", type=Path, required=True)
     parsed, _ = options.parse_known_args(command)

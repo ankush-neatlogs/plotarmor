@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from measurements import checkout, plans
+from measurements import checkout, plans, rerun_manifest
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.attempts import again, completed
 from measurements.acid_bench.grade import labels
@@ -47,7 +47,14 @@ MEASURES: dict[str, Callable[[Row], bool]] = {
 
 
 def report(runs: Path, names: Sequence[str]) -> str:
-    return "\n\n".join(_one(runs / name, name) for name in names)
+    accepted = []
+    for name in names:
+        try:
+            rerun_manifest.accept_report(runs / name, "acid_bench", name)
+        except rerun_manifest.ManifestError as error:
+            raise SystemExit(f"NOT COMPARED: {error}") from error
+        accepted.append(_one(runs / name, name))
+    return "\n\n".join(accepted)
 
 
 def selection(folder: Path) -> list[str] | None:
