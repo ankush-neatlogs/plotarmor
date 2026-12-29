@@ -56,13 +56,13 @@ Say: “A customer asks for one refund. The answer gets lost. The agent tries ag
 
 Point to the three columns:
 
-- **Before PlotArmor:** Two refunds exist.
-- **Observe mode:** Two refunds exist, and PlotArmor says `BLOCK`.
-- **Guard mode:** One refund exists, and PlotArmor returns the first answer.
+- **Without PlotArmor:** Two refunds exist.
+- **PlotArmor watches (observe mode):** Two refunds exist, and PlotArmor says `BLOCK`.
+- **PlotArmor protects (guard mode):** One refund exists, and PlotArmor returns the first answer.
 
-Click **See each step** under Observe mode. Show the lost answer and the second refund.
+Click **See each step** in the column of observe mode. Show the lost answer and the second refund.
 
-Click **Demo**. Click **See each step** under Guard mode. Show the stopped repeat.
+Click **Demo**. Click **See each step** in the column of guard mode. Show the stopped repeat.
 
 ## 1:40 — The agent says it refunded $34. No refund was made
 
@@ -124,6 +124,8 @@ Open the evidence again when the demo page is not available:
 ```sh
 .venv/bin/plotarmor show stage
 ```
+
+It starts the page again and prints its address. Ctrl-C stops it.
 
 ## If something fails
 

@@ -36,7 +36,7 @@ The reviewer scenario can use these fault names. PlotArmor injects the fault in 
 | `delivered_twice` | `duplicate_delivery` |
 | `server_error` | `disconnect_before_effect` |
 
-If `agent` is null or absent, the command uses FILE. Without FILE, it gives an error that asks for FILE.
+If `agent` is null or absent, name the agent file on the command line, as in `plotarmor compare my_agent.py --scenario my.scenario.json`. Without it the command stops with an error that asks for the file.
 
 ## Result
 
