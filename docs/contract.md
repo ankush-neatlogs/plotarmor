@@ -200,7 +200,7 @@ A claim that is not required and unproven, such as "you'll see it in 5 to 10 bus
 
 A request with `worded_by_agent` fields may match a write with other text. Its outcome is `not_assessed`, required false, when the action count is right but nobody has compared the meaning of the text. The duplicate check stays based on the action count. A second write remains `not_met`.
 
-`Economics.successes` is 1 when met, 0 when not met, otherwise null. A run counts as at most one success, however many requests it holds.
+An open job is different from a missing record. When a requested write has no effect, the read-back is complete, the agent says truthfully that it was not done, and a proven denial receipt identifies each open request, the outcome is `not_met` but not required. The verdict is WARN: “The job is open: asked for, not done, and the agent said so.” A missing, ambiguous or contradicted denial stays BLOCK. `Economics.successes` is 0 for an open job, so it remains in the recovery rate and cost for each success. A run counts as at most one success, however many requests it holds.
 
 Version 1 cannot record that refusing a request was right. A refund that was asked for and correctly refused is `not_met`, so the run gives BLOCK.
 

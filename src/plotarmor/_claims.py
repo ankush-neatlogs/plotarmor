@@ -113,7 +113,7 @@ def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tupl
         lacks("The agent's final message was not recorded.", "the final message", "final_message")
     if run.claims is None:
         lacks("The claims in the final message were not recorded.", "the claims", "claims")
-    if not declared:
+    if not declared and not (run.requests == () and run.effects == () and not run.unclassified_text):
         lacks(
             "The policy does not say which claims must be proven.",
             "the claim types that must be proven",

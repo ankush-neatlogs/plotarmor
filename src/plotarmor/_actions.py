@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
 
@@ -493,14 +493,7 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
         else:
             parts.append(_delivered(facts, matching, request, gaps))
     count = sum(request.count for request in run.requests)
-    result = finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
-    if (
-        result.status is Status.NOT_ASSESSED
-        and matching.worded_different
-        and not any(part.status in (Status.NOT_MET, Status.INCONCLUSIVE) for part in parts)
-    ):
-        result = replace(result, required=False)
-    return result
+    return finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
 
 
 def _read_delivered(facts: Facts, matching: Matching, request: Request) -> Part:
