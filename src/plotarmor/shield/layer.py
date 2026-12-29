@@ -13,7 +13,7 @@ import logging
 import math
 import threading
 import time
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -31,6 +31,7 @@ from plotarmor.interfaces import (
     Sleep,
     Step,
     WriteRefused,
+    error_code,
 )
 from plotarmor.schema import (
     ActionRecord,
@@ -51,6 +52,8 @@ from plotarmor.schema import (
     ToolDef,
     TotalMoved,
     TotalRead,
+    UncertainReason,
+    same_identity_value,
 )
 from plotarmor.schema.base import copy_json
 from plotarmor.shield import messages, rules
@@ -74,6 +77,7 @@ class Shield:
     ) -> None:
         """`clock` counts seconds and must be steady. The time of day is not used for anything."""
         self._store, self._log, self._clock = store, log, clock
+        self._errors: dict[tuple[str, int], str] = {}
 
     def handle(self, call: Invocation) -> Flow:
         tool = call.tool.definition
@@ -117,6 +121,7 @@ class Shield:
             moved=verdict.moved,
             because=verdict.because,
             again_in_ms=verdict.again_in_ms,
+            error_code=verdict.error_code,
         )
         raise WriteRefused(verdict.decision.value, text)
 
@@ -126,6 +131,7 @@ class Shield:
         """Guard mode. Each round reads first and claims then, so the claim knows the slot of every
         effect that the read found."""
         pause = FIRST_PAUSE
+        first_early_read = True
         answer: _Verdict | None = None  # to a repeat, when nothing is left to be made
         while True:
             job.read_at, job.could_not_look = job.now(), False
@@ -148,6 +154,12 @@ class Shield:
             total_is_about_it = asked.record.slot == claim.record.slot
             claim = asked
             if claim.outcome is ClaimOutcome.CONFLICT:
+                freed, wait_until = self._free_empty_slots(job, claim, found, total, read_at)
+                if freed:
+                    continue
+                if wait_until is not None:
+                    yield from self._wait_for(job, claim.record, wait_until)
+                    continue
                 return self._conflict(job, claim, found, total, read_at)
             if claim.outcome is ClaimOutcome.REPLAY:
                 return answer or _replay(claim, found)
@@ -171,6 +183,8 @@ class Shield:
                 if stored is None or not any(_in_doubt(slot, claim.record) for slot in claim.others):
                     return answer
             elif reading.meaning is Meaning.DID_NOT_HAPPEN:
+                if claim.record.uncertain_reason is UncertainReason.ANSWER_IDENTITY:
+                    return _uncertain(claim, found, "the successful answer named another identity")
                 again = self._store.retry(claim.record, attempt, job.now())
                 if again is not None:
                     reason = f"{_by(claim.record)} had no effect{_as_shown(reading.moved)}."
@@ -181,6 +195,15 @@ class Shield:
                     why = f"{job.tool.total.field} cannot show it, because {reading.why}"
                 soon = 0 if job.could_not_look else None
                 return _uncertain(claim, found, why, because=reading.why, again_in_ms=soon)
+            if reading.meaning is Meaning.TOO_EARLY:
+                left = min(reading.settled_at_ms - to_store_time, job.gives_up_at) - job.now()
+                if job.now() >= job.gives_up_at:
+                    over_in_ms = reading.settled_at_ms - claim.now_ms
+                    return _uncertain(claim, found, "it may still happen", again_in_ms=over_in_ms)
+                delay = left / 2000 if first_early_read and job.tool.job is not None else left / 1000
+                yield Sleep(max(0.001, delay))
+                first_early_read = False
+                continue
             elif job.now() >= job.gives_up_at and reading.settled_at_ms > claim.now_ms:
                 over_in_ms = reading.settled_at_ms - claim.now_ms
                 return _uncertain(claim, found, "it may still happen", again_in_ms=over_in_ms)
@@ -253,6 +276,47 @@ class Shield:
             return None
         return rules.after_asking(job.action, claim, asked) if asked else claim
 
+    def _free_empty_slots(
+        self,
+        job: _Job,
+        claim: Claim,
+        found: tuple[FoundEffect, ...] | None,
+        total: TotalRead | None,
+        read_at: int,
+    ) -> tuple[bool, int | None]:
+        """Free an earlier in-doubt slot when this read proves that its write did not happen."""
+        if job.action.allowed_same <= 0:
+            return False, None
+        slots = [claim.record, *claim.others]
+        if not any(
+            self._errors.get((slot.action_key, slot.slot)) not in (None, "timeout")
+            for slot in slots
+            if slot.action_key == claim.record.action_key
+        ):
+            return False, None
+        freed, wait_until = False, None
+        for i, slot in enumerate(slots):
+            if slot.action_key != claim.record.action_key or slot.state not in rules.IN_DOUBT:
+                continue
+            about = replace(claim, record=slot, others=(*slots[:i], *slots[i + 1 :]))
+            reading = _meaning(job, about, found, total, read_at)
+            if reading.meaning is Meaning.TOO_EARLY:
+                wait_until = max(wait_until or 0, reading.settled_at_ms)
+                continue
+            over = slot.state is ActionState.UNCERTAIN or slot.attempt.settles_at_ms <= read_at
+            if not over or reading.meaning is not Meaning.DID_NOT_HAPPEN:
+                continue
+            try:
+                freed = self._store.finish(slot, ActionState.FAILED, job.now()) or freed
+            except Exception as exc:  # noqa: BLE001 - a store failure must not let a corrected write through
+                self._fail(job.call, job, exc)
+        if wait_until is not None:
+            wait_until -= claim.now_ms - job.now() - 1
+            if wait_until <= job.now():
+                wait_until = None
+        return freed, wait_until
+
+
     def _conflict(
         self,
         job: _Job,
@@ -274,7 +338,11 @@ class Shield:
             reading = _meaning(job, about, found, total, read_at)
             if reading.meaning is Meaning.HAPPENED and self._confirm(job, slot, reading) is not False:
                 slots[i], moved = _done(slot, reading, read_at - 1), reading.moved
-        return _conflict(claim, found, _of_this_action(claim, slots), moved)
+        verdict = _conflict(claim, found, _of_this_action(claim, slots), moved)
+        for slot in verdict.slots:
+            if code := self._errors.get((slot.action_key, slot.slot)):
+                return replace(verdict, error_code=code)
+        return verdict
 
     def _confirm(self, job: _Job, record: ActionRecord, reading: rules.Reading) -> bool | None:
         """False if the slot has moved on or the effect has another slot. None if the store fails: the
@@ -337,7 +405,7 @@ class Shield:
         except BaseException as exc:
             self._end(job, slot, rules.after_error, exc)
             raise
-        self._end(job, slot, lambda tool, value: rules.after_answer(tool, value, job.action.identity), result)
+        self._end(job, slot, lambda tool, value: _after_answer(tool, value, job.action.identity), result)
         return result
 
     def _end(
@@ -347,6 +415,20 @@ class Shield:
         slot stays claimed, and a repeat is resolved by read-back."""
         try:
             end, now = ending(job.tool, came), job.now()
+        except Exception:
+            _logger.exception("the Shield failed while interpreting the end of %s", job.tool.name)
+            raise
+        if isinstance(came, Exception) and end.state is ActionState.UNCERTAIN:
+            code = error_code(came)
+            self._errors[(slot.action_key, slot.slot)] = code
+            if code not in job.tool.errors and code != "timeout":
+                _logger.warning(
+                    "%s failed with undeclared %s. Add errors={%r: \"no_effect\"} where you wrap it.",
+                    job.tool.name,
+                    code,
+                    code,
+                )
+        try:
             self._store.finish(
                 slot,
                 end.state,
@@ -356,8 +438,9 @@ class Shield:
                 result=end.result,
                 confirmed_by=ConfirmedBy.RESPONSE if end.state is ActionState.DONE else None,
                 job=end.job,
+                uncertain_reason=end.uncertain_reason,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - the store may fail after the target answered
             _logger.warning("the end of a write was not stored: %s", exc)
 
     # --- Failing and recording ---
@@ -545,7 +628,14 @@ def _meaning(
     return rules.meaning(job.action, job.tool, claim, found, read_at)
 
 
-# --- What is decided ------------------------------------------------------------------------------
+def _after_answer(tool: ToolDef, result: Any, identity: Mapping[str, Any]) -> rules.Ending:
+    if isinstance(result, Mapping):
+        for name in tool.identity_fields:
+            if name in result and result[name] is not None and same_identity_value(identity[name], result[name]) is not True:
+                return rules.Ending(ActionState.UNCERTAIN, uncertain_reason=UncertainReason.ANSWER_IDENTITY)
+    return rules.after_answer(tool, result)
+
+
 # The reasons are recorded, so they name no argument values: the owner may have asked never to store them.
 
 
@@ -561,6 +651,7 @@ class _Verdict:
     result: Any = None
     extra: tuple[str, ...] = ()
     slots: tuple[ActionRecord, ...] = ()
+    error_code: str | None = None
     moved: TotalMoved | None = None
     because: str | None = None  # a total cannot show what became of the write
     again_in_ms: int | None = None
@@ -590,6 +681,7 @@ def _done(record: ActionRecord, reading: rules.Reading, at_ms: int) -> ActionRec
     return replace(
         record,
         state=ActionState.DONE,
+        uncertain_reason=None,
         effect_id=reading.effect.effect_id if reading.effect else None,
         extra_effect_ids=reading.extra_effect_ids,
         confirmed_by=ConfirmedBy.READ_BACK if reading.effect else ConfirmedBy.TOTAL,
@@ -625,7 +717,7 @@ def _replay(claim: Claim, found: _Found) -> _Verdict:
     if record.state is ActionState.ACCEPTED:
         reason = f"{_by(record)} has started a job for this write, and nothing says that it failed."
     else:
-        reason = f"{_by(record)} made this write{_SAYS.get(record.confirmed_by or ConfirmedBy.RESPONSE, '')}."
+        reason = f"{_by(record)} made this write{_SAYS.get(record.confirmed_by or ConfirmedBy.RESPONSE, '')}. The task is done."
     if result is not None and rules.can_replay(result):
         return _Verdict(Decision.REPLAY, reason, record, found, copy_json(result.value), extra)
     if record.state is ActionState.ACCEPTED:
@@ -639,9 +731,9 @@ def _found(claim: Claim, found: _Found, reading: rules.Reading) -> _Verdict:
     record, effect, extra = claim.record, reading.effect, reading.extra_effect_ids
     slots = _of_this_action(claim, (_done(record, reading, claim.now_ms), *claim.others))
     if effect is None:
-        reason = f"{_by(record)} made this write{_as_shown(reading.moved)}: it moved by exactly this one."
+        reason = f"{_by(record)} made this write{_as_shown(reading.moved)}: it moved by exactly this one. The task is done."
         return _without_result(_Verdict(Decision.REFUSE_DONE, reason, record, found, slots=slots, moved=reading.moved))
-    reason = f"{_by(record)} made this write: effect {effect.effect_id} is in the target system."
+    reason = f"{_by(record)} made this write: effect {effect.effect_id} is in the target system. The task is done."
     if extra:
         reason += f" There are more effects than writes: nobody asked for {', '.join(extra)}."
     if effect.result is None:

@@ -36,6 +36,7 @@ from plotarmor.schema import (
     Payload,
     Settlement,
     TotalRead,
+    UncertainReason,
 )
 
 RUN, RESOLVE, WAIT, REPLAY, CONFLICT = ClaimOutcome
@@ -147,6 +148,7 @@ class MemoryActionStore:
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
         job: AcceptedJob | None = None,
+        uncertain_reason: Any = None,
     ) -> bool:
         if record.state not in OPEN:
             raise ValueError("ended")
@@ -165,6 +167,7 @@ class MemoryActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
                 job=job if job else record.job,
+                uncertain_reason=uncertain_reason,
             )
             if settlement is not None:
                 if now < ended.attempt.settles_at_ms:
@@ -247,7 +250,12 @@ class ActionStoreConformance:
         self.assertEqual(record.attempt.at_ms, claim.now_ms - 30)
         self.assertEqual(record.attempt.settles_at_ms, claim.now_ms + 100)
 
-    def test_a_failed_slot_runs_again_even_with_other_content(self: Any) -> None:
+    def test_an_uncertain_reason_is_stored(self: Any) -> None:
+        record = self.claim(action()).record
+        self.assertTrue(self.store.finish(record, UNCERTAIN, NOW, uncertain_reason=UncertainReason.ANSWER_IDENTITY))
+        self.assertEqual(self.slots(action())[0].uncertain_reason, UncertainReason.ANSWER_IDENTITY)
+
+
         first = self.claim(action()).record
         self.assertTrue(self.store.finish(first, FAILED, NOW))
         again = self.claim(action(amount=1), attempt("call-2"))

@@ -154,6 +154,14 @@ class ActionTest(unittest.TestCase):
         with self.assertRaisesRegex(s.NoIdentity, "no order_id"):
             action({"amount_minor": 5000})
 
+    def test_identity_answer_comparison_accepts_only_declared_equivalence(self) -> None:
+        self.assertIs(s.same_identity_value(20, "20.00"), True)
+        self.assertIs(s.same_identity_value(" order-1 ", "order-1"), True)
+        self.assertIs(s.same_identity_value("abc", "ABC"), False)
+        self.assertIs(s.same_identity_value(["a", "b"], ["b", "a"]), False)
+        self.assertIsNone(s.same_identity_value("order-1", None))
+
+
 
 class PayloadTest(unittest.TestCase):
     def test_says_what_is_missing(self) -> None:

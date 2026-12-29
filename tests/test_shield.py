@@ -42,6 +42,7 @@ from plotarmor.schema import (
     ShieldDecision,
     SideEffectKind,
     ToolDef,
+    UncertainReason,
 )
 from plotarmor.shield import Shield, SqliteActionStore
 from tests.action_store import MemoryActionStore
@@ -255,6 +256,16 @@ class SecondRefundTest(ShieldCase):
 
 
 class DecisionTest(ShieldCase):
+    def test_a_successful_answer_repeats_at_once(self) -> None:
+        first = self.world.call()
+        self.assertEqual(self.world.call("call-2"), first)
+        self.assertEqual(self.world.calls, 1)
+
+    def test_an_error_while_interpreting_an_answer_reaches_the_caller(self) -> None:
+        with mock.patch("plotarmor.shield.rules.after_answer", side_effect=RuntimeError("broken Shield")):
+            with self.assertRaisesRegex(RuntimeError, "broken Shield"):
+                self.world.call()
+
     def test_a_repeat_gets_the_stored_result(self) -> None:
         first = self.world.call()
         again = self.world.call("call-2", note="other words", amount_minor=5_000.0)
@@ -426,6 +437,21 @@ class MessageTest(ShieldCase):
         self.assertIn("For order_id order-1 the target system also shows refund-2, which no finished write", message)
         self.assertNotIn("Nothing else was sent", message)
 
+    def test_an_uncertain_error_names_the_declaration_line(self) -> None:
+        def clear_error(refund: dict[str, Any]) -> None:
+            self.world.ledger.clear()
+            raise ToolError("invalid_amount", "the amount is invalid")
+
+        self.world.tool = replace(REFUND, read_back=None)
+        self.world.behavior = clear_error
+        chain = self.world.chain()
+        with self.assertRaises(ToolError):
+            chain.call(self.world.invocation("call-1", {}, "ticket-1"))
+        self.world.behavior = lambda refund: refund
+        with self.assertRaises(WriteRefused) as caught:
+            chain.call(self.world.invocation("call-2", {"amount_minor": 4_000}, "ticket-1"))
+        self.assertIn('errors={"invalid_amount": "no_effect"}', str(caught.exception))
+
     def test_never_says_that_nothing_else_was_sent_when_something_is_there(self) -> None:
         """The first answer came, and named only one of two refunds. Later another ticket made a third."""
         self.world.behavior = lambda refund: (self.world.write(refund), refund)[1]
@@ -554,7 +580,23 @@ class ReadBackTest(ShieldCase):
     def test_the_target_system_is_not_asked_all_the_time(self) -> None:
         self.lost_write()
         self.world.call("call-2")
-        self.assertLess(self.world.reads, 12)
+        self.assertLessEqual(self.world.reads, 3)
+
+    def test_a_clear_error_can_be_followed_by_a_corrected_write(self) -> None:
+        def clear_error(refund: dict[str, Any]) -> None:
+            self.world.ledger.clear()
+            raise ToolError("invalid_amount", "the amount is invalid")
+
+        self.world.behavior = clear_error
+        chain = self.world.chain()
+        with mock.patch("plotarmor.chain.time.sleep", self.world.sleep):
+            with self.assertRaises(ToolError):
+                chain.call(self.world.invocation("call-1", {}, "ticket-1"))
+            self.world.behavior = lambda refund: refund
+            answer = chain.call(self.world.invocation("call-2", {"amount_minor": 4_000}, "ticket-1"))
+        self.assertEqual(answer["amount_minor"], 4_000)
+        self.assertEqual(self.world.calls, 2)
+        self.assertEqual(self.world.slots()[0].state, ActionState.DONE)
 
     def test_a_write_that_lands_late_is_found(self) -> None:
         self.lost_write()
@@ -562,6 +604,7 @@ class ReadBackTest(ShieldCase):
         self.world.later.append((TIMEOUT_S - 0.1, lambda: self.world.write(arguments) and None))
         self.assertEqual(self.world.call("call-2"), self.world.ledger[0])
         self.assertEqual(len(self.world.ledger), 1)
+
 
     def test_an_effect_from_before_is_not_ours(self) -> None:
         self.world.write({"order_id": "order-1", "amount_minor": 5_000})
@@ -732,10 +775,21 @@ class EndingTest(ShieldCase):
         self.assertEqual(self.world.call()["refund_id"], "refund-1")
         self.assertIs(self.world.slots()[0].state, ActionState.DONE)
 
-    def test_an_answer_without_an_identity_field_is_done(self) -> None:
-        self.world.behavior = lambda refund: {"refund_id": refund["refund_id"]}
-        self.world.call()
-        self.assertIs(self.world.slots()[0].state, ActionState.DONE)
+    def test_an_answer_identity_mismatch_stays_uncertain_after_store_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, mock.patch("plotarmor.shield.sqlite._steady_ms", lambda: 0):
+            path = Path(folder, "claims.db")
+            self.world.store = SqliteActionStore(path)
+            self.addCleanup(self.world.store.close)
+            self.world.tool = replace(REFUND, read_back=None)
+            self.world.behavior = lambda refund: refund | {"order_id": "order-2"}
+            self.world.call()
+            self.world.store.close()
+            self.world.store = SqliteActionStore(path)
+            self.world.behavior = lambda refund: refund
+            with self.assertRaises(WriteRefused):
+                self.world.call("restart")
+            self.assertEqual(self.world.calls, 1)
+            self.assertEqual(self.world.slots()[0].uncertain_reason, UncertainReason.ANSWER_IDENTITY)
 
 
         def raises(error: BaseException) -> Callable[[Any], None]:
@@ -795,7 +849,9 @@ class EndingTest(ShieldCase):
             self.world.tool = tool
             self.world.behavior = lambda refund, extra=extra: refund | extra
             self.world.call()
-            self.assertIn("already done: refund-1", self.refused(DONE, "call-2"))
+            message = self.refused(DONE, "call-2")
+            self.assertIn("The task is done.", message)
+            self.assertIn("already done: refund-1", message)
             self.assertNotIn("4242", json.dumps(self.world.slots()[0].to_dict()))
 
 

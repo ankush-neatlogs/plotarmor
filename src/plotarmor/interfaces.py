@@ -274,6 +274,7 @@ class ActionStore(Protocol):
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
         job: AcceptedJob | None = None,
+        uncertain_reason: Any = None,
     ) -> bool:
         """End the attempt of `record`, which is claimed, uncertain or accepted. `settles_at_ms` can move the
         settle time of the attempt to later, and never to earlier. False, with no change, if the stored

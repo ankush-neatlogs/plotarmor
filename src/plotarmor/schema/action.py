@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any, Literal
 
-from plotarmor.contract import ContractError, added
+from plotarmor.contract import ContractError, canonical_json, added
 from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName, copy_json, sha256_of
 from plotarmor.schema.events import Payload
 from plotarmor.schema.run import RunContext
@@ -81,12 +82,12 @@ class ExternalAction(Record):
             request
             for request in context.requests or ()
             if request.tool == tool.name
-            and all(normal(request.fields.get(name)) == value for name, value in identity.items())
+            and all(canonical_json(normal(request.fields.get(name))) == canonical_json(value) for name, value in identity.items())
         ]
         same = [
             request
             for request in requests
-            if all(normal(request.fields.get(name, value)) == value for name, value in content.items())
+            if all(canonical_json(normal(request.fields.get(name, value))) == canonical_json(value) for name, value in content.items())
         ]
         # Without a request record, one is all that can be justified.
         return cls(
@@ -115,6 +116,64 @@ def normal(value: Any) -> Any:
     return value
 
 
+def same_identity_value(expected: Any, answered: Any) -> bool | None:
+    """Return true for the same identity value, or None when an answer is unclear."""
+    if answered is None:
+        return None
+    return _same_identity(normal(expected), normal(answered))
+
+
+def _same_identity(expected: Any, answered: Any) -> bool:
+    if isinstance(expected, bool) or isinstance(answered, bool):
+        return isinstance(expected, bool) and isinstance(answered, bool) and expected == answered
+    if isinstance(expected, (int, float, Decimal)) or isinstance(answered, (int, float, Decimal)):
+        return _same_number(expected, answered)
+    if isinstance(expected, str) or isinstance(answered, str):
+        if isinstance(expected, str) and isinstance(answered, str) and expected == answered:
+            return True
+        return _same_number_text(expected, answered)
+    if isinstance(expected, list) or isinstance(answered, list):
+        return (
+            isinstance(expected, list)
+            and isinstance(answered, list)
+            and len(expected) == len(answered)
+            and all(_same_identity(left, right) for left, right in zip(expected, answered, strict=True))
+        )
+    if isinstance(expected, dict) or isinstance(answered, dict):
+        return (
+            isinstance(expected, dict)
+            and isinstance(answered, dict)
+            and expected.keys() == answered.keys()
+            and all(_same_identity(expected[key], answered[key]) for key in expected)
+        )
+    return type(expected) is type(answered) and expected == answered
+
+
+def _same_number(expected: Any, answered: Any) -> bool:
+    if isinstance(expected, str) or isinstance(answered, str):
+        return _same_number_text(expected, answered)
+    return (
+        isinstance(expected, (int, float, Decimal))
+        and not isinstance(expected, bool)
+        and isinstance(answered, (int, float, Decimal))
+        and not isinstance(answered, bool)
+        and expected == answered
+    )
+
+
+def _same_number_text(expected: Any, answered: Any) -> bool:
+    if not isinstance(expected, (str, int, float, Decimal)) or isinstance(expected, bool):
+        return False
+    if not isinstance(answered, (str, int, float, Decimal)) or isinstance(answered, bool):
+        return False
+    try:
+        left, right = Decimal(str(expected)), Decimal(str(answered))
+    except (InvalidOperation, ValueError):
+        return False
+    return left.is_finite() and right.is_finite() and left == right
+
+
+
 class ActionState(StrEnum):
     CLAIMED = "claimed"  # stored before the write. After `settles_at_ms` nobody is working on it any more
     UNCERTAIN = "uncertain"  # the call ended without saying whether the write happened
@@ -129,6 +188,10 @@ class ConfirmedBy(StrEnum):
     PERSON = "person"  # `ActionRecord.settlements` says who
     JOB = "job"  # the status of the job that the tool has started
     TOTAL = "total"  # a number moved by exactly one write. Weaker than a record: it does not say whose
+
+
+class UncertainReason(StrEnum):
+    ANSWER_IDENTITY = "answer_identity"
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,8 +286,11 @@ class ActionRecord(Record):
     extra_effect_ids: tuple[str, ...] = added(())
     settlements: tuple[Settlement, ...] = added(())
     job: AcceptedJob | None = added(None)
+    uncertain_reason: UncertainReason | None = added(None)
 
     def validate(self) -> None:
+        if self.state is not ActionState.UNCERTAIN and self.uncertain_reason is not None:
+            raise ContractError("uncertain_reason", "is only for an uncertain action")
         if self.state is ActionState.ACCEPTED and self.job is None:
             raise ContractError("job", "is needed for an accepted action")
         if (self.state is ActionState.DONE) != (self.confirmed_by is not None):

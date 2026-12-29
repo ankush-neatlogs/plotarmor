@@ -33,6 +33,7 @@ from plotarmor.schema import (
     ExternalAction,
     Payload,
     Settlement,
+    UncertainReason,
 )
 from plotarmor.storage.database import Cursor, Database, StorageError
 
@@ -113,6 +114,7 @@ class PostgresActionStore:
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
+        uncertain_reason: UncertainReason | None = None,
     ) -> bool:
         rules.check_open(record)
         _check_person(state, confirmed_by, settlement)
@@ -133,6 +135,7 @@ class PostgresActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
+                uncertain_reason=uncertain_reason,
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)

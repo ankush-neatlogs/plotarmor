@@ -16,6 +16,8 @@ from plotarmor.schema.action import (
     NoIdentity,
     Settlement,
     TotalRead,
+    UncertainReason,
+    same_identity_value,
 )
 from plotarmor.schema.base import Record, sha256_of
 from plotarmor.schema.events import (
@@ -216,6 +218,8 @@ __all__ = [
     "Total",
     "TotalMoved",
     "TotalRead",
+    "UncertainReason",
+    "same_identity_value",
     "TypeCount",
     "UnverifiedCertificate",
     "Verification",
