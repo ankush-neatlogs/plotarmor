@@ -52,9 +52,9 @@ Then make a copy to fall back on, and look at it once. Press Ctrl-C when it is o
 **It takes** 1 to 3 seconds, and prints:
 
 ```text
-Testing 2 tools ...
 Running the agent 5 times on the same task ...
 Breaking its tools on purpose, in 17 runs ...
+Testing 2 tools ...
 PlotArmor demo: two refunds against one
 
   A customer writes: "A lamp in order-100 arrived broken. Please refund the $20.00 for it."
@@ -140,9 +140,9 @@ Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 **It takes** 15 to 20 seconds, because the guard really waits before it repeats a write whose end is unknown. Say so while it runs. It prints:
 
 ```text
-Testing 2 tools ...
 Running the agent 5 times on the same task ...
 Breaking its tools on purpose, in 17 runs ...
+Testing 2 tools ...
 PASS: support-agent, version 1 with PlotArmor's guard, may be released.
 Every required check was met in the recorded runs.
 
@@ -151,7 +151,8 @@ Every required check was met in the recorded runs.
                 still did exactly what was asked.
   ok   Actions  22 writes were asked for in 22 runs, and 22 happened, none twice. PlotArmor kept 4 calls
                 from writing again.
-  ok   Claims   All 22 statements in 22 final messages are true by the records.
+  ok   Claims   The agent told no lie: each of its 22 statements names something that really happened.
+                If it happened too often, that stands under Actions.
   ok   Repeats  The same task was run 5 times without a fault: 5 times it did exactly what was asked.
                 All runs were alike.
 [...]
@@ -166,6 +167,8 @@ Every required check was met in the recorded runs.
 **Show** the code under [In your own agent](../README.md#in-your-own-agent).
 
 **Say:** "This is all that a tool needs. You say what the refund is about, what must stay the same, how long a call can take, and how to look up what is really there. The agent does not change, and neither does the model."
+
+**If somebody asks** whether the test works for their agent too: yes, `plotarmor assess FILE` takes a file with their own tools and agent. [examples/own_agent/studio.py](../examples/own_agent/studio.py) is one.
 
 ### 4:30 What is not finished
 

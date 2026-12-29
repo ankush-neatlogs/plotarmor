@@ -68,7 +68,11 @@ class FirstHourTest(unittest.TestCase):
                     output = self.shell(content)
                 elif kind == "python":
                     name = re.search(r"Save this as `([\w.]+)`", block["before"])
-                    if name:
+                    more = re.search(r"Add this at the end of `([\w.]+)`", block["before"])
+                    if more:
+                        with (self.folder / more[1]).open("a", encoding="utf-8") as file:
+                            file.write(f"\n{content}")
+                    elif name:
                         (self.folder / name[1]).write_text(content, encoding="utf-8")
                     else:
                         output = self.shell(f".venv/bin/python - <<'EOF'\n{content}EOF")
@@ -145,7 +149,10 @@ class FirstHourTest(unittest.TestCase):
         self.assertNotIn(".plotarmor", left.stdout)  # what an agent sent must not be committed by accident
 
     def test_every_link_goes_somewhere(self) -> None:
-        for page in ("README.md", "docs/quickstart.md", "docs/wrapping-tools.md", "docs/demo-script.md"):
+        for page in (
+            "README.md", "docs/quickstart.md", "docs/wrapping-tools.md", "docs/demo-script.md", "docs/assess.md",
+            "docs/frameworks.md",
+        ):  # fmt: skip
             text = (ROOT / page).read_text(encoding="utf-8")
             for target, anchor in re.findall(r"\]\((?!https?:)([^)#]*)(?:#([^)]*))?\)", text):
                 file = (ROOT / page).parent / target if target else ROOT / page

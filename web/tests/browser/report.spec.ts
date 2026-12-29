@@ -261,3 +261,25 @@ test("a service without a joined report still shows the result", async ({ page, 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Blocked");
   await expect(region(page, "What was checked").getByRole("listitem")).toHaveCount(6);
 });
+
+test("an agent of your own has the same page, with the lines to add to its file", async ({ page, own }) => {
+  await page.goto(own.result);
+  await expect(page.getByRole("region", { name: "The six areas", exact: true }).getByRole("listitem")).toHaveCount(6);
+  for (const area of own.report.areas) await expect(region(page, area.name)).toContainText(area.text);
+  const add = region(page, "What to add to your file");
+  await expect(add.getByRole("listitem")).toHaveCount(own.report.to_add.length);
+  expect(own.report.to_add.length).toBeGreaterThan(3);
+  for (const { line, why } of own.report.to_add) {
+    expect(flat(await add.innerText())).toContain(flat(why));
+    expect(flat(await add.innerText())).toContain(flat(line));
+  }
+  await accessible(page);
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("a built-in agent has nothing to add", async ({ page, observe }) => {
+  await page.goto(observe.result);
+  await expect(region(page, "Cost")).toBeVisible();
+  await expect(region(page, "What to add to your file")).toHaveCount(0);
+});

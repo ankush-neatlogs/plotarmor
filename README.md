@@ -107,6 +107,14 @@ The second try gets refund-1
 Refunds made: 1
 ```
 
+Then let PlotArmor try every way to break it, as it did with the built-in agent. This file is a whole example, with two tools, an agent, and what PlotArmor has to know about them:
+
+```sh
+.venv/bin/plotarmor assess examples/own_agent/studio.py --serve
+```
+
+It really calls your tools, dozens of times and with wrong input, so nothing runs before you say in the file that they lead to a test system. [The example has 45 lines](examples/own_agent/studio.py).
+
 **[The quickstart](docs/quickstart.md)** does this step by step in about 15 minutes, and your first own tool takes about 25 more. [Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, and what is not covered. LangGraph, OpenAI Agents and Anthropic have [adapters](docs/frameworks.md).
 
 ## What is measured, and what is not finished
@@ -141,6 +149,7 @@ Each command ends with exit code 0 for PASS and WARN, 1 for BLOCK, and 2 when it
 | [Faults](docs/faults.md) | How can I break a tool on purpose? |
 | [Receipts](docs/receipts.md) | How is the final message of an agent checked? |
 | [Contract](docs/contract.md) | When exactly is each check met? |
+| [Certificates](docs/certificates.md) | How do I sign a result and check a signature? |
 | [Architecture](docs/architecture.md) | How is it built? |
 | [Product promise](docs/product-promise.md) | What does it promise, and what not? |
 
