@@ -22,7 +22,7 @@ from plotarmor import certificate, chaosbench, passport, receipts, stability
 from plotarmor.agents import run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli.demo import ReferenceAgent, refund_scenario
-from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, write_json
+from plotarmor.cli.records import DirectoryEvents, DirectoryEvidence, DirectoryRecords, Unreadable, write_json
 from plotarmor.cli.sandbox_tools import sandbox_tests
 from plotarmor.cli.tasks import TASK_PRICES
 from plotarmor.contract import Status, Verdict, loads
@@ -439,7 +439,10 @@ def _parts(directory: Path, assessment: Assessment) -> dict[str, Any]:
     records, out = DirectoryRecords(directory), {}
     for claim in assessment.claims:
         first = claim.records[0] if claim.records else None
-        found = None if first is None else records.get(*SCOPE, certificate.KINDS[first.record_type], first.record_id)
+        try:
+            found = None if first is None else records.get(*SCOPE, certificate.KINDS[first.record_type], first.record_id)
+        except Unreadable:
+            found = None
         out[claim.claim.value] = found.to_dict() if found is not None and link(found) == first else None
     return out
 
@@ -452,7 +455,7 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
     stored = records.get(*SCOPE, Assessment, assessment_id)
     if stored is None:
         return None
-    claims = certificate.supported(stored, certificate.StoredEvidence(DirectoryEvents(directory), records, *SCOPE))
+    claims = certificate.supported(stored, DirectoryEvidence(directory, *SCOPE))
     if named(stored, "assessment_id", "assessment") != stored:  # its id is the hash of its content
         text, missing = "The assessment was changed after it was made.", "the assessment as it was made"
         changed = certificate.gap(claims[0].claim, "record", text, missing)
@@ -483,25 +486,20 @@ def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verificati
     if not records.has_file(UnverifiedCertificate, certificate_id):
         return None
     invalid = VerificationState.INVALID
-    signed = records.get(*SCOPE, UnverifiedCertificate, certificate_id)
-    if signed is None or signed.certificate_id != certificate_id:
+    try:
+        signed = records.get(*SCOPE, UnverifiedCertificate, certificate_id)
+    except Unreadable:
+        signed = None
+    if signed is None:
         return Verification(invalid, "The file of the certificate was changed and cannot be read.", now)
     try:
         keys = certificate.KeyList.from_dict(loads((directory / "keys.json").read_bytes()))
     except (FileNotFoundError, ContractError):
         keys = certificate.KeyList(())
     about = signed.read_unverified().assessment
-    try:
-        revocation = records.revocation(*SCOPE, about.assessment_id, certificate_id)
-    except ContractError:
-        return Verification(
-            VerificationState.REVOCATION_UNKNOWN,
-            "A revocation record cannot be read, so nobody can say whether it was revoked.",
-            now,
-        )
-    revocations = certificate.Revocations(*SCOPE, now, () if revocation is None else (revocation,))
+    revocations = certificate.revocations_of(records, *SCOPE, about.assessment_id, now)
     answer = certificate.verify(signed, keys, now, revocations, certificate.Expected(*SCOPE))
-    evidence = certificate.StoredEvidence(DirectoryEvents(directory), records, *SCOPE)
+    evidence = DirectoryEvidence(directory, *SCOPE)
     if answer.usable and (gaps := certificate.unsupported(about, evidence)):
         text = f"The signature is good, but the evidence in this directory is not whole: {gaps[0]}"
         return Verification(invalid, text, now, answer.key_id)

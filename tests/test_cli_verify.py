@@ -7,42 +7,17 @@ import io
 import json
 import shutil
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 from plotarmor import certificate, cli
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
-from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, write_json
+from plotarmor.cli.records import DirectoryRecords, write_json
 from plotarmor.contract import Verdict
-from plotarmor.schema import Revocation
 from tests import certificate_support
 from tests.test_assess import NOT_INSTALLED, without_signatures
-
-
-def signed_directory(parent: Path, name: str, verdict: Verdict = Verdict.PASS) -> tuple[Path, str, str]:
-    """A synthetic signed certificate and all its evidence, stored as files in one directory."""
-    folder = parent / name
-    now = time.time_ns() // 1_000_000
-    with mock.patch.multiple(certificate_support, ORG=ORGANIZATION, PROJECT=PROJECT):
-        project = certificate_support.Project()
-        made = project.certificate(verdict, created_at_ms=now)
-        key = certificate_support.key()
-        signed = project.sign(made, key)
-        project.store(made.assessment)
-        records, events = DirectoryRecords(folder), DirectoryEvents(folder)
-        for record in project.records.rows.values():
-            records.put(ORGANIZATION, PROJECT, record)
-        runs: dict[str, list[Any]] = {}
-        for (_org, _project, run_id, _seq), event in project.events.rows.items():
-            runs.setdefault(run_id, []).append(event)
-        for rows in runs.values():
-            events.keep(sorted(rows, key=lambda event: event.seq))
-        records.put(ORGANIZATION, PROJECT, signed)
-        write_json(folder / "keys.json", certificate.KeyList((key.public,)).to_dict())
-    return folder, signed.certificate_id, made.assessment.assessment_id
+from tests.test_cli_records import signed_directory
 
 
 class VerifyCommandTest(unittest.TestCase):
@@ -51,8 +26,9 @@ class VerifyCommandTest(unittest.TestCase):
         cls.root = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.root.cleanup)
         cls.tmp = Path(cls.root.name)
-        cls.good, cls.good_id, cls.good_assessment = signed_directory(cls.tmp, "good")
-        cls.baseline, cls.baseline_id, _ = signed_directory(cls.tmp, "baseline", Verdict.WARN)
+        cls.good, cls.baseline = cls.tmp / "good", cls.tmp / "baseline"
+        cls.good_id, cls.good_assessment = signed_directory(cls.good)
+        cls.baseline_id, _ = signed_directory(cls.baseline, Verdict.WARN)
 
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -115,93 +91,22 @@ class VerifyCommandTest(unittest.TestCase):
                 self.assertEqual((code, err), (1, ""))
                 self.assertEqual(out, f"{state}: {reason}\n")
 
-    def test_an_unreadable_revocation_is_not_valid(self) -> None:
-        directory = self.copy(self.good, "unreadable-revocation")
+    def test_a_damaged_revocation_is_exit_1_and_gives_no_detail_of_it(self) -> None:
+        """tests/test_cli_records.py has every kind of damage."""
+        directory = self.copy(self.good, "damaged-revocation")
         certificate.revoke(
             DirectoryRecords(directory), ORGANIZATION, PROJECT, self.good_assessment,
-            at_ms=1, actor="a-tester", reason="The tool changed.",
+            at_ms=1, actor="a-tester", reason="other project detail",
         )  # fmt: skip
-        next((directory / "records" / "Revocation").glob("*.json")).write_text("{}", encoding="utf-8")
+        path = next((directory / "records" / "Revocation").glob("*.json"))
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "project_id": "another"}))
         code, out, err = self.command(str(directory), self.good_id)
         self.assertEqual((code, err), (1, ""))
-        self.assertEqual(
-            out,
-            "revocation_unknown: A revocation record cannot be read, so nobody can say whether it was revoked.\n",
-        )
+        self.assertEqual(out, "revocation_unknown: Nobody could say whether it was revoked.\n")
         with without_signatures():
             code, out, err = self.command(str(directory), self.good_id)
-        self.assertEqual((code, err), (1, ""))
-        self.assertEqual(
-            out,
-            "revocation_unknown: A revocation record cannot be read, so nobody can say whether it was revoked.\n",
-        )
-
-    def test_a_misplaced_revocation_never_counts_as_no_revocation(self) -> None:
-        directory = self.copy(self.good, "misplaced-revocation")
-        certificate.revoke(
-            DirectoryRecords(directory),
-            ORGANIZATION,
-            PROJECT,
-            self.good_assessment,
-            at_ms=1,
-            actor="a-tester",
-            reason="other project detail",
-        )
-        path = next((directory / "records" / "Revocation").glob("*.json"))
-        original = json.loads(path.read_text())
-        for field in ("org_id", "project_id", "assessment_id"):
-            with self.subTest(field=field):
-                path.write_text(json.dumps({**original, field: "another"}))
-                code, out, err = self.command(str(directory), self.good_id)
-                self.assertEqual((code, err), (1, ""))
-                self.assertTrue(out.startswith("revocation_unknown:"), out)
-                self.assertNotIn("other project detail", out)
-
-    def test_a_revocation_under_another_name_or_behind_a_dead_link_is_never_valid(self) -> None:
-        def renamed(folder: Path, file: Path) -> None:
-            file.rename(folder / "renamed.json")
-
-        def renamed_and_unreadable(folder: Path, file: Path) -> None:
-            file.unlink()
-            (folder / "renamed.json").write_text("{}", encoding="utf-8")
-
-        def dead_file(folder: Path, file: Path) -> None:
-            file.unlink()
-            file.symlink_to(folder / "not-there.json")
-
-        def dead_folder(folder: Path, file: Path) -> None:
-            shutil.rmtree(folder)
-            folder.symlink_to(folder.parent / "not-there")
-
-        for change, state in (
-            (renamed, "revoked"), (renamed_and_unreadable, "revocation_unknown"),
-            (dead_file, "revocation_unknown"), (dead_folder, "revocation_unknown"),
-        ):  # fmt: skip
-            with self.subTest(change=change.__name__):
-                directory = self.copy(self.good, change.__name__)
-                certificate.revoke(
-                    DirectoryRecords(directory), ORGANIZATION, PROJECT, self.good_assessment,
-                    at_ms=1, actor="a-tester", reason="The tool changed.",
-                )  # fmt: skip
-                folder = directory / "records" / "Revocation"
-                change(folder, next(folder.glob("*.json")))
-                code, out, err = self.command(str(directory), self.good_id)
-                self.assertEqual((code, err), (1, ""))
-                self.assertTrue(out.startswith(f"{state}:"), out)
-
-    def test_a_revocation_folder_that_cannot_be_read_is_exit_2(self) -> None:
-        directory = self.copy(self.good, "no-folder")
-        (directory / "records" / "Revocation").write_text("not a folder", encoding="utf-8")
-        code, out, err = self.command(str(directory), self.good_id)
         self.assertEqual((code, out), (2, ""))
-        self.assertTrue(err.startswith("plotarmor: verify: "), err)
-
-    def test_the_revocation_of_another_certificate_does_not_matter(self) -> None:
-        directory = self.copy(self.good, "other-revoked")
-        other = Revocation(ORGANIZATION, PROJECT, "assessment-other", "certificate-other", 1, "a-tester", "Old.")
-        DirectoryRecords(directory).put(ORGANIZATION, PROJECT, other)
-        code, out, err = self.command(str(directory), self.good_id)
-        self.assertEqual((code, out, err), (0, "valid: The certificate is valid.\n", ""))
+        self.assertIn("not_checked", err)
 
     def test_missing_evidence_is_never_valid(self) -> None:
         for name, missing in (("no-record", "record"), ("no-events", "event")):
