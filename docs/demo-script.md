@@ -1,6 +1,6 @@
 # Show PlotArmor in five minutes
 
-What to say, what to type, what appears, and what to do if it does not. Every command and every output on this page is run by a test ([tests/test_first_hour.py](../tests/test_first_hour.py)), from a fresh clone.
+What to say, what to type, what appears, and what to do if it does not. A test ([tests/test_first_hour.py](../tests/test_first_hour.py)) runs each block of commands on this page from a fresh clone, and compares each block of output with the real one. The commands inside sentences are not in that test.
 
 **The one sentence:** an AI agent refunds a customer twice because an answer got lost. PlotArmor shows it before the release, and stops it after the release.
 
@@ -49,7 +49,7 @@ Then make a copy to fall back on, and look at it once. Press Ctrl-C when it is o
 .venv/bin/plotarmor demo --serve
 ```
 
-**It takes** 1 to 3 seconds, and prints:
+**It takes** 1 to 5 seconds, and the first start after the install takes the longest. It prints:
 
 ```text
 Running the agent 5 times on the same task ...
@@ -72,8 +72,7 @@ PlotArmor demo: two refunds against one
 
   Observe mode only records. It stops nothing. Its verdict is BLOCK:
     Something was done that nobody asked for.
-    create_refund for order-100 (amount_minor 2000, currency USD) happened 2 times but was asked for
-      once.
+    create_refund for order-100 ($20.00) happened 2 times but was asked for once.
     Evidence, read back from the payment system: refund-1 by the 1st try, refund-2 by the 2nd try.
     3 more required checks fail too.
   Guard mode also stops a repeated refund. Its verdict is PASS:
@@ -211,7 +210,7 @@ So the machine needs about 20 of the 300 seconds. The rest is yours to talk. No 
 
 **Do real models do this?** Yes. On SafeRetry-Bench each model that we measured made some writes twice without PlotArmor, and some models more often than others. [The numbers](headline.md).
 
-**What did you measure?** Agents with real models, on benchmarks that others wrote, each with the guard and without it, on the same tasks. On SafeRetry-Bench the guard lowered the share of unsafe runs, and also the share of solved tasks. Some runs that it saved end with an agent that reports a failure although the state is right. [The numbers](headline.md) come with their intervals and with the sentences that we may not say.
+**What did you measure?** The guard with real models, on benchmarks that others wrote, on the same tasks with it and without it. On SafeRetry-Bench, with 240 pairs of runs for each of three models, unsafe runs fell from 24 to 7, from 36 to 12 and from 52 to 18. Solved tasks fell too: from 143 to 135, from 120 to 108 and from 154 to 142. And most runs that are no longer unsafe are not solved either: of 81, 18 were solved, and in 58 the state was right but the agent reported a failure. [The numbers](headline.md) come with their intervals and with the sentences that we may not say. This was the first version of the guard. A later one has to be measured again.
 
 **What have you not measured?** Anything in production. Our systems are fake, and the faults are planted.
 
@@ -221,7 +220,7 @@ So the machine needs about 20 of the 300 seconds. The rest is yours to talk. No 
 
 **Does an AI decide the verdict?** No. Rules decide, and the same records give the same verdict again: `plotarmor check` on the file that the demo names.
 
-**Can it check anything that an agent says?** No. It checks statements that match a declared form against the records. What it cannot read it reports as not proven, and never as correct. We tried a wider reader for free text. Our own review found that it confirmed wrong statements, so we left it out. [Receipts](receipts.md) says what is read.
+**Can it check anything that an agent says?** No. It checks statements that match a declared form against the records. What it cannot read it reports as not proven, and never as correct. [Receipts](receipts.md) says what is read.
 
 **What if PlotArmor cannot know?** Then it refuses the repeat, tells the agent to say neither yes nor no, and a person looks. `plotarmor settle` records what that person found. That is safer, and it costs a finished task.
 

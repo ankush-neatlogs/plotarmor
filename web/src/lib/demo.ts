@@ -1,6 +1,7 @@
 // The document of `plotarmor demo`: one agent, one request and one lost answer, three times. The
 // command wrote it, with its numbers read from the ledgers. This only puts it into words.
 import type { Finding } from "../api/types.ts";
+import { amount } from "./format.ts";
 import { isOpen } from "./results.ts";
 import { inWords } from "./words.ts";
 
@@ -38,12 +39,6 @@ export function headline({ runs, proof }: Demo): string {
   const guard = runs.find((run) => run.subject === "guard");
   if (!proof.holds || !raw || !guard) return "This demo did not prove what it should.";
   return `The customer asked for ${count(raw.asked_for)} refund and got ${count(raw.ledger.length)}. With PlotArmor on guard, ${count(guard.ledger.length)}.`;
-}
-
-/** Cents as dollars. Another currency is named and never shown as dollars. */
-function amount(minor: number, currency: string): string {
-  const value = (minor / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return currency === "USD" ? `$${value}` : `${value} ${currency}`;
 }
 
 export const amountOf = ({ fields }: Refund) =>

@@ -4,10 +4,10 @@ import { useMemo } from "react";
 import { queries } from "../api/queries.ts";
 import type { Event, Finding, Passport, RunResult } from "../api/types.ts";
 import { between, duration, money, number, times } from "../lib/format.ts";
-import { headline, readRun } from "../lib/run.ts";
+import { callNames, headline, readRun } from "../lib/run.ts";
 import { isOpen } from "../lib/results.ts";
 import { readToolTest } from "../lib/tooltest.ts";
-import { readable, shortIds, withNames } from "../lib/text.ts";
+import { readable, shortIds, withAmounts, withNames } from "../lib/text.ts";
 import { inWords, look, SECTION, SECTION_NAME, STATUS, VERDICT } from "../lib/words.ts";
 import { Async, Details, Fact, Facts, Json, MarkView, Missing, Pointers, Problem, Sentence, Text, Time, useTitle, Value } from "../ui/parts.ts";
 import { ToolTestTable } from "../ui/tooltest.tsx";
@@ -18,7 +18,6 @@ const route = getRouteApi("/runs/$runId");
 
 export function RunPage() {
   const { runId } = route.useParams();
-  useTitle(runId);
   const passport = useQuery(queries.passport(runId));
   return <Async query={passport} what="this run" whole>{(data) => <RunView key={data.run_id} passport={data} />}</Async>;
 }
@@ -32,11 +31,12 @@ function RunView({ passport }: { passport: Passport }) {
   const view = useMemo(() => events.data && readRun(events.data.events, events.data.more), [events.data]);
   const context = view?.start?.body.context;
   const settled = view && (!checked || !result.isPending);
-  const names = useMemo(() => new Map((view?.events ?? []).flatMap((event) => (event.body.kind === "tool_call" ? [event.body.call_id] : [])).map((id, index) => [id, `call ${index + 1}`])), [view]);
+  const names = useMemo(() => (view ? callNames(view) : new Map<string, string>()), [view]);
   const test = useMemo(() => view && readToolTest(view.events), [view]);
   const first = !settled ? null : test
     ? { text: `PlotArmor called ${test.tool} ${times(test.calls)} to test it.`, more: "What this proves is in the result that this test belongs to." }
     : headline(view, passport, result.data ?? null);
+  useTitle(first?.text ?? "Run");
   useHash(Boolean(settled));
   return (
     <article>
@@ -155,7 +155,7 @@ const FindingRow = ({ finding, names }: { finding: Finding; names: ReadonlyMap<s
     <div className="check-mark"><MarkView mark={look(STATUS, finding.status)} /></div>
     <div className="check-body">
       <h3><Text>{inWords(finding.check, finding.status, finding.subject)}</Text>{!finding.required && <span className="quiet"> not required</span>}</h3>
-      <p><Text>{withNames(finding.summary, names)}</Text></p>
+      <p><Text>{withAmounts(withNames(finding.summary, names))}</Text></p>
       {finding.missing.length > 0 && <Missing>Missing: <Text>{finding.missing.join(", ")}</Text></Missing>}
       {finding.evidence.length > 0 && <Details summary={`Evidence (${finding.evidence.length})`}>{() => <Pointers items={finding.evidence} />}</Details>}
     </div>
@@ -190,7 +190,8 @@ function AllEvents({ events }: { events: readonly Event[] }) {
 
 const About = ({ passport }: { passport: Passport }) => (
   <section className="section" aria-labelledby="about">
-    <h2 id="about">About this passport</h2>
+    <h2 id="about">The passport of this run</h2>
+    <p className="quiet">A passport lists what is on record about one run, with a hash of all of it. If a record is changed later, the hash no longer fits.</p>
     <Facts>
       <Fact name="Records">{passport.final ? number(passport.last_seq) : "Counted when the run ends"}{passport.lost_events > 0 && `, and ${number(passport.lost_events)} lost`}</Fact>
       <Fact name="Compared with">{passport.certificate_id ? <Link to="/certificates/$certificateId" params={{ certificateId: passport.certificate_id }}><Text>{passport.certificate_id}</Text></Link> : "No certificate"}</Fact>

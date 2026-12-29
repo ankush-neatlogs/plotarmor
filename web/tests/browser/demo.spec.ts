@@ -70,6 +70,29 @@ test("each side leads to its run, and the report to its result", async ({ demo }
   await expect(demo.getByRole("heading", { level: 1 })).toHaveText("Blocked");
 });
 
+test("green in the report and Block on the page of the run are explained", async ({ demo }) => {
+  await demo.getByRole("link", { name: "Open the report" }).click();
+  await demo.getByRole("row", { name: /No reply at all/ }).getByRole("link", { name: "Did what was asked" }).last().click();
+  await expect(demo.getByRole("heading", { level: 1 })).toHaveText("Create refund for order-100 happened once, but trying it again was not safe.");
+  await expect(demo.locator(".run-head")).toContainText("Block");
+  await expect(demo.locator(".run-head .lead")).toContainText("The task was done this time. It is no pass all the same");
+  await expect(demo.locator(".run-head .lead")).toContainText("Call 3 retried call 2");
+  await expect(demo).toHaveTitle(/^Create refund for order-100 happened once/);
+});
+
+test("a true statement in a run that failed is explained, and amounts are in dollars", async ({ demo }) => {
+  await demo.getByRole("link", { name: "See each step of the run in observe mode" }).click();
+  const said = demo.getByRole("region", { name: "The agent’s final message" });
+  await expect(said).toContainText("Proven");
+  await expect(said).toContainText("The statement is true, and still not the whole story: “Create refund for order-100” happened twice and was asked for once.");
+  await expect(said).toContainText("refund-1 has an amount of $20.00.");
+  await expect(demo.locator(".slab").first()).toContainText("amount_minor 2000 ($20.00)");
+  await demo.getByRole("link", { name: "Demo" }).click();
+  await demo.getByRole("link", { name: "See each step of the run in guard mode" }).click();
+  await expect(said).toContainText("Proven");
+  await expect(said).not.toContainText("the whole story");
+});
+
 test("no link of any page is dead, and no page is empty", async ({ demo, shown }) => {
   test.setTimeout(120_000);
   const seen = new Set<string>();
@@ -80,6 +103,8 @@ test("no link of any page is dead, and no page is empty", async ({ demo, shown }
     seen.add(path);
     await demo.goto(shown.address + path, { waitUntil: "networkidle" });
     await expect(demo.getByRole("heading", { level: 1 }), path).toHaveCount(1);
+    // An id is for a program. It stands in the small line above, and never in what a person reads first.
+    expect(`${await demo.getByRole("heading", { level: 1 }).innerText()} ${await demo.title()}`, path).not.toMatch(/\b(call|run|toolcert)-[0-9a-f]{8}/);
     await expect(demo.locator(".notice"), `${path} has nothing to show`).toHaveCount(0);
     for (const link of await demo.locator("a[href^='/']").evaluateAll((all) => all.map((item) => item.getAttribute("href")!))) next.push(link.replace(/#.*/, ""));
     // A link inside a page has to lead to something on it.
