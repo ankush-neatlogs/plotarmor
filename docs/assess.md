@@ -1,13 +1,17 @@
 # Assess an agent
 
 ```sh
-plotarmor assess                       # the built-in support agent, as it is
-plotarmor assess --guard --key my.pem  # the same with PlotArmor's guard, and a signed certificate
-plotarmor assess --task email          # another task: one email to a customer
-plotarmor assess --serve               # and show the report as web pages
+.venv/bin/plotarmor assess --serve              # the built-in agent, as it is, on a web page
+.venv/bin/plotarmor assess --guard --serve      # the same with PlotArmor's guard
+.venv/bin/plotarmor assess my_agent.py --serve  # your own agent with your own tools
+.venv/bin/plotarmor assess --task email         # another built-in task: one email to a customer
 ```
 
+Without `--serve` it only prints the report. Start in the folder of the repository, after `uv venv --python 3.13 .venv && uv pip install -e .`
+
 It takes seconds, or about a quarter of a minute with `--guard`, because the guard waits before it repeats a write whose end is unknown. The built-in agent follows a script and the systems are fake: no network, no key, no cost. The prices are made up.
+
+With `--key my.pem` a PASS gives a signed certificate. The key is made if the file does not exist.
 
 ## What it does
 
@@ -29,6 +33,8 @@ The limits are fixed before the first run. By default every run must do exactly 
 | BLOCK | Something failed or could not be proven. You get the report only | 1 |
 | | It could not be decided, and stderr says why | 2 |
 
+`.venv/bin/plotarmor show DIR` opens the page again later.
+
 With `--guard` the result is about the agent **with** PlotArmor, and says so.
 
 Each line has a mark: `ok`, `FAIL`, `??` when records conflict, and `open` when evidence is missing. The web page shows the same six sentences, because both read them from the assessment.
@@ -45,14 +51,48 @@ Without the guard, some customers get the same email twice. With it, one case is
 
 ## Your own agent
 
-`--agent MODULE:NAME` names an `AgentAdapter`, or a function that makes one. `InProcessAgent(version, function)` turns a Python function into one. A fresh agent is made for each run if NAME is a function.
+Take the file in which you wrap your tools with `armor.tool`, as in the [quickstart](quickstart.md), and add this at its end. [examples/own_agent/studio.py](../examples/own_agent/studio.py) is a whole file to copy.
 
-`--scenario FILE` is a task as JSON (`schemas/scenario.schema.json`) for the fake systems in `plotarmor.sandbox`. Its own faults are not used: this command chooses them. An agent that does not report its tokens has an unknown cost, and gets a WARN at best.
+```python
+armor.assessment(
+    lambda: agent("monday", "member-7"),
+    test_system=True,
+    fresh=bookings.clear,
+    state=lambda: bookings,
+    asked={"tool": "book_place", "fields": {"class_id": "yoga-monday", "member_id": "member-7"}},
+    says={"book_place": "I booked {class_id} for {member_id}."},
+)
+```
+
+| Setting | What it says | Without it |
+|---|---|---|
+| the function | Runs your agent once and returns its last message. If it takes an argument, it gets the run, for `run.usage(...)` or a framework adapter. It may be async | |
+| `test_system=True` | Yes: my tools may really be called, dozens of times and with wrong input | **Nothing runs** |
+| `fresh` | Brings the test system back to its start. It is called before each run | A run may find what the last one wrote, so they cannot be compared |
+| `state` | Returns all records of the test system, as dicts | Nobody sees if a tool changes something that it should not |
+| `asked` | What the user asked for, never taken from the agent | Nobody can tell if the right thing happened |
+| `says` | The sentence with which the agent reports it | What the agent says is not proven |
+| `max_cost_usd`, `tool_cost_usd`, `prices` | Your limit for one success, and the prices | The cost is unknown, so a WARN at best |
+| `max_tool_calls` | The most tool calls in one run. 20 if you leave it out | |
+| `tool_tests` | More for the test of a tool, such as calls that must fail: [toolcert.md](toolcert.md#test-your-own-tool) | Those checks stay open |
+
+**PlotArmor really calls your tools:** 5 runs of the agent, one more for each way to break a tool, and about 5 to 20 test calls for each tool, some with wrong input and some repeated. Point them at a test system that nobody else uses. It says so before the first call. A tool that your agent never calls is not called by the test either, unless you give an example in `tool_tests`.
+
+- PlotArmor reads your file first, and until it has found `test_system=True` it stops every wrapped tool, also in a thread, a pool or a process that the file starts. If something was stopped, the command says which tool, and ends. Put the lines that start your agent by themselves under `if __name__ == "__main__":`. A function that you call without its wrapper cannot be stopped, because PlotArmor does not see it.
+- What your file and your agent print goes to stderr. On stdout is only the report, so `--json` can be read by a program.
+- If your file imports from its own package (`from .settings import ...`), the command names a second file with one line to make, and you assess that one.
+- `mode=sys.argv[1]` in the file gets `observe` or `guard`, as `--guard` says. The mode of the assessment never depends on it.
+- After a lost answer the guard waits until the write can no longer happen, up to `timeout_ms` of the tool. A small `timeout_ms` on the test system makes it fast.
+- An agent with a real model calls it in every run. That costs money, and its answers differ. All limits are strict here: every run must succeed.
+- The report has a part **What to add**. Each line there can be pasted as it is, at the place that its explanation names first. What only you can know has a name in capitals or the name of a function, such as `asked=ASKED`, and the explanation says what to write under it. New lines may come after you have added the first ones. If you wrap with `declare={"book_place": ...}`, write that entry as `dict(side_effect="write", ...)`, and the lines for a tool fit there too. A point that needs a change in your own code has no line, and the list of problems says what is missing.
+- A tool that writes and takes no idempotency key cannot get one, not even with the guard: if the network delivers one call twice, nothing can recognize the second. The report says so.
+
+An agent behind an `AgentAdapter` can also run on the fake systems: `--agent MODULE:NAME`, with a task of your own in `--scenario FILE` (`schemas/scenario.schema.json`).
 
 ## Not covered yet
 
 - An agent that does the work and tells the customer nothing can pass. The Claims line says that no final claim was made.
 - One task for each assessment. Several scenarios need several runs of the command.
-- Tools outside the fake systems. Test these with `plotarmor toolcert`.
+- An agent that hangs. PlotArmor cannot stop your function, so give it a time limit of its own.
 - An agent that says it did something and called no tool is blocked, but its statement is `open` and not false: nothing was read back from a tool that nobody called.
 - Intervals. The shares are those of the recorded runs, with their number beside them.

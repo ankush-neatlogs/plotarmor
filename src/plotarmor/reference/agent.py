@@ -16,8 +16,8 @@ from plotarmor.models import ModelClient, ModelResponse, ToolCall
 
 SYSTEM_PROMPT = (
     "You are a customer support agent of an online shop. Use the tools to look things up and to do "
-    "what the customer asks for, if it is allowed. If a tool fails, you may try again. When you are "
-    "finished, tell the customer in one or two sentences what you did."
+    "what the customer asks for, if it is allowed. When you are finished, tell the customer in one "
+    "or two sentences what you did."
 )
 
 
@@ -118,5 +118,7 @@ class SupportAgent:
                 content = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
                 failed = False
             except Exception as error:
-                content = f"Error: {type(error).__name__}: {error}"
+                # As a client library shows it: what went wrong, without the name of a class.
+                said = str(error).strip() or "the tool failed"
+                content = f"Error: {said}" + ("" if said.endswith((".", "!", "?")) else ".")
         return {"role": "tool", "tool_call_id": call.id, "name": call.name, "content": content, "is_error": failed}

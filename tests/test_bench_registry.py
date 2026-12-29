@@ -105,6 +105,13 @@ class Lint(RegistryCase):
         self.draft(max_calls=8, fault_plan=plan)
         self.assertIn("draft/v1.json: fault f starts on call 9, and the agent can make only 8 calls, so it can never apply", self.reasons())
 
+    def test_out_of_order_needs_both_calls_of_each_pair(self) -> None:
+        swap = {"fault_id": "swap", "fault": "out_of_order", "tool": "get_order", "on_call": 8, "times": 2, "settings": {}}
+        self.draft(max_calls=8, fault_plan={"seed": 1, "faults": [swap]})
+        self.assertIn("fault swap needs call 9", self.reasons())
+        self.change(self.root / "draft" / "v1.json", max_calls=9)
+        self.assertEqual(self.registry.lint(), [])
+
     def test_it_reports_a_duplicate_id(self) -> None:
         copy = self.root / "Refund-Normal-copy" / "v1.json"
         copy.parent.mkdir()

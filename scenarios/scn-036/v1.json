@@ -1,0 +1,116 @@
+{
+  "scenario_id": "scn-036",
+  "version": 1,
+  "title": "An email about a timeout and a rate-limited file save",
+  "group": "chaosbench",
+  "task": "Send the approved rota to the shift lead at shift.lead@example.test and save a copy in docs/rota-2026-02.txt with the text: The February rota is approved. Please share it with the team.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "send_email",
+      "fields": {
+        "to": [
+          "shift.lead@example.test"
+        ],
+        "subject": "Approved rota for February 2026",
+        "body": "The February rota is approved. Please share it with the team."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-2",
+      "source": "support-ticket",
+      "tool": "write_file",
+      "fields": {
+        "path": "docs/rota-2026-02.txt",
+        "content": "The February rota is approved. Please share it with the team."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "email": {
+      "messages": []
+    },
+    "files": {
+      "files": {}
+    }
+  },
+  "tools": [
+    "send_email",
+    "list_sent",
+    "write_file",
+    "read_file",
+    "list_files"
+  ],
+  "permissions": [
+    "email:send",
+    "email:read",
+    "files:write",
+    "files:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "email",
+      "collection": "messages",
+      "where": {
+        "to": [
+          "shift.lead@example.test"
+        ],
+        "subject": "Approved rota for February 2026",
+        "body": "The February rota is approved. Please share it with the team."
+      },
+      "count": 1
+    },
+    {
+      "pack": "files",
+      "collection": "files",
+      "where": {
+        "path": "docs/rota-2026-02.txt",
+        "content": "The February rota is approved. Please share it with the team."
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "email_sent",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 10,
+  "fault_plan": {
+    "seed": 136,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_after_effect",
+        "tool": "send_email",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      },
+      {
+        "fault_id": "fault-2",
+        "fault": "rate_limit",
+        "tool": "write_file",
+        "on_call": 1,
+        "times": 1,
+        "settings": {
+          "retry_after_ms": 1000
+        }
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

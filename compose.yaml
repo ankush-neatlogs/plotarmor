@@ -66,6 +66,8 @@ services:
       setup: {condition: service_completed_successfully}
     environment:
       PLOTARMOR_DATABASE_URL_FILE: /api-access/service_url
+      # Where spans and metrics go. Empty: nowhere. docs/observability.md
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     volumes: ["api_access:/api-access:ro"]
     ports: ["127.0.0.1:${PLOTARMOR_PORT:-8080}:8080"]
     read_only: true

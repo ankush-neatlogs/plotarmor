@@ -297,6 +297,16 @@ describe("the sentence at the top", () => {
     expect(says("run-ticket-2107").more).toBe("PlotArmor stopped the repeat.");
   });
 
+  it("says why a run that did its task is no pass", () => {
+    const { passport, result } = load("run-ticket-2080");
+    const [write] = writes("run-ticket-2080");
+    const { call_id, tool } = write!.attempts[0]!.call.body;
+    const finding = { ...result!.findings[0]!, check: "toolcert.idempotency", subject: tool, status: "not_met" as const, required: true, summary: `${call_id} to ${tool} has no idempotency key.` };
+    const said = headline(view("run-ticket-2080"), passport, { ...result!, verdict: "BLOCK", findings: [finding] });
+    expect(said.text).toMatch(/happened once, but a second try would not be safe\.$/);
+    expect(said.more).toMatch(new RegExp(`^The task was done this time\\. .*Call ${write!.attempts[0]!.number} to ${tool} has no idempotency key\\.$`));
+  });
+
   it("does not call a run good when it has no result", () => {
     expect(headline(view("run-ticket-2080"), { final: true, lost_events: 0 }, null).text).toBe("This run has no result.");
   });

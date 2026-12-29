@@ -408,7 +408,7 @@ Read access to one project, chosen by its key. For each trace: a stable id that 
 | Fixtures | `tests/contracts/` for records, `scenarios/` for the benchmark, `examples/` for users. Synthetic only |
 | Dependencies | None in the core. Extras: `sign`, `service`, `models` and one for each framework adapter. The lane that adds one owns its upgrades. Lock files are committed |
 | Runtimes | Python 3.11 to 3.14, Node 22 and 24, Postgres 16 and later |
-| License and visibility | Private, no license granted. Only the user can change that |
+| License and visibility | The repository is public since 29 December 2026. No license is granted yet, so nobody may copy or reuse the code. Only the user can change either |
 | Code ownership | The lane table above. One person owns the repository today, so a CODEOWNERS file would add nothing yet |
 | Generated files | Only `schemas/`, committed. After a contract change run `python -m plotarmor.schema schemas`. A test fails when they are stale. Nobody edits them by hand |
 | Packaging check | `python3 scripts/check_cli_package.py` installs the local tree offline in a temporary environment and checks help, version and synthetic samples outside the checkout. The offline install needs the build dependencies in the uv cache. An empty cache fails |

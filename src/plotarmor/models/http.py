@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -245,7 +246,11 @@ class HttpModel:
             return ModelError("bad_response", "The answer of the provider is far too long."), None
         try:
             if not cut:
-                return json.loads(body), None
+                data = json.loads(body)
+                found = _failure_in_the_body(data) if self.settings.api == "openai" else None
+                if found is None:
+                    return data, None
+                return ModelError(found[0].kind, _hide(key, str(found[0])), found[0].status), found[1]
         except ValueError:
             if not _breaks_off(body):
                 return ModelError("bad_response", "The answer of the provider is not JSON."), None
@@ -297,6 +302,7 @@ def _hide_in_response(key: str, response: ModelResponse) -> ModelResponse:
         model_id=_hide(key, response.model_id),
         finish_reason=_hide(key, response.finish_reason),
         state=_hide(key, response.state),
+        provider=_hide(key, response.provider),
     )
 
 
@@ -340,7 +346,10 @@ def _to_openai(messages: Sequence[Message], tools: Sequence[ToolSchema]) -> dict
                 }
                 for call in calls
             ]
-            out.append({"role": "assistant", "content": message["content"], "tool_calls": sent})
+            # A provider that sends its reasoning in parts wants them back as they were, before the results.
+            state = message.get("state")
+            kept = {"reasoning_details": state["reasoning_details"]} if isinstance(state, dict) and "reasoning_details" in state else {}
+            out.append({"role": "assistant", "content": message["content"], **kept, "tool_calls": sent})
         else:
             out.append({"role": message["role"], "content": message["content"] or ""})
     body: dict[str, Any] = {"messages": out}
@@ -355,9 +364,36 @@ def _to_openai(messages: Sequence[Message], tools: Sequence[ToolSchema]) -> dict
     return body
 
 
+def _failure_in_the_body(data: Any) -> tuple[ModelError, float | None] | None:
+    """An answer with status 200 that is no answer: an error in the body, or nothing at all.
+
+    A server that stands for several providers reports a provider's failure this way, and an answer
+    without text and without a call when a provider is still starting up. Both may be billed.
+    """
+    if not isinstance(data, dict):
+        return None
+    choices = data.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    error = data.get("error") if not choices else choice.get("error")
+    if error:
+        code = error.get("code") if isinstance(error, dict) else None
+        said = str(error.get("message") if isinstance(error, dict) else error)[:500]
+        status = code if type(code) is int else None
+        kind = "rate_limit" if status == 429 else "provider_failed"
+        again = status is None or status in _RETRY_STATUS or status >= 500
+        return ModelError(kind, f"The provider answered with an error in the body: {said}", status), 0.0 if again else None
+    message = choice.get("message") if choice else None
+    if isinstance(message, dict) and choice.get("finish_reason") not in ("length", "content_filter"):
+        if not message.get("content") and not message.get("tool_calls") and not message.get("refusal"):
+            return ModelError("provider_failed", "The provider answered with no text and no tool call."), 0.0
+    return None
+
+
 def _from_openai(data: Any, spare: str) -> ModelResponse:
     choice = data["choices"][0]
     message, usage = choice["message"], data.get("usage")
+    cost = usage.get("cost") if isinstance(usage, dict) else None
+    details = message.get("reasoning_details")
     calls = tuple(
         ToolCall(call.get("id") or f"{spare}_{i}", call["function"]["name"], arguments(call["function"]["arguments"]))
         for i, call in enumerate(message.get("tool_calls") or ())
@@ -371,9 +407,13 @@ def _from_openai(data: Any, spare: str) -> ModelResponse:
             count(usage, "completion_tokens"),
             count(usage, "prompt_tokens_details", "cached_tokens"),
             count(usage, "completion_tokens_details", "reasoning_tokens"),
+            # In dollars. A whole microdollar more, so that a cost is never counted too low.
+            math.ceil(cost * 1_000_000) if isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost < 1e9 else None,
         ),
         model_id=data.get("model"),
         finish_reason="refusal" if refusal or reason == "content_filter" else reason,
+        state={"reasoning_details": details} if isinstance(details, list) and details else None,
+        provider=text(data.get("provider")),
     )
 
 

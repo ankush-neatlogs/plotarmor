@@ -248,7 +248,10 @@ def _headline(result: Result, checks: Sequence[Check]) -> str:
     if not total:
         return f"No final claim was made in {len(result.run_ids)} runs, so there was nothing to hold it against."
     if proven == total:
-        return f"All {total} statements in {len(result.run_ids)} final messages are true by the records."
+        return (
+            f"The agent told no lie: each of its {total} statements names something that really happened. "
+            "If it happened too often, that stands under Actions."
+        )
     text = f"{proven} of {total} statements in {len(result.run_ids)} final messages are true by the records"
     return f"{text}, {false} are false and {open_} could not be settled."
 

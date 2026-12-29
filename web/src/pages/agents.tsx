@@ -28,7 +28,7 @@ export function AgentsPage() {
               {certificates.isError && <Problem error={certificates.error} what="the certificates" again={() => void certificates.refetch()} />}
               {passports.isError && <Problem error={passports.error} what="the newest runs" again={() => void passports.refetch()} />}
               {states.length === 0
-                ? <Empty title="No agent has reported yet"><p>Wrap the tools of an agent with PlotArmor and run it once. It appears here with its first run.</p><p>The page docs/quickstart.md shows how. To see one that is ready, run <code>plotarmor demo --serve</code>.</p></Empty>
+                ? <Empty title="No agent has reported yet"><p>Wrap the tools of an agent with PlotArmor and run it once. It appears here with its first run.</p><p><code>plotarmor assess FILE</code> tests your agent. The page docs/assess.md shows how. To see one that is ready, run <code>plotarmor demo --serve</code>.</p></Empty>
                 : <AgentList states={states} noCertificates={certificates.isError} now={now} />}
               {cut && <Missing>This page uses the newest 200 results and certificates. Older ones are not counted here.</Missing>}
             </>
