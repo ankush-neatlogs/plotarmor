@@ -37,6 +37,20 @@ class ModelTest(unittest.TestCase):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
 
+    def test_batch_items_get_independent_claims(self) -> None:
+        store = MemoryActionStore()
+        actions = tuple(
+            ExternalAction(
+                "org-1", "project-1", "task-1", "create_tasks_batch",
+                {"customer_id": customer}, {"title": customer.lower()},
+            )
+            for customer in ("A", "B")
+        )
+        attempts = tuple(Attempt("run-1", f"call-{customer}", 0, 1_000, ()) for customer in ("A", "B"))
+        claims = store.claim_batch(actions, attempts, 0)
+        self.assertEqual([claim.outcome for claim in claims], [ClaimOutcome.RUN, ClaimOutcome.RUN])
+        self.assertEqual(len({claim.record.action_key for claim in claims}), 2)
+
     def test_no_second_effect_and_no_refusal_without_a_reason(self) -> None:
         for seed in range(COMMITTED):
             scenario = Scenario(seed)
