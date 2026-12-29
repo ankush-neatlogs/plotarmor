@@ -157,10 +157,13 @@ class JobTest(unittest.TestCase):
 
     def test_a_status_can_give_the_result(self) -> None:
         self.world.call()
-        parcel = {"parcel": "P-9", "weight": 3}
+        parcel = {"job": "J-1", "state": "queued", "parcel": "P-9", "weight": 3}
         self.world.job_status = lambda _: JobStatus(JobState.SUCCEEDED, "P-9", parcel)
         self.assertEqual(self.world.call("call-2"), parcel)
-        self.assertEqual(self.world.slots()[0].effect_id, "P-9")
+        slot = self.world.slots()[0]
+        self.assertEqual((slot.state, slot.confirmed_by, slot.effect_id), (ActionState.DONE, ConfirmedBy.JOB, "P-9"))
+        self.assertEqual(self.world.call("call-3"), parcel)
+        self.assertEqual(self.world.calls, 1)
 
     def test_what_the_system_does_not_know_proves_nothing(self) -> None:
         """The read-back decides, and "not there" counts only when the job must be over."""
@@ -326,6 +329,22 @@ class JobTest(unittest.TestCase):
 class JobEvidenceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.world = Warehouse()
+
+    def test_a_success_with_a_malformed_result_does_not_confirm_the_write(self) -> None:
+        w = self.world
+        w.tool = replace(PACK, read_back=None)
+        first = w.call()
+        w.job_status = lambda _: JobStatus(JobState.SUCCEEDED, "P-9", {"invalid": True})
+        with self.assertRaises(WriteRefused):
+            w.call("malformed")
+        self.assertEqual((w.last.decision, w.calls), (UNCERTAIN, 1))
+        slot = w.slots()[0]
+        self.assertIs(slot.state, ActionState.UNCERTAIN)
+        self.assertIsNone(slot.result)
+        self.assertIsNone(slot.effect_id)
+        w.job_status = lambda _: JobState.SUCCEEDED
+        self.assertEqual(w.call("later"), first)
+        self.assertEqual(w.calls, 1)
 
     def test_a_job_id_reused_for_another_order_cannot_free_the_first_slot(self) -> None:
         w = self.world
