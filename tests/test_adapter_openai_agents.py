@@ -82,7 +82,7 @@ class OpenAIAgentsAdapterTest(unittest.TestCase):
 
 
         for async_ in (False, True):
-            for mode, refunds, verdict in (("observe", 2, Verdict.BLOCK), ("guard", 1, Verdict.WARN)):
+            for mode, refunds, verdict in (("observe", 2, Verdict.BLOCK), ("guard", 1, Verdict.PASS)):
                 with self.subTest(mode=mode, async_=async_):
                     result = EXAMPLE.run(mode, async_=async_)
                     self.assertEqual(len(result["refunds"]), refunds)

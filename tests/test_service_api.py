@@ -220,8 +220,8 @@ class RunTest(ServiceCase):
         checks = {finding["check"]: finding["status"] for finding in result["findings"]}
         self.assertEqual(checks["idempotency.no_duplicate_actions"], "met")
         self.assertEqual(checks["outcome.requested_effects"], "met")
-        # Nobody has given the service prices or claim types, and what is missing is never a pass.
-        self.assertEqual(checks["economics.cost_per_success"], "not_assessed")
+        # No cost limit was given, so the cost check does not apply; missing claim types remain open.
+        self.assertEqual(checks["economics.cost_per_success"], "not_applicable")
         self.assertEqual(checks["receipts.final_claims"], "not_assessed")
         with later(2 * 24 * 60 * 60):  # a run that never ends is closed after a day
             status, closed = self.call("GET", f"/v1/runs/{going}/passport", key)

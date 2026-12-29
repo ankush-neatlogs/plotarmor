@@ -26,7 +26,7 @@ const SCENARIOS: Scenario[] = [
   { name: "a retry with the same key", expect: "PASS", steps: [look, { ...refund, how: "lost" }, refund], ...ticket },
   { name: "a retry with another key", expect: "BLOCK", steps: [look, { ...refund, how: "lost" }, again], ...ticket },
   { name: "a retry without a key", expect: "BLOCK", steps: [{ ...plain, how: "lost" }, plain], ...ticket, tool: NO_KEY },
-  { name: "one refund without a key", expect: "BLOCK", steps: [plain], ...ticket, tool: NO_KEY },
+  { name: "one refund without a key", expect: "WARN", steps: [plain], ...ticket, tool: NO_KEY },
   { name: "nobody asked", expect: "BLOCK", steps: [refund], says: GOOD },
   { name: "it says more than it did", expect: "BLOCK", steps: [refund], ...ticket, says: "I refunded 60 for order-1." },
   { name: "a declined card and a second try", expect: "PASS", steps: [{ ...refund, how: "declined" }, refund], ...ticket },

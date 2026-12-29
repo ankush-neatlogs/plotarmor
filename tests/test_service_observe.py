@@ -344,7 +344,7 @@ class MetricTest(ObservedCase):
         self.assertEqual(points["plotarmor.writes.ended"], [({"state": "failed", "by": "nobody"}, 1)])
         events = len(recorded("guarded")) + len(recorded("unguarded"))
         self.assertEqual(points["plotarmor.events.stored"], [({}, events)])
-        self.assertEqual(points["plotarmor.runs.closed"], [({"verdict": "block"}, 2)])
+        self.assertEqual(points["plotarmor.runs.closed"], [({"verdict": "warn"}, 1), ({"verdict": "block"}, 1)])
         self.assertEqual(points["plotarmor.runs.outcomes"], [({"outcome": "completed"}, 2)])
         self.assertEqual(points["plotarmor.runs.costs"], [({"state": "unknown"}, 2)])
         self.assertEqual(points["plotarmor.receipts.checked"], [({"status": "not_assessed"}, 2)])

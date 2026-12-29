@@ -98,11 +98,7 @@ Not known. This alone never gives a BLOCK
      -> If a tool has no login, no lists or no limit, say so where you wrap it:
         not_applicable={"auth": "It has no login."}, and "pagination" and "rate_limits"
         likewise.
-  -  Nobody can tell if it cost too much.
-     Nobody told PlotArmor what the model and the tools cost and what your limit is.
-     -> Report each model turn with run.usage("model", cost_usd=0.002), and give the price of a
-        tool call: armor.check(run, tool_cost_usd=0).
-     -> Set your limit: armor.check(run, max_cost_usd=0.05).
+  -  The cost check does not apply because no cost limit was set.
 
 Proven
   ok Everything in the agent's last message that needs proof is proven.
@@ -137,11 +133,7 @@ Not known. This alone never gives a BLOCK
      -> If a tool has no login, no lists or no limit, say so where you wrap it:
         not_applicable={"auth": "It has no login."}, and "pagination" and "rate_limits"
         likewise.
-  -  Nobody can tell if it cost too much.
-     Nobody told PlotArmor what the model and the tools cost and what your limit is.
-     -> Report each model turn with run.usage("model", cost_usd=0.002), and give the price of a
-        tool call: armor.check(run, tool_cost_usd=0).
-     -> Set your limit: armor.check(run, max_cost_usd=0.05).
+  -  The cost check does not apply because no cost limit was set.
 
 Proven
   ok Everything that was done was asked for.
@@ -155,7 +147,7 @@ Proven
   ok No call to lookup_customer and send_voucher failed without saying why.
 ```
 
-The second try got the answer of the first, so the agent goes on as if nothing had happened, and the customer has one voucher. WARN is honest here: the actions are right, but nobody told PlotArmor what the run cost. The lines with `->` lead to a PASS.
+The second try got the answer of the first, so the agent goes on as if nothing had happened, and the customer has one voucher. WARN is honest here: the actions are right. The cost check does not apply because no cost limit was set. The lines with `->` lead to a PASS.
 
 ## 5. Now a tool of your own
 
