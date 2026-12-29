@@ -642,7 +642,6 @@ class ActionStoreConformance:
                     if state is DONE:
                         by = rng.choice(list(ConfirmedBy))
                         more = {"effect_id": f"effect-{rng.randrange(8)}", "confirmed_by": by}
-<<<<<<< ours
                     if state is ACCEPTED:
                         more["job"] = AcceptedJob(f"job-{step}", Payload.of({"job_id": f"job-{step}"}))
                     if state is DONE:
