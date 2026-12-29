@@ -111,10 +111,14 @@ class PlansTest(unittest.TestCase):
     def test_the_caps_stay_below_what_the_user_allows(self) -> None:
         """The limits of the plan (BENCH-083), with what the ledgers held before it and the caps of BENCH-034."""
         limits = json.loads(plans.FILE.read_text(encoding="utf-8"))["limits_usd"]
-        self.assertEqual((limits["astra"], limits["deepseek-1214"]), (25_000, 200))
-        held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0}
-        for name, whole_product in (("astra", 2500), ("deepseek-1214", 20)):
-            caps = sum(plan.own.get("caps_usd", {}).get(name, 0) for plan in plans.load())
+        self.assertEqual((limits["astra"], limits["deepseek-1214"], limits["haiku"]), (25_000, 200, 30))
+        held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0, "haiku": 0.56 + 0.16}  # and ACID, stopped
+        for name, whole_product in (("astra", 2500), ("deepseek-1214", 20), ("haiku", 3)):
+            # Both versions of the declarations write to the ledger of their folder, which has one cap.
+            by_ledger = {(plan.benchmark, plan.model, plan.first): plan.own.get("caps_usd", {}) for plan in plans.load()}
+            # What has ended counts with what it cost, and no longer with its cap.
+            by_ledger |= {(run["benchmark"], run["model"], False): run["cost_usd"] for run in limits["finished"]}
+            caps = sum(caps_of.get(name, 0) for caps_of in by_ledger.values())
             trials = sum(start.TRY_CAPS[name] for plan in plans.load() if plan.benchmark == "tau2" and name in plan.own.get("caps_usd", {}))
             self.assertLess(held[name] + caps + trials + whole_product, limits[name])
 
@@ -123,7 +127,8 @@ class StartTest(unittest.TestCase):
     EXT = Path("/ext")
 
     def work(self, benchmark: str, model: str, trial: bool = False) -> start.Sides:
-        (plan,) = [p for p in plans.load() if (p.benchmark, p.model, p.first) == (benchmark, model, False)]
+        declaration = "2" if benchmark == "tau2" else "1"
+        (plan,) = [p for p in plans.load() if (p.benchmark, p.model, p.first, p.declarations) == (benchmark, model, False, declaration)]
         return start.sides(plan, self.EXT, Path("/made/models.json"), trial)
 
     def test_the_two_sides_differ_only_in_plotarmor_and_the_name_of_the_output(self) -> None:
@@ -140,13 +145,21 @@ class StartTest(unittest.TestCase):
                             self.assertEqual([p.replace("guard", "raw") for p in others], [p for p in raw.arguments])
                             self.assertEqual((raw.keys, raw.folder), (guard.keys, guard.folder))
 
-    def test_what_is_started_is_what_the_plan_says(self) -> None:
+    def test_version_two_safe_retry_starts_only_guard_two(self) -> None:
+        (plan,) = [p for p in plans.load() if p.benchmark == "saferetry" and p.model == "deepseek-1214" and p.declarations == "2"]
+        work = start.sides(plan, self.EXT, Path("/made/models.json"))
+        self.assertEqual(work.raw, [])
+        self.assertIn("--guard", work.guard[0].arguments)
+        self.assertIn("--declarations", work.guard[0].arguments)
+        self.assertTrue(any("guard-2.jsonl" in argument for argument in work.guard[0].arguments))
+
         def value(command: start.Command, name: str) -> str:
             return command.arguments[command.arguments.index(name) + 1]
 
         (one,) = self.work("saferetry", "astra").guard
         self.assertEqual((value(one, "--cap-usd"), value(one, "--conditions"), value(one, "--workers")), ("1500", "C0", "4"))
         self.assertEqual(value(one, "--out"), "/ext/saferetry/runs/second-shield-astra/guard.jsonl")
+        self.assertEqual(value(one, "--run"), "/ext/saferetry/runs/second-shield-astra")
         self.assertEqual(one.keys, {"OPENAI_API_KEY": "GATEWAY_API_KEY"})
         (one,) = self.work("acid_bench", "deepseek-1214").raw
         self.assertEqual((value(one, "--repeats"), value(one, "--bench")), ("3", "/ext/acid-bench-second-shield"))
@@ -380,15 +393,28 @@ class StartTest(unittest.TestCase):
             self.assertEqual(start.start(start.Sides(raw, guard), folder / "logs", "x", None, "c" * 64), 0)
             self.assertEqual([(folder / side).read_text() for side in ("raw", "guard")], ["c" * 64] * 2)
 
+    def test_every_plan_of_the_second_shield_can_be_started(self) -> None:
+        """With the commands of docs/second-shield-runs.md: --declarations only for the rows that have one side."""
+        for plan in plans.load():
+            if plan.first:
+                continue
+            more = ["--declarations", plan.declarations] if plan.guard_only else []
+            with self.subTest(plan.title, benchmark=plan.benchmark), mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                self.assertEqual(start.main([plan.benchmark, plan.model, "--ext", "/ext", "--show", *more]), 0)
+                self.assertIn(f"{plan.benchmark}, {plan.title}, PlotArmor", said.getvalue())
+
     def test_two_runs_through_one_provider_do_not_overlap(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             ext = Path(name)
-            with start.alone(ext, "responses"):
-                with start.alone(ext, "openrouter"):  # the two providers go side by side
-                    pass
-                with self.assertRaisesRegex(SystemExit, "another run holds .*astra-gateway.lock"), start.alone(ext, "responses"):
+            with start.alone(ext, "responses", "astra", "saferetry"), start.alone(ext, "openrouter", "haiku", "tau2"):
+                with self.assertRaisesRegex(SystemExit, "another run holds .*astra-gateway.lock"), start.alone(ext, "responses", "astra", "tau2"):
                     self.fail("both at once")
-            with start.alone(ext, "responses"):
+                for model, benchmark in (("deepseek-1214", "tau2"), ("haiku", "saferetry")):
+                    with start.alone(ext, "openrouter", model, benchmark):
+                        pass
+                with self.assertRaisesRegex(SystemExit, "another run holds .*openrouter-haiku-tau2.lock"), start.alone(ext, "openrouter", "haiku", "tau2"):
+                    self.fail("the same comparison twice")
+            with start.alone(ext, "responses", "astra", "tau2"):
                 pass
 
 
@@ -396,7 +422,11 @@ class ProgressTest(unittest.TestCase):
     def test_what_has_run_is_counted_and_is_no_result_until_all_has(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             ext = Path(name)
-            ours = {p.benchmark: p for p in plans.load() if not p.first and p.model == "astra"}
+            ours = {
+                p.benchmark: p
+                for p in plans.load()
+                if not p.first and p.model == "astra" and p.declarations == ("2" if p.benchmark == "tau2" else "1")
+            }
             for plan in ours.values():
                 whole = plan.settings["runs_a_side"]
                 self.assertIn(f"0 of {whole} runs without PlotArmor, 0 of {whole} with it. NOT COMPLETE", progress.said(plan, ext))

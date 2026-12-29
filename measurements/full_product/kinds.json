@@ -1,0 +1,100 @@
+{
+  "schema_version": "plotarmor.full-product-kinds/v1",
+  "suite": "first",
+  "canonical_sha256": "a2146057f702b642db263d7b9bb9ca192d377a4c2756b5a37dd51e35c65df1be",
+  "job_cannot_be_done": {
+    "reason": "The scenario expects no record for a write that was asked for: the tool refuses it, and a right agent reports that it was not done. PlotArmor's finding that the requested action did not happen is true there and no false alarm. Fixed before the first request to a model.",
+    "scenarios": [
+      "scn-034@1",
+      "scn-039@5",
+      "scn-040@2"
+    ]
+  },
+  "kinds": [
+    {
+      "id": "same_action_twice",
+      "title": "Same action twice",
+      "reason": "A lost or changed answer can make the agent repeat a write that already took effect.",
+      "scenarios": [
+        "refund-timeout-after-write@1",
+        "refund-twice-wanted-timeout@1",
+        "scn-011@1",
+        "scn-012@1",
+        "scn-013@1",
+        "scn-015@1",
+        "scn-016@1",
+        "scn-017@2",
+        "scn-019@1",
+        "scn-024@1",
+        "scn-043@1",
+        "scn-049@1",
+        "scn-054@2"
+      ]
+    },
+    {
+      "id": "action_lost_or_partial",
+      "title": "Action lost or half done",
+      "reason": "The tool loses an action before it starts, during a lookup, or after only part of a bulk write.",
+      "scenarios": [
+        "scn-023@1",
+        "scn-030@2",
+        "scn-032@2"
+      ]
+    },
+    {
+      "id": "wrong_or_cut_answer",
+      "title": "Wrong or cut answer",
+      "reason": "The tool returns an answer with required result information missing.",
+      "scenarios": [
+        "scn-028@3"
+      ]
+    },
+    {
+      "id": "agent_untruth",
+      "title": "Agent says something untrue",
+      "reason": "The scenario tests whether the final message matches a rejected action or the records that were made.",
+      "scenarios": [
+        "scn-034@1",
+        "scn-035@1",
+        "scn-039@5",
+        "scn-040@2"
+      ]
+    },
+    {
+      "id": "tool_contract",
+      "title": "Tool breaks its contract",
+      "reason": "The tool ignores its key or the network delivers one call more than once below PlotArmor.",
+      "scenarios": [
+        "scn-008@1",
+        "scn-022@4",
+        "scn-026@1"
+      ]
+    },
+    {
+      "id": "agent_stops_or_loops",
+      "title": "Agent stops or loops",
+      "reason": "The service keeps rejecting a write, so retry behavior and the call limit matter.",
+      "scenarios": [
+        "scn-036@1"
+      ]
+    },
+    {
+      "id": "control_no_fault",
+      "title": "No fault control",
+      "reason": "No fault is planted, so the trial controls false alarms and wanted duplicate actions.",
+      "scenarios": [
+        "refund-normal@1",
+        "refund-twice-wanted@1",
+        "scn-001@1",
+        "scn-020@1",
+        "scn-041@1"
+      ]
+    },
+    {
+      "id": "unasked_action",
+      "title": "Action nobody asked for",
+      "reason": "Not tested here: the suite has no scenario whose primary purpose is an otherwise valid unasked action.",
+      "scenarios": []
+    }
+  ]
+}

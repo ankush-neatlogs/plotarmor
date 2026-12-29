@@ -106,6 +106,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(body["reasoning"], {"effort": "none"})
         self.assertEqual([record["kind"] for record in self.spent()], ["reserve", "settle"])
         self.assertAlmostEqual(self.spent()[1]["usd"], (1000 * 0.15 + 100 * 0.6) / 1e6)
+        self.assertTrue((self.out.parent / ".plotarmor-budget.json").is_file())
 
     def test_what_a_record_says_about_the_model_is_what_was_sent(self) -> None:
         self.run_with({})
@@ -165,7 +166,13 @@ class GateTest(unittest.TestCase):
         self.assertEqual((settled["known"], settled["usd"]), (False, reserved["usd"]))
 
     def test_what_cannot_start_says_why(self) -> None:
-        for model, says in (("haiku", "explicit release"), ("astra", "through the bridge"), ("about", "no model"), ("x", "no model")):
+        known = json.loads(gate.MODELS.read_text(encoding="utf-8"))
+        known["opus"] = {**known["haiku"], "model": "anthropic/claude-opus-5.6"}  # only Haiku is released
+        models = self.out.parent.parent / "models.json"
+        models.write_text(json.dumps(known), encoding="utf-8")
+        with mock.patch.object(gate, "MODELS", models), self.assertRaisesRegex(SystemExit, "explicit release"):
+            self.run_with({}, model="opus")
+        for model, says in (("astra", "through the bridge"), ("about", "no model"), ("x", "no model")):
             with self.subTest(model=model), self.assertRaisesRegex(SystemExit, says):
                 self.run_with({}, model=model)
         with self.assertRaisesRegex(SystemExit, "outside"):

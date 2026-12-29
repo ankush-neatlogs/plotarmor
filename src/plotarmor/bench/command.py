@@ -20,7 +20,6 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import sys
 import tempfile
 import time
@@ -85,11 +84,14 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument("--agents", default="all", help="scripted habits by name, or all. Default: %(default)s")
     one.add_argument("--repeats", type=int, default=5, help="trials for each scenario, agent and subject. A gate needs 5. Default: %(default)s")
     one.add_argument("--jobs", type=int, default=4, help="trials at a time. 1 gives the cleanest times. Default: %(default)s")
+    one.add_argument("--deadline-s", type=float, default=30.0, help="how long the agent may take for one trial, in seconds. Default: %(default)g")
     one.add_argument("--out", metavar="DIR", help="a new or empty directory for the report. Default: a new temporary one")
     one.add_argument("--continue", dest="go_on", metavar="DIR", help="go on in the directory of an earlier run: only what has not ended there is run")
     one.add_argument("--first", type=int, metavar="N", help="only the first N scenarios of the suite, for a small first step")
     one.add_argument("--scenarios", metavar="DIR", default=str(ROOT), help="default: the scenarios of this checkout")
     one.add_argument("--json", action="store_true", help="print report.json instead of the table")
+    one.add_argument("--base", metavar="SHA", help="PR review base revision for the result export")
+    one.add_argument("--head", metavar="SHA", help="PR review head revision for the result export")
     live = one.add_argument_group("a real model in place of the scripted agents (costs money)")
     live.add_argument("--model", help="the model to run the support agent on")
     live.add_argument("--model-api", choices=("anthropic", "openai", "responses"), help="the API that the model speaks")
@@ -106,6 +108,7 @@ def _parser() -> argparse.ArgumentParser:
     live.add_argument("--prices", metavar="FILE", help="a price table that lists the model. Required with --model")
     live.add_argument("--max-output-tokens", type=int, help="the output limit of each request. Default: 4096, or the model's most from the price file where the server keeps to no limit")
     live.add_argument("--replay-models", metavar="DIR", help="run again from the model recordings of this earlier run, at no cost")
+    live.add_argument("--rehearsal", action="store_true", help="a scripted provider answers at --model-url, not a model. Every output says so")
     one.set_defaults(handler=_run)
 
     again = commands.add_parser("report", help="build the report files of a stored run again")
@@ -144,6 +147,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace) -> int:
+    if (args.base is None) != (args.head is None):
+        raise Refused("--base and --head must be given together")
     registry = Registry(args.scenarios)
     entries = registry.suite(args.suite)
     if not entries:
@@ -159,6 +164,10 @@ def _run(args: argparse.Namespace) -> int:
         raise Refused(f"{error}. Subjects: raw, observe, guard, full.") from None
     if args.model and args.replay_models:
         raise Refused("Give --model for a live run or --replay-models for a recorded one, not both.")
+    if args.rehearsal and not args.model:
+        raise Refused("--rehearsal is for a run with --model and --model-url.")
+    if not args.deadline_s >= 0.001:
+        raise Refused("--deadline-s must be more than zero.")
     if args.out and args.go_on:
         raise Refused("Give --out for a new run or --continue for an earlier one, not both.")
     out = Path(args.go_on) if args.go_on else None
@@ -181,8 +190,9 @@ def _run(args: argparse.Namespace) -> int:
     if args.model:
         jobs = min(args.jobs, MOST_JOBS_WITH_A_MODEL)
         build, prices, model, _ = _live(args)
-        numbers_from = "model"
-        if frozen["problem"]:
+        numbers_from = "rehearsal" if args.rehearsal else "model"
+        # A rehearsal measures no model, so it may run before the freeze. Its manifest says how it stands.
+        if frozen["problem"] and not args.rehearsal:
             raise Refused(f"{frozen['problem']} Nothing was sent.")
     elif args.replay_models:
         agents, prices, model = _recorded(Path(args.replay_models))
@@ -191,7 +201,8 @@ def _run(args: argparse.Namespace) -> int:
         agents, jobs = _scripted(args.agents), args.jobs
     if earlier:
         kinds = {record["agent_kind"] for record in earlier}
-        if kinds != {"model" if args.model else "replay" if args.replay_models else "scripted"} or {record["suite"] for record in earlier} != {args.suite}:
+        kind = ("rehearsal" if args.rehearsal else "model") if args.model else "replay" if args.replay_models else "scripted"
+        if kinds != {kind} or {record["suite"] for record in earlier} != {args.suite}:
             raise Refused(f"{out} holds a run of another kind or another suite. Continue it with the options it was started with.")
 
     if args.model:
@@ -203,7 +214,7 @@ def _run(args: argparse.Namespace) -> int:
         spent_so_far = int(spent.get("spent_microusd", 0)) + int(spent.get("held_microusd", 0))
         ended = {(r["scenario"], r["repeat"], r["subject"]) for r in earlier if not r["superseded"] and r["valid"]}
         trials = sum(1 for e in entries for repeat in range(1, args.repeats + 1) for subject in subjects if (e.key, repeat, subject.value) not in ended)
-        guess = estimate.estimate(entries, trials, prices, args.model, [r for r in earlier if r["agent_kind"] == "model"])
+        guess = estimate.estimate(entries, trials, prices, args.model, [r for r in earlier if r["agent_kind"] in ("model", "rehearsal")])
         print(estimate.text(guess, cap, spent_so_far), flush=True)
         if args.estimate:
             return 0
@@ -213,7 +224,7 @@ def _run(args: argparse.Namespace) -> int:
         budget = Budget(cap, prices, path if args.budget else out / "budget.json")
         agents = build(budget)
     try:
-        plan = Plan(args.suite, entries, agents, subjects, args.repeats, prices, jobs=jobs)
+        plan = Plan(args.suite, entries, agents, subjects, args.repeats, prices, round(args.deadline_s * 1000), jobs)
     except ValueError as error:
         raise Refused(str(error)) from None
 
@@ -258,6 +269,7 @@ def _run(args: argparse.Namespace) -> int:
         "freeze": frozen,
         "cap": None if budget is None else budget.to_dict(),
         "stopped": stopped[0] if stopped else None,
+        "review": {"base": args.base, "head": args.head} if args.base is not None or args.head is not None else None,
         "duration_ms": round((time.perf_counter() - started) * 1000),
     }
     environment = {"product": f"plotarmor {__version__}", "python": platform.python_version(), "hardware_class": hardware_class(), "platform": platform.platform()}
@@ -269,6 +281,9 @@ def _run(args: argparse.Namespace) -> int:
 
 def _show(out: Path, as_json: bool) -> int:
     built = report.build(out)
+    from plotarmor.result_export import benchmark_results
+
+    benchmark_results(out)
     if as_json:
         print(json.dumps(built, indent=2, sort_keys=True))
     else:
@@ -349,8 +364,8 @@ def _live(args: argparse.Namespace) -> tuple[Any, PriceTable, dict[str, Any], in
     def build(budget: Budget) -> tuple[AgentSpec, ...]:
         agent = AgentSpec(
             "support-agent",
-            f"Support agent on {args.model}",
-            "model",
+            f"Support agent on a scripted provider in place of {args.model}" if args.rehearsal else f"Support agent on {args.model}",
+            "rehearsal" if args.rehearsal else "model",
             lambda _, directory: live_agent(settings, budget, directory, max_output_tokens=output, provider=args.provider),
             how,
         )
@@ -376,19 +391,18 @@ def _live(args: argparse.Namespace) -> tuple[Any, PriceTable, dict[str, Any], in
 def _recorded(earlier: Path) -> tuple[tuple[AgentSpec, ...], PriceTable | None, dict[str, Any] | None]:
     """The same trials as an earlier run with a model, answered from its recordings."""
     manifest = _manifest(earlier)
-    if manifest["numbers_from"] == "scripted":
-        raise Refused(f"{earlier} is a run with scripted agents. It has no model recordings to replay.")
+    if manifest["numbers_from"] in ("scripted", "rehearsal"):
+        raise Refused(f"{earlier} is a run without a model. It has no model recordings to replay.")
     first = next((path for path in sorted(earlier.glob("trials/**/manifest.json"))), None)
     prices = None if first is None else json.loads(first.read_text(encoding="utf-8"))["prices"]
 
     def build(scenario: Any, directory: Path) -> Any:
-        recording = earlier / directory.relative_to(directory.parents[4]) / RECORDING
-        if not recording.is_file():
-            raise Refused(f"{recording} is missing: the earlier run has no recording for this trial.")
-        shutil.copyfile(recording, directory / RECORDING)  # so that the new bundle replays by itself
+        # The runner put the recording of the same trial here. It stays, so that the new bundle replays by itself.
+        if not (directory / RECORDING).is_file():
+            raise Refused(f"The earlier run in {earlier} has no recording for this trial.")
         return replayed_agent(directory / RECORDING)
 
-    agents = tuple(AgentSpec(a["name"], a["title"], "replay", build, {"recorded_in": str(earlier)}) for a in manifest["agents"])
+    agents = tuple(AgentSpec(a["name"], a["title"], "replay", build, {"recorded_in": str(earlier)}, earlier) for a in manifest["agents"])
     return agents, None if prices is None else PriceTable.from_dict(prices), manifest["model"]
 
 

@@ -55,6 +55,9 @@ class ToolTest:
 
     `all_items` takes the arguments of an example and returns all items of the list, in order.
 
+    `key_lasts_ms` is the key lifetime from the first call. The test waits only for the time that remains.
+    If the clock misses the deadline, the check stays open.
+
     `now_ms` and `wait_ms` are the clock of a sandbox that has its own.
 
     `max_effects` stops the test before a call that could write more than that.
@@ -70,6 +73,7 @@ class ToolTest:
     rate_limited: Callable[..., Any] | None = None
     slow: Callable[..., Any] | None = None
     all_items: Callable[[Arguments], Sequence[Any]] | None = None
+    key_lasts_ms: int | None = None
     now_ms: Callable[[], int] | None = None
     wait_ms: Callable[[int], None] | None = None
     max_effects: int = 10

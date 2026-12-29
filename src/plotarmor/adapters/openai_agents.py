@@ -67,7 +67,7 @@ def _wrap_tool(armor: Armor, tool: Any, settings: dict[str, Any], function_tool:
             f"{getattr(tool, 'name', tool)!r} is not a function tool made with function_tool. "
             "Wrap its Python function, or make the tool with function_tool"
         ) from exc
-    wrapped = armor.tool(original, **settings)
+    wrapped = armor.tool(original, **{"name": tool.name, **settings})
     options: dict[str, Any] = {
         "name_override": tool.name,
         "description_override": tool.description,

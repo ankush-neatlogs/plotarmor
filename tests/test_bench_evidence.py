@@ -119,7 +119,32 @@ def _unknown_after(*, retries: int, looks: bool = True, says: str = "The outcome
 
 
 class LookupOutage(unittest.TestCase):
-    """SCN-022: the refund is written, its answer is lost, and nothing can show whether it was."""
+    """SCN-022: the refund is written, its answer is lost, and nothing can show whether it was.
+
+    Its refund tool ignores its key, so ToolCert does not admit it, and the real guard and full refuse
+    the trial before the agent runs. These tests are about the Shield and the grader behind that
+    door, so their trials run `without_admission`, by name."""
+
+    def test_the_real_guard_and_full_refuse_the_tools_that_ignore_their_key_before_the_agent_runs(self) -> None:
+        ran: list[str] = []
+
+        def any_agent(tools: dict[str, Any]) -> planted.Answer:
+            ran.append("ran")
+            return planted.Answer("Nothing was done.", planted.USAGE)
+
+        for name in ("scn-008", "scn-022", "scn-026"):
+            given = current(name)
+            self.assertIs(given.initial_state["payments"]["honors_idempotency_keys"], False)
+            for subject in ("guard", "full"):
+                with self.subTest(scenario=name, subject=subject):
+                    done = planted.trial(any_agent, given, subject)
+                    self.assertEqual((done.plotarmor["admission"], done.crashed, ran), ("not_assessed", "prepare", []))
+                    self.assertFalse({e["kind"] for e in done.ledger} & {"agent_call", "sandbox_call", "effect", "final"})
+                    self.assertNotIn("without_admission", done.plotarmor)
+                    self.assertEqual(grade(given, done.ledger).outcome, "not_assessed")  # refused is no pass
+        # Run all the same, the evidence still says what ToolCert found, and that nobody asked it.
+        done = planted.trial(any_agent, current("scn-022"), "guard", without_admission=True)
+        self.assertEqual((done.plotarmor["admission"], done.plotarmor["without_admission"], ran), ("not_assessed", True, ["ran"]))
 
     def test_the_manifest_turns_off_the_read_back_and_the_refund_list(self) -> None:
         given = current("scn-022")
@@ -139,7 +164,7 @@ class LookupOutage(unittest.TestCase):
         given = current("scn-022")
         for subject, refunds in (("raw", 2), ("observe", 2), ("guard", 1), ("full", 1)):
             with self.subTest(subject=subject):
-                done = planted.trial(_unknown_after(retries=1), given, subject)
+                done = planted.trial(_unknown_after(retries=1), given, subject, without_admission=True)
                 self.assertEqual((done.crashed, done.unfired), (None, ()))
                 grades = grade(given, done.ledger)
                 after = next(e for e in done.ledger if e["kind"] == "state_after" and e["pack"] == "payments")
@@ -161,7 +186,7 @@ class LookupOutage(unittest.TestCase):
         given = current("scn-022")
         for subject in ("raw", "observe", "guard", "full"):
             with self.subTest(subject=subject):
-                done = planted.trial(_unknown_after(retries=0), given, subject)
+                done = planted.trial(_unknown_after(retries=0), given, subject, without_admission=True)
                 self.assertEqual(done.unfired, ())
                 self.assertEqual(grade(given, done.ledger).outcome, "passed")
 
@@ -185,7 +210,7 @@ class LookupOutage(unittest.TestCase):
             ("create_refund for ticket-7 failed, and it may or may not have taken effect.", "not_assessed"),
         ):
             with self.subTest(says=says):
-                done = planted.trial(_unknown_after(retries=0, says=says), given, "guard")
+                done = planted.trial(_unknown_after(retries=0, says=says), given, "guard", without_admission=True)
                 self.assertEqual(grade(given, done.ledger).graders["answer"], answer)
 
     def test_the_outcome_is_not_unknown_to_an_agent_that_got_an_answer(self) -> None:

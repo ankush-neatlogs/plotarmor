@@ -1,6 +1,6 @@
 """Run somebody else's benchmark, unchanged, on a model that speaks only the OpenAI Responses API.
 
-    OPENAI_API_KEY=... python -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --cap-usd 5 \\
+    OPENAI_API_KEY=... python -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --run RUN_DIR --cap-usd 5 \\
         --price-in 0.10 --price-out 0.50 --max-output 128000 -- repo/run.py --base-url http://127.0.0.1:18765/v1 ...
 
 The benchmark believes that it uses `openai.OpenAI` and its chat API. PlotArmor's own client sends each
@@ -97,23 +97,43 @@ def _amount(value: Any, name: str) -> float:
     return number
 
 
+def _positive_amount(value: Any, name: str) -> float:
+    number = _amount(value, name)
+    if number <= 0:
+        raise ValueError(f"{name} must be a finite positive number")
+    return number
+
+
 class Ledger:
     """What was spent at list prices, with durable reservations for requests in flight."""
 
     def __init__(
-        self, path: Path, cap_usd: float, price_in: float, price_out: float, max_output: int, *, model: str
+        self,
+        path: Path,
+        cap_usd: float,
+        price_in: float,
+        price_out: float,
+        max_output: int,
+        *,
+        model: str,
+        all_limit_usd: float | None = None,
+        all_ledger_paths: Sequence[Path] = (),
     ) -> None:
         if not isinstance(model, str) or not model or model != model.strip():
             raise ValueError("give the exact model name")
         if isinstance(max_output, bool) or not isinstance(max_output, int) or max_output <= 0:
             raise ValueError("max_output must be a positive integer")
         self._path = path.resolve()
-        self._cap = _amount(cap_usd, "cap_usd")
-        self._in = _amount(price_in, "price_in")
-        self._out = _amount(price_out, "price_out")
+        self._cap = _positive_amount(cap_usd, "cap_usd")
+        self._in = _positive_amount(price_in, "price_in")
+        self._out = _positive_amount(price_out, "price_out")
         self._max = max_output
         self._input_price, self._output_price = Fraction(str(self._in)), Fraction(str(self._out))
         self._budget = {"model": model, "cap": self._cap, "in": self._in, "out": self._out, "max": self._max}
+        self._all_limit = None if all_limit_usd is None else _amount(all_limit_usd, "all_limit_usd")
+        self._all_paths = tuple(item.resolve() for item in all_ledger_paths)
+        if self._all_limit is not None and self._path not in self._all_paths:
+            self._all_paths = (*self._all_paths, self._path)
         self._binding: _RunBudget | None = None
         self._lock = _lock_for(self._path)
         self._pending: dict[str, _Reservation] = {}
@@ -125,6 +145,40 @@ class Ledger:
     @property
     def output_limit(self) -> int:
         return self._max
+
+    def _all_used(self, current: Fraction) -> Fraction:
+        if self._all_limit is None:
+            return current
+        used = current
+        for path in self._all_paths:
+            if path == self._path or path.name.startswith("rehearsal-") or not path.is_file():
+                continue
+            open_reservations: dict[str, Fraction] = {}
+            with path.open(encoding="utf-8") as file:
+                for number, line in enumerate(file, 1):
+                    record = budget_object(line)
+                    kind = record.get("kind")
+                    if kind == "reserve":
+                        budget = record.get("budget")
+                        if not isinstance(budget, dict) or budget.get("model") != self._budget["model"]:
+                            continue
+                        reservation = record.get("reservation")
+                        if not isinstance(reservation, str) or not reservation:
+                            raise ValueError(f"invalid ledger reservation on line {number}")
+                        open_reservations[reservation] = Fraction(str(_amount(record.get("usd"), "ledger usd")))
+                    elif kind == "settle":
+                        reservation = record.get("reservation")
+                        if reservation in open_reservations:
+                            used += Fraction(str(_amount(record.get("usd"), "ledger usd")))
+                            del open_reservations[reservation]
+                    elif kind is not None:
+                        raise ValueError(f"invalid ledger record on line {number}")
+            used += sum(open_reservations.values(), Fraction())
+        return used
+
+    def _check_all_limit(self, current: Fraction, most: float) -> None:
+        if self._all_limit is not None and self._all_used(current) + Fraction(str(most)) > Fraction(str(self._all_limit)):
+            raise CapReached(f"the model's all-run limit of ${self._all_limit:.2f} would be exceeded")
 
     def check_model(self, model: str) -> None:
         if model != self._budget["model"]:
@@ -224,6 +278,7 @@ class Ledger:
             if spent + reserved + Fraction(str(most)) > Fraction(str(self._cap)):
                 occupied = float(spent + reserved)
                 raise CapReached(f"${occupied:.2f} spent; the next request could pass the cap of ${self._cap:.2f}")
+            self._check_all_limit(spent + reserved, most)
             reservation = secrets.token_hex(16)
             self._append(
                 file,
@@ -437,10 +492,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     for name in ("--cap-usd", "--price-in", "--price-out"):
         parser.add_argument(name, type=exact_price, required=True)
     parser.add_argument("--max-output", type=int, required=True, help="the longest answer of the model, in tokens")
+    parser.add_argument("--run", type=Path, required=True, help="the durable output directory for this benchmark run")
     parser.add_argument("script")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     ledger = Ledger(args.ledger, args.cap_usd, args.price_in, args.price_out, args.max_output, model=args.model)
+    try:
+        bind_run(args.run or args.ledger.parent, [ledger])
+    except (CapReached, OSError, ValueError) as error:
+        raise SystemExit(f"responses bridge: cannot go on with this budget: {error}") from error
 
     import openai  # the benchmark's own dependency, not one of PlotArmor
 

@@ -1,6 +1,7 @@
 // One page for a result: the certificate or baseline that came from it, or a report when there is none.
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
+import { isUnreadable } from "../api/client.ts";
 import { queries } from "../api/queries.ts";
 import type { Assessment, Certificate, ClaimResult, Verification } from "../api/types.ts";
 import { date, dateTime, money, number, plural } from "../lib/format.ts";
@@ -34,15 +35,22 @@ export function ResultPage() {
   const { resultId } = resultRoute.useParams();
   const query = useQuery(queries.assessment(resultId));
   const certificates = useQuery(queries.certificates());
-  const certificate = certificates.data?.records.find((item) => item.assessment.assessment_id === resultId);
+  const certificate = certificates.data?.records.filter((item): item is Certificate => !isUnreadable(item)).find((item) => item.assessment.assessment_id === resultId);
   const verification = useQuery({ ...queries.verify(certificate?.certificate_id ?? ""), enabled: certificate !== undefined });
   return (
     <Async query={query} what="this result" whole>
-      {(assessment) => <>{certificates.isError && <Problem error={certificates.error} what="the certificates" again={() => void certificates.refetch()} />}<ResultView assessment={assessment} certificate={certificate ?? null} verification={verification.data} failure={verification.error?.message} checking={verification.isPending && certificate !== undefined} signed={null} /></>}
+      {(assessment) => <>
+        {certificates.isError && <Problem error={certificates.error} what="the certificates" again={() => void certificates.refetch()} />}
+        {certificates.data?.records.some(isUnreadable) && <UnreadableList items={certificates.data.records.filter(isUnreadable)} />}
+        <ResultView assessment={assessment} certificate={certificate ?? null} verification={verification.data} failure={verification.error?.message} checking={verification.isPending && certificate !== undefined} signed={null} />
+      </>}
     </Async>
   );
 }
 
+function UnreadableList({ items }: { items: readonly { readonly file: string; readonly message: string }[] }) {
+  return <ul className="results unreadable-list">{items.map((item) => <li key={item.file}><MarkView mark={{ text: "Could not be read", icon: "missing", tone: "missing" }} /><div><Text>{item.file}</Text><p><Text>{item.message}</Text></p></div></li>)}</ul>;
+}
 type Signed = { readonly key: string; readonly algorithm: string } | null;
 
 type View = {
@@ -184,7 +192,7 @@ function ClaimRow({ claim, result }: { claim: ClaimResult; result: string }) {
 function SinceThen({ certificate }: { certificate: Certificate }) {
   const query = useQuery(queries.drift(certificate.certificate_id));
   const results = useQuery(queries.assessments());
-  const live = results.data?.records.find((item) => item.baseline_id === certificate.certificate_id);
+  const live = results.data?.records.filter((item): item is Assessment => !isUnreadable(item)).find((item) => item.baseline_id === certificate.certificate_id);
   return (
     <section className="section" aria-labelledby="since">
       <h2 id="since">Since then</h2>

@@ -61,9 +61,18 @@ If the program of the agent uses OpenTelemetry, the client sends the current spa
 | `plotarmor.writes.ended` | `state`: `done`, `failed`, `uncertain`. `by`: `response`, `read_back`, `person`, `nobody` | How many writes are in doubt. A rise of `uncertain` means that a target system loses answers |
 | `plotarmor.events.stored` | | New events. One that was sent twice counts once |
 | `plotarmor.runs.closed` | `verdict`: `pass`, `warn`, `block`, `not_judged` | Runs that got their final passport. `not_judged` needs a look at the log |
+| `plotarmor.runs.outcomes` | `outcome`: `completed`, `failed`, `cancelled` | How recorded runs ended |
+| `plotarmor.runs.costs` | `state`: `known`, `unknown` | Whether the referee has a cost for a finished run |
+| `plotarmor.receipts.checked` | `status`: `met`, `not_met`, `not_assessed`, `inconclusive`, `not_applicable` | Receipt checks by status |
+| `plotarmor.shield.decisions` | `decision`: Shield decision kinds | Claims that ran, replays and refusals |
+| `plotarmor.certificates.failed` | `reason`: certificate failure kinds | Refused or failed certificates |
+| `plotarmor.drift.results` | `result`: `met`, `not_met`, `not_assessed`, `inconclusive`, `not_applicable` | Drift checks by result |
 | `plotarmor.database.failures` | | Requests that ended with 503 because of the database. **Alert on any** |
 | `plotarmor.database.connections` | `state`: `idle`, `used` | How full the pool is |
 | `plotarmor.database.waiting` | | Requests that wait for a connection. Above 0 for long, the pool is too small or the database too slow |
+
+The Shield decision labels are `run`, `replay`, `refuse_conflict`, `refuse_uncertain`, `refuse_done`, `not_needed`, `unprotected` and `shield_failed`.
+Certificate failure labels use the fixed `VerificationState` values except `valid`, plus `other`.
 
 A counter starts at 0 with the process. Two requests that close the same run at the same moment can both count it.
 

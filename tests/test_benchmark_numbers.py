@@ -189,6 +189,13 @@ class LedgerTest(unittest.TestCase):
             path.write_text("{}\n")
             self.assertIn("not assessed", ledgers.requests([path]))
 
+    def test_open_reservations_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "ledger.jsonl")
+            path.write_text(json.dumps({"at": 0.0, "kind": "reserve", "reservation": "open", "usd": 2.5}) + "\n")
+            found = ledgers.summary(path)
+        self.assertEqual((found["open_reservations"], found["reserved_usd"]), (1, 2.5))
+
     def test_a_failed_request_is_held_and_not_spent(self) -> None:
         def reserve(name: str) -> dict[str, Any]:
             return {"at": 0.0, "kind": "reserve", "reservation": name, "usd": 5.0}

@@ -58,6 +58,7 @@ class ObservedCase(ServiceCase):
         self.tracers = TracerProvider()
         self.tracers.add_span_processor(SimpleSpanProcessor(self.spans))
         telemetry = Telemetry(self.tracers, MeterProvider(metric_readers=[self.reader]))
+        self.telemetry = telemetry
         self.addCleanup(telemetry.close)
         self.url = self.serve(create_app(self.pool, telemetry=telemetry))
         self.stream = io.StringIO()
@@ -307,6 +308,10 @@ class SpanTest(ObservedCase):
 
 
 class MetricTest(ObservedCase):
+    def test_metric_labels_use_fixed_values(self) -> None:
+        self.telemetry.count("plotarmor.certificates.failed", 1, reason=SECRET)
+        self.assertEqual(self.points()["plotarmor.certificates.failed"], [({"reason": "other"}, 1)])
+
     def test_metrics_count_the_work_and_name_no_tenant(self) -> None:
         store = HttpActionStore(self.client(timeout=10))
         first = store.claim(action(), attempt(), NOW).record
@@ -323,6 +328,13 @@ class MetricTest(ObservedCase):
         events = len(recorded("guarded")) + len(recorded("unguarded"))
         self.assertEqual(points["plotarmor.events.stored"], [({}, events)])
         self.assertEqual(points["plotarmor.runs.closed"], [({"verdict": "block"}, 2)])
+        self.assertEqual(points["plotarmor.runs.outcomes"], [({"outcome": "completed"}, 2)])
+        self.assertEqual(points["plotarmor.runs.costs"], [({"state": "unknown"}, 2)])
+        self.assertEqual(points["plotarmor.receipts.checked"], [({"status": "not_assessed"}, 2)])
+        self.assertEqual(
+            points["plotarmor.shield.decisions"],
+            [({"decision": "run"}, 1), ({"decision": "replay"}, 1)],
+        )
         self.assertEqual(points["plotarmor.database.waiting"], [({}, 0)])
         self.assertEqual({labels["state"] for labels, _ in points["plotarmor.database.connections"]}, {"idle", "used"})
         requests = {tuple(labels.values()): count for labels, count in points["http.server.request.duration"]}

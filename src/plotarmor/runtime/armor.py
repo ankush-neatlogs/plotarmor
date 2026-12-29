@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import atexit
 import functools
 import inspect
@@ -44,6 +45,7 @@ logger = logging.getLogger("plotarmor")
 T = TypeVar("T")
 F = TypeVar("F", bound=Callable[..., Any])
 StorePath = str | os.PathLike[str]
+DEFAULT_PROJECT = "default"
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +73,7 @@ class Armor:
         events: EventStore | StorePath | None = None,
         actions: ActionStore | StorePath | None = None,
         organization: str = "local",
-        project: str = "default",
+        project: str = DEFAULT_PROJECT,
         mode: Mode | str = Mode.OBSERVE,
         plane: Plane | str = Plane.PRODUCTION,
         synthetic: bool = False,
@@ -354,10 +356,22 @@ class Armor:
             tools, _ = run._read_backs() if waiting else ({}, None)
             later = [n for n in waiting if n in tools and inspect.iscoroutinefunction(tools[n].read_back)]
             if later and not run._was_read_async(recorded, later):
-                raise RuntimeError(
-                    f"{', '.join(map(str, later))}: read_back is async. "
-                    "Use `await run.aread_effects()` before armor.check(run)"
-                )
+                if run._read_async:
+                    try:
+                        asyncio.get_running_loop()
+                    except RuntimeError:
+                        asyncio.run(run.aread_effects())
+                    else:
+                        raise RuntimeError(
+                            f"{', '.join(map(str, later))}: read_back is async. "
+                            "Use `await run.aread_effects()` before armor.check(run)"
+                        )
+
+                else:
+                    raise RuntimeError(
+                        f"{', '.join(map(str, later))}: read_back is async. "
+                        "Use `await run.aread_effects()` before armor.check(run)"
+                    )
             if waiting:
                 run.read_effects()
         events = self.read(run_id)

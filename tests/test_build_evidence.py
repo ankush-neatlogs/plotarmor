@@ -12,6 +12,7 @@ from typing import Any
 from plotarmor import certificate as c
 from plotarmor import chaosbench, passport, receipts, stability
 from plotarmor import schema as s
+from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.certificate.policy import Policy
 from plotarmor.contract import Request, Status, Verdict
 from plotarmor.economics import summarize
@@ -24,7 +25,7 @@ from plotarmor.schema.results import link, named
 from plotarmor.toolcert import Policy as ToolPolicy
 from plotarmor.toolcert import ToolCertResult, ToolTest, certify
 
-ORG, PROJECT = "local", "trials"
+ORG = ORGANIZATION
 AGENT = AgentVersion("refund-agent", "1.0")
 ORDER = {"order_id": "order-1", "amount_minor": 5000, "currency": "USD"}
 OTHER_ORDER = {**ORDER, "order_id": "order-2"}

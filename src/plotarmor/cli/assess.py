@@ -21,9 +21,16 @@ from typing import Any, Protocol
 from plotarmor import certificate, chaosbench, passport, receipts, stability
 from plotarmor.agents import Trial, run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.bench.sandbox_tools import sandbox_tests
 from plotarmor.cli.demo import ReferenceAgent, command, refund_scenario
-from plotarmor.cli.records import DirectoryEvents, DirectoryEvidence, DirectoryRecords, Unreadable, write_json
-from plotarmor.cli.sandbox_tools import sandbox_tests
+from plotarmor.cli.records import (
+    DirectoryEvents,
+    DirectoryEvidence,
+    DirectoryRecords,
+    Unreadable,
+    scope_for,
+    write_json,
+)
 from plotarmor.cli.tasks import TASK_PRICES
 from plotarmor.contract import Status, Verdict, loads
 from plotarmor.economics import summarize
@@ -166,6 +173,8 @@ def assess(
     prices: PriceTable = TASK_PRICES,
     key: certificate.LocalKey | None = None,
     tell: Tell = lambda _: None,
+    base: str | None = None,
+    head: str | None = None,
 ) -> Done:
     """Assess one version. `directory` must be new or empty, and gets every record.
 
@@ -245,6 +254,9 @@ def assess(
     done = load(directory, assessment.assessment_id)  # what the files say, as everyone will read them
     assert done is not None
     write_json(directory / "report.json", as_json(done))
+    from plotarmor.result_export import assess_results
+
+    assess_results(directory, base=base, head=head)
     (directory / "report.txt").write_text(text(done) + "\n", encoding="utf-8")
     return done
 
@@ -411,7 +423,7 @@ def next_step(done: Done) -> str | None:
         )
     if done.assessment.verdict is Verdict.PASS and done.signed:
         return (
-            f'In production, record with Armor(..., project="{PROJECT}", events="events.db"). Then '
+            f'In production, record with Armor(..., events="events.db"). Then '
             f"`{command()} drift {done.directory} events.db` says if what runs is what was tested."
         )
     return None
@@ -516,11 +528,12 @@ def as_json(done: Done) -> dict[str, Any]:
 
 def _parts(directory: Path, assessment: Assessment) -> dict[str, Any]:
     """The stored result behind each claim. One that was changed or deleted is null."""
+    scope = scope_for(directory)
     records, out = DirectoryRecords(directory), {}
     for claim in assessment.claims:
         first = claim.records[0] if claim.records else None
         try:
-            found = None if first is None else records.get(*SCOPE, certificate.KINDS[first.record_type], first.record_id)
+            found = None if first is None else records.get(*scope, certificate.KINDS[first.record_type], first.record_id)
         except Unreadable:
             found = None
         out[claim.claim.value] = found.to_dict() if found is not None and link(found) == first else None
@@ -531,11 +544,12 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
     """An assessment from its files, as far as they still support it: if one was changed or deleted, its
     check is open again, and a PASS with its certificate is gone."""
     directory = Path(directory)
+    scope = scope_for(directory)
     records = DirectoryRecords(directory)
-    stored = records.get(*SCOPE, Assessment, assessment_id)
+    stored = records.get(*scope, Assessment, assessment_id)
     if stored is None:
         return None
-    claims = certificate.supported(stored, DirectoryEvidence(directory, *SCOPE))
+    claims = certificate.supported(stored, DirectoryEvidence(directory, *scope))
     if named(stored, "assessment_id", "assessment") != stored:  # its id is the hash of its content
         text, missing = "The assessment was changed after it was made.", "the assessment as it was made"
         changed = certificate.gap(claims[0].claim, "record", text, missing)
@@ -556,7 +570,7 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
         for planned in run["faults"] if planned.endswith(fault)
     }  # fmt: skip
     tools = parts[ClaimName.TOOLCERT.value]
-    to_add = tuple(tools["details"].get("to_add", ())) if tools and held.verdict is not Verdict.PASS else ()
+    to_add = tuple(tools["details"].get("to_add", ())) if tools else ()
     return Done(held, made, answer, directory, not_tried, guarded, to_add, tuple(sorted(delivered)))
 
 
@@ -565,12 +579,13 @@ def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verificati
     None: there is no such file. The keys are those of the directory, so this is for its owner: whoever
     got the directory from someone else needs that person's keys from elsewhere."""
     directory = Path(directory)
+    scope = scope_for(directory)
     records, now = DirectoryRecords(directory), _now()
     if not records.has_file(UnverifiedCertificate, certificate_id):
         return None
     invalid = VerificationState.INVALID
     try:
-        signed = records.get(*SCOPE, UnverifiedCertificate, certificate_id)
+        signed = records.get(*scope, UnverifiedCertificate, certificate_id)
     except Unreadable:
         signed = None
     if signed is None:
@@ -582,14 +597,14 @@ def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verificati
     about = signed.read_unverified().assessment
     revocations, doubt = None, ""
     try:
-        found = records.get(*SCOPE, Revocation, about.assessment_id)
-        revocations = certificate.Revocations(*SCOPE, now, () if found is None else (found,))
+        found = records.get(*scope, Revocation, about.assessment_id)
+        revocations = certificate.Revocations(*scope, now, () if found is None else (found,))
     except Unreadable as exc:
         doubt = str(exc)
-    answer = certificate.verify(signed, keys, now, revocations, certificate.Expected(*SCOPE))
+    answer = certificate.verify(signed, keys, now, revocations, certificate.Expected(*scope))
     if answer.state is VerificationState.REVOCATION_UNKNOWN:
         return replace(answer, reason=f"{answer.reason} {doubt}")
-    evidence = DirectoryEvidence(directory, *SCOPE)
+    evidence = DirectoryEvidence(directory, *scope)
     if answer.usable and (gaps := certificate.unsupported(about, evidence)):
         text = f"The signature is good, but the evidence in this directory is not whole: {gaps[0]}"
         return Verification(invalid, text, now, answer.key_id)

@@ -1,0 +1,164 @@
+{
+  "actions": [],
+  "agent": {
+    "name": "scripted-retries-new-key",
+    "version": "scripted"
+  },
+  "economics": {
+    "cost_per_success_microusd": null,
+    "duplicate_microusd": 0,
+    "fallback_microusd": 0,
+    "limit_microusd": null,
+    "retry_microusd": 0,
+    "successes": 0,
+    "total_microusd": 1239,
+    "useful_microusd": 0
+  },
+  "engine_version": "plotarmor 0.1.0",
+  "findings": [
+    {
+      "check": "benchmark.outcome",
+      "evidence": [
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "trial",
+          "source": "run",
+          "value": {
+            "agent": "scripted-retries-new-key",
+            "bundle": "trials/refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+            "cost_microusd": 1239,
+            "outcome": "failed",
+            "scenario": "refund-timeout-after-write@1",
+            "subject": "raw",
+            "trial_id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+            "valid": true
+          }
+        },
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.base",
+          "source": "run",
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.head",
+          "source": "run",
+          "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "missing": [],
+      "required": true,
+      "status": "not_met",
+      "subject": null,
+      "summary": "Benchmark trial refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw ended with failed."
+    },
+    {
+      "check": "economics.cost_per_success",
+      "evidence": [
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "trial",
+          "source": "run",
+          "value": {
+            "agent": "scripted-retries-new-key",
+            "bundle": "trials/refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+            "cost_microusd": 1239,
+            "outcome": "failed",
+            "scenario": "refund-timeout-after-write@1",
+            "subject": "raw",
+            "trial_id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+            "valid": true
+          }
+        },
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.base",
+          "source": "run",
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.head",
+          "source": "run",
+          "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "missing": [],
+      "required": false,
+      "status": "met",
+      "subject": null,
+      "summary": "The benchmark trial cost is recorded."
+    },
+    {
+      "check": "review.changed_run",
+      "evidence": [
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.base",
+          "source": "run",
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.head",
+          "source": "run",
+          "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "missing": [],
+      "required": true,
+      "status": "met",
+      "subject": null,
+      "summary": "Trial refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw is evidence for base aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa and head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb."
+    }
+  ],
+  "receipts": [
+    {
+      "claim_id": "claim-1390044c65cd0a99",
+      "evidence": [
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "trial",
+          "source": "run",
+          "value": {
+            "agent": "scripted-retries-new-key",
+            "bundle": "trials/refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+            "cost_microusd": 1239,
+            "outcome": "failed",
+            "scenario": "refund-timeout-after-write@1",
+            "subject": "raw",
+            "trial_id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+            "valid": true
+          }
+        },
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.base",
+          "source": "run",
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+          "path": "review.head",
+          "source": "run",
+          "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "label": "unproven",
+      "reason": "payments.refunds has 2 records with amount_minor 2000, currency \"USD\", order_id \"order-100\", not 1.",
+      "required": true,
+      "text": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+      "type": "benchmark_trial"
+    }
+  ],
+  "run_id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+  "run_sha256": "11e6f31f223592907af2ed591e28b2a9f0a994e0b7dc6c99436c5da7bcec7e17",
+  "schema_version": "plotarmor.result/v1",
+  "scope": {
+    "org_id": "plotarmor-benchmark",
+    "project_id": "refund-timeout-after-write@1"
+  },
+  "scope_note": "This result covers one recorded run. It is not a certificate for the agent version.",
+  "verdict": "BLOCK"
+}

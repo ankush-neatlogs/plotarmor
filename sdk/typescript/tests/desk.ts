@@ -1,4 +1,6 @@
 // A fake payment system and a scripted agent. tests/python/judge.py has the same ones in Python.
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { Armor, Run, RunSettings, ToolSettings } from "../src/index.ts";
 
 export type Step = {
@@ -22,6 +24,9 @@ export type Scenario = {
   tool?: Partial<ToolSettings>;
   read_back?: false;
   after?: "blind"; // the ledger cannot be read after the run
+  /** The agent reads back after its steps, and this step is made after the ledger was read, but before it
+   *  answers. `last`: nobody reads again after that. */
+  while_reading?: Step & { last?: true };
 };
 
 const NOT_HERE = { auth: "It has no login.", pagination: "It has no lists.", rate_limits: "It has no limit." };
@@ -53,6 +58,7 @@ export class Desk {
   readonly #armor: Armor;
   readonly #scenario: Scenario;
   #how: string | undefined;
+  #meanwhile: (() => Promise<void>) | undefined;
 
   constructor(armor: Armor, scenario: Scenario) {
     this.#armor = armor;
@@ -65,7 +71,13 @@ export class Desk {
     const refunds = [...there];
     const reads = this.#scenario.read_back === false
       ? {}
-      : { read_back: async (who: Readonly<Record<string, unknown>>) => this.#find(refunds, who) };
+      : { read_back: async (who: Readonly<Record<string, unknown>>) => {
+          const found = this.#find(refunds, who);
+          const next = this.#meanwhile;
+          this.#meanwhile = undefined;
+          await next?.();
+          return found;
+        } };
     const settings = { ...TOOLS.create_refund, ...this.#scenario.tool, ...reads };
     this.refunds = refunds;
     this.refund = this.#armor.tool(settings, async (refund: Refund) => this.#refund(refunds, refund));
@@ -99,22 +111,29 @@ export class Desk {
     this.#how = undefined;
   }
 
+  async #whoever(step: Step): Promise<void> {
+    if (step.by === "sub-agent") await this.#armor.run({}, () => this.#step(step));
+    else await this.#step(step);
+  }
+
   /** Returns the run, which is also read back. */
   async run(): Promise<Run> {
-    const { task_id, requests, steps, says, after, plane } = this.#scenario;
+    const { task_id, requests, steps, says, after, plane, while_reading } = this.#scenario;
     let mine: Run | undefined;
     await this.#armor.run({ ...(task_id ? { task_id } : {}), ...(requests ? { requests } : {}) }, async (run) => {
       mine = run;
       run.message("Please refund order-1.");
-      for (const step of steps) {
-        if (step.by === "sub-agent") await this.#armor.run({}, () => this.#step(step));
-        else await this.#step(step);
+      for (const step of steps) await this.#whoever(step);
+      if (while_reading) {
+        const inRun = AsyncLocalStorage.snapshot(); // a `read_back` belongs to no run, and this step does
+        this.#meanwhile = () => inRun(() => this.#whoever(while_reading));
+        await run.readEffects();
       }
       run.usage("scripted-1", { input_tokens: 100, output_tokens: 20, cost_usd: 0.0011 });
       run.final(says);
       this.#how = after;
     });
-    if (plane === "production") await mine!.readEffects();
+    if (plane === "production" && !while_reading?.last) await mine!.readEffects();
     return mine!;
   }
 }
