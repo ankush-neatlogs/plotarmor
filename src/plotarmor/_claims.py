@@ -41,16 +41,22 @@ from plotarmor.contract import (
 # A claim that lists more than this, such as recipients, is compared as a whole only.
 _MAX_SPLIT = 100
 
-# A record with one of these fields says itself how it stands. Only a value that is known to mean done
-# counts, or one that repeats what the tool does, such as "closed" for `close_ticket`.
+# A record with one of these fields can say itself that the thing is not done. Then it proves nothing. Every
+# other value counts as done, also one that nobody here knows: a system has its own words.
 _STATES = ("status", "state")
-_DONE = frozenset(
-    "done complete completed success succeeded successful ok confirmed delivered settled paid issued".split()
+_NOT_DONE = frozenset(
+    "failed failure error declined denied rejected refused bounced canceled cancelled voided expired"
+    " processing pending incomplete draft unsent".split()
 )
-_SAY_DONE = 'If it does, let read_back return "done" there.'
-# A refund that is "created" or "requested" has not been paid yet. The word for the thing itself does count:
-# "refunded" for `create_refund`.
-_STARTS = frozenset("create make add submit request schedule start begin initiate queue prepare draft".split())
+# What a tool does is no failure of the tool: `cancel_order` with the status "canceled". The first or the
+# last word of its name says what it does.
+_DOES = {
+    "cancel": ("canceled", "cancelled"), "void": ("voided",), "decline": ("declined",), "deny": ("denied",),
+    "reject": ("rejected",), "refuse": ("refused",), "expire": ("expired",), "bounce": ("bounced",),
+    "draft": ("draft",),
+}  # fmt: skip
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")  # also those of "refundFailed" and "REFUND_FAILED"
+_NOT_SHOWN = "it is not done, so the statement is not proven."
 
 # The label, the reason, the evidence, and whether conflicting records caused the label.
 _Label = tuple[Label, str, tuple[Evidence, ...], bool]
@@ -76,7 +82,7 @@ def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tupl
             parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
         elif required and label is Label.UNPROVEN:
             summary = f"{quoted} is not proven."
-            if reason.endswith(_SAY_DONE):  # the owner has to do something about it
+            if reason.endswith(_NOT_SHOWN):  # the record is there, so say what is wrong with it
                 summary += f" {reason}"
             parts.append(Part(Status.NOT_ASSESSED, summary, evidence, (f"proof of {show(claim.id)}",)))
         elif required:
@@ -312,18 +318,17 @@ class _Judge:
     # --- Shared ---------------------------------------------------------------------------------------
 
     def state(self, effect: Effect) -> str | None:
-        """The field in which the record says that it is not done, or something that nobody knows. A field
-        that the claim itself names is compared like any other one."""
+        """The field in which the record says that it is not done. A field that the claim itself names is
+        compared like any other one."""
         said = {**self.claim.subject, **self.claim.asserts}
-        doing = [word for word in re.split(r"[^a-z]+", self.tool.lower()) if len(word) >= 3 and word not in _STARTS]
+        tool = [word.lower() for word in _WORDS.findall(self.tool)] or [""]
+        fine = {*_DOES.get(tool[0], ()), *_DOES.get(tool[-1], ())}
         for name in _STATES:
             value = effect.fields.get(name)
-            if value is None or name in said:
+            if not isinstance(value, str) or name in said:
                 continue
-            word = value.strip().lower() if isinstance(value, str) else ""
-            repeats = word.endswith("ed") and any(word.startswith(verb.removesuffix("e")) for verb in doing)
-            sent = word == "sent" and "send" in doing
-            if not (word in _DONE or repeats or sent):
+            words = [word.lower() for word in _WORDS.findall(value)]
+            if "not" in words[:-1] or any(word in _NOT_DONE and word not in fine for word in words):
                 return name
         return None
 
@@ -332,16 +337,13 @@ class _Judge:
         return next((effect for effect in effects if self.state(effect) is None), None)
 
     def not_done(self, found: int) -> int:
-        """The first of these records that is not shown to be done, or 0."""
+        """The first of these records that says that it is not done, or 0."""
         return next((1 << i for i in positions(found) if self.state(self.records.effects[i]) is not None), 0)
 
     def may_not_be_done(self, found: int) -> _Label:
         effect = self.records.first(found)[0]
         name = self.state(effect) or ""
-        reason = (
-            f"{show(effect.id)} has {name} {show(effect.fields[name])}, and nothing says that this means done. "
-            f"{_SAY_DONE}"
-        )
+        reason = f"The record {show(effect.id)} has the {name} {show(effect.fields[name])}: {_NOT_SHOWN}"
         return self.unproven(reason, self.facts.cite(Source.EFFECTS, effect.id, "id", f"fields.{name}"))
 
     def sum_of_all(self, alike: int, unclear: int, names_: list[str]) -> _Label:
