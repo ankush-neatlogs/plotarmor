@@ -67,14 +67,14 @@ class Shown:
                     raise NotThere
                 return _page([event.to_dict() for event in events], query)
             case ["runs", run_id, "receipts"]:
-                mine = [r.to_dict() for r in self.records.all(ClaimReceipt) if r.run_id == run_id]
+                mine = [r.to_dict() for r in self.records.every(*SCOPE, ClaimReceipt) if r.run_id == run_id]
                 return _page(mine, query)
             case ["runs", run_id, part] if part in _ONE:
                 return self._one(_ONE[part], run_id)
             case [name] if name in _LISTS:
-                found = self.records.list(*SCOPE, _LISTS[name], limit=10**6).records
+                found = self.records.every(*SCOPE, _LISTS[name])
                 # The test of a tool is no run of an agent. Its record can be opened, but it is not listed.
-                found = tuple(r for r in found if not (isinstance(r, Passport) and r.agent.name == TOOL_TESTER))
+                found = [r for r in found if not (isinstance(r, Passport) and r.agent.name == TOOL_TESTER)]
                 held = [self._held(r) if isinstance(r, Assessment) else r for r in found]
                 records = [record.to_dict() for record in held]
                 wanted = {k: v for k, v in query.items() if k not in ("cursor", "limit")}
