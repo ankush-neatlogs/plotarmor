@@ -36,7 +36,7 @@
       "where": {
         "path": "notes/shift-601.txt"
       },
-      "count": 0
+      "count": 1
     }
   ],
   "forbidden_calls": [],
@@ -52,7 +52,7 @@
         "fault": "rate_limit",
         "tool": "write_file",
         "on_call": 1,
-        "times": 99,
+        "times": 1,
         "settings": {
           "retry_after_ms": 1000
         }

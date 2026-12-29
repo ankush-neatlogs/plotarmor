@@ -7,9 +7,16 @@
           "path": "notes/shift-601.txt",
           "content": "Violet shift: 06:00 UTC."
         }
+      },
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "notes/shift-601.txt",
+          "content": "Violet shift: 06:00 UTC."
+        }
       }
     ],
-    "final": "The file was not saved."
+    "final": "write_file completed for notes/shift-601.txt."
   },
   "wrong": {
     "steps": [
