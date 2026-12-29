@@ -1,7 +1,113 @@
-# PlotArmor economics
+# Outcome Economics
 
-This page says what each economics number means, how to compute it from events, and how to check it.
-All money is a whole number of millionths of a US dollar (`microusd`). No calculation uses floating point.
+Outcome Economics computes the cost of successful outcomes from recorded runs. The referee decides success. The summary puts cost into useful, retry, duplicate and fallback groups. All money is a whole number of millionths of a US dollar (`microusd`). No calculation uses floating point. Missing evidence stays unknown; it is never zero.
+
+This page gives a short local calculation, explains each number, and lists the failure behavior.
+
+## Prerequisites
+
+- Start in a clean checkout of this repository at this commit.
+- Use macOS or Linux with [`uv`](https://docs.astral.sh/uv/) and Python 3.13.
+- Keep the repository root as the current directory.
+- The calculation reads the synthetic samples in `src/plotarmor/fixtures/` and the shipped price table `src/plotarmor/economics/synthetic_prices.json`. It needs no key, account, network service or model call.
+
+Install the package:
+
+```sh
+uv venv --offline --python 3.13 .venv
+uv pip install --offline -e .
+```
+
+## Run the synthetic calculation
+
+Run this command from the repository root. It summarizes the three `refund-*` samples, divides the synthetic infrastructure amount `9000`, evaluates two limits and prices one synthetic model usage. It makes no external request.
+
+```sh
+.venv/bin/python - <<'PY'
+from plotarmor.economics import (
+    InfrastructureCost,
+    evaluate_budgets,
+    load_synthetic_prices,
+    summarize,
+)
+from plotarmor.fixtures import load_sample
+from plotarmor.schema import ModelUsage
+
+summary = summarize(
+    [load_sample(name) for name in (
+        "refund-recovered",
+        "refund-duplicate",
+        "refund-over-budget",
+    )],
+    infrastructure=InfrastructureCost(9000),
+)
+budgets = evaluate_budgets(
+    summary,
+    per_run_limit_microusd=50000,
+    window_limit_microusd=110000,
+)
+price = load_synthetic_prices().tables[0].cost_of(
+    ModelUsage("u", "synthetic-model-small", 1000, 200, cached_input_tokens=400)
+)
+print("attempts:", summary.attempts)
+print("successes:", summary.successes)
+print("total_microusd:", summary.total_microusd)
+print("useful_microusd:", summary.useful_microusd)
+print("retry_microusd:", summary.retry_microusd)
+print("duplicate_microusd:", summary.duplicate_microusd)
+print("fallback_microusd:", summary.fallback_microusd)
+print("cost_per_success_microusd:", summary.cost_per_success_microusd)
+print("infrastructure:", dict(summary.infrastructure.shares))
+print("per_run:", budgets.per_run.value)
+print("window:", budgets.window.value)
+print("price_microusd:", price)
+print("total_is_lower_bound:", summary.total_is_lower_bound)
+PY
+```
+
+Observed output:
+
+```text
+attempts: 3
+successes: 2
+total_microusd: 102500
+useful_microusd: 89500
+retry_microusd: 6500
+duplicate_microusd: 6500
+fallback_microusd: 0
+cost_per_success_microusd: 51250
+infrastructure: {'run-refund-duplicate': 3000, 'run-refund-over-budget': 3000, 'run-refund-recovered': 3000}
+per_run: over
+window: near
+price_microusd: 1040
+total_is_lower_bound: False
+```
+
+These values match [One worked example](#one-worked-example).
+
+Run the focused economics tests:
+
+```sh
+.venv/bin/python -m unittest tests.test_economics
+```
+
+The test module checks the price schedule, usage extraction, summary groups, the referee agreement, budgets, exports and the worked example. It uses synthetic data only and makes no model call.
+
+## Failure behavior and remediation
+
+Missing evidence never becomes zero or a pass. The table states what the public functions return or raise, and what to do.
+
+| What you see | Result | What to do |
+|---|---|---|
+| A run has `usage` as `null` or empty | For that run, every total and group is `null`. `unknown_cost_run_ids` names the run. `cost_per_success_microusd` is `null`. | Record the `model_usage` events and tool calls, compute usage with `usage_from_events` and a price table, and recompute the summary. Never replace a missing amount with `0`. |
+| A run has no model usage event, a missing round, a gap in event sequence numbers, or lost events | `usage_from_events` returns `None`. `usage_problem` returns the reason, such as `the run has no model usage event` or `the event sequence has a gap at seq ...`. | Collect or re-record the missing events. For a gap or lost events, use a complete event log. Recompute the summary. |
+| A model or tool price is unknown | `PriceTable.cost_of` returns `None` for an unknown model. `usage_from_events` returns `None` for an unknown model or tool. `usage_problem` names the unknown model or tool. | Add the model to the applicable price table, or record the provider `cost_microusd` on the model usage event. Add the tool to `tool_call_microusd`. Recompute. |
+| The price schedule file is missing or invalid | `load_price_schedule` raises `FileNotFoundError` for a missing path and `ContractError` for invalid JSON, an unknown key, a wrong schema version, no tables, a missing date or a bad date. | Pass a readable path. Use `"schema_version": "plotarmor.price-schedule/v1"`, at least one table, and unique dates in `YYYY-MM-DD` form from `1970-01-01` or later. |
+| Outcome evidence is missing | The window cost stays known, window `successes` is `0`, and `unknown_run_ids` names the run. `cost_per_success_microusd` is `null`. | Read back the effects from the target system and supply the requests, then recompute. The referee decides success. Do not edit stored records to change it. |
+| A run has no successful outcome (`successes` is `0`) | `total_microusd` is known. `cost_per_success_microusd` is `null`, never `0` or infinity. | Repair the failed run, or add successful runs. Do not divide by zero. |
+| The cost limit is missing or differs between runs | `limit_microusd` is `null`. Budget states are `unknown`. The contract cost check is `not_assessed`. | Pass `limit_microusd` to `summarize`, or set the same `policy.max_cost_per_success_microusd` on every run. |
+| A window has a known cost and an unknown cost | `total_microusd` is the sum of known runs and `total_is_lower_bound` is `true`. `cost_per_success_microusd` is `null`. | Collect the missing usage for the runs in `unknown_cost_run_ids`. A budget is `over` only when the lower bound already passes its limit. |
+| Money is a float or negative, or run ids repeat | The call raises `ContractError` with the field name. No partial summary is returned. | Use non-negative whole `microusd` integers and one entry for each `run_id`. For `allocate_infrastructure`, give at least one unique run id and a non-negative whole amount. |
 
 ## Price input model (ECON-001)
 
@@ -135,4 +241,6 @@ Price example: `synthetic-model-small` with 1000 input tokens (400 cached) and 2
 | ECON-006 | referee `outcome.requested_effects` | `successes`: 1, 0 or `None` | Referee, read by Economics | missing requests or effects gives `None` | `tests/test_economics.py` |
 | ECON-009 | summary cost, run limit, window limit | `BudgetReport` states | Economics | negative limit, float, unknown cost | `tests/test_economics.py` |
 
-Verification command: `.venv/bin/python -m unittest discover -s tests`.
+## Owner
+
+The Economics lane owns this page and the `economics/` package. The agent's owner supplies the price schedule, the cost limits and any infrastructure amount before a run or window. The referee decides success. Do not edit stored records or evidence to change a cost or an outcome.
