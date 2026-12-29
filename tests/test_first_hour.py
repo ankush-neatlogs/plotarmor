@@ -41,17 +41,22 @@ class FirstHourTest(unittest.TestCase):
                 (origin / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, origin / name)
         self.env = {name: value for name, value in os.environ.items() if name in ("PATH", "HOME", "TMPDIR", "LANG")}
-        gh = self.home / "bin" / "gh"
-        gh.parent.mkdir()
-        gh.write_text(
-            '#!/bin/sh\n[ "$*" = "repo clone ankush-neatlogs/plotarmor" ] || exit 1\n'
-            f"exec git clone -q file://{origin} plotarmor\n"
-        )
-        gh.chmod(0o755)
-        self.env["PATH"] = f"{gh.parent}{os.pathsep}{self.env['PATH']}"
+        # The address on the pages leads to this copy, so their command runs as it stands and nothing is fetched.
+        self.env |= {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.file://{origin}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/ankush-neatlogs/plotarmor",
+        }
         who = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
         for command in (["init", "-q"], ["add", "-A"], [*who, "commit", "-q", "-m", "clean"]):
             subprocess.run(["git", *command], cwd=origin, check=True, env=self.env, capture_output=True)
+        # The show uses a tag. The page works from there, on no branch, whatever its number is.
+        script = (ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
+        for tag in set(re.findall(r"--branch (jury-\d+)", script)):
+            subprocess.run(["git", "tag", tag], cwd=origin, check=True, env=self.env, capture_output=True)
+        (origin / "after-the-tag").write_text("main has moved on\n")
+        subprocess.run(["git", "add", "-A"], cwd=origin, check=True, env=self.env, capture_output=True)
+        subprocess.run(["git", *who, "commit", "-q", "-m", "later"], cwd=origin, check=True, env=self.env, capture_output=True)
         self.folder = self.home / "user"
         self.folder.mkdir()
 
@@ -137,6 +142,8 @@ class FirstHourTest(unittest.TestCase):
 
     def test_the_demo_script(self) -> None:
         self.assertGreaterEqual(self.follow("docs/demo-script.md"), 6)
+        self.assertRegex(self.folder.name, r"jury-\d+")
+        self.assertFalse((self.folder / "after-the-tag").exists())
 
     def test_the_readme(self) -> None:
         self.assertGreaterEqual(self.follow("README.md"), 4)

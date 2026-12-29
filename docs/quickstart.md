@@ -2,14 +2,12 @@
 
 You wrap two tools, one that reads and one that writes. You see an agent do the same write twice, you see PlotArmor stop it, and you get a verdict on the run with its reasons. Then you do the same with a tool of your own, and let PlotArmor test the whole agent. Plan 15 minutes for the example, and about 25 more for your first own tool.
 
-You need macOS or Linux, [`gh`](https://cli.github.com) (the command line of GitHub), and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. No key, no account and no model: a small function plays the agent.
+You need macOS or Linux, `git`, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. No key, no account and no model: a small function plays the agent.
 
 ## 1. Install
 
-The repository is private for now: ask the GitHub user `ankush-neatlogs` for access, and run `gh auth login` with the account that got it. "Not found" means that `gh` uses another account. Then:
-
 ```sh
-gh repo clone ankush-neatlogs/plotarmor
+git clone https://github.com/ankush-neatlogs/plotarmor
 cd plotarmor
 uv venv --python 3.13 .venv
 uv pip install -e .

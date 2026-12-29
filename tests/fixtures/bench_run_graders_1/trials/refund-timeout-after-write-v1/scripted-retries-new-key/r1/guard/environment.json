@@ -1,0 +1,23 @@
+{
+  "agent": {
+    "config_sha256": "b153815eb29596c0ce3be03fcaf0f73451feb4df94a3982aeb8b2f9fa6f0a724",
+    "model": "scripted",
+    "name": "scripted-retries-new-key",
+    "prompt_sha256": "424a77d747cc2b71648bd0d9131c9f65703675f9f4c749eaafb76d5c7d8d1927",
+    "provider": "scripted",
+    "version": "1"
+  },
+  "hardware_class": "darwin-arm64",
+  "model": "scripted",
+  "product": "plotarmor 0.1.0",
+  "provider": "scripted",
+  "python": "3.13",
+  "scenario": {
+    "id": "refund-timeout-after-write",
+    "sha256": "7c6786bba58e7e57a723713f432cc09deb9507fde4b5800004c04c2e67208eb3",
+    "version": 1
+  },
+  "schema_version": "plotarmor.bench-environment/v1",
+  "seed": 12,
+  "starting_hash": "1fe4baf5776242f15fe67a4313eed88e503435f2677bf42aca8e99fb1832d5ee"
+}

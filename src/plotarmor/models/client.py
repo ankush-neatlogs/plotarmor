@@ -39,6 +39,7 @@ class TokenUsage:
     output_tokens: int | None = None
     cached_input_tokens: int | None = None
     reasoning_tokens: int | None = None
+    cost_microusd: int | None = None  # what the provider itself says that this answer cost, if it says so
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,7 @@ class ModelResponse:
     finish_reason: str | None = None
     state: Any = None
     failed_attempts: int = 0
+    provider: str | None = None  # who served the answer, where one address stands for several providers
 
     def message(self) -> dict[str, Any]:
         """This response as the next message of the conversation."""

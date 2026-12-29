@@ -8,10 +8,10 @@ It is for developers whose agents do things that cannot be undone: payments, ema
 
 ## See it in two minutes
 
-You need macOS or Linux, [`gh`](https://cli.github.com) (the command line of GitHub), and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. The repository is private for now: ask the GitHub user `ankush-neatlogs` for access, and run `gh auth login` with the account that got it.
+You need macOS or Linux, `git`, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python.
 
 ```sh
-gh repo clone ankush-neatlogs/plotarmor
+git clone https://github.com/ankush-neatlogs/plotarmor
 cd plotarmor
 uv sync --python 3.13 --no-dev --extra sign
 ```
@@ -69,7 +69,7 @@ Every required check was met in the recorded runs.
 - **WARN:** what must be right is proven. Something else is not known or over its limit, such as the cost.
 - **BLOCK:** something that must be right is wrong, or not proven. Missing evidence is never a pass.
 
-[Assess an agent](docs/assess.md) explains the report, and [certificates](docs/certificates.md) what a certificate is worth.
+[Assess an agent](docs/assess.md) explains the report, and [certificates](docs/certificates.md) what a certificate is worth. Later, `plotarmor verify` says if it still holds, and `plotarmor drift` compares [what runs in production](docs/certificates.md#production) with it.
 
 ## In your own agent
 
@@ -117,12 +117,17 @@ It really calls your tools, dozens of times and with wrong input, so nothing run
 
 **[The quickstart](docs/quickstart.md)** does this step by step in about 15 minutes, and your first own tool takes about 25 more. [Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, and what is not covered. LangGraph, OpenAI Agents and Anthropic have [adapters](docs/frameworks.md).
 
+- **Your agent reaches its tools through MCP?** Put [a proxy](docs/mcp.md) in front of the server. Neither the agent nor the server is changed.
+- **Your agent runs in Node.js?** [The TypeScript client](sdk/typescript/README.md) records it, and `plotarmor` gives the verdict. It only records: it stops nothing.
+- **Your agents run on several machines?** Start [the service](docs/service.md), so that they share one memory of the writes that were made.
+
 ## What is measured, and what is not finished
 
-- **Measured on benchmarks that others wrote,** with real models: fewer unsafe runs with the guard, and also somewhat fewer solved tasks. [The numbers](docs/headline.md) come with their intervals and with what may not be concluded from them.
+- **Measured on benchmarks that others wrote,** with real models: fewer unsafe runs with the guard, and also somewhat fewer solved tasks. [The numbers](docs/benchmark-numbers.md) come with their intervals and their limits.
+- **Tried one by one:** [every fault against every kind of write tool](docs/fault-matrix.md), with and without the guard. It also shows where the guard does not help.
 - **Not measured:** anything in production. All results come from fake systems with planted faults.
-- **Works today, on one machine:** everything on this page. All records are files in a folder of yours.
-- **Not finished:** a hosted service for a whole team.
+- **Works today:** everything on this page. Without the service, all records are files in a folder of yours.
+- **Not finished:** nobody hosts the service for you, and it has [limits of its own](docs/service.md#what-it-does-not-do-yet).
 - **Not possible for PlotArmor:** a call that the network delivers twice after it left PlotArmor. Only a tool that takes an idempotency key can stop that, and [ToolCert](docs/toolcert.md) tells you if yours does.
 
 ## More commands
@@ -153,4 +158,4 @@ Each command ends with exit code 0 for PASS and WARN, 1 for BLOCK, and 2 when it
 | [Architecture](docs/architecture.md) | How is it built? |
 | [Product promise](docs/product-promise.md) | What does it promise, and what not? |
 
-PlotArmor needs Python 3.11 or later. Only signatures need a package outside the standard library. It makes no network calls of its own. Everything in this repository is synthetic. To work on it, read [AGENTS.md](AGENTS.md).
+PlotArmor needs Python 3.11 or later. Signatures, the service and the adapters for frameworks need packages of their own, and nothing else does. Without the service it makes no network calls of its own. Everything in this repository is synthetic. To work on it, read [AGENTS.md](AGENTS.md).

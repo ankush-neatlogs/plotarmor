@@ -292,13 +292,16 @@ def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
     return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
-def reading(events: Iterable[Event], tools: Mapping[str, Tool]) -> Flow:
+def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable[str] = ()) -> Flow:
     """Read back every write tool that the run called, and return an EffectsRead.
 
     A tool is left out when it cannot be read, or when an effect may be older than this work: that
     is missing evidence, not "no effects". Yields the steps, so that one text serves sync and async.
+    What was there before is not known for `unseen`: another system was looked at.
     """
     calls = Calls(events)
+    for name in unseen:
+        calls.before.pop(name, None)
     names: list[str] = []
     effects: list[Effect] = []
     for name in dict.fromkeys(call.tool for call in calls.made.values()):
@@ -325,6 +328,14 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool]) -> Flow:
             names.append(name)
             effects += stored
     return EffectsRead(tuple(names), tuple(effects))
+
+
+def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> bool:
+    """Somebody has tried to read these back after the last call to them, also one in another process.
+    What that reading had to leave out stays unknown, and a second one would find no more."""
+    calls = Calls(events)
+    last = next((event for event in reversed(calls.root) if isinstance(event.body, EffectsRead)), None)
+    return last is not None and not any(calls.called_after(name, last) for name in tools)
 
 
 def attributed(events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:

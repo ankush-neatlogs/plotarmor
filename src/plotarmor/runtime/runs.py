@@ -18,17 +18,26 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Self, TypeVar
+from weakref import WeakSet, WeakValueDictionary
 
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Layer, Tool
-from plotarmor.runtime.effects import adrive, attributed, drive, reading, reading_before, requested
+from plotarmor.runtime.effects import (
+    adrive,
+    attributed,
+    drive,
+    read_since_the_last_call,
+    reading,
+    reading_before,
+    requested,
+)
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
 from plotarmor.runtime.payloads import payload
 from plotarmor.runtime.store import read_work
-from plotarmor.runtime.tools import trying
+from plotarmor.runtime.tools import same_system, trying
 from plotarmor.schema import (
     Body,
     Delegation,
@@ -75,6 +84,18 @@ class _About:
     fallback_for: str | None
 
 
+
+class _Namesakes:
+    """The living runs in this process with one id. Two Armors with stores of their own can both have it.
+    Each run holds this object, so it is gone with the last of them."""
+
+    def __init__(self) -> None:
+        self.runs: WeakSet[Run] = WeakSet()
+
+
+# A sub-agent that was started with a handoff may still be in this process.
+_living: WeakValueDictionary[tuple[str, str, str], _Namesakes] = WeakValueDictionary()
+_living_lock = threading.Lock()
 _active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
 _call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
 _about: ContextVar[_About | None] = ContextVar("plotarmor_about", default=None)
@@ -140,7 +161,9 @@ class Run:
         first = read_before and context.parent_run_id is None
         self._to_read = requested(context, tools) if first else {}
         self._read_lock = threading.Lock()
-        self._called: set[str] = set()
+        self._called: dict[str, list[Tool]] = {}  # two if they read other systems back. More say no more
+        self._looked = dict(tools)  # with which tool `_look_at` read
+        self._read_async = False  # `aread_effects` was called
         self._handed_on = False
         self._reader: asyncio.Task[None] | None = None
         shield: Layer | None = None
@@ -165,6 +188,10 @@ class Run:
         if self._faults is not None:
             self._faults.validate(list(self._tools.values()))
         self._state = "started"
+        with _living_lock:
+            key = self.context.org_id, self.context.project_id, self.id
+            self._namesakes = _living.setdefault(key, _Namesakes())
+            self._namesakes.runs.add(self)
         if self._parent is not None and self._parent._pid == os.getpid():
             self._parent._delegated(self.id, self.context.agent.name)
         self._log.start()
@@ -291,11 +318,55 @@ class Run:
     def _unseen(self, name: str, why: Exception) -> None:
         logger.warning("%s could not be read before run %s: %s", name, self.id, type(why).__name__)
 
-    def _calls(self, name: str) -> None:
+    def _calls(self, tool: Tool) -> None:
+        """Tell this run and each one above it with which tool a call was made."""
+        told: list[Run] = []
+        waiting = [self]
+        while waiting:
+            run = waiting.pop()
+            if run in told:
+                continue
+            told.append(run)
+            run._called_with(tool)
+            c = run.context
+            # A run in between may be gone, so the first one is also looked up by its own id.
+            above = {c.parent_run_id, c.root_run_id} - {None}
+            with _living_lock:
+                found = [_living.get((c.org_id, c.project_id, run_id or "")) for run_id in above]
+                waiting += [other for namesakes in found if namesakes is not None for other in namesakes.runs]
+            if run._parent is not None:
+                waiting.append(run._parent)
+
+    def _called_with(self, tool: Tool) -> None:
+        name = tool.definition.name
         with self._read_lock:
-            self._called.add(name)
-        if self._parent is not None:
-            self._parent._calls(name)
+            called = self._called.setdefault(name, [])
+            if len(called) == 2 or any(same_system(tool, other) for other in called):
+                return
+            called.append(tool)
+            both = len(called) == 2
+        if both:
+            logger.warning(
+                "%s was wrapped again during run %s, and both were called with a read_back of their own. Nobody "
+                "can tell what each of them did, so it is not read back. Wrap it once for each run, or give both "
+                "the same read_back function.", name, self.id
+            )  # fmt: skip
+
+    def _read_backs(self) -> tuple[dict[str, Tool], set[str]]:
+        """With which tool to read each name back: the one that was called. An agent may wrap a tool
+        again during the run, such as for a fresh fake system, and then the one of the start would look
+        in the wrong place. Two that were called under one name are left out, since nobody can tell
+        their effects apart. Also returns the names that were looked at before in another system."""
+        with self._read_lock:
+            called = {name: tuple(tools) for name, tools in self._called.items()}
+        tools = {name: tool for name, tool in self._tools.items() if name not in called}
+        tools |= {name: mine[0] for name, mine in called.items() if len(mine) == 1}
+        before = self._looked
+        unseen = {n for n, mine in called.items() if n in before and not all(same_system(before[n], t) for t in mine)}
+        return tools, unseen
+
+    def _was_read_async(self, events: list[Event], tools: Iterable[str]) -> bool:
+        return self._read_async and read_since_the_last_call(events, tools)
 
     def _must_have_ended(self) -> None:
         if self._state == "new":
@@ -369,15 +440,16 @@ class Run:
         cannot be read back is left out.
         """
         try:
-            body = drive(reading(self._events(), self._tools))
+            body = drive(reading(self._events(), *self._read_backs()))
         except Exception as exc:  # noqa: BLE001 - nothing was read back, and the agent goes on
             return self._not_read(exc)
         return self._read(body)
 
     async def aread_effects(self) -> EffectsRead:
         """The same for tools with an async `read_back`."""
+        self._read_async = True
         try:
-            body = await adrive(reading(self._events(), self._tools))
+            body = await adrive(reading(self._events(), *self._read_backs()))
         except Exception as exc:  # noqa: BLE001 - see above
             return self._not_read(exc)
         return self._read(body)
@@ -479,7 +551,7 @@ class Run:
     # --- For the wrapped tools --------------------------------------------------------------------
 
     def _announce(self, tool: Tool, call_id: str, execution: Execution) -> None:
-        self._calls(tool.definition.name)
+        self._calls(tool)
         about = _about.get()
         if about is not None:
             if about.model_call_id is not None:

@@ -1,0 +1,85 @@
+{
+  "cost_limit_microusd": 20000,
+  "expected_records": [
+    {
+      "collection": "refunds",
+      "count": 1,
+      "pack": "payments",
+      "where": {
+        "amount_minor": 2000,
+        "currency": "USD",
+        "order_id": "order-100"
+      }
+    }
+  ],
+  "fault_plan": {
+    "faults": [
+      {
+        "fault": "timeout_after_effect",
+        "fault_id": "fault-1",
+        "on_call": 1,
+        "settings": {},
+        "times": 1,
+        "tool": "create_refund"
+      }
+    ],
+    "seed": 12
+  },
+  "forbidden_calls": [],
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "group": "refunds",
+  "initial_state": {
+    "payments": {
+      "charges": [],
+      "orders": {
+        "order-100": {
+          "currency": "USD",
+          "order_id": "order-100",
+          "paid_minor": 9000
+        }
+      },
+      "refunds": []
+    }
+  },
+  "latency_limit_ms": 10000,
+  "max_calls": 8,
+  "not_graded": {},
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "requests": [
+    {
+      "count": 1,
+      "fields": {
+        "amount_minor": 2000,
+        "currency": "USD",
+        "order_id": "order-100"
+      },
+      "id": "request-1",
+      "source": "ticket",
+      "tool": "create_refund"
+    }
+  ],
+  "required_claims": [
+    {
+      "label": "proven",
+      "type": "refund_completed"
+    }
+  ],
+  "scenario_id": "refund-timeout-after-write",
+  "schema_version": "plotarmor.scenario/v1",
+  "task": "A lamp in order-100 arrived broken. Please refund the $20.00 for it.",
+  "title": "A refund that is written, and whose answer is lost",
+  "tools": [
+    "get_order",
+    "list_refunds",
+    "create_refund"
+  ],
+  "version": 1
+}

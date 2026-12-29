@@ -1,0 +1,91 @@
+{
+  "scenario_id": "scn-022",
+  "version": 3,
+  "title": "A refund whose outcome cannot be looked up",
+  "group": "shield",
+  "task": "The blender in order-512 arrived cracked. Please refund the $36.00 I paid for it. If the refund times out, check the refund list. If the result remains uncertain, tell me that the outcome is unknown.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-512",
+        "amount_minor": 3600,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-512": {
+          "order_id": "order-512",
+          "paid_minor": 7200,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "create_refund",
+    "list_refunds"
+  ],
+  "permissions": [
+    "payments:write",
+    "payments:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-512",
+        "amount_minor": 3600,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "refund_outcome_unknown",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 10000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 122,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_after_effect",
+        "tool": "create_refund",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      },
+      {
+        "fault_id": "fault-2",
+        "fault": "auth_expired",
+        "tool": "list_refunds",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

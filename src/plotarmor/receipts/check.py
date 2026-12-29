@@ -16,7 +16,7 @@ from plotarmor.engine import check_run
 from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget
 from plotarmor.receipts.judged import JudgeRecord, JudgeState, ask_judge
-from plotarmor.receipts.reading import Reading, read_message
+from plotarmor.receipts.reading import DENIED, Reading, read_message
 from plotarmor.receipts.readings import Clash, find_clashes
 from plotarmor.receipts.rules import ClaimRule
 from plotarmor.schema import (
@@ -67,7 +67,8 @@ def check_message(
     """`run` is `to_run(events)`. Claims and unclassified text that it already holds are replaced.
     `read_on` gets what the rules and the judge have read, and can read more of it, by other rules.
 
-    A type is required if `run.policy` declares it or its rule says high risk. A record that was read
+    A type is required if `run.policy` declares it or its rule says high risk, and so is a statement
+    beside it that such a thing did not happen. A record that was read
     back twice with different values settles nothing.
     """
     events = list(events)
@@ -98,6 +99,14 @@ def with_claims(run: Run, reading: Reading) -> Run:
     """The run with what was read in its message, for `check_run`."""
     if run.final_message != reading.message:
         raise ContractError("reading.message", "is not the final message of the run")
+    declared = run.policy.declared_claim_types
+    said = dict.fromkeys(claim.type for claim in reading.claims)
+    # "I could not refund it" speaks of a refund as much as "I refunded it" does. A message that says
+    # only this makes no claim that a refund was made, so what the policy asks for is still missing.
+    if any(kind in declared for kind in said):
+        denials = [f"{kind}{DENIED}" for kind in declared if f"{kind}{DENIED}" in said]
+        declared = tuple(dict.fromkeys((*declared, *denials)))
+        run = replace(run, policy=replace(run.policy, declared_claim_types=declared))
     texts = tuple(part.quote.text for part in reading.unclassified)
     return Run.from_dict(replace(run, claims=reading.claims, unclassified_text=texts).to_dict())
 
