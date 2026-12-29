@@ -115,4 +115,4 @@ T=$EXT/tau2/runs/second-shield-astra/simulations
 - **GPT-6.3 Astra is reported as served by a third-party gateway.** It gets no seed. In tau2, seed 300 fixes only the customer and the pairing. SafeRetry and ACID send no seed to any model.
 - **Each report counts the requests that were refused or failed,** by the reason in the ledger. They are no result of the agent.
 - **ACID** is compared only for the tasks of the plan: each grade names the commit of the benchmark, its task texts and its shop, and the report needs the checkout without a change.
-- **ACID starts a conversation again** if the provider fails in the middle, up to three times. The report counts these. Only the completed try is graded, and any other reason for a second try gives `NOT COMPARED`.
+- **ACID starts a conversation again** if the provider fails in the middle, up to three times. The report counts these. It goes on in the same way with a conversation that was cut off when a run was stopped, and counts that apart. Only the completed try is graded, and any other reason for a second try gives `NOT COMPARED`.

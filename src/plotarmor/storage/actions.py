@@ -161,7 +161,7 @@ class PostgresActionStore:
         job: AcceptedJob | None = None,
     ) -> bool:
         rules.check_open(record)
-        _check_person(
+        rules.check_person(
             state, confirmed_by, settlement,
             settles_at_ms=settles_at_ms, extra_effect_ids=extra_effect_ids or None, result=result,
             job=job,
@@ -243,25 +243,6 @@ class PostgresActionStore:
                     key, *(str(found[0]) for found in cursor.fetchall())
                 }))
             yield _Target(cursor, record.org_id, record.project_id, key)
-
-
-def _check_person(
-    state: ActionState, confirmed_by: ConfirmedBy | None, settlement: Settlement | None, **by_tool: object
-) -> None:
-    """A person's word is stored whole or not at all: who said it, and the state that follows from it. What
-    only the tool can know, in `by_tool`, is refused: an agent would take it for the answer of the tool."""
-    if settlement is None:
-        if confirmed_by is ConfirmedBy.PERSON:
-            raise ContractError("settlement", "must say which person confirmed the write")
-        return
-    for name, value in by_tool.items():
-        if value is not None:
-            raise ContractError(name, "is not for a person to say. Only the tool can")
-    if confirmed_by not in (None, ConfirmedBy.PERSON):
-        raise ContractError("confirmed_by", "must be person if there is a settlement")
-    says = (ActionState.DONE, ConfirmedBy.PERSON) if settlement.happened else (ActionState.FAILED, None)
-    if (state, confirmed_by) != says:
-        raise ContractError("settlement", "does not fit `state` and `confirmed_by`")
 
 
 def _with_answer_of(stored: ActionRecord, record: ActionRecord) -> ActionRecord:
