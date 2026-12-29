@@ -393,7 +393,8 @@ Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash o
 | `/runs/{id}/events` | POST a batch, GET |
 | `/runs/{id}/passport`, `/passports` | GET, list |
 | `/runs/{id}/result`, `/runs/{id}/receipts` | GET the `RunResult` and the claim receipts |
-| `/actions:claim`, `/actions:retry`, `/actions:finish` | POST, one for each method of `ActionStore` |
+| `/actions:claim`, `/actions:retry`, `/actions:finish`, `/actions:find` | POST, one for each method of `ActionStore` |
+| `/actions:now` | GET: the clock of the store |
 | `/action-receipts` | GET, list |
 | `/tools`, `/price-tables`, `/scenarios` | PUT, GET, list |
 | `/toolcert-runs`, `/chaos-runs`, `/stability-runs`, `/receipt-runs` | POST events that a client has recorded, GET the checks. The service never runs a customer's agent or tools |

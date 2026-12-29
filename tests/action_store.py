@@ -696,12 +696,10 @@ class ActionStoreConformance:
                     if state is DONE:
                         by = rng.choice(list(ConfirmedBy))
                         more = {"effect_id": f"effect-{rng.randrange(8)}", "confirmed_by": by}
-                    if state is ACCEPTED:
-                        more["job"] = AcceptedJob(f"job-{step}", Payload.of({"job_id": f"job-{step}"}))
-                    if state is DONE:
-                        by = more["confirmed_by"]
                         if by is ConfirmedBy.PERSON:
                             more["settlement"] = Settlement("Ana", "I looked", True, 1)
+                    if state is ACCEPTED:
+                        more["job"] = AcceptedJob(f"job-{step}", Payload.of({"job_id": f"job-{step}"}))
                     done = [finished(self.store, ours, state, more), finished(model, theirs, state, more)]
                     self.assertEqual(done[0], done[1], f"step {step}")
                     self.pass_time(2)  # so that both stores agree on which one finished last
