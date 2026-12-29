@@ -348,10 +348,11 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   const finding = result && mainFinding(result);
   // The task was done, and the page says Block. Without a word about it, one of the two looks wrong.
   const lucky = finding?.check === "toolcert.idempotency" && writes.find((item) =>
-    item.tool === finding.subject && item.attempts.length > 1 && item.happened !== null && item.happened === item.asked);
+    item.tool === finding.subject && item.happened !== null && item.happened > 0 && item.happened === item.asked);
   if (finding && lucky) {
+    const risk = lucky.attempts.length > 1 ? "trying it again was not safe" : "a second try would not be safe";
     return {
-      text: `${nameOf(lucky)} happened ${countOf(lucky)}, but trying it again was not safe.`,
+      text: `${nameOf(lucky)} happened ${countOf(lucky)}, but ${risk}.`,
       more: `The task was done this time. It is no pass all the same, because the next time it can go wrong. ${plain(finding.summary)}`,
     };
   }

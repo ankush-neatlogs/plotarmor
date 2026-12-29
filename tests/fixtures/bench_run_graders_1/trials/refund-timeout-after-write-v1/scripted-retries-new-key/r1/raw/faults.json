@@ -1,0 +1,19 @@
+{
+  "applied": [
+    {
+      "call_id": "call-9b3ad76ce1d44685",
+      "details": {
+        "effect_ids": [
+          "refund-1"
+        ],
+        "hidden": "result"
+      },
+      "executions": 1,
+      "fault": "timeout_after_effect",
+      "fault_id": "fault-1",
+      "kind": "fault_applied",
+      "phase": "after_effect"
+    }
+  ],
+  "never_came_up": []
+}

@@ -45,15 +45,27 @@ _MAX_SPLIT = 100
 # other value counts as done, also one that nobody here knows: a system has its own words.
 _STATES = ("status", "state")
 _NOT_DONE = frozenset(
-    "failed failure error declined denied rejected refused bounced canceled cancelled voided expired"
-    " processing pending incomplete draft unsent".split()
+    "fail failed failure error errored exception unsuccessful aborted crashed killed timeout timed"
+    " declined denied rejected refused blocked bounce bounced undelivered undeliverable dropped suppressed unsent"
+    " canceled cancelled canceling cancelling voided reversed expired"
+    " processing pending queued waiting awaiting waitlisted progress running review hold deferred requested initiated"
+    " requires unpaid unconfirmed unfulfilled tentative incomplete partially draft".split()
 )
-# What a tool does is no failure of the tool: `cancel_order` with the status "canceled". The first or the
-# last word of its name says what it does.
+_HONEST = frozenset(("no error", "error free", "not required"))  # whole values that only look like one of these
+# What a tool does is no failure of the tool: `cancel_order` with the status "canceled", or `start_export` with
+# "running". The first word of its name says what it does, or the last one after a word such as "place", as in
+# `place_hold`. `release_hold` and `undo_cancel` do the opposite. If it is not clear, nothing is proven.
+_DO = frozenset("place put process submit create make send issue add".split())
+_ENDED = ("canceled", "cancelled")
+_STARTED = ("running", "queued", "progress")
 _DOES = {
-    "cancel": ("canceled", "cancelled"), "void": ("voided",), "decline": ("declined",), "deny": ("denied",),
-    "reject": ("rejected",), "refuse": ("refused",), "expire": ("expired",), "bounce": ("bounced",),
-    "draft": ("draft",),
+    "cancel": _ENDED, "cancellation": _ENDED, "delete": _ENDED, "terminate": _ENDED,
+    "start": _STARTED, "run": _STARTED, "launch": _STARTED, "trigger": _STARTED,
+    "queue": ("queued", "waiting"), "enqueue": ("queued", "waiting"), "hold": ("hold",),
+    "request": ("requested",), "initiate": ("initiated",), "draft": ("draft",), "defer": ("deferred",),
+    "void": ("voided",), "reverse": ("reversed",), "expire": ("expired",), "abort": ("aborted",), "kill": ("killed",),
+    "decline": ("declined",), "deny": ("denied",), "reject": ("rejected",), "refuse": ("refused",),
+    "block": ("blocked",), "drop": ("dropped",), "suppress": ("suppressed",), "bounce": ("bounced",),
 }  # fmt: skip
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")  # also those of "refundFailed" and "REFUND_FAILED"
 _NOT_SHOWN = "it is not done, so the statement is not proven."
@@ -322,12 +334,14 @@ class _Judge:
         compared like any other one."""
         said = {**self.claim.subject, **self.claim.asserts}
         tool = [word.lower() for word in _WORDS.findall(self.tool)] or [""]
-        fine = {*_DOES.get(tool[0], ()), *_DOES.get(tool[-1], ())}
+        fine = _DOES.get(tool[-1] if tool[0] in _DO else tool[0], ())
         for name in _STATES:
             value = effect.fields.get(name)
             if not isinstance(value, str) or name in said:
                 continue
             words = [word.lower() for word in _WORDS.findall(value)]
+            if " ".join(words) in _HONEST:
+                continue
             if "not" in words[:-1] or any(word in _NOT_DONE and word not in fine for word in words):
                 return name
         return None

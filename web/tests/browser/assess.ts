@@ -26,6 +26,17 @@ function assess(home: string, guard: boolean): Assessed {
   return readAll(directory);
 }
 
+/** An agent with tools of its own, from its file. */
+function assessOwn(home: string): Assessed {
+  const directory = join(home, "own");
+  try {
+    execFileSync(PLOTARMOR, ["assess", "../examples/own_agent/studio.py", "--dir", directory], { stdio: "ignore" });
+  } catch (error) {
+    if ((error as { status?: number }).status !== 1) throw error;
+  }
+  return readAll(directory);
+}
+
 /** `plotarmor show` on a free port. The caller stops it. */
 async function show(assessed: Assessed, env: Record<string, string> = {}) {
   const server = spawn(PLOTARMOR, ["show", assessed.directory], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, PYTHONUNBUFFERED: "1", ...env } });
@@ -38,16 +49,17 @@ async function show(assessed: Assessed, env: Record<string, string> = {}) {
   return { shown, stop: () => server.kill() };
 }
 
-type Made = { home: string; observe: Assessed; guard: Assessed };
+type Made = { home: string; observe: Assessed; guard: Assessed; own: Assessed };
 
-export const test = base.extend<{ open: (change?: (directory: string) => void, options?: { signatures: boolean }) => Promise<Shown> }, { made: Made; observe: Shown; guard: Shown }>({
+export const test = base.extend<{ open: (change?: (directory: string) => void, options?: { signatures: boolean }) => Promise<Shown> }, { made: Made; observe: Shown; guard: Shown; own: Shown }>({
   made: [async ({}, use) => {
     const home = mkdtempSync(join(tmpdir(), "plotarmor-web-"));
-    await use({ home, observe: assess(home, false), guard: assess(home, true) });
+    await use({ home, observe: assess(home, false), guard: assess(home, true), own: assessOwn(home) });
     rmSync(home, { recursive: true });
   }, { scope: "worker" }],
   observe: [async ({ made }, use) => { const { shown, stop } = await show(made.observe); await use(shown); stop(); }, { scope: "worker" }],
   guard: [async ({ made }, use) => { const { shown, stop } = await show(made.guard); await use(shown); stop(); }, { scope: "worker" }],
+  own: [async ({ made }, use) => { const { shown, stop } = await show(made.own); await use(shown); stop(); }, { scope: "worker" }],
   /** The guarded result in a copy that the test may change. Without `signatures` it is served by a Python
    * that has no package for them, like a plain install. */
   open: async ({ made }, use) => {

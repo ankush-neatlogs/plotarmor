@@ -15,8 +15,8 @@ An agent ends with "Your refund of $50 for order-1042 is complete." A receipt sa
 
 ## Prerequisites
 
-- Start in a clean checkout of this repository, on macOS or Linux with [`uv`](https://docs.astral.sh/uv/). Python 3.11 or later works.
-- Keep the repository root as the current directory.
+- Get a checkout with `git clone https://github.com/ankush-neatlogs/plotarmor`. No account is needed. Use macOS or Linux with [`uv`](https://docs.astral.sh/uv/). Python 3.11 or later works.
+- Stay in the folder `plotarmor`. All commands start there.
 - For your own agent: tools that are [wrapped](wrapping-tools.md) and have a `read_back`, and the final message of the run.
 - The examples need no key, account, network or model.
 
@@ -124,7 +124,7 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 3. **The referee sets the label.** `check_run` compares each claim with the effects that were read back. [contract.md](contract.md#receipts-receiptsfinal_claims) has its table. No model takes part.
 4. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven. If two readings of the target system disagree about the record, or it was gone in the later one, the claim is unproven too, the reason names both values, and the check is `inconclusive`. The run in the result then holds that record without the values in doubt, or with the reading that disagrees with the call, so that `checked.result` says the same.
 
-**A record that says that it is not done** proves no claim: one with a `status` or `state` such as `processing`, `refund_failed` or `not sent`. The claim is then unproven, and the reason names the value. Any other value counts as done, also a word that PlotArmor does not know, so `read_back` has to leave out what failed. [contract.md](contract.md#receipts-receiptsfinal_claims) has the words, and [wrapping tools](wrapping-tools.md#say-what-a-tool-does) says which records to return.
+**A record that says that it is not done** proves no claim: one with a `status` or `state` such as `processing`, `refund_failed` or `not sent`. The claim is then unproven, and the reason names the value. Any other value counts as done, also a word that PlotArmor does not know, and other fields such as `success: false` or `refund_status` are not read. So `read_back` has to leave out what failed. [contract.md](contract.md#receipts-receiptsfinal_claims) has the words, and [wrapping tools](wrapping-tools.md#say-what-a-tool-does) says which records to return.
 
 A sentence is read only if every word in it is known. "I almost refunded $50" is not a refund, and no list of such words is needed. The cost is that unusual wording stays unclassified, and the result is then `not_assessed`, not a pass.
 

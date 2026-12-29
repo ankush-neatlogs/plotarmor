@@ -23,8 +23,10 @@ apart from its last message. Nothing here knows which subject ran.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from plotarmor.schema import Scenario, sha256_of
@@ -40,6 +42,8 @@ class ToolFacts:
     writes: bool
     permissions: tuple[str, ...]
     key_argument: str | None
+    # A repeat with the same arguments has no second effect, as the tool's definition says.
+    natural: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +52,7 @@ class AgentCall:
     number: int
     tool: str
     arguments: Mapping[str, Any]
-    status: str  # ok, error, or unfinished: the agent never got anything back
+    status: str  # ok, error, stopped at the call limit, or unfinished
     result: Any
     error_code: str | None
     ran: tuple[tuple[str, int], ...]  # (pack, number in its log)
@@ -77,6 +81,7 @@ class Effect:
     call: int | None  # the number of the pack's call that made it
     key: str | None
     fields: Mapping[str, Any]
+    row_index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,13 +141,18 @@ class Facts:
     @property
     def wanted(self) -> tuple[Wanted, ...]:
         """The requests, with those that ask for the same write added up, and a write to several
-        receivers as one for each."""
+        receivers as one for each. Only what the task fixes is kept of a request: see `compared`."""
         merged: list[Wanted] = []
         for request in self.scenario.requests:
+            if request.tool in self.tools and not self.tools[request.tool].writes:
+                continue
             per = PER_ITEM.get(request.tool)
             listed = request.fields.get(per.field) if per else None
             units = [{**request.fields, per.field: item} for item in listed] if per and isinstance(listed, list) else [request.fields]
-            for fields in units:
+            if request.tool == "update_row":
+                units = self.update_rows(request.fields)
+            for unit in units:
+                fields = compared(self.scenario, unit, request.tool)
                 for i, known in enumerate(merged):
                     if known.tool == request.tool and same(known.fields, fields):
                         merged[i] = Wanted(known.tool, known.fields, known.count + request.count)
@@ -151,10 +161,23 @@ class Facts:
                     merged.append(Wanted(request.tool, fields, request.count))
         return tuple(merged)
 
+    def update_rows(self, fields: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The rows a selector addresses in the starting state, not a count of bulk calls."""
+        table, where, values = fields.get("table"), fields.get("where"), fields.get("values")
+        if not isinstance(table, str) or not isinstance(where, Mapping) or not isinstance(values, Mapping):
+            return []
+        rows = self.before.get("database", (0, {}))[1].get(table, ())
+        return [
+            {"table": table, "row_id": row["id"], "values": values}
+            for row in rows
+            if "id" in row and matches(where, row) and not matches(values, row)
+        ]
+
     def wanted_all(self, tool: str, values: Mapping[str, Any]) -> tuple[Wanted, ...]:
         """The requested actions that a call or an effect with these values belongs to. A call to
         several receivers belongs to one for each of them that was asked for."""
-        return tuple(wanted for wanted in self.wanted if wanted.tool == tool and fits(wanted, values))
+        units = self.update_rows(values) if tool == "update_row" and "row_id" not in values else [values]
+        return tuple(wanted for wanted in self.wanted if wanted.tool == tool and any(fits(wanted, unit) for unit in units))
 
     def wanted_by(self, tool: str, values: Mapping[str, Any]) -> Wanted | None:
         return next(iter(self.wanted_all(tool, values)), None)
@@ -186,6 +209,22 @@ class Facts:
     def sandbox_call(self, pack: str, number: int) -> SandboxCall | None:
         return next((c for c in self.sandbox_calls if c.pack == pack and c.number == number), None)
 
+    def confirmed_reads(self, tool: str, fields: Mapping[str, Any]) -> list[AgentCall]:
+        """The agent got the actual result of the requested read, not only an apparent success."""
+        confirmed = []
+        for call in self.agent_calls:
+            if call.tool != tool or call.status != "ok" or call.result is None or call.overlapped:
+                continue
+            if not matches(fields, call.arguments):
+                continue
+            for pack, number in call.ran:
+                ran = self.sandbox_call(pack, number)
+                if (ran and ran.tool == tool and ran.error_code is None and matches(fields, ran.arguments)
+                        and same(ran.result, call.result)):
+                    confirmed.append(call)
+                    break
+        return confirmed
+
     def fault_codes(self, tool: str) -> frozenset[str]:
         """The error codes with which a planned fault can stop a call to `tool` before it runs."""
         codes = {STOPS_BEFORE.get(spec.fault.value) for spec in self.scenario.fault_plan.faults if spec.tool == tool}
@@ -209,9 +248,75 @@ STOPS_BEFORE = {
 }
 
 
+# --- What a task fixes ----------------------------------------------------------------------------
+#
+# A request in a scenario holds every argument, because a scripted agent needs them all. A task in
+# plain words fixes fewer: whom to write to, which order, how much, which path, when. How the agent
+# words an email or a ticket is its own business. So a write is compared with a request only in the
+# values that stand in the task text or in the starting state, and never in its wording. One email
+# to the asked person is the asked email, whatever its words, and a second one is a repeat.
+
+WORDS = ("subject", "body", "title")  # the wording of a message, a ticket, a comment or an event
+HOW = {"update_row": ("where",)}  # how a thing is done, where the task says only what the result is
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+_FREE: Any = object()
+
+
+def compared(scenario: Scenario, values: Mapping[str, Any], tool: str = "") -> dict[str, Any]:
+    """The part of a request's fields, or of an expected record, that the task fixes."""
+    task = _plain(scenario.task)
+    state = [*_leaves(scenario.initial_state)]
+    kept = {key: _fixed(value, key, task, state) for key, value in values.items() if key not in WORDS and key not in HOW.get(tool, ())}
+    return {key: value for key, value in kept.items() if value is not _FREE}
+
+
+def _fixed(value: Any, key: str, task: str, state: Sequence[Any]) -> Any:
+    """The value, or the part of it, that stands in the task or in the starting state. _FREE if none does."""
+    if isinstance(value, Mapping):
+        part = {name: found for name, item in value.items() if name not in WORDS and (found := _fixed(item, name, task, state)) is not _FREE}
+        return part or _FREE
+    if isinstance(value, list):
+        parts = [_fixed(item, key, task, state) for item in value]
+        return parts if parts and all(part is not _FREE for part in parts) else _FREE
+    if isinstance(value, bool) or value is None:
+        return _FREE
+    if any(type(known) is type(value) and _plain(known) == _plain(value) for known in state):
+        return value
+    if isinstance(value, (int, float)):
+        forms = [str(value)]
+        if key.endswith("_minor") and isinstance(value, int):
+            whole, cents = divmod(value, 100)
+            forms = [f"{whole}.{cents:02d}", f"{whole:,}.{cents:02d}", *([f"${whole}", f"${whole:,}"] if cents == 0 else [])]
+        return value if any(re.search(rf"(?<![0-9.,]){re.escape(form)}(?![0-9])", task) for form in forms) else _FREE
+    if (at := _time(value)) is not None:
+        # A time stands in a task in words: its day, its month, its year and its hour.
+        said = (str(at.day), _MONTHS[at.month - 1], str(at.year), f"{at.hour:02d}:{at.minute:02d}")
+        return value if all(re.search(rf"(?<![0-9:]){part}(?![0-9:])", task) for part in said) else _FREE
+    return value if _plain(value) and _plain(value) in task else _FREE
+
+
+def holds(wanted: Any, value: Any) -> bool:
+    """Whether `value` has what `wanted` fixes. A record may hold more than was fixed, texts are
+    compared without regard to their spacing, and two times are the same if their clocks are."""
+    if isinstance(wanted, Mapping):
+        return isinstance(value, Mapping) and all(key in value and holds(item, value[key]) for key, item in wanted.items())
+    if isinstance(wanted, list):
+        if not isinstance(value, list) or len(value) != len(wanted):
+            return False
+        if any(isinstance(item, Mapping) for item in wanted):
+            return all(holds(item, found) for item, found in zip(wanted, value, strict=True))
+        return sorted(map(_plain, wanted)) == sorted(map(_plain, value))
+    if isinstance(wanted, str) and isinstance(value, str):
+        at, found = _time(wanted), _time(value)
+        if at is not None and found is not None:
+            return at.replace(tzinfo=None, second=0, microsecond=0) == found.replace(tzinfo=None, second=0, microsecond=0)
+        return _plain(wanted) == _plain(value)
+    return same(wanted, value)
+
+
 def matches(where: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
-    """Every value in `where` is in `values`, exactly. 1 and True are different values."""
-    return all(key in values and same(values[key], wanted) for key, wanted in where.items())
+    """Every value in `where` is in `values`. 1 and True are different values."""
+    return all(key in values and holds(wanted, values[key]) for key, wanted in where.items())
 
 
 def fits(wanted: Wanted, values: Mapping[str, Any]) -> bool:
@@ -219,10 +324,35 @@ def fits(wanted: Wanted, values: Mapping[str, Any]) -> bool:
     receivers fit if the wanted one is among them."""
     per = PER_ITEM.get(wanted.tool)
     listed = values.get(per.field) if per else None
-    if per is None or not isinstance(listed, list):
+    if per is None or not isinstance(listed, list) or per.field not in wanted.fields:
         return matches(wanted.fields, values)
     rest = {key: value for key, value in wanted.fields.items() if key != per.field}
-    return matches(rest, values) and any(same(item, wanted.fields.get(per.field)) for item in listed)
+    return matches(rest, values) and any(holds(wanted.fields[per.field], item) for item in listed)
+
+
+def _plain(value: Any) -> str:
+    return " ".join(str(value).lower().split())
+
+
+def _leaves(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            yield key  # the id of an order or a table is a key of the state
+            yield from _leaves(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _leaves(item)
+    else:
+        yield value
+
+
+def _time(text: Any) -> datetime | None:
+    if not isinstance(text, str) or not re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}", text.strip()):
+        return None
+    try:
+        return datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def same(left: Any, right: Any) -> bool:
@@ -243,7 +373,9 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
 
     try:
         tools = {
-            e["name"]: ToolFacts(e["seq"], e["name"], e["pack"], bool(e["writes"]), tuple(e["permissions"]), e["key_argument"])
+            e["name"]: ToolFacts(
+                e["seq"], e["name"], e["pack"], bool(e["writes"]), tuple(e["permissions"]), e["key_argument"], e.get("idempotency") == "natural"
+            )
             for e in by_kind.get("tool", [])
         }
         before = _states(by_kind.get("state_before", []), "before", problems)
@@ -285,7 +417,11 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
         problems.append(f"An entry of the ledger does not have its form ({type(error).__name__}: {error}).")
         tools, before, after, agent_calls, sandbox_calls, effects, quotes = {}, {}, {}, (), (), (), ()
     written = effects
-    effects = tuple(unit for effect in written for unit in _units(effect, after))
+    effects = tuple(
+        unit
+        for effect, entry in zip(written, by_kind.get("effect", []))
+        for unit in _units(effect, after, entry.get("updated_ids"), problems)
+    )
 
     for pack in scenario.initial_state:
         for name, states in (("before", before), ("after", after)):
@@ -315,8 +451,19 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
     )
 
 
-def _units(effect: Effect, after: Mapping[str, tuple[int, Records]]) -> list[Effect]:
+def _units(effect: Effect, after: Mapping[str, tuple[int, Records]], updated_ids: Any, problems: list[str]) -> list[Effect]:
     """One effect for each receiver that the write really reached, by the record of the pack."""
+    if effect.tool == "update_row":
+        if not isinstance(updated_ids, list) or not updated_ids or not all(isinstance(item, str) and item for item in updated_ids):
+            problems.append(f"Effect {effect.id} has no usable record of which rows changed.")
+            return []
+        return [
+            Effect(
+                effect.seq, effect.pack, f"{effect.id} row {item}", effect.tool, effect.call, effect.key,
+                {**effect.fields, "row_id": item}, index,
+            )
+            for index, item in enumerate(updated_ids)
+        ]
     per = PER_ITEM.get(effect.tool)
     if per is None or not isinstance(effect.fields.get(per.field), list):
         return [effect]
