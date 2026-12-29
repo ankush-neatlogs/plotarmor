@@ -177,7 +177,7 @@ class SqliteActionStore:
             now = self._now(connection)
             maybe = 'record LIKE \'%"state":"claimed"%\' OR record LIKE \'%"state":"uncertain"%\''
             found = [r for r in self._read(connection, maybe, ()) if r.state in rules.OPEN]
-        over = [(r, now - (r.finished_at_ms or r.attempt.at_ms)) for r in found if r.attempt.settles_at_ms <= now]
+        over = [(r, now - (r.finished_at_ms or r.attempt.at_ms)) for r in found if r.attempt.over_at_ms <= now]
         return sorted(over, key=lambda item: -item[1])
 
     # --- The clock ---

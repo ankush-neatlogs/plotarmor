@@ -107,9 +107,30 @@ Answer these questions for each write tool, where you wrap it:
 | `errors` | Which error codes guarantee that nothing was written? | Such an error counts as unknown |
 | `redact` | Which result fields must never be stored? | They are stored. With them, a repeat is refused as done instead of answered |
 
-`read_back` must read the target system itself, with the same access as the write, and raise if it cannot. An empty list means "it did not happen", and the refund is then made. With access to other tenants' data, their refund could be taken for this one.
+`read_back` must read the target system itself, with the same access as the write, and raise if it cannot. After a lost answer, an empty list means "it did not happen", and the refund is then made. With access to other tenants' data, their refund could be taken for this one.
 
 A tool that only sets a state, such as a status or the content of a file, needs none of this. Declare `idempotency: natural`, and every call goes through. Do not declare it for a tool that adds something or sends something.
+
+## An answer about something else
+
+A tool can answer with success, but about another order, for example because two answers were swapped. The agent gets that answer as it is. PlotArmor does not take it as the proof of the write: something was done, and nobody knows what.
+
+- If `read_back` finds the effect, the next call gets it.
+- If it finds nothing, that does not mean "it did not happen", however long ago it was. The write is refused as uncertain and never made again, also after a restart. A person looks and [settles it](#settling-a-write-in-doubt).
+
+PlotArmor compares each field in `identity_fields` that the answer has at its top level, under the same name:
+
+| The answer | Example, for the order "20" | It counts as |
+|---|---|---|
+| Is equal, apart from spaces around it, or is the same plain number | `20`, `20.0`, `"20"`, `"20.00"` | The thing of the call |
+| Has no such field, or null in it | `{"refund_id": "refund-1"}` | It says nothing, so the write counts as done |
+| Has anything else | `"21"`, `"020"`, `"+20"`, `"2E1"`, `true` for 1, another case, a day with a time, a list in another order, a value that is no JSON | Something else |
+
+**What it does not see:** an identity that stands deeper in the answer, such as `{"order": {"id": "order-2"}}`, under another name, or in an answer that is text and not an object. If your system answers with its own form of the identity, such as capital letters, let the tool give back the form of the call, or leave the field out.
+
+**What it cannot remember:** if the program dies after the answer and before the claim is updated, or the store fails at that moment, nobody knows that the answer was about something else. The write is then in doubt like any other, and an empty list means "it did not happen".
+
+All processes that share one file of claims need a version of PlotArmor that knows this rule. An older one makes no second write either, but it waits without an end.
 
 ## When two are wanted
 
