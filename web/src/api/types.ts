@@ -233,6 +233,7 @@ export type DriftReport = {
   readonly window: Window;
   readonly checks: readonly (Check)[];
   readonly run_ids: readonly (string)[];
+  readonly created_at_ms: number | null;
   readonly schema_version: "plotarmor.drift/v1";
 };
 

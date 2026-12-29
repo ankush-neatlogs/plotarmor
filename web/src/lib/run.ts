@@ -10,7 +10,7 @@ import { times } from "./format.ts";
 import { mainFinding } from "./results.ts";
 import { canonical, readable, withAmounts, withNames } from "./text.ts";
 
-type Seen<T> = { readonly seq: number; readonly at: number | null; readonly body: T };
+type Seen<T> = { readonly run_id: string; readonly seq: number; readonly at: number | null; readonly body: T };
 
 /** What the tool did for one call, as far as anyone can tell. */
 export type Did =
@@ -81,9 +81,12 @@ const isRaw = (value: object) => (JSON as unknown as { isRawJSON?: (value: unkno
 
 const same = (a: unknown, b: unknown) => canonical(normal(a)) === canonical(normal(b));
 
-/** Order comes from `seq` only. Pages can overlap, and an event can be sent twice. */
+/** Order comes from each run's sequence. Pages can overlap, and an event can be sent twice. */
 function inOrder(events: readonly Event[]): Event[] {
-  return [...new Map(events.map((event) => [event.seq, event])).values()].sort((a, b) => a.seq - b.seq);
+  const runOrder = new Map<string, number>();
+  for (const event of events) if (!runOrder.has(event.run_id)) runOrder.set(event.run_id, runOrder.size);
+  return [...new Map(events.map((event) => [`${event.run_id}:${event.seq}`, event])).values()]
+    .sort((a, b) => (runOrder.get(a.run_id)! - runOrder.get(b.run_id)!) || (a.seq - b.seq));
 }
 
 /** `cut`: there are more events than were loaded, so nothing can be counted and the start may be absent. */
@@ -91,21 +94,23 @@ export function readRun(received: readonly Event[], cut = false): RunView {
   const events = inOrder(received);
   const of = <K extends Event["body"]["kind"]>(kind: K) =>
     events.filter((event) => event.body.kind === kind)
-      .map((event) => ({ seq: event.seq, at: event.at_ms, body: event.body as Extract<Event["body"], { kind: K }> }));
+      .map((event) => ({ run_id: event.run_id, seq: event.seq, at: event.at_ms, body: event.body as Extract<Event["body"], { kind: K }> }));
 
   const start = of("run_started")[0] ?? null;
-  const end = of("run_ended").at(-1) ?? null;
-  const tools = new Map([...(start?.body.tools ?? []), ...of("tool_added").map((item) => item.body.tool)].map((tool) => [tool.name, tool]));
+  const rootRunId = start?.body.context.run_id ?? null;
+  const end = of("run_ended").findLast((item) => item.run_id === rootRunId) ?? null;
+  const tools = new Map([...of("run_started").flatMap((item) => item.body.tools), ...of("tool_added").map((item) => item.body.tool)].map((tool) => [tool.name, tool]));
   const decisions = new Map(of("shield_decision").map((item) => [item.body.call_id, item]));
   const results = new Map(of("tool_result").map((item) => [item.body.call_id, item]));
   const faults = of("fault_applied");
-  const gaps = findGaps(events, cut);
+  const gaps = findGaps(events, cut, rootRunId);
   const missing = Math.max(end?.body.lost_events ?? 0, gaps.reduce((sum, gap) => sum + gap.to - gap.seq + 1, 0));
 
   const readings = of("effects_read");
   const readTools = new Set(readings.flatMap((item) => item.body.tools));
   // A system can be read more than once. The same record is still one record.
-  const effects = [...new Map(readings.flatMap((item) => item.body.effects).map((effect) => [`${effect.tool} ${effect.id}`, effect])).values()];
+  const effects = [...Map.groupBy(readings.flatMap((item) => item.body.effects), (effect) => `${effect.tool} ${effect.id}`).values()]
+    .map((group) => group.find((effect) => effect.call_id !== null) ?? group[0]!);
   const wasRead = (tool: string) => readTools.has(tool) && missing === 0 && !cut;
   // Found by key, because a run can have a thousand calls and as many effects.
   const effectsOfCall = Map.groupBy(effects, (effect) => `${effect.call_id} ${effect.tool}`);
@@ -151,24 +156,27 @@ export function readRun(received: readonly Event[], cut = false): RunView {
       elsewhere: (mine ?? []).filter((effect) => effect.call_id === null || !callIds.has(effect.call_id)),
     };
   });
-  for (const { seq, at, body } of of("message")) items.push({ kind: "message", seq, at, message: body });
+  for (const { run_id, seq, at, body } of of("message")) if (rootRunId === null || run_id === rootRunId) items.push({ kind: "message", seq, at, message: body });
   for (const { seq, at, body } of of("delegation")) items.push({ kind: "delegation", seq, at, delegation: body });
   for (const { seq, to } of gaps) items.push({ kind: "gap", seq, to });
   if (end) items.push({ kind: "end", seq: end.seq, at: end.at, end: end.body });
   items.sort((a, b) => a.seq - b.seq);
 
-  return { events, start, end, items, final: of("message").findLast((item) => item.body.final) ?? null, watched: start?.body.context.mode === "observe", missing };
+  return { events, start, end, items, final: of("message").findLast((item) => item.run_id === rootRunId && item.body.final) ?? null, watched: start?.body.context.mode === "observe", missing };
 }
 
 /** A tool whose side effect nobody declared is never treated as a read. */
 const isWrite = (tool: ToolDef | null) => tool?.side_effect !== "read";
 
-function findGaps(events: readonly Event[], cut: boolean): { seq: number; to: number }[] {
-  const gaps = [];
-  let next = cut ? (events[0]?.seq ?? 1) : 1;
-  for (const { seq } of events) {
-    if (seq > next) gaps.push({ seq: next, to: seq - 1 });
-    next = seq + 1;
+function findGaps(events: readonly Event[], cut: boolean, rootRunId: string | null): { seq: number; to: number }[] {
+  const gaps: { seq: number; to: number }[] = [];
+  for (const [runId, mine] of Map.groupBy(events, (event) => event.run_id)) {
+    const ordered = [...mine].sort((a, b) => a.seq - b.seq);
+    let next = cut && (rootRunId === null || runId === rootRunId) ? (ordered[0]?.seq ?? 1) : 1;
+    for (const { seq } of ordered) {
+      if (seq > next) gaps.push({ seq: next, to: seq - 1 });
+      next = seq + 1;
+    }
   }
   return gaps;
 }
@@ -311,8 +319,10 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   const plain = (text: string) => withAmounts(withNames(text, callNames(view)));
   const stopped = writes.flatMap((item) => item.attempts.filter((attempt) => attempt.did.kind === "stopped").map((attempt) => ({ item, attempt })));
 
+  const handedOver = view.items.some((item) => item.kind === "delegation") ? "It handed work to another agent, which has its own run." : null;
+
   const twice = writes.find((item) => item.happened !== null && item.asked !== null && item.happened > item.asked && item.happened > 1);
-  if (twice) return { text: `${nameOf(twice)} happened ${times(twice.happened!)}. ${twice.asked ? `It was asked for ${times(twice.asked)}.` : "No request asked for it."}`, more: onlyWatched(twice, view.watched) };
+  if (twice) return { text: `${nameOf(twice)} happened ${times(twice.happened!)}. ${twice.asked ? `It was asked for ${times(twice.asked)}.` : "No request asked for it."}`, more: [onlyWatched(twice, view.watched), handedOver].filter(Boolean).join(" ") || null };
 
   if (!passport.final) return { text: "This run is not finished.", more: "What you see is on record so far. The checks run when it ends." };
 
@@ -341,7 +351,6 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   const short = writes.find((item) => item.happened !== null && item.asked !== null && item.happened < item.asked);
   if (short) return { text: `${nameOf(short)} was asked for ${times(short.asked!)} and happened ${times(short.happened!)}.`, more: null };
 
-  const handedOver = view.items.some((item) => item.kind === "delegation") ? "It handed work to another agent, which has its own run." : null;
   const left = !view.missing && (view.start?.body.context.requests ?? []).find((request) => !writes.some((item) => item.tool === request.tool));
   if (left) return { text: `${readable(left.tool)} was asked for, and this run did not do it.`, more: handedOver };
 

@@ -148,7 +148,7 @@ class DirectoryRecords:
         """All records of this project, newest first."""
         found = [_read(path, kind) for path in self._entries(kind) if path.suffix == ".json"]
         mine = [record for record in found if record is not None and _belongs(org_id, project_id, record)]
-        return sorted(mine, key=lambda record: (_made_at(record), id_of(record)), reverse=True)
+        return sorted(mine, key=_record_order, reverse=True)
 
     def _entries(self, kind: Any) -> list[Path]:
         folder = self.directory / "records" / kind.__name__
@@ -295,6 +295,12 @@ def id_of(record: Any) -> str:
         return record.digest()
     skip = ("org_id", "project_id")
     return next(getattr(record, f.name) for f in fields(record) if f.name.endswith("_id") and f.name not in skip)
+
+
+def _record_order(record: Any) -> tuple[int, int, str]:
+    if isinstance(record, schema.DriftReport):
+        return (record.created_at_ms or 0, record.window.to_ms, id_of(record))
+    return (_made_at(record), 0, id_of(record))
 
 
 def _made_at(record: Any) -> int:
