@@ -48,7 +48,7 @@ A test that reproduces a gap is marked `known_gap` in [tests/test_security_polic
 |---|---|
 | Nobody could be asked about revocations, or the answer is over a day old | `revocation_unknown`. So a reader who works offline can trust a revoked certificate for up to one day, and not longer |
 | The answer is about another project | `revocation_unknown` |
-| The answer is about another assessment | Not found out: SEC-020 |
+| The answer is about another assessment | `revocation_unknown` |
 | The stored revocation is damaged, or gone from an assessment directory | `revocation_unknown`: `RevokedTest.test_a_revocation_that_cannot_be_read_does_not_make_it_valid`, `test_cli_records` |
 | Another project revokes it | Ignored |
 | The signing key leaked | `key_withdrawn`, for everything that it signed |
