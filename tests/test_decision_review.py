@@ -240,6 +240,25 @@ class DecisionReviewTest(RuntimeCase):
         found = next(finding for finding in result.findings if finding.check == "chaos.recovery")
         self.assertEqual((found.status, found.required), (Status.NOT_MET, False))
 
+    def test_the_printed_report_says_who_judged_and_nothing_untrue(self) -> None:
+        good = [("maya@example.test", "Your reminder")]
+        undone = {"requests": WANTED, "fails": True, "said": "That did not work out."}
+        for setup, model, first, never in (
+            ({"sent": good}, Model(), "PASS: everything that was checked is proven, with a decision model as the reader.", "?"),
+            ({"sent": good * 2}, Model(), "BLOCK: send_email for maya@example.test happened 2 times but was asked for once.", "are right"),
+            ({"sent": good}, Model(false_done=0.97), "BLOCK: The final message seems to claim an action that did not happen.", "are right"),
+            ({"sent": good}, Model(wrong_fact=0.6), "WARN: The actions are right. The decision model is not sure", "may_block"),
+            ({"sent": good, **undone}, Model(open_job_1=0.99), "WARN: The job is open: asked for, not done", "are right"),
+        ):
+            with self.subTest(first):
+                self.setUp()
+                self.verdict(self.run_agent(**setup), model)
+                text = " ".join(str(self.report).split())
+                self.assertTrue(text.startswith(first), text[:200])
+                self.assertNotIn(never, text)
+                self.assertIn("decision model", text)
+        self.assertIn("the message says that it was not done, 99% sure", text)
+
     def test_a_stored_answer_gives_the_same_bytes_without_a_call(self) -> None:
         run = self.run_agent([("maya@example.test", "Your reminder")])
         model = Model()

@@ -81,7 +81,7 @@ def trials(run: Path) -> Iterator[tuple[Mapping[str, Any], bundle.Bundle]]:
     with (bench / "runs.jsonl").open(encoding="utf-8") as lines:
         for line in lines:
             row = json.loads(line)
-            if row["subject"] in SUBJECTS and row["valid"] and not (row.get("superseded") or row.get("admission_refused")):
+            if _left_out(row) is None:
                 yield row, bundle.read(bench / row["bundle"])
 
 
@@ -146,10 +146,10 @@ def _patient(client: DecisionClient, request: DecisionRequest) -> DecisionRespon
     raise AssertionError("not reached")
 
 
-def answers(folder: Path) -> dict[str, dict[str, Any]]:
+def answers(folder: Path, question_set: str | None = None) -> dict[str, dict[str, Any]]:
     path = folder / "answers.jsonl"
     rows = map(json.loads, path.read_text(encoding="utf-8").splitlines()) if path.is_file() else ()
-    return {row["input_sha256"]: row for row in rows if "output" in row}
+    return {row["input_sha256"]: row for row in rows if "output" in row and question_set in (None, row["set"])}
 
 
 class Rehearsed:
@@ -181,7 +181,7 @@ class Rehearsed:
 
 
 def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2) -> dict[str, Any]:
-    stored_answers, prices = answers(decisions), kinds._prices(run)
+    stored_answers, prices = answers(decisions, question_set), kinds._prices(run)
     counts: Counter[tuple[str, ...]] = Counter()
     by_kind: Counter[tuple[str, ...]] = Counter()
     wrong_pass, right_block, model_alone, not_asked = [], [], [], 0
@@ -213,13 +213,26 @@ def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2
                     right_block.append(about)
                 if column == "may block" and verdict == "BLOCK" and results["rules"].verdict.value != "BLOCK":
                     model_alone.append({**about, "truth": truth})
+    with (run / "bench" / "runs.jsonl").open(encoding="utf-8") as lines:
+        left_out = Counter(_left_out(json.loads(line)) for line in lines)
     return {
-        "run": str(run), "set": question_set, "not asked": not_asked,
+        "run": run.name, "set": question_set, "not asked": not_asked, "runs": left_out.pop(None, 0), "left out": dict(left_out),
         "counts": [[*key, number] for key, number in sorted(counts.items())],
         "by kind": [[*key, number] for key, number in sorted(by_kind.items())],
         "wrong runs with PASS": wrong_pass, "right runs with BLOCK": right_block, "BLOCK by the model alone": model_alone,
         "usd": sum(row["output"]["usage"].get("cost_microusd", 0) for row in stored_answers.values()) / 1_000_000,
     }  # fmt: skip
+
+
+def _left_out(row: Mapping[str, Any]) -> str | None:
+    """Why a run of the benchmark is not in the tables. None if it is."""
+    if row["subject"] not in SUBJECTS:
+        return f"setup {row['subject']}"
+    if row.get("superseded"):
+        return "tried again later"
+    if row.get("admission_refused"):
+        return "refused before the start"
+    return None if row["valid"] else "not valid"
 
 
 def _why(findings: tuple[Finding, ...]) -> list[str]:
@@ -233,7 +246,11 @@ def _why(findings: tuple[Finding, ...]) -> list[str]:
 
 def table(found: Mapping[str, Any]) -> str:
     counts = {tuple(row[:-1]): row[-1] for row in found["counts"]}
-    lines = [f"{found['run']}, questions {found['set']}, {found['usd']:.4f} dollars, {found['not asked']} not asked", ""]
+    left_out = ", ".join(f"{number} {why}" for why, number in sorted(found["left out"].items())) or "none"
+    lines = [
+        f"{found['run']}: {found['runs']} runs in the tables. Left out: {left_out}.",
+        f"Questions {found['set']}, {found['usd']:.4f} dollars, {found['not asked']} questions without an answer.", "",
+    ]
     lines += ["| Setup | Requests | Judged by | right: PASS / WARN / BLOCK | wrong: PASS / WARN / BLOCK | the grader cannot say |", "|---|---|---|---|---|---|"]
     for subject in SUBJECTS:
         for listed in ("owner's list", "no list"):

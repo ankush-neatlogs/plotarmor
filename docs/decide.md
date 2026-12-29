@@ -4,11 +4,15 @@ Rules can count what happened. They cannot know what the user meant, or whether 
 
 ```python
 from plotarmor.decision import GeminiDecision
+from plotarmor.runtime import Armor
 
 armor = Armor("support-agent", "1", events="events.db", decide=GeminiDecision())
+
+# Wrap your tools with armor.tool(...), as docs/wrapping-tools.md shows. Then, for each conversation:
+question = "Please send Maya her reminder."
 with armor.run() as run:
-    run.message(what_the_user_wrote)
-    run.final(agent(what_the_user_wrote))
+    run.message(question)      # what the user wrote: without it the model is not asked
+    run.final(my_agent(question))   # my_agent is your own function
 print(armor.check(run))
 ```
 
