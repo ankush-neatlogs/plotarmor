@@ -2,7 +2,7 @@
 
 [architecture.md, section 11](architecture.md#11-threat-model-sec-001) has the threats. This page has the rules that answer them: who may read and change what, what is never stored, how long the rest is kept, and what is written down about changes. For each rule it names the code that enforces it and the test that proves it. **Where nothing enforces a rule, it says so and names the card.**
 
-"Service" means the code in `src/plotarmor/service/`, `storage/` and `client/`, with their guides `service.md` and `storage.md`. It has no addresses for assessments and certificates yet, so what is said here about those in the service is a design.
+"Service" means the code in [`service/`](../src/plotarmor/service/), [`storage/`](../src/plotarmor/storage/) and [`client/`](../src/plotarmor/client/) of `src/plotarmor/`, on main since 29 December 2026, with [service.md](service.md) and [storage.md](storage.md). It has no addresses for assessments and certificates yet, so what is said here about those in the service is a design.
 
 Owner: the Security lane. Each table names who owns the code behind it.
 
@@ -100,7 +100,8 @@ Raw evidence is the events: what the tools got and returned, after redaction, an
 |---|---|---|
 | Claim, retry and finish a write, and get its stored result | The scope `ingest` of the same project. So an agent's key is as secret as the results of its tools | Yes: `may("ingest")` and `own` in `service/app.py` |
 | Read an action receipt | The scope `read`. A receipt has the identity and the content of the write and never the tool's result | Yes: `test_service_api...test_the_receipt_of_a_write_names_its_evidence_and_holds_no_result` |
-| Settle a write in doubt | A person, never an agent. In the service the name comes from the key | Locally: whoever can write the claims file, by `plotarmor settle`. Service: SEC-017 |
+| Settle a write in doubt | A person, never an agent. In the service that needs a key with the scope `settle`, and the name is the label of that key | Yes: `finish` in `service/app.py`, and `test_service_actions`. Locally whoever can write the claims file can settle, by `plotarmor settle` |
+| Change a stored slot in any other way | Nobody. The store uses only the place and the attempt of the record that a caller sends | Service: yes, `storage/actions.py` and `test_service_actions`. Local file: IDEM-025 |
 | Make a receipt | Nobody. It is computed from events | Yes: `passport.action_receipts` |
 
 | Invalid state | What happens |
@@ -167,7 +168,7 @@ Where values can still be, on purpose:
 | **Output** | Deleted or emptied after its time |
 | **Owner** | Storage lane, and the worker of the service when it exists. For local files, whoever runs the agent |
 | **Depends on** | SEC-001, ARCH-009. SEC-010 defines erasure on request |
-| **Verify** | Nothing to run: no code enforces it. `grep -rn "DELETE FROM" src/plotarmor` prints nothing |
+| **Verify** | Nothing to run: no code enforces it. `grep -rn --include='*.py' "DELETE FROM" src/plotarmor` finds only the list of migrations |
 
 | Data | Personal data in it | Keep | Today |
 |---|---|---|---|
@@ -200,7 +201,7 @@ An audit event says who changed what, when and why. It is no evidence about an a
 | **Input** | A change from the table below |
 | **Output** | One event: `org_id`, `project_id`, `at_ms` by the clock of the database, `actor` (the `key_id`, and the name of the person if there is one), `action`, `subject` (kind and id), `reason`, and the hash of the record before and after. **No values, no payload, no key** |
 | **Owner** | Service lane |
-| **Depends on** | SEC-001, CONTRACT-007, SEC-017 for a name that can be trusted |
+| **Depends on** | SEC-001, CONTRACT-007, SEC-017: with the scope `settle`, the name comes from the key |
 | **Verify** | `.venv/bin/python -m unittest tests.test_certificate tests.test_shield_settle` for what is on record today |
 
 | Change | On record today | Missing |
@@ -208,7 +209,7 @@ An audit event says who changed what, when and why. It is no evidence about an a
 | `certificate.issued` | The certificate has the time and the key that signed it | Who asked for it |
 | `certificate.revoked` | `Revocation`: actor, reason, time. The first one stands and is never replaced | Whether the actor is who they say |
 | `key.withdrawn` | Time and reason in the list of keys | Who |
-| `action.settled` | `Settlement`: person, reason, time and what they found, on the slot for good. The next attempts keep it | Whether the person is who they say |
+| `action.settled` | `Settlement`: person, reason, time and what they found, on the slot for good. The next attempts keep it | Locally, whether the person is who they say. In the service the name is the label of the key |
 | `action.allowed_unprotected` | `shield_decision` with `shield_failed` or `unprotected` in the events of the run | Nothing |
 | `api_key.created`, `api_key.revoked` | The time, in `api_keys` | Who, and why |
 | `evidence.read` in bulk, `evidence.erased` | Nothing | All of it |
