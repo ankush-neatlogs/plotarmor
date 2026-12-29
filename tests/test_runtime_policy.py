@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from unittest import mock
 
 from plotarmor.interfaces import ReadRefused, WriteRefused
 from plotarmor.runtime import Armor
@@ -87,6 +89,69 @@ class RunPolicyTest(RuntimeCase):
                 asyncio.run(later())
         self.assertEqual(self.writes, [])
 
+    def test_request_count_blocks_distinct_action_keys(self) -> None:
+        armor = self.make(mode="guard", actions=self.path.with_name("claims-count.db"), requests_complete=True)
+        self.addCleanup(lambda: getattr(armor._actions._store, "close", lambda: None)())
+        sent: list[str] = []
+
+        @armor.tool(side_effect="write", identity_fields=("to", "subject"), content_fields="body", timeout_ms=1000)
+        def send(to: str, subject: str, body: str) -> dict[str, str]:
+            sent.append(subject)
+            return {"to": to, "subject": subject, "body": body}
+
+        request = Request("request-1", "customer", "send", {"to": "maya"}, 1)
+        with armor.run(requests=[request]):
+            send("maya", "one", "body")
+            with self.assertRaises(WriteRefused):
+                send("maya", "two", "body")
+        self.assertEqual(sent, ["one"])
+
+    def test_replay_does_not_consume_request_count(self) -> None:
+        armor, refund, _ = self.tools(requests_complete=True)
+        request = Request("request-1", "customer", "refund", {"order_id": "order-1", "amount": 20}, 1)
+        with armor.run(requests=[request]):
+            first = refund("order-1", 20)
+            self.assertEqual(refund("order-1", 20), first)
+        self.assertEqual(self.writes, [("order-1", 20)])
+
+    def test_request_count_is_atomic_for_two_threads(self) -> None:
+        armor = self.make(mode="guard", actions=self.path.with_name("claims-thread.db"), requests_complete=True)
+        self.addCleanup(lambda: getattr(armor._actions._store, "close", lambda: None)())
+        sent: list[str] = []
+
+        @armor.tool(side_effect="write", identity_fields=("to", "subject"), content_fields="body", timeout_ms=1000)
+        def send(to: str, subject: str, body: str) -> dict[str, str]:
+            sent.append(subject)
+            return {"to": to, "subject": subject, "body": body}
+
+        request = Request("request-1", "customer", "send", {"to": "maya"}, 1)
+        with armor.run(requests=[request]) as run:
+            bound = run.bind(send)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda subject: _call_policy(bound, subject), ("one", "two")))
+        self.assertEqual(sorted(results), ["ok", "refused"])
+        self.assertEqual(len(sent), 1)
+
+    def test_run_guard_failure_uses_shield_failure_policy(self) -> None:
+        armor, refund, _ = self.tools(requests_complete=True)
+        request = Request("request-1", "customer", "refund", {"order_id": "order-1"}, 1)
+        with mock.patch("plotarmor.runtime.layers.request_for", side_effect=RuntimeError("bad comparison")):
+            with armor.run(requests=[request]) as run:
+                with self.assertRaises(WriteRefused) as caught:
+                    refund("order-1", 20)
+        self.assertEqual(caught.exception.code, Decision.SHIELD_FAILED.value)
+        decision = self.bodies("shield_decision", run.id)[0]
+        self.assertEqual((decision.decision, decision.enforced), (Decision.SHIELD_FAILED, True))
+        self.assertEqual(self.writes, [])
+
+    def test_unknown_cost_refusal_gives_owner_action(self) -> None:
+        armor, _, lookup = self.tools(max_cost_usd=0.01)
+        with self.assertRaises(ReadRefused) as caught:
+            with armor.run(max_cost_usd=0.01) as active:
+                active.usage("model")
+                lookup("order-1")
+        self.assertIn("Give PlotArmor the cost", str(caught.exception))
+
     def test_tool_allowlist_refuses_reads_before_the_tool(self) -> None:
         armor, _, lookup = self.tools(tools=["refund"])
         with armor.run() as run:
@@ -132,3 +197,11 @@ class RunPolicyTest(RuntimeCase):
             with self.assertRaises(ReadRefused) as caught:
                 lookup("order-1")
         self.assertIn("unknown", str(caught.exception))
+
+
+def _call_policy(tool: Any, subject: str) -> str:
+    try:
+        tool("maya", subject, "body")
+    except WriteRefused:
+        return "refused"
+    return "ok"

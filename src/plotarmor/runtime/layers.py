@@ -12,21 +12,24 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from plotarmor.interfaces import Flow, Invocation, Layer, Next, ReadRefused, WriteRefused
+from plotarmor.interfaces import Flow, Invocation, Layer, Next, ReadRefused, WriteRefused, error_code
 from plotarmor.runtime.effects import effect_names
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.payloads import error_info, field_of, is_secret, payload
 from plotarmor.schema import (
     Body,
     Decision,
+    ErrorMeaning,
+    ExternalAction,
     Mode,
+    NoIdentity,
     OnFailure,
     ResultStatus,
     ShieldDecision,
     ToolCall,
     ToolResult,
 )
-from plotarmor.schema.action import request_covers
+from plotarmor.schema.action import request_for
 from plotarmor.shield import messages
 
 _logger = logging.getLogger("plotarmor.runtime")
@@ -153,6 +156,9 @@ class RunGuard:
         self._calls = 0
         self._cost = 0.0
         self._unknown_cost = False
+        self._request_used: dict[str, int] = {}
+        self._request_actions: dict[str, set[str]] = {}
+        self._request_inflight: dict[str, set[str]] = {}
 
     def start(self) -> None:
         with self._lock:
@@ -165,17 +171,136 @@ class RunGuard:
             else:
                 self._cost += cost_usd
 
+    def _reserve_request(self, call: Invocation) -> tuple[str, str | None, bool] | None:
+        request = request_for(call.tool.definition, call.arguments, call.context.requests)
+        if request is None:
+            return None
+        try:
+            action_key = ExternalAction.of(
+                call.context, call.tool.definition, dict(call.arguments)
+            ).key
+        except NoIdentity:
+            action_key = None
+        with self._lock:
+            actions = self._request_actions.setdefault(request.id, set())
+            inflight = self._request_inflight.setdefault(request.id, set())
+            if action_key is not None and (action_key in actions or action_key in inflight):
+                return request.id, action_key, False
+            used = self._request_used.get(request.id, 0)
+            if used >= request.count:
+                return None
+            self._request_used[request.id] = used + 1
+            if action_key is not None:
+                inflight.add(action_key)
+        return request.id, action_key, True
+
+    def _release_request(self, reservation: tuple[str, str | None, bool] | None) -> None:
+        if reservation is None or not reservation[2]:
+            return
+        request_id, action_key, _ = reservation
+        with self._lock:
+            if action_key is not None:
+                self._request_inflight.setdefault(request_id, set()).discard(action_key)
+            used = self._request_used.get(request_id, 0)
+            if used <= 1:
+                self._request_used.pop(request_id, None)
+            else:
+                self._request_used[request_id] = used - 1
+
+    def _commit_request(self, reservation: tuple[str, str | None, bool] | None) -> None:
+        if reservation is None or not reservation[2]:
+            return
+        request_id, action_key, _ = reservation
+        with self._lock:
+            if action_key is not None:
+                self._request_inflight.setdefault(request_id, set()).discard(action_key)
+                self._request_actions.setdefault(request_id, set()).add(action_key)
+
+    def _failure(self, call: Invocation, error: Exception) -> Flow:
+        tool = call.tool.definition
+        enforced = (
+            call.context.mode is Mode.GUARD
+            if not tool.writes
+            else tool.on_shield_failure is OnFailure.REFUSE and call.context.mode is Mode.GUARD
+        )
+        reason = f"the run guard failed: {type(error).__name__}"
+        try:
+            self._log.record(ShieldDecision(call.call_id, Decision.SHIELD_FAILED, enforced, reason))
+        except Exception:
+            pass
+        if enforced:
+            if tool.writes:
+                raise WriteRefused(
+                    Decision.SHIELD_FAILED.value,
+                    messages.not_checked(None, tool),
+                ) from error
+            raise ReadRefused(
+                Decision.SHIELD_FAILED.value,
+                "PlotArmor could not check this read. Stop here and say what is done.",
+            ) from error
+        return (yield Next(call))
+
     def handle(self, call: Invocation) -> Flow:
+        try:
+            decision, refused_by, reason, reservation = self._policy(call)
+        except Exception as exc:  # noqa: BLE001 - policy code is a shield boundary
+            return (yield from self._failure(call, exc))
+        context, tool = call.context, call.tool.definition
+        try:
+            if decision is not None:
+                enforced = context.mode is Mode.GUARD
+                self._log.record(ShieldDecision(call.call_id, decision, enforced, reason, refused_by=refused_by))
+                if not enforced:
+                    return (yield Next(call))
+                text = messages.policy_refusal(
+                    decision,
+                    tool.name,
+                    reason if decision is Decision.REFUSE_LIMIT else _allowed_text(context, tool, requests=True),
+                    writes=tool.writes,
+                )
+                if tool.writes:
+                    raise WriteRefused(decision.value, text)
+                raise ReadRefused(decision.value, text)
+        except (WriteRefused, ReadRefused):
+            raise
+        except Exception as exc:  # noqa: BLE001 - policy recording is a shield boundary
+            if reservation is not None:
+                self._release_request(reservation)
+            return (yield from self._failure(call, exc))
+        try:
+            result = yield Next(call)
+        except BaseException as exc:
+            no_effect = (
+                isinstance(exc, Exception)
+                and tool.errors.get(error_code(exc)) is ErrorMeaning.NO_EFFECT
+            )
+            if reservation is not None and (not getattr(call.execute, "ran", False) or no_effect):
+                self._release_request(reservation)
+            elif reservation is not None:
+                self._commit_request(reservation)
+            raise
+        if reservation is not None and not getattr(call.execute, "ran", False):
+            self._release_request(reservation)
+        elif reservation is not None:
+            self._commit_request(reservation)
+        return result
+
+    def _policy(
+        self, call: Invocation
+    ) -> tuple[Decision | None, str | None, str, tuple[str, str | None, bool] | None]:
         context, tool = call.context, call.tool.definition
         decision: Decision | None = None
         refused_by: str | None = None
         reason = ""
+        reservation: tuple[str, str | None, bool] | None = None
         with self._lock:
             self._calls += 1
             elapsed = time.monotonic() - self._started
             over_calls = context.max_calls is not None and self._calls > context.max_calls
             over_time = context.max_seconds is not None and elapsed > context.max_seconds
-            over_cost = context.max_cost_usd is not None and (self._unknown_cost or self._cost > context.max_cost_usd)
+            over_cost = context.max_cost_usd is not None and (
+                self._unknown_cost or self._cost > context.max_cost_usd
+            )
         if over_calls or over_time or over_cost:
             refused_by = "limit"
             decision = Decision.REFUSE_LIMIT
@@ -198,7 +323,6 @@ class RunGuard:
                 f"{tool.name} is not in this run's allowed tools",
             )
         elif context.requests_complete and tool.writes:
-            covered = request_covers(tool, call.arguments, context.requests)
             if context.requests is None:
                 with self._lock:
                     tell_unknown = not self._unknown_told
@@ -209,32 +333,22 @@ class RunGuard:
                         ShieldDecision(call.call_id, Decision.REQUESTS_UNKNOWN, False, reason, refused_by="requests")
                     )
                     _logger.warning("%s", reason)
-            elif not covered:
-                decision = Decision.REFUSE_NOT_REQUESTED
-                refused_by = "requests"
-                reason = f"{tool.name} is not covered by a request in this run"
-        if decision is None:
-            return (yield Next(call))
-        enforced = context.mode is Mode.GUARD
-        self._log.record(ShieldDecision(call.call_id, decision, enforced, reason, refused_by=refused_by))
-        if not enforced:
-            return (yield Next(call))
-        text = messages.policy_refusal(
-            decision,
-            tool.name,
-            reason if decision is Decision.REFUSE_LIMIT else _allowed_text(context, tool),
-            writes=tool.writes,
-        )
-        if tool.writes:
-            raise WriteRefused(decision.value, text)
-        raise ReadRefused(decision.value, text)
+            else:
+                reservation = self._reserve_request(call)
+                if reservation is None:
+                    decision = Decision.REFUSE_NOT_REQUESTED
+                    refused_by = "requests"
+                    reason = f"{tool.name} is not covered by an available request in this run"
+        if decision is not None:
+            return decision, refused_by, reason, reservation
+        return None, None, "", reservation
 
 
-def _allowed_text(context: Any, tool: Any) -> str:
-    if context.allowed_tools is not None:
-        return ", ".join(context.allowed_tools) or "no tools"
+def _allowed_text(context: Any, tool: Any, *, requests: bool = False) -> str:
     if context.requests is None:
         return "the recorded request list, which is unknown"
+    if context.allowed_tools is not None and not requests:
+        return ", ".join(context.allowed_tools) or "no tools"
     visible = []
     for request in context.requests:
         fields = [f"{name}={value!r}" for name, value in request.fields.items() if name not in tool.redact]

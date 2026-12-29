@@ -130,8 +130,16 @@ PlotArmor does not understand the task by itself.
 `max_calls` counts reads and writes before the tool starts.
 `max_seconds` starts when the run starts.
 `max_cost_usd` uses known model and tool costs.
-An unknown cost is not zero, so PlotArmor says that the limit cannot be kept.
+An unknown cost is not zero.
+PlotArmor refuses the next call and says that the limit cannot be kept.
+Give PlotArmor the cost, or remove `max_cost_usd`, before the next call.
 A running call is not cut off when a limit is reached.
+
+A complete request count is reserved under the run lock before a write.
+A Shield replay or refusal gives the count back.
+Two calls in one run cannot use the same request count at the same time.
+A restart or a second process starts a new request count.
+Use one run and one process when the request count must hold across restarts.
 
 Observe mode records the decision with `enforced=False` and lets the tool run.
 Each refusal is a `shield_decision` event with `refused_by` set to `requests`, `tools`, or `limit`.

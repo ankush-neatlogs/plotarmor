@@ -118,6 +118,11 @@ def policy_refusal(decision: Decision, tool: str, allowed: str, *, writes: bool)
             f"The {action} {tool} did not run: this run allows {allowed}. "
             "Ask the customer to allow it, or stop here and say what is done."
         )
+    if decision is Decision.REFUSE_LIMIT and "cost is unknown" in allowed:
+        return (
+            f"The {action} {tool} did not run: {allowed}. "
+            "Give PlotArmor the cost, or remove max_cost_usd, then continue."
+        )
     return f"The {action} {tool} did not run: {allowed}. Stop here and say what is done."
 
 

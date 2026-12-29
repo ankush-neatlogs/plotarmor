@@ -88,9 +88,7 @@ class ExternalAction(Record):
             raise NoIdentity(f"the call to {tool.name} has no {', '.join(lacks)}")
         try:
             identity = {name: normal(arguments[name]) for name in tool.identity_fields}
-            content_names = tuple(
-                name for name in tool.content_fields if name not in getattr(tool, "worded_by_agent", ())
-            )
+            content_names = tuple(tool.content_fields)
             content = {name: normal(arguments.get(name)) for name in content_names}
         except ContractError as exc:
             raise NoIdentity(f"an identity or content field of {tool.name} is not JSON") from exc
@@ -103,7 +101,7 @@ class ExternalAction(Record):
             request
             for request in requests
             if all(
-                name in getattr(tool, "worded_by_agent", ()) or _equal(request.fields.get(name, value), value)
+                _equal(request.fields.get(name, value), value)
                 for name, value in content.items()
             )
         ]
@@ -133,10 +131,23 @@ def _request_matches(tool: ToolDef, fields: Mapping[str, Any], arguments: Mappin
     )
 
 
-def request_covers(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> bool:
-    return requests is not None and any(
-        request.tool == tool.name and _request_matches(tool, request.fields, arguments) for request in requests
+def request_for(
+    tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None
+) -> Any | None:
+    if requests is None:
+        return None
+    return next(
+        (
+            request
+            for request in requests
+            if request.tool == tool.name and _request_matches(tool, request.fields, arguments)
+        ),
+        None,
     )
+
+
+def request_covers(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> bool:
+    return request_for(tool, arguments, requests) is not None
 
 
 def normal(value: Any) -> Any:

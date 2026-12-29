@@ -138,6 +138,53 @@ class ActionTest(unittest.TestCase):
         self.assertEqual([asked("order-1", "order-1"), asked("order-1", "order-2"), asked()], [2, 1, 1])
         self.assertEqual(action(arguments).allowed, 1)
 
+    def test_requests_keep_the_legacy_shape_when_policy_is_off(self) -> None:
+        arguments = {"order_id": "order-1", "amount_minor": 5000}
+        expected = (
+            1,
+            1,
+            "fa758becbfe5ce0297bcb9ea3655071a5ce3a4c3b60f5a29557877caf728c1be",
+            "00c8987c636e8711541e0b049e1365b6ed716e87f7656d25dd621b73a6fc4c03",
+        )
+        cases = (
+            None,
+            (s.Request("r", "ticket", "create_refund", {"order_id": "order-1"}, 1),),
+            (s.Request("r", "ticket", "create_refund", {"order_id": "order-2"}, 1),),
+            (),
+        )
+        for requests in cases:
+            with self.subTest(requests=requests):
+                made = action(arguments, requests=requests)
+                self.assertEqual(
+                    (made.allowed, made.allowed_same, made.key, made.content_sha256), expected
+                    if requests in (None, (), cases[1])
+                    else (1, 0, expected[2], expected[3]),
+                )
+
+    def test_worded_fields_stay_in_shield_content(self) -> None:
+        tool = replace(
+            REFUND,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "order_id": {"type": "string"},
+                    "amount_minor": {"type": "integer"},
+                    "note": {"type": "string"},
+                },
+            },
+            content_fields=("amount_minor", "note"),
+            worded_by_agent=("note",),
+        )
+        ctx = replace(
+            context(),
+            requests=(s.Request("r", "ticket", "create_refund", {"order_id": "order-1", "note": "asked"}, 1),),
+        )
+        first = s.ExternalAction.of(ctx, tool, {"order_id": "order-1", "amount_minor": 5000, "note": "one"})
+        second = s.ExternalAction.of(ctx, tool, {"order_id": "order-1", "amount_minor": 5000, "note": "two"})
+        self.assertIn("note", first.content)
+        self.assertNotEqual(first.content_sha256, second.content_sha256)
+        self.assertEqual(second.allowed_same, 0)
+
     def test_requests_say_how_often_with_this_content(self) -> None:
         def asked(amount: int, *requests: dict[str, Any]) -> tuple[int, int]:
             records = tuple(
