@@ -288,6 +288,12 @@ class UnprotectedTest(ProxyCase):
         self.assertIn("create_refund has no argument orderId", self.told())
         self.assertIn("refnud is declared, but the server has no such tool", self.told())
 
+    def test_a_call_without_its_identity_is_reported(self) -> None:
+        client = self.armored()
+        client.call("create_refund", {"amount": 50, "order_id": None})
+        self.assertIn("create_refund was called without order_id", self.told())
+        self.assertEqual(self.decisions(), [Decision.UNPROTECTED])
+
     def test_without_a_task_it_says_how_far_the_protection_goes(self) -> None:
         client = self.armored(task=None)
         client.call("create_refund", REFUND)
@@ -449,6 +455,18 @@ class OfficialSdkTest(ProxyCase):
                     # A tool that returns a plain dict has it as text only.
                     self.assertEqual(json.loads(answer.content[0].text)["refund_id"], f"re_{wanted}")
                     self.assertEqual(len(self.refunds()), wanted)
+
+
+class DocumentTest(unittest.TestCase):
+    def test_the_example_prints_what_the_page_says(self) -> None:
+        root = Path(__file__).parent.parent
+        page = (root / "docs" / "mcp.md").read_text(encoding="utf-8")
+        done = subprocess.run(
+            [sys.executable, "examples/mcp/example.py"], cwd=root, capture_output=True, text=True, timeout=60, check=False
+        )
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn(f"```text\n{done.stdout}```", page)
+        self.assertIn((root / "examples" / "mcp" / "plotarmor-mcp.json").read_text(encoding="utf-8"), page)
 
 
 class ConfigurationTest(ProxyCase):

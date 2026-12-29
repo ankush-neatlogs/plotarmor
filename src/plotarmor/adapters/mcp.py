@@ -353,6 +353,12 @@ class Proxy:
         name = call.name
         function, definition = self._tool(name)
         self._report(name, definition, task_id)
+        lacks = [field for field in definition.identity_fields if arguments.get(field) is None]
+        if lacks:
+            self._tell(
+                f"identity {name}",
+                f"{name} was called without {', '.join(lacks)}, which identifies the write, so that call was NOT protected.",
+            )
         run = self._run_for(task_id)
         _call.set(call)
         try:
