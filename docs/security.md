@@ -13,7 +13,6 @@ Owner: the Security lane. Each table names who owns the code behind it.
 | A redacted effect id | If `effect_id_field` is also in `redact`, the id is still stored in `shield_decision` and `effects_read`. If it has the name of a secret, `tool_result.effect_id` still holds it | SEC-019 |
 | The log of the Shield | It holds the text of an exception that the action store raised. The stores of PlotArmor put no values in theirs, but a store of your own may | SEC-019 |
 | An answer about the wrong assessment | `Revocations` does not say which assessment it is about. If a program asks about another one and passes the empty answer to `verify`, a revoked certificate is `valid`. The callers inside PlotArmor ask about the right one | SEC-020 |
-| The local store takes the caller's record | `finish` saves what it is given, so it can lose a settlement or rename a tool. It is no open door today: only the Shield and `settle` call it, with records that they have just read from the same store. Whoever runs other code in that process can also change the file | IDEM-025 |
 | Nothing is deleted | Every retention time below is a plan. Nothing enforces one, neither in a local file nor in the service | DATA-005, PASS-014, SEC-010 |
 | No audit log | Several changes leave no record of who made them | SEC-021 |
 | No command to revoke | A certificate and an API key can be revoked from Python only | SEC-022 |
@@ -101,7 +100,7 @@ Raw evidence is the events: what the tools got and returned, after redaction, an
 | Claim, retry and finish a write, and get its stored result | The scope `ingest` of the same project. So an agent's key is as secret as the results of its tools | Yes: `may("ingest")` and `own` in `service/app.py` |
 | Read an action receipt | The scope `read`. A receipt has the identity and the content of the write and never the tool's result | Yes: `test_service_api...test_the_receipt_of_a_write_names_its_evidence_and_holds_no_result` |
 | Settle a write in doubt | A person, never an agent. In the service that needs a key with the scope `settle`, and the name is the label of that key | Yes: `finish` in `service/app.py`, and `test_service_actions`. Locally whoever can write the claims file can settle, by `plotarmor settle` |
-| Change a stored slot in any other way | Nobody. The store uses only the place and the attempt of the record that a caller sends | Service: yes, `storage/actions.py` and `test_service_actions`. Local file: IDEM-025 |
+| Change a stored slot in any other way | Nobody. The store uses only the place and the attempt of the record that a caller sends | Service: yes, `storage/actions.py` and `test_service_actions`. Local file: `finish` in `shield/sqlite.py` takes only the place and the attempt from the caller, `SettlementTest`. Whoever can write the file itself can still change it |
 | Make a receipt | Nobody. It is computed from events | Yes: `passport.action_receipts` |
 
 | Invalid state | What happens |
