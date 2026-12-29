@@ -501,7 +501,8 @@ class ReportTest(unittest.TestCase):
     def test_a_plan_without_a_commit_describes_no_run_and_with_one_it_does(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             folders, commit = self.second(Path(name))
-            said = report.compare(folders)
+            with pinned(None):
+                said = report.compare(folders)
             self.assertIn("NOT COMPARED: no committed plan", said)
             self.assertIn("The plan for the second Shield is not pinned yet", said)
             with pinned(commit):

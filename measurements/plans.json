@@ -6,8 +6,8 @@
     },
     "second": {
       "about": "The large Shield with IDEM-019 to IDEM-022. It is pinned when it is clean, by 30 December 2026, 10:00 IST at the latest. IDEM-021 and IDEM-022 came from what the first runs showed.",
-      "commit": null,
-      "shield_tree": null,
+      "commit": "9c318fb1fb6a57165da9f5ce9c5ca90d37d82f2e",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
     }
   },
@@ -87,7 +87,6 @@
     {"benchmark": "tau2", "model": "astra", "shield": "first", "commits": ["a5553022ed061338a8e699ccce4faa35a8b9badd"], "agent_args": {}},
 
     {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
-    {"benchmark": "saferetry", "model": "haiku", "shield": "second", "at_a_time": 8, "caps_usd": {"haiku": 5}, "folder": "saferetry/runs/second-shield-haiku"},
     {"benchmark": "saferetry", "model": "qwen", "shield": "second", "at_a_time": 8, "caps_usd": {"qwen": 5}, "folder": "saferetry/runs/second-shield-qwen"},
     {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 1500}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "rpm": 240}},
     {"benchmark": "acid_bench", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 20}, "folder": "acid-bench-second-shield"},
