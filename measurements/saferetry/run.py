@@ -48,6 +48,7 @@ def main() -> int:
     if ours.table:
         print(table(ours.table))
         return 0
+    file = None if ours.recorded else out_file(theirs, ours.repo)
     run = load(ours.repo)
     which = product() if ours.guard else {}
     if ours.guard:
@@ -55,24 +56,61 @@ def main() -> int:
     if ours.recorded:
         print(recorded.play(run, Path(ours.recorded[0]), ours.recorded[1]))
         return 0
-    if ours.guard:
-        _keep_apart(theirs, which)
+    if ours.guard and file:
+        _keep_apart(file, which)
     sys.argv = ["run.py", *theirs]
     return int(run.main())
 
 
 def load(repo: Path) -> Any:
     """Their `run.py` as a module, from the pinned commit and without a change."""
-    git = ["git", "-C", str(repo)]
-    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    changed = subprocess.run([*git, "status", "--porcelain", "-uno"], capture_output=True, text=True, check=True)
-    if commit != COMMIT or changed.stdout.strip():
-        raise SystemExit(f"saferetry: {repo} is not the unchanged commit {COMMIT[:7]}")
+    unchanged(repo)
     sys.dont_write_bytecode = True  # nothing is written into their checkout
     sys.path.insert(0, str(repo))
-    import run
-
+    before = sys.pycache_prefix
+    with tempfile.TemporaryDirectory() as empty:
+        sys.pycache_prefix = empty  # their compiled files are not read: git cannot say if they fit the source
+        try:
+            import run
+            import saferetry.agent  # noqa: F401 - they import it later, when compiled files count again
+        finally:
+            sys.pycache_prefix = before
     return run
+
+
+def unchanged(repo: Path) -> None:
+    """Stop unless the checkout is the pinned commit and holds nothing else. An extra module could be imported
+    by the benchmark, also one that git ignores. Only the caches of Python and pytest may be there."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
+
+    if git("rev-parse", "HEAD").strip() != COMMIT:
+        raise SystemExit(f"saferetry: {repo} is not the unchanged commit {COMMIT[:7]}")
+    found = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored").split("\0")
+    if changes := [line for line in found if line and not _is_cache(line)]:
+        raise SystemExit(
+            f"saferetry: {repo} is not the unchanged commit {COMMIT[:7]}. Changed or added: "
+            + ", ".join(line[3:] for line in changes[:5])
+        )
+
+
+def _is_cache(line: str) -> bool:
+    state, path = line[:2], Path(line[3:])
+    compiled = path.parent.name == "__pycache__" and path.suffix == ".pyc"
+    return state in ("!!", "??") and (compiled or path.parts[0] == ".pytest_cache")
+
+
+def out_file(theirs: list[str], repo: Path) -> Path:
+    """Their default is a file inside the checkout, which would then no longer be unchanged."""
+    options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    options.add_argument("--out", type=Path)
+    file: Path | None = options.parse_known_args(theirs)[0].out
+    if file is None:
+        raise SystemExit("saferetry: name a file of its own with --out")
+    if file.resolve().is_relative_to(repo.resolve()):
+        raise SystemExit(f"saferetry: --out {file} is inside the checkout of the benchmark. Take a file elsewhere")
+    return file
 
 
 def put_in_front(run: Any, which: dict[str, Any]) -> None:
@@ -122,14 +160,9 @@ def _until_it_cannot_read(policy: Callable[[Any], None]) -> Callable[[Any], None
     return play
 
 
-def _keep_apart(theirs: list[str], which: dict[str, Any]) -> None:
+def _keep_apart(file: Path, which: dict[str, Any]) -> None:
     """Runs with and without PlotArmor have the same keys, so in one file the second would be skipped. And a
     file that goes on with another PlotArmor would show the mix of both as one result."""
-    out = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    out.add_argument("--out", type=Path)
-    file = out.parse_known_args(theirs)[0].out
-    if file is None:
-        raise SystemExit("saferetry: name a file of its own with --out")
     if file.exists():
         with file.open(encoding="utf-8") as lines:
             for record in map(json.loads, filter(str.strip, lines)):
