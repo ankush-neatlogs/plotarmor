@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import platform
 import unittest
+from pathlib import Path
 
 from measurements.overhead import (
     BudgetError,
@@ -57,6 +59,24 @@ class StatsTest(unittest.TestCase):
         values = [float(index % 5) for index in range(100)]
         low, high = block_bootstrap_ci(values, 10, 50, resamples=50)
         self.assertLessEqual(low, high)
+
+    def test_mcp_added_values_keep_one_sample_per_call(self) -> None:
+        from measurements.overhead import measure_mcp_adapter
+
+        result = measure_mcp_adapter(2)
+        self.assertEqual(result["added_observe"]["count"], 2)
+        self.assertEqual(result["added_guard"]["count"], 2)
+
+    def test_result_files_do_not_expose_host_identity_or_home_paths(self) -> None:
+        root = Path(__file__).parents[1] / "measurements"
+        host = platform.node()
+        home = str(Path.home())
+        for path in root.rglob("*"):
+            if not path.is_file() or "results" not in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(host, text, path)
+            self.assertNotIn(home, text, path)
 
     def test_each_measurement_budget_has_good_and_bad_oracles(self) -> None:
         for name in ("mcp", "receipts", "sqlite", "postgres", "show_list", "show_report", "rehearsal"):

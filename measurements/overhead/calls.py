@@ -594,6 +594,8 @@ class _McpClient:
             if self._process.poll() is None:
                 self._process.kill()
                 self._process.wait(timeout=10)
+            if self._process.stdout is not None:
+                self._process.stdout.close()
 
 
 def _mcp_command(folder: Path, mode: str | None) -> list[str]:
@@ -648,7 +650,9 @@ def _measure_mcp_mode(samples: int, mode: str | None, root: Path) -> dict[str, A
             values.append((time.perf_counter_ns() - started) / 1e6)
     finally:
         client.close()
-    return summarize(values, max(1, samples // 5), seed=701 + len(mode or "direct"))
+    result = summarize(values, max(1, samples // 5), seed=701 + len(mode or "direct"))
+    result["_values_ms"] = values
+    return result
 
 
 def measure_mcp_adapter(samples: int = 40) -> dict[str, Any]:
@@ -658,20 +662,29 @@ def measure_mcp_adapter(samples: int = 40) -> dict[str, Any]:
         direct = _measure_mcp_mode(samples, None, root / "direct")
         observed = _measure_mcp_mode(samples, "observe", root / "observe")
         guarded = _measure_mcp_mode(samples, "guard", root / "guard")
+    direct_values = direct.pop("_values_ms")
+    observed_values = observed.pop("_values_ms")
+    guarded_values = guarded.pop("_values_ms")
+    added_observe = summarize(
+        [wrapped - base for wrapped, base in zip(observed_values, direct_values, strict=True)],
+        max(1, samples // 5),
+        seed=711,
+    )
+    added_guard = summarize(
+        [wrapped - base for wrapped, base in zip(guarded_values, direct_values, strict=True)],
+        max(1, samples // 5),
+        seed=712,
+    )
     return {
         "samples": samples,
         "baseline": direct,
         "observe": observed,
         "guard": guarded,
-        "added_observe": summarize(
-            [observed["p50_ms"] - direct["p50_ms"], observed["p95_ms"] - direct["p95_ms"]],
-            1,
-            seed=711,
-        ),
-        "added_guard": summarize(
-            [guarded["p50_ms"] - direct["p50_ms"], guarded["p95_ms"] - direct["p95_ms"]],
-            1,
-            seed=712,
+        "added_observe": added_observe,
+        "added_guard": added_guard,
+        "transport_note": (
+            "The adapter and Python path use the same SQLite WAL store. "
+            "The MCP-only cost is the extra proxy process, worker thread, and stdio round trip."
         ),
     }
 
@@ -706,67 +719,3 @@ def measure_receipt_checks(samples: int = 12) -> dict[str, Any]:
                 events.close()
             results[name] = {"calls_per_run": calls, "message_words": words, **summarize(values, max(1, samples // 3), seed=720 + calls)}
     return {"samples": samples, "scenarios": results}
-    """Where a guarded write spends its time: action store, event store, tool and the rest."""
-    warmup = 30
-    with tempfile.TemporaryDirectory(prefix="plotarmor-breakdown-") as folder:
-        root = Path(folder)
-        target = Target()
-        raw_events = SqliteEventStore(root / "breakdown-events.db")
-        raw_actions = SqliteActionStore(root / "breakdown-claims.db", busy_seconds=1.5)
-        timed_actions = _TimedActions(raw_actions)
-        timed_events = _TimedEvents(raw_events)
-        armor = Armor("agent", "1", events=timed_events, actions=timed_actions, mode="guard")
-        tool_ns = [0]
-
-        @armor.tool(**WRITE_DECLARED)
-        def create_refund(order_id: str, amount: int = 50) -> dict[str, Any]:
-            started = time.perf_counter_ns()
-            result = target.write(order_id, amount)
-            tool_ns[0] += time.perf_counter_ns() - started
-            return result
-
-        totals: list[float] = []
-        actions_ms: list[float] = []
-        events_ms: list[float] = []
-        tools_ms: list[float] = []
-        other_ms: list[float] = []
-        method_values: dict[str, list[float]] = {}
-        load_start = load_average()
-        try:
-            with armor.run():
-                for index in range(warmup):
-                    create_refund(f"breakdown-warm-{index}")
-                for index in range(samples):
-                    timed_actions.reset()
-                    timed_events.reset()
-                    tool_ns[0] = 0
-                    started = time.perf_counter_ns()
-                    create_refund(f"breakdown-{index}")
-                    total = time.perf_counter_ns() - started
-                    action = timed_actions.total_ns
-                    event = timed_events.total_ns
-                    tool = tool_ns[0]
-                    totals.append(total / 1e6)
-                    actions_ms.append(action / 1e6)
-                    events_ms.append(event / 1e6)
-                    tools_ms.append(tool / 1e6)
-                    other_ms.append((total - action - event - tool) / 1e6)
-                    for name, value in timed_actions.per_method.items():
-                        method_values.setdefault(f"action_{name}", []).append(value / 1e6)
-                    for name, value in timed_events.per_method.items():
-                        method_values.setdefault(f"event_{name}", []).append(value / 1e6)
-            verify_writes(warmup + samples, target.write_count, label="guard breakdown")
-        finally:
-            raw_events.close()
-            raw_actions.close()
-    return {
-        "load_average": load_start,
-        "load_average_end": load_average(),
-        "calls": samples,
-        "total": _component(totals),
-        "action_store": _component(actions_ms),
-        "event_store": _component(events_ms),
-        "tool": _component(tools_ms),
-        "other": _component(other_ms),
-        "methods": {name: _component(values) for name, values in sorted(method_values.items())},
-    }

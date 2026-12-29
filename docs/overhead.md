@@ -5,16 +5,19 @@
 The run used one Apple M5 Pro laptop with macOS 27.0.1 arm64 and Python 3.13.15.
 The load average was 1.99, 2.20, 2.34 before the run and 2.92, 2.53, 2.44 after it.
 Other laptop work was present, so these are not quiet-machine numbers.
+A plain read adds 0.15 ms.
+An observed write adds 0.18 ms.
+A guarded SQLite write adds 22.77 ms at p50 and 28.06 ms at p95, so it is too slow for the 10 ms budget.
 The run took 82.6 seconds and made no model calls or network calls.
 
 | Measurement | Calls or runs | Median | P95 | Result |
 |---|---:|---:|---:|---|
 | Direct local MCP call | 40 | 0.146 ms | 0.172 ms | Baseline |
-| MCP observe call | 40 | 24.000 ms | 27.657 ms | +25.669 ms median |
-| MCP guarded call | 40 | 25.910 ms | 39.644 ms | +32.618 ms median |
+| MCP observe call | 40 | 24.000 ms wrapped | 27.657 ms wrapped | +23.854 ms p50 versus direct p50 |
+| MCP guarded call | 40 | 25.910 ms wrapped | 39.644 ms wrapped | +25.764 ms p50 versus direct p50 |
 | `armor.check`, small final message | 12 | 1.570 ms | 1.783 ms | 1 recorded call per run |
 | `armor.check`, long final message | 12 | 16.952 ms | 17.104 ms | 40 recorded calls per run |
-| SQLite event store | 242 events | 0.0 ms | 0.0 ms | 129.9 events/second |
+| SQLite event store | 242 events | 7.70 ms/event-equivalent | 7.70 ms/event-equivalent | 129.9 events/second; event append was not isolated in this run |
 | SQLite guarded writes | 80 writes | 22.772 ms | 28.065 ms | 43.0 writes/second |
 | `plotarmor show` list, 10 runs | 3 | 3.505 ms | 4.183 ms | measured |
 | `plotarmor show` list, 1,000 runs | 3 | 292.442 ms | 292.923 ms | measured |
@@ -23,8 +26,16 @@ The run took 82.6 seconds and made no model calls or network calls.
 | `plotarmor show` report, 1,000 runs | 3 | 1.064 ms | 1.265 ms | measured |
 | `plotarmor show` report, 10,000 runs | 3 | 0.961 ms | 1.223 ms | measured |
 
+A list of 10,000 runs takes about 3.1 seconds.
+This is a user-visible finding, so PERF-014 tracks the repair.
+
 The list address is `/v1/passports`.
 The report address is `/v1/runs/{run_id}/result`.
+
+The SQLite event result uses total wall time divided by events because the old run did not isolate append calls.
+The next quiet run records append p50 and p95 directly.
+SQLite uses WAL with `synchronous=NORMAL`, so each event does not force a full disk flush.
+The MCP gap comes from the proxy process, worker thread, and stdio round trip, not a different SQLite store.
 
 PERF-013 stays open.
 The Postgres store was not assessed because `PLOTARMOR_TEST_POSTGRES` was not set.
@@ -46,21 +57,12 @@ They do not make a production claim.
 ### Repeat the measurements
 
 ```sh
-ps -axo pid=,command= | grep '[m]easurements.full_product run' || true
-uptime
-uv run python -m measurements.overhead --output measurements/overhead/results/perf-pack.json
-uptime
+unset OTEL_SDK_DISABLED; if pgrep -f "measurements.full_product run" >/dev/null; then echo "a paid full-product run is active" >&2; exit 1; fi; before=$(uptime); echo "load_average_before=$before"; uv run python -m measurements.overhead --output measurements/overhead/results/perf-pack.json; rc=$?; after=$(uptime); echo "load_average_after=$after"; exit $rc
 ```
 
 The command writes the result file and prints the existing budget table.
 It reads the recorded rehearsal without rerunning it.
 
-
-```sh
-.venv/bin/python -m measurements.overhead
-```
-
-The command writes `measurements/overhead/results.json`. It also prints the budget table. The JSON result holds the commit, machine, Python version, date, load average and all measurements. Use `--output PATH` to write another file.
 
 The measurement warms up first. It interleaves each wrapped call with the same plain function. It gives a 95% interval for p50 and p95 by block bootstrap, because neighboring calls are not independent. The command takes about one minute and uses one core for most work. It runs its child processes one at a time.
 

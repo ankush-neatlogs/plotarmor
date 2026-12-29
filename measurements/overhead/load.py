@@ -326,9 +326,12 @@ class _CountingEvents:
     def __init__(self, inner: SqliteEventStore) -> None:
         self._inner = inner
         self.count = 0
+        self.latencies_ms: list[float] = []
 
     def append(self, event: Any) -> None:
+        started = time.perf_counter_ns()
         self._inner.append(event)
+        self.latencies_ms.append((time.perf_counter_ns() - started) / 1e6)
         self.count += 1
 
     def read(self, *args: Any) -> Any:
@@ -372,6 +375,11 @@ def measure_store_throughput(samples: int = 80) -> dict[str, Any]:
         "guarded_writes": target.write_count,
         "events_per_second": events.count / elapsed,
         "guarded_writes_per_second": target.write_count / elapsed,
+        "event_append_p50_ms": percentile(events.latencies_ms, 50),
+        "event_append_p95_ms": percentile(events.latencies_ms, 95),
+        "event_disk_wait": (
+            "SQLite WAL synchronous=NORMAL does not force a full disk flush for every event."
+        ),
         "wall_seconds": elapsed,
         "p50_ms": percentile(latencies, 50),
         "p95_ms": percentile(latencies, 95),

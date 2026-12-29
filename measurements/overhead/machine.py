@@ -62,7 +62,6 @@ def metadata() -> dict[str, Any]:
         "commit": git_commit(),
         "date_utc": datetime.now(timezone.utc).isoformat(),
         "machine": platform.platform(),
-        "machine_name": platform.node(),
         "processor": platform.processor(),
         "python": platform.python_version(),
         "python_implementation": platform.python_implementation(),
