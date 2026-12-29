@@ -6,9 +6,7 @@ What to say, what to type, what appears, and what to do if it does not. A test (
 
 ## Which version
 
-The show uses one immutable public commit, not a moving branch or a tag. The pinned commit is
-`de052006b1fcf5c032d0252df4f303566eb13c85`. The clone fetches the public repository, then checks out
-that commit in a folder named `jury-demo`.
+The show uses a tag and not `main`, which moves. The tags are `jury-1`, `jury-2` and so on. Take the newest. If its round of the morning fails, take the one before: it goes into a folder of its own, so both can stand side by side. This page says `jury-1`: put the right number in its place.
 
 ## Ten minutes before the show
 
@@ -25,13 +23,12 @@ that commit in a folder named `jury-demo`.
 Do this an hour before, and not ten minutes. You need macOS or Linux, `git`, [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The repository is public, so no account is needed.
 
 ```sh
-git clone https://github.com/ankush-neatlogs/plotarmor jury-demo
-cd jury-demo
-git checkout --detach de052006b1fcf5c032d0252df4f303566eb13c85
+git clone --branch jury-1 https://github.com/ankush-neatlogs/plotarmor jury-1
+cd jury-1
 uv sync --python 3.13 --no-dev --extra sign
 ```
 
-Git says that this is a "detached HEAD". That is right for a fixed commit, and nothing here needs a branch.
+Git says that this is a "detached HEAD". That is right for a tag, and nothing here needs a branch.
 
 Then the copy to fall back on. Leave it running, in a terminal of its own:
 
@@ -196,7 +193,7 @@ Press Ctrl-C in both terminals.
 
 ## How long it takes
 
-Two rehearsals on 29 December 2026, each from a fresh clone of GitHub at `6fe6faa`, on an Apple M5 Pro on which other work was running. These timings are historical; use the pinned public commit above for the show.
+Two rehearsals on 29 December 2026, each from a fresh clone of GitHub at `6fe6faa`, on an Apple M5 Pro on which other work was running. A script typed the commands and clicked the links in Chrome.
 
 | Step | First | Second |
 |---|---|---|
@@ -216,9 +213,9 @@ On a quiet machine the commands need about 20 of the 300 seconds. The rest is yo
 | What happens | What to do |
 |---|---|
 | Git asks for a user name when you clone | The address has a typing mistake: GitHub asks that for a repository that does not exist. Copy the command from above |
-| `pathspec 'de052006b1fcf5c032d0252df4f303566eb13c85' did not match` | The clone did not fetch the pinned commit. Clone the public repository again without `--depth`, then run the checkout line above |
+| `Remote branch jury-1 not found` | There is no such tag. `git ls-remote --tags https://github.com/ankush-neatlogs/plotarmor` lists those that there are |
 | `uv: command not found` | Install it with the one line on [its page](https://docs.astral.sh/uv/getting-started/installation/), and open a new terminal |
-| `No such file or directory: .venv/bin/plotarmor` | You are in another folder, or the install did not end. `cd jury-demo`, then run `uv sync --python 3.13 --no-dev --extra sign` |
+| `No such file or directory: .venv/bin/plotarmor` | You are in another folder, or the install did not end. `cd jury-1`, then `uv sync --python 3.13 --no-dev --extra sign` |
 | The browser does not open the address | Is the command still running? Ctrl-C ends the page too. Start it again: the address is new each time |
 | `address already in use` | You gave a `--port` that is taken. Leave it out |
 | `is not empty. Choose a new directory` | You gave a `--dir` that was used before. Leave it out, or name another |

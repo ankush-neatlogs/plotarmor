@@ -3,7 +3,8 @@ a clean folder.
 
 Every block of commands runs in a shell, every program is saved under the name that the page gives it,
 and every output that a page shows is compared with the real one. A line `[...]` stands for lines that
-the page leaves out. The public clone URL is redirected to a local bare copy, so the test stays offline.
+the page leaves out. Only the clone comes from this checkout and not from GitHub: a small `gh` in the
+PATH does that, and the command stays as it is.
 """
 
 from __future__ import annotations
@@ -31,20 +32,31 @@ class FirstHourTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name).resolve()
         origin = self.home / "github" / "plotarmor.git"
-        origin.parent.mkdir()
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout  # fmt: skip
+        for name in filter(None, listed.split("\0")):
+            if not name.startswith("web/") and (ROOT / name).is_file():
+                (origin / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, origin / name)
         self.env = {name: value for name, value in os.environ.items() if name in ("PATH", "HOME", "TMPDIR", "LANG")}
-        # The public URL leads to this bare copy, so the documented clone stays offline.
+        # The address on the pages leads to this copy, so their command runs as it stands and nothing is fetched.
         self.env |= {
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": f"url.file://{origin}.insteadOf",
             "GIT_CONFIG_VALUE_0": "https://github.com/ankush-neatlogs/plotarmor",
         }
-        subprocess.run(["git", "clone", "--bare", str(ROOT), str(origin)], check=True, env=self.env, capture_output=True)
-        public_ref = re.search(r"git checkout --detach ([0-9a-f]{40})", (ROOT / "docs/demo-script.md").read_text())
-        assert public_ref is not None
-        self.origin = origin
-        self.public_ref = public_ref[1]
-        subprocess.run(["git", "cat-file", "-e", f"{self.public_ref}^{{commit}}"], cwd=origin, check=True, env=self.env)
+        who = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+        for command in (["init", "-q"], ["add", "-A"], [*who, "commit", "-q", "-m", "clean"]):
+            subprocess.run(["git", *command], cwd=origin, check=True, env=self.env, capture_output=True)
+        # The show uses a tag. The page works from there, on no branch, whatever its number is.
+        script = (ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
+        for tag in set(re.findall(r"--branch (jury-\d+)", script)):
+            subprocess.run(["git", "tag", tag], cwd=origin, check=True, env=self.env, capture_output=True)
+        (origin / "after-the-tag").write_text("main has moved on\n")
+        subprocess.run(["git", "add", "-A"], cwd=origin, check=True, env=self.env, capture_output=True)
+        subprocess.run(["git", *who, "commit", "-q", "-m", "later"], cwd=origin, check=True, env=self.env, capture_output=True)
         self.folder = self.home / "user"
         self.folder.mkdir()
 
@@ -130,24 +142,8 @@ class FirstHourTest(unittest.TestCase):
 
     def test_the_demo_script(self) -> None:
         self.assertGreaterEqual(self.follow("docs/demo-script.md"), 6)
-        self.assertRegex(self.folder.name, r"jury-demo")
-
-    def test_the_demo_script_uses_an_existing_immutable_public_ref(self) -> None:
-        script = (ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
-        clone = re.search(r"```sh\n(git clone .*?\ncd .*?\ngit checkout --detach ([0-9a-f]{40}))\n", script)
-        self.assertIsNotNone(clone)
-        assert clone is not None
-        self.assertNotIn("--branch", clone[1])
-        self.assertEqual(clone[2], self.public_ref)
-        self.assertEqual(
-            subprocess.run(
-                ["git", "cat-file", "-e", f"{clone[2]}^{{commit}}"],
-                cwd=self.origin,
-                env=self.env,
-                capture_output=True,
-            ).returncode,
-            0,
-        )
+        self.assertRegex(self.folder.name, r"jury-\d+")
+        self.assertFalse((self.folder / "after-the-tag").exists())
 
     def test_the_readme(self) -> None:
         self.assertGreaterEqual(self.follow("README.md"), 4)

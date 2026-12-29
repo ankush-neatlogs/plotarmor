@@ -91,7 +91,7 @@ def _order_findings(run: Run, findings: list[Finding]) -> list[Finding]:
     summary = "The order of events from different runs is not recorded, so this check is inconclusive."
     return [
         replace(finding, status=Status.INCONCLUSIVE, summary=summary, evidence=evidence, missing=())
-        if finding.check in dependent
+        if finding.check in dependent and finding.status is not Status.NOT_MET
         else finding
         for finding in findings
     ]

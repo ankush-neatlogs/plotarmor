@@ -361,7 +361,10 @@ class Armor:
                     except RuntimeError:
                         asyncio.run(run.aread_effects())
                     else:
-                        pass
+                        raise RuntimeError(
+                            f"{', '.join(map(str, later))}: read_back is async. "
+                            "Use `await run.aread_effects()` before armor.check(run)"
+                        )
 
                 else:
                     raise RuntimeError(
