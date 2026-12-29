@@ -261,6 +261,11 @@ class SentenceTest(FirstRunCase):
 class MistakeTest(FirstRunCase):
     """The message comes when the mistake is made, and holds the line of code that repairs it."""
 
+    def test_guard_mode_does_not_warn_for_a_natural_write(self) -> None:
+        armor = self.local("guard")
+        with self.assertNoLogs("plotarmor", logging.WARNING):
+            armor.tool(self.send_voucher, side_effect="write", idempotency="natural")
+
     def test_guard_mode_names_a_tool_that_it_cannot_protect_once(self) -> None:
         armor = self.local("guard")
         with self.assertLogs("plotarmor", logging.WARNING) as logs:

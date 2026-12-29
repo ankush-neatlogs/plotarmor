@@ -39,6 +39,7 @@ def refusal(
     moved: TotalMoved | None = None,
     because: str | None = None,
     again_in_ms: int | None = None,
+    error_code: str | None = None,
 ) -> str:
     """`slots` are those of this action, as far as they are known now: one that is `accepted` has a job at
     work. `moved` is the total that shows that the write was made, and `because` says why a total cannot
@@ -59,7 +60,7 @@ def refusal(
     elif {slot.state for slot in live} > {ActionState.ACCEPTED}:
         known.append(_ONCE_MORE)
     can_look = found is not None or tool.total is not None or tool.job is not None
-    return " ".join([*known, *_why(decision, action, tool, thing, earlier, can_look, again_in_ms)])
+    return " ".join([*known, *_why(decision, action, tool, thing, earlier, can_look, again_in_ms, error_code)])
 
 
 _ONCE_MORE = "An earlier call may have done it once more, and nobody knows yet. Say that, and no more."
@@ -143,6 +144,7 @@ def _why(
     earlier: list[_Earlier],
     can_look: bool,
     again_in_ms: int | None,
+    error_code: str | None,
 ) -> list[str]:
     in_doubt = any(slot.state in IN_DOUBT for slot, _ in earlier)
     working = any(slot.state is ActionState.ACCEPTED for slot, _ in earlier)
@@ -160,6 +162,10 @@ def _why(
             )
         elif in_doubt:
             out += ["Do not try again with other values.", _ask(thing, earlier)]
+            if error_code is not None:
+                out.append(
+                    f'The tool did not declare that {error_code} has no effect. Add errors={{"{error_code}": "no_effect"}} where you wrap it.'
+                )
         elif working:
             out.append("Do not try again with other values while that is under way.")
         elif len(earlier) < action.allowed:
@@ -172,7 +178,7 @@ def _why(
         return out
     if decision is Decision.REFUSE_DONE:
         return [
-            "This call did not run, because it would do the same again. The full answer is no longer available. "
+            "The task is done. This call did not run, because it would do the same again. The full answer is no longer available. "
             "Do not try again."
         ]
     if again_in_ms is not None:

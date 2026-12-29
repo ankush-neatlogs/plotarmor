@@ -230,9 +230,14 @@ class ClockTest(PlayedClocks, unittest.TestCase):
         self.assertIs(claim.outcome, ClaimOutcome.RESOLVE)
         self.assertEqual(claim.now_ms, claimed_at + 1_000)
 
-    def test_starts_as_the_time_of_day(self) -> None:
-        claim = self.open().claim(action(), attempt(), NOW)
-        self.assertEqual(claim.now_ms, 1_800_000_000_000)
+    def test_a_replay_can_supply_a_public_clock(self) -> None:
+        ticks = iter((500_000, 500_000, 500_250))
+        store = SqliteActionStore(self.path, clock=lambda: next(ticks))
+        self.addCleanup(store.close)
+        first = store.claim(action(), attempt(), NOW)
+        self.assertEqual(first.now_ms, 1_800_000_000_000)
+        self.assertEqual(store.claim(action(), attempt("call-2"), NOW).outcome, ClaimOutcome.WAIT)
+
 
 
 class ProcessTest(StoreCase, unittest.TestCase):

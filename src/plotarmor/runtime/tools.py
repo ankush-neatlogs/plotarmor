@@ -130,6 +130,8 @@ def advice(tool: Tool) -> str | None:
     """What guard mode lacks to protect this tool or to prove something about it, and the line of code
     that changes it."""
     definition = tool.definition
+    if definition.idempotency is Idempotency.NATURAL:
+        return None
     unknown = definition.side_effect is SideEffectKind.UNKNOWN
     if definition.side_effect is SideEffectKind.READ or (definition.protected and not unknown):
         return None
