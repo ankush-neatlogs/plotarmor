@@ -562,12 +562,15 @@ class ReconcileUsageTest(unittest.TestCase):
             ("missing token", {key: value for key, value in usage().items() if key != "output_tokens"}),
             ("extra field", usage(cost=8.0)),
             ("empty model", usage(model="")),
+            ("blank model", usage(model="   ")),
+            ("null model", usage(model=None)),
         )
         for name, row in provider_cases:
             with self.subTest(name):
                 code, report, _ = self.run_tool([reserve(), settle()], [row])
                 self.assertEqual(code, 1)
-                self.assertIn("invalid_provider_record", self.codes(report))
+                expected = "unresolved_provider_identity" if "model" in name else "invalid_provider_record"
+                self.assertIn(expected, self.codes(report))
 
         bad_ledger = {"at": 0, "usd": float("nan"), "known": True, "note": "old"}
         with self.subTest("non-finite ledger usd"):

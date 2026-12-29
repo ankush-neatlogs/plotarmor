@@ -535,7 +535,11 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
             input_tokens = _count(record.get("input_tokens"), "input_tokens")
             output_tokens = _count(record.get("output_tokens"), "output_tokens")
         except (_Invalid, json.JSONDecodeError) as exc:
-            if record and ("model" not in record or record.get("model") is None):
+            if record and (
+                "model" not in record
+                or record.get("model") is None
+                or (isinstance(record.get("model"), str) and not record["model"].strip())
+            ):
                 fail(
                     "unresolved_provider_identity",
                     "provider record has no served-model identity",
