@@ -122,6 +122,8 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 3. **The referee sets the label.** `check_run` compares each claim with the effects that were read back. [contract.md](contract.md#receipts-receiptsfinal_claims) has its table. No model takes part.
 4. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven. If two readings of the target system disagree about the record, or it was gone in the later one, the claim is unproven too, the reason names both values, and the check is `inconclusive`. The run in the result then holds that record without the values in doubt, or with the reading that disagrees with the call, so that `checked.result` says the same.
 
+**A record with a `status` or `state`** proves a claim only if the value is known to mean done, such as `succeeded` or `refunded`. With `processing`, `failed` or an unknown word the claim is unproven, and the reason names the value. Without such a field, the record counts as done: `read_back` has to leave out what failed. [Wrapping tools](wrapping-tools.md#say-what-a-tool-does) says which records to return.
+
 A sentence is read only if every word in it is known. "I almost refunded $50" is not a refund, and no list of such words is needed. The cost is that unusual wording stays unclassified, and the result is then `not_assessed`, not a pass.
 
 | Text | What happens |

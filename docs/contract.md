@@ -118,12 +118,15 @@ Each claim gets one receipt.
 | Label | When |
 |---|---|
 | `unproven` | `tool` is null (no rule can match it), the claim says nothing to compare, `effects` is null, the records it depends on conflict (see read-back), or the tool only reads |
+| `unproven` | Every effect that would settle it as below has a `status` or `state` that is not known to mean done (see below) |
 | `proven` | An effect of that tool matches `subject` and has every value in `asserts`. Cite that effect |
 | By the next table | The claim is about several records, or says that something did not happen |
 | `contradicted` | An effect that matches `subject` has a field in `asserts` with a different value, or every effect of that tool has a different value in a field of `subject` |
 | `unproven` | The records cannot settle it, because they lack a field that `subject` or `asserts` names |
 
 Take the first row that applies. Null on either side counts as a field that is lacking. `effects` that hold no record of the tool show that it wrote nothing, so the claim is `contradicted`. A receipt leaves out values of more than 200 characters that the claim does not repeat, and shows at most 10 fields of records, or of each item in a list.
+
+**A record that says how it stands.** An effect counts as done if it has no field `status` or `state`, or a value there that is known to mean done: `done`, `complete`, `completed`, `success`, `succeeded`, `successful`, `ok`, `confirmed`, `delivered`, `settled`, `paid`, `issued`, or a word of the tool's own name in the past, such as `closed` for `close_ticket` or `refunded` for `create_refund`. A word for the start of the work, such as `created` or `requested`, is not enough. With any other value, such as `processing` or `failed`, it proves nothing, contradicts no denial and is in no sum or count: the claim is `unproven`. A field that the claim itself names is compared as usual. No other check looks at these fields: for `outcome.requested_effects`, the duplicates and the Shield, every record that `read_back` returns is an effect that happened.
 
 **Several records.** Optional fields of a claim say what kind of statement it is.
 

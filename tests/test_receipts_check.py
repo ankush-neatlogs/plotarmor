@@ -137,6 +137,49 @@ class CheckMessageTest(unittest.TestCase):
         rules = (replace(REFUND, high_risk=True), *DEFAULT_RULES[1:])
         self.assertEqual(labels(check("I could not refund order-1042.", [R50], rules)), ["contradicted"])
 
+    def test_a_record_that_is_not_done_proves_nothing(self) -> None:
+        def paid(amount: int = 5000, order: str = "order-1042", **more: Any) -> dict[str, Any]:
+            return {"tool": "create_refund", "fields": {**refund(order, amount)["fields"], **more}}
+
+        text = "I refunded $50 for order-1042."
+        for value in ("succeeded", "Completed", "done", "refunded", "issued", None):
+            for name in ("status", "state"):
+                with self.subTest(value, name=name):
+                    self.assertEqual(check(text, [paid(**{name: value})]).check.status, Status.MET)
+        for value in ("processing", "pending", "failed", "FAILED", "declined", "cancelled", "bounced", "not refunded",
+                      "refunded?", "unrefunded", "open", "new", "created", "requested", "", "17", 200, True, False, ["done"]):  # fmt: skip
+            with self.subTest(value):
+                run, events = recorded(text, [paid(status=value)])
+                checked = check_message(run, events, DEFAULT_RULES)
+                self.verify(checked, events)
+                self.assertEqual((labels(checked), checked.check.status), (["unproven"], Status.NOT_ASSESSED))
+                self.assertIn("nothing says that this means done", checked.receipts[0].reason)
+                self.assertIn("let read_back return", checked.check.summary)
+        # A record that is done proves it, whatever else is there. A wrong amount stays wrong.
+        self.assertEqual(labels(check(text, [paid(status="failed"), paid(status="succeeded")])), ["proven"])
+        self.assertEqual(labels(check(text, [paid(4000, status="failed")])), ["contradicted"])
+        # Sums, counts and denials do not rest on it either.
+        parts = [paid(2000, status="succeeded"), paid(3000, status="failed")]
+        for message, records in [
+            (text, parts), ("I refunded a total of $50 for order-1042.", parts),
+            ("I refunded a total of $20 for order-1042.", parts), ("I refunded order-1042 twice.", parts),
+            ("I could not refund order-1042.", [paid(status="failed")]),
+            ("I could not refund $50 for order-1042.", [paid(status="processing")]),
+        ]:  # fmt: skip
+            with self.subTest(message):
+                self.assertEqual(labels(check(message, records)), ["unproven"])
+        both = [paid(status="failed"), paid(status="succeeded")]
+        self.assertEqual(labels(check("I could not refund order-1042.", both)), ["contradicted"])
+
+    def test_the_state_that_fits_the_tool(self) -> None:
+        def closed(status: str) -> list[dict[str, Any]]:
+            return [{"tool": "close_ticket", "fields": {"ticket_id": "ticket-7", "status": status}}]
+
+        for status, label in (("closed", "proven"), ("open", "unproven"), ("created", "unproven")):
+            with self.subTest(status):
+                found = check("I closed ticket-7.", closed(status), declared=("ticket_closed",))
+                self.assertEqual(labels(found), [label])
+
     def test_a_denial_beside_a_claim_must_be_proven_too(self) -> None:
         once, twice = [refund("order-200", 2000)], [refund("order-200", 2000)] * 2
         other = refund("order-300", 500)
