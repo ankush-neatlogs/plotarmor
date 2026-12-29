@@ -8,6 +8,7 @@ from typing import Any
 
 from plotarmor.interfaces import FoundEffect
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -15,13 +16,15 @@ from plotarmor.schema import (
     ClaimOutcome,
     ConfirmedBy,
     ExternalAction,
+    Job,
+    Payload,
     ToolDef,
 )
 from plotarmor.shield import rules
 from plotarmor.shield.rules import Meaning
 from tests.test_shield import REFUND
 
-CLAIMED, UNCERTAIN, DONE, FAILED = ActionState
+CLAIMED, UNCERTAIN, ACCEPTED, DONE, FAILED = ActionState
 HAPPENED, DID_NOT, EARLY, UNKNOWN = Meaning
 OVER, READ = 2_000, 5_000  # by default all attempts are over, and the read started after that
 IDENTITY = {"order_id": "order-1"}
@@ -143,6 +146,23 @@ class MeaningTest(unittest.TestCase):
         self.check(EARLY, None, [effect("e1")], slot("b", DONE, finished_at_ms=READ, **guess))
         self.check(DID_NOT, None, [effect("e1")], slot("b", DONE, finished_at_ms=READ - 1, **guess))
 
+    def test_what_was_over_before_our_attempt_explains_nothing_new(self) -> None:
+        """Last month's equal writes, of which nobody knows what became, do not hold up this one."""
+        mine = slot("mine", started=3_000, settles=4_000, known=("e0",))
+        old = [slot("b", settles=2_999), slot("c", CLAIMED, settles=2_000), slot("d", DONE, settles=2_500)]
+        self.check(HAPPENED, "e1", [effect("e0"), effect("e1")], *old, mine=mine)
+        self.check(DID_NOT, None, [effect("e0")], *old, mine=mine)
+        self.check(UNKNOWN, None, [effect("e1")], slot("d", DONE, settles=3_000), mine=mine)
+
+    def test_an_equal_write_with_a_job(self) -> None:
+        """Its job may still say that it succeeded, and need not name the effect."""
+        job = AcceptedJob("job-1", Payload.of({"job_id": "job-1"}))
+        tool = replace(REFUND, job=Job("job_id", 1_000))
+        for state in (UNCERTAIN, ACCEPTED):
+            self.check(UNKNOWN, None, [effect("e1")], slot("b", state, job=job), tool=tool)
+            self.check(HAPPENED, "e1", [effect("e1"), effect("e2")], slot("b", state, job=job), tool=tool)
+        self.check(HAPPENED, "e1", [effect("e1")], slot("b"), tool=tool)
+
 
 class TimeTest(unittest.TestCase):
     def test_a_write_that_starts_as_late_as_possible_is_over_in_time(self) -> None:
@@ -154,6 +174,13 @@ class TimeTest(unittest.TestCase):
         assert REFUND.timeout_ms and REFUND.read_back
         readable_at = rules.START_MS + rules.PAUSE_MS + REFUND.timeout_ms + REFUND.read_back.settle_ms
         self.assertLessEqual(readable_at, attempt.settles_at_ms)
+
+    def test_a_job_can_be_at_work_long_after_the_call(self) -> None:
+        tool = replace(REFUND, job=Job("job_id", 60_000))
+        self.assertEqual(rules.settles_at(tool, 0, 0) - rules.settles_at(REFUND, 0, 0), 60_000)
+        attempt, lost = Attempt("run-1", "call-1", 0, 0), rules.Ending(ActionState.UNCERTAIN)
+        late, soon = (rules.settles_after_end(t, attempt, lost, 0) for t in (tool, REFUND))
+        self.assertEqual(late - soon, 60_000)
 
 
 if __name__ == "__main__":

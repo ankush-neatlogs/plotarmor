@@ -12,17 +12,20 @@ import psycopg
 
 from plotarmor.client import Client, HttpActionStore
 from plotarmor.contract import ContractError
-from plotarmor.interfaces import ActionStore, WriteRefused
+from plotarmor.interfaces import ActionStore, FoundTotal, ToolTimeout, WriteRefused
 from plotarmor.runtime import Armor
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
     Claim,
     ConfirmedBy,
     ExternalAction,
+    Job,
     Payload,
     Settlement,
+    Total,
 )
 from plotarmor.schema.action import NEVER_MS
 from plotarmor.shield import CannotSettle, settle
@@ -44,6 +47,9 @@ class EachWithItsKey:
         if place not in self._stores:
             self._stores[place] = HttpActionStore(self._case.client(*place, timeout=10))
         return self._stores[place]
+
+    def now_ms(self) -> int:
+        return self.of("org-1", "project-1").now_ms()
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         return self.of(action.org_id, action.project_id).claim(action, attempt, now_ms)
@@ -149,7 +155,8 @@ class CallerTest(ScopedCase):
         done = {"confirmed_by": "person", "settlement": self.DONE.to_dict()}
         place = ("org-1", "project-1", self.first.action_key)
         for scopes in (("settle",), ("ingest", "settle")):
-            for more in (forged, {"settles_at_ms": NOW + 9_999}, {"extra_effect_ids": ["r-2"]}, {"extra_effect_ids": []}):
+            job = {"job": AcceptedJob("job-1", Payload.of(None)).to_dict()}
+            for more in (forged, job, {"settles_at_ms": NOW + 9_999}, {"extra_effect_ids": ["r-2"]}, {"extra_effect_ids": []}):
                 (name,) = more
                 for state, said in (("done", done), ("failed", {"settlement": self.SAID.to_dict()})):
                     with self.subTest(scopes=scopes, more=more, state=state):
@@ -170,6 +177,17 @@ class CallerTest(ScopedCase):
         self.assertEqual((again.outcome, again.record), ("replay", self.stored()))
         self.assertEqual((again.record.effect_id, again.record.result), ("r-1", None))
         self.assertEqual((again.record.tool, again.record.attempt), (self.first.tool, self.first.attempt))
+
+    def test_a_caller_cannot_replace_an_accepted_job(self) -> None:
+        first = self.agent.claim(action("order-1"), attempt(), NOW).record
+        second = self.agent.claim(action("order-2"), attempt("call-2"), NOW).record
+        job_one = AcceptedJob("job-1", Payload.of({"answer": "one"}))
+        self.assertTrue(self.agent.finish(first, ActionState.ACCEPTED, NOW, job=job_one))
+        self.assertTrue(self.agent.finish(second, ActionState.ACCEPTED, NOW, job=job_one))
+        job_two = AcceptedJob("job-2", Payload.of({"answer": "two"}))
+        self.assertTrue(self.agent.finish(self.stored(), ActionState.UNCERTAIN, NOW, job=job_two))
+        kept = self.stored()
+        self.assertEqual((kept.job.job_id, kept.job.shared), ("job-1", True))
 
     def test_a_person_settles_with_a_key_of_their_own_and_gets_no_stored_result(self) -> None:
         place = ("org-1", "project-1", self.first.action_key, 1)
@@ -295,6 +313,81 @@ class CallerTest(ScopedCase):
             refund(self.scoped("org-1", "project-1", "ingest"))
         self.assertEqual((refused.exception.code, refunds), ("refuse_uncertain", ["order-9"]))
 
+    def agent_with(self, tool: Any, **declared: Any) -> Any:
+        """A process of its own with a Shield, and the service as its memory."""
+        armor = Armor(
+            "clerk", "1", mode="guard", organization="org-1", project="project-1", events=MemoryEvents(),
+            actions=self.scoped("org-1", "project-1", "ingest"), store_timeout=10,
+        )  # fmt: skip
+        wrapped = armor.tool(tool, side_effect="write", identity_fields="order_id", timeout_ms=1, **declared)
+
+        def call(order_id: str) -> Any:
+            with armor.run(task_id="ticket-9"):
+                return wrapped(order_id=order_id)
+
+        return call
+
+    def test_two_agents_follow_one_job_through_the_service(self) -> None:
+        started, state = [], {"now": "running"}
+
+        def start_export(order_id: str) -> dict[str, str]:
+            started.append(order_id)
+            return {"job_id": f"job-{len(started)}"}
+
+        agents = [
+            self.agent_with(start_export, job=Job("job_id", timeout_ms=60_000), job_status=lambda _: state["now"])
+            for _ in range(2)
+        ]
+        first = agents[0]("order-9")
+        self.assertEqual(agents[1]("order-9"), first)  # at work: the answer again, and no second job
+        state["now"] = "succeeded"
+        self.assertEqual(agents[1]("order-9"), first)
+        self.assertEqual(started, ["order-9"])
+        with psycopg.connect(self.admin_url) as connection:
+            slots = connection.execute("SELECT state, job_id FROM plotarmor.action_slots WHERE tool = 'start_export'")
+            self.assertEqual(slots.fetchall(), [("done", "job-1")])
+
+    def test_a_total_tells_the_second_agent_that_the_write_happened(self) -> None:
+        balance = {"now": 100}
+
+        def refund(order_id: str) -> None:
+            balance["now"] -= 1
+            raise ToolTimeout("no answer")
+
+        total = Total("balance", settle_ms=0, other_writers="none", step=-1)
+        declared = {"total": total, "read_total": lambda _: FoundTotal(balance["now"])}
+        with self.assertRaises(ToolTimeout):
+            self.agent_with(refund, **declared)("order-9")
+        with self.assertRaises(WriteRefused) as refused:
+            self.agent_with(refund, **declared)("order-9")
+        self.assertEqual((refused.exception.code, balance["now"]), ("refuse_done", 99))
+
+    def test_a_person_settles_a_job_and_never_sees_its_answer(self) -> None:
+        job = AcceptedJob("job-1", Payload.of({"iban": "secret"}))
+        self.assertTrue(self.agent.finish(self.first, ActionState.ACCEPTED, NOW, job=job))
+        self.assertTrue(self.agent.finish(self.stored(), ActionState.UNCERTAIN, NOW))
+        (seen,) = self.person.find("org-1", "project-1", self.first.action_key)
+        assert seen.job is not None
+        self.assertEqual((seen.job.job_id, seen.job.answer.value), ("job-1", {}))
+        place = ("org-1", "project-1", self.first.action_key, 1)
+        settle(self.person, *place, happened=True, person="Ana", reason="in the dashboard", effect_id="r-1")
+        self.assertEqual((self.stored().confirmed_by, self.stored().job), (ConfirmedBy.PERSON, job))
+
+    def test_a_client_that_does_not_know_the_new_fields_works(self) -> None:
+        """Exactly what the client sent before jobs and totals existed."""
+        key = self.key(scopes=("ingest",))
+        order = action("order-2")
+        body = {"action": order.to_dict(), "attempt": attempt().to_dict(), "now_ms": NOW}
+        self.assertFalse({"total", "read_at_ms"} & set(body["attempt"]))
+        status, claim = self.call("POST", "/v1/actions:claim", key, body)
+        self.assertEqual((status, claim["outcome"]), (200, "run"))
+        self.assertNotIn("job", claim["record"])
+        end = {
+            "record": claim["record"], "state": "done", "now_ms": NOW, "settles_at_ms": None, "effect_id": "r-2",
+            "extra_effect_ids": [], "result": None, "confirmed_by": "response", "settlement": None,
+        }  # fmt: skip
+        self.assertEqual(self.call("POST", "/v1/actions:finish", key, end), (200, {"finished": True}))
+
     def test_the_store_checks_a_person_without_the_service_too(self) -> None:
         from plotarmor.storage import PostgresActionStore
 
@@ -316,7 +409,7 @@ class CallerTest(ScopedCase):
         self.key(scopes=("settle",))
         admin = Database(self.admin_url, connections=2, statement_seconds=60)
         self.addCleanup(admin.close)
-        self.assertEqual(migrate(admin, to=2), ["back from 0003_settle_scope"])
+        self.assertEqual(migrate(admin, to=2)[-1], "back from 0003_settle_scope")
         self.addCleanup(migrate, admin)
         with psycopg.connect(self.admin_url) as connection:
             scopes = [row[0] for row in connection.execute("SELECT scopes FROM plotarmor.api_keys").fetchall()]

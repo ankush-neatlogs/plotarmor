@@ -24,7 +24,7 @@ LATER = 100_000  # longer than any attempt of the test tool can last
 # The steps of a new write, in order.
 STEPS = [
     f"{name}:{when}"
-    for name in ("read_back", "claim", "record", "write", "finish")
+    for name in ("now_ms", "read_back", "claim", "record", "write", "finish")
     for when in ("before", "after")
 ]
 
@@ -85,7 +85,7 @@ class KilledAtEveryStepTest(unittest.TestCase):
 
     def test_a_write_that_is_being_resolved(self) -> None:
         """The first process died before or after the write, and the second one while it finds out."""
-        lost = [s for s in STEPS if s.startswith(("read_back", "claim"))] + ["retry:before", "retry:after"]
+        lost = [s for s in STEPS if s.startswith(("now_ms", "read_back", "claim"))] + ["retry:before", "retry:after"]
         lost += [s for s in STEPS if s.startswith(("record", "write", "finish"))]
         found = [s for s in STEPS if not s.startswith("write")]
         cases = [("write:before", step) for step in lost] + [("write:after", step) for step in found]
@@ -98,8 +98,48 @@ class KilledAtEveryStepTest(unittest.TestCase):
 
         self.each(cases, check)
 
+    def test_with_only_a_total_to_read(self) -> None:
+        """A second refund of the same amount, for another order, moves the total in between."""
+        steps = [step.replace("read_back", "read_total") for step in STEPS]
+
+        def check(folder: Path, step: str) -> None:
+            self.killed(folder, die=step, total=True)
+            both = [
+                finish(start(folder, call=f"end-{i}", later_ms=i * LATER, total=True, orders=2))["answers"]
+                for i in (1, 2)
+            ]
+            self.assertEqual(Counter(r["order_id"] for r in ledger(folder)), {"order-0": 1, "order-1": 1})
+            answered = [ledger(folder)[0], "refuse_done"][step in ("write:after", "finish:before")]
+            self.assertEqual([answers[0] for answers in both], [answered] * 2)
+
+        self.each(steps, check)
+
+    def test_a_job(self) -> None:
+        """The first process starts a job and may die. The second finds out what became of it, and dies."""
+        first = [step for step in STEPS if step.startswith(("write", "finish"))]
+        asks = [f"{name}:{when}" for name in ("job_status", "finish") for when in ("before", "after")]
+
+        def check(folder: Path, case: tuple[str, str, str]) -> None:
+            state, one, two = case
+            if one == "":
+                self.assertIsNotNone(finish(start(folder, job=state)))
+            else:
+                self.killed(folder, die=one, job=state)
+            if two:
+                self.killed(folder, die=two, call="call-2", later_ms=LATER, job="succeeded")
+            answers = [
+                finish(start(folder, call=f"end-{i}", later_ms=(i + 2) * LATER, job="succeeded"))["answers"]
+                for i in (1, 2)
+            ]
+            made = [refund for refund in ledger(folder) if refund["state"] == "succeeded"]
+            self.assertEqual((len(made), answers), (1, [made] * 2))
+
+        cases = [(state, step, "") for state in ("succeeded", "failed") for step in first]
+        cases += [(state, "", step) for state in ("succeeded", "failed") for step in asks]
+        self.each(cases, check)
+
     def test_without_a_read_back_it_is_refused_and_never_repeated(self) -> None:
-        steps = [step for step in STEPS if not step.startswith("read_back")]
+        steps = [step for step in STEPS if not step.startswith(("now_ms", "read_back"))]
 
         def check(folder: Path, step: str) -> None:
             self.killed(folder, die=step, read_back=False)
