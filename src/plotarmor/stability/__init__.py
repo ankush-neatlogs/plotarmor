@@ -103,11 +103,12 @@ def outcome(run: Judged) -> Item:
 
 def report(
     org_id: str, project_id: str, runs: Sequence[Judged], limits: Mapping[str, Any], created_at_ms: int,
-    behind: Sequence[RecordRef] = (),
+    behind: Sequence[RecordRef] = (), gaps: Sequence[Check] = (),
 ) -> ClaimReport:  # fmt: skip
     """The claim Stability for repeats of one scenario without a fault. `limits` has a lowest share for
     each kind of sameness, and the largest spread of the cost. A limit that is not set leaves its check
-    open. `behind` links more records that this rests on, such as the scenario and the passports."""
+    open. `behind` links more records that this rests on, such as the scenario and the passports. `gaps` are
+    reasons, found elsewhere, why the runs cannot be compared."""
     if len({sha256_of(run.trial.inputs) for run in runs}) > 1:
         raise ContractError("runs", "are not repeats: the agent, the tools, the task or the start differ")
     if any(run.trial.inputs["fault_plan"]["faults"] for run in runs):
@@ -123,6 +124,7 @@ def report(
     costs = [run.result.economics.total_microusd for run in runs]
     if None not in costs:
         checks.append(_cost(runs, limits.get("max_cost_spread")))
+    checks += gaps
     good = sum(outcome(run).status is Status.MET for run in runs)
     differ = [_WORDS[c.check.split(".")[1]] for c in checks if c is not done and c.measured not in (None, 1.0, 0.0)]
     rest = f"The runs differ in {' and '.join(differ)}." if differ else "All runs were alike."

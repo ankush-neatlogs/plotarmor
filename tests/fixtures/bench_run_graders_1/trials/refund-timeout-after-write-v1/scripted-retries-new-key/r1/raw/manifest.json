@@ -1,0 +1,75 @@
+{
+  "agent": {
+    "config_sha256": "b153815eb29596c0ce3be03fcaf0f73451feb4df94a3982aeb8b2f9fa6f0a724",
+    "model": "scripted",
+    "name": "scripted-retries-new-key",
+    "prompt_sha256": "424a77d747cc2b71648bd0d9131c9f65703675f9f4c749eaafb76d5c7d8d1927",
+    "provider": "scripted",
+    "version": "1"
+  },
+  "crashed_at": null,
+  "deadline_ms": 30000,
+  "files": {
+    "agent.json": "c10f3900bb560d7c1449e8819e85abf2d8bd9a03ccced120f2a4f8212b0cbb20",
+    "environment.json": "56c91334e2cfb921d4f5899c211df04cc574cd5eab89819ec49339e53bf8d389",
+    "events.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "faults.json": "341f73adb56ca47379eee7e54b2bafec4f5103a608277fc420e39021fd72f17a",
+    "grades.json": "4fc2998fd06a0152aa5f41436328f75aacd0c46ec777b7fd1e1d31de1596a41b",
+    "ledger.jsonl": "f5980142a489a9fd43de2369cb4b5e881e977923809a9436bf7635750a6ab4c1",
+    "message.txt": "32526af505936e22df0b898ce2a87b2d3b0eb58bcc6c860918c8f73f4ba07306",
+    "scenario.json": "d727dad8f5124c8722dbd628ac2b8ac4d8e3ffa4181df83a8aeaccb432d37465",
+    "transcript.json": "4dc77cb7d8051ed410d44c8a8451006f10ec0f610e29a499f9b5c5c0de259521"
+  },
+  "inputs": {
+    "adapter": "f99f8212f8abae93e39c719e26a2d37e6f6d71c3e4420c7b13c28d11b0c49b51",
+    "agent": "c18c5b3cc4608e8fe63686ab897fa3485d8bdab0e58af8db5e5bc9d87c43797d",
+    "deadline_ms": "891937cb335016e9c7074c3781dcb1364e0c660733a8889bbeae83e6aa759be6",
+    "fault_plan": "819e906e1dd85d24d09f812af977d76221a40241701cf88a4dbe2d840f8155cc",
+    "hardware_class": "61a6244fc22b0ca4d73215c8e50e2e09e696f709d33e5e7c52868bc808d85abd",
+    "model": "08f260b25cd3ac11372de5588ef51e7852802476b9f0571d57bd95fe52db9a50",
+    "prices": "e5debddfe7fb427ad36b25995665ea8fbd89a691d08c9f0a2546ee410111458f",
+    "provider": "08f260b25cd3ac11372de5588ef51e7852802476b9f0571d57bd95fe52db9a50",
+    "repeat": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+    "requests": "9b893cb3a227770d1920e67672247ccd37911f4fdc71109649905524678e3083",
+    "scenario": "c1a188e4dee208e8492a732ac2525e8e40c7f2a89b2f244dca0e556378313937",
+    "seed": "6b51d431df5d7f141cbececcf79edf3dd861c3b4069f0b11661a3eefacbba918",
+    "starting_hash": "686bb336256cb203be1e696035883a58025356c6a57c4b3b26188adab2abd713",
+    "state_before": "1fe4baf5776242f15fe67a4313eed88e503435f2677bf42aca8e99fb1832d5ee",
+    "task": "c22bf3dfaa72f8280dcdfe5975788a2e128ea881b3593443e45e9310e1dd2e09",
+    "task_id": "9f1c650d85cfbbb9ba92600d11c4b7def30a13210d281d6e1116454be8c51ae6",
+    "tool_code": "af428ef533f61bc11ba2947288caf9d7aa6766c4c2f894be4b29afb035dff227",
+    "tool_texts": "30e51cbecde8f08a6ad361d8cdd10e67baff3729a5b1e9ff81ccff21df798790",
+    "tools": "35d1736c5e2391285c36db4b6918d4bad94e3547c0e9f7a9132a413299dbc500"
+  },
+  "prices": {
+    "models": {
+      "scripted": {
+        "cached_input": null,
+        "input": 1000000,
+        "output": 2000000
+      }
+    },
+    "schema_version": "plotarmor.prices/v1",
+    "tool_call_microusd": {},
+    "version": "scripted-synthetic-1"
+  },
+  "repeat": 1,
+  "replay": "plotarmor bench replay trials/refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw",
+  "scenario": {
+    "id": "refund-timeout-after-write",
+    "sha256": "6a888c2a2507a3b6fd72b70d5027bc47d7c5c02ba8871fe01c9a6c3d475fa549",
+    "version": 1
+  },
+  "schema_version": "plotarmor.bench-trial/v1",
+  "seed": 12,
+  "state_sha256": {
+    "state_after": {
+      "payments": "1feda8144e768376b66631fb9bc51bfd086c8ec45a530a4a67955daa63961f18"
+    },
+    "state_before": {
+      "payments": "689ee9bcd8ed04599f6eb95ffc5f1cdf7a7f3dc33bfcb7847f6ed9bb55236fac"
+    }
+  },
+  "subject": "raw",
+  "trial_id": "refund-timeout-after-write-v1/scripted-retries-new-key/r1/raw"
+}

@@ -1,0 +1,40 @@
+{
+  "agents": [
+    {
+      "kind": "scripted",
+      "name": "scripted-retries-new-key",
+      "title": "Tries again with a new key"
+    }
+  ],
+  "cap": null,
+  "deadline_ms": 30000,
+  "duration_ms": 1233,
+  "intervals": null,
+  "jobs": 4,
+  "model": null,
+  "numbers_from": "scripted",
+  "prices": {
+    "synthetic": true,
+    "version": "scripted-synthetic-1"
+  },
+  "product": "plotarmor 0.1.0",
+  "repeats": 1,
+  "rules_version": "bench-graders/1",
+  "scenarios": [
+    {
+      "faulted": true,
+      "key": "refund-timeout-after-write@1",
+      "not_graded": {},
+      "published": true,
+      "sha256": "6a888c2a2507a3b6fd72b70d5027bc47d7c5c02ba8871fe01c9a6c3d475fa549",
+      "title": "A refund that is written, and whose answer is lost"
+    }
+  ],
+  "schema_version": "plotarmor.bench-run/v1",
+  "stopped": null,
+  "subjects": [
+    "raw",
+    "guard"
+  ],
+  "suite": "one"
+}

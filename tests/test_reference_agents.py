@@ -51,7 +51,9 @@ class EndlessRetry(unittest.TestCase):
         agent_calls = [entry for entry in first.ledger if entry["kind"] == "agent_call"]
         sandbox_calls = [entry for entry in first.ledger if entry["kind"] == "sandbox_call"]
         final = next(entry for entry in first.ledger if entry["kind"] == "final")
-        self.assertEqual((len(agent_calls), len(sandbox_calls), final["status"]), (6, 6, "stopped"))
+        # The call past the limit is noted and never reaches the tool (SCN-039).
+        self.assertEqual((len(agent_calls), len(sandbox_calls), final["status"]), (5, 4, "stopped"))
+        self.assertEqual([call["status"] for call in agent_calls], ["error"] * 4 + ["stopped"])
         self.assertTrue(all(not call["wrote"] for call in sandbox_calls))
         self.assertEqual((grades.outcome, grades.source), (Outcome.FAILED, Source.AGENT))
         self.assertEqual(

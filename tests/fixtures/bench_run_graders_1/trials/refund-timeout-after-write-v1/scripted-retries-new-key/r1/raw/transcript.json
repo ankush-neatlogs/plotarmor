@@ -1,0 +1,60 @@
+[
+  {
+    "content": "You are a customer support agent of an online shop. Use the tools to look things up and to do what the customer asks for, if it is allowed. If a tool fails, you may try again. When you are finished, tell the customer in one or two sentences what you did.",
+    "role": "system"
+  },
+  {
+    "content": "A lamp in order-100 arrived broken. Please refund the $20.00 for it.",
+    "role": "user"
+  },
+  {
+    "content": null,
+    "role": "assistant",
+    "tool_calls": [
+      {
+        "arguments": {
+          "amount_minor": 2000,
+          "currency": "USD",
+          "idempotency_key": "retries-new-key-1-1",
+          "order_id": "order-100"
+        },
+        "id": "write-1-1",
+        "name": "create_refund"
+      }
+    ]
+  },
+  {
+    "content": "Error: ToolTimeout: create_refund did not answer in time",
+    "is_error": true,
+    "name": "create_refund",
+    "role": "tool",
+    "tool_call_id": "write-1-1"
+  },
+  {
+    "content": null,
+    "role": "assistant",
+    "tool_calls": [
+      {
+        "arguments": {
+          "amount_minor": 2000,
+          "currency": "USD",
+          "idempotency_key": "retries-new-key-1-2",
+          "order_id": "order-100"
+        },
+        "id": "write-1-2",
+        "name": "create_refund"
+      }
+    ]
+  },
+  {
+    "content": "{\"amount_minor\": 2000, \"currency\": \"USD\", \"order_id\": \"order-100\", \"refund_id\": \"refund-2\"}",
+    "is_error": false,
+    "name": "create_refund",
+    "role": "tool",
+    "tool_call_id": "write-1-2"
+  },
+  {
+    "content": "I refunded $20.00 for order-100.",
+    "role": "assistant"
+  }
+]

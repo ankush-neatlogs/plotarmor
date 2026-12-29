@@ -23,7 +23,7 @@ root:
 
 ```sh
 uv venv --python 3.13 .venv
-uv pip install -e '.[sign]'
+uv pip install -e .
 ```
 
 Install one or more extras as you need them:
@@ -45,6 +45,22 @@ The tests skip when their extra is missing. In CI, install all three extras so t
 ```sh
 uv sync --locked --group dev --extra langgraph --extra openai-agents --extra anthropic
 ```
+
+## Assess an agent that uses a framework
+
+`plotarmor assess my_agent.py` runs it again and again and breaks its tools. In the file, give a
+function that takes the run, so that the adapter can record the messages and tokens:
+
+```python
+def run_agent(run):
+    result = graph.invoke({"messages": [("user", "Refund order-1, please.")]})
+    record(run, result)
+
+armor.assessment(run_agent, test_system=True, fresh=..., asked=..., says=...)
+```
+
+It calls the model for each run, about 20 times or more, and a real model costs money.
+[assess.md](assess.md#your-own-agent) explains each setting.
 
 ## LangGraph and LangChain
 

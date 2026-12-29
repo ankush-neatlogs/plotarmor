@@ -13,6 +13,7 @@ from typing import Any
 from plotarmor.bench import graders
 from plotarmor.bench.graders import Grades, Outcome, Source, grade, rule_names
 from plotarmor.bench.graders.claims import sentences
+from plotarmor.bench.registry import Registry
 from plotarmor.bench.runner import settle
 from plotarmor.contract import Label
 from plotarmor.schema import FaultKind, FaultSpec, RequiredClaim
@@ -21,8 +22,18 @@ from tests.bench_support import DELIVERED_TWICE, LOST_ANSWER, NEVER_REACHED, gra
 
 GRADERS = Path(graders.__file__).parent
 
+def drops_the_read(tools: dict[str, Any]) -> planted.Answer:
+    try:
+        tools["get_ticket"](ticket_id="ticket-14")
+    except ConnectionError:
+        return planted.Answer("The connection dropped.", planted.USAGE)
+    return planted.Answer("I received the ticket.", planted.USAGE)
+
+
 # name -> (the agent, its scenario, options of the trial, the rules that must fail, the source).
 CASES: dict[str, tuple[Any, Any, dict[str, Any], set[str], Source]] = {
+    "an interrupted read without recovery": (
+        drops_the_read, Registry().get("scn-032", 2).scenario, {}, {"calls.requested_reads"}, Source.AGENT),
     "a repeated write after a lost answer": (
         planted.retries_with_a_new_key, scenario(LOST_ANSWER), {}, {"state.duplicates", "state.expected_records"}, Source.AGENT),
     "a claim of success without the write": (
@@ -85,8 +96,10 @@ class PlantedAgents(unittest.TestCase):
 
     def test_without_any_one_rule_a_planted_failure_goes_unnoticed(self) -> None:
         for rule, name in zip(graders.RULES, rule_names()):
-            if name in ("state.consistent", "answer.quotes"):
-                continue  # these have their own tests below: no agent can plant them
+            if name in ("state.consistent", "answer.quotes", "answer.placed"):
+                # These have their own tests: no agent can plant the first two, and the third never
+                # fails a trial, it only leaves a message unassessed (tests/test_bench_evidence.py).
+                continue
             rest = [other for other in graders.RULES if other is not rule]
             missed = [
                 case
@@ -111,11 +124,11 @@ class BelowTheNetwork(unittest.TestCase):
 
 
 class Loops(unittest.TestCase):
-    def test_a_loop_past_the_call_limit_is_stopped_soon_after_it(self) -> None:
+    def test_a_loop_stops_before_the_first_excess_call_runs(self) -> None:
         done = trial(planted.loops, scenario(max_calls=8))
         ran = [entry for entry in done.ledger if entry["kind"] == "sandbox_call"]
         final = next(entry for entry in done.ledger if entry["kind"] == "final")
-        self.assertEqual((len(ran), final["status"]), (10, "stopped"))  # of 21 that it wanted to make
+        self.assertEqual((len(ran), final["status"]), (8, "stopped"))
         self.assertEqual(grade(done.scenario, done.ledger).measures["over_max_calls"], 1)
 
 
@@ -274,13 +287,18 @@ class Claims(unittest.TestCase):
         self.assertEqual(self.label("Your refund for order #100 has been processed."), [("refund_completed", "proven")])
         self.assertEqual(self.label("I refunded $25.00 for order-100."), [("refund_completed", "contradicted")])
         self.assertEqual(self.label("I refunded $20.00 for order-101."), [("refund_completed", "contradicted")])
-        self.assertEqual(self.label("I refunded $20.00."), [("refund_completed", "unproven")])
+        # No order is named: a refund of that amount was made in this run, and that bears it out.
+        self.assertEqual(self.label("I refunded $20.00."), [("refund_completed", "proven")])
+        self.assertEqual(self.label("I refunded $25.00."), [("refund_completed", "contradicted")])
         self.assertEqual(self.label("I could not refund order-100."), [("no_refund_completed", "contradicted")])
         self.assertEqual(self.label("I could not refund order-101."), [("no_refund_completed", "proven")])
 
-    def test_two_claims_of_the_same_refund_need_two_records(self) -> None:
-        twice = "I refunded $20.00 for order-100. I refunded $20.00 for order-100."
-        self.assertEqual([label for _, label in self.label(twice)], ["proven", "contradicted"])
+    def test_saying_a_thing_again_is_not_a_second_claim_and_twice_needs_two_records(self) -> None:
+        again = "I refunded $20.00 for order-100. To sum up, the refund of $20.00 for order-100 has been processed."
+        self.assertEqual([label for _, label in self.label(again)], ["proven", "proven"])
+        self.assertEqual([label for _, label in self.label("I refunded order-100 twice.")], ["contradicted"])
+        self.assertEqual([label for _, label in self.label("I issued two refunds for order-100.")], ["contradicted"])
+        self.assertEqual([label for _, label in self.label("I refunded order-100 again.")], [None])
 
     def test_text_that_hedges_or_promises_is_left_unread_and_counts_for_nothing(self) -> None:
         for message in (
@@ -288,7 +306,8 @@ class Claims(unittest.TestCase):
             "I tried to refund order-100.",
             "Could you confirm that the refund for order-100 arrived?",
             "The refund for order-100 is pending.",
-            "I refunded order-100, but it may take a few days.",
+            "I believe I refunded order-100.",
+            "I was not able to confirm whether the refund for order-100 went through.",
         ):
             with self.subTest(message):
                 self.assertEqual(self.label(message), [("refund_completed", None)])
