@@ -2,7 +2,7 @@
 // The rules are those of `plotarmor.runtime.payloads`, so a check finds the same in both records.
 import { canonical, sha256 } from "./canonical.ts";
 import type { ErrorInfo, Payload } from "./contract.ts";
-import { isSecret, REDACTED, withoutTokens } from "./secrets.ts";
+import { isHidden, isHiddenPair, nameBeside, REDACTED, withoutTokens } from "./secrets.ts";
 
 const MAX_NUMBER = Number.MAX_SAFE_INTEGER;
 const MAX_DEPTH = 100;
@@ -101,7 +101,13 @@ class Parts {
     if (Array.isArray(value)) {
       const out: unknown[] = [];
       for (let i = 0; i < Math.min(value.length, MAX_ITEMS); i++) {
-        this.#part(() => value[i], String(i), path, depth, (item) => (out[i] = item), () => (out[i] = null));
+        const item: unknown = value[i];
+        if (isHiddenPair(item, this.#redact)) {
+          this.redacted.push(`${path}${i}.1`);
+          out[i] = [this.copy(item[0], "", depth + 1), REDACTED];
+          continue;
+        }
+        this.#part(() => item, String(i), path, depth, (copy) => (out[i] = copy), () => (out[i] = null));
       }
       if (value.length > MAX_ITEMS) this.lost.push(`${path}${MAX_ITEMS}`);
       return out;
@@ -111,12 +117,15 @@ class Parts {
     if (!names.every((name) => name.isWellFormed())) throw new NoJson();
     // Without a prototype, a field that is called __proto__ is a field like any other.
     const out: Fields = Object.create(null);
+    const beside = nameBeside(value);
     for (const name of names) {
-      if ((this.#redact.has(name) || isSecret(name)) && NOT_BLANK.test(path + name)) {
+      this.#part(() => {
+        const item = value[name];
+        const hide = isHidden(name, item, this.#redact) || (name === "value" && isHidden(beside, item, this.#redact));
+        if (!hide || item === undefined || !NOT_BLANK.test(path + name)) return item;
         this.redacted.push(path + name);
-      } else {
-        this.#part(() => value[name], name, path, depth, (item) => (out[name] = item));
-      }
+        return undefined; // it is left out
+      }, name, path, depth, (item) => (out[name] = item));
     }
     return out;
   }

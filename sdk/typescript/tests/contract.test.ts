@@ -106,36 +106,98 @@ const HIDDEN = [
   "OAuthToken", "GITHUB-TOKEN", "Proxy-Authorization", "http.request.header.authorization", "client_secret_value", "password2",
   "dbpassword", "password", "token", "authorization", "x-api-key", "apikey", "client_secret", "clientsecret", "refreshToken",
   "Set-Cookie", "credentials", "private_key", "bearer_token", "id_token", "session_cookie", "user_token", "csrfToken",
-  "password_hash", "passwordConfirm", "jwt", "signing_key", "access_tokens",
+  "password_hash", "passwordConfirm", "jwt", "signing_key", "access_tokens", "github_tokens", "userTokens", "tokens", "slacktoken",
 ];
 const KEPT = [
   "token_count", "max_tokens", "input_tokens", "secretary", "password_policy_url", "next_page_token", "nextPageToken",
   "nextpagetoken", "sync_token", "key", "order_key", "idempotency_key", "aws_access_key_id", "payment_authorization", "has_password",
-  "token_type", "author", "monkey", "tokens", "keys", "", "order_id", "é",
+  "token_type", "author", "monkey", "cache_read_input_tokens", "maxtokens", "tokens_used", "keys", "", "order_id", "é",
+];
+const SECRET = "synthetic-value-7391"; // made up here, and valid nowhere
+// Python follows these rules from SEC-015 and SEC-018 on. Until they are on main, only what is written here is compared.
+const RULES: [unknown, { state: string; value: unknown; removed: string[] }][] = [
+  [
+    { headers: [{ name: "Cookie", value: SECRET }, { name: "Accept", value: "json" }], pairs: [["X-Api-Key", SECRET], ["Accept", "json"]] },
+    {
+      state: "redacted", removed: ["headers.0.value", "pairs.0.1"],
+      value: { headers: [{ name: "Cookie" }, { name: "Accept", value: "json" }], pairs: [["X-Api-Key", "[redacted]"], ["Accept", "json"]] },
+    },
+  ],
+  [
+    { usage: { tokens: { input: 900 } }, tokens: 5, password: 123456 },
+    { state: "redacted", removed: ["password"], value: { usage: { tokens: { input: 900 } }, tokens: 5 } },
+  ],
+  [{ db_password: SECRET, a: 1 }, { state: "redacted", removed: ["db_password"], value: { a: 1 } }],
+  [`{"login": {"github_token": "${SECRET}"}}`, { state: "redacted", removed: ["login.github_token"], value: '{"login": {}}' }],
 ];
 
 test("a secret is known by the last words of its name", () => {
   assert.deepEqual(HIDDEN.filter((name) => !isSecret(name)), []);
-  assert.deepEqual(KEPT.filter(isSecret), []);
+  assert.deepEqual(KEPT.filter((name) => isSecret(name)), []);
   // Python follows this rule from SEC-018 on. Until that is on main, its old rule cannot be compared.
   const names = [...HIDDEN, ...KEPT];
   const { secret, by_words } = ask<Values>("values.py", [], { names });
-  if (by_words) assert.deepEqual(names.map(isSecret), secret);
+  if (by_words) assert.deepEqual(names.map((name) => isSecret(name)), secret);
+});
+
+test("a number is no token, but it can be a password", () => {
+  for (const value of [900, 0.5, [101, 7592], { input: 900, output: 60 }]) {
+    for (const name of ["tokens", "spent_by_ana_tokens"]) assert.ok(!isSecret(name, value), JSON.stringify(value));
+  }
+  for (const value of ["900", ["900"], [], { github: "x" }, { input: 900, github: "x" }, null, undefined]) {
+    assert.ok(isSecret("tokens", value), JSON.stringify(value));
+  }
+  assert.ok(isSecret("password", 123456));
+});
+
+test("secrets in pairs, in counts and under long names are taken out as in Python", () => {
+  const { payloads, by_words } = ask<Values>("values.py", [], { payloads: RULES.map(([value]) => [value, []]) });
+  for (const [i, [value, expected]] of RULES.entries()) {
+    const ours = JSON.parse(canonical(payload(value)));
+    if (typeof ours.value === "string") [ours.value, expected.value] = [ours.value, expected.value].map((text) => JSON.parse(text as string));
+    assert.deepEqual(ours, { ...expected, sha256: null }, `case ${i}`);
+    const theirs = payloads[i] as { value: unknown };
+    if (typeof theirs.value === "string") theirs.value = JSON.parse(theirs.value);
+    if (by_words) assert.deepEqual(ours, theirs, `case ${i}`);
+  }
+  for (const [value] of RULES.slice(0, 1)) {
+    assert.ok(holdsSecret([value], [], parsed) && holdsSecret([{ pairs: [["X-Api-Key", SECRET]] }], [], parsed));
+  }
+  assert.ok(!holdsSecret([{ usage: { tokens: { input: 900 } }, page: ["order", "order-1"] }], [], parsed));
 });
 
 test("a token in a text is taken out, and the text says so", () => {
-  const secret = "synthetic-value-7391";
-  for (const text of [
-    `refused: Bearer ${secret}, try later`, `refused: Authorization: Bearer ${secret}`, `refused: authorization=Basic ${secret}`,
-    `refused: {'Authorization': '${secret}', 'Accept': 'json'}`, `refused: GET /orders?auth=bearer%20${secret}`,
-  ]) {
-    assert.ok(!withoutTokens(text).includes(secret) && withoutTokens(text).startsWith("refused: "), text);
+  const texts = [
+    `refused: Bearer ${SECRET}, try later`, `refused: Authorization: Bearer ${SECRET}`, `refused: authorization=Basic ${SECRET}`,
+    `refused: {'Authorization': '${SECRET}', 'Accept': 'json'}`, `refused: GET /orders?auth=bearer%20${SECRET}`,
+    `refused: postgresql://admin:${SECRET}@db.example/orders?ssl=1`, `refused: https://${SECRET}@git.example/repo.git`,
+    `refused: 'Cookie: theme=dark; session=${SECRET}'`,
+    `refused: -----BEGIN RSA PRIVATE KEY-----\n${SECRET}\n-----END RSA PRIVATE KEY----- in the file`,
+    `refused: -----BEGIN PRIVATE KEY-----\\n${SECRET}`,
+  ];
+  const { payloads, by_words } = ask<Values>("values.py", [], { payloads: texts.map((text) => [text, []]) });
+  for (const [i, text] of texts.entries()) {
+    if (by_words) assert.deepEqual(JSON.parse(canonical(payload(text))), payloads[i], text);
+    assert.ok(!withoutTokens(text).includes(SECRET) && withoutTokens(text).startsWith("refused: "), text);
     assert.partialDeepStrictEqual(payload({ note: text }), { state: "redacted", removed: ["note"] });
     assert.partialDeepStrictEqual(payload(text), { state: "redacted", removed: ["text"] });
-    assert.ok(!errorInfo(new Error(text), false, {}).error.message.includes(secret));
+    assert.ok(!errorInfo(new Error(text), false, {}).error.message.includes(SECRET));
   }
-  const whole = "The bearer of this voucher gets one refund. Bearer instruments are not accepted.";
-  assert.deepEqual([payload(whole).value, payload(whole).state], [whole, "complete"]);
+  for (const whole of [
+    "The bearer of this voucher gets one refund. Bearer instruments are not accepted.",
+    "See https://shop.example:8080/orders/1?by=ana@shop.example or http://ana@shop.example, or write to ana@shop.example",
+    "One cookie: chocolate. Your public key is -----BEGIN PUBLIC KEY-----",
+  ]) {
+    assert.deepEqual([payload(whole).value, payload(whole).state], [whole, "complete"]);
+  }
+  // No clock: a pattern that tried every start against every end would never finish these.
+  for (const part of [
+    "bearer ", "authorization ", "authorization:", "cookie:a", "a", "a.", "://", "://a:", "://a:b", "-----BEGIN ",
+    "-----BEGIN PRIVATE KEY-----", "-----BEGIN PRIVATE KEY", "A PRIVATE KEY", '{"\\"', '["NaN', "-Infinity ",
+  ]) {
+    withoutTokens(part.repeat(1_000_000 / part.length));
+    parsed(`[${part.repeat(1_000_000 / part.length)}`);
+  }
 });
 
 test("costs and tool checks are those of Python", () => {

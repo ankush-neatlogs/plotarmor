@@ -140,7 +140,7 @@ Each run warns once about each kind of problem, through `warn` or on stderr. The
 
 ## What is stored
 
-One file for each run, `events/HASH.jsonl`, with one event of [the contract](../../schemas/event.schema.json) in each line. Only you can read the files, and a new folder gets a `.gitignore`. They hold what the tools sent and received, without fields in `redact`, without names such as `password` or `github_token`, and without bearer tokens in a text. The fields of a request are stored only if its tool is wrapped before the run starts. `events` also takes an object with an `append(event)` method, which has to store the event before it returns.
+One file for each run, `events/HASH.jsonl`, with one event of [the contract](../../schemas/event.schema.json) in each line. Only you can read the files, and a new folder gets a `.gitignore`. They hold what the tools sent and received, without fields in `redact`, without names such as `password` or `github_token`, and without bearer tokens, private keys and passwords in an address inside a text. The fields of a request are stored only if its tool is wrapped before the run starts. `events` also takes an object with an `append(event)` method, which has to store the event before it returns.
 
 | Different from Python | |
 |---|---|
