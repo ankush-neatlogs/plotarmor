@@ -344,11 +344,16 @@ class EffectsRead(Record):
     """All effects of `tools` that belong to this run's work, read from the target system itself.
 
     A write tool that no such event names was not read back, which is not the same as no effects.
+
+    `seen` has the number of the last event of each run of the work that was on record before the reading
+    began. It covers the calls up to there and no others, whatever the clocks say. None: nobody noted it, and
+    then only the times can tell for a sub-agent.
     """
 
     tools: tuple[ToolName, ...]
     effects: tuple[Effect, ...]
     kind: Literal["effects_read"] = "effects_read"
+    seen: dict[str, Positive] | None = added(None)
 
     def validate(self) -> None:
         if any(effect.tool not in self.tools for effect in self.effects):

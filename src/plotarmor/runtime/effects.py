@@ -11,6 +11,7 @@ from typing import Any
 
 from plotarmor.contract import Effect
 from plotarmor.interfaces import Do, Flow, FoundEffect, Sleep, Tool
+from plotarmor.runtime.order import Order
 from plotarmor.runtime.payloads import is_secret, payload
 from plotarmor.schema import (
     ContractError,
@@ -51,6 +52,7 @@ class Calls:
         self.root = runs[roots[0]]
         self.context = starts[roots[0]].context
         self.events = _in_order(runs.values())
+        self.order = Order(self.events)
         self.complete = _is_complete(runs, self.context)
         self.tools = _definitions(self.events)
         self.made: dict[str, ToolCall] = {}
@@ -62,6 +64,7 @@ class Calls:
         self._actions: dict[str, ExternalAction | None] = {}
         self.faults: dict[str, list[FaultApplied]] = {}  # the planned faults that each call met
         self._let_run: dict[str, Event] = {}  # when the Shield let a write go on to the tool
+        looked: dict[str, Event] = {}  # the reading behind each entry of `before`
         self.extra: dict[str, tuple[str, ...]] = {}  # effects that the Shield found and cannot explain
         for i, event in enumerate(self.events):
             body = event.body
@@ -84,6 +87,11 @@ class Calls:
                 called = {call.tool for call in self.made.values()}
                 for name in set(body.tools) - called:
                     self.before[name] = frozenset(e.id for e in body.effects if e.tool == name)
+                    looked[name] = event
+        for name, event in looked.items():
+            # A call in the same millisecond may have been first, and then its write is not older than the run.
+            if not all(self.order.before(event, call) for call in self._calls_of(name)):
+                del self.before[name]
 
     @cached_property
     def requested(self) -> frozenset[str]:
@@ -124,19 +132,20 @@ class Calls:
             return None
         return min(max(0, reached - begun), result.duration_ms)
 
+    def _calls_of(self, tool: str) -> list[Event]:
+        return [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]
+
     def called_after(self, tool: str, event: Event) -> bool:
-        """The run called the tool after this event, or a sub-agent did."""
-        starts = [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]
-        return any(
-            start.seq > event.seq
-            if start.run_id == event.run_id
-            else start.at_ms is None or event.at_ms is None or start.at_ms > event.at_ms
-            for start in starts
-        )
+        """The run or a sub-agent called the tool after this event, or may have."""
+        return not all(self.order.before(call, event) for call in self._calls_of(tool))
+
+    def began_before(self, first: str, second: str) -> bool:
+        """For certain."""
+        return self.order.before(self._started[first][1], self._started[second][1])
 
     def overlap(self, earlier: str, later: str) -> bool:
-        """The later call began before the earlier one had ended."""
-        return earlier in self._ended and self._ended[earlier][0] > self._started[later][0]
+        """The later call began before the earlier one had ended, for certain."""
+        return earlier in self._ended and self.order.before(self._started[later][1], self._ended[earlier][1])
 
     def action(self, call_id: str) -> ExternalAction | None:
         """What the call wanted to write, if its arguments are on record and say so."""
@@ -237,7 +246,8 @@ def _start(events: list[Event]) -> RunStarted:
 
 
 def _in_order(runs: Iterable[list[Event]]) -> list[Event]:
-    """By time, but never against the numbers of a run: a clock can be set back."""
+    """By time, but never against the numbers of a run: a clock can be set back. It is an order to list the
+    events in. Whoever concludes something from the order of two runs asks `Order`, which knows when nobody knows."""
     timed = []
     for i, events in enumerate(runs):
         latest = 0
@@ -292,12 +302,20 @@ def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
     return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
+def _seen(events: Iterable[Event]) -> dict[str, int]:
+    last: dict[str, int] = {}
+    for event in events:
+        last[event.run_id] = max(event.seq, last.get(event.run_id, 0))
+    return last
+
+
 def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable[str] = ()) -> Flow:
     """Read back every write tool that the run called, and return an EffectsRead.
 
     A tool is left out when it cannot be read, or when an effect may be older than this work: that
     is missing evidence, not "no effects". Yields the steps, so that one text serves sync and async.
-    What was there before is not known for `unseen`: another system was looked at.
+    What was there before is not known for `unseen`: another system was looked at. `events` must be those that
+    are on record now: a call that is not among them is one that this reading may have missed.
     """
     calls = Calls(events)
     for name in unseen:
@@ -327,7 +345,7 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable
         if stored is not None:
             names.append(name)
             effects += stored
-    return EffectsRead(tuple(names), tuple(effects))
+    return EffectsRead(tuple(names), tuple(effects), seen=_seen(calls.events))
 
 
 def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> bool:
@@ -346,7 +364,7 @@ def attributed(events: Iterable[Event], tools: Iterable[str], effects: Iterable[
         known = _attribute(calls, name, [e for e in given if e.tool == name], frozenset()) or []
         tool = calls.tools.get(name)
         out += known if tool is None else [_stored(tool, effect) for effect in known]
-    return EffectsRead(names, tuple(out))
+    return EffectsRead(names, tuple(out), seen=_seen(calls.events))
 
 
 def drive(flow: Flow) -> Any:

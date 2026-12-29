@@ -330,6 +330,25 @@
           "enum": [
             "effects_read"
           ]
+        },
+        "seen": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
