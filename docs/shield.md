@@ -328,7 +328,7 @@ If the tool record does not list the changed row IDs, PlotArmor does not guess. 
 
 The Shield never lets through more writes than the requests of the run ask for, and does not hold back one that is still wanted. If a ticket asks for two equal refunds, two calls make two, also if the answer to the first one was lost. Which of the two calls was meant as a retry does not matter: a third call is answered with a refund that is there, or makes the one that got lost.
 
-So `requests` must say what is still wanted from the agent. If a person has already made one of the two by hand, ask for one.
+So `requests` must say what is still wanted from the agent. If a person has already made one of the two by hand, ask for one. PlotArmor currently compares an email recipient list as one whole write and does not subtract earlier deliveries per recipient.
 
 ## What each decision means
 
