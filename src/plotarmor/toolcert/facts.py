@@ -292,8 +292,16 @@ class Facts:
         if self.context.agent.config_sha256 != sha256_of([self.tool.digest(), self.opening]):
             return "The record lacks the original probe plan. Run ToolCert again."
         planned = self.opening.get("planned")
-        if not isinstance(planned, dict) or "key_lasts_ms" not in planned:
+        required = {"calls", "effects", "max_effects", "probes", "requests", "requests_sha256", "key_lasts_ms"}
+        if not isinstance(planned, dict) or not required <= planned.keys():
             return "The record lacks the probe plan."
+        if any(
+            type(planned[name]) is not int or planned[name] < 0
+            for name in ("calls", "effects", "max_effects")
+        ):
+            return "The record has an invalid probe plan."
+        if not isinstance(planned["probes"], list) or not isinstance(planned["requests"], list):
+            return "The record has an invalid probe plan."
         if self.stopped:
             return ""  # The checks report what stopped the test and any defects they already saw.
         if self.left_out:
@@ -305,6 +313,8 @@ class Facts:
         if [step.probe for step in probes] + [Probe.LATE] != planned.get("probes"):
             return "The recorded probes do not match the plan."
         requests = [step.request() for step in probes]
+        if planned["calls"] != sum(len(request["calls"]) for request in requests):
+            return "The recorded calls do not match the planned count."
         if planned.get("requests") != requests or sha256_of(requests) != planned.get("requests_sha256"):
             return "The recorded calls do not match the planned requests."
         if self.tool.idempotency is Idempotency.KEY:

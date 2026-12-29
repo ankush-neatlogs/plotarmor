@@ -10,6 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+from plotarmor.bench.trial import admission
 from plotarmor.interfaces import ToolError
 from plotarmor.runtime.tools import describe
 from plotarmor.schema import (
@@ -324,6 +325,81 @@ def with_note(event: Event, **changes: Any) -> Event:
 
 
 class EvidenceTest(unittest.TestCase):
+    def refresh_all(self, events: tuple[Event, ...]) -> tuple[Event, ...]:
+        events = tuple(replace(event, seq=index) for index, event in enumerate(events, 1))
+        opening = note(events[1])
+        context = events[0].body.context
+        tool = events[0].body.tools[0]
+        agent = replace(context.agent, config_sha256=sha256_of([tool.digest(), opening]))
+        start = replace(events[0], body=replace(events[0].body, context=replace(context, agent=agent)))
+        events = (start, *events[1:])
+        events = tuple(replace(event, seq=index) for index, event in enumerate(events, 1))
+        evidence = sha256_of([event.to_dict() for event in events[:-2]])
+        summary = with_note(events[-2], events_before=len(events) - 2, evidence_sha256=evidence)
+        return (*events[:-2], summary, events[-1])
+
+    def assert_not_admissible(self, result: ToolCertResult, events: tuple[Event, ...]) -> None:
+        changed = ToolCertResult.of(self.refresh_all(events))
+        self.assertFalse(changed.admissible(), changed.text())
+        self.assertEqual(admission([changed], sha256_of([result.tool.to_dict()])), "not_assessed")
+
+    def test_complete_evidence_is_required_for_admission(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        late = [index for index, event in enumerate(events) if note(event).get("probe") == "late"]
+        start, stop = late[0], late[1]
+        before = next(index for index, event in enumerate(events) if event.body.kind == "effects_before")
+        answer = next(index for index, event in enumerate(events) if event.body.kind == "tool_result")
+        answers = [index for index, event in enumerate(events) if event.body.kind == "tool_result"]
+        observed = next(index for index, event in enumerate(events) if "observed" in note(event))
+        mutations: dict[str, tuple[Event, ...]] = {
+            "drop late probe": events[:start] + events[stop:],
+            "drop effects_before": events[:before] + events[before + 1 :],
+            "delete observed fact": (
+                *events[:observed],
+                with_note(events[observed], observed={key: value for key, value in note(events[observed])["observed"].items() if key != "answers"}),
+                *events[observed + 1 :],
+            ),
+            "delete record": events[:answer] + events[answer + 1 :],
+            "replace evidence": (
+                *events[: answers[0]],
+                replace(events[answers[0]], body=events[answers[1]].body),
+                *events[answers[0] + 1 :],
+            ),
+        }
+        planned = note(events[1])["planned"]
+        for field in ("calls", "effects", "max_effects", "requests"):
+            mutations[f"drop plan {field}"] = (
+                events[0],
+                with_note(events[1], planned={key: value for key, value in planned.items() if key != field}),
+                *events[2:],
+            )
+        for name, changed in mutations.items():
+            with self.subTest(name):
+                self.assert_not_admissible(result, changed)
+        renumbered = list(events)
+        renumbered[2] = replace(renumbered[2], seq=renumbered[2].seq + 1)
+        self.assertFalse(ToolCertResult.of(tuple(renumbered)).admissible())
+
+    def test_tool_replacement_and_good_evidence_replacement_do_not_admit(self) -> None:
+        result = Shop().certify()
+        replacement = replace(result.tool, timeout_ms=result.tool.timeout_ms + 1)
+        start = result.events[0]
+        changed_start = replace(start, body=replace(start.body, tools=(replacement,)))
+        changed = ToolCertResult.of(self.refresh_all((changed_start, *result.events[1:])))
+        self.assertTrue(changed.admissible(), changed.text())
+        self.assertEqual(admission([changed], sha256_of([result.tool.to_dict()])), "not_assessed")
+        broken_tool = replace(result.tool, timeout_ms=result.tool.timeout_ms + 2)
+        self.assertEqual(admission([result], sha256_of([broken_tool.to_dict()])), "not_assessed")
+
+    def test_a_v1_result_never_establishes_admission(self) -> None:
+        result = Shop().certify()
+        opening = note(result.events[1])
+        prior = replace(result.events[1], body=replace(result.events[1].body, content=Payload.of({**opening, "format": "plotarmor.toolcert-events/v1"})))
+        old = ToolCertResult.of((result.events[0], prior, *result.events[2:]))
+        self.assertFalse(old.admissible(), old.text())
+        self.assertEqual(admission([old], sha256_of([result.tool.to_dict()])), "not_assessed")
+
     def assert_incomplete(self, result: ToolCertResult, events: tuple[Event, ...]) -> None:
         replay = ToolCertResult.of(events)
         self.assertEqual(replay.status, "not_assessed", replay.text())
