@@ -71,6 +71,8 @@ No other model is used. Reviews go to Astra or Sol through `gateway/`. Workers a
 
 **OpenRouter: only small models from a fixed list.** For workers, reviewers and benchmarks alike: `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-v4.1-flash`, `anthropic/claude-haiku-5.5`, `qwen/qwen3.8-flash`. A Claude login is never used in place of an API key. No other model without the user's yes to that model, asked with its price and an estimate; never Gemini or an OpenAI model. The one exception is Muse Wonder (`meta/muse-wonder`, max) for reviews, and only when the gateway is down or slow: the coordinator starts it and reports the cost. It is never a model under test. The list in code is `measurements/openrouter.py`, and every benchmark that uses OpenRouter starts through it: a configuration file of somebody else may name other models.
 
+**One decision model, asked for by the user on 29 December 2026:** `gemini-decision-2`, straight from Google and not through OpenRouter, only to answer the questions of card DEC-001 about recorded, made-up runs. At most 5 dollars in all. Only the coordinator and the main thread start such a run; no worker gets the key. It never writes, reviews or runs an agent, and the Shield never asks it.
+
 Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
 
 ## Review

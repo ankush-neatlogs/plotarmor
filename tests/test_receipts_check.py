@@ -248,7 +248,8 @@ class CheckMessageTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 home = Path(folder)
                 armor = Armor(
-                    "agent", "1", plane="build", mode="guard", events=home / "events.db", actions=home / "claims.db"
+                    "agent", "1", plane="build", mode="guard", events=home / "events.db", actions=home / "claims.db",
+                    store_timeout=30,  # a slow disk is not what this test is about
                 )
 
                 @armor.tool(
