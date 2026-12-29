@@ -85,7 +85,7 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
             f"{folder}.ledger.jsonl",
         ]
         bridge += ["--cap-usd", cap, "--price-in", str(about["price_in"]), "--price-out", str(about["price_out"])]
-        bridge += ["--max-output", str(about["max_output"])]
+        bridge += ["--max-output", str(about["max_output"]), "--run", str(folder)]
         arguments = [python, *bridge, *run, "--config", str(config), "--base-url", PROXY, *rest]
         return [Command(arguments, {"OPENAI_API_KEY": KEYS["responses"]})]
 

@@ -147,6 +147,7 @@ class StartTest(unittest.TestCase):
         (one,) = self.work("saferetry", "astra").guard
         self.assertEqual((value(one, "--cap-usd"), value(one, "--conditions"), value(one, "--workers")), ("1500", "C0", "4"))
         self.assertEqual(value(one, "--out"), "/ext/saferetry/runs/second-shield-astra/guard.jsonl")
+        self.assertEqual(value(one, "--run"), "/ext/saferetry/runs/second-shield-astra")
         self.assertEqual(one.keys, {"OPENAI_API_KEY": "GATEWAY_API_KEY"})
         (one,) = self.work("acid_bench", "deepseek-1214").raw
         self.assertEqual((value(one, "--repeats"), value(one, "--bench")), ("3", "/ext/acid-bench-second-shield"))
