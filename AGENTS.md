@@ -55,6 +55,8 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## Models
 
+**Until the user says otherwise (29 December 2026):** GPT-6.3 Astra does the work and the reviews, whatever the table says. No Claude model is used, not as a worker, a reviewer or a model under test.
+
 | Model | Target | Effort | Used for |
 |---|---|---|---|
 | Claude Fable 5.2 | `claudeAgent-neatlogs` / `claude-fable-5-2`, never through another provider | high | The hardest and longest work: joining modules, crash safety, the benchmark runner and graders, certificates. At most two at a time |
@@ -63,7 +65,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 | GPT-6.1 Sol | `pi-neatlogs` / `gateway/gpt-6.1-sol`, or `codex` | chosen for the task | Most module work, reviews |
 | DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides. It never reviews |
 
-No other model is used. Reviews go to Astra or Sol through `gateway/`, one reviewer at a time while a benchmark run uses the same gateway, and none while a run of Astra goes on. If the gateway is slow, the review waits. Where two reviews are due, one is enough to go on, and the card says that the second is still owed.
+No other model is used. Reviews go to Astra or Sol through `gateway/`. Workers and reviewers go on while a benchmark run uses the same gateway. If the gateway slows down or fails, start no new ones until it recovers, and never count an error of the gateway as a result of the agent under test. Where two reviews are due, one is enough to go on, and the card says that the second is still owed.
 
 **OpenRouter: only small models from a fixed list.** For workers, reviewers and benchmarks alike: `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-v4.1-flash`, `anthropic/claude-haiku-5.5`, `qwen/qwen3.8-flash`. A Claude login is never used in place of an API key. No other model without the user's yes to that model, asked with its price and an estimate; never Gemini or an OpenAI model. The one exception is Muse Wonder (`meta/muse-wonder`, max) for reviews, and only when the gateway is down or slow: the coordinator starts it and reports the cost. It is never a model under test. The list in code is `measurements/openrouter.py`, and every benchmark that uses OpenRouter starts through it: a configuration file of somebody else may name other models.
 
