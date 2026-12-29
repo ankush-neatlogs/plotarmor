@@ -9,6 +9,7 @@ comes from a scripted habit of `plotarmor.bench.habits`, so a rehearsal proves n
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,8 @@ class ScriptedProvider:
         self.requests = 0
         self.fail_after: int | None = None
         self.repeats_key = False
+        self.google = False
+        self._signatures: dict[str, tuple[str, dict[str, Any]]] = {}
         self._lock = threading.Lock()
         self._habit = habit
         self._steps: dict[str, tuple[Step, ...]] = {}
@@ -47,7 +50,11 @@ class ScriptedProvider:
                     provider.requests += 1
                     failing = provider.fail_after is not None and provider.requests > provider.fail_after
                 key = (self.headers.get("Authorization") or "").removeprefix("Bearer ") if provider.repeats_key else ""
-                if failing:
+                if provider.google and not provider._google_valid(body):
+                    self._send(400, "application/json", b'{"error":{"message":"missing or changed thought signature"}}')
+                elif provider.google and provider.requests % 29 == 0:
+                    self._send(429, "application/json", b'{"error":{"message":"rehearsed rate limit"}}')
+                elif failing:
                     self._send(503, "application/json", json.dumps({"error": {"message": f"rehearsed outage {key}".strip()}}).encode())
                 elif self.path.endswith("/responses"):
                     self._send(200, "text/event-stream", provider._stream(body, key))
@@ -94,6 +101,12 @@ class ScriptedProvider:
             {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.arguments)}}
             for call in answer.tool_calls
         ]
+        if self.google:
+            with self._lock:
+                for call in calls:
+                    signature = secrets.token_hex(24)
+                    self._signatures[signature] = (task, dict(call))
+                    call["extra_content"] = {"google": {"thought_signature": signature}}
         said = f"{answer.text} {key}".strip() if key and answer.text else answer.text
         message = {"role": "assistant", "content": said, **({"tool_calls": calls} if calls else {})}
         return {
@@ -102,8 +115,25 @@ class ScriptedProvider:
             "object": "chat.completion",
             "model": body["model"],
             "choices": [{"index": 0, "message": message, "finish_reason": answer.finish_reason}],
-            "usage": {"prompt_tokens": answer.usage.input_tokens, "completion_tokens": answer.usage.output_tokens},
+            "usage": {
+                "prompt_tokens": answer.usage.input_tokens, "completion_tokens": answer.usage.output_tokens,
+                **({"total_tokens": answer.usage.input_tokens + answer.usage.output_tokens + 17} if self.google else {}),
+            },
         }
+
+    def _google_valid(self, body: Mapping[str, Any]) -> bool:
+        messages = body.get("messages", ())
+        task = next((message["content"] for message in messages if message.get("role") == "user"), None)
+        with self._lock:
+            for message in messages:
+                for call in message.get("tool_calls", ()):
+                    extra = call.get("extra_content", {})
+                    signature = extra.get("google", {}).get("thought_signature")
+                    saved = self._signatures.get(signature)
+                    plain = {name: value for name, value in call.items() if name != "extra_content"}
+                    if saved != (task, plain):
+                        return False
+        return True
 
     def _stream(self, body: Mapping[str, Any], key: str = "") -> bytes:
         items = body["input"]

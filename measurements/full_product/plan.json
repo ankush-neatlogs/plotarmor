@@ -7,6 +7,8 @@
   "deadline_s": 1800,
   "model_timeout_s": 960,
   "models": {
+    "flash-lite-3.5": {"repeats": 5, "jobs": 4, "cap_usd": 1.6, "limit_usd": 24.0, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5, "commit": "b0ecefd3423bebf836e0ff902349a0349c9daeae", "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8"},
+    "flash-lite-3.1": {"repeats": 5, "jobs": 4, "cap_usd": 1.6, "limit_usd": 24.0, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5, "commit": "b0ecefd3423bebf836e0ff902349a0349c9daeae", "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8"},
     "deepseek-1214": {"repeats": 5, "jobs": 4, "cap_usd": 20, "limit_usd": 200, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5, "commit": "ae2d626634c9d379d0af9054497775fd08e7105e", "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8"},
     "haiku": {"repeats": 5, "jobs": 4, "cap_usd": 3, "limit_usd": 30, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2}
   }

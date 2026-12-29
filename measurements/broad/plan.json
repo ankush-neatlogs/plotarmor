@@ -1,7 +1,7 @@
 {
   "about": "Run one half of broad in its pinned checkout. The coordinator sets each commit and Shield tree after review. The locked hash covers all sorted files, including both scripts.",
   "pins": {
-    "open": {"commit": "d15e1cf5e410ae9ce76c873e03c3d96b1e4c44eb", "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8"},
+    "open": {"commit": "b0ecefd3423bebf836e0ff902349a0349c9daeae", "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8"},
     "locked": {"commit": null, "shield_tree": null}
   },
   "locked_half_sha256": "e4bd7135a4918f788323c6c6afd9f0226d89ece8e4f149073601336ff30c3535",
@@ -10,6 +10,8 @@
   "deadline_s": 1800,
   "model_timeout_s": 960,
   "models": {
+    "flash-lite-3.5": {"repeats": 5, "jobs": 4, "cap_usd": 1.2, "limit_usd": 24.0, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5},
+    "flash-lite-3.1": {"repeats": 5, "jobs": 4, "cap_usd": 1.2, "limit_usd": 24.0, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5},
     "deepseek-1214": {"repeats": 5, "jobs": 4, "cap_usd": 20, "limit_usd": 200, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5},
     "haiku": {"repeats": 5, "jobs": 4, "cap_usd": 3, "open_cap_usd": 4, "limit_usd": 30, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2}
   }

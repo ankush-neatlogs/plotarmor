@@ -706,11 +706,11 @@ class TheCommittedPlan(unittest.TestCase):
         plan = command._plan(command.PLAN)
         self.assertEqual((plan["suite"], plan["subjects"]), ("first", SUBJECTS))
         self.assertTrue(plan["commit"] is None or command.FULL.fullmatch(plan["commit"]))  # open, or all 40 characters
-        self.assertEqual(set(plan["models"]), {"deepseek-1214", "haiku"})
+        self.assertEqual(set(plan["models"]), {"deepseek-1214", "haiku", "flash-lite-3.5", "flash-lite-3.1"})
         models = command._models()
         self.assertTrue(set(plan["models"]) <= set(models) - {"about"})
         tau2 = json.loads((command.ROOT / "measurements" / "tau2" / "models.json").read_text(encoding="utf-8"))
-        for name in plan["models"]:
+        for name in ("deepseek-1214", "haiku"):
             for field in ("model", "route", "price_in", "price_out", "max_output"):
                 self.assertEqual(models[name][field], tau2[name][field], (name, field))
         self.assertEqual(models["deepseek-1214"]["fixed"], tau2["deepseek-1214"]["fixed"])

@@ -144,6 +144,8 @@ def analyze_run(run: str | Path) -> dict[str, Any]:
     bench = run / "bench"
     manifest = json.loads((bench / "manifest.json").read_text(encoding="utf-8"))
     info = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    if info.get("pilot_trials"):
+        raise ValueError("A pilot is not a benchmark result. Use its run.json for token and cost data.")
     half = info["half"]
     if half not in ("open", "locked") or manifest["suite"] != f"broad-{half}" or manifest["subjects"] != list(SUBJECTS):
         raise ValueError("Expected a broad run with observe and full.")
