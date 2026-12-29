@@ -22,6 +22,16 @@ class _InputError(Exception):
 
 def main(argv: Sequence[str] | None = None) -> int:
     given = list(sys.argv[1:] if argv is None else argv)
+    try:
+        return _run(given)
+    except Exception as exc:
+        # A traceback would exit with 1, and 1 always means that something was judged and is not good.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        print(f"plotarmor: {given[0]}: internal error, nothing is decided: {detail}", file=sys.stderr)
+        return 2
+
+
+def _run(given: Sequence[str]) -> int:
     if given[:1] == ["bench"]:
         # The benchmark has its own commands and options. Imported here: `check` does not need it.
         from plotarmor.bench import command

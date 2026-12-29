@@ -210,6 +210,7 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor verify DIR CERTIFICATE_ID` | Check one signed certificate in the owner's directory. Exit 0 for `valid` or `not_certified`, 1 for another checked state, and 2 when the certificate is missing or cannot be checked. [assess.md](assess.md) |
 | `plotarmor drift DIR EVENTS [--days N] [--json]` | Compare the production runs in the event file `EVENTS` with the signed certificate in `DIR`, for each version that ran. `--json` prints `plotarmor.drift-check/v1` with the full reports. See [certificates.md](certificates.md#production) |
 | `plotarmor show DIR [--port PORT]` | Show the records of an assessment as web pages, on this machine only |
+| `plotarmor bench [run \| report \| replay \| compare \| lint] ...` | Measure harm without PlotArmor and with it. [benchmark.md](benchmark.md) |
 | `plotarmor demo [--json] [--dir DIR]` | Run the same agent, request and fault without PlotArmor, in observe mode and in guard mode, and count the refunds in the ledger of a fake payment system. `--json` prints `plotarmor.demo/v1` in place of the text. The evidence of each run is kept in `DIR`, which must be new or empty; without it, in a new temporary directory that the output names |
 | `plotarmor toolcert MODULE:NAME [--environment sandbox\|test] [--tool NAME] [--plan] [--json]` | Call a tool on purpose and check that it does what it declares. `--sandbox NAME` takes a built-in fake system in place of your own tools. `--plan` only says which calls it would make. `--json` prints `plotarmor.toolcert-report/v1`, with every recorded event. See [toolcert.md](toolcert.md) |
 | `plotarmor settle FILE [WRITE (--happened \| --did-not-happen) --by NAME --reason TEXT [--effect-id ID]]` | List the writes that the Shield refuses as uncertain, or say what became of one. See [shield.md](shield.md#settling-a-write-in-doubt) |
@@ -225,6 +226,8 @@ plotarmor receipts --task email --repeats 2 --dir DIR --json
 ```
 
 The commands use no network and no real system. `--guard` changes the same assessment mode as `plotarmor assess`.
+
+**Exit codes:** every command uses the same three. 0: good, or nothing to judge. 1: it was judged and is not good, or evidence is missing. 2: nothing was decided, because the input is wrong or PlotArmor itself failed; stderr says why. `assess` is explained in [assess.md](assess.md#the-answer), and the others here.
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
 
