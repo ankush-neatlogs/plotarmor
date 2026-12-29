@@ -1,6 +1,6 @@
 # JSON Schema files
 
-Generated from the dataclasses in `src/plotarmor/schema/` and `src/plotarmor/contract.py`. Do not edit them: run `.venv/bin/python -m plotarmor.schema schemas`.
+Generated from the dataclasses in `src/plotarmor/schema/` and `src/plotarmor/contract.py`. Do not edit them: run `.venv/bin/python -m plotarmor.schema schemas`. `pull-request-result.schema.json` is a hand-written CLI schema and is not generated.
 
 A schema never refuses what Python accepts. `tests/test_schema_agreement.py` changes every fixture in every place to show it.
 

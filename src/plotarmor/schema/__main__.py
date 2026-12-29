@@ -51,6 +51,9 @@ PUBLISHED: dict[str, type] = {
 }
 
 
+MANUAL = frozenset({"pull-request-result.schema.json"})
+
+
 # The referee cites every field by its name, so in its records each key must be a name. An event also
 # holds what cannot be cited.
 _KEYS_ARE_NAMES = (contract.Run, contract.RunResult)
@@ -155,7 +158,7 @@ def main(argv: list[str]) -> int:
         for name, text in wanted.items():
             (folder / name).write_text(text, encoding="utf-8")
         return 0
-    found = {path.name: path.read_text(encoding="utf-8") for path in folder.glob("*.schema.json")}
+    found = {path.name: path.read_text(encoding="utf-8") for path in folder.glob("*.schema.json") if path.name not in MANUAL}
     stale = sorted(name for name in wanted.keys() | found.keys() if wanted.get(name) != found.get(name))
     if stale:
         print(f"Out of date: {', '.join(stale)}. Run python -m plotarmor.schema {folder}", file=sys.stderr)
