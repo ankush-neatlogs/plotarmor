@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -106,6 +107,62 @@ class DriftCommandTest(unittest.TestCase):
         self.assertIn("cannot be compared in full", out)
         self.assertRegex(out, "open  model: ")
         self.assertNotIn("DRIFT", out)
+
+    def damage(self, sql: str, *values: Any) -> None:
+        with contextlib.closing(sqlite3.connect(self.events)) as db, db:
+            self.assertTrue(db.execute(sql, values).rowcount)
+
+    def test_a_run_that_is_not_whole_is_never_left_out(self) -> None:
+        """Nobody can say whose run it was, and that is why it counts."""
+        damages = {
+            "no start": "DELETE FROM events WHERE run_id = ? AND seq = 1",
+            "only its end": "DELETE FROM events WHERE run_id = ? AND seq < 7",
+            "a start that is no JSON": "UPDATE events SET event = '{' WHERE run_id = ? AND seq = 1",
+            "a start of another shape": "UPDATE events SET event = '{}' WHERE run_id = ? AND seq = 1",
+            "a later event that is no JSON": "UPDATE events SET event = '{' WHERE run_id = ? AND seq = 3",
+        }
+        for what, sql in damages.items():
+            for others in ([live("live-1")], []):
+                with self.subTest(what, others=len(others)):
+                    self.events.unlink(missing_ok=True)
+                    self.record(live("hurt-1"), *others)
+                    self.damage(sql, "hurt-1")
+                    code, out, err = self.drift()
+                    self.assertEqual((code, err), (1, ""), out)
+                    self.assertIn("BLOCK: 1 run is not whole", out)
+                    self.assertIn("\n  hurt-1\n", out)
+                    code, found = self.report()
+                    self.assertEqual((code, found["verdict"], found["unknown_runs"]), (1, "BLOCK", ["hurt-1"]))
+                    self.assertEqual([one["verdict"] for one in found["compared"]], ["PASS"] * len(others))
+
+    def test_a_gap_inside_a_run_or_no_end_is_no_pass(self) -> None:
+        for seq in (3, 7):
+            with self.subTest(seq=seq):
+                self.events.unlink(missing_ok=True)
+                self.record(live("live-1"), live("live-2"))
+                self.damage("DELETE FROM events WHERE run_id = ? AND seq = ?", "live-2", seq)
+                code, out, _ = self.drift()
+                self.assertEqual(code, 1, out)
+                self.assertRegex(out, r"open +side effects: [^\n]*\n?[^\n]*live-2")
+
+    def test_a_damaged_run_from_before_the_time_or_of_another_project_does_not_count(self) -> None:
+        self.record(live("live-1"), live("old-1", hours_ago=24 * 30), live("other-1", scope=("another", "one")))
+        self.damage("DELETE FROM events WHERE run_id IN ('old-1', 'other-1') AND seq = 1")
+        self.assertEqual(self.drift()[0], 0)
+
+    def test_it_says_which_runs_of_the_agent_it_did_not_compare(self) -> None:
+        self.record(live("live-1"), live("old-1", hours_ago=24 * 30), live("test-1", plane=Plane.BUILD))
+        self.record(*(live(f"other-{n}", scope=(ORGANIZATION, "default")) for n in range(2)))
+        code, out, err = self.drift()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(err.splitlines(), [
+            f"plotarmor: drift: note: runs of this agent under {ORGANIZATION}/default, not compared: 2. "
+            f"The certificate is for {ORGANIZATION}/{PROJECT}",
+            "plotarmor: drift: note: runs of this agent outside the 7 days, not compared: 1",
+        ])  # fmt: skip
+        code, found = self.report()
+        self.assertEqual(code, 0)
+        self.assertEqual(found["not_compared"], {"other_projects": {f"{ORGANIZATION}/default": 2}, "outside_window": 1})
 
     def test_a_certificate_that_is_not_good_any_more_is_no_comparison(self) -> None:
         self.record(live())

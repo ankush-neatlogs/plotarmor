@@ -233,7 +233,7 @@ Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is mi
 
 Exit codes for the focused claim commands: 0 for PASS, 1 for BLOCK, and 2 when input or execution stops the assessment. They run the same built-in synthetic assessment as `plotarmor assess`, and they do not accept a customer agent, scenario or network target.
 
-Exit codes for `drift`: 0 if every check is met for every version that ran, 1 if something drifted, is not known, or the certificate cannot be used, 2 when nothing could be compared: a file is missing or cannot be read, there is no signed certificate or no production run in the time, or the package for signatures is not installed.
+Exit codes for `drift`: 0 if every check is met for every version that ran, 1 if something drifted, is not known, or the certificate cannot be used, also when a run of the project has no readable start and so could be anybody's, 2 when nothing could be compared: a file is missing or cannot be read, there is no signed certificate or no production run in the time, or the package for signatures is not installed.
 
 Exit codes for `demo`: 0 if every line of its proof holds, 1 if one does not, 2 when nothing could be proven: the runs differ in more than PlotArmor's switches, PlotArmor's reading of the payment system is not what its ledger holds, the directory is in use, or the demo itself failed.
 
