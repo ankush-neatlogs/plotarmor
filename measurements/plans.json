@@ -12,8 +12,20 @@
     },
     "second-later": {
       "about": "The same Shield, the same git tree of src/plotarmor/shield, at a later commit of PlotArmor: the first one that lets Claude Haiku 5.5 through and has version 2 of the SafeRetry declarations.",
+      "commit": "173808a73047e36900b1a76a9fa0b054f715cd91",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
+      "stop_at": "2026-12-30T13:00:00+05:30"
+    },
+    "second-google": {
+      "about": "The same product as at second-later, the same git tree of all of src/plotarmor and not only of the Shield. Only the way to a model straight from Google is new, in measurements/. Asked for by the user on 29 December 2026, 22:46 IST, for the model that did best on our own benchmark.",
       "commit": null,
       "shield_tree": null,
+      "stop_at": "2026-12-30T13:00:00+05:30"
+    },
+    "second-acid": {
+      "about": "The same Shield again. ACID-Bench with Haiku had been started at second-later with a cap of 7 dollars, and was stopped on 29 December 2026 at 15:33 IST after 0.11 dollars, before a conversation of its comparison was finished: its trial showed that it needs about 11 dollars. The cap is 12 now. Nothing else changed.",
+      "commit": "62f0e6d09496b9639ae8b8b610479e8b6a536951",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
     }
   },
@@ -21,9 +33,21 @@
     "about": "The most at list prices over all runs of a model, set by Ankush. On 29 December 2026, before the first call of the second Shield, the one for GPT-6.3 Astra was raised from 2,500 to 25,000: a request that its gateway refuses holds the cost of the longest possible answer, 5.12 dollars, and 57 such requests took 292 of 300 dollars in the first run. The one for DeepSeek stays at 200.",
     "astra": 25000,
     "deepseek-1214": 200,
-    "haiku": 30
+    "haiku": 30,
+    "google": 24.0,
+    "finished": [
+      {"benchmark": "saferetry", "model": "haiku", "cost_usd": {"haiku": 0.84}, "ended": "2026-12-29T15:50:00+05:30, both versions of the declarations"}
+    ]
   },
   "models": {
+    "flash-lite-3.5": {
+      "always_sent": {"reasoning_effort": "minimal", "max_tokens": 4096},
+      "reserved_output_tokens": 4096
+    },
+    "flash-lite-3.1": {
+      "always_sent": {"reasoning_effort": "minimal", "max_tokens": 4096},
+      "reserved_output_tokens": 4096
+    },
     "deepseek-1214": {
       "always_sent": {"provider": {"order": ["DeepSeek"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
       "reserved_output_tokens": 4096
@@ -93,14 +117,16 @@
     {"benchmark": "tau2", "model": "deepseek-1214", "shield": "first", "commits": ["aa530e7770e5a18323f50dd4aaecffd3a08dad5c"], "agent_args": {"temperature": 0.0}},
     {"benchmark": "tau2", "model": "astra", "shield": "first", "commits": ["a5553022ed061338a8e699ccce4faa35a8b9badd"], "agent_args": {}},
 
+    {"benchmark": "saferetry", "model": "flash-lite-3.5", "shield": "second-google", "at_a_time": 4, "caps_usd": {"flash-lite-3.5": 4.5}, "folder": "saferetry/runs/google-flash-lite-3.5", "shared_route": "google", "shared_limit_usd": 24.0},
     {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
     {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 1500}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "rpm": 240}},
     {"benchmark": "saferetry", "model": "haiku", "shield": "second-later", "at_a_time": 8, "caps_usd": {"haiku": 5}, "folder": "saferetry/runs/second-shield-haiku"},
     {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second-later", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
     {"benchmark": "saferetry", "model": "haiku", "shield": "second-later", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 8, "caps_usd": {"haiku": 5}, "folder": "saferetry/runs/second-shield-haiku"},
+    {"benchmark": "saferetry", "model": "flash-lite-3.5", "shield": "second-google", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 4, "caps_usd": {"flash-lite-3.5": 4.5}, "folder": "saferetry/runs/google-flash-lite-3.5", "shared_route": "google", "shared_limit_usd": 24.0},
     {"benchmark": "acid_bench", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 20}, "folder": "acid-bench-second-shield"},
     {"benchmark": "acid_bench", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 4000}, "folder": "acid-bench-second-shield"},
-    {"benchmark": "acid_bench", "model": "haiku", "shield": "second-later", "at_a_time": 4, "caps_usd": {"haiku": 7}, "folder": "acid-bench-second-shield"},
+    {"benchmark": "acid_bench", "model": "haiku", "shield": "second-acid", "at_a_time": 4, "caps_usd": {"haiku": 12}, "folder": "acid-bench-second-shield-haiku"},
     {"benchmark": "tau2", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 30}, "agent_args": {"temperature": 0.0}, "folder": "tau2/runs/second-shield-deepseek-1214"},
     {"benchmark": "tau2", "model": "haiku", "shield": "second-later", "at_a_time": 4, "caps_usd": {"haiku": 10, "deepseek-1214": 20}, "agent_args": {"temperature": 0.0}, "folder": "tau2/runs/second-shield-haiku"},
     {"benchmark": "tau2", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 6000, "deepseek-1214": 20}, "agent_args": {}, "folder": "tau2/runs/second-shield-astra"}

@@ -9,7 +9,8 @@
 
 Use the Python of the benchmark's environment. Without `--guard` this is their `run.py` and nothing else.
 
-A model of OpenRouter is named with `--model` and reached only through gate.py. For GPT-6.3 Astra, give this
+A pinned chat model is named with `--model` and reached only through gate.py. Google models use
+GEMINI_API_KEY and the same signature relay as the broad and full-product benchmarks. For GPT-6.3 Astra, give this
 file to `measurements.responses_bridge` in place of their `run.py`. Both decide which model may be called and
 what it may cost. The model client is made by the benchmark, in their `run.py`, and nowhere here.
 """
@@ -49,7 +50,8 @@ def main() -> int:
     parser.add_argument(
         "--recorded", nargs=2, metavar=("FILE", "AGENT"), help="play recorded conversations again, without a model"
     )
-    parser.add_argument("--model", metavar="NAME", help="a model of measurements/tau2/models.json, through OpenRouter")
+    parser.add_argument("--model", metavar="NAME", help="a pinned model through the OpenRouter or Google gate")
+    parser.add_argument("--rehearse", action="store_true", help="Google only: synthetic HTTP answers, no key and no model result")
     parser.add_argument("--cap-usd", type=exact_price, help="nothing is sent that could pass this, at list prices")
     parser.add_argument(
         "--ledger", type=Path, help="what was spent; both sides may share it. Without this: beside the folder of --out"
@@ -57,6 +59,8 @@ def main() -> int:
     ours, theirs = parser.parse_known_args()
     if (ours.model is None) != (ours.cap_usd is None) or (ours.ledger and not ours.model):
         parser.error("--model needs --cap-usd, and --cap-usd and --ledger need --model")
+    if ours.rehearse and (ours.model not in gate.GOOGLE_NAMES or ours.recorded or ours.table or ours.compare):
+        parser.error("--rehearse needs a released Google model run")
     if ours.declarations != "1" and not ours.guard:
         parser.error("--declarations 2 needs --guard")
     if ours.table:
@@ -80,11 +84,14 @@ def main() -> int:
     _keep_apart(file, which, ours.declarations if ours.guard else None)
 
     def begin() -> int:
-        _note(file, {**here, "plan_sha256": os.environ.get(plans.SHA256), "guard": ours.guard})
+        note = {**here, "plan_sha256": os.environ.get(plans.SHA256), "guard": ours.guard}
+        if ours.model in gate.GOOGLE_NAMES:
+            note.update(ledger=os.environ[gate.LEDGER_ENV], rehearsal=ours.rehearse)
+        _note(file, note)
         return int(run.main())
 
     if ours.model:
-        return gate.run(ours.model, ours.cap_usd, ours.ledger, file, theirs, begin)
+        return gate.run(ours.model, ours.cap_usd, ours.ledger, file, theirs, begin, rehearsal=ours.rehearse)
     sys.argv = ["run.py", *theirs]
     return begin()
 

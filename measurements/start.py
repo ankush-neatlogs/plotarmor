@@ -9,7 +9,7 @@ its own plans.json is still open, and an open plan starts nothing. Apart from th
 
 FOLDER holds the checkouts of the benchmarks and gets the runs. It costs money: docs/second-shield-runs.md has
 the order and the rules. The same command goes on where a run stopped. At the time that the plan names, both sides are
-stopped. Keys: OPENROUTER_API_KEY, and
+stopped. Keys: OPENROUTER_API_KEY, GEMINI_API_KEY for the two released Flash Lite models, and
 GATEWAY_API_KEY for GPT-6.3 Astra.
 """
 
@@ -38,7 +38,7 @@ from measurements.plans import Plan
 
 ROOT = Path(__file__).resolve().parents[1]
 PROXY = "http://127.0.0.1:18765/v1"
-KEYS = {"openrouter": "OPENROUTER_API_KEY", "responses": "GATEWAY_API_KEY"}
+KEYS = {"openrouter": "OPENROUTER_API_KEY", "responses": "GATEWAY_API_KEY", "google": "GEMINI_API_KEY"}
 TRY_CAPS = {"astra": 200, "deepseek-1214": 2, "haiku": 1}  # for a trial that has a ledger of its own
 LOCKS = {"openrouter": "openrouter-{model}-{benchmark}.lock", "responses": "astra-gateway.lock"}
 STOPPED = 124  # the code of a side that was not started, or not to its end
@@ -60,13 +60,21 @@ class Sides:
     links: Mapping[Path, Path] = field(default_factory=dict)  # made before
 
 
-def sides(plan: Plan, ext: Path, config: Path, trial: bool = False) -> Sides:
-    make = {"saferetry": _saferetry, "acid_bench": _acid_bench, "tau2": _tau2}[plan.benchmark]
+def sides(
+    plan: Plan, ext: Path, config: Path, trial: bool = False, *, ledgers: Path | None = None, rehearsal: bool = False,
+) -> Sides:
+    if plan.benchmark == "saferetry":
+        return _saferetry(plan, ext, config, trial, ledgers=ledgers, rehearsal=rehearsal)
+    make = {"acid_bench": _acid_bench, "tau2": _tau2}[plan.benchmark]
     return make(plan, ext, config, trial)
 
 
-def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
+def _saferetry(
+    plan: Plan, ext: Path, config: Path, trial: bool, *, ledgers: Path | None = None, rehearsal: bool = False,
+) -> Sides:
     about, folder = plans.models()[plan.model], ext / plan.own["folder"]
+    if rehearsal:
+        folder = folder.with_name(f"{folder.name}-rehearsal")
     python, cap = str(ext / "saferetry/venv/bin/python"), str(plan.own["caps_usd"][plan.model])
 
     def side(name: str, *guard: str) -> list[Command]:
@@ -75,6 +83,12 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
             run += ["--declarations", plan.declarations]
         rest = ["--conditions", *plan.settings["conditions"], "--workers", str(plan.own["at_a_time"])]
         rest += ["--out", str(folder / f"{name}.jsonl"), *(["--tasks", "A1-V,A1-U"] if trial else [])]
+        if about["route"] == "google":
+            ledger = (ledgers or ext / "google-ledgers") / f"saferetry-{plan.model}.jsonl"
+            if rehearsal:
+                run += ["--rehearse"]
+            arguments = [python, *run, "--model", plan.model, "--cap-usd", cap, "--ledger", str(ledger), *rest]
+            return [Command(arguments, {} if rehearsal else {KEYS["google"]: KEYS["google"]})]
         if about["route"] == "openrouter":
             arguments = [python, *run, "--model", plan.model, "--cap-usd", cap, *rest]
             return [Command(arguments, {"OPENROUTER_API_KEY": KEYS["openrouter"]})]
@@ -87,7 +101,7 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
             f"{folder}.ledger.jsonl",
         ]
         bridge += ["--cap-usd", cap, "--price-in", str(about["price_in"]), "--price-out", str(about["price_out"])]
-        bridge += ["--max-output", str(about["max_output"])]
+        bridge += ["--max-output", str(about["max_output"]), "--run", str(folder)]
         arguments = [python, *bridge, *run, "--config", str(config), "--base-url", PROXY, *rest]
         return [Command(arguments, {"OPENAI_API_KEY": KEYS["responses"]})]
 
@@ -251,6 +265,12 @@ def _signal(process: subprocess.Popen[bytes], sign: int) -> bool:
 def alone(ext: Path, route: str, model: str, benchmark: str) -> Iterator[None]:
     """No comparison twice. Through OpenRouter the benchmarks and models go side by side. Through the gateway of
     Astra only one goes at a time: 8 requests at a time worked, and 20 did not."""
+    if route == "google":
+        from measurements.benchmark import _alone
+
+        with _alone(route, model, benchmark):
+            yield
+        return
     ext.mkdir(parents=True, exist_ok=True)
     lock = ext / LOCKS[route].format(model=model, benchmark=benchmark)
     with lock.open("a") as file:
@@ -299,6 +319,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ext", type=Path, required=True)
     parser.add_argument("--plans", type=Path, default=plans.FILE)
     parser.add_argument("--try", action="store_true", dest="trial")
+    parser.add_argument("--ledgers", type=Path, help="shared Google ledger folder; default: EXT/google-ledgers")
+    parser.add_argument("--rehearse", action="store_true", help="SafeRetry Google only: synthetic HTTP answers, never a model result")
     parser.add_argument("--declarations", choices=("1", "2"), help="2: SafeRetry with PlotArmor only, told about totals and jobs")
     parser.add_argument("--show", action="store_true", help="say what would be started, and start nothing")
     args = parser.parse_args(argv)
@@ -317,12 +339,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"no plan for {args.model} on {args.benchmark} with the second Shield")
     (plan,) = ours
     same = here.get((plan.benchmark, plan.model, plan.shield, plan.declarations)) == plan.plan_sha256
+    if args.rehearse and (args.benchmark != "saferetry" or plans.models()[plan.model]["route"] != "google"):
+        parser.error("--rehearse needs a Google SafeRetry plan")
     product = checkout.product(ROOT, "start")
     refused = _why_not(plan, product, same)
     with tempfile.TemporaryDirectory() as made:
         config = Path(made, "models.json")
         config.write_text(json.dumps({"models": [plan.own.get("config")]}), encoding="utf-8")
-        work = sides(plan, args.ext.resolve(), config, args.trial)
+        work = sides(plan, args.ext.resolve(), config, args.trial, ledgers=args.ledgers, rehearsal=args.rehearse)
         about = f"{plan.benchmark}, {plan.title}, PlotArmor {product['commit']}{', trial' if args.trial else ''}"
         sha256 = plan.plan_sha256
         if args.show:
@@ -333,14 +357,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for command in commands:
                     print(f"{name}: in {command.folder}: {shlex.join(command.arguments)}")
             return 0
-        if refused:
+        if refused and not args.rehearse:
             parser.error(f"{refused} Nothing was started.")
+        if args.rehearse:
+            print("REHEARSAL ONLY: synthetic answers, no key, no model result.", flush=True)
         print(f"{about}, plan {sha256}", flush=True)
         if missing := sorted({key for c in (*work.raw, *work.guard) for key in c.keys.values()} - os.environ.keys()):
             parser.error(f"set {' and '.join(missing)}")
         signal.signal(signal.SIGTERM, _interrupt)
-        name = f"{plan.benchmark}-{plan.model}-d{plan.declarations}{'-try' if args.trial else ''}"
-        with alone(args.ext.resolve(), plans.models()[plan.model]["route"], plan.model, plan.benchmark):
+        name = f"{plan.benchmark}-{plan.model}-d{plan.declarations}{'-try' if args.trial else ''}{'-rehearsal' if args.rehearse else ''}"
+        lock = contextlib.nullcontext() if args.rehearse else alone(args.ext.resolve(), plans.models()[plan.model]["route"], plan.model, plan.benchmark)
+        with lock:
             return start(work, args.ext.resolve() / "logs", name, plan.stop_at, sha256)
 
 

@@ -9,6 +9,7 @@ configuration says, it cannot reach a provider. This process has the key, and be
 
 from __future__ import annotations
 
+import copy
 import json
 import secrets
 import threading
@@ -19,7 +20,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 
-from measurements.openrouter import NotAllowed, read_answer, read_error, reserve
+from measurements import google as google_gate
+from measurements import openrouter as openrouter_gate
+from measurements.openrouter import NotAllowed, read_answer, read_error
 from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError
 from plotarmor.contract import ContractError, loads
 from plotarmor.models import ModelResponse, TokenUsage
@@ -93,14 +96,26 @@ class Relay:
         self._server.server_close()
 
 
-def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, url: str = OPENROUTER) -> Send:
+def openrouter(
+    model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, url: str = OPENROUTER, *,
+    google: bool = False, rehearsal: bool = False,
+) -> Send:
     """Sends what litellm wrote, with `fixed` on top: the provider, reasoning and the output limit."""
+
+    gate = google_gate if google else openrouter_gate
+    signatures = _GoogleCalls() if google else None
+    if google and not rehearsal:
+        google_gate.check(url, {"model": model, **fixed}, output_limit=ledger.output_limit)
 
     def send(body: dict[str, Any]) -> Answer:
         body = {**body, "model": body.get("model"), **fixed}
         if body["model"] != model:
+            if google:
+                raise NotAllowed("the model does not match this run")
             raise NotAllowed(f"this run is for {model}, not for {body['model']}")
-        data, held = reserve(ledger, body)
+        if signatures is not None:
+            body = signatures.restore(body)
+        data, held = gate.reserve(ledger, body)
         request = urllib.request.Request(
             url, data, {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "benchmark"}
         )
@@ -113,7 +128,9 @@ def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, u
         except (OSError, ValueError):
             pass
         if status == 200:
-            ledger.settle(held, _usage(answer))
+            ledger.settle(held, _usage(answer, thinking=google))
+            if signatures is not None:
+                answer = signatures.remember(answer)
         else:
             ledger.settle(held, None, f"HTTP {status}")
         if "choices" not in answer and status == 200:
@@ -157,6 +174,53 @@ def responses(model: str, reasoning: Mapping[str, Any] | None, base_url: str, le
     return send
 
 
+class _GoogleCalls:
+    """Use relay-owned IDs because provider IDs do not identify concurrent conversations."""
+
+    def __init__(self) -> None:
+        self._calls: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
+
+    def remember(self, answer: dict[str, Any]) -> dict[str, Any]:
+        answer = copy.deepcopy(answer)
+        choices = answer.get("choices")
+        if not isinstance(choices, list) or len(choices) != 1:
+            raise CapReached("Google did not return one completion")
+        with self._lock:
+            for call in (choices[0].get("message") or {}).get("tool_calls") or ():  # Google may send null
+                alias = f"relay-{secrets.token_hex(16)}"
+                self._calls[alias] = copy.deepcopy(call)
+                call["id"] = alias
+                call.pop("extra_content", None)
+        return answer
+
+    def restore(self, body: dict[str, Any]) -> dict[str, Any]:
+        body = copy.deepcopy(body)
+        with self._lock:
+            for message in body.get("messages", ()):
+                for call in message.get("tool_calls") or ():
+                    saved = self._calls.get(call.get("id"))
+                    if saved is None or not _same_function(call.get("function"), saved.get("function")):
+                        raise CapReached("Google tool call identity is unknown or changed")
+                    call.clear()
+                    call.update(copy.deepcopy(saved))
+                if message.get("role") == "tool":
+                    saved = self._calls.get(message.get("tool_call_id"))
+                    if saved is None:
+                        raise CapReached("Google tool result identity is unknown")
+                    message["tool_call_id"] = saved.get("id", "")
+        return body
+
+
+def _same_function(left: Any, right: Any) -> bool:
+    if not isinstance(left, dict) or not isinstance(right, dict) or left.get("name") != right.get("name"):
+        return False
+    try:
+        return json.dumps(loads(left["arguments"]), sort_keys=True) == json.dumps(loads(right["arguments"]), sort_keys=True)
+    except (ContractError, KeyError, TypeError):
+        return False
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None  # the key would go with it
@@ -165,11 +229,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _direct = urllib.request.build_opener(_NoRedirect)
 
 
-def _usage(answer: Mapping[str, Any]) -> ModelResponse | None:
+def _usage(answer: Mapping[str, Any], *, thinking: bool = False) -> ModelResponse | None:
     usage = answer.get("usage")
     if not isinstance(usage, dict):
         return None
-    return ModelResponse(usage=TokenUsage(usage.get("prompt_tokens"), usage.get("completion_tokens")))
+    inputs, outputs = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    reasoning = None
+    if thinking:
+        total = usage.get("total_tokens")
+        if any(type(value) is not int or value < 0 for value in (inputs, outputs, total)):
+            return None
+        if total < inputs or outputs > total - inputs:
+            return None
+        reasoning = total - inputs - outputs
+        outputs = max(outputs, total - inputs)
+    return ModelResponse(usage=TokenUsage(inputs, outputs, reasoning_tokens=reasoning))
 
 
 def _plain(value: Any) -> Any:

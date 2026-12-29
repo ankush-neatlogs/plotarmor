@@ -37,17 +37,17 @@ That is 300 runs a side. On 28 December 2026 both sides together used $0.71 at l
 - Another model, a fallback model, more than one answer, or a request that could pass the cap is refused before anything is sent. An answer of another model than the one asked for stops the run as well. After a stop nothing more is sent, and the command ends with 3. The same command goes on where it stopped, but not past the cap, and the cap of a folder cannot be raised.
 - The ledger is `$RUNS.ledger.jsonl`, or `--ledger`. The folder is tied to it: with another ledger, cap or price, or without one, the run does not go on. Put logs elsewhere, because a folder that holds files and no ledger is refused.
 - The benchmark gets a random word in place of the key.
-- Claude Haiku is refused, as in every benchmark here, until Ankush releases it.
+- OpenRouter permits only the four models in `measurements/openrouter.py`. Google models never pass that gate.
 
 **GPT-6.3 Astra, through a third-party gateway.** [`measurements.responses_bridge`](../measurements/responses_bridge.py) takes this script in place of their `run.py`:
 
 ```sh
 export PYTHONPATH=$PWD/src:$PWD                                  # the bridge must load this PlotArmor and no other
-OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --cap-usd 300 \
+OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --run $RUNS --cap-usd 300 \
     --price-in 8 --price-out 40 --max-output 128000 $RUN --repo $BENCH --guard --config models.json --out guard.jsonl
 ```
 
-- Here the ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
+- The ledger and the run directory are bound before the benchmark starts. A replacement ledger, changed budget or old output cannot continue the run.
 
 `--compare RAW GUARD` compares two finished files if they are exactly a plan of [`plans.json`](../measurements/plans.json). [second-shield-runs.md](second-shield-runs.md) has the commands for the next runs. Both sides write a small file beside their records, such as `raw.run.json`, that names the PlotArmor that started them.
 
@@ -60,6 +60,18 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
 - PlotArmor's lookups and answers cost a step and a simulated minute, like any call. The step limit holds for them too. The benchmark's own statistics on what an agent did count them; `plotarmor.agent_alone` has the same statistics without them. The labels do not depend on this: they come from the state of the systems and the final report.
 
 The full records hold the tasks and messages of the benchmark and stay outside this repository. `python -m measurements.saferetry.labels RUNS OUT` keeps one line for each run, with its label, its tokens and how many writes happened twice, and the hash of the file it came from.
+
+## Gemini 3.5 Flash Lite, straight from Google
+
+This branch is only for this one run. It holds the product of 29 December, 15:50 IST, bit for bit as Claude Haiku 5.5 met it (`src/plotarmor` is tree `120d1d1`), and in `measurements/` the way to Google that `broad` and `first` use.
+
+The settings of the benchmark, the tasks and both versions of the declarations are those of the other models. All three sides share one cap of 4.50 dollars. The model was chosen by the user after our own benchmark, because it did best there.
+
+```sh
+.venv/bin/python -m measurements.start saferetry flash-lite-3.5 --ext EXT --ledgers LEDGERS --try --rehearse   # no key, no result
+.venv/bin/python -m measurements.start saferetry flash-lite-3.5 --ext EXT --ledgers LEDGERS --plans PLANS      # both sides, version 1
+.venv/bin/python -m measurements.start saferetry flash-lite-3.5 --ext EXT --ledgers LEDGERS --plans PLANS --declarations 2
+```
 
 ## What PlotArmor is told
 

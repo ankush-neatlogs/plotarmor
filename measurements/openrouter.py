@@ -8,6 +8,7 @@ import urllib.error
 from typing import Any
 from urllib.parse import urlsplit
 
+from measurements.answer_keys import contains_key_in_answer
 from measurements.responses_bridge import CapReached, Ledger
 from plotarmor.contract import ContractError, loads
 from plotarmor.models.keys import without_key
@@ -72,6 +73,12 @@ def read_answer(ledger: Ledger, held: float, raw: bytes, key: str) -> dict[str, 
         raise ledger.key_came_back(held, "an answer")
     try:
         answer = loads(raw)
+    except (ContractError, CapReached):
+        ledger.settle(held, None, "invalid response or wrong model")
+        raise CapReached("the response does not establish one model and unambiguous usage") from None
+    if contains_key_in_answer(key, answer):
+        raise ledger.key_came_back(held, "an answer")
+    try:
         if not isinstance(answer, dict):
             raise CapReached("missing response object")
         ledger.check_model(answer.get("model"))
