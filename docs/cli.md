@@ -21,7 +21,7 @@ PYTHONPATH=src python3 -m plotarmor assess --repeats 2 --guard --dir "$(mktemp -
 PYTHONPATH=src python3 -m plotarmor assess --repeats 2 --dir "$(mktemp -d)"                 # 1: BLOCK
 ```
 
-For these commands, a usage error exits with code 2 and writes the usage line and an error line to stderr. Other errors exit with code 2 and write one `plotarmor:` line to stderr. The commands above write nothing to stdout on code 2. [contract.md](contract.md) has the full exit-code policy for `check`, `demo`, `toolcert` and `settle`. [assess.md](assess.md) has the result table for `assess`.
+For these commands, a usage error exits with code 2 and writes usage text and an error message to stderr. Other errors exit with code 2 and write a `plotarmor:` error message to stderr. The commands above write nothing to stdout on code 2. [contract.md](contract.md) has the full exit-code policy for `check`, `demo`, `toolcert` and `settle`. [assess.md](assess.md) has the result table for `assess`.
 
 ## Card coverage
 
@@ -43,15 +43,15 @@ Some card outcomes have a separate command. Other card outcomes show up in the `
 - `PYTHONPATH=src python3 -m plotarmor --help` exits 0. The command list has no separate `chaosbench`, `stability`, `receipts`, `verify` or `drift` entry.
 - `PYTHONPATH=src python3 -m plotarmor toolcert --sandbox payments --tool create_refund` exits 0 with `CERTIFIED`.
 - `PYTHONPATH=src python3 -m plotarmor toolcert --sandbox broken-refund` exits 1 with `NOT CERTIFIED`.
-- `PYTHONPATH=src python3 -m plotarmor toolcert --sandbox nothing` exits 2 with a stderr line and empty stdout.
+- `PYTHONPATH=src python3 -m plotarmor toolcert --sandbox nothing` exits 2 with an error message on stderr and empty stdout.
 - `PYTHONPATH=src python3 -m plotarmor check --sample refund-recovered` exits 0 with `PASS`.
 - `PYTHONPATH=src python3 -m plotarmor check --sample refund-duplicate` exits 1 with `BLOCK`.
 - `PYTHONPATH=src python3 -m plotarmor check examples/refund-over-budget.json` exits 0 with `WARN`.
-- `PYTHONPATH=src python3 -m plotarmor check missing.json` exits 2 with a stderr line and empty stdout.
-- `PYTHONPATH=src python3 -m plotarmor check` exits 2 with empty stdout and two stderr lines: the usage line and an error line.
+- `PYTHONPATH=src python3 -m plotarmor check missing.json` exits 2 with an error message on stderr and empty stdout.
+- `PYTHONPATH=src python3 -m plotarmor check` exits 2 with empty stdout and writes usage text and an error message to stderr.
 - `PYTHONPATH=src python3 -m plotarmor assess --repeats 2 --guard --dir DIR` exits 0 when DIR is new or empty. Its six areas are Tools, Faults, Actions, Claims, Repeats and Cost.
 - `PYTHONPATH=src python3 -m plotarmor assess --repeats 2 --dir DIR` exits 1 with `BLOCK` when DIR is new or empty.
-- `PYTHONPATH=src python3 -m plotarmor assess --repeats 2 --dir DIR` on the used directory exits 2 with a stderr line and empty stdout.
+- `PYTHONPATH=src python3 -m plotarmor assess --repeats 2 --dir DIR` on the used directory exits 2 with an error message on stderr and empty stdout.
 - `Shown('/nonexistent').answer('GET', '/v1/drift-reports', {})` returns an empty page.
 - A signed certificate check needs the `sign` extra, which installs `cryptography`: `uv pip install -e '.[sign]'`. With that extra, `PYTHONPATH=src python3 -m plotarmor assess --guard --key FILE --dir DIR` signs the certificate. The signed path has focused tests at `tests/test_assess.py:75` and `tests/test_drift.py:374`.
 - `tests.test_drift` and `tests.test_assess.CommandTest` also need the `sign` extra. With it, `PYTHONPATH=src python3 -m unittest tests.test_drift tests.test_assess.CommandTest` passes all 34 tests. The drift test cases start at `tests/test_drift.py:69` and `tests/test_drift.py:374`.
