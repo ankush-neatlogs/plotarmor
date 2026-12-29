@@ -1,6 +1,6 @@
 """Run SafeRetry-Bench with its own `run.py`, without PlotArmor or with it.
 
-    python measurements/saferetry/run.py --repo CHECKOUT [--guard] [any option of their run.py]
+    python measurements/saferetry/run.py --repo CHECKOUT [--guard] --declarations 2 [any option of their run.py]
     OPENROUTER_API_KEY=... python measurements/saferetry/run.py --repo CHECKOUT [--guard] \\
         --model deepseek-1214 --cap-usd 20 --out FOLDER/guard.jsonl [any other option of their run.py]
     python measurements/saferetry/run.py --repo CHECKOUT --table FILE...
@@ -41,6 +41,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="saferetry", description=__doc__, allow_abbrev=False)
     parser.add_argument("--repo", required=True, type=Path, help="a checkout of the benchmark")
     parser.add_argument("--guard", action="store_true", help="put PlotArmor in guard mode in front of the tools")
+    parser.add_argument("--declarations", choices=("1", "2"), default="1", help="the SafeRetry declaration version")
     parser.add_argument("--table", nargs="+", type=Path, metavar="FILE", help="show the labels of finished runs")
     parser.add_argument(
         "--compare", nargs=2, type=Path, metavar=("RAW", "GUARD"), help="compare the finished runs of a committed plan"
@@ -56,6 +57,8 @@ def main() -> int:
     ours, theirs = parser.parse_known_args()
     if (ours.model is None) != (ours.cap_usd is None) or (ours.ledger and not ours.model):
         parser.error("--model needs --cap-usd, and --cap-usd and --ledger need --model")
+    if ours.declarations != "1" and not ours.guard:
+        parser.error("--declarations 2 needs --guard")
     if ours.table:
         print(table(ours.table))
         return 0
@@ -68,13 +71,13 @@ def main() -> int:
     here = product()
     which = here if ours.guard else {}
     if ours.guard:
-        put_in_front(run, which)
+        put_in_front(run, which, ours.declarations)
     if ours.recorded:
         print(recorded.play(run, Path(ours.recorded[0]), ours.recorded[1]))
         return 0
     assert file is not None
     _drop_half_a_line(file)
-    _keep_apart(file, which)
+    _keep_apart(file, which, ours.declarations if ours.guard else None)
 
     def begin() -> int:
         _note(file, {**here, "plan_sha256": os.environ.get(plans.SHA256), "guard": ours.guard})
@@ -108,13 +111,14 @@ def out_file(theirs: list[str], repo: Path) -> Path:
     return file
 
 
-def put_in_front(run: Any, which: dict[str, Any]) -> None:
+def put_in_front(run: Any, which: dict[str, Any], version: str = "1") -> None:
     """Three names in their module: the environment, the function that makes one run, and the scripted
     policies. A model goes through their agent loop as before."""
-    from measurements.saferetry.guard import guarded
+    from measurements.saferetry.guard import declaration_module, guarded
 
+    declared = declaration_module(version)
     here = threading.local()
-    run.Env = guarded(run.Env, lambda env: setattr(here, "env", env))
+    run.Env = guarded(run.Env, lambda env: setattr(here, "env", env), declared)
     run.one_run = _recorded(run.one_run, here, which)
     run.POLICIES = {name: _until_it_cannot_read(policy) for name, policy in run.POLICIES.items()}
 
@@ -155,7 +159,7 @@ def _until_it_cannot_read(policy: Callable[[Any], None]) -> Callable[[Any], None
     return play
 
 
-def _keep_apart(file: Path, which: dict[str, Any]) -> None:
+def _keep_apart(file: Path, which: dict[str, Any], declarations_version: str | None = None) -> None:
     """Runs with and without PlotArmor have the same keys, so in one file the second would be skipped. And a
     file that goes on with another PlotArmor would show the mix of both as one result. `which` is empty for
     runs without PlotArmor."""
@@ -172,6 +176,8 @@ def _keep_apart(file: Path, which: dict[str, Any]) -> None:
                     raise SystemExit(
                         f"saferetry: {file} holds runs of another PlotArmor, or does not say of which. Take another file"
                     )
+                if declarations_version is not None and record["plotarmor"].get("declarations") != declarations_version:
+                    raise SystemExit(f"saferetry: {file} holds declarations of another version. Take another file")
 
 
 def _drop_half_a_line(file: Path) -> None:
