@@ -117,13 +117,45 @@ class CompareCliTest(unittest.TestCase):
         self.assertEqual((code, error), (2, ""))
         self.assertIn("inconclusive", output)
 
-    def test_bad_commit_is_exit_two(self) -> None:
+    def test_errors_at_twenty_percent_are_not_inconclusive(self) -> None:
+        record = self.record("confirmed", "regression")
+        record["base_outcome"] = {"right": 8, "wrong": 0, "errors": 2, "other": 0}
+        record["head_outcome"] = {"right": 0, "wrong": 8, "errors": 2, "other": 0}
+        with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("result.json"))):
+            code, _, _ = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
+        self.assertEqual(code, 1)
+
+    def test_three_errors_of_ten_are_inconclusive(self) -> None:
+        record = self.record("inconclusive", "regression")
+        record["base_outcome"] = {"right": 7, "wrong": 0, "errors": 3, "other": 0}
+        record["head_outcome"] = {"right": 8, "wrong": 0, "errors": 2, "other": 0}
+        with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("result.json"))):
+            code, _, _ = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
+        self.assertEqual(code, 2)
+
+    def test_all_errors_on_one_side_are_not_assessed(self) -> None:
+        record = self.record("not_assessed", "regression")
+        record["base_outcome"] = {"right": 0, "wrong": 0, "errors": 10, "other": 0}
+        record["head_outcome"] = {"right": 8, "wrong": 2, "errors": 0, "other": 0}
+        with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("result.json"))):
+            code, _, _ = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
+        self.assertEqual(code, 2)
+
         with mock.patch("plotarmor.cli.compare.run", side_effect=compare.CompareError("commit bad does not exist")):
             code, output, error = self.run_cli("compare", "agent.py", "--base", "bad", "--head", "b" * 40)
         self.assertEqual((code, output), (2, ""))
         self.assertIn("does not exist", error)
 
-    def test_dirty_checkout_is_reported(self) -> None:
+    def test_scenario_rejects_an_absolute_agent_path(self) -> None:
+        with self.assertRaisesRegex(compare.CompareError, "relative path"):
+            compare._scenario_agent_path("scenario.json", {"agent": "/tmp/other-clone/agent.py"})
+
+    def test_default_wrong_fact_does_not_copy_private_agent_text(self) -> None:
+        private = "foo@example.com /Users/someone/key-0123456789abcdef"
+        shown = compare._wrong_fact_text({"tool": "send_email", "actual": 2, "expected": 1})
+        self.assertNotIn(private, shown)
+        self.assertEqual(shown, "send_email was done 2 times, expected 1.")
+
         with mock.patch("plotarmor.cli.compare.run", side_effect=compare.CompareError("checkout is dirty")):
             code, output, error = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
         self.assertEqual((code, output), (2, ""))
@@ -148,13 +180,28 @@ class CompareCliTest(unittest.TestCase):
         with self.assertRaises(compare.CompareError):
             compare._validate_thresholds({"head_wrong_at_least": 8}, 5)
 
-    def test_unknown_fault_lists_known_faults(self) -> None:
+    def test_scenario_text_comes_from_file_or_fault(self) -> None:
+        given = compare._spec(
+            file="agent.py", scenario={"scenario": "A custom comparison.", "fault": {"tool": "create_refund", "kind": "timeout_after_effect"}, "expect": []},
+            base="a" * 40, head="b" * 40, fault=None, tool=None, repeats=10, identifier=None,
+            direction=None, head_wrong_at_least=None, head_right_at_least=None, base_right_at_most=None,
+            scenario_text=None, question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+        )
+        self.assertEqual(given.scenario, "A custom comparison.")
+        fallback = compare._spec(
+            file="agent.py", scenario={"fault": {"tool": "create_refund", "kind": "timeout_after_effect"}, "expect": []},
+            base="a" * 40, head="b" * 40, fault=None, tool=None, repeats=10, identifier=None,
+            direction=None, head_wrong_at_least=None, head_right_at_least=None, base_right_at_most=None,
+            scenario_text=None, question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+        )
+        self.assertEqual(fallback.scenario, "The answer of create_refund is lost after the refund was made")
+
         with self.assertRaisesRegex(compare.CompareError, "Known fault kinds"):
             compare._spec(
                 file="agent.py", scenario={}, base="a" * 40, head="b" * 40, fault="unknown",
                 tool="create_refund", repeats=10, identifier=None, direction=None,
                 head_wrong_at_least=None, head_right_at_least=None, base_right_at_most=None,
-                question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+                scenario_text=None, question=None, right_means=None, other_means=None, finding_id=None, expect=None,
             )
 
     def test_contract_difference_is_plain(self) -> None:
@@ -174,6 +221,33 @@ class AgentFileRunnerTest(unittest.TestCase):
 
 
 class CompareWriterTest(unittest.TestCase):
+    def test_default_harness_names_real_and_made_up_parts(self) -> None:
+        record = compare_result.result(
+            identifier="agent", scenario="A comparison.", base="a" * 8, head="b" * 8,
+            agent="agent.py", question="Does it work?", fault="A fault.", runs_per_side=1,
+            criterion="A rule.", base_outcome={"right": 1, "wrong": 0, "errors": 0, "other": 0},
+            head_outcome={"right": 1, "wrong": 0, "errors": 0, "other": 0}, outcome="not_reproduced",
+            direction="regression", faults=["A fault."],
+        )
+        self.assertEqual(
+            record["harness"],
+            "Real: the code of both commits. Made up: the agent's model, the payment system and the lost answer.",
+        )
+
+    def test_result_path_is_relative_inside_current_folder(self) -> None:
+        record = {
+            "scenario": "A comparison.", "fault": "A fault.",
+            "contract_note": "Tool contracts match.",
+            "base_outcome": {"right": 1, "wrong": 0, "errors": 0, "other": 0},
+            "head_outcome": {"right": 1, "wrong": 0, "errors": 0, "other": 0},
+            "outcome": "not_reproduced", "direction": "regression",
+        }
+        inside = compare_result.text(record, Path.cwd() / "result.json")
+        self.assertIn("Result: result.json", inside)
+        with tempfile.TemporaryDirectory() as folder:
+            outside = compare_result.text(record, Path(folder) / "result.json")
+            self.assertIn(f"Result: {Path(folder).resolve() / 'result.json'}", outside)
+
     def test_writer_keeps_extra_fields_and_refuses_replacement(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "agent.run_result.json"

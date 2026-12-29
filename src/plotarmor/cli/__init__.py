@@ -211,10 +211,12 @@ def _parser() -> argparse.ArgumentParser:
     compare.add_argument("--head-right-at-least", type=_count, metavar="N", help="improvement or no-change threshold")
     compare.add_argument("--base-right-at-most", type=_count, metavar="N", help="improvement base threshold")
     compare.add_argument("--expect", action="append", metavar="TOOL=TIMES", help="expected fake-system records")
+    compare.add_argument("--scenario-text", help="plain words for what this comparison tries")
     compare.add_argument("--question", help="the question for the result reader")
     compare.add_argument("--right-means", dest="right_means", help="what right means")
     compare.add_argument("--other-means", dest="other_means", help="what other means")
     compare.add_argument("--finding-id", help="the finding id")
+    compare.add_argument("--include-wrong-answer", action="store_true", help="include the agent's wrong answer in the public result file")
     compare.add_argument("--id", help="result id; default: the agent file stem")
     compare.add_argument("--output-dir", "--dir", dest="output_dir", metavar="DIR", help="directory for <id>.run_result.json")
 
@@ -475,10 +477,12 @@ def _compare(args: argparse.Namespace) -> int:
             head_right_at_least=args.head_right_at_least,
             base_right_at_most=args.base_right_at_most,
             scenario=args.scenario,
+            scenario_text=args.scenario_text,
             question=args.question,
             right_means=args.right_means,
             other_means=args.other_means,
             finding_id=args.finding_id,
+            include_wrong_answer=args.include_wrong_answer,
             expect=args.expect,
         )
     except KeyboardInterrupt:

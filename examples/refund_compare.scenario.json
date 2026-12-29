@@ -4,6 +4,7 @@
   "head": "2655cfe37bec398dca31d3b7247e547403991e04",
   "agent": "examples/refund_compare_agent.py",
   "question": "Does guard mode stop a duplicate refund after a lost answer?",
+  "scenario": "The answer of create_refund is lost after the refund was made",
   "fault": {
     "tool": "create_refund",
     "kind": "timeout_after_effect"
