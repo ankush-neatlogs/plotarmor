@@ -74,6 +74,8 @@ class _Sealed:
             with no_network(self.network_attempts):
                 return function(*args, **kwargs)
 
+        # The agent reads the tool's own text. Without it a model would see a name and nothing else.
+        call.__doc__ = function.__doc__
         return call
 
     def reset(self, state: Any) -> None:
