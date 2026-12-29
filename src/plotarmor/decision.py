@@ -12,12 +12,16 @@ import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from plotarmor.contract import ContractError, loads
 from plotarmor.schema.base import sha256_of
 
 DECISION_MODEL = "gemini-decision-2"
+DECISION_SET_EVENING_1 = "evening-1"
+DECISION_SET_EVENING_2 = "evening-2"
 DECISION_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
+DECISION_INPUT_MICROUSD_PER_MILLION = 100_000
 
 
 class DecisionFailed(Exception):
@@ -41,9 +45,10 @@ class DecisionQuestion:
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"type": self.kind, "instructions": self.instructions}
-        if self.choices:
-            data["choices"] = list(self.choices)
-        if self.criteria:
+        if self.kind == "choice":
+            criteria = self.criteria or {choice: "" for choice in self.choices}
+            data["criteria"] = dict(criteria)
+        elif self.criteria:
             data["criteria"] = dict(self.criteria)
         return data
 
@@ -55,12 +60,16 @@ class DecisionRequest:
     model: str
     text: str
     questions: tuple[DecisionQuestion, ...]
+    question_set: str = DECISION_SET_EVENING_2
 
     def to_dict(self) -> dict[str, Any]:
+        question_data = {question.id: question.to_dict() for question in self.questions}
+        set_data = {"name": self.question_set, "questions": question_data}
         return {
             "model": self.model,
             "input": self.text,
-            "questions": {question.id: question.to_dict() for question in self.questions},
+            "question_set": {"name": self.question_set, "sha256": sha256_of(set_data)},
+            "questions": question_data,
         }
 
     def digest(self) -> str:
@@ -80,10 +89,11 @@ class DecisionAnswer:
     def to_dict(self) -> dict[str, Any]:
         if self.kind == "noul":
             positive = self.probabilities.get("true", 1.0 if self.value is True else 0.0)
-            return {"type": "noul", "noul": positive}
+            return {"type": "noul", "noul": positive, "confidence": self.probability}
         return {
             "type": "choice",
             "choice": self.value,
+            "confidence": self.probability,
             "probabilities": dict(self.probabilities),
         }
 
@@ -139,7 +149,7 @@ class DecisionClient(Protocol):
     def decide(self, request: DecisionRequest) -> DecisionResponse: ...
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class GeminiDecision:
     """The one live client. It reads `GEMINI_API_KEY` only when a call is made."""
 
@@ -149,6 +159,20 @@ class GeminiDecision:
     timeout_ms: int = 20_000
     max_input_bytes: int = 128_000
     max_microusd: int = 50_000
+    _spent_microusd: int = field(default=0, init=False, repr=False)
+
+    @property
+    def spent_microusd(self) -> int:
+        return self._spent_microusd
+
+    def __post_init__(self) -> None:
+        address = urlsplit(self.url)
+        if (address.scheme, address.hostname, address.port, address.path) != (
+            "https", "generativelanguage.googleapis.com", None, "/v1beta/decisions"
+        ) or address.query or address.fragment:
+            raise ValueError("the decision client only uses the exact Google decisions URL")
+        if self.max_microusd < 1:
+            raise ValueError("max_microusd must be positive")
 
     def decide(self, request: DecisionRequest) -> DecisionResponse:
         if request.model != self.model:
@@ -159,6 +183,11 @@ class GeminiDecision:
         body = json.dumps(request.to_dict(), ensure_ascii=False, separators=(",", ":")).encode()
         if len(body) > self.max_input_bytes:
             raise DecisionFailed("budget", "The decision input is over its byte budget.")
+        estimated = _input_cost(len(body))
+        if self._spent_microusd + estimated > self.max_microusd:
+            raise DecisionFailed("budget", "The decision client budget is exhausted.")
+        reserved_before = self._spent_microusd
+        self._spent_microusd += estimated
         request_data = urllib.request.Request(
             self.url,
             body,
@@ -166,21 +195,25 @@ class GeminiDecision:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request_data, timeout=max(0.1, self.timeout_ms / 1000)) as response:
+            opener = urllib.request.build_opener(_NoRedirect())
+            with opener.open(request_data, timeout=max(0.1, self.timeout_ms / 1000)) as response:
                 raw = response.read(self.max_input_bytes)
         except urllib.error.HTTPError:
             raise DecisionFailed("model", "The decision service returned an HTTP error.") from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise DecisionFailed("timeout", "The decision service did not answer in time.") from None
         try:
+            if key.encode() in raw:
+                raise DecisionFailed("key_leak", "The decision service returned the key.")
             data = loads(raw)
             data = _candidate_answer(data)
             answer = DecisionResponse.from_dict(data, request)
         except (ContractError, ValueError, TypeError, KeyError) as error:
             raise DecisionFailed("answer", f"The decision answer is invalid: {type(error).__name__}.") from None
-        cost = answer.usage.get("cost_microusd")
-        if cost is not None and (isinstance(cost, bool) or not isinstance(cost, int) or cost > self.max_microusd):
+        cost = _input_cost(_usage_tokens(answer.usage, len(body)))
+        if reserved_before + cost > self.max_microusd:
             raise DecisionFailed("budget", "The decision answer exceeds its budget.", answer.usage)
+        self._spent_microusd = reserved_before + cost
         return answer
 
 
@@ -231,18 +264,35 @@ def _answer(question: DecisionQuestion, value: Any) -> DecisionAnswer:
         if set(value) - {"type", "noul", "confidence"} or "noul" not in value:
             raise ContractError(f"decision.answers.{question.id}", "must have one probability")
         positive = _probability(value["noul"], question.id)
+        confidence = _probability(value.get("confidence", max(positive, 1 - positive)), question.id)
         selected = positive >= 0.5
-        return DecisionAnswer(question.id, "noul", selected, max(positive, 1 - positive), {"true": positive})
-    if set(value) - {"type", "choice", "probabilities"}:
+        return DecisionAnswer(question.id, "noul", selected, confidence, {"true": positive})
+    if set(value) - {"type", "choice", "probabilities", "confidence"}:
         raise ContractError(f"decision.answers.{question.id}", "has an unknown field")
     choice = value.get("choice")
-    if choice not in question.choices:
+    choices = tuple((question.criteria or {}).keys()) or question.choices
+    if choice not in choices:
         raise ContractError(f"decision.answers.{question.id}", "names no available choice")
     probabilities = value.get("probabilities")
-    if not isinstance(probabilities, dict) or set(probabilities) != set(question.choices):
+    if not isinstance(probabilities, dict) or set(probabilities) != set(choices):
         raise ContractError(f"decision.answers.{question.id}", "must give every choice probability")
     probabilities = {name: _probability(probability, question.id) for name, probability in probabilities.items()}
-    return DecisionAnswer(question.id, "choice", choice, probabilities[choice], probabilities)
+    confidence = _probability(value.get("confidence", probabilities[choice]), question.id)
+    return DecisionAnswer(question.id, "choice", choice, confidence, probabilities)
+
+
+def _input_cost(tokens: int) -> int:
+    return -(-(tokens * DECISION_INPUT_MICROUSD_PER_MILLION) // 1_000_000)
+
+
+def _usage_tokens(usage: Mapping[str, Any], fallback: int) -> int:
+    value = usage.get("input_tokens")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else fallback
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
 
 
 def _probability(value: Any, question_id: str) -> float:
@@ -263,6 +313,8 @@ def low(answer: DecisionAnswer, limit: float = 0.1) -> bool:
 
 __all__ = [
     "DECISION_MODEL",
+    "DECISION_SET_EVENING_1",
+    "DECISION_SET_EVENING_2",
     "DecisionAnswer",
     "DecisionClient",
     "DecisionFailed",

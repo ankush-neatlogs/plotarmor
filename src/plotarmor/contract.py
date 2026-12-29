@@ -442,10 +442,20 @@ def _optional_for_run(
 ) -> bool:
     if finding.check == "receipts.final_claims":
         # Words that nobody read, or could not prove, are open. No owner demanded them, so they never block.
-        return not run.policy.declared_claim_types and finding.status in (Status.MET, Status.NOT_ASSESSED)
+        return (
+            not run.policy.declared_claim_types and finding.status in (Status.MET, Status.NOT_ASSESSED)
+        ) or (
+            run.decision is not None
+            and bool(finding.decision)
+            and finding.status in (Status.MET, Status.NOT_ASSESSED)
+        )
     if finding.check == "outcome.requested_effects":
         return _worded_outcome_is_open(finding, run, findings, actions) or _open_job_is_optional(
             run, findings, actions, receipts
+        ) or (
+            run.decision is not None
+            and bool(finding.decision)
+            and finding.status in (Status.MET, Status.NOT_ASSESSED)
         )
     if finding.check == "chaos.recovery":
         return finding.status is Status.NOT_MET and (
