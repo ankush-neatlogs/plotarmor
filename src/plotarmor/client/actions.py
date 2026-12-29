@@ -36,7 +36,8 @@ class HttpActionStore:
         return int(self._client.get("/v1/actions:now")["now_ms"])
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
-        return self.claim_batch((action,), (attempt,), now_ms)[0]
+        body = {"action": action.to_dict(), "attempt": attempt.to_dict(), "now_ms": now_ms}
+        return Claim.from_dict(self._client.post("/v1/actions:claim", body))
 
     def claim_batch(
         self, actions: Sequence[ExternalAction], attempts: Sequence[Attempt], now_ms: int

@@ -54,8 +54,16 @@ class EachWithItsKey:
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         return self.of(action.org_id, action.project_id).claim(action, attempt, now_ms)
 
+    def claim_batch(
+        self, actions: Sequence[ExternalAction], attempts: Sequence[Attempt], now_ms: int
+    ) -> tuple[Claim, ...]:
+        if not actions:
+            raise ValueError("claim_batch needs items")
+        return self.of(actions[0].org_id, actions[0].project_id).claim_batch(actions, attempts, now_ms)
+
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
         return self.of(record.org_id, record.project_id).retry(record, attempt, now_ms)
+
 
     def finish(self, record: ActionRecord, *args: Any, **ending: Any) -> bool:
         if ending.get("settlement") is not None or ending.get("confirmed_by") is ConfirmedBy.PERSON:
