@@ -522,3 +522,25 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 }
 .to-add ul { display: grid; gap: 1rem; list-style: none; }
 .to-add pre { margin-top: 0.35rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* --- The demo ----------------------------------------------------------------------------------------- */
+
+.demo-head { display: grid; gap: 0.6rem; margin-bottom: 1.5rem; }
+.demo-head h1 { max-width: 34ch; }
+.demo-head .lead { max-width: 78ch; }
+.demo-runs { display: grid; gap: 1rem; }
+.demo-run { display: grid; gap: 1.1rem; align-content: start; min-width: 0; padding: 1.1rem clamp(0.9rem, 2vw, 1.4rem) 1.3rem; background: var(--sheet); border-radius: var(--radius); }
+.demo-run > * { display: grid; gap: 0.4rem; align-content: start; }
+.demo-run header { gap: 0.1rem; }
+.demo-run h3 { color: var(--quiet); font-size: 0.95rem; font-weight: 400; }
+.demo-run h3 strong { color: var(--ink); }
+.demo-run .slab { padding: 0.5rem 0.75rem; }
+.demo-before { display: grid; gap: 0.25rem 1.5rem; padding: 1rem clamp(1rem, 2.5vw, 1.5rem); background: var(--sheet); border-radius: var(--radius); }
+.demo-before > div { display: grid; gap: 0.25rem; }
+.demo-proof { display: grid; gap: 0.3rem; }
+.demo-proof li { display: grid; grid-template-columns: 5rem minmax(0, 1fr); }
+@media (min-width: 40rem) { .demo-before { grid-template-columns: 6rem minmax(0, 1fr); } }
+@media (min-width: 60rem) {
+  .demo-runs { grid-template: repeat(4, auto) / repeat(3, minmax(0, 1fr)); gap: 0 1rem; }
+  .demo-run { grid-row: 1 / span 4; grid-template-rows: subgrid; row-gap: 1.1rem; }
+}

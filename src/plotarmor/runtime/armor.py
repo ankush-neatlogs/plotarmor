@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, TypeVar, Unpack, overload
 
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
-from plotarmor.runtime.assessment import OwnAssessment, being_read, must_be_allowed
+from plotarmor.runtime.assessment import OwnAssessment, being_read, belongs_to, must_be_allowed
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.referee import GapKind, find_gaps
@@ -205,6 +205,7 @@ class Armor:
         if known is not None and known.definition != tool.definition:
             raise ValueError(f"two different tools are called {name!r}. Give one of them another name")
         self._tools[name] = tool
+        belongs_to(self._consent, tool.function)
         if self._context.mode is Mode.GUARD:
             self._advise(tool)
 

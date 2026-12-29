@@ -15,7 +15,7 @@ uv venv --python 3.13 .venv
 uv pip install -e .
 ```
 
-Stay in this folder. All commands below start there.
+If you have done this for the README already, skip it. Stay in this folder. All commands below start there.
 
 ## 2. Wrap two tools
 

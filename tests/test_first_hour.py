@@ -1,14 +1,17 @@
-"""DOC-002: a new user follows the README and then the quickstart, word for word, in a clean folder.
+"""DOC-002, JURY-001: a new user follows the README, the quickstart or the demo script, word for word, in
+a clean folder.
 
 Every block of commands runs in a shell, every program is saved under the name that the page gives it,
-and every output that a page shows is compared with the real one. Only the clone comes from this
-checkout and not from GitHub: a small `gh` in the PATH does that, and the command stays as it is.
+and every output that a page shows is compared with the real one. A line `[...]` stands for lines that
+the page leaves out. Only the clone comes from this checkout and not from GitHub: a small `gh` in the
+PATH does that, and the command stays as it is.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -17,7 +20,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-SERVE = re.compile(r"\.venv/bin/plotarmor (serve\b|assess\b.*--serve)")
+SERVE = re.compile(r"\.venv/bin/plotarmor (serve|show|.*--serve)\b")
+CUT = "[...]\n"
 BLOCK = re.compile(r"(?P<before>[^\n]*)\n\n```(?P<kind>\w+)\n(?P<text>.*?)```", re.DOTALL)
 
 
@@ -71,11 +75,19 @@ class FirstHourTest(unittest.TestCase):
                     elif name:
                         (self.folder / name[1]).write_text(content, encoding="utf-8")
                     else:
-                        self.shell(f".venv/bin/python - <<'EOF'\n{content}EOF")
+                        output = self.shell(f".venv/bin/python - <<'EOF'\n{content}EOF")
                 else:
                     self.assertEqual(kind, "text")
-                    self.assertEqual(self.same_place(content), self.same_place(output))
+                    self.compare(self.same_place(content), self.same_place(output))
         return len(blocks)
+
+    def compare(self, shown: str, real: str) -> None:
+        """The same text, or the parts of it that the page shows, in their order."""
+        if CUT not in shown:
+            self.assertEqual(shown, real)
+        for part in shown.split(CUT):
+            self.assertIn(part, real)
+            real = real.split(part, 1)[1] if part else real
 
     def shell(self, commands: str) -> str:
         """Run the lines in one shell. `cd` holds for the blocks after it, as in a terminal."""
@@ -86,7 +98,9 @@ class FirstHourTest(unittest.TestCase):
         ]
         commands = "\n".join(re.sub(r"\s+# refused[^;]*", "", line) for line in lines)
         served = [line for line in commands.splitlines() if SERVE.match(line)]
+        said = ""
         for line in served:
+            said += self.serve(line)
             commands = commands.replace(line, "")
         done = subprocess.run(
             ["bash", "-e", "-c", f"{commands}\npwd > {self.home}/where"],
@@ -96,30 +110,33 @@ class FirstHourTest(unittest.TestCase):
         self.folder = Path((self.home / "where").read_text(encoding="utf-8").strip())
         if ".venv/bin/python" in commands:
             self.assertEqual(done.stderr, "", "a program of the page prints a warning")
-        return done.stdout + "".join(self.serve(line) for line in served)
+        return said + done.stdout
 
     def serve(self, line: str) -> str:
-        """It runs until Ctrl-C. A test may only open a free port. Returns the two lines that say the most."""
+        """It runs until Ctrl-C. A test may only open a free port."""
         process = subprocess.Popen(
-            ["bash", "-c", f"exec {line} --port 0"],
+            [*shlex.split(line), "--port", "0"],
             cwd=self.folder, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )  # fmt: skip
         self.addCleanup(process.kill)
         assert process.stdout is not None
-        said: list[str] = []
-        for text in process.stdout:
-            said.append(text)
-            if "http://127.0.0.1:" in text:
+        said = ""
+        for said_now in process.stdout:
+            said += said_now
+            if "http://127.0.0.1:" in said_now:
                 break
-        self.assertIn("http://127.0.0.1:", said[-1], "".join(said)[-2000:])
+        self.assertIn("http://127.0.0.1:", said, line)
         process.send_signal(signal.SIGINT)
         self.assertIn("Stopped", process.communicate(timeout=60)[0])
-        verdict = next((i for i, text in enumerate(said) if re.match("(PASS|WARN|BLOCK): ", text)), len(said))
-        return "".join(said[verdict : verdict + 2])
+        return said
 
     def same_place(self, text: str) -> str:
-        """The demo names a new directory each time."""
-        return re.sub(r"/\S*/plotarmor-demo-\w+", "DIR", text)
+        """A new directory and a free port each time."""
+        text = re.sub(r"/\S*/plotarmor-demo-\w+", "DIR", text)
+        return re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:PORT", text)
+
+    def test_the_demo_script(self) -> None:
+        self.assertGreaterEqual(self.follow("docs/demo-script.md"), 6)
 
     def test_the_readme(self) -> None:
         self.assertGreaterEqual(self.follow("README.md"), 4)
@@ -132,7 +149,10 @@ class FirstHourTest(unittest.TestCase):
         self.assertNotIn(".plotarmor", left.stdout)  # what an agent sent must not be committed by accident
 
     def test_every_link_goes_somewhere(self) -> None:
-        for page in ("README.md", "docs/quickstart.md", "docs/wrapping-tools.md", "docs/assess.md", "docs/frameworks.md"):
+        for page in (
+            "README.md", "docs/quickstart.md", "docs/wrapping-tools.md", "docs/demo-script.md", "docs/assess.md",
+            "docs/frameworks.md",
+        ):  # fmt: skip
             text = (ROOT / page).read_text(encoding="utf-8")
             for target, anchor in re.findall(r"\]\((?!https?:)([^)#]*)(?:#([^)]*))?\)", text):
                 file = (ROOT / page).parent / target if target else ROOT / page

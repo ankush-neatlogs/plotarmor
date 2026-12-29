@@ -11,7 +11,7 @@ Without `--serve` it only prints the report. Start in the folder of the reposito
 
 It takes seconds, or about a quarter of a minute with `--guard`, because the guard waits before it repeats a write whose end is unknown. The built-in agent follows a script and the systems are fake: no network, no key, no cost. The prices are made up.
 
-With `--key my.pem` a PASS gives a signed certificate. The key is made if the file does not exist. This needs one more package: `uv pip install -e '.[sign]'`.
+With `--key my.pem` a PASS gives a signed certificate. The key is made if the file does not exist.
 
 ## What it does
 
