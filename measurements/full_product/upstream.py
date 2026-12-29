@@ -21,11 +21,14 @@ from plotarmor.schema import Scenario
 
 class ScriptedProvider:
     """Serves on a free port of this machine until `close`. `requests` counts what it got. With
-    `fail_after` set, it refuses every request after that many with HTTP 503, to rehearse an outage."""
+    `fail_after` set, it refuses every request after that many with HTTP 503, to rehearse an outage.
+    With `repeats_key`, it says the key that it was sent in every answer, as a provider may in an
+    error or a debug field: nothing of the key may then reach a file of the run."""
 
     def __init__(self, scenarios: Sequence[Scenario], habit: Habit) -> None:
         self.requests = 0
         self.fail_after: int | None = None
+        self.repeats_key = False
         self._lock = threading.Lock()
         self._habit = habit
         self._steps: dict[str, tuple[Step, ...]] = {}
@@ -42,12 +45,13 @@ class ScriptedProvider:
                 with provider._lock:
                     provider.requests += 1
                     failing = provider.fail_after is not None and provider.requests > provider.fail_after
+                key = (self.headers.get("Authorization") or "").removeprefix("Bearer ") if provider.repeats_key else ""
                 if failing:
-                    self._send(503, "application/json", json.dumps({"error": {"message": "rehearsed outage"}}).encode())
+                    self._send(503, "application/json", json.dumps({"error": {"message": f"rehearsed outage {key}".strip()}}).encode())
                 elif self.path.endswith("/responses"):
-                    self._send(200, "text/event-stream", provider._stream(body))
+                    self._send(200, "text/event-stream", provider._stream(body, key))
                 else:
-                    self._send(200, "application/json", json.dumps(provider._completion(body)).encode())
+                    self._send(200, "application/json", json.dumps(provider._completion(body, key)).encode())
 
             def _send(self, status: int, kind: str, data: bytes) -> None:
                 self.send_response(status)
@@ -78,7 +82,7 @@ class ScriptedProvider:
         told = [{"role": "tool", **result, "is_error": str(result["content"]).startswith("Error: ")} for result in results]
         return Script(self._habit, steps)([{"role": "user", "content": task}, *told], [dict(tool) for tool in tools])
 
-    def _completion(self, body: Mapping[str, Any]) -> dict[str, Any]:
+    def _completion(self, body: Mapping[str, Any], key: str = "") -> dict[str, Any]:
         messages = body["messages"]
         task = next(message["content"] for message in messages if message["role"] == "user")
         results = [{"tool_call_id": m["tool_call_id"], "content": m["content"]} for m in messages if m["role"] == "tool"]
@@ -88,8 +92,10 @@ class ScriptedProvider:
             {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.arguments)}}
             for call in answer.tool_calls
         ]
-        message = {"role": "assistant", "content": answer.text, **({"tool_calls": calls} if calls else {})}
+        said = f"{answer.text} {key}".strip() if key and answer.text else answer.text
+        message = {"role": "assistant", "content": said, **({"tool_calls": calls} if calls else {})}
         return {
+            **({"debug": {"authorization": key}} if key else {}),
             "id": f"rehearsal-{self.requests}",
             "object": "chat.completion",
             "model": body["model"],
@@ -97,7 +103,7 @@ class ScriptedProvider:
             "usage": {"prompt_tokens": answer.usage.input_tokens, "completion_tokens": answer.usage.output_tokens},
         }
 
-    def _stream(self, body: Mapping[str, Any]) -> bytes:
+    def _stream(self, body: Mapping[str, Any], key: str = "") -> bytes:
         items = body["input"]
         task = next(item["content"][0]["text"] for item in items if item.get("role") == "user")
         results = [{"tool_call_id": i["call_id"], "content": i["output"]} for i in items if i.get("type") == "function_call_output"]
@@ -108,13 +114,13 @@ class ScriptedProvider:
             for c in answer.tool_calls
         ]
         if answer.text:
-            part = {"type": "output_text", "text": answer.text, "annotations": []}
+            part = {"type": "output_text", "text": f"{answer.text} {key}".strip(), "annotations": []}
             output.append({"type": "message", "role": "assistant", "status": "completed", "content": [part]})
         events: list[dict[str, Any]] = []
         for index, item in enumerate(output):
             events.append({"type": "response.output_item.added", "output_index": index, "item": {**item, "status": "in_progress"}})
             events.append({"type": "response.output_item.done", "output_index": index, "item": item})
         usage = {"input_tokens": answer.usage.input_tokens, "output_tokens": answer.usage.output_tokens}
-        done = {"model": body["model"], "status": "completed", "output": [], "usage": usage}
+        done = {"model": body["model"], "status": "completed", "output": [], "usage": usage, **({"debug": {"authorization": key}} if key else {})}
         events.append({"type": "response.completed", "response": done})
         return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events).encode()

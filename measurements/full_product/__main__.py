@@ -32,6 +32,7 @@ import inspect
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -351,15 +352,18 @@ def _provider(
     """The way to the model. In a rehearsal it ends at a scripted provider of this process, and no key of
     the environment is read."""
     openai_key = os.environ.get("OPENAI_API_KEY")
-    scripted = None
+    scripted, word = None, ""
     try:
         if rehearsal:
             scripted = ScriptedProvider([entry.scenario for entry in entries], habits.BY_NAME[args.habit])
             if args.outage_after is not None:
                 scripted.fail_after = args.outage_after
-            os.environ["OPENAI_API_KEY"] = "rehearsal"  # the client for the Responses API reads its key there
+            # A word of no worth in place of a key, and random: a fixed word could stand in an answer by chance,
+            # and an answer that holds the key ends a run. The client for the Responses API reads its key here.
+            word = secrets.token_hex(16)
+            os.environ["OPENAI_API_KEY"] = word
         if spec["route"] == "openrouter":
-            key = "rehearsal" if scripted else os.environ["OPENROUTER_API_KEY"]
+            key = word if scripted else os.environ["OPENROUTER_API_KEY"]
             address = f"{scripted.url}/chat/completions" if scripted else relay.OPENROUTER
             yield relay.openrouter(spec["model"], spec["fixed"], key, ledger, address)
         else:

@@ -75,8 +75,8 @@ class Case(unittest.TestCase):
                 super().__init__(*given)
                 case.providers.append(self)
                 completion, stream = self._completion, self._stream
-                self._completion = lambda body: (case.bodies.append(("chat", body)), completion(body))[1]  # type: ignore[method-assign]
-                self._stream = lambda body: (case.bodies.append(("responses", body)), stream(body))[1]  # type: ignore[method-assign]
+                self._completion = lambda body, *more: (case.bodies.append(("chat", body)), completion(body, *more))[1]  # type: ignore[method-assign]
+                self._stream = lambda body, *more: (case.bodies.append(("responses", body)), stream(body, *more))[1]  # type: ignore[method-assign]
 
         said, errors = io.StringIO(), io.StringIO()
         with patch.object(command, "ScriptedProvider", Watched), contextlib.redirect_stdout(said), contextlib.redirect_stderr(errors):
@@ -408,6 +408,52 @@ class StartingARun(Case):
             self.assertIn("with their name as their only description, such as get_order in", said)
             self.assertIn("Nothing was sent.", said)
         self.assertFalse(self.providers or (self.root / "run").exists())
+
+    def test_a_provider_that_sends_the_key_back_ends_the_run_and_the_key_is_in_no_file(self) -> None:
+        key = "synthetic-key-0123456789"  # made up for this test
+        suite = [entry.scenario for entry in Registry(self.scenarios).suite("small")]
+        self.assertEqual(bench("freeze", "--suite", "small", "--scenarios", str(self.scenarios))[0], 0)
+
+        def files_with_the_key(*folders: Path) -> list[Path]:
+            return [path for folder in folders for path in folder.rglob("*") if path.is_file() and key.encode() in path.read_bytes()]
+
+        # Through the command: the relay of the command holds the key, and ends the run.
+        gateway = ScriptedProvider(suite, BY_NAME["looks-first"])
+        gateway.repeats_key = True
+        self.addCleanup(gateway.close)
+        one_at_a_time = self.plan(models={"astra": {**STOP, "jobs": 1, "cap_usd": 100}})
+        with (
+            patch.object(command, "_commit", return_value=PIN),
+            patch.object(command, "PLAN", one_at_a_time),
+            patch.object(command, "SCENARIOS", self.scenarios),
+            patch.dict(os.environ, {"OPENAI_API_KEY": key}),
+        ):
+            code, text, errors = self.real("astra", "--base-url", gateway.url)
+            found = command.summarize(self.root / "run")
+        self.assertEqual((code, gateway.requests), (3, 1))  # stopped, and nothing more was sent
+        self.assertIn("the provider sent our API key back", found["stopped"])
+        self.assertEqual(found["requests"]["failed_and_charged_in_full"], 1)
+        self.assertEqual(files_with_the_key(self.root), [])
+        self.assertNotIn(key, text + errors)
+
+        # Without the command: `plotarmor bench` itself holds the key, and ends the run too.
+        direct = ScriptedProvider(suite, BY_NAME["looks-first"])
+        direct.repeats_key = True
+        self.addCleanup(direct.close)
+        prices = self.root / "prices.json"
+        prices.write_text(json.dumps({"version": "test", "models": {"fake-model": {"input": 1_000_000, "output": 1_000_000}}}), encoding="utf-8")
+        with patch.dict(os.environ, {"PLOTARMOR_TEST_KEY": key}):
+            code, text, errors = bench(
+                "--suite", "small", "--scenarios", str(self.scenarios), "--subjects", "raw", "--repeats", "1", "--jobs", "1",
+                "--model", "fake-model", "--model-api", "openai", "--model-url", direct.url, "--key-env", "PLOTARMOR_TEST_KEY",
+                "--cap-usd", "1", "--prices", str(prices), "--out", str(self.root / "direct"),
+            )  # fmt: skip
+        manifest = json.loads((self.root / "direct" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertIn("The provider sent our API key back. No further request is sent", manifest["stopped"])
+        self.assertEqual(direct.requests, 1)
+        self.assertEqual(report.read_records(self.root / "direct"), [])  # what ran is no result
+        self.assertEqual(files_with_the_key(self.root), [])
+        self.assertNotIn(key, text + errors)
 
     def test_a_model_that_is_not_on_the_openrouter_list_does_not_start(self) -> None:
         models = command._models()
