@@ -186,9 +186,10 @@ class ToolDef(Record):
         for name in self.worded_by_agent:
             if name not in properties:
                 raise ContractError("worded_by_agent", f"does not define {name!r}")
-            if name in self.identity_fields:
+            if name in self.identity_fields and len(self.identity_fields) == 1:
                 raise ContractError(
-                    "worded_by_agent", f"cannot name identity field {name!r}; use a non-identity field"
+                    "worded_by_agent",
+                    f"must leave an identity field exact; {name!r} is the only identity field",
                 )
             schema = properties[name]
             if not isinstance(schema, dict) or schema.get("type") != "string":
@@ -197,6 +198,8 @@ class ToolDef(Record):
                 )
         if len(set(self.worded_by_agent)) != len(self.worded_by_agent):
             raise ContractError("worded_by_agent", "a field may appear once")
+        if self.identity_fields and set(self.identity_fields) <= set(self.worded_by_agent):
+            raise ContractError("worded_by_agent", "must leave at least one identity field exact")
         if (self.key_argument is not None) != (self.idempotency is Idempotency.KEY):
             raise ContractError("key_argument", "is needed for idempotency 'key', and only then")
         if self.key_argument in named:

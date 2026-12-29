@@ -25,6 +25,8 @@ signed = c.sign(certificate, c.LocalKey.load("~/.plotarmor/key.pem"), evidence)
 | **WARN** | Only the cost is over its limit or unknown | A baseline, titled "Not certified" |
 | **BLOCK** | Anything else, also a check that nobody made | The report only |
 
+A single run is judged more mildly: its WARN also means that the actions are right and only words are open. A certificate never rests on such a WARN.
+
 A check counts only if each reference leads to a stored record of this project that still holds the cited value, from a run of this version with these tools. If not, it is `not_assessed` and says what is missing. `c.sign` checks this again and refuses otherwise.
 
 ## Verify a certificate

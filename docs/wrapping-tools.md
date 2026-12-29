@@ -104,7 +104,7 @@ Every record needs an id of its own. If a target system uses an id again, for ex
 
 `ToolDef` in [tool.py](../src/plotarmor/schema/tool.py) explains every field. For tools from elsewhere: `armor.wrap(tools, {"search": {"side_effect": "read"}})`.
 
-`worded_by_agent` names top-level input fields with a string schema whose words the agent may choose. It cannot name an identity field, and a field that is not named stays exact. It changes request matching only; the Shield and `ExternalAction` still use the same identity fields.
+`worded_by_agent` names top-level input fields with a string schema whose words the agent may choose. It may name an identity field only when another identity field stays exact. A field that is not named stays exact. It changes request matching only; the Shield and `ExternalAction` still use the same identity fields.
 
 ## Observe and guard
 

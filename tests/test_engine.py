@@ -42,10 +42,10 @@ RELEVANT: dict[str, set[tuple[str, str]]] = {
     | {("policy", "declared_claim_types")},
     RECOVERY: {("faults", "*"), ("calls", "*"), ("effects", "*"), ("requests", "*")}
     | {("run", "faults"), ("run", "effects"), ("run", "requests")},
-    OUTCOME: {("effects", "*"), ("requests", "*"), ("run", "effects"), ("run", "requests")},
+    OUTCOME: {("effects", "*"), ("requests", "*"), ("calls", "*"), ("run", "effects"), ("run", "requests")},
     COST: {("usage", "*"), ("requests", "*"), ("effects", "*"), ("policy", "max_cost_per_success_microusd")},
 }
-RELEVANT["toolcert.idempotency"] |= {("effects", "*"), ("policy", "identity_fields.create_refund")}
+RELEVANT["toolcert.idempotency"] |= {("effects", "*"), ("policy", "identity_fields.create_refund"), ("calls", "*")}
 
 
 def effect(number: int, call: str | None = "call-1", key: str | None = None, **fields: Any) -> dict[str, Any]:

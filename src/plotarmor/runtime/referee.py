@@ -87,8 +87,11 @@ def to_run(
             "policy": {
                 "identity_fields": {
                     t.name: [
-                        *t.identity_fields,
-                        *(name for name in t.content_fields if name not in t.worded_by_agent),
+                        *(
+                            name
+                            for name in (*t.identity_fields, *t.content_fields)
+                            if name not in t.worded_by_agent
+                        ),
                     ]
                     for t in protected
                 },
