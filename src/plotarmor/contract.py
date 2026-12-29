@@ -478,7 +478,9 @@ def _optional_for_run(
     if not right_number and not open_job:
         return False
     if any(
-        call.tool == finding.subject and (call.retry_of is not None or call.fallback_for is not None)
+        not _refused_call(call)
+        and call.tool == finding.subject
+        and (call.retry_of is not None or call.fallback_for is not None)
         for call in run.calls
     ):
         safe_rate_retry = all(
@@ -490,7 +492,10 @@ def _optional_for_run(
         if not safe_rate_retry:
             return False
     return any(
-        call.tool == finding.subject and call.idempotency_key is None and call.action_key is None
+        not _refused_call(call)
+        and call.tool == finding.subject
+        and call.idempotency_key is None
+        and call.action_key is None
         for call in run.calls
     )
 
@@ -498,6 +503,19 @@ def _optional_for_run(
 def _left_open_by_a_decision(finding: Finding) -> bool:
     """A decision model has a doubt, or is not sure. That is never a proof, so it does not block."""
     return bool(finding.decision) and finding.status is Status.NOT_ASSESSED and finding.check in _DECIDED
+
+
+def _refused_call(call: Any) -> bool:
+    return call.error is not None and call.error.code in {
+        "refuse_conflict",
+        "refuse_uncertain",
+        "refuse_done",
+        "refuse_limit",
+        "refuse_not_requested",
+        "refuse_tool",
+        "requests_unknown",
+        "shield_failed",
+    }
 
 
 def _only_a_retry_too_early(finding: Finding, findings: Sequence[Finding]) -> bool:

@@ -39,7 +39,7 @@ from plotarmor.schema import (
     ToolAdded,
     ToolDef,
 )
-from plotarmor.words import call_names, in_words, with_names
+from plotarmor.words import call_names, decision_words, in_words, with_names
 
 DUPLICATES = "idempotency.no_duplicate_actions"
 CLAIMS = "receipts.final_claims"
@@ -368,7 +368,7 @@ class _Context:
                 first = self.names.get(decision.ran_as or "", "a call in an earlier run")
                 text = f"It answered {call} with the result of {first}. The tool did not run again."
             else:
-                text = f"It refused {call}. {_REFUSED.get(decision.decision, 'PlotArmor could not check it.')}"
+                text = f"It refused {call}. {decision_words(decision.decision)}"
             out.append(text)
         return tuple(dict.fromkeys(out))
 

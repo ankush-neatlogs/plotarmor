@@ -34,7 +34,7 @@ from plotarmor.runtime.effects import (
     requested,
     seen_in,
 )
-from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
+from plotarmor.runtime.layers import Execution, Recorder, RunGuard, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
 from plotarmor.runtime.payloads import must_be_there, payload
@@ -86,7 +86,6 @@ class _About:
     fallback_for: str | None
 
 
-
 class _Namesakes:
     """The living runs in this process with one id. Two Armors with stores of their own can both have it.
     Each run holds this object, so it is gone with the last of them."""
@@ -97,6 +96,7 @@ class _Namesakes:
 
 # A sub-agent that was started with a handoff may still be in this process.
 _living: WeakValueDictionary[tuple[str, str, str], _Namesakes] = WeakValueDictionary()
+_policies: WeakValueDictionary[tuple[str, str, str], RunGuard] = WeakValueDictionary()
 _living_lock = threading.Lock()
 _active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
 _call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
@@ -116,7 +116,7 @@ def why_no_run() -> str:
     return "outside a run" if _active.get() is None else "after its run had ended, or before it started"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Handoff(Record):
     """What a sub-agent needs to carry on the same work, also in another process: send `to_dict()`."""
 
@@ -128,6 +128,14 @@ class Handoff(Record):
     mode: Mode
     task_id: str | None = None
     requests: tuple[Request, ...] | None = None
+    requests_complete: bool = False
+    allowed_tools: tuple[str, ...] | None = None
+    max_calls: int | None = None
+    max_seconds: float | None = None
+    max_cost_usd: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_policy", None)
 
 
 class Run:
@@ -145,6 +153,7 @@ class Run:
         *,
         outside: bool = False,
         read_before: bool = False,
+        policy: RunGuard | None = None,
     ) -> None:
         self.context = context
         self._effect_names = effect_names(context)
@@ -174,7 +183,11 @@ class Run:
             guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
             shield = guarded or Unprotected(self._log)
         self._faults = None if faults is None else _faults(faults, self._log)
-        self._chain = Chain(Recorder(self._log), shield, self._faults)
+        policy_key = context.org_id, context.project_id, context.root_run_id or context.run_id
+        with _living_lock:
+            self._policy = policy or _policies.setdefault(policy_key, RunGuard(self._log, context, tools))
+        self._policy.register_log(context.run_id, self._log)
+        self._chain = Chain(Recorder(self._log), shield, self._faults, policy=self._policy)
 
     @property
     def id(self) -> str:
@@ -197,6 +210,7 @@ class Run:
             self._namesakes.runs.add(self)
         if self._parent is not None and self._parent._pid == os.getpid():
             self._parent._delegated(self.id, self.context.agent.name)
+        self._policy.start()
         self._log.start()
         if self._to_read:  # outside the run: a read-back is not a call of the agent
             self._reading_job = submit(self._look)
@@ -248,18 +262,14 @@ class Run:
         if self._to_read:
             self._reader = asyncio.get_running_loop().create_task(self._alook(), context=before)
             try:
-                await asyncio.wait(
-                    {self._reader}, timeout=self._log.patience if self._waits_for_reading else 0
-                )
+                await asyncio.wait({self._reader}, timeout=self._log.patience if self._waits_for_reading else 0)
             except BaseException as exc:
                 self._reader.cancel()
                 self.end(*_outcome(exc))
                 raise
         return self
 
-    async def __aexit__(
-        self, kind: type[BaseException] | None, error: BaseException | None, _: object
-    ) -> None:
+    async def __aexit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
         if self._reader is not None:
             self._reader.cancel()
         if self._state != "started":
@@ -373,9 +383,7 @@ class Run:
 
     def _must_have_ended(self) -> None:
         if self._state == "new":
-            raise RuntimeError(
-                f"run {self.id} was never started. Use `with armor.run(...) as run:` around the agent"
-            )
+            raise RuntimeError(f"run {self.id} was never started. Use `with armor.run(...) as run:` around the agent")
         if self._state == "started":
             raise RuntimeError(f"run {self.id} is still going. Call armor.check(run) after the `with` block")
 
@@ -407,6 +415,28 @@ class Run:
         Give the cost in dollars or in millionths of one. `chose` holds the ids that the model gave the
         tool calls of this turn.
         """
+        valid_cost: int | None
+        if cost_usd is not None:
+            valid_cost = (
+                microusd(cost_usd)
+                if isinstance(cost_usd, (int, float))
+                and not isinstance(cost_usd, bool)
+                and math.isfinite(cost_usd)
+                and cost_usd >= 0
+                else None
+            )
+        elif cost_microusd is not None:
+            valid_cost = (
+                cost_microusd
+                if isinstance(cost_microusd, int) and not isinstance(cost_microusd, bool) and cost_microusd >= 0
+                else None
+            )
+        else:
+            valid_cost = None
+        if valid_cost is not None:
+            self._policy.add_cost(valid_cost / 1_000_000)
+        elif cost_usd is None and cost_microusd is None:
+            self._policy.add_cost(None)
         self._note(
             lambda: ModelUsage(
                 new_id("usage"),
@@ -553,7 +583,7 @@ class Run:
 
     def _handoff(self, run_id: str | None) -> Handoff:
         c = self.context
-        return Handoff(
+        handoff = Handoff(
             c.org_id,
             c.project_id,
             new_id("run") if run_id is None else run_id,
@@ -562,7 +592,14 @@ class Run:
             mode=c.mode,
             task_id=c.task_id,
             requests=c.requests,
+            requests_complete=c.requests_complete,
+            allowed_tools=c.allowed_tools,
+            max_calls=c.max_calls,
+            max_seconds=c.max_seconds,
+            max_cost_usd=c.max_cost_usd,
         )
+        object.__setattr__(handoff, "_policy", self._policy)
+        return handoff
 
     # --- For the wrapped tools --------------------------------------------------------------------
 
@@ -583,9 +620,7 @@ class Run:
 
     def _note(self, make: Callable[[], Body]) -> None:
         if self._state == "ended":
-            logger.warning(
-                "Something was recorded for run %s after its end. It cannot be judged now.", self.id
-            )
+            logger.warning("Something was recorded for run %s after its end. It cannot be judged now.", self.id)
         try:
             body = make()
         except Exception as exc:  # noqa: BLE001 - a wrong token count must not stop the agent
@@ -653,9 +688,7 @@ def _without_secrets(context: RunContext, tools: tuple[ToolDef, ...]) -> RunCont
     requests = tuple(
         replace(
             request,
-            fields={}
-            if request.tool in unknown
-            else payload(request.fields, tuple(redact[request.tool])).value or {},
+            fields={} if request.tool in unknown else payload(request.fields, tuple(redact[request.tool])).value or {},
         )
         for request in context.requests
     )

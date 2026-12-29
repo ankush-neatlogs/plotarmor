@@ -400,7 +400,7 @@ class ToolCertTest(EngineTest):
         data["calls"][0]["duration_ms"] = None
         self.toolcert(data, "timeout", "not_assessed", "how long call-1")
 
-    def test_readback_does_not_guess_two_matching_effects(self) -> None:
+    def test_idempotency(self) -> None:
         data = run_dict()
         data["calls"][0]["result"] = dict(REFUND)
         data["effects"].append(effect(2, "call-1"))
@@ -1167,7 +1167,7 @@ class RecoveryTest(EngineTest):
             with self.subTest(more):
                 self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
 
-    def test_a_rate_limit_before_the_retry_is_a_warning_when_the_result_is_right(self) -> None:
+    def test_an_effect_that_only_the_fault_can_name(self) -> None:
         data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=999)
         result = self.check(data, "WARN")
         finding = self.finding(result, RECOVERY, "not_met", "next call came after")

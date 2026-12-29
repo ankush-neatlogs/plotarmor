@@ -50,9 +50,7 @@ class ExternalAction(Record):
 
     @property
     def key(self) -> str:
-        return sha256_of(
-            [ACTION_SCHEMA, self.org_id, self.project_id, self.work_id, self.tool, self.identity]
-        )
+        return sha256_of([ACTION_SCHEMA, self.org_id, self.project_id, self.work_id, self.tool, self.identity])
 
     @property
     def target_key(self) -> str:
@@ -90,21 +88,20 @@ class ExternalAction(Record):
             raise NoIdentity(f"the call to {tool.name} has no {', '.join(lacks)}")
         try:
             identity = {name: normal(arguments[name]) for name in tool.identity_fields}
-            content = {name: normal(arguments.get(name)) for name in tool.content_fields}
+            content_names = tuple(tool.content_fields)
+            content = {name: normal(arguments.get(name)) for name in content_names}
         except ContractError as exc:
             raise NoIdentity(f"an identity or content field of {tool.name} is not JSON") from exc
         requests = [
             request
             for request in context.requests or ()
-            if request.tool == tool.name
-            and all(_equal(request.fields.get(name), value) for name, value in identity.items())
+            if request.tool == tool.name and _identity_matches(request.fields, identity)
         ]
         same = [
             request
             for request in requests
             if all(_equal(request.fields.get(name, value), value) for name, value in content.items())
         ]
-        # Without a request record, one is all that can be justified.
         return cls(
             context.org_id,
             context.project_id,
@@ -115,6 +112,43 @@ class ExternalAction(Record):
             max(sum(request.count for request in requests), 1),
             sum(request.count for request in same) if requests else 1,
         )
+
+
+def _identity_matches(fields: Mapping[str, Any], identity: Mapping[str, Any]) -> bool:
+    return all(
+        name in fields and fields[name] is not None and _equal(fields[name], value) for name, value in identity.items()
+    )
+
+
+def _request_matches(tool: ToolDef, fields: Mapping[str, Any], arguments: Mapping[str, Any]) -> bool:
+    worded = getattr(tool, "worded_by_agent", ())
+    return all(
+        name in arguments and (value is None or name in worded or _equal(value, arguments[name]))
+        for name, value in fields.items()
+    )
+
+
+def matching_requests(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> tuple[Any, ...]:
+    if requests is None:
+        return ()
+    return tuple(
+        sorted(
+            (
+                request
+                for request in requests
+                if request.tool == tool.name and _request_matches(tool, request.fields, arguments)
+            ),
+            key=lambda request: (-len(request.fields), request.id),
+        )
+    )
+
+
+def request_for(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> Any | None:
+    return next(iter(matching_requests(tool, arguments, requests)), None)
+
+
+def request_covers(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> bool:
+    return request_for(tool, arguments, requests) is not None
 
 
 def normal(value: Any) -> Any:

@@ -95,7 +95,65 @@ Run it a second time. The first two calls are answered at once, and the last lin
 
 `task_id` names the piece of work, such as the ticket. Use the same one when the work is started again. With another `task_id`, or without one, the same refund counts as new work and is made.
 
-## What you need
+## Guard limits and request scope
+
+Guard mode can enforce a complete request list, a tool list, and run limits.
+These settings are off by default, so old runs keep the same decisions and hashes.
+
+```python
+from plotarmor.runtime import Armor
+
+armor = Armor(
+    "refund-agent", "1", mode="guard", events="events.db", actions="claims.db",
+    requests_complete=True, tools=("create_refund",), max_calls=4,
+    max_seconds=30, max_cost_usd=0.05,
+)
+with armor.run(
+    task_id="ticket-5",
+    requests=[{"tool": "create_refund", "fields": {"order_id": "order-1", "amount": 20}}],
+) as run:
+    create_refund("order-1", 20)
+```
+
+A complete request list refuses another tool, another identity, another named value, or an extra write.
+It uses the normal form for numbers, spaces, and list order.
+A field that the request does not name does not refuse the call.
+A free-text field marked `worded_by_agent` does not refuse a different wording.
+
+Without `requests_complete=True`, a request list does not refuse a call.
+Without a request record, PlotArmor cannot know what the customer asked for.
+It records that fact once and lets the call go through.
+An empty complete list means that every write is refused.
+PlotArmor does not understand the task by itself.
+
+`tools` refuses a read or write whose name is not in the list.
+`max_calls` counts reads and writes before the tool starts.
+`max_seconds` starts when the run starts.
+`max_cost_usd` counts only costs recorded with `run.usage`.
+It does not count tool costs.
+An unknown cost is not zero.
+PlotArmor refuses the next call and says that the limit cannot be kept.
+Give PlotArmor the cost, or remove `max_cost_usd`, before the next call.
+A running call is not cut off when a limit is reached.
+
+A complete request count is reserved under the run lock before a write.
+A Shield replay or refusal gives the count back.
+Two calls in one run cannot use the same request count at the same time.
+A restart or a second process starts a new request count.
+A handoff to another process carries the request list but starts new counters.
+It can allow the same requested write again.
+Use one process, or persist the counters outside PlotArmor, when this limit must cross processes.
+
+Observe mode records the decision with `enforced=False` and lets the tool run.
+Each policy refusal has `refused_by` set to `requests`, `tools`, or `limit`.
+Older Shield refusals and `shield_failed` can have no `refused_by`.
+The refusal text says what the task allows and tells the agent to ask the customer or stop.
+It does not suggest another way to make the side effect.
+
+The claim store still decides duplicate writes in one transaction on SQLite and Postgres.
+Sub-agents in one process share the call, time, cost, and request counters.
+A handoff to another process starts new counters.
+A restart keeps claim state, but it does not restore costs that were never recorded.
 
 Answer these questions for each write tool, where you wrap it:
 
@@ -343,6 +401,10 @@ With `actions` set, a call to a write tool leaves a `shield_decision` in the eve
 | `refuse_conflict` | The task has already used this action with other content | Decide which content is right. If both are wanted, put both in the requests of the run |
 | `refuse_uncertain` | An earlier call may have written, and nothing can tell, or its answer was [about something else](#an-answer-about-something-else). Every repeat is refused | If the text says when to call again, nothing yet. Else look in the target system, and [settle the write](#settling-a-write-in-doubt). Declare `read_back`, so that it does not happen again |
 | `refuse_done` | It was done, but the result is not stored, for example because of `redact` | Nothing. The text says what was done |
+| `refuse_limit` | The run call, time or cost limit was reached | Give the missing cost, raise the limit, or stop the run |
+| `refuse_not_requested` | The complete request list does not cover this write | Ask the customer to add it, or stop |
+| `refuse_tool` | The tool is not in the allowed tool list | Ask the customer to allow it, or stop |
+| `requests_unknown` | No request record exists, so PlotArmor cannot know what was asked | Record the request list, or stop |
 | `shield_failed` | PlotArmor could not use its claims file, or not reach the service. The write was refused, or let through if the tool has `on_shield_failure: allow` | [Repair the file](#when-the-store-fails), then start the task again. Check by hand the writes that were let through |
 
 In observe mode the decisions are the same, with `enforced: false`: every call went through. This needs `actions=...`, and shows what guard mode would have done.
