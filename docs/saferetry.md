@@ -18,7 +18,25 @@ $PY $RUN --repo $BENCH --guard --recorded $BENCH/results/full.jsonl.gz deepseek/
 
 None of these calls a model. All other options are those of their `run.py`, such as `--config`, `--tasks` and `--reps`.
 
-A run with a model costs money. Only [`measurements.responses_bridge`](../measurements/responses_bridge.py) starts one, and only for GPT-6.3 Astra: it takes this script in place of their `run.py`, and holds each request to one model, its prices and a cap, in a ledger on the disk. The gate for OpenRouter no longer starts a script on its own, because it had no budget. So DeepSeek, Haiku and Qwen cannot run here again until a gate with a budget exists for them.
+A run with a model costs money. No request leaves this machine unless its largest possible cost fits under a cap, in a ledger on the disk.
+
+**DeepSeek 1214 and Qwen, through OpenRouter.** The runner has its own [gate](../measurements/saferetry/gate.py). Both sides share a folder, a ledger and a cap:
+
+```sh
+export OPENROUTER_API_KEY=...
+RUNS=runs/deepseek-1214-NAME                                     # a new folder, with nothing in it
+ONE="--repo $BENCH --model deepseek-1214 --cap-usd 5 --conditions C0"
+$PY $RUN $ONE --out $RUNS/raw.jsonl                              # without PlotArmor
+$PY $RUN $ONE --out $RUNS/guard.jsonl --guard                    # with it
+```
+
+- The model, its provider, reasoning, longest answer and prices come from [`models.json`](../measurements/tau2/models.json). `--config`, `--models` and `--base-url` are refused, so what a record says about its model is what was sent.
+- Another model, a fallback model, more than one answer, or a request that could pass the cap is refused before anything is sent. Then nothing more is sent, the command ends with 3, and the same command goes on later. An answer of another model than the one asked for stops the run as well.
+- The ledger is `$RUNS.ledger.jsonl`, or `--ledger`. The folder is tied to it: with another ledger, cap or price, or without one, the run does not go on. Put logs elsewhere, because a folder that holds files and no ledger is refused.
+- The benchmark gets a random word in place of the key.
+- Claude Haiku is refused, as in every benchmark here, until Ankush releases it.
+
+**GPT-6.3 Astra, through a third-party gateway.** [`measurements.responses_bridge`](../measurements/responses_bridge.py) takes this script in place of their `run.py`:
 
 ```sh
 export PYTHONPATH=$PWD/src:$PWD                                  # the bridge must load this PlotArmor and no other
@@ -26,7 +44,10 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
     --price-in 8 --price-out 40 --max-output 128000 $RUN --repo $BENCH --guard --config models.json --out guard.jsonl
 ```
 
-- The ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
+- Here the ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
+
+**For every run with PlotArmor:**
+
 - The runner stops if the checkout is another commit or was changed, if PlotArmor was loaded from another folder than this repository, or if the file already holds runs without PlotArmor or of another PlotArmor.
 - Each record with PlotArmor has `plotarmor`: our commit, the git trees of the Shield, the runtime and all of `src/plotarmor` as they were on the disk, the hash of the declarations, and for each write whether it was `passed`, `answered` or `refused`, why, how many lookups PlotArmor made and how long it waited.
 - Two runs had the same Shield if `trees` is the same, whatever the commit. Records from before 29 December 2026, 11:00 IST have only the commit; `git rev-parse COMMIT:src/plotarmor/shield` gives the tree. For all guarded runs of that time, `196bbb6`, `3b48b93` and `0583ecf`, it is `4c74022a`, the first Shield.

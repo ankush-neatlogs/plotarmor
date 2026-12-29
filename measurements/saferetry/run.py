@@ -1,14 +1,16 @@
 """Run SafeRetry-Bench with its own `run.py`, without PlotArmor or with it.
 
     python measurements/saferetry/run.py --repo CHECKOUT [--guard] [any option of their run.py]
+    OPENROUTER_API_KEY=... python measurements/saferetry/run.py --repo CHECKOUT [--guard] \\
+        --model deepseek-1214 --cap-usd 20 --out FOLDER/guard.jsonl [any other option of their run.py]
     python measurements/saferetry/run.py --repo CHECKOUT --table FILE...
     python measurements/saferetry/run.py --repo CHECKOUT [--guard] --recorded FILE AGENT
 
 Use the Python of the benchmark's environment. Without `--guard` this is their `run.py` and nothing else.
 
-For a run with a model, give this file to `measurements.openrouter` or `measurements.responses_bridge` in
-place of their `run.py`. Both decide which model may be called and what it may cost. The model client is
-made by the benchmark, in their `run.py`, and nowhere here.
+A model of OpenRouter is named with `--model` and reached only through gate.py. For GPT-6.3 Astra, give this
+file to `measurements.responses_bridge` in place of their `run.py`. Both decide which model may be called and
+what it may cost. The model client is made by the benchmark, in their `run.py`, and nowhere here.
 """
 
 from __future__ import annotations
@@ -29,7 +31,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
-from measurements.saferetry import recorded  # noqa: E402
+from measurements.responses_bridge import exact_price  # noqa: E402
+from measurements.saferetry import gate, recorded  # noqa: E402
 
 COMMIT = "0a0a61da5186bad2d0c6d6ca904bf6160d167ee7"
 # What decides in a run with PlotArmor. A commit alone does not say whether two runs had the same Shield.
@@ -44,7 +47,14 @@ def main() -> int:
     parser.add_argument(
         "--recorded", nargs=2, metavar=("FILE", "AGENT"), help="play recorded conversations again, without a model"
     )
+    parser.add_argument("--model", metavar="NAME", help="a model of measurements/tau2/models.json, through OpenRouter")
+    parser.add_argument("--cap-usd", type=exact_price, help="nothing is sent that could pass this, at list prices")
+    parser.add_argument(
+        "--ledger", type=Path, help="what was spent; both sides may share it. Without this: beside the folder of --out"
+    )
     ours, theirs = parser.parse_known_args()
+    if (ours.model is None) != (ours.cap_usd is None) or (ours.ledger and not ours.model):
+        parser.error("--model needs --cap-usd, and --cap-usd and --ledger need --model")
     if ours.table:
         print(table(ours.table))
         return 0
@@ -55,8 +65,10 @@ def main() -> int:
     if ours.recorded:
         print(recorded.play(run, Path(ours.recorded[0]), ours.recorded[1]))
         return 0
-    if ours.guard:
+    if ours.guard or ours.model:
         _keep_apart(theirs, which)
+    if ours.model:
+        return gate.run(ours.model, ours.cap_usd, ours.ledger, theirs, lambda: int(run.main()))
     sys.argv = ["run.py", *theirs]
     return int(run.main())
 
@@ -124,7 +136,8 @@ def _until_it_cannot_read(policy: Callable[[Any], None]) -> Callable[[Any], None
 
 def _keep_apart(theirs: list[str], which: dict[str, Any]) -> None:
     """Runs with and without PlotArmor have the same keys, so in one file the second would be skipped. And a
-    file that goes on with another PlotArmor would show the mix of both as one result."""
+    file that goes on with another PlotArmor would show the mix of both as one result. `which` is empty for
+    runs without PlotArmor."""
     out = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     out.add_argument("--out", type=Path)
     file = out.parse_known_args(theirs)[0].out
@@ -133,6 +146,10 @@ def _keep_apart(theirs: list[str], which: dict[str, Any]) -> None:
     if file.exists():
         with file.open(encoding="utf-8") as lines:
             for record in map(json.loads, filter(str.strip, lines)):
+                if not which:
+                    if "plotarmor" in record:
+                        raise SystemExit(f"saferetry: {file} holds runs with PlotArmor. Take another file")
+                    continue
                 if "plotarmor" not in record:
                     raise SystemExit(f"saferetry: {file} holds runs without PlotArmor. Take another file")
                 if record["plotarmor"].get("trees") != which["trees"]:
