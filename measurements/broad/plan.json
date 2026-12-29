@@ -11,6 +11,6 @@
   "model_timeout_s": 960,
   "models": {
     "deepseek-1214": {"repeats": 5, "jobs": 4, "cap_usd": 20, "limit_usd": 200, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5},
-    "haiku": {"repeats": 5, "jobs": 4, "cap_usd": 3, "limit_usd": 30, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2}
+    "haiku": {"repeats": 5, "jobs": 4, "cap_usd": 3, "open_cap_usd": 4, "limit_usd": 30, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2}
   }
 }

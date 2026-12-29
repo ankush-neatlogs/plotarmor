@@ -126,6 +126,13 @@ class BroadCommand(unittest.TestCase):
         self.assertFalse(ledger.exists())
         self.assertFalse(self.out.exists())
 
+    def test_only_the_open_haiku_half_has_the_four_dollar_cap(self) -> None:
+        for half, cap in (("open", 4), ("locked", 3)):
+            plan = benchmark._plan(run.PLAN, half)
+            self.assertEqual(plan["models"]["haiku"]["cap_usd"], cap)
+            self.assertEqual(plan["models"]["haiku"]["limit_usd"], 30)
+            self.assertEqual(plan["models"]["deepseek-1214"]["cap_usd"], 20)
+
     def test_model_and_half_lock_keys_do_not_overlap(self) -> None:
         with patch.object(benchmark, "LOCK_ROOT", self.home), contextlib.ExitStack() as stack:
             for model in run.MODELS:

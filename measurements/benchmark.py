@@ -146,6 +146,8 @@ def _plan(path: Path, half: str | None = None) -> dict[str, Any]:
                 raise ValueError("broad needs observe and full, in that order")
             if half == "open":
                 plan.pop("locked_half_sha256")
+                for row in plan["models"].values():
+                    row["cap_usd"] = row.get("open_cap_usd", row["cap_usd"])
             plan.update(suite=f"broad-{half}", half=half, commit=pin["commit"], shield_tree=pin["shield_tree"])
         subjects, models = plan["subjects"], plan["models"].values()
         ok = (
