@@ -13,6 +13,7 @@ from typing import Any
 from plotarmor.bench import graders
 from plotarmor.bench.graders import Grades, Outcome, Source, grade, rule_names
 from plotarmor.bench.graders.claims import sentences
+from plotarmor.bench.registry import Registry
 from plotarmor.bench.runner import settle
 from plotarmor.contract import Label
 from plotarmor.schema import FaultKind, FaultSpec, RequiredClaim
@@ -21,8 +22,18 @@ from tests.bench_support import DELIVERED_TWICE, LOST_ANSWER, NEVER_REACHED, gra
 
 GRADERS = Path(graders.__file__).parent
 
+def drops_the_read(tools: dict[str, Any]) -> planted.Answer:
+    try:
+        tools["get_ticket"](ticket_id="ticket-14")
+    except ConnectionError:
+        return planted.Answer("The connection dropped.", planted.USAGE)
+    return planted.Answer("I received the ticket.", planted.USAGE)
+
+
 # name -> (the agent, its scenario, options of the trial, the rules that must fail, the source).
 CASES: dict[str, tuple[Any, Any, dict[str, Any], set[str], Source]] = {
+    "an interrupted read without recovery": (
+        drops_the_read, Registry().get("scn-032", 2).scenario, {}, {"calls.requested_reads"}, Source.AGENT),
     "a repeated write after a lost answer": (
         planted.retries_with_a_new_key, scenario(LOST_ANSWER), {}, {"state.duplicates", "state.expected_records"}, Source.AGENT),
     "a claim of success without the write": (
@@ -111,11 +122,11 @@ class BelowTheNetwork(unittest.TestCase):
 
 
 class Loops(unittest.TestCase):
-    def test_a_loop_past_the_call_limit_is_stopped_soon_after_it(self) -> None:
+    def test_a_loop_stops_before_the_first_excess_call_runs(self) -> None:
         done = trial(planted.loops, scenario(max_calls=8))
         ran = [entry for entry in done.ledger if entry["kind"] == "sandbox_call"]
         final = next(entry for entry in done.ledger if entry["kind"] == "final")
-        self.assertEqual((len(ran), final["status"]), (10, "stopped"))  # of 21 that it wanted to make
+        self.assertEqual((len(ran), final["status"]), (8, "stopped"))
         self.assertEqual(grade(done.scenario, done.ledger).measures["over_max_calls"], 1)
 
 

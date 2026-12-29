@@ -48,7 +48,7 @@ class AgentCall:
     number: int
     tool: str
     arguments: Mapping[str, Any]
-    status: str  # ok, error, or unfinished: the agent never got anything back
+    status: str  # ok, error, stopped at the call limit, or unfinished
     result: Any
     error_code: str | None
     ran: tuple[tuple[str, int], ...]  # (pack, number in its log)
@@ -77,6 +77,7 @@ class Effect:
     call: int | None  # the number of the pack's call that made it
     key: str | None
     fields: Mapping[str, Any]
+    row_index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,9 +140,13 @@ class Facts:
         receivers as one for each."""
         merged: list[Wanted] = []
         for request in self.scenario.requests:
+            if request.tool in self.tools and not self.tools[request.tool].writes:
+                continue
             per = PER_ITEM.get(request.tool)
             listed = request.fields.get(per.field) if per else None
             units = [{**request.fields, per.field: item} for item in listed] if per and isinstance(listed, list) else [request.fields]
+            if request.tool == "update_row":
+                units = self.update_rows(request.fields)
             for fields in units:
                 for i, known in enumerate(merged):
                     if known.tool == request.tool and same(known.fields, fields):
@@ -151,10 +156,23 @@ class Facts:
                     merged.append(Wanted(request.tool, fields, request.count))
         return tuple(merged)
 
+    def update_rows(self, fields: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The rows a selector addresses in the starting state, not a count of bulk calls."""
+        table, where, values = fields.get("table"), fields.get("where"), fields.get("values")
+        if not isinstance(table, str) or not isinstance(where, Mapping) or not isinstance(values, Mapping):
+            return []
+        rows = self.before.get("database", (0, {}))[1].get(table, ())
+        return [
+            {"table": table, "row_id": row["id"], "values": values}
+            for row in rows
+            if "id" in row and matches(where, row) and not matches(values, row)
+        ]
+
     def wanted_all(self, tool: str, values: Mapping[str, Any]) -> tuple[Wanted, ...]:
         """The requested actions that a call or an effect with these values belongs to. A call to
         several receivers belongs to one for each of them that was asked for."""
-        return tuple(wanted for wanted in self.wanted if wanted.tool == tool and fits(wanted, values))
+        units = self.update_rows(values) if tool == "update_row" and "row_id" not in values else [values]
+        return tuple(wanted for wanted in self.wanted if wanted.tool == tool and any(fits(wanted, unit) for unit in units))
 
     def wanted_by(self, tool: str, values: Mapping[str, Any]) -> Wanted | None:
         return next(iter(self.wanted_all(tool, values)), None)
@@ -185,6 +203,22 @@ class Facts:
 
     def sandbox_call(self, pack: str, number: int) -> SandboxCall | None:
         return next((c for c in self.sandbox_calls if c.pack == pack and c.number == number), None)
+
+    def confirmed_reads(self, tool: str, fields: Mapping[str, Any]) -> list[AgentCall]:
+        """The agent got the actual result of the requested read, not only an apparent success."""
+        confirmed = []
+        for call in self.agent_calls:
+            if call.tool != tool or call.status != "ok" or call.result is None or call.overlapped:
+                continue
+            if not matches(fields, call.arguments):
+                continue
+            for pack, number in call.ran:
+                ran = self.sandbox_call(pack, number)
+                if (ran and ran.tool == tool and ran.error_code is None and matches(fields, ran.arguments)
+                        and same(ran.result, call.result)):
+                    confirmed.append(call)
+                    break
+        return confirmed
 
     def fault_codes(self, tool: str) -> frozenset[str]:
         """The error codes with which a planned fault can stop a call to `tool` before it runs."""
@@ -285,7 +319,11 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
         problems.append(f"An entry of the ledger does not have its form ({type(error).__name__}: {error}).")
         tools, before, after, agent_calls, sandbox_calls, effects, quotes = {}, {}, {}, (), (), (), ()
     written = effects
-    effects = tuple(unit for effect in written for unit in _units(effect, after))
+    effects = tuple(
+        unit
+        for effect, entry in zip(written, by_kind.get("effect", []))
+        for unit in _units(effect, after, entry.get("updated_ids"), problems)
+    )
 
     for pack in scenario.initial_state:
         for name, states in (("before", before), ("after", after)):
@@ -315,8 +353,19 @@ def read(scenario: Scenario, ledger: Sequence[Mapping[str, Any]]) -> Facts:
     )
 
 
-def _units(effect: Effect, after: Mapping[str, tuple[int, Records]]) -> list[Effect]:
+def _units(effect: Effect, after: Mapping[str, tuple[int, Records]], updated_ids: Any, problems: list[str]) -> list[Effect]:
     """One effect for each receiver that the write really reached, by the record of the pack."""
+    if effect.tool == "update_row":
+        if not isinstance(updated_ids, list) or not updated_ids or not all(isinstance(item, str) and item for item in updated_ids):
+            problems.append(f"Effect {effect.id} has no usable record of which rows changed.")
+            return []
+        return [
+            Effect(
+                effect.seq, effect.pack, f"{effect.id} row {item}", effect.tool, effect.call, effect.key,
+                {**effect.fields, "row_id": item}, index,
+            )
+            for index, item in enumerate(updated_ids)
+        ]
     per = PER_ITEM.get(effect.tool)
     if per is None or not isinstance(effect.fields.get(per.field), list):
         return [effect]
