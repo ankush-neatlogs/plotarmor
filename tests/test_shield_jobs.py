@@ -98,7 +98,7 @@ class Warehouse(World):
         )  # fmt: skip
         reads = self.read_back if self.tool.read_back else None
         tool = Tool(self.tool, self.pack, reads, job_status=self.job_status)
-        return Invocation(context, tool, call_id, given, lambda: self.pack(given["order"], given["boxes"]))
+        return Invocation(context, tool, call_id, given, execute or (lambda: self.pack(given["order"], given["boxes"])))
 
     def slots(self, task: str = "ticket-1") -> Any:
         action = ExternalAction("org-1", "project-1", f"task:{task}", "pack", {"order": "O-1"}, {})

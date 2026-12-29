@@ -158,6 +158,7 @@ Two readings are compared: the one before the attempt, and the one of the call t
 | The second reading began before our attempt had ended | Too early to say |
 | It moved by exactly our step | It happened: `finish(DONE, total)`. There is no result, so a repeat is refused as done |
 | It moved in another way | Unknown |
+| It did not move, and the tool had answered about something else | Unknown, however late |
 | It did not move, and was read after our settle time | It did not happen: `retry`, then make the write |
 | It did not move, and was read earlier | Too early to say |
 

@@ -182,6 +182,9 @@ A tool can answer with success, but about another order, for example because two
 
 - If `read_back` finds the effect, the next call gets it.
 - If it finds nothing, that does not mean "it did not happen", however long ago it was. The write is refused as uncertain and never made again, also after a restart. A person looks and [settles it](#settling-a-write-in-doubt).
+- A total that has moved by exactly this write settles it, and one that has not moved says nothing.
+- A job is not followed if the tool accepted it for another order, or if its result is about another one.
+- The effect that is found is never given to an equal write of another task whose answer got lost. That one is refused until this one is settled.
 
 PlotArmor compares each field in `identity_fields` that the answer has at its top level, under the same name:
 
@@ -196,6 +199,20 @@ PlotArmor compares each field in `identity_fields` that the answer has at its to
 **What it cannot remember:** if the program dies after the answer and before the claim is updated, or the store fails at that moment, nobody knows that the answer was about something else. The write is then in doubt like any other, and an empty list means "it did not happen".
 
 All processes that share one file of claims need a version of PlotArmor that knows this rule. An older one makes no second write either, but it waits without an end.
+
+## A corrected call after an error
+
+The tool answers with an error of its own, such as `invalid_amount`, and the agent calls again with another amount. Whether that call goes through depends on what is known about the first one:
+
+| | The corrected call |
+|---|---|
+| The error is declared: `errors={"invalid_amount": "no_effect"}` | Goes through at once |
+| It is not, and a `read_back` or a `total` shows that nothing was written | Goes through, after the first write can no longer happen: at most `timeout_ms`, `settle_ms` and two seconds after it began |
+| It is not, and nothing can tell | Is refused. A person decides |
+
+The second row holds within one run, because the error is remembered only there. In a new run the call is refused, and the first values have to be tried again first.
+
+**Declare an error only if the target system guarantees that nothing was written when it comes.** A lost connection, a timeout, a crash or an internal error of the server never guarantees that: with such a declaration a refund that was made is made again. PlotArmor names the line for an error that it does not know, with this condition, and names none if the name of the error says that nobody can know.
 
 ## When two are wanted
 
