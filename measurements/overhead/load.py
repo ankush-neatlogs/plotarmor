@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import http.client
+import json
 import multiprocessing as mp
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -315,6 +320,148 @@ def measure_processes(root: Path) -> dict[str, Any]:
         load_end=load_end,
         label=f"{PROCESS_COUNT} processes",
     )
+
+
+class _CountingEvents:
+    def __init__(self, inner: SqliteEventStore) -> None:
+        self._inner = inner
+        self.count = 0
+
+    def append(self, event: Any) -> None:
+        self._inner.append(event)
+        self.count += 1
+
+    def read(self, *args: Any) -> Any:
+        return self._inner.read(*args)
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def measure_store_throughput(samples: int = 80) -> dict[str, Any]:
+    """Measure event and guarded-write throughput in the local SQLite store."""
+    with tempfile.TemporaryDirectory(prefix="plotarmor-store-overhead-") as folder:
+        root = Path(folder)
+        target = Target()
+        raw_events = SqliteEventStore(root / "events.db")
+        events = _CountingEvents(raw_events)
+        actions = SqliteActionStore(root / "claims.db", busy_seconds=1.5)
+        armor = Armor("agent", "1", events=events, actions=actions, mode="guard")
+
+        @armor.tool(**WRITE_DECLARED)
+        def create_refund(order_id: str, amount: int = 50) -> dict[str, Any]:
+            return target.write(order_id, amount)
+
+        latencies: list[float] = []
+        started = time.perf_counter()
+        try:
+            with armor.run(task_id="throughput"):
+                for index in range(samples):
+                    call_started = time.perf_counter_ns()
+                    create_refund(f"throughput-{index}")
+                    latencies.append((time.perf_counter_ns() - call_started) / 1e6)
+        finally:
+            events.close()
+            actions.close()
+        elapsed = time.perf_counter() - started
+        verify_writes(samples, target.write_count, label="store throughput")
+    return {
+        "backend": "sqlite",
+        "calls": samples,
+        "events": events.count,
+        "guarded_writes": target.write_count,
+        "events_per_second": events.count / elapsed,
+        "guarded_writes_per_second": target.write_count / elapsed,
+        "wall_seconds": elapsed,
+        "p50_ms": percentile(latencies, 50),
+        "p95_ms": percentile(latencies, 95),
+        "load_average": load_average(),
+        "postgres": {"status": "not_assessed", "reason": "PLOTARMOR_TEST_POSTGRES is not set."},
+    }
+
+
+def _show_http(server: Any, path: str) -> float:
+    port = server.server_address[1]
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    started = time.perf_counter_ns()
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        response.read()
+        if response.status != 200:
+            raise RuntimeError(f"plotarmor show returned HTTP {response.status} for {path}")
+    finally:
+        connection.close()
+    return (time.perf_counter_ns() - started) / 1e6
+
+
+def _show_directory(count: int, root: Path) -> tuple[Path, str]:
+    base = root / f"base-{count}"
+    command = [sys.executable, "-m", "plotarmor", "demo", "--json", "--dir", str(base)]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"plotarmor demo failed: {done.stderr[-500:]}")
+    passports = sorted((base / "records" / "Passport").glob("*.json"))
+    results = sorted((base / "records" / "RunResult").glob("*.json"))
+    if not passports or not results:
+        raise RuntimeError("plotarmor demo made no run records")
+    passport = json.loads(passports[0].read_text(encoding="utf-8"))
+    run_result = json.loads(results[0].read_text(encoding="utf-8"))
+    run_id = passport["run_id"]
+    result_by_run = next((json.loads(path.read_text(encoding="utf-8")) for path in results if json.loads(path.read_text(encoding="utf-8"))["run_id"] == run_id), run_result)
+    directory = root / f"show-{count}"
+    passport_dir = directory / "records" / "Passport"
+    result_dir = directory / "records" / "RunResult"
+    passport_dir.mkdir(parents=True)
+    result_dir.mkdir(parents=True)
+    for index in range(count):
+        current = run_id if index == 0 else f"synthetic-{count}-{index}"
+        passport_item = json.loads(json.dumps(passport))
+        result_item = json.loads(json.dumps(result_by_run))
+        passport_item["run_id"] = current
+        result_item["run_id"] = current
+        passport_path = passport_dir / f"{hashlib.sha256(current.encode()).hexdigest()[:40]}.json"
+        result_path = result_dir / f"{hashlib.sha256(current.encode()).hexdigest()[:40]}.json"
+        passport_path.write_text(json.dumps(passport_item), encoding="utf-8")
+        result_path.write_text(json.dumps(result_item), encoding="utf-8")
+    return directory, run_id
+
+
+def measure_show_queries(counts: tuple[int, ...] = (10, 1_000, 10_000)) -> dict[str, Any]:
+    """Measure list and report HTTP addresses served by `plotarmor show`."""
+    from plotarmor.cli.show import create_server
+
+    result: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory(prefix="plotarmor-show-overhead-") as folder:
+        root = Path(folder)
+        for count in counts:
+            directory, assessment_id = _show_directory(count, root)
+            server = create_server(directory, 0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                list_times = [_show_http(server, "/v1/passports?limit=200") for _ in range(3)]
+                report_times = [_show_http(server, f"/v1/runs/{assessment_id}/result") for _ in range(3)]
+            finally:
+                server.shutdown()
+                thread.join(timeout=10)
+                server.server_close()
+            result[str(count)] = {
+                "runs": count,
+                "list": {
+                    "address": "/v1/passports",
+                    "calls": len(list_times),
+                    "p50_ms": percentile(list_times, 50),
+                    "p95_ms": percentile(list_times, 95),
+                },
+                "report": {
+                    "address": f"/v1/runs/{assessment_id}/result",
+                    "calls": len(report_times),
+                    "p50_ms": percentile(report_times, 50),
+                    "p95_ms": percentile(report_times, 95),
+                },
+            }
+    return result
 
 
 def measure_load() -> dict[str, Any]:

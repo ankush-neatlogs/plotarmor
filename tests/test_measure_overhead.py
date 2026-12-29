@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import unittest
 
-from measurements.overhead import WriteCountError, block_bootstrap_ci, percentile, verify_writes
+from measurements.overhead import (
+    BudgetError,
+    WriteCountError,
+    block_bootstrap_ci,
+    percentile,
+    verify_budget,
+    verify_writes,
+)
 from measurements.overhead.budget import budget_rows
 from measurements.overhead.load import _load_result
 
@@ -51,7 +58,13 @@ class StatsTest(unittest.TestCase):
         low, high = block_bootstrap_ci(values, 10, 50, resamples=50)
         self.assertLessEqual(low, high)
 
-    def test_budget_row_marks_missing_service_not_assessed(self) -> None:
+    def test_each_measurement_budget_has_good_and_bad_oracles(self) -> None:
+        for name in ("mcp", "receipts", "sqlite", "postgres", "show_list", "show_report", "rehearsal"):
+            with self.subTest(name):
+                verify_budget(1.0, 2.0, label=name)
+                with self.assertRaisesRegex(BudgetError, "exceeds budget"):
+                    verify_budget(3.0, 2.0, label=name)
+
         per_call = {
             name: {
                 "added": {"p95_ms": 0.5},

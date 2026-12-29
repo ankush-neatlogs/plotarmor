@@ -1,6 +1,60 @@
 # Overhead
 
-This page states what PlotArmor costs an agent in time and memory. Run the measurement with:
+## Plain result from the 29 December 2026 run
+
+The run used one Apple M5 Pro laptop with macOS 27.0.1 arm64 and Python 3.13.15.
+The load average was 1.99, 2.20, 2.34 before the run and 2.92, 2.53, 2.44 after it.
+Other laptop work was present, so these are not quiet-machine numbers.
+The run took 82.6 seconds and made no model calls or network calls.
+
+| Measurement | Calls or runs | Median | P95 | Result |
+|---|---:|---:|---:|---|
+| Direct local MCP call | 40 | 0.146 ms | 0.172 ms | Baseline |
+| MCP observe call | 40 | 24.000 ms | 27.657 ms | +25.669 ms median |
+| MCP guarded call | 40 | 25.910 ms | 39.644 ms | +32.618 ms median |
+| `armor.check`, small final message | 12 | 1.570 ms | 1.783 ms | 1 recorded call per run |
+| `armor.check`, long final message | 12 | 16.952 ms | 17.104 ms | 40 recorded calls per run |
+| SQLite event store | 242 events | 0.0 ms | 0.0 ms | 129.9 events/second |
+| SQLite guarded writes | 80 writes | 22.772 ms | 28.065 ms | 43.0 writes/second |
+| `plotarmor show` list, 10 runs | 3 | 3.505 ms | 4.183 ms | measured |
+| `plotarmor show` list, 1,000 runs | 3 | 292.442 ms | 292.923 ms | measured |
+| `plotarmor show` list, 10,000 runs | 3 | 3,094.545 ms | 3,223.610 ms | measured |
+| `plotarmor show` report, 10 runs | 3 | 1.041 ms | 1.112 ms | measured |
+| `plotarmor show` report, 1,000 runs | 3 | 1.064 ms | 1.265 ms | measured |
+| `plotarmor show` report, 10,000 runs | 3 | 0.961 ms | 1.223 ms | measured |
+
+The list address is `/v1/passports`.
+The report address is `/v1/runs/{run_id}/result`.
+
+PERF-013 stays open.
+The Postgres store was not assessed because `PLOTARMOR_TEST_POSTGRES` was not set.
+
+The recorded rehearsal was read from `rehearsal-deepseek-1214/bench/runs.jsonl`.
+It was not run again.
+The added time and cost use paired raw rows and 95% block-bootstrap intervals.
+
+| Subject | Paired rows | Added time median | 95% interval | Added cost median |
+|---|---:|---:|---:|---:|
+| Raw | 150 | 0 ms | 0 to 0 ms | 0 micro-USD |
+| Observe | 150 | 3 ms | 1 to 8 ms | 0 micro-USD |
+| Guard | 135 | 51 ms | 37.95 to 70 ms | 0 micro-USD |
+| Full | 135 | 54 ms | 43.95 to 78.30 ms | 0 micro-USD |
+
+These measurements use synthetic local systems.
+They do not make a production claim.
+
+### Repeat the measurements
+
+```sh
+ps -axo pid=,command= | grep '[m]easurements.full_product run' || true
+uptime
+uv run python -m measurements.overhead --output measurements/overhead/results/perf-pack.json
+uptime
+```
+
+The command writes the result file and prints the existing budget table.
+It reads the recorded rehearsal without rerunning it.
+
 
 ```sh
 .venv/bin/python -m measurements.overhead
