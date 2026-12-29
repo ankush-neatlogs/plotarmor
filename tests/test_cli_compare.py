@@ -11,8 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from plotarmor import cli
-from plotarmor.cli import compare
-from plotarmor.cli import compare_result
+from plotarmor.cli import compare, compare_result
 
 
 class CompareDecisionTest(unittest.TestCase):
