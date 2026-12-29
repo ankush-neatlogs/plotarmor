@@ -299,6 +299,29 @@ except CapReached:
         self.assertEqual(ledger.spent, float(held))
         self.assertFalse(json.loads(self.path.read_text().splitlines()[-1])["known"])
 
+    def test_runner_requires_a_run_directory(self) -> None:
+        from measurements import responses_bridge
+
+        with self.assertRaises(SystemExit) as raised:
+            responses_bridge.main(
+                [
+                    "--model",
+                    "gpt-6.3-astra",
+                    "--ledger",
+                    str(self.path),
+                    "--cap-usd",
+                    "10",
+                    "--price-in",
+                    "1",
+                    "--price-out",
+                    "1",
+                    "--max-output",
+                    "50",
+                    str(self.path.parent / "benchmark.py"),
+                ]
+            )
+        self.assertEqual(raised.exception.code, 2)
+
     def test_runner_binds_before_dispatch(self) -> None:
         import runpy
         import types

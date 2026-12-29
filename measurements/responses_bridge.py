@@ -427,7 +427,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     for name in ("--cap-usd", "--price-in", "--price-out"):
         parser.add_argument(name, type=exact_price, required=True)
     parser.add_argument("--max-output", type=int, required=True, help="the longest answer of the model, in tokens")
-    parser.add_argument("--run", type=Path, help="the durable output directory for this benchmark run")
+    parser.add_argument("--run", type=Path, required=True, help="the durable output directory for this benchmark run")
     parser.add_argument("script")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
