@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from plotarmor.contract import ContractError, Request
-from plotarmor.schema.base import Record, Sha256
+from plotarmor.contract import ContractError, Request, added
+from plotarmor.schema.base import Record, Sha256, ToolName
 
 
 class Plane(StrEnum):
@@ -55,6 +55,11 @@ class RunContext(Record):
     parent_run_id: str | None = None
     root_run_id: str | None = None  # the first run of the delegation chain
     requests: tuple[Request, ...] | None = None
+    requests_complete: bool = added(False)
+    allowed_tools: tuple[ToolName, ...] | None = added(None)
+    max_calls: int | None = added(None)
+    max_seconds: float | None = added(None)
+    max_cost_usd: float | None = added(None)
     certificate_id: str | None = None
     synthetic: bool = False
 
@@ -74,3 +79,9 @@ class RunContext(Record):
             raise ContractError("requests", "repeats an id")
         if any(request.count < 1 for request in self.requests or ()):
             raise ContractError("requests", "count must be 1 or more")
+        if self.max_calls is not None and self.max_calls < 0:
+            raise ContractError("max_calls", "must not be negative")
+        if self.max_seconds is not None and self.max_seconds < 0:
+            raise ContractError("max_seconds", "must not be negative")
+        if self.max_cost_usd is not None and self.max_cost_usd < 0:
+            raise ContractError("max_cost_usd", "must not be negative")

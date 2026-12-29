@@ -6,11 +6,13 @@ Both keep one promise. Whatever goes wrong inside PlotArmor, the agent gets what
 from __future__ import annotations
 
 import inspect
+import logging
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
 
-from plotarmor.interfaces import Flow, Invocation, Layer, Next, WriteRefused
+from plotarmor.interfaces import Flow, Invocation, Layer, Next, ReadRefused, WriteRefused
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.payloads import error_info, field_of, payload
 from plotarmor.schema import (
@@ -23,6 +25,10 @@ from plotarmor.schema import (
     ToolCall,
     ToolResult,
 )
+from plotarmor.schema.action import request_covers
+from plotarmor.shield import messages
+
+_logger = logging.getLogger("plotarmor.runtime")
 
 
 class Execution:
@@ -115,7 +121,7 @@ def _success(call: Invocation, result: Any, ms: int) -> ToolResult:
 
 def _failure(call: Invocation, error: BaseException, ms: int) -> ToolResult:
     info = error_info(error, call.arguments, call.tool.definition)
-    if isinstance(error, WriteRefused) and not getattr(call.execute, "ran", False):
+    if isinstance(error, (WriteRefused, ReadRefused)) and not getattr(call.execute, "ran", False):
         status = ResultStatus.REFUSED
     elif not isinstance(error, Exception):  # a cancelled task, Ctrl-C, the end of the program
         status = ResultStatus.CANCELLED
@@ -124,6 +130,107 @@ def _failure(call: Invocation, error: BaseException, ms: int) -> ToolResult:
     else:
         status = ResultStatus.ERROR
     return ToolResult(call.call_id, status, ms, error=info)
+
+
+class RunGuard:
+    """Applies run-wide tool, request, and limit policy before the Shield or the tool."""
+
+    def __init__(self, log: StoredRunLog, context: Any) -> None:
+        self._log = log
+        self._context = context
+        self._unknown_told = False
+        self._lock = threading.Lock()
+        self._started = time.monotonic()
+        self._calls = 0
+        self._cost = 0.0
+        self._unknown_cost = False
+
+    def start(self) -> None:
+        with self._lock:
+            self._started = time.monotonic()
+
+    def add_cost(self, cost_usd: float | None) -> None:
+        with self._lock:
+            if cost_usd is None:
+                self._unknown_cost = True
+            else:
+                self._cost += cost_usd
+
+    def handle(self, call: Invocation) -> Flow:
+        context, tool = call.context, call.tool.definition
+        decision: Decision | None = None
+        refused_by: str | None = None
+        reason = ""
+        with self._lock:
+            self._calls += 1
+            elapsed = time.monotonic() - self._started
+            over_calls = context.max_calls is not None and self._calls > context.max_calls
+            over_time = context.max_seconds is not None and elapsed > context.max_seconds
+            over_cost = context.max_cost_usd is not None and (self._unknown_cost or self._cost > context.max_cost_usd)
+        if over_calls or over_time or over_cost:
+            refused_by = "limit"
+            decision = Decision.REFUSE_LIMIT
+            details = []
+            if over_calls:
+                details.append(f"call limit {context.max_calls} is reached")
+            if over_time:
+                details.append(f"time limit {context.max_seconds:g} seconds is reached")
+            if over_cost:
+                details.append(
+                    "cost is unknown, so the cost limit cannot be kept"
+                    if self._unknown_cost
+                    else f"cost limit ${context.max_cost_usd:.6f} is reached"
+                )
+            reason = "; ".join(details)
+        elif context.allowed_tools is not None and tool.name not in context.allowed_tools:
+            decision, refused_by, reason = (
+                Decision.REFUSE_TOOL,
+                "tools",
+                f"{tool.name} is not in this run's allowed tools",
+            )
+        elif context.requests_complete and tool.writes:
+            covered = request_covers(tool, call.arguments, context.requests)
+            if context.requests is None:
+                with self._lock:
+                    tell_unknown = not self._unknown_told
+                    self._unknown_told = True
+                if tell_unknown:
+                    reason = "the run has no request record, so PlotArmor cannot know what was asked"
+                    self._log.record(
+                        ShieldDecision(call.call_id, Decision.REQUESTS_UNKNOWN, False, reason, refused_by="requests")
+                    )
+                    _logger.warning("%s", reason)
+            elif not covered:
+                decision = Decision.REFUSE_NOT_REQUESTED
+                refused_by = "requests"
+                reason = f"{tool.name} is not covered by a request in this run"
+        if decision is None:
+            return (yield Next(call))
+        enforced = context.mode is Mode.GUARD
+        self._log.record(ShieldDecision(call.call_id, decision, enforced, reason, refused_by=refused_by))
+        if not enforced:
+            return (yield Next(call))
+        text = messages.policy_refusal(
+            decision,
+            tool.name,
+            reason if decision is Decision.REFUSE_LIMIT else _allowed_text(context, tool),
+            writes=tool.writes,
+        )
+        if tool.writes:
+            raise WriteRefused(decision.value, text)
+        raise ReadRefused(decision.value, text)
+
+
+def _allowed_text(context: Any, tool: Any) -> str:
+    if context.allowed_tools is not None:
+        return ", ".join(context.allowed_tools) or "no tools"
+    if context.requests is None:
+        return "the recorded request list, which is unknown"
+    visible = []
+    for request in context.requests:
+        fields = [f"{name}={value!r}" for name, value in request.fields.items() if name not in tool.redact]
+        visible.append(f"{request.tool} ({', '.join(fields)})" if fields else request.tool)
+    return ", ".join(visible) or "nothing"
 
 
 class ShieldGuard:

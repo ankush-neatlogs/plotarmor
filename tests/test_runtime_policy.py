@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from plotarmor.interfaces import ReadRefused, WriteRefused
+from plotarmor.runtime import Armor
+from plotarmor.schema import Decision, Request
+from tests.runtime_support import RuntimeCase
+
+
+class RunPolicyTest(RuntimeCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.writes: list[tuple[str, int]] = []
+
+    def tools(self, **settings: Any) -> tuple[Armor, Any, Any]:
+        mode = settings.pop("mode", "guard")
+        armor = self.make(mode=mode, actions=self.path.with_name("claims.db"), **settings)
+        self.addCleanup(lambda: getattr(armor._actions._store, "close", lambda: None)())
+
+        @armor.tool(side_effect="write", identity_fields="order_id", content_fields="amount", timeout_ms=1000)
+        def refund(order_id: str, amount: int) -> dict[str, Any]:
+            self.writes.append((order_id, amount))
+            return {"order_id": order_id, "amount": amount}
+
+        @armor.tool(side_effect="read")
+        def lookup(order_id: str) -> str:
+            return order_id
+
+        return armor, refund, lookup
+
+    def test_complete_requests_refuse_uncovered_sync_write_and_record_setting(self) -> None:
+        armor, refund, _ = self.tools(requests_complete=True)
+        request = Request("request-1", "customer", "refund", {"order_id": "order-1", "amount": 20}, 1)
+        with armor.run(requests=[request]) as run:
+            with self.assertRaises(WriteRefused) as caught:
+                refund("order-1", 21)
+        self.assertIn("refund (order_id='order-1', amount=20)", str(caught.exception))
+        decision = self.bodies("shield_decision", run.id)[0]
+        self.assertEqual(
+            (decision.decision, decision.refused_by, decision.enforced),
+            (Decision.REFUSE_NOT_REQUESTED, "requests", True),
+        )
+        self.assertEqual(self.writes, [])
+
+    def test_missing_requests_allow_and_say_once(self) -> None:
+        armor, refund, _ = self.tools(requests_complete=True)
+        with self.assertLogs("plotarmor.runtime", "WARNING") as logs, armor.run() as run:
+            refund("order-1", 20)
+            refund("order-2", 20)
+        self.assertEqual(len(logs.output), 1)
+        decisions = self.bodies("shield_decision", run.id)
+        self.assertEqual(len([body for body in decisions if body.decision is Decision.REQUESTS_UNKNOWN]), 1)
+
+    def test_complete_requests_refuse_uncovered_async_write(self) -> None:
+        armor = self.make(mode="guard", actions=self.path.with_name("claims-async.db"), requests_complete=True)
+        self.addCleanup(lambda: getattr(armor._actions._store, "close", lambda: None)())
+
+        async def refund(order_id: str, amount: int) -> dict[str, Any]:
+            self.writes.append((order_id, amount))
+            return {"order_id": order_id, "amount": amount}
+
+        tool = armor.tool(
+            refund, side_effect="write", identity_fields="order_id", content_fields="amount", timeout_ms=1000
+        )
+        request = Request("request-1", "customer", "refund", {"order_id": "order-1", "amount": 20}, 1)
+
+        async def agent() -> None:
+            async with armor.run(requests=[request]):
+                with self.assertRaises(WriteRefused):
+                    await tool("order-1", 21)
+
+        asyncio.run(agent())
+        self.assertEqual(self.writes, [])
+
+    def test_empty_requests_refuse_sync_and_async_writes(self) -> None:
+        armor, refund, _ = self.tools(requests_complete=True)
+
+        async def later() -> dict[str, Any]:
+            return refund("order-1", 20)
+
+        with armor.run(requests=[]):
+            with self.assertRaises(WriteRefused):
+                refund("order-1", 20)
+            with self.assertRaises(WriteRefused):
+                asyncio.run(later())
+        self.assertEqual(self.writes, [])
+
+    def test_tool_allowlist_refuses_reads_before_the_tool(self) -> None:
+        armor, _, lookup = self.tools(tools=["refund"])
+        with armor.run() as run:
+            with self.assertRaises(ReadRefused):
+                lookup("order-1")
+        decision = self.bodies("shield_decision", run.id)[0]
+        self.assertEqual((decision.decision, decision.refused_by), (Decision.REFUSE_TOOL, "tools"))
+
+    def test_limits_count_reads_and_refuse_before_the_tool(self) -> None:
+        armor, _, lookup = self.tools(max_calls=1)
+        with armor.run() as run:
+            self.assertEqual(lookup("order-1"), "order-1")
+            with self.assertRaises(ReadRefused) as caught:
+                lookup("order-2")
+        self.assertIn("call limit 1", str(caught.exception))
+        self.assertEqual(
+            len([body for body in self.bodies("shield_decision", run.id) if body.refused_by == "limit"]), 1
+        )
+
+    def test_observe_records_a_limit_without_refusing(self) -> None:
+        armor, _, lookup = self.tools(mode="observe", max_calls=1)
+        with armor.run() as run:
+            lookup("order-1")
+            lookup("order-2")
+        decisions = self.bodies("shield_decision", run.id)
+        self.assertEqual(
+            (decisions[-1].decision, decisions[-1].enforced, decisions[-1].refused_by),
+            (Decision.REFUSE_LIMIT, False, "limit"),
+        )
+
+    def test_known_usage_cost_blocks_the_next_call(self) -> None:
+        armor, _, lookup = self.tools(max_cost_usd=0.01)
+        with armor.run() as run:
+            run.usage("model", cost_usd=0.02)
+            with self.assertRaises(ReadRefused):
+                lookup("order-1")
+        self.assertEqual(self.bodies("shield_decision", run.id)[0].refused_by, "limit")
+
+    def test_unknown_usage_cost_does_not_count_as_zero(self) -> None:
+        armor, _, lookup = self.tools(max_cost_usd=0.01)
+        with armor.run() as run:
+            run.usage("model")
+            with self.assertRaises(ReadRefused) as caught:
+                lookup("order-1")
+        self.assertIn("unknown", str(caught.exception))

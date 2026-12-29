@@ -95,7 +95,52 @@ Run it a second time. The first two calls are answered at once, and the last lin
 
 `task_id` names the piece of work, such as the ticket. Use the same one when the work is started again. With another `task_id`, or without one, the same refund counts as new work and is made.
 
-## What you need
+## Guard limits and request scope
+
+Guard mode can enforce a complete request list, a tool list, and run limits.
+These settings are off by default, so old runs keep the same decisions and hashes.
+
+```python
+from plotarmor.runtime import Armor
+
+armor = Armor(
+    "refund-agent", "1", mode="guard", events="events.db", actions="claims.db",
+    requests_complete=True, tools=("create_refund",), max_calls=4,
+    max_seconds=30, max_cost_usd=0.05,
+)
+with armor.run(
+    task_id="ticket-5",
+    requests=[{"tool": "create_refund", "fields": {"order_id": "order-1", "amount": 20}}],
+) as run:
+    create_refund("order-1", 20)
+```
+
+A complete request list refuses another tool, another identity, another named value, or an extra write.
+It uses the normal form for numbers, spaces, and list order.
+A field that the request does not name does not refuse the call.
+A free-text field marked `worded_by_agent` does not refuse a different wording.
+
+Without `requests_complete=True`, a request list does not refuse a call.
+Without a request record, PlotArmor cannot know what the customer asked for.
+It records that fact once and lets the call go through.
+An empty complete list means that every write is refused.
+PlotArmor does not understand the task by itself.
+
+`tools` refuses a read or write whose name is not in the list.
+`max_calls` counts reads and writes before the tool starts.
+`max_seconds` starts when the run starts.
+`max_cost_usd` uses known model and tool costs.
+An unknown cost is not zero, so PlotArmor says that the limit cannot be kept.
+A running call is not cut off when a limit is reached.
+
+Observe mode records the decision with `enforced=False` and lets the tool run.
+Each refusal is a `shield_decision` event with `refused_by` set to `requests`, `tools`, or `limit`.
+The refusal text says what the task allows and tells the agent to ask the customer or stop.
+It does not suggest another way to make the side effect.
+
+The claim store still decides duplicate writes in one transaction on SQLite and Postgres.
+Sub-agents inherit these settings and share the claim store.
+A restart keeps claim state, but it does not restore costs that were never recorded.
 
 Answer these questions for each write tool, where you wrap it:
 

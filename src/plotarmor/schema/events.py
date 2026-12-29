@@ -262,6 +262,10 @@ class Decision(StrEnum):
     REFUSE_CONFLICT = "refuse_conflict"  # the same action with other content
     REFUSE_UNCERTAIN = "refuse_uncertain"  # it may have happened, and nothing can tell
     REFUSE_DONE = "refuse_done"  # it happened, but its result is no longer stored
+    REFUSE_LIMIT = "refuse_limit"
+    REFUSE_NOT_REQUESTED = "refuse_not_requested"
+    REFUSE_TOOL = "refuse_tool"
+    REQUESTS_UNKNOWN = "requests_unknown"
     NOT_NEEDED = "not_needed"  # the tool declares that a repeat has no second effect
     UNPROTECTED = "unprotected"  # the write has no identity, so a repeat cannot be recognized
     SHIELD_FAILED = "shield_failed"  # PlotArmor failed. `enforced` says if the write was refused
@@ -299,16 +303,27 @@ class ShieldDecision(Record):
     ran_in_run: str | None = added(None)
     extra_effect_ids: tuple[str, ...] = added(())
     total: TotalMoved | None = added(None)  # what the decision rests on, if it rests on a total
+    refused_by: str | None = added(None)  # requests, tools or limit
     kind: Literal["shield_decision"] = "shield_decision"
 
     def validate(self) -> None:
-        known = self.decision not in (Decision.NOT_NEEDED, Decision.UNPROTECTED, Decision.SHIELD_FAILED)
+        known = self.decision not in (
+            Decision.NOT_NEEDED,
+            Decision.UNPROTECTED,
+            Decision.SHIELD_FAILED,
+            Decision.REFUSE_LIMIT,
+            Decision.REFUSE_NOT_REQUESTED,
+            Decision.REFUSE_TOOL,
+            Decision.REQUESTS_UNKNOWN,
+        )
         if known and None in (self.action_key, self.slot):
             raise ContractError("action_key", f"and slot are needed for {self.decision}")
         if self.ran_in_run is not None and self.ran_as is None:
             raise ContractError("ran_in_run", "needs ran_as")
         if not set(self.extra_effect_ids) <= set(self.found_effect_ids or ()):
             raise ContractError("extra_effect_ids", "must be among found_effect_ids")
+        if self.refused_by is not None and self.refused_by not in ("requests", "tools", "limit"):
+            raise ContractError("refused_by", "must be requests, tools or limit")
 
 
 @dataclass(frozen=True, slots=True)

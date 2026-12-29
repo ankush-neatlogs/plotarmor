@@ -105,6 +105,22 @@ def declare(code: str) -> str:
     )
 
 
+def policy_refusal(decision: Decision, tool: str, allowed: str, *, writes: bool) -> str:
+    """Explain a policy refusal without inviting an alternate side effect."""
+    action = "write" if writes else "read"
+    if decision is Decision.REFUSE_NOT_REQUESTED:
+        return (
+            f"The {action} {tool} did not run: this task allows {allowed}; nothing else was asked for. "
+            "Ask the customer to add it, or stop here and say what is done."
+        )
+    if decision is Decision.REFUSE_TOOL:
+        return (
+            f"The {action} {tool} did not run: this run allows {allowed}. "
+            "Ask the customer to allow it, or stop here and say what is done."
+        )
+    return f"The {action} {tool} did not run: {allowed}. Stop here and say what is done."
+
+
 def not_checked(action: ExternalAction | None, tool: ToolDef) -> str:
     """PlotArmor failed before the write."""
     what = f"{tool.name} for {_identity(action, tool)}" if action else tool.name
@@ -254,9 +270,7 @@ def _ask(thing: str, earlier: list[_Earlier]) -> str:
     )
 
 
-def _content(
-    action: ExternalAction, slot: ActionRecord, found: Sequence[FoundEffect] | None
-) -> Mapping[str, Any]:
+def _content(action: ExternalAction, slot: ActionRecord, found: Sequence[FoundEffect] | None) -> Mapping[str, Any]:
     """What is known of the content of an earlier write. The store has only its hash."""
     if slot.content_sha256 == action.content_sha256:
         return action.content

@@ -837,6 +837,55 @@
             }
           ]
         },
+        "requests_complete": {
+          "type": "boolean"
+        },
+        "allowed_tools": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9_-]{1,128})$"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_calls": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "certificate_id": {
           "anyOf": [
             {
@@ -935,6 +984,10 @@
             "refuse_conflict",
             "refuse_uncertain",
             "refuse_done",
+            "refuse_limit",
+            "refuse_not_requested",
+            "refuse_tool",
+            "requests_unknown",
             "not_needed",
             "unprotected",
             "shield_failed"
@@ -1029,6 +1082,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/TotalMoved"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refused_by": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"

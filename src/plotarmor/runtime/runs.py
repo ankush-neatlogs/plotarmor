@@ -33,7 +33,7 @@ from plotarmor.runtime.effects import (
     requested,
     seen_in,
 )
-from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
+from plotarmor.runtime.layers import Execution, Recorder, RunGuard, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
 from plotarmor.runtime.payloads import must_be_there, payload
@@ -85,7 +85,6 @@ class _About:
     fallback_for: str | None
 
 
-
 class _Namesakes:
     """The living runs in this process with one id. Two Armors with stores of their own can both have it.
     Each run holds this object, so it is gone with the last of them."""
@@ -127,6 +126,11 @@ class Handoff(Record):
     mode: Mode
     task_id: str | None = None
     requests: tuple[Request, ...] | None = None
+    requests_complete: bool = False
+    allowed_tools: tuple[str, ...] | None = None
+    max_calls: int | None = None
+    max_seconds: float | None = None
+    max_cost_usd: float | None = None
 
 
 class Run:
@@ -172,7 +176,8 @@ class Run:
             guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
             shield = guarded or Unprotected(self._log)
         self._faults = None if faults is None else _faults(faults, self._log)
-        self._chain = Chain(Recorder(self._log), shield, self._faults)
+        self._policy = RunGuard(self._log, context)
+        self._chain = Chain(Recorder(self._log), shield, self._faults, policy=self._policy)
 
     @property
     def id(self) -> str:
@@ -195,6 +200,7 @@ class Run:
             self._namesakes.runs.add(self)
         if self._parent is not None and self._parent._pid == os.getpid():
             self._parent._delegated(self.id, self.context.agent.name)
+        self._policy.start()
         self._log.start()
         if self._to_read:  # outside the run: a read-back is not a call of the agent
             self._reading_job = submit(self._look)
@@ -405,6 +411,9 @@ class Run:
         Give the cost in dollars or in millionths of one. `chose` holds the ids that the model gave the
         tool calls of this turn.
         """
+        self._policy.add_cost(
+            cost_usd if cost_usd is not None else None if cost_microusd is None else cost_microusd / 1_000_000
+        )
         self._note(
             lambda: ModelUsage(
                 new_id("usage"),
@@ -560,6 +569,11 @@ class Run:
             mode=c.mode,
             task_id=c.task_id,
             requests=c.requests,
+            requests_complete=c.requests_complete,
+            allowed_tools=c.allowed_tools,
+            max_calls=c.max_calls,
+            max_seconds=c.max_seconds,
+            max_cost_usd=c.max_cost_usd,
         )
 
     # --- For the wrapped tools --------------------------------------------------------------------
