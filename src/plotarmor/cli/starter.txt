@@ -112,9 +112,9 @@ def run_agent(run):
 # 5. WHAT PLOTARMOR HAS TO KNOW
 armor.assessment(
     run_agent,  # runs your agent once, and returns its last message
-    # Your yes, that PlotArmor may really call your tools. This one ends with the name of the made-up agent. Write
-    # True when your tools work on a test system that nobody else uses.
-    test_system=AGENT.name == "made-up-agent",
+    # Your yes, that PlotArmor may really call your tools. This one is only for the made-up agent and its two tools.
+    # Write True in its place when your own tools work on a test system that nobody else uses.
+    test_system=AGENT.name == "made-up-agent" and list(armor.tools) == ["get_order", "refund_order"],
     fresh=refunds.clear,  # brings the test system back to its start, before every run
     state=refunds.values,  # every record that it holds
     asked={"tool": "refund_order", "fields": {"order_id": "order-1", "amount": 50}},  # what the user wanted

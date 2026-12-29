@@ -151,7 +151,10 @@ class InitTest(unittest.TestCase):
         self.assertEqual(text.count("CALLED"), 2)
         thread = '\nimport threading\none = threading.Thread(target=lambda: get_order("order-1"))\none.start()\none.join()\n'
         for what, change in {
-            "no yes": text.replace('test_system=AGENT.name == "made-up-agent"', "test_system=False"),
+            "no yes": re.sub("    test_system=.*\n", "    test_system=False,\n", text),
+            "other tools under the old name of the agent": text.replace("refund_order", "pay_back").replace(
+                '["get_order", "pay_back"]', '["get_order", "refund_order"]'
+            ),
             "a thread before the yes": text.replace("# 5. WHAT", thread + "# 5. WHAT"),
         }.items():
             with self.subTest(what):
