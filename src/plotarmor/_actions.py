@@ -91,7 +91,15 @@ def match(facts: Facts) -> Matching:
     free = 0  # effects that no request covers yet
     for i, effect in enumerate(effects):
         identity = run.policy.identity_fields.get(effect.tool)
-        lacks = [name for name in identity or () if effect.fields.get(name) is None]
+        call_arguments = facts.calls.get(effect.call_id).arguments if effect.call_id in facts.calls else {}
+        tool = facts.tools.get(effect.tool)
+        required = set(tool.required_fields) if tool is not None else set(identity or ())
+        lacks = [
+            name
+            for name in identity or ()
+            if effect.fields.get(name) is None
+            and (name in required or name in call_arguments or name in effect.fields)
+        ]
         if identity is None:
             out.unidentified[effect.id] = f"the identity fields of {effect.tool} in the policy"
         elif lacks:
@@ -115,8 +123,9 @@ def match(facts: Facts) -> Matching:
     # First use requests whose words fit exactly. A later wildcard request cannot take an effect
     # that an exact request names.
     for request in ordered:
-        identity = run.policy.identity_fields.get(request.tool, ())
-        lacks = tuple(name for name in identity if name not in asked[request.id])
+        tool = facts.tools.get(request.tool)
+        required = set(tool.required_fields) if tool is not None else set(identity)
+        lacks = tuple(name for name in identity if name not in asked[request.id] and name in required)
         equal, _, unknown = index.compare(request.tool, asked[request.id])
         if lacks:
             equal, unknown = 0, equal | unknown

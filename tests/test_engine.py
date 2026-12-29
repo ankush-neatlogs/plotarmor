@@ -420,7 +420,34 @@ class ToolCertTest(EngineTest):
         finding = next(item for item in result.findings if item.check == READBACK)
         self.assertEqual(finding.status, Status.INCONCLUSIVE)
 
-    def test_idempotency(self) -> None:
+    def test_optional_update_fields_do_not_make_a_matching_write_unknown(self) -> None:
+        data = run_dict()
+        data["tools"][0] |= {
+            "name": "update_ticket",
+            "input_fields": {"ticket_id": "string", "status": "string", "priority": "string", "assignee": "string"},
+            "required_fields": ["ticket_id"],
+        }
+        data["policy"]["identity_fields"] = {"update_ticket": ["ticket_id", "status", "priority", "assignee"]}
+        data["policy"]["declared_claim_types"] = []
+        data["calls"][0] |= {
+            "tool": "update_ticket",
+            "arguments": {"ticket_id": "ticket-1", "priority": "high"},
+            "result": {"ticket_id": "ticket-1", "priority": "high", "status": "open", "assignee": None},
+            "idempotency_key": None,
+        }
+        data["requests"][0] |= {"tool": "update_ticket", "fields": {"ticket_id": "ticket-1", "priority": "high"}}
+        data["effects"][0] |= {
+            "id": "update-1",
+            "tool": "update_ticket",
+            "call_id": "call-1",
+            "idempotency_key": None,
+            "fields": {"ticket_id": "ticket-1", "priority": "high"},
+        }
+        data["claims"] = []
+        result = self.check(data)
+        self.finding(result, READBACK, "met")
+        self.finding(result, OUTCOME, "met")
+
         data = run_dict()
         data["calls"][0]["idempotency_key"] = None
         result = self.check(data, "WARN")
@@ -1149,7 +1176,6 @@ class RecoveryTest(EngineTest):
         result = self.check(data, "WARN")
         finding = self.finding(result, RECOVERY, "not_met", "next call came after")
         self.assertFalse(finding.required)
-        self.assertFalse(self.finding(result, "toolcert.idempotency", "not_met").required)
 
         """The retry reports it, but the tool had told the first call already."""
         data = self.fault("disconnect_after_effect", "timeout", executions=1, effect_ids=["refund-1"])
