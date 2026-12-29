@@ -20,6 +20,7 @@ from typing import Any
 
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
+from plotarmor.sandbox._normalize import equals, key
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
 
@@ -115,13 +116,18 @@ class DatabasePack(Pack):
             )
 
     def _table(self, table: str) -> list[dict[str, Any]]:
-        rows = self._tables.get(table)
+        wanted = key(table, name="table")
+        found = next((name for name in self._tables if key(name, name="table") == wanted), None)
+        rows = None if found is None else self._tables[found]
         if rows is None:
-            raise ToolError("table_not_found", f"Table {table} was not found.")
+            raise ToolError("table_not_found", f"Unknown table {table}. Available tables: {', '.join(sorted(self._tables))}.")
         return rows
 
     def _matches(self, row: dict[str, Any], where: Mapping[str, Any]) -> bool:
-        return all(row.get(key) == value for key, value in where.items())
+        return all(
+            any(key(field, name="field") == key(name, name="field") and equals(row[field], value) for field in row)
+            for name, value in where.items()
+        )
 
     @tool_call
     def query(self, table: str, where: dict[str, Any] | None = None) -> dict[str, Any]:

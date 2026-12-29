@@ -84,4 +84,4 @@ Not run yet.
 - `d3cb1258`: The batch row-evidence limit is documented. The batch rule is not changed.
 - `81b3b0f9`: Whole-mail recipient matching is documented. The mail rule is not changed.
 
-The open-half table is a scripted diagnostic. It does not replace the model runs or the locked-half result.
+The fake systems also use one normal form after the first model run: lookup text trims spaces, ignores case, and drops a leading `#` from IDs; ISO times use UTC with `Z`; unknown containers raise clear errors. Stored trial results keep the old commit and remain historical evidence.

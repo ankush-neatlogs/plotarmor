@@ -19,7 +19,10 @@ class CalendarPackTests(unittest.TestCase):
         self.assertEqual(created["event_id"], "event-1")
         self.assertEqual(created["status"], "active")
         self.assertEqual(len(self.pack.list_events("work")["events"]), 1)
-        self.assertEqual(self.pack.list_events("other")["events"], [])
+        with self.assertRaises(ToolError) as error:
+            self.pack.list_events("other")
+        self.assertEqual(error.exception.code, "calendar_not_found")
+
         cancelled = self.pack.cancel_event("event-1")
         self.assertEqual(cancelled["status"], "cancelled")
         self.assertEqual(self.pack.list_events("work")["events"][0]["status"], "cancelled")
@@ -105,8 +108,11 @@ class CalendarPackTests(unittest.TestCase):
         first = CalendarPack()
         second = CalendarPack()
         self.assertEqual(first.snapshot(), second.snapshot())
-        first.create_event("work", "Sync", "a", "b")
-        self.assertEqual(second.list_events("work")["events"], [])
+        first.create_event("work", "Sync", "2025-01-01T09:00:00Z", "2025-01-01T10:00:00Z")
+
+        with self.assertRaises(ToolError):
+            second.list_events("work")
+
         self.assertNotEqual(first.snapshot(), second.snapshot())
         self.assertEqual(first.snapshot(), first.snapshot())
 

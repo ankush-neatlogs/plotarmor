@@ -15,6 +15,7 @@ from typing import Any
 
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.sandbox._base import Pack, object_schema, tool_call
+from plotarmor.sandbox._normalize import text
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
 
@@ -100,6 +101,7 @@ class FilesPack(Pack):
         with self._lock:
             if not isinstance(prefix, str):
                 raise ToolError("invalid_path", "The prefix must be text.")
+            prefix = text(prefix, name="prefix")
             return {"files": sorted(path for path in self._files if path.startswith(prefix))}
 
     @tool_call
