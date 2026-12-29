@@ -228,5 +228,56 @@ class RunbookTest(unittest.TestCase):
         self.assertIn("settle(", blocks[0])
 
 
+class SdkDocTest(unittest.TestCase):
+    def test_the_python_example_runs_and_prints_what_the_page_says(self) -> None:
+        page = (ROOT / "docs" / "sdk.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"```(python|ts|text)\n(.*?)```", page, re.DOTALL)
+        python = [body for kind, body in blocks if kind == "python"]
+        shown = [body for kind, body in blocks if kind == "text"]
+        self.assertEqual((len(python), len(shown)), (2, 2))
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "try_python_client.py").write_text(python[0], encoding="utf-8")
+            done = subprocess.run(
+                [sys.executable, "try_python_client.py"], cwd=folder, capture_output=True, text=True,
+                timeout=120, check=False,
+            )  # fmt: skip
+        self.assertEqual((done.stdout, done.stderr), (shown[0], ""))
+
+    def test_the_typescript_example_records_and_python_gives_the_verdict(self) -> None:
+        import os
+        import shutil
+
+        page = (ROOT / "docs" / "sdk.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"```(python|ts|text)\n(.*?)```", page, re.DOTALL)
+        python = [body for kind, body in blocks if kind == "python"]
+        ts = [body for kind, body in blocks if kind == "ts"][0]
+        shown = [body for kind, body in blocks if kind == "text"][1]
+        # The block is the one that sdk/typescript/tests/readme.test.ts runs in the TypeScript job.
+        readme = (ROOT / "sdk" / "typescript" / "README.md").read_text(encoding="utf-8")
+        self.assertEqual(ts, re.findall(r"```ts\n(.*?)```", readme, re.DOTALL)[0])
+        node = shutil.which("node")
+        if node is None:
+            return
+        version = subprocess.run([node, "--version"], capture_output=True, text=True, check=False).stdout.strip()
+        parts = [int(part) for part in version.removeprefix("v").split(".")[:2]]
+        if parts < [22, 6]:
+            return
+        flags = [] if parts >= [22, 18] else ["--experimental-strip-types"]
+        with tempfile.TemporaryDirectory() as folder:
+            os.symlink(ROOT / "sdk", Path(folder) / "sdk")
+            local = ts.replace('"@plotarmor/client"', '"./sdk/typescript/src/index.ts"')
+            Path(folder, "agent.mts").write_text(local, encoding="utf-8")
+            Path(folder, "check_ts.py").write_text(python[1], encoding="utf-8")
+            ran = subprocess.run(
+                [node, *flags, "agent.mts"], cwd=folder, capture_output=True, text=True, timeout=120, check=False
+            )  # fmt: skip
+            self.assertEqual((ran.stdout, ran.stderr), ("", ""))
+            checked = subprocess.run(
+                [sys.executable, "check_ts.py"], cwd=folder, capture_output=True, text=True, timeout=120,
+                check=False,
+            )  # fmt: skip
+        self.assertEqual((checked.stdout, checked.stderr), (shown, ""))
+
+
 if __name__ == "__main__":
     unittest.main()
