@@ -59,7 +59,10 @@ const routes = [
   }),
   createRoute({ getParentRoute: () => root, path: "/results/$resultId", component: ResultPage }),
   createRoute({ getParentRoute: () => root, path: "/results/$resultId/$claim", component: ClaimPage }),
-  createRoute({ getParentRoute: () => root, path: "/certificates/$certificateId/drift", component: DriftPage }),
+  createRoute({
+    getParentRoute: () => root, path: "/certificates/$certificateId/drift", component: DriftPage,
+    validateSearch: (search): { report?: string | undefined } => ({ report: text(search.report) }),
+  }),
   createRoute({ getParentRoute: () => root, path: "/certificates/$certificateId", component: CertificatePage }),
   createRoute({
     getParentRoute: () => root, path: "/runs", component: RunsPage,

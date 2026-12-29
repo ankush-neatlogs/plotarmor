@@ -11,22 +11,26 @@ const route = getRouteApi("/certificates/$certificateId/drift");
 
 export function DriftPage() {
   const { certificateId } = route.useParams();
+  const { report: selectedReport } = route.useSearch();
   const certificate = useQuery(queries.certificate(certificateId));
   const drift = useQuery(queries.drift(certificateId));
   return (
     <Async query={certificate} what="the certificate" whole>
       {({ certificate: signed }) => (
         <Async query={drift} what="the drift report" whole>
-          {({ records }) => records[0]
-            ? <DriftView certificate={signed} report={records[0]} />
-            : <Empty title="No drift report" whole><p>No production comparison is on record for this certificate.</p><p><Link to="/certificates/$certificateId" params={{ certificateId }}>Return to the certificate</Link></p></Empty>}
+          {({ records }) => {
+            const report = records.find((item) => item.report_id === selectedReport) ?? records[0];
+            return report
+              ? <DriftView certificate={signed} report={report} earlier={selectedReport ? [] : records.slice(1)} />
+              : <Empty title="No drift report" whole><p>No production comparison is on record for this certificate.</p><p><Link to="/certificates/$certificateId" params={{ certificateId }}>Return to the certificate</Link></p></Empty>;
+          }}
         </Async>
       )}
     </Async>
   );
 }
 
-function DriftView({ certificate, report }: { certificate: Certificate; report: DriftReport }) {
+function DriftView({ certificate, report, earlier }: { certificate: Certificate; report: DriftReport; earlier: readonly DriftReport[] }) {
   const { changed, unknown } = driftSummary(report);
   const tools = Array.isArray(certificate.assessment.tools) ? certificate.assessment.tools : [];
   const behaviors = Array.isArray(certificate.behaviors) ? certificate.behaviors : [];
@@ -42,6 +46,8 @@ function DriftView({ certificate, report }: { certificate: Certificate; report: 
         <h1>Drift from the certified version</h1>
         <p className="lead">{driftHeadline(report)} <Text>{report.running.name}</Text> ran from {dateTime(report.window.from_ms)} to {dateTime(report.window.to_ms)}.</p>
         <p className="quiet">The report uses the same stored checks as <Text>plotarmor drift</Text>. It does not make a new decision.</p>
+        {typeof report.created_at_ms === "number" && <p className="quiet">Report made {dateTime(report.created_at_ms)}</p>}
+        {earlier.length > 0 && <p className="earlier-reports">{earlier.length} earlier {earlier.length === 1 ? "report" : "reports"}: {earlier.map((item, index) => <span key={item.report_id}>{index > 0 && ", "}<Link to="/certificates/$certificateId/drift" params={{ certificateId: certificate.certificate_id }} search={{ report: item.report_id }}><Text>{item.report_id}</Text></Link></span>)}</p>}
       </header>
 
       <section className="section" aria-labelledby="certified">

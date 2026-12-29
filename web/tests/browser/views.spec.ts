@@ -1,4 +1,5 @@
 import { accessible, expect, test } from "./app.ts";
+import { examples } from "../../mock/api.ts";
 
 test("the work graph shows every agent and a shared write", async ({ app }) => {
   await app.goto("/runs/run-trip-5530");
@@ -35,4 +36,23 @@ test("the drift page states the certified record, running record, differences, a
   await expect(app.getByText("Release the certified version again, or certify the changed version before use.")).toBeVisible();
   await app.screenshot({ path: "/tmp/plotarmor-ui-012.png", fullPage: true });
   await accessible(app);
+});
+
+test("the drift page uses the newest report and links older reports", async ({ app }) => {
+  const reports = examples.drift_reports.filter((item) => item.certificate_id === "certificate-booking-2.1.0");
+  const newer = { ...reports[0]!, report_id: "aa-good-2", created_at_ms: 200 };
+  const older = { ...reports[0]!, report_id: "zz-good-1", created_at_ms: 100 };
+  await app.route(/\/drift-reports\?/, (route) => route.fulfill({ json: { records: [newer, older], next_cursor: null } }));
+  await app.goto("/certificates/certificate-booking-2.1.0/drift");
+  await expect(app.getByText("Report made")).toBeVisible();
+  await expect(app.getByText("1 earlier report:")).toBeVisible();
+  await expect(app.getByRole("link", { name: "zz-good-1" })).toBeVisible();
+  await app.getByRole("link", { name: "zz-good-1" }).click();
+  await expect(app).toHaveURL(/report=zz-good-1/);
+});
+
+test("the drift page shows an empty folder", async ({ app }) => {
+  await app.route(/\/drift-reports\?/, (route) => route.fulfill({ json: { records: [], next_cursor: null } }));
+  await app.goto("/certificates/certificate-booking-2.1.0/drift");
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText("No drift report");
 });
