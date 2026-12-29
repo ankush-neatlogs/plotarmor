@@ -94,11 +94,12 @@ def match(facts: Facts) -> Matching:
         call_arguments = facts.calls.get(effect.call_id).arguments if effect.call_id in facts.calls else {}
         tool = facts.tools.get(effect.tool)
         required = set(tool.required_fields) if tool is not None else set(identity or ())
+        optional_unset = effect.tool == "update_ticket"
         lacks = [
             name
             for name in identity or ()
             if effect.fields.get(name) is None
-            and (name in required or name in call_arguments or name in effect.fields)
+            and (name in required or name in call_arguments or name in effect.fields or not optional_unset)
         ]
         if identity is None:
             out.unidentified[effect.id] = f"the identity fields of {effect.tool} in the policy"
@@ -123,9 +124,15 @@ def match(facts: Facts) -> Matching:
     # First use requests whose words fit exactly. A later wildcard request cannot take an effect
     # that an exact request names.
     for request in ordered:
+        identity = run.policy.identity_fields.get(request.tool, ())
         tool = facts.tools.get(request.tool)
         required = set(tool.required_fields) if tool is not None else set(identity)
-        lacks = tuple(name for name in identity if name not in asked[request.id] and name in required)
+        optional_unset = request.tool == "update_ticket"
+        lacks = tuple(
+            name
+            for name in identity
+            if name not in asked[request.id] and (name in required or not optional_unset)
+        )
         equal, _, unknown = index.compare(request.tool, asked[request.id])
         if lacks:
             equal, unknown = 0, equal | unknown
