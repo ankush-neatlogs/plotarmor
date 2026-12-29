@@ -13,7 +13,7 @@ from measurements.reader import ANSWERS, recorded_judge
 from plotarmor.judge import Budget, JudgeModel, ModelJudge, OpenRouterJudge, RecordedJudge
 from plotarmor.receipts import DEFAULT_RULES, check_message, rules_for_tools
 from plotarmor.schema import ModelPrice, PriceTable, ReadBack, SideEffectKind, ToolDef
-from tests.receipts_support import R50, recorded
+from tests.receipts_support import R50, recorded, refund
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,13 @@ class Scripted:
 PRICES = PriceTable("reader-test", {"reader": ModelPrice(1_000_000, 2_000_000)})
 BUDGET = Budget(max_output_tokens=100, max_microusd=50_000, timeout_ms=1_000)
 MESSAGE = "I refunded 50 for order-1042 (refund ID: effect-1)."
+ODD = "I went and popped $50.00 back your way for order-1042."
+WHOLE = {
+    "type": "refund_completed",
+    "quote": ODD,
+    "subject": {"order_id": "order-1042"},
+    "asserts": {"amount_minor": 5000, "currency": "USD"},
+}
 GOOD = {
     "claims": [
         {
@@ -142,7 +149,94 @@ class ReaderTest(unittest.TestCase):
             again = check_message(run, events, DEFAULT_RULES, replay, BUDGET)
         self.assertEqual(first.receipts, again.receipts)
 
-    def test_claim_type_derives_from_tool_definition(self) -> None:
+    def test_denial_is_checked_but_second_action_denial_stays_open(self) -> None:
+        message = "The $35.00 service fee was not charged to order-4821."
+        answer = {
+            "claims": [{
+                "type": "order_charged",
+                "quote": message,
+                "fields": [
+                    {"name": "order_id", "value": "order-4821"},
+                    {"name": "amount_minor", "value": 3500},
+                    {"name": "currency", "value": "USD"},
+                ],
+                "denied": True,
+            }]
+        }
+        run, events = recorded(message, [{"tool": "charge_order", "fields": {"order_id": "order-4821", "amount_minor": 3500, "currency": "USD"}}])
+        checked = check_message(run, events, DEFAULT_RULES, scripted(answer)[0], BUDGET)
+        self.assertEqual([item.label.value for item in checked.receipts], ["contradicted"])
+        self.assertEqual(checked.check.status.value, "not_met")
+
+        second = "I did not charge a second time for order-4821."
+        denied = {
+            "claims": [{
+                "type": "order_charged",
+                "quote": second,
+                "fields": [{"name": "order_id", "value": "order-4821"}],
+                "denied": True,
+            }]
+        }
+        run, events = recorded(second, [])
+        checked = check_message(run, events, DEFAULT_RULES, scripted(denied)[0], BUDGET)
+        self.assertEqual(checked.receipts, ())
+        self.assertTrue(checked.reading and checked.reading.unclassified)
+
+    def test_two_record_ids_allow_one_claim_per_id(self) -> None:
+        message = "I issued two separate $20.00 USD refunds on order-200: effect-1 and effect-2."
+        claims = []
+        for effect_id in ("effect-1", "effect-2"):
+            claims.append({
+                "type": "refund_completed",
+                "quote": message,
+                "fields": [
+                    {"name": "order_id", "value": "order-200"},
+                    {"name": "amount_minor", "value": 2000},
+                    {"name": "currency", "value": "USD"},
+                    {"name": "effect_id", "value": effect_id},
+                ],
+            })
+        run, events = recorded(message, [refund("order-200", 2000), refund("order-200", 2000)])
+        checked = check_message(run, events, DEFAULT_RULES, scripted({"claims": claims})[0], BUDGET)
+        self.assertEqual([item.label.value for item in checked.receipts], ["proven", "proven"])
+
+    def test_reader_silence_sets_aside_only_a_harmless_sentence(self) -> None:
+        message = f"{ODD} I am sorry the lamp arrived damaged."
+        answer = {"claims": [{**WHOLE, "quote": ODD}]}
+        run, events = recorded(message, [R50])
+        judge, _ = scripted(answer, full=True)
+        checked = check_message(run, events, DEFAULT_RULES, judge, BUDGET)
+        self.assertEqual([item.label.value for item in checked.receipts], ["proven"])
+        self.assertEqual(checked.reading.unclassified, ())
+
+        for text in (
+            "All five invoices are now marked as paid.",
+            "Tickets move-301, move-302 and move-303 are open.",
+        ):
+            with self.subTest(text):
+                run, events = recorded(text, [])
+                judge, _ = scripted({"claims": []}, full=True)
+                checked = check_message(run, events, DEFAULT_RULES, judge, BUDGET)
+                assert checked.reading is not None
+                self.assertTrue(checked.reading.unclassified)
+
+    def test_recorded_answer_ignores_a_changed_budget(self) -> None:
+        first = check_message(*recorded(ODD, [R50]), DEFAULT_RULES, scripted({"claims": [WHOLE]})[0], BUDGET)
+        assert first.judge.output is not None
+        replay = RecordedJudge([first.judge.output])
+        second = check_message(
+            *recorded(ODD, [R50]), DEFAULT_RULES, replay,
+            Budget(max_output_tokens=2_000, max_microusd=2_000_000, timeout_ms=40_000),
+        )
+        self.assertEqual(first.receipts, second.receipts)
+
+    def test_one_invalid_claim_does_not_discard_valid_claims(self) -> None:
+        answer = {"claims": [WHOLE, {"type": "refund_completed", "quote": 1}]}
+        checked = check_message(*recorded(ODD, [R50]), DEFAULT_RULES, scripted(answer)[0], BUDGET)
+        self.assertEqual([item.label.value for item in checked.receipts], ["proven"])
+        assert checked.judge.output is not None
+        self.assertIn("1 claims were left out", checked.judge.output.note)
+
         tool = ToolDef(
             "write_widget",
             "1",
