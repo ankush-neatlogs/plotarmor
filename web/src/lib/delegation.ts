@@ -12,6 +12,8 @@ export type DelegationNode = {
   readonly children: readonly string[];
   readonly requests: readonly Request[];
   readonly calls: number | null;
+  readonly call_tools: readonly string[];
+  readonly write_tools: readonly string[];
   readonly writes: number | null;
 };
 
@@ -91,6 +93,8 @@ export function delegationGraph(work: Work, focusRunId: string): DelegationGraph
       children: childrenOf(runId),
       requests: view?.start?.body.context.requests ?? [],
       calls: view ? view.events.filter((event) => event.body.kind === "tool_call").length : null,
+      call_tools: view ? [...new Set(view.events.flatMap((event) => event.body.kind === "tool_call" ? [event.body.tool] : []))] : [],
+      write_tools: actions.map((action) => action.tool),
       writes: view ? actions.length : null,
     });
   }

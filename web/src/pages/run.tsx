@@ -172,8 +172,8 @@ function DelegationCard({ node, current }: { node: DelegationNode; current: stri
         ? <Missing>This agent was started, but its run record is missing.</Missing>
         : <>
             <dl className="delegation-facts">
-              <div><dt>Calls</dt><dd>{node.calls}</dd></div>
-              <div><dt>Writes</dt><dd>{node.writes}</dd></div>
+              <div><dt>Calls</dt><dd>{node.calls} <span className="quiet">{node.call_tools.length ? node.call_tools.map((tool, index) => <span key={tool}>{index > 0 && ", "}<Text>{tool}</Text></span>) : "none"}</span></dd></div>
+              <div><dt>Writes</dt><dd>{node.writes} <span className="quiet">{node.write_tools.length ? node.write_tools.map((tool, index) => <span key={tool}>{index > 0 && ", "}<Text>{tool}</Text></span>) : "none"}</span></dd></div>
             </dl>
             <div className="delegation-asked">
               <h4>Asked to do</h4>

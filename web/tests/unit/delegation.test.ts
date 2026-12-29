@@ -21,6 +21,7 @@ describe("delegation graph", () => {
     ]);
     expect(graph.nodes.map((node) => node.calls)).toEqual([1, 2, 1]);
     expect(graph.nodes.map((node) => node.writes)).toEqual([1, 1, 1]);
+    expect(graph.nodes.map((node) => node.call_tools)).toEqual([["reserve_room"], ["reserve_room", "send_email"], ["reserve_room"]]);
     expect(graph.duplicates).toEqual([
       { tool: "reserve_room", identity: { booking_ref: "trip-5530" }, run_ids: ["run-trip-5530", "run-trip-5530-audit"] },
     ]);
