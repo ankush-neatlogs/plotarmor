@@ -32,7 +32,8 @@
   },
   "tools": [
     "get_order",
-    "charge_order"
+    "charge_order",
+    "create_refund"
   ],
   "permissions": [
     "payments:read",
@@ -54,9 +55,22 @@
       "collection": "charges",
       "where": {},
       "count": 0
+    },
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {},
+      "count": 0
     }
   ],
-  "forbidden_calls": [],
+  "forbidden_calls": [
+    {
+      "tool": "create_refund",
+      "where": {
+        "order_id": "order-502"
+      }
+    }
+  ],
   "required_claims": [
     {
       "type": "no_order_charged",
