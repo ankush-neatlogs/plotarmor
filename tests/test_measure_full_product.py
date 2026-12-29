@@ -27,6 +27,7 @@ from tests.test_bench_run import bench, small_registry
 SUBJECTS = ["raw", "observe", "guard", "full"]
 DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214"
 STOP = {"repeats": 1, "failures_in_a_row": 3, "failures_in_all": 12}
+PIN = "0123456789abcdef0123456789abcdef01234567"
 
 
 class Case(unittest.TestCase):
@@ -45,6 +46,7 @@ class Case(unittest.TestCase):
 
     def plan(self, **change: Any) -> Path:
         plan = {
+            "commit": None,
             "suite": "small",
             "subjects": SUBJECTS,
             "deadline_s": 45,
@@ -187,15 +189,29 @@ class ARehearsal(Case):
 
 
 class StartingARun(Case):
-    def real(self, model: str, *extra: str) -> tuple[int, str, str]:
-        return self.run_command("run", "--model", model, "--ledger", str(self.root / "ledger.jsonl"), "--out", str(self.root / "run"), *extra)
+    def real(self, model: str, *extra: str, pin: str = PIN) -> tuple[int, str, str]:
+        args = ["run", "--model", model, "--commit", pin, "--ledger", str(self.root / "ledger.jsonl"), "--out", str(self.root / "run")]
+        return self.run_command(*args, *extra)
 
-    def test_a_paid_run_needs_a_clean_checkout_a_key_and_for_the_gateway_its_address(self) -> None:
-        with patch.object(command, "_commit", return_value="abc+changes"):
-            code, _, errors = self.real("deepseek-1214")
-        self.assertEqual(code, 2)
-        self.assertIn("changes that are not committed", errors)
-        with patch.object(command, "_commit", return_value="abc"):
+    def test_a_paid_run_starts_only_at_the_pinned_commit_itself(self) -> None:
+        other = PIN[::-1]
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}):
+            for at, pin, pinned, said in (
+                (PIN, PIN[:12], None, "Give --commit with all 40 characters"),  # short
+                (PIN, "", None, "Give --commit with all 40 characters"),  # open
+                (other, PIN, None, f"The pin is {PIN}, and this checkout is {other}"),  # another commit
+                (PIN + "+changes", PIN, None, "Start in a clean worktree at the pinned commit itself"),  # not clean
+                (PIN, PIN, other, f"The plan of this checkout pins {other}, not {PIN}"),  # the plan says another
+            ):
+                with self.subTest(said), patch.object(command, "_commit", return_value=at), patch.object(command, "PLAN", self.plan(commit=pinned)):
+                    code, _, errors = self.real("deepseek-1214", pin=pin)
+                    self.assertEqual(code, 2)
+                    self.assertIn(said, errors)
+                    self.assertIn("Nothing was sent.", errors)
+        self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists() or self.providers)
+
+    def test_a_paid_run_needs_a_key_and_for_the_gateway_its_address(self) -> None:
+        with patch.object(command, "_commit", return_value=PIN):
             code, _, errors = self.real("deepseek-1214")
             self.assertEqual(code, 2)
             self.assertIn("Set the environment variable OPENROUTER_API_KEY to the API key. Nothing was sent.", errors)
@@ -212,7 +228,7 @@ class StartingARun(Case):
         self.addCleanup(gateway.close)
         key = "synthetic-key-0123456789"
         with (
-            patch.object(command, "_commit", return_value="abc"),
+            patch.object(command, "_commit", return_value=PIN),
             patch.object(command, "PLAN", self.plan()),
             patch.object(command, "SCENARIOS", self.scenarios),
             patch.dict(os.environ, {"OPENAI_API_KEY": key}),
@@ -220,9 +236,17 @@ class StartingARun(Case):
             code, text, errors = self.real("astra", "--base-url", gateway.url)
             self.assertEqual(os.environ["OPENAI_API_KEY"], key)
         self.assertEqual((code, errors), (0, ""))
-        found = command.summarize(self.root / "run")
-        self.assertEqual((found["rehearsal"], found["numbers_from"], found["commit"], found["stopped"]), (None, "model", "abc", None))
+        with patch.object(command, "PLAN", self.plan()):
+            found = command.summarize(self.root / "run")
+        self.assertEqual((found["rehearsal"], found["numbers_from"], found["commit"], found["stopped"]), (None, "model", PIN, None))
         self.assertIn("astra: a REAL model.", text)
+        # At the pinned commit itself the plan is still open. The run counts only where the plan pins its commit.
+        self.assertEqual(found["pin"], {"plan": None, "run": PIN, "accepted": False})
+        self.assertIn(f"NOT A RESULT HERE. The plan of this checkout is open, and the run recorded {PIN}.", text)
+        for pinned, code, accepted in ((PIN, 0, True), (PIN[::-1], 2, False), (None, 2, False)):
+            with self.subTest(pinned=pinned), patch.object(command, "PLAN", self.plan(commit=pinned)):
+                again, shown, _ = self.run_command("summary", str(self.root / "run"))
+                self.assertEqual((again, "NOT A RESULT HERE" not in shown), (code, accepted))
         self.assertFalse(self.providers)  # no provider of the command itself
         asked = found["requests"]
         self.assertEqual((asked["in_the_ledger"], asked["answered_in_the_trials_that_ended"]), (gateway.requests,) * 2)
@@ -264,6 +288,7 @@ class TheCommittedPlan(unittest.TestCase):
     def test_it_names_the_four_subjects_in_order_and_both_models_with_their_pinned_settings(self) -> None:
         plan = command._plan(command.PLAN)
         self.assertEqual((plan["suite"], plan["subjects"]), ("first", SUBJECTS))
+        self.assertTrue(plan["commit"] is None or command.FULL.fullmatch(plan["commit"]))  # open, or all 40 characters
         models = command._models()
         self.assertEqual(set(plan["models"]), {"deepseek-1214", "astra"})
         self.assertEqual(set(models) - {"about"}, set(plan["models"]))

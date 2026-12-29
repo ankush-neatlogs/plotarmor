@@ -1,14 +1,18 @@
 """Run PlotArmor's own benchmark on a real model, on all four subjects, under a spending ledger.
 
     python -m measurements.full_product rehearse --model deepseek-1214 --out FOLDER
-    OPENROUTER_API_KEY=... python -m measurements.full_product run --model deepseek-1214 --ledger FILE --out FOLDER
-    OPENAI_API_KEY=... python -m measurements.full_product run --model astra --ledger FILE --out FOLDER \\
+    OPENROUTER_API_KEY=... python -m measurements.full_product run --model deepseek-1214 --commit PIN \\
+        --ledger FILE --out FOLDER
+    OPENAI_API_KEY=... python -m measurements.full_product run --model astra --commit PIN --ledger FILE --out FOLDER \\
         --base-url http://127.0.0.1:18765/v1
     python -m measurements.full_product summary FOLDER
 
 What runs is fixed in `plan.json` beside this file, and docs/full-product-benchmark-plan.md says why: the
 suite, the subjects, and for each model its repeats, its cap, how many trials at a time and when it stops.
-`run` takes nothing of that from the command line, and refuses a checkout with uncommitted changes.
+`run` takes nothing of that from the command line. It starts only in a clean worktree at the pinned commit
+itself, which `--commit` names with all 40 characters, and `summary` counts a run with a model as a result
+only where `plan.json` pins the commit that the run recorded. The pin is filled in by a later commit, in
+which nothing else changes, as in docs/second-shield-runs.md.
 
 The benchmark is `plotarmor bench`, started without any key. It reaches a model only through a relay of
 this process, which asks the list of allowed models and the ledger before each request. `rehearse` is
@@ -24,6 +28,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -49,6 +54,7 @@ WORD = "PLOTARMOR_BENCH_RELAY_WORD"  # the benchmark's key, which is worth nothi
 MAX_STEPS = 12  # model requests in one trial at most, fixed in plotarmor.bench.live
 MOST_AT_A_TIME = 4  # more trials of a model at a time make a provider fail more often, and each failure is charged
 SUMMARY = "full-product.json"
+FULL = re.compile(r"[0-9a-f]{40}")
 
 
 class Watch:
@@ -81,6 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     names = [name for name in _models() if name != "about"]
     real = commands.add_parser("run", help="a run that costs money")
     real.add_argument("--model", required=True, choices=names)
+    real.add_argument("--commit", required=True, metavar="PIN", help="the pinned commit, all 40 characters. The checkout must be at it")
     real.add_argument("--ledger", type=Path, required=True, help="what was spent. Every run of this model on it shares the cap")
     real.add_argument("--out", type=Path, required=True, help="a new or empty folder")
     real.add_argument("--base-url", help="for astra: the address of the gateway that speaks the Responses API")
@@ -96,8 +103,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "summary":
-            print(_text(summarize(args.out)))
-            return 0
+            found = summarize(args.out)
+            print(_text(found))
+            return 0 if found["rehearsal"] or found["pin"]["accepted"] else 2
         return start(args)
     except (Refused, RegistryError) as error:
         print(f"full-product: {error}", file=sys.stderr)
@@ -114,6 +122,16 @@ def start(args: argparse.Namespace) -> int:
     spec, mine = _models()[args.model], plan["models"].get(args.model)
     if mine is None:
         raise Refused(f"The plan has no cap for {args.model}. Nothing was sent.")
+    commit = _commit()
+    if not rehearsal:
+        if not FULL.fullmatch(args.commit):
+            raise Refused("Give --commit with all 40 characters of the pinned commit. Nothing was sent.")
+        if plan["commit"] not in (None, args.commit):
+            raise Refused(f"The plan of this checkout pins {plan['commit']}, not {args.commit}. Nothing was sent.")
+        if commit != args.commit:
+            raise Refused(
+                f"The pin is {args.commit}, and this checkout is {commit}. Start in a clean worktree at the pinned commit itself. Nothing was sent."
+            )
     scenarios = args.scenarios if rehearsal else SCENARIOS
     entries = Registry(scenarios).suite(plan["suite"])
     if not entries:
@@ -124,10 +142,7 @@ def start(args: argparse.Namespace) -> int:
             openrouter.check(address, asked, output_limit=spec["max_output"])
         except openrouter.NotAllowed as error:
             raise Refused(f"{error}. Nothing was sent.") from None
-    commit = _commit()
     if not rehearsal:
-        if commit.endswith("+changes"):
-            raise Refused("This checkout has changes that are not committed. Commit them, so that the run can be made again.")
         key = "OPENROUTER_API_KEY" if spec["route"] == "openrouter" else "OPENAI_API_KEY"
         if not os.environ.get(key, "").strip():
             raise Refused(f"Set the environment variable {key} to the API key. Nothing was sent.")
@@ -268,6 +283,7 @@ def summarize(out: Path) -> dict[str, Any]:
         "model": run["model"],
         "rehearsal": run["rehearsal"],
         "commit": run["commit"],
+        "pin": _pin(run),
         "numbers_from": manifest["numbers_from"],
         "stopped": run["relay"]["stopped"] or manifest["stopped"],
         "trials": {"planned": run["trials_planned"], "started": len(every), "ran_again": len(every) - len(records)},
@@ -320,6 +336,13 @@ def _against_raw(records: Sequence[Mapping[str, Any]], subject: str) -> dict[str
                 "method": interval.method,
             }
     return found
+
+
+def _pin(run: Mapping[str, Any]) -> dict[str, Any]:
+    """Whether the plan of this checkout pins the commit that the run recorded. Only then is a run with a
+    model a result. An open plan pins nothing."""
+    pinned = _plan(PLAN)["commit"]
+    return {"plan": pinned, "run": run["commit"], "accepted": pinned is not None and pinned == run["commit"]}
 
 
 def _done_but_for_limits(record: Mapping[str, Any]) -> bool:
@@ -392,6 +415,10 @@ def _text(found: Mapping[str, Any]) -> str:
     ]
     if found["stopped"]:
         lines += ["", f"STOPPED, and what ran is not a result. {found['stopped']}"]
+    if not found["rehearsal"] and not found["pin"]["accepted"]:
+        pinned = found["pin"]["plan"]
+        why = "The plan of this checkout is open" if pinned is None else f"The plan of this checkout pins {pinned}"
+        lines += ["", f"NOT A RESULT HERE. {why}, and the run recorded {found['pin']['run']}. Count it from a checkout whose plan pins that commit."]
     return "\n".join(lines)
 
 
@@ -407,7 +434,8 @@ def _plan(path: Path) -> dict[str, Any]:
         plan = budget_object(path.read_text(encoding="utf-8"))
         subjects, models = plan["subjects"], plan["models"].values()
         ok = (
-            isinstance(plan["suite"], str)
+            (plan["commit"] is None or (isinstance(plan["commit"], str) and FULL.fullmatch(plan["commit"]) is not None))
+            and isinstance(plan["suite"], str)
             and isinstance(subjects, list)
             and all(type(plan[name]) is int and plan[name] >= 1 for name in ("deadline_s", "model_timeout_s"))
             and all(type(m[name]) is int and m[name] >= 1 for m in models for name in ("repeats", "jobs", "failures_in_a_row", "failures_in_all"))
@@ -416,7 +444,10 @@ def _plan(path: Path) -> dict[str, Any]:
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise Refused(f"{path} is not a plan: {type(error).__name__}: {error}") from None
     if not ok:
-        raise Refused(f"{path} is not a plan: a number is missing or out of range. At most {MOST_AT_A_TIME} trials run at a time.")
+        raise Refused(
+            f"{path} is not a plan: a number is missing or out of range, or `commit` is neither null nor all 40 characters. "
+            f"At most {MOST_AT_A_TIME} trials run at a time."
+        )
     return plan
 
 
