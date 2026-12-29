@@ -143,7 +143,7 @@ class SqliteActionStore:
             if stored is None or rules.has_moved_on(stored, record):
                 return None
             rules.check_may_run_again(stored)
-            again = rules.tried_again(record, rules.on_store_clock(attempt, now_ms, self._now(connection)))
+            again = rules.tried_again(stored, rules.on_store_clock(attempt, now_ms, self._now(connection)))
             self._save(connection, again, target_key)
             return again
 
@@ -164,25 +164,26 @@ class SqliteActionStore:
         rules.check_open(record)
         with self._transaction() as connection:
             now = self._now(connection)
-            settles = record.attempt.settles_at_ms
+            stored, target_key = self._stored(connection, record)
+            if stored is None or rules.has_moved_on(stored, record):
+                return False
+            settles = stored.attempt.settles_at_ms
             if settles_at_ms is not None:
                 settles = max(settles, rules.moved(settles_at_ms, now_ms, now))
+            effective_job = stored.job if stored.job is not None else job
             ended = replace(
-                record,
+                stored,
                 state=state,
-                attempt=replace(record.attempt, settles_at_ms=settles),
+                attempt=replace(stored.attempt, settles_at_ms=settles),
                 effect_id=effect_id,
                 extra_effect_ids=extra_effect_ids,
                 result=result,
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
-                job=job or record.job,
+                job=effective_job,
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
-            stored, target_key = self._stored(connection, record)
-            if stored is None or rules.has_moved_on(stored, record):
-                return False
             if state is ActionState.FAILED and settlement is None:
                 rules.check_may_run_again(stored)
             holders = self._read(
@@ -190,8 +191,8 @@ class SqliteActionStore:
                 f"{_TARGET} AND effect_id = ?",
                 (record.org_id, record.project_id, target_key, effect_id),
             )
-            if job is not None:
-                ended = self._mark_shared(connection, ended, job)
+            if effective_job is not None:
+                ended = self._mark_shared(connection, ended, effective_job)
             slots = rules.give_effect(ended, holders)
             for slot in slots:
                 self._save(connection, slot, target_key)
