@@ -42,6 +42,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _assess(args)
         if args.command in ("chaosbench", "stability", "receipts"):
             return _claim(args)
+        if args.command == "verify":
+            return _verify(args)
         if args.command == "show":
             return _show(args.dir, args.port, sys.stdout)
     except _InputError as exc:
@@ -171,6 +173,17 @@ def _parser() -> argparse.ArgumentParser:
             "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
         )
         claim.add_argument("--json", action="store_true", help="print the selected claim report as JSON")
+    verify = commands.add_parser(
+        "verify",
+        help="verify a signed certificate in a directory that you own",
+        description="Check one signed certificate with the keys and records in one directory. It is for the "
+        "owner of that directory: whoever can change the certificate can also change its keys.json. For a "
+        "certificate from somebody else, get their keys from them and use verify in the certificate API.",
+        epilog="Exit codes: 0 for valid and not_certified, 1 for another answer, 2 when the certificate was "
+        "not found or could not be checked.",
+    )
+    verify.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` filled")
+    verify.add_argument("certificate_id", metavar="CERTIFICATE_ID", help="the id of the certificate to verify")
 
     show = commands.add_parser("show", help="show the records of an assessment as web pages")
     show.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` filled")
@@ -327,6 +340,34 @@ def _claim(args: argparse.Namespace) -> int:
     except Exception as exc:
         detail = " ".join(f"{type(exc).__name__}: {exc}".split())
         raise _InputError(f"{args.command}: internal error, nothing is decided: {detail}") from exc
+
+
+def _verify(args: argparse.Namespace) -> int:
+    from plotarmor.cli import assess
+    from plotarmor.schema import VerificationState
+
+    if not Path(args.dir).is_dir():
+        raise _InputError(
+            f"verify: {args.dir}: no such directory. Give the directory that `plotarmor assess --dir DIR` filled"
+        )
+    try:
+        answer = assess.verify(args.dir, args.certificate_id)
+    except OSError as exc:
+        raise _InputError(f"verify: {exc.filename or args.dir}: {exc.strerror or exc}") from exc
+    except ContractError as exc:
+        raise _InputError(f"verify: {exc}") from exc
+    except Exception as exc:
+        # A traceback would exit with 1, which says that the certificate was checked and is not valid.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"verify: internal error, the certificate was not checked: {detail}") from exc
+    if answer is None:
+        raise _InputError(
+            f"verify: {args.dir}: there is no certificate {args.certificate_id}. Check the directory and the id"
+        )
+    if answer.state is VerificationState.NOT_CHECKED:
+        raise _InputError(f"verify: {answer.state.value}: {answer.reason}")
+    print(f"{answer.state.value}: {answer.reason}")
+    return 0 if answer.usable else 1
 
 
 _NO_PAGES = "the web pages are not built yet. Run once: cd web && npm ci && npm run build"

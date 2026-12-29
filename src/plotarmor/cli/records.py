@@ -57,6 +57,15 @@ class DirectoryRecords:
             return None
         return found
 
+    def get_strict(self, org_id: str, project_id: str, kind: Any, id: str) -> Any:
+        """Only an absent file can mean there is no revocation."""
+        found = _read(self._path(kind, id), kind, strict=True)
+        if found is not None:
+            check_scope(org_id, project_id, found)
+            if id_of(found) != id:
+                raise ContractError("record", "the stored record has a different identity")
+        return found
+
     def has_file(self, kind: Any, id: str) -> bool:
         return self._path(kind, id).exists()
 
@@ -110,10 +119,14 @@ class DirectoryEvents:
         return self.directory / "events" / f"{hashlib.sha256(run_id.encode()).hexdigest()[:40]}.jsonl"
 
 
-def _read(path: Path, kind: Any) -> Any:
+def _read(path: Path, kind: Any, *, strict: bool = False) -> Any:
     try:
         return kind.from_dict(loads(path.read_bytes()))
-    except (FileNotFoundError, ContractError):
+    except FileNotFoundError:
+        return None
+    except ContractError:
+        if strict:
+            raise
         return None
 
 
