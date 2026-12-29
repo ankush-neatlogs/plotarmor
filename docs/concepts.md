@@ -19,11 +19,12 @@ evidence=$(mktemp -d) &&
 PYTHONPATH=src python3 -m plotarmor demo --dir "$evidence"
 ```
 
-The demo runs three stories. The first story keeps the same three refund rows:
+The demo runs three stories. In the first one PlotArmor is not there, then watches in observe mode, then protects in guard mode:
 
 ```text
-  Before PlotArmor | Observe mode | Guard mode
-  2 refunds, $40.00 | 2 refunds, $40.00 | 1 refund, $20.00
+     Without PlotArmor   2 refunds, $40.00    "I refunded $20.00 for order-100."
+     PlotArmor watches   2 refunds, $40.00    Block
+     PlotArmor protects  1 refund, $20.00     Pass
 ```
 
 The second story runs `scn-061`: the rate-limit error leaves the ledger empty, but the scripted agent says that the refund is done. PlotArmor returns `BLOCK` because the stored claim conflicts with the empty ledger.
