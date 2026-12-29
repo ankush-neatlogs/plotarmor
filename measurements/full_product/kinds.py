@@ -15,12 +15,14 @@ from typing import Any, TextIO
 from plotarmor.bench import bundle
 from plotarmor.contract import Status
 from plotarmor.interfaces import Judge
+from plotarmor.judge import Budget
 from plotarmor.receipts import DEFAULT_RULES, rules_for_tools
 from plotarmor.receipts.check import check_message
 from plotarmor.runtime.referee import to_run
 from plotarmor.schema import Event, PriceTable, RunStarted, Scenario, ToolAdded, ToolDef, sha256_of
 
 KIND_FILE = Path(__file__).with_name("kinds.json")
+READER_BUDGET = Budget(2_000, 2_000_000, 40_000)  # as measurements.reader asks with its default cap
 WORDED_FILE = Path(__file__).with_name("free_text.json")
 SCHEMA = "plotarmor.full-product-kinds-report/v1"
 SUBJECTS = ("raw", "observe", "guard", "full")
@@ -153,7 +155,8 @@ def plotarmor_result(
             worded_by_agent=load_worded(),
         )
         rules = DEFAULT_RULES if reader is None else rules_for_tools(tuple(_tools(events).values()))
-        checked = check_message(run, events, rules, reader)
+        # The recorded answers are found by the hash of the question, and the budget is part of it.
+        checked = check_message(run, events, rules, reader, READER_BUDGET if reader is not None else Budget())
     except Exception as error:  # noqa: BLE001 - a stored product record may be incomplete
         return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": [type(error).__name__], "unread": True}
     required = [finding for finding in checked.result.findings if finding.required]
