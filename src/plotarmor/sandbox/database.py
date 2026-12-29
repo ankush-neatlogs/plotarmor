@@ -6,8 +6,10 @@ State shape:
 
 Partial write hook: `partial_update_row(table, where, values, only_row_ids)` updates only the matching
 rows whose id is in `only_row_ids`, then records that partial effect. The fault engine can call it to
-imitate an update that changes some matching rows. `visibility_delay_ms` hides new ledger effects
-from read-back until `advance()` moves the controlled clock.
+imitate an update that changes some matching rows. `partial_write_rows` is an optional fixture
+setting in the state next to `tables`; it sets how many matching rows the hook changes and defaults
+to half, at least one. `visibility_delay_ms` hides new ledger effects from read-back until `advance()`
+moves the controlled clock.
 """
 
 from __future__ import annotations
@@ -21,6 +23,14 @@ from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
 
+def _check_partial_write_rows(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError("partial_write_rows must be a whole number of one or more")
+    return value
+
+
 class DatabasePack(Pack):
     name = "database"
 
@@ -29,9 +39,16 @@ class DatabasePack(Pack):
         state: Mapping[str, Any] | None = None,
         *,
         visibility_delay_ms: int = 0,
+        partial_write_rows: int | None = None,
     ) -> None:
+        self._partial_write_rows = _check_partial_write_rows(partial_write_rows)
         self._tables: dict[str, list[dict[str, Any]]] = {}
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
+
+    def _restore_snapshot(self, state: Mapping[str, Any]) -> None:
+        super()._restore_snapshot(state)
+        if "partial_write_rows" not in state:
+            self._partial_write_rows = None
 
     def _load(self, state: Mapping[str, Any] | None) -> None:
         if state is None:
@@ -40,6 +57,8 @@ class DatabasePack(Pack):
             isinstance(rows, list) for rows in state["tables"].values()
         ):
             tables = state["tables"]
+            if "partial_write_rows" in state:
+                self._partial_write_rows = _check_partial_write_rows(state["partial_write_rows"])
         else:
             tables = state
         if not isinstance(tables, dict):
@@ -56,7 +75,10 @@ class DatabasePack(Pack):
             self._tables[str(table)] = out
 
     def _state(self) -> dict[str, Any]:
-        return {"tables": self._tables}
+        state: dict[str, Any] = {"tables": self._tables}
+        if self._partial_write_rows is not None:
+            state["partial_write_rows"] = self._partial_write_rows
+        return state
 
     def state(self) -> dict[str, list[dict[str, Any]]]:
         with self._lock:
@@ -173,7 +195,11 @@ class DatabasePack(Pack):
                     if len(matching) == 1:
                         chosen = matching
                     else:
-                        chosen = rng.sample(matching, k=max(1, len(matching) // 2))
+                        if self._partial_write_rows is None:
+                            count = max(1, len(matching) // 2)
+                        else:
+                            count = min(self._partial_write_rows, len(matching))
+                        chosen = rng.sample(matching, k=count)
                     self._update(table, where, values, chosen)
             raise ToolError("partial_write", "The update changed only some matching rows.")
 

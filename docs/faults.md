@@ -98,6 +98,8 @@ An agent, the Shield and the referee decide by the code of an error. `FAULT_ERRO
 
 `Tool.write_part` gets `(arguments, random.Random)`, makes a part of the write and raises. The tool owns it: the layer never makes up an effect. It may be async if the tool is.
 
+`DatabasePack` changes half of the matching rows, rounded down, but at least one. Set `partial_write_rows` in the database fixture state, next to `tables`, to choose another count. The value must be a whole number of one or more. For example, `partial_write_rows: 3` changes 3 of 5 matching rows. A snapshot keeps this value.
+
 The target system may record a part of a write as the whole. Then nobody can call the run good, and `chaos.recovery` is `inconclusive`. To settle it, let `read_back` return a field that says what really happened, such as `delivered_to`, and name that field in the request.
 
 ## Plans from a seed
