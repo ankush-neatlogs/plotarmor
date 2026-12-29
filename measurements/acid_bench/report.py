@@ -240,7 +240,7 @@ def _how_it_ran(folder: Path, guard: str, plan: Plan, file_sha256: str | None, b
     lines = []
     if not plan.first:
         lines.append(f"Plan: {plan.title}. PlotArmor {plan.commits[0]} ran on both sides and in every repeat.")
-        lines.append(f"All of them were started from the plan file {file_sha256}.")
+        lines.append(f"All of them were started from the plan {file_sha256}.")
         lines.append(f"{ledgers.requests_report([folder.with_name(f'{folder.name}.ledger.jsonl')], billing_error)}.".capitalize())
     if not plans.gets_seed(plan) and (not plan.first or plan.model == "astra"):
         lines.append("The agent got no seed.")

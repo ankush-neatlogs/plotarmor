@@ -299,12 +299,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         ours = [
             p for p in plans.read(content) if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
         ]
-        same = plans.immutable_content(content) == plans.immutable_content(plans.FILE.read_bytes())
+        here = {(p.benchmark, p.model, p.shield): p.plan_sha256 for p in plans.load()}
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"cannot read the plan in {args.plans}: {error}")
     if not ours:
         parser.error(f"no plan for {args.model} on {args.benchmark} with the second Shield")
     (plan,) = ours
+    same = here.get((plan.benchmark, plan.model, plan.shield)) == plan.plan_sha256
     product = checkout.product(ROOT, "start")
     refused = _why_not(plan, product, same)
     with tempfile.TemporaryDirectory() as made:
@@ -312,7 +313,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.write_text(json.dumps({"models": [plan.own.get("config")]}), encoding="utf-8")
         work = sides(plan, args.ext.resolve(), config, args.trial)
         about = f"{plan.benchmark}, {plan.title}, PlotArmor {product['commit']}{', trial' if args.trial else ''}"
-        sha256 = plans.content_sha256(content)
+        sha256 = plan.plan_sha256
         if args.show:
             print(f"SHOW ONLY, nothing is started. {about}")
             if refused:
@@ -323,7 +324,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if refused:
             parser.error(f"{refused} Nothing was started.")
-        print(f"{about}, plan file {sha256}", flush=True)
+        print(f"{about}, plan {sha256}", flush=True)
         if missing := sorted({key for c in (*work.raw, *work.guard) for key in c.keys.values()} - os.environ.keys()):
             parser.error(f"set {' and '.join(missing)}")
         signal.signal(signal.SIGTERM, _interrupt)

@@ -84,7 +84,7 @@ def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
     lines = []
     if chosen.pinned:
         lines.append(f"plan: {chosen.pinned.title}. PlotArmor {chosen.guard_commit} started both sides")
-        lines.append(f"both sides were started from the plan file {file_sha256}")
+        lines.append(f"both sides were started from the plan {file_sha256}")
         ledger_dir = folders[0].resolve().parents[1] / "ledgers"
         for name in chosen.pinned.own["caps_usd"]:
             ledger = ledger_dir / f"{name}.jsonl"

@@ -14,7 +14,12 @@ from measurements import plans
 
 SHIELD = "7" * 40
 TREES = {"src/plotarmor/shield": SHIELD, "src/plotarmor/runtime": "8" * 40, "src/plotarmor": "9" * 40}
-STARTED = {"trees": TREES, "plan_sha256": plans.content_sha256(plans.FILE.read_bytes())}  # what a run notes beside its commit and its side
+
+
+def noted(benchmark: str, model: str) -> dict[str, Any]:
+    """What a run on the second Shield notes beside its commit and its side."""
+    (plan,) = [p for p in plans.load() if (p.benchmark, p.model, p.shield) == (benchmark, model, "second")]
+    return {"trees": TREES, "plan_sha256": plan.plan_sha256}
 
 
 def reconciled_ledger(path: Path, *, rows: list[dict[str, Any]] | None = None) -> None:

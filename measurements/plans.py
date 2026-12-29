@@ -36,7 +36,7 @@ class Plan:
     own: Mapping[str, Any]  # the rest of this plan
     stop_at: datetime | None = None  # nothing runs after this
     shield_tree: str | None = None  # the git tree of src/plotarmor/shield at the pinned commit
-    plan_sha256: str = ""  # hash of the plan content that does not change when the final Shield pin is added
+    plan_sha256: str = ""  # of all that the file says about this plan, without the pin
 
     @property
     def first(self) -> bool:
@@ -58,7 +58,6 @@ def load() -> tuple[Plan, ...]:
 
 def read(content: bytes) -> tuple[Plan, ...]:
     data = json.loads(content, object_pairs_hook=_once)
-    plan_sha256 = _hash_data(data)
     plans = []
     for given in data["plans"]:
         shield = data["shields"][given["shield"]]
@@ -80,7 +79,7 @@ def read(content: bytes) -> tuple[Plan, ...]:
                 given,
                 datetime.fromisoformat(shield["stop_at"]) if "stop_at" in shield else None,
                 tree,
-                plan_sha256,
+                _sha256(data, given),
             )
         )
     taken = [(plan.benchmark, plan.model, commit) for plan in plans for commit in plan.commits]
@@ -106,12 +105,12 @@ def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
 
 
 def check_start(plan: Plan, *records: Mapping[str, Any]) -> str:
-    """What each side noted when it started: the PlotArmor of the plan, with its Shield, and one and the same
-    plan file. Returns the hash of that file."""
+    """What each side noted when it started: the PlotArmor of the plan, with its Shield, and the hash of the
+    plan, which it returns. Another plan may join the file later, so the hash is not that of the file."""
     if not plan.commits or (not plan.first and not plan.shield_tree):
         raise NoPlan("the plan is open: it has no complete PlotArmor and Shield pin")
     if not HASH.fullmatch(plan.plan_sha256) or plan.plan_sha256 == "0" * 64:
-        raise NoPlan("the plan has no valid immutable-content hash")
+        raise NoPlan("the plan has no valid hash")
     for record in records:
         shield = record["trees"]["src/plotarmor/shield"]
         if record["commit"] not in plan.commits or (not plan.first and shield != plan.shield_tree):
@@ -123,36 +122,16 @@ def check_start(plan: Plan, *records: Mapping[str, Any]) -> str:
     if not hashes or any(not isinstance(value, str) or not HASH.fullmatch(value) or value == "0" * 64 for value in hashes):
         raise ValueError("the sides were not all started from one valid plan hash")
     if len(set(hashes)) != 1 or hashes[0] != plan.plan_sha256:
-        raise ValueError("the sides were not all started from this immutable plan content")
+        raise ValueError("the sides were not all started from this plan as it stands in the file now")
     return hashes[0]
 
 
-def immutable_content(content: bytes) -> bytes:
-    """Return canonical plan content after removing the final Shield pin."""
-    return _canonical(json.loads(content, object_pairs_hook=_once))
-
-
-def content_sha256(content: bytes) -> str:
-    """Hash the canonical plan content that remains fixed when the final Shield pin changes."""
-    return hashlib.sha256(immutable_content(content)).hexdigest()
-
-
-def _hash_data(data: Any) -> str:
-    return hashlib.sha256(_canonical(data)).hexdigest()
-
-
-def _canonical(data: Any) -> bytes:
-    copied = dict(data)
-    shields = copied.get("shields")
-    if isinstance(shields, dict):
-        copied["shields"] = shields = dict(shields)
-        second = shields.get("second")
-        if isinstance(second, dict):
-            second = dict(second)
-            for field in _PIN_FIELDS:
-                second.pop(field, None)
-            shields["second"] = second
-    return json.dumps(copied, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+def _sha256(data: Mapping[str, Any], given: Mapping[str, Any]) -> str:
+    """Of what this plan rests on: its own row, its model, its benchmark and its Shield. The pin is filled in
+    later, so it does not count."""
+    shield = {name: value for name, value in data["shields"][given["shield"]].items() if name not in _PIN_FIELDS}
+    about = [given, data["models"][given["model"]], data["benchmarks"][given["benchmark"]], shield]
+    return hashlib.sha256(json.dumps(about, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def gets_seed(plan: Plan) -> bool:

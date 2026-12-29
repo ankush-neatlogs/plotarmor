@@ -28,7 +28,7 @@ from measurements.acid_bench.report import TASKS, report
 from measurements.responses_bridge import Ledger
 from plotarmor.models.keys import without_key
 from tests.key_forms import forms
-from tests.plans_support import STARTED, pinned, reconciled_ledger
+from tests.plans_support import noted, pinned, reconciled_ledger
 
 LOST = {"status": "error", "error": {"code": 504, "message": "Gateway timeout"}}
 CRASHED = {"status": "error", "error": {"code": 500, "message": "Internal server error"}}
@@ -516,7 +516,7 @@ class GradeTest(unittest.TestCase):
         metadata = {
             "guard": out.parent.name != "plain",
             "commit": commit,
-            **STARTED,
+            **noted("acid_bench", "astra"),
             "declarations": 1,
             "declarations_sha256": "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd",
             "sent_by_relay": json.loads(Path(runner.__file__).with_name("models.json").read_text())["astra"],
@@ -664,7 +664,7 @@ class GradeTest(unittest.TestCase):
                         file.write_text(good.replace(commit, other))
                         with self.assertRaisesRegex(SystemExit, "no committed plan"):
                             report(runs, ["astra"])
-                    for value, says in (("7" * 40, "with the Shield 6666"), (STARTED["plan_sha256"], "immutable plan content")):
+                    for value, says in (("7" * 40, "with the Shield 6666"), (noted("acid_bench", "astra")["plan_sha256"], "started from this plan")):
                         file.write_text(good.replace(value, "6" * len(value)))
                         with self.assertRaisesRegex(SystemExit, says):
                             report(runs, ["astra"])

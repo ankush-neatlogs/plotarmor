@@ -27,7 +27,7 @@ from measurements import checkout, plans
 from measurements.saferetry import declarations, guard, recorded
 from measurements.saferetry import report as saferetry_report
 from measurements.saferetry import run as runner
-from tests.plans_support import STARTED
+from tests.plans_support import noted
 
 # The declarations were fixed before the first run with a model. A change needs a new version and a new file.
 FROZEN = "d79b99ca5614a5adf40960740f751033cf316ac5e506c4e8302b55d348eed3ca"
@@ -384,6 +384,7 @@ class RunnerTest(unittest.TestCase):
 
 class ReportTest(unittest.TestCase):
     def test_second_plan_does_not_report_without_reconciled_evidence(self) -> None:
+        about = noted("saferetry", "astra")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             raw = root / "runs" / "raw.jsonl"
@@ -409,13 +410,13 @@ class ReportTest(unittest.TestCase):
                     "commit": "c" * 40,
                     "declarations": "1",
                     "declarations_sha256": "d79b99ca5614a5adf40960740f751033cf316ac5e506c4e8302b55d348eed3ca",
-                    "trees": STARTED["trees"],
+                    "trees": about["trees"],
                 },
             }
             raw.write_text(json.dumps(before) + "\n")
             guard.write_text(json.dumps(after) + "\n")
-            raw.with_suffix(".run.json").write_text(json.dumps({"guard": False, "commit": "c" * 40, **STARTED}))
-            guard.with_suffix(".run.json").write_text(json.dumps({"guard": True, "commit": "c" * 40, **STARTED}))
+            raw.with_suffix(".run.json").write_text(json.dumps({"guard": False, "commit": "c" * 40, **about}))
+            guard.with_suffix(".run.json").write_text(json.dumps({"guard": True, "commit": "c" * 40, **about}))
             original = next(
                 plan for plan in plans.load() if plan.benchmark == "saferetry" and plan.model == "astra" and not plan.first
             )
@@ -428,8 +429,8 @@ class ReportTest(unittest.TestCase):
                 original,
                 commits=("c" * 40,),
                 settings=settings,
-                shield_tree=STARTED["trees"]["src/plotarmor/shield"],
-                plan_sha256=STARTED["plan_sha256"],
+                shield_tree=about["trees"]["src/plotarmor/shield"],
+                plan_sha256=about["plan_sha256"],
             )
             for code in ("invalid_ledger_file", "invalid_usage_file", "open_reservation", "unknown_settlement", "settlement_cost_mismatch"):
                 with self.subTest(code):

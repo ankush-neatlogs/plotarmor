@@ -26,7 +26,7 @@ from measurements.tau2 import declarations, declarations_2, gate, guard, report,
 from plotarmor.models.keys import without_key
 from plotarmor.shield import sqlite as store_module
 from tests.key_forms import forms
-from tests.plans_support import STARTED, pinned, reconciled_ledger
+from tests.plans_support import noted, pinned, reconciled_ledger
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 QWEN, DEEPSEEK, ASTRA = "qwen/qwen3.8-flash", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
@@ -492,7 +492,7 @@ class ReportTest(unittest.TestCase):
                 rewards = dict.fromkeys(ids, [1.0] * 4)
                 name = f"{domain}-{side}"
                 run_ = self.run_of(simulation_root, name, rewards, record=side == "guard", domain=domain, guard_commit=commit)
-                note = {"commit": commit, "guard": side == "guard", **STARTED}
+                note = {"commit": commit, "guard": side == "guard", **noted("tau2", "deepseek-1214")}
                 (run_ / report.STARTED).write_text(json.dumps(note))
                 folders.append(run_)
         reconciled_ledger(simulation_root.parent / "ledgers" / "deepseek-1214.jsonl")
@@ -507,7 +507,7 @@ class ReportTest(unittest.TestCase):
             with pinned(commit):
                 said = report.compare(folders)
                 self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {commit} started both sides", said)
-                self.assertIn(f"both sides were started from the plan file {STARTED['plan_sha256']}", said)
+                self.assertIn(f"both sides were started from the plan {noted('tau2', 'deepseek-1214')['plan_sha256']}", said)
                 self.assertIn("356 conversations of 89 tasks", said)
                 self.assertNotIn("no seed", said)
             with pinned("6" * 40):

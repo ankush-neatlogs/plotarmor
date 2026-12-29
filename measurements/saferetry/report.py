@@ -47,7 +47,7 @@ def compare(raw: Path, guard: Path) -> str:
     )
     lines = [f"plan: {plan.title}. PlotArmor {', '.join(plan.commits)}"]
     if file_sha256:
-        lines.append(f"both sides were started from the plan file {file_sha256}")
+        lines.append(f"both sides were started from the plan {file_sha256}")
         folder = raw.resolve().parent
         lines.append(ledgers.requests_report([folder.with_name(f"{folder.name}.ledger.jsonl")], billing_error))
     if plan.model == "astra":
