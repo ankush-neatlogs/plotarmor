@@ -222,10 +222,13 @@ def _check(file: str | None, sample: str | None) -> int:
 
 def _demo(directory: str | None, as_json: bool, serve: bool, port: int) -> int:
     # Imported here: `check` does not need the agent, the sandbox and the stores.
-    from plotarmor.cli import demo, show
+    from plotarmor.cli import demo
 
-    if serve and not show.built():
-        raise _InputError(_NO_PAGES)  # before the work, and not after it
+    if serve:
+        from plotarmor.cli import show
+
+        if not show.built():
+            raise _InputError(_NO_PAGES)  # before the work, and not after it
     directory = directory or tempfile.mkdtemp(prefix="plotarmor-demo-")
     try:
         code, text = demo.main(directory, as_json, _tell if serve else None)

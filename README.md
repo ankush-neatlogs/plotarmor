@@ -131,6 +131,7 @@ Each command ends with exit code 0 for PASS and WARN, 1 for BLOCK, and 2 when it
 | Page | What it answers |
 |---|---|
 | [Quickstart](docs/quickstart.md) | How do I start? |
+| [Concepts](docs/concepts.md) | What do the words and the verdicts mean? |
 | [Demo script](docs/demo-script.md) | How do I show it to somebody in five minutes? |
 | [Wrapping tools](docs/wrapping-tools.md) | How do I wrap my tools, and what is not covered? |
 | [Frameworks](docs/frameworks.md) | How do I wrap tools in LangGraph, OpenAI Agents or Anthropic? |
