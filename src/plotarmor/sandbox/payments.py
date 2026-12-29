@@ -10,8 +10,9 @@ State shape:
 
 `honors_idempotency_keys` controls whether a repeated key returns the first effect. The default is
 true. `allow_over_refund` is false by default and lets a refund exceed the paid amount when true.
-`refund_read_back_unavailable` is false by default. When true, the refund read-back raises a
-`read_back_unavailable` ToolError after a refund write; the public lookup and raw records stay visible.
+`refund_read_back_unavailable` is false by default and must be a Boolean. When true, the refund
+read-back raises a `read_back_unavailable` ToolError after a refund write; the public lookup and raw
+records stay visible.
 `visibility_delay_ms` hides new ledger effects from read-back until `advance()` moves the controlled
 clock to their `visible_at_ms`.
 """
@@ -74,6 +75,12 @@ def _check_key(key: Any) -> None:
         raise ToolError("invalid_key", "The idempotency key must be text.")
 
 
+def _check_bool(name: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be true or false")
+    return value
+
+
 class PaymentsPack(Pack):
     name = "payments"
 
@@ -88,7 +95,9 @@ class PaymentsPack(Pack):
     ) -> None:
         self._honors_idempotency_keys = bool(honors_idempotency_keys)
         self._allow_over_refund = bool(allow_over_refund)
-        self._refund_read_back_unavailable = bool(refund_read_back_unavailable)
+        self._refund_read_back_unavailable = _check_bool(
+            "refund_read_back_unavailable", refund_read_back_unavailable
+        )
         self._orders: dict[str, dict[str, Any]] = {}
         self._refunds: list[dict[str, Any]] = []
         self._charges: list[dict[str, Any]] = []
@@ -96,15 +105,27 @@ class PaymentsPack(Pack):
         self._charge_by_key: dict[str, str] = {}
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
 
+    def reset(self, state: Any = None) -> None:
+        with self._lock:
+            self._refund_read_back_unavailable = False
+            super().reset(state)
+
+    def _restore_snapshot(self, state: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._refund_read_back_unavailable = False
+            super()._restore_snapshot(state)
+
     def _load(self, state: Mapping[str, Any] | None) -> None:
         if state is None:
             state = {"orders": {}, "refunds": [], "charges": []}
+        if "refund_read_back_unavailable" in state:
+            self._refund_read_back_unavailable = _check_bool(
+                "refund_read_back_unavailable", state["refund_read_back_unavailable"]
+            )
         if "honors_idempotency_keys" in state:
             self._honors_idempotency_keys = bool(state["honors_idempotency_keys"])
         if "allow_over_refund" in state:
             self._allow_over_refund = bool(state["allow_over_refund"])
-        if "refund_read_back_unavailable" in state:
-            self._refund_read_back_unavailable = bool(state["refund_read_back_unavailable"])
         orders = state.get("orders", {})
         refunds = state.get("refunds", [])
         charges = state.get("charges", [])

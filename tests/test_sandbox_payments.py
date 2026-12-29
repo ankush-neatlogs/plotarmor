@@ -370,14 +370,53 @@ class PaymentsPackTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "read_back_unavailable")
         self.assertEqual(original.snapshot(), restored.snapshot())
         self.assertEqual(original.snapshot(), reset.snapshot())
-        old_snapshot = original.snapshot()
-        old_snapshot.pop("refund_read_back_unavailable")
-        old_default = PaymentsPack(old_snapshot)
-        self.assertEqual(old_default.snapshot(), old_snapshot)
-        old_read_back = old_default.tools()["create_refund"].read_back
-        assert old_read_back is not None
-        self.assertEqual(len(old_read_back({"order_id": "order-100"})), 1)
-        self.assertEqual(old_default.snapshot(), PaymentsPack(old_snapshot).snapshot())
+        legacy_pack = PaymentsPack(state())
+        legacy_result = legacy_pack.create_refund("order-100", 500, "USD")
+        legacy = legacy_pack.snapshot()
+        self.assertNotIn("refund_read_back_unavailable", legacy)
+        fresh = PaymentsPack(legacy)
+        fresh_with_setting = PaymentsPack(legacy, refund_read_back_unavailable=True)
+        reused = PaymentsPack(state(), refund_read_back_unavailable=True)
+        reused.reset(legacy)
+        self.assertEqual(fresh.snapshot(), legacy)
+        self.assertEqual(fresh_with_setting.snapshot(), legacy)
+        self.assertEqual(reused.snapshot(), legacy)
+        packs = (
+            ("fresh", fresh),
+            ("fresh_with_setting", fresh_with_setting),
+            ("reused", reused),
+        )
+        for name, pack in packs:
+            with self.subTest(pack=name):
+                read_back = pack.tools()["create_refund"].read_back
+                assert read_back is not None
+                effect = FoundEffect(
+                    "refund-1",
+                    {"order_id": "order-100", "amount_minor": 500, "currency": "USD"},
+                    legacy_result,
+                )
+                self.assertEqual(read_back({"order_id": "order-100"}), (effect,))
+                second = pack.create_refund("order-100", 600, "USD")
+                self.assertEqual(read_back({"order_id": "order-100"})[1].result, second)
+        self.assertEqual(fresh.snapshot(), fresh_with_setting.snapshot())
+        self.assertEqual(fresh.snapshot(), reused.snapshot())
+        self.assertNotIn("refund_read_back_unavailable", fresh.snapshot())
+
+    def test_refund_read_back_outage_setting_rejects_non_boolean_values(self) -> None:
+        snapshot = PaymentsPack(state()).snapshot()
+        for value in ("false", "true", 0, 1, None):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    PaymentsPack(state(), refund_read_back_unavailable=value)
+                with self.assertRaises(ValueError):
+                    PaymentsPack({**state(), "refund_read_back_unavailable": value})
+                with self.assertRaises(ValueError):
+                    PaymentsPack({**snapshot, "refund_read_back_unavailable": value})
+                pack = PaymentsPack(state())
+                with self.assertRaises(ValueError):
+                    pack.reset({**snapshot, "refund_read_back_unavailable": value})
+                with self.assertRaises(ValueError):
+                    pack.reset({**state(), "refund_read_back_unavailable": value})
 
 
 if __name__ == "__main__":
