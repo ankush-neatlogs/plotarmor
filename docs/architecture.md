@@ -7,6 +7,7 @@ PlotArmor sits between an agent and its tools. It records what happens as events
 | Part | State |
 |---|---|
 | Wrapping tools, recording, observe and guard mode, on one machine | Works. [wrapping-tools.md](wrapping-tools.md), [shield.md](shield.md) |
+| Guard mode for a system that shows only a number, and for a tool that only starts a job | Works, with the limits in [shield.md](shield.md#when-only-a-number-can-be-read). Not through the MCP proxy |
 | Faults, ToolCert, ChaosBench, Stability, Receipts, Economics | Works. [faults.md](faults.md), [toolcert.md](toolcert.md), [chaosbench.md](chaosbench.md), [receipts.md](receipts.md), [economics.md](economics.md) |
 | `plotarmor assess`: all of these in one verdict, with a signed certificate and web pages | Works, for tasks in the fake systems. [assess.md](assess.md) |
 | `plotarmor verify` and `plotarmor drift`: a certificate, and production runs held against it | Works, for a directory and an event file on this machine. [certificates.md](certificates.md) |
@@ -245,7 +246,7 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 | Ours, no rival is `done`, and nothing else is left | One of these equal writes happened, and it does not matter which | As if this one happened. The others are then resolved without that effect, and made again if nothing is left for them. One whose tool answered about something else cannot be made again: if there are not more effects than such rivals, this is unknown. In its own action it is resolved first |
 | Anything else | Unknown | Refuse as uncertain |
 
-- If the tool has no `read_back`, it raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
+- If the tool has neither a `read_back` nor a total (below), the read-back raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
 - The same holds for a read-back that contradicts itself: it returns an effect of another identity, lists one `effect_id` twice, or gives an effect a `result` that names another id in `effect_id_field`. Then none of its effects count, and neither does an effect that is missing from it.
 - The result that a read-back has just returned goes to the agent also if the store may not keep it, because of `redact` or its size. It is true and complete at that moment. The next repeat is refused as done.
 - When a write is found and another equal one of this action is still in doubt, the Shield goes on to that one before it answers. If it was lost, this call makes it.
@@ -329,7 +330,7 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 | After `finish`, before the agent gets the answer | `done` | REPLAY |
 | Any time after a job was accepted | `accepted` | RESOLVE: the system says what became of the job |
 | While resolving | `uncertain` or `claimed` | RESOLVE again. Two at once cannot both run: `retry` succeeds for one |
-| In any of these, without a read-back | `claimed` | Refused as uncertain. A person decides |
+| In any of these, with no read-back, total or job that can tell | `claimed` or `uncertain` | Refused as uncertain. A person decides |
 
 **A person decides** with `settle(...)` or `plotarmor settle`, after looking in the target system. The slot becomes `done`, confirmed by `person`, or `failed`, and then the next call makes the write. Only a slot that is `uncertain`, or `claimed` and past its settle time, can be settled. `ActionRecord.settlements` keeps who said so, why and when, also when the slot is used again. [shield.md](shield.md#settling-a-write-in-doubt) shows how.
 

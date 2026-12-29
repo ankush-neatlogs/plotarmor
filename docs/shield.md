@@ -8,6 +8,8 @@ It stores a claim before each write. After a timeout it looks in the target syst
 
 **It promises:** for a write tool that is declared as below, the agent makes no more writes than the requests of the run ask for, and one if nothing says how many. This holds after a lost answer, a crash and a restart, and for several processes that use the same claims file, or the same [service](service.md). If nobody can tell whether a write happened, it is not repeated, and a person decides.
 
+With only a number to read, the promise is weaker: it holds only as far as nobody else moves that number. [Below](#when-only-a-number-can-be-read) is what can go wrong.
+
 **It does not promise:**
 
 - That the write was wanted. The first write of anything goes through. The check of the run says whether it was asked for.
@@ -113,23 +115,80 @@ Answer these questions for each write tool, where you wrap it:
 
 **Which records to return.** For the Shield every returned record is a write that happened.
 
-- A write that is still going on, such as a refund with the status `processing`, must be in the list. If you leave it out, the Shield takes it for lost and makes a second one.
+- A write that is still going on, such as a refund with the status `processing`, must be in the list. If you leave it out, the Shield takes it for lost and makes a second one. If it can still fail, declare it as a [job](#when-the-tool-only-starts-a-job) instead. Then leave it out until it has succeeded: "not there" counts only when the job must be over.
 - A write that failed, so that nothing was done, must not be in it. If you return it, the agent's next try is answered with the failed record, and the refund is never made. The Shield does not look at a `status`.
 - If the tool itself answers with a record that says `failed`, that answer ends the write, also if `read_back` leaves the record out. Let the tool raise an error instead, and declare it in `errors` if it guarantees that nothing was written.
 
 A tool that only sets a state, such as a status or the content of a file, needs none of this. Declare `idempotency: natural`, and every call goes through. Do not declare it for a tool that adds something or sends something.
 
+**What can your system tell?** Take the first line that fits:
+
+| Your system | Declare |
+|---|---|
+| Lists the records, such as the refunds of an order | `read_back`, as in the example above |
+| Lists nothing, and shows a balance or a count that the write moves | `total` and `read_total`: [when only a number can be read](#when-only-a-number-can-be-read). It is weaker than a list |
+| Can tell nothing | Nothing. After a lost answer the write is never repeated, and [a person settles it](#settling-a-write-in-doubt) |
+
+If the tool only starts a job, declare [`job` and `job_status`](#when-the-tool-only-starts-a-job) as well. The [MCP proxy](mcp.md) cannot declare a total or a job yet.
+
 ### When only a number can be read
 
 Some systems list no records and show only a number, such as the credit on a telephone card or the free places in a course. Then declare that number in place of a `read_back`:
 
-```py
-def read_credit(identity):
-    return FoundTotal(credit_of(identity["phone"]), of=identity["phone"])
+Save this as `try_total.py`. The system shows the credit of a card and no list of top-ups. Both first calls end with a timeout. The first one was made, and the second one got lost:
 
-@armor.tool(..., identity_fields="phone", content_fields="amount", read_total=read_credit,
-            total=Total("credit", settle_ms=500, other_writers="none", step_field="amount"))
+```python
+from plotarmor.interfaces import FoundTotal, WriteRefused
+from plotarmor.runtime import Armor
+from plotarmor.schema import Total
+
+armor = Armor("top-up-agent", "1", mode="guard", events="top-up-events.db", actions="top-up-claims.db")
+credit = {"phone-1": 5, "phone-2": 5}  # stands for the telephone system. It shows the credit, and no list of top-ups
+
+calls = []
+
+
+def read_credit(identity):
+    return FoundTotal(credit[identity["phone"]], of=identity["phone"])
+
+
+@armor.tool(side_effect="irreversible", identity_fields="phone", content_fields="amount", timeout_ms=1000,
+            total=Total("credit", settle_ms=0, other_writers="none", step_field="amount"), read_total=read_credit)
+def top_up(phone: str, amount: int) -> dict:
+    calls.append(phone)
+    if calls != ["phone-1", "phone-2"]:  # the first call for phone-2 gets lost on the way
+        credit[phone] += amount
+    if calls.count(phone) == 1:
+        raise TimeoutError("no response within 1000 ms")  # the agent sees the same in both cases
+    return {"credit": credit[phone]}
+
+
+with armor.run(task_id="ticket-3"):
+    for phone in ("phone-1", "phone-2"):
+        for attempt in (1, 2):
+            try:
+                print(phone, "gets", top_up(phone, 10))
+            except (TimeoutError, WriteRefused) as error:
+                print(phone, "gets", f"{type(error).__name__}: {error}")
+print(credit)
 ```
+
+```sh
+.venv/bin/python try_total.py
+```
+
+It takes about three seconds, because PlotArmor waits until the lost call can no longer be made:
+
+```text
+phone-1 gets TimeoutError: no response within 1000 ms
+phone-1 gets WriteRefused: top_up for phone phone-1 is already done: one write with amount 10. credit went from 5 to 15, which shows it. PlotArmor knows of nothing else that this task has sent. This call did not run, because it would do the same again. The full answer is no longer available. Do not try again. Nothing is left to do about it, so go on with the rest of your work.
+phone-2 gets TimeoutError: no response within 1000 ms
+phone-2 gets {'credit': 15}
+{'phone-1': 15, 'phone-2': 15}
+```
+
+Each card has 15, so each top-up was made once.
+
 
 `step_field` is the argument that says how far one write moves the number, and `step` a factor: `step=-1` for a write that takes something off. Without `step_field`, one write moves it by `step`, which is 1 for a count. `of` says whose number it is. If two tools move the same number, both must give the same name and the same `of`.
 
@@ -159,13 +218,50 @@ So use a number that changes for few other reasons, such as the total of all ref
 
 Some tools answer at once with the id of a job, and the write happens later, or never. Then "accepted" is not "done". Declare the job, and a function that asks the system about it:
 
-```py
-def packing_status(job_id):
-    return warehouse.job(job_id).state     # "running", "succeeded", "failed" or "unknown"
+Save this as `try_job.py`:
 
-@armor.tool(..., identity_fields="order", content_fields="boxes", timeout_ms=5_000, read_back=find_parcels,
-            job=Job("job_id", timeout_ms=600_000, wait_ms=30_000), job_status=packing_status)
+```python
+from plotarmor.runtime import Armor
+from plotarmor.schema import Job
+
+armor = Armor("packing-agent", "1", mode="guard", events="packing-events.db", actions="packing-claims.db")
+jobs = {}  # stands for the warehouse
+
+
+def packing_status(job_id):
+    return jobs[job_id]  # "running", "succeeded", "failed" or "unknown"
+
+
+@armor.tool(side_effect="irreversible", identity_fields="order", content_fields="boxes", timeout_ms=1000,
+            job=Job("job_id", timeout_ms=60_000, wait_ms=5_000), job_status=packing_status)
+def pack(order: str, boxes: int) -> dict:
+    job_id = f"job-{len(jobs) + 1}"
+    jobs[job_id] = "running"
+    return {"job_id": job_id}
+
+
+with armor.run(task_id="ticket-4"):
+    print("first call:", pack("order-1", 2))
+    print("while it is running:", pack("order-1", 2))
+    jobs["job-1"] = "failed"
+    print("after it has failed:", pack("order-1", 2))
+    jobs["job-2"] = "succeeded"
+    print("after it has succeeded:", pack("order-1", 2))
+print(len(jobs), "jobs")
 ```
+
+```sh
+.venv/bin/python try_job.py
+```
+
+```text
+first call: {'job_id': 'job-1'}
+while it is running: {'job_id': 'job-1'}
+after it has failed: {'job_id': 'job-2'}
+after it has succeeded: {'job_id': 'job-2'}
+2 jobs
+```
+
 
 `Job` names the field of the answer that holds the id, and `timeout_ms` is **the longest time that a job can still be at work after it was accepted. If it is too short, a write can happen twice.** When the agent calls again, PlotArmor asks the system first:
 
@@ -243,7 +339,7 @@ With `actions` set, a call to a write tool leaves a `shield_decision` in the eve
 
 In observe mode the decisions are the same, with `enforced: false`: every call went through. This needs `actions=...`, and shows what guard mode would have done.
 
-The text of a refusal says first what is known about the thing itself, and only then that this call did not run and why. If nobody knows, it tells the agent to say neither yes nor no. It holds the values that the agents of this task have sent, but no field in `redact`, no name that looks like a secret, and no long text.
+The text of a refusal says first what is known about the thing itself, and only then that this call did not run and why. If nobody knows, it tells the agent to say neither yes nor no. Then it says what to do next: call again with the same values after some seconds, if PlotArmor may know more by then, or ask a person. It holds the values that the agents of this task have sent, but no field in `redact`, no name that looks like a secret, and no long text.
 
 `shield_metrics(events)` from `plotarmor.shield` counts the decisions by tenant, tool and kind. If its `lost_events` or `open_runs` is not 0, the counts can be too low.
 
@@ -336,7 +432,8 @@ Stop the agents before you copy or move the file, or copy it with `sqlite3 claim
 ## Limits
 
 - A guarded write is slow: it waits for the disk twice. On the laptop of [overhead.md](overhead.md#against-the-budget) that added 34 to 58 ms at p95, over the budget of 10 ms.
-- A repeat of an unclear write can wait until the first one can no longer be running: up to the sum of `timeout_ms`, `settle_ms` and 2 seconds.
+- A repeat of an unclear write can wait until the first one can no longer be running: up to the sum of `timeout_ms`, `settle_ms` and 2 seconds. For a job, its own `timeout_ms` is added. `Job(wait_ms=...)` limits the wait, and the repeat is then refused with the time to come back. With `wait_ms=0` the status is never asked.
+- With a total, many writes at the same time on one number stay in doubt.
 - Nothing is ever deleted from the claims file. It grows with each new write, and holds the results of the tools without the fields in `redact`.
 - If a process stands still just before the tool writes, for more than 1 second, a repeat in another process can be made as well. Only a target system that takes an idempotency key can stop that.
 
