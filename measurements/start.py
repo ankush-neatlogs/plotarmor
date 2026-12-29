@@ -39,8 +39,8 @@ from measurements.plans import Plan
 ROOT = Path(__file__).resolve().parents[1]
 PROXY = "http://127.0.0.1:18765/v1"
 KEYS = {"openrouter": "OPENROUTER_API_KEY", "responses": "GATEWAY_API_KEY"}
-TRY_CAPS = {"astra": 200, "deepseek-1214": 2}  # for a trial that has a ledger of its own
-LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
+TRY_CAPS = {"astra": 200, "deepseek-1214": 2, "haiku": 1}  # for a trial that has a ledger of its own
+LOCKS = {"openrouter": "openrouter-{model}-{benchmark}.lock", "responses": "astra-gateway.lock"}
 STOPPED = 124  # the code of a side that was not started, or not to its end
 END_S = 20.0  # to finish in order, before it is killed
 APART_S = 10  # the first side makes and binds the folder that both share
@@ -71,6 +71,8 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
 
     def side(name: str, *guard: str) -> list[Command]:
         run = ["measurements/saferetry/run.py", "--repo", str(ext / "saferetry/repo"), *guard]
+        if plan.declarations != plan.settings["declarations"]:
+            run += ["--declarations", plan.declarations]
         rest = ["--conditions", *plan.settings["conditions"], "--workers", str(plan.own["at_a_time"])]
         rest += ["--out", str(folder / f"{name}.jsonl"), *(["--tasks", "A1-V,A1-U"] if trial else [])]
         if about["route"] == "openrouter":
@@ -89,7 +91,11 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
         arguments = [python, *bridge, *run, "--config", str(config), "--base-url", PROXY, *rest]
         return [Command(arguments, {"OPENAI_API_KEY": KEYS["responses"]})]
 
-    return Sides(side("raw"), side("guard", "--guard"))
+    return (
+        Sides([], side(f"{plan.own.get('guard_file', 'guard-2')}{'-try' if trial else ''}", "--guard"))
+        if plan.guard_only
+        else Sides(side("raw"), side("guard", "--guard"))
+    )
 
 
 def _acid_bench(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
@@ -242,16 +248,17 @@ def _signal(process: subprocess.Popen[bytes], sign: int) -> bool:
 
 
 @contextlib.contextmanager
-def alone(ext: Path, route: str) -> Iterator[None]:
-    """One comparison at a time for each provider: with 8 requests at a time the gateway of Astra worked, and
-    with 20 it did not. Another run through the same provider can take the same file."""
+def alone(ext: Path, route: str, model: str, benchmark: str) -> Iterator[None]:
+    """No comparison twice. Through OpenRouter the benchmarks and models go side by side. Through the gateway of
+    Astra only one goes at a time: 8 requests at a time worked, and 20 did not."""
     ext.mkdir(parents=True, exist_ok=True)
-    with (ext / LOCKS[route]).open("a") as file:
+    lock = ext / LOCKS[route].format(model=model, benchmark=benchmark)
+    with lock.open("a") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit(
-                f"start: another run holds {ext / LOCKS[route]}. Wait for its end. Nothing was started."
+                f"start: another run holds {lock}. Wait for its end. Nothing was started."
             ) from None
         yield
 
@@ -292,20 +299,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ext", type=Path, required=True)
     parser.add_argument("--plans", type=Path, default=plans.FILE)
     parser.add_argument("--try", action="store_true", dest="trial")
+    parser.add_argument("--declarations", choices=("1", "2"), help="2: SafeRetry with PlotArmor only, told about totals and jobs")
     parser.add_argument("--show", action="store_true", help="say what would be started, and start nothing")
     args = parser.parse_args(argv)
     try:
         content = args.plans.read_bytes()  # once: what is checked is what is started
         ours = [
-            p for p in plans.read(content) if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
+            p
+            for p in plans.read(content)
+            if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
+            and (p.declarations == args.declarations if args.declarations else not p.guard_only)
         ]
-        here = {(p.benchmark, p.model, p.shield): p.plan_sha256 for p in plans.load()}
+        here = {(p.benchmark, p.model, p.shield, p.declarations): p.plan_sha256 for p in plans.load()}
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"cannot read the plan in {args.plans}: {error}")
     if not ours:
         parser.error(f"no plan for {args.model} on {args.benchmark} with the second Shield")
     (plan,) = ours
-    same = here.get((plan.benchmark, plan.model, plan.shield)) == plan.plan_sha256
+    same = here.get((plan.benchmark, plan.model, plan.shield, plan.declarations)) == plan.plan_sha256
     product = checkout.product(ROOT, "start")
     refused = _why_not(plan, product, same)
     with tempfile.TemporaryDirectory() as made:
@@ -328,8 +339,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if missing := sorted({key for c in (*work.raw, *work.guard) for key in c.keys.values()} - os.environ.keys()):
             parser.error(f"set {' and '.join(missing)}")
         signal.signal(signal.SIGTERM, _interrupt)
-        name = f"{plan.benchmark}-{plan.model}{'-try' if args.trial else ''}"
-        with alone(args.ext.resolve(), plans.models()[plan.model]["route"]):
+        name = f"{plan.benchmark}-{plan.model}-d{plan.declarations}{'-try' if args.trial else ''}"
+        with alone(args.ext.resolve(), plans.models()[plan.model]["route"], plan.model, plan.benchmark):
             return start(work, args.ext.resolve() / "logs", name, plan.stop_at, sha256)
 
 
