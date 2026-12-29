@@ -81,9 +81,9 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
         state, effect_id, confirmed = ActionState.UNCERTAIN, None, None
         refs = [_cite(event, "body") for event, _ in decisions]
         for call_id in ran:
-            effect = _effect_for(action, effects.get(call_id, ()))
-            if effect is not None:
-                event, i, found_effect = effect
+            found_entry = _effect_for(action, effects.get(call_id, ()))
+            if found_entry is not None:
+                event, i, found_effect = found_entry
                 state, effect_id, confirmed = ActionState.DONE, found_effect.id, ConfirmedBy.READ_BACK
                 refs.append(_cite(event, f"body.effects.{i}"))
             elif state is not ActionState.DONE and (found := results.get(call_id)) is not None:

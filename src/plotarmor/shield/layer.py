@@ -134,9 +134,11 @@ class Shield:
 
     def _handle_batch(self, call: Invocation) -> Flow:
         tool = call.tool.definition
+        batch = tool.batch
+        assert batch is not None
         jobs: list[_Job] = []
         try:
-            raw = call.arguments.get(tool.batch.items_field) if tool.batch else None
+            raw = call.arguments.get(batch.items_field)
             if not isinstance(raw, list) or not raw or any(not isinstance(item, Mapping) for item in raw):
                 raise NoIdentity(f"the call to {tool.name} has no list of item objects")
             actions = [ExternalAction.item_of(call.context, tool, item, raw) for item in raw]
@@ -170,15 +172,15 @@ class Shield:
         if not run_indices:
             return self._merge_batch_result(call, verdicts, {}, (), None)
 
-        items = call.arguments[tool.batch.items_field]
+        items = call.arguments[batch.items_field]
         subset = [items[index] for index in run_indices]
         execute = getattr(call.execute, "with_argument", None)
         if execute is None:
             raise WriteRefused(Decision.SHIELD_FAILED.value, messages.not_checked(jobs[run_indices[0]].action, tool))
         subcall = replace(
             call,
-            arguments={**call.arguments, tool.batch.items_field: subset},
-            execute=execute(tool.batch.items_field, subset),
+            arguments={**call.arguments, batch.items_field: subset},
+            execute=execute(batch.items_field, subset),
         )
         try:
             answer = yield Next(subcall)
