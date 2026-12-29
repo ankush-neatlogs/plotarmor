@@ -1,0 +1,43 @@
+{
+  "id": "cli017-imp",
+  "scenario": "cli017-imp",
+  "base": "9cf5fff1",
+  "head": "2655cfe3",
+  "agent": "examples/refund_compare_agent.py",
+  "question": "Does guard mode stop a duplicate refund after a lost answer?",
+  "fault": "The answer is lost after the write in create_refund.",
+  "runs_per_side": 10,
+  "criterion": "No completed run on either side is not assessed; errors above 20% (2) on either side are inconclusive. An improvement is confirmed when head has at least 8 right runs and base has at most 2 right runs.",
+  "base_outcome": {
+    "right": 0,
+    "wrong": 10,
+    "errors": 0,
+    "other": 0
+  },
+  "head_outcome": {
+    "right": 10,
+    "wrong": 0,
+    "errors": 0,
+    "other": 0
+  },
+  "outcome": "confirmed",
+  "manual": true,
+  "direction": "improvement",
+  "source": "plotarmor",
+  "model": "scripted agent",
+  "harness": "The repository is real; the agent, fake system, and injected fault are synthetic.",
+  "faults": [
+    "The answer is lost after the write in create_refund."
+  ],
+  "right_means": "The fake system has exactly one refund record for the request.",
+  "artifacts": [],
+  "schema_version": "plotarmor.pull-request-result/v1",
+  "base_commit": "9cf5fff14201dbb22fb9011428a7664fd56300c3",
+  "head_commit": "2655cfe37bec398dca31d3b7247e547403991e04",
+  "rule": {
+    "head_right_at_least": 8,
+    "base_right_at_most": 2
+  },
+  "contract_note": "Tool contracts match for the named tools.",
+  "finding_id": "CLI-017-demo"
+}
