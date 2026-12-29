@@ -180,13 +180,13 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
         effect_id = (call.result or {}).get("effect_id") if isinstance(call.result, dict) else None
         if isinstance(effect_id, str):
             continue
-        linked = [effect for effect in run.effects if effect.call_id == call.id and effect.tool == call.tool]
-        if len(linked) == 1 and same(call.arguments, linked[0].fields):
+        call_effects = [effect for effect in run.effects if effect.call_id == call.id and effect.tool == call.tool]
+        if len(call_effects) == 1 and same(call.arguments, call_effects[0].fields):
             continue
-        if len(linked) > 1:
+        if len(call_effects) > 1:
             evidence = tuple(
                 item
-                for effect in linked[:SHOWN]
+                for effect in call_effects[:SHOWN]
                 for item in facts.cite(Source.EFFECTS, effect.id, "call_id", "fields")
             )
             parts.append(
@@ -196,7 +196,7 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
                     evidence,
                 )
             )
-            conflicts.append(Conflict(call, linked[0]))
+            conflicts.append(Conflict(call, call_effects[0]))
             continue
         candidates = [
             effect
