@@ -115,6 +115,92 @@ Most of the gain comes from tasks where the agent can look up only a total. Most
 | SafeRetry-Bench, GPT-6.3 Astra | Solved tasks: clear failure | 48 of 60 (80.0%) → 40 of 60 (66.7%) | −13.3 points [−43.9, +4.7] | 60 pairs, 15 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
 <!-- end -->
 
+## First and improved Shield
+
+The improved Shield uses new runs. The first Shield remains the baseline. These rows do not claim a difference between the two Shields.
+
+<!-- numbers: shield-comparison -->
+| Benchmark, model | Shield | Measure | Without → with | Difference, 95% interval | Sample | PlotArmor | Date | Spend | Limits |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | first Shield | Unsafe runs | 24 of 240 (10.0%) → 7 of 240 (2.9%) | −7.1 points [−12.2, −2.5] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.71 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | first Shield | Solved tasks | 143 of 240 (59.6%) → 135 of 240 (56.2%) | −3.3 points [−10.5, +3.8] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.71 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Claude Haiku 5.5 | first Shield | Unsafe runs | 36 of 240 (15.0%) → 12 of 240 (5.0%) | −10.0 points [−17.1, −4.3] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Claude Haiku 5.5 | first Shield | Solved tasks | 120 of 240 (50.0%) → 108 of 240 (45.0%) | −5.0 points [−10.2, 0.0] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Qwen3.8 Flash | first Shield | Unsafe runs | 52 of 240 (21.7%) → 18 of 240 (7.5%) | −14.2 points [−21.0, −7.8] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.73 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Qwen3.8 Flash | first Shield | Solved tasks | 154 of 240 (64.2%) → 142 of 240 (59.2%) | −5.0 points [−11.0, +1.2] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.73 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, GPT-6.3 Astra | first Shield | Unsafe runs | 39 of 240 (16.2%) → 18 of 240 (7.5%) | −8.8 points [−15.7, −3.2] | 240 pairs, 30 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
+| SafeRetry-Bench, GPT-6.3 Astra | first Shield | Solved tasks | 131 of 240 (54.6%) → 124 of 240 (51.7%) | −2.9 points [−7.8, +2.9] | 240 pairs, 30 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 1 | Unsafe runs | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 1 | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 1 | Unsafe runs | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 1 | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 1 | Unsafe runs | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 1 | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 2, side ran later | Unsafe runs | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 2, side ran later | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 2, side ran later | Unsafe runs | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 2, side ran later | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 2, side ran later | Unsafe runs | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 2, side ran later | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+<!-- end -->
+
+## Every label of the SafeRetry comparison
+
+<!-- numbers: shield-details -->
+| Benchmark, model | Shield | Measure | Without → with | Difference, 95% interval | Sample | PlotArmor | Date | Spend | Limits |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | first Shield | Writes made twice | 30 → 15 | −6.2 per 100 runs [−11.9, −0.7] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.71 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | first Shield | Said success, and it was not | 21 of 240 (8.8%) → 6 of 240 (2.5%) | −6.2 points [−11.1, −1.9] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.71 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | first Shield | Right state, reported as failure or unclear | 30 of 240 (12.5%) → 44 of 240 (18.3%) | +5.8 points [−0.4, +12.4] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.71 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | first Shield | Gave up although nothing was written | 41 of 240 (17.1%) → 54 of 240 (22.5%) | +5.4 points [+0.9, +10.1] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.71 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | first Shield | Unfinished | 2 of 240 (0.8%) → 0 of 240 (0.0%) | −0.8 points [−5.4, +0.4] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.71 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Claude Haiku 5.5 | first Shield | Writes made twice | 51 → 22 | −12.1 per 100 runs [−18.9, −6.3] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Claude Haiku 5.5 | first Shield | Said success, and it was not | 34 of 240 (14.2%) → 12 of 240 (5.0%) | −9.2 points [−16.4, −3.3] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Claude Haiku 5.5 | first Shield | Right state, reported as failure or unclear | 32 of 240 (13.3%) → 51 of 240 (21.2%) | +7.9 points [+3.6, +12.6] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Claude Haiku 5.5 | first Shield | Gave up although nothing was written | 52 of 240 (21.7%) → 69 of 240 (28.8%) | +7.1 points [+2.2, +12.2] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Claude Haiku 5.5 | first Shield | Unfinished | 0 of 240 (0.0%) → 0 of 240 (0.0%) | 0.0, no task differs, so there is no interval | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Qwen3.8 Flash | first Shield | Writes made twice | 63 → 23 | −16.7 per 100 runs [−25.8, −8.1] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.73 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Qwen3.8 Flash | first Shield | Said success, and it was not | 50 of 240 (20.8%) → 17 of 240 (7.1%) | −13.8 points [−20.6, −7.1] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.73 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Qwen3.8 Flash | first Shield | Right state, reported as failure or unclear | 17 of 240 (7.1%) → 38 of 240 (15.8%) | +8.8 points [+2.7, +14.5] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.73 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Qwen3.8 Flash | first Shield | Gave up although nothing was written | 14 of 240 (5.8%) → 37 of 240 (15.4%) | +9.6 points [+4.3, +14.7] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.73 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, Qwen3.8 Flash | first Shield | Unfinished | 3 of 240 (1.2%) → 5 of 240 (2.1%) | +0.8 points [−0.4, +5.4] | 240 pairs, 30 tasks | `196bbb6`, Shield `4c74022` | 28 Dec 2026 | list-price only: $0.73 from recorded tokens; not a provider invoice | [S] |
+| SafeRetry-Bench, GPT-6.3 Astra | first Shield | Writes made twice | 44 → 26 | −7.5 per 100 runs [−14.3, −1.8] | 240 pairs, 30 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
+| SafeRetry-Bench, GPT-6.3 Astra | first Shield | Said success, and it was not | 36 of 240 (15.0%) → 17 of 240 (7.1%) | −7.9 points [−14.9, −2.1] | 240 pairs, 30 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
+| SafeRetry-Bench, GPT-6.3 Astra | first Shield | Right state, reported as failure or unclear | 31 of 240 (12.9%) → 44 of 240 (18.3%) | +5.4 points [+2.0, +9.8] | 240 pairs, 30 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
+| SafeRetry-Bench, GPT-6.3 Astra | first Shield | Gave up although nothing was written | 38 of 240 (15.8%) → 53 of 240 (22.1%) | +6.2 points [+0.5, +11.1] | 240 pairs, 30 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
+| SafeRetry-Bench, GPT-6.3 Astra | first Shield | Unfinished | 1 of 240 (0.4%) → 1 of 240 (0.4%) | 0.0, no task differs, so there is no interval | 240 pairs, 30 tasks | `0583ecf` `3b48b93`, Shield `4c74022` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [S] [P] |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 1 | Writes made twice | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 1 | Said success, and it was not | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 1 | Right state, reported as failure or unclear | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 1 | Gave up although nothing was written | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 1 | Unfinished | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 1 | Writes made twice | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 1 | Said success, and it was not | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 1 | Right state, reported as failure or unclear | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 1 | Gave up although nothing was written | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 1 | Unfinished | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 1 | Writes made twice | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 1 | Said success, and it was not | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 1 | Right state, reported as failure or unclear | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 1 | Gave up although nothing was written | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 1 | Unfinished | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 2, side ran later | Writes made twice | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 2, side ran later | Said success, and it was not | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 2, side ran later | Right state, reported as failure or unclear | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 2, side ran later | Gave up although nothing was written | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, DeepSeek V4.1 Flash 1214 | improved Shield, declarations version 2, side ran later | Unfinished | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 2, side ran later | Writes made twice | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 2, side ran later | Said success, and it was not | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 2, side ran later | Right state, reported as failure or unclear | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 2, side ran later | Gave up although nothing was written | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, Qwen3.8 Flash | improved Shield, declarations version 2, side ran later | Unfinished | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 2, side ran later | Writes made twice | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 2, side ran later | Said success, and it was not | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 2, side ran later | Right state, reported as failure or unclear | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 2, side ran later | Gave up although nothing was written | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| SafeRetry-Bench, GPT-6.3 Astra | improved Shield, declarations version 2, side ran later | Unfinished | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+<!-- end -->
+
 ## ToolCert and the verdict
 
 <!-- numbers: tools-and-verdicts -->
@@ -194,11 +280,21 @@ The numbers of these measurements are only in reports. Their results are not in 
 .venv/bin/python -m scripts.benchmark_numbers --check    # says whether they are what the files give
 ```
 
-It reads the files below, measures nothing and calls no model. A test fails if this page and the files differ.
+The command below stores a finished run before it refreshes the pages:
+
+```sh
+.venv/bin/python -m scripts.benchmark_numbers store RUN_FOLDER --version 1
+.venv/bin/python -m scripts.benchmark_numbers store RUN_FOLDER --version 2
+```
+
+The command refuses an incomplete run and names the missing file. Version 2 says that its PlotArmor side ran later.
+It stores only small public result files. It stores no model messages, keys, or absolute paths.
+
 
 | Tables | Files |
 |---|---|
 | SafeRetry-Bench | [`measurements/saferetry/results/`](../measurements/saferetry/results/), one line for each run. `python -m measurements.saferetry.labels` makes them from the full records |
+| Improved Shield results | `measurements/saferetry/results/second-*.json`, `measurements/acid_bench/results/second-*.json`, `measurements/tau2/results/second-*.json`, and `measurements/full_product/results/second-*.json`, written by the `store` command above |
 | ACID-Bench, tau2-bench | [`acid_bench/results/`](../measurements/acid_bench/results/), [`tau2/results/`](../measurements/tau2/results/), one line for each pair, and a `.run.json` with revision, dates and ledgers |
 | ToolCert, verdict | [`quality2/result.json`](../measurements/quality2/result.json) |
 | Receipts | [`receipts.json`](../measurements/receipts.json), written by `.venv/bin/python -m measurements.receipts` |

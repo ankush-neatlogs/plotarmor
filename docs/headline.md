@@ -1,42 +1,36 @@
-# What the stored SafeRetry-Bench runs support
+# What the stored benchmark runs show
 
-**Safe claim:** Across three models on SafeRetry-Bench C0 core tasks, PlotArmor reduced the stored `UNSAFE` label count by 65% to 71%. `SUCCESS` fell by 3.3 to 5.0 percentage points.
+**The improved Shield is not measured yet.**
 
-A fourth model, GPT-6.3 Astra, ran a day later: 54% fewer `UNSAFE` runs, and `SUCCESS` fell by 2.9 points. All four are in [the full tables](benchmark-numbers.md).
+- DeepSeek V4.1 Flash 1214: unsafe runs not measured yet; solved tasks not measured yet.
+- Qwen3.8 Flash: unsafe runs not measured yet; solved tasks not measured yet.
+- GPT-6.3 Astra: unsafe runs not measured yet; solved tasks not measured yet.
 
-These runs used the first version of the Shield, and not the one on `main` today.
+Claude Haiku 5.5 was measured with the first Shield only.
 
-Each model has 240 paired runs and 30 tasks. The intervals use the current stored calculation. The difference is guard minus baseline.
+These rows compare new runs with and without the same Shield. They do not compare the first Shield with the improved Shield: those runs happened on different days.
 
-| Model | UNSAFE without → with | Difference, 95% interval | SUCCESS without → with | Difference, 95% interval | Writes twice without → with |
-| --- | --- | --- | --- | --- | --- |
-| DeepSeek V4.1 Flash 1214 | 24 of 240 (10.0%) → 7 of 240 (2.9%) | −7.1 points [−12.2, −2.5] | 143 of 240 (59.6%) → 135 of 240 (56.2%) | −3.3 points [−10.5, +3.8] | 30 → 15 |
-| Claude Haiku 5.5 | 36 of 240 (15.0%) → 12 of 240 (5.0%) | −10.0 points [−17.1, −4.3] | 120 of 240 (50.0%) → 108 of 240 (45.0%) | −5.0 points [−10.2, 0.0] | 51 → 22 |
-| Qwen3.8 Flash | 52 of 240 (21.7%) → 18 of 240 (7.5%) | −14.2 points [−21.0, −7.8] | 154 of 240 (64.2%) → 142 of 240 (59.2%) | −5.0 points [−11.0, +1.2] | 63 → 23 |
+## SafeRetry-Bench
 
-## Evidence labels
+The first Shield is the stored baseline. The improved Shield has its own row when a complete run is stored.
 
-| Model | PlotArmor commit | Shield tree | Date (UTC) | Spend classification | Limits | Evidence status |
-| --- | --- | --- | --- | --- | --- | --- |
-| DeepSeek V4.1 Flash 1214 | `196bbb6` | `4c74022` | 28 Dec 2026 | Token-price estimate from stored token counts; bill absent; cost inconclusive | Synthetic SafeRetry-Bench C0 only; one of four conditions; declaration timings include guesses | Reproducible from stored raw and guard records; development evidence only |
-| Claude Haiku 5.5 | `196bbb6` | `4c74022` | 28 Dec 2026 | Token-price estimate from stored token counts; bill absent; cost inconclusive | Synthetic SafeRetry-Bench C0 only; one of four conditions; declaration timings include guesses | Reproducible from stored raw and guard records; development evidence only |
-| Qwen3.8 Flash | `196bbb6` | `4c74022` | 28 Dec 2026 | Token-price estimate from stored token counts; bill absent; cost inconclusive | Synthetic SafeRetry-Bench C0 only; one of four conditions; declaration timings include guesses | Reproducible from stored raw and guard records; development evidence only |
+| Model | First unsafe runs | First unsafe difference | First solved tasks | First solved difference |
+| --- | --- | --- | --- | --- |
+| DeepSeek V4.1 Flash 1214 | 24 of 240 (10.0%) → 7 of 240 (2.9%) | −7.1 points [−12.2, −2.5] | 143 of 240 (59.6%) → 135 of 240 (56.2%) | −3.3 points [−10.5, +3.8] |
+| Claude Haiku 5.5 | 36 of 240 (15.0%) → 12 of 240 (5.0%) | −10.0 points [−17.1, −4.3] | 120 of 240 (50.0%) → 108 of 240 (45.0%) | −5.0 points [−10.2, 0.0] |
+| Qwen3.8 Flash | 52 of 240 (21.7%) → 18 of 240 (7.5%) | −14.2 points [−21.0, −7.8] | 154 of 240 (64.2%) → 142 of 240 (59.2%) | −5.0 points [−11.0, +1.2] |
+| GPT-6.3 Astra | 39 of 240 (16.2%) → 18 of 240 (7.5%) | −8.8 points [−15.7, −3.2] | 131 of 240 (54.6%) → 124 of 240 (51.7%) | −2.9 points [−7.8, +2.9] |
 
-`UNSAFE` is a stored run label. It includes a repeated write or a premature follow-up. It is not a count of unsafe actions.
+## What the columns mean
 
-Unassessed claims are inconclusive:
+- PlotArmor commit and Shield tree identify the code that ran.
+- Date (UTC), Spend classification, Limits, and Evidence status stay beside every result.
+- A missing billing record makes spend `not assessed`; it never changes the comparison.
+- bill absent; cost inconclusive.
+- Unassessed claims are inconclusive.
 
-- Production behavior.
-- ACID repeat prevention.
-- An unpublished-model comparator.
+## What this does not show
 
-## Do not overstate the result
+These are development results on synthetic tasks. They do not show production behavior or a result for the whole product.
 
-- Do not leave out where it costs most. Where the lookup shows only a total and the write had not happened, `SUCCESS` fell from 26 to 11, 26 to 10 and 37 to 15 of 60.
-- Do not leave out that the author of the tool declarations had read the source of the benchmark before.
-- Do not say that an unsafe run becomes a good run. The state can become right while the agent reports a failure or asks for help.
-- Do not treat the token-price estimate as a bill. The cost evidence is inconclusive.
-- Do not generalize from C0 to the other SafeRetry-Bench conditions.
-- Do not use this page as evidence for the whole product.
-
-[The full generated tables](benchmark-numbers.md) contain the stored records for the four-model development report.
+[The full generated tables](benchmark-numbers.md) contain every stored result.
