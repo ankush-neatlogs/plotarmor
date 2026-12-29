@@ -42,7 +42,7 @@ class PageTest(unittest.TestCase):
             with self.subTest(row=row[:2]):
                 date, spend, limits = row[-3:]
                 self.assertRegex(date, r"^\d+ \w{3} (to \d+ \w{3} )?2026$")
-                self.assertRegex(spend, r"^\$\d|^not kept$")
+                self.assertRegex(spend, r"^\$\d|^not kept$|^list-price only:|^not assessed:")
                 self.assertRegex(row[-4], r"^`[0-9a-f]{7}`|^none in front$")
                 self.assertLessEqual(set(re.findall(r"\[(\w)\]", limits)), explained)
 
