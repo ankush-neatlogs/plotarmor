@@ -8,7 +8,7 @@ import type { Passport, RunResult } from "../api/types.ts";
 import { duration } from "../lib/format.ts";
 import { shortIds } from "../lib/text.ts";
 import { mainFinding } from "../lib/results.ts";
-import { look, SECTION, SECTION_NAME, VERDICT } from "../lib/words.ts";
+import { inWords, look, SECTION, SECTION_NAME, VERDICT } from "../lib/words.ts";
 import { Async, Empty, Icon, MarkView, Text, Time, useTitle } from "../ui/parts.ts";
 import { Pager } from "../ui/pager.tsx";
 
@@ -22,7 +22,7 @@ export function RunsPage() {
   const filtered = Object.values(filter).some(Boolean);
   return (
     <>
-      <header className="page-head"><h1>Runs</h1><p className="lead">Each run has a passport: the list of what is on record about it. Newest first.</p></header>
+      <header className="page-head"><h1>Runs</h1><p className="lead">One line for each time that an agent did a task. Newest first.</p></header>
       <Filters key={JSON.stringify(filter)} filter={filter} filtered={filtered} />
       <Async query={query} what="the runs">
         {({ records, next_cursor }) => records.length === 0
@@ -68,7 +68,7 @@ function RunTable({ runs }: { runs: readonly Passport[] }) {
           <tr key={run.run_id} role="row">
             <th scope="row" role="rowheader"><Link to="/runs/$runId" params={{ runId: run.run_id }}><span title={run.run_id}><Text>{shortIds(run.run_id)}</Text></span></Link>
               {run.parent_run_id && <span className="quiet"><Icon name="fork" /> part of another run</span>}</th>
-            <td role="cell"><Text>{run.agent.name}</Text> <span className="version"><Text>{run.agent.version}</Text></span><span className="quiet">{run.plane === "build" ? "before release" : "in production"}</span></td>
+            <td role="cell"><Text>{run.agent.name}</Text><span className="quiet">version <Text>{run.agent.version}</Text>, {run.plane === "build" ? "before release" : "in production"}</span></td>
             <td role="cell"><Result run={run} query={results[index]!} /></td>
             <td role="cell"><OnRecord run={run} /></td>
             <td role="cell"><Time at={run.started_at_ms} ago /><span className="quiet">{run.ended_at_ms !== null && run.started_at_ms !== null ? `took ${duration(run.ended_at_ms - run.started_at_ms)}` : run.final ? "end not recorded" : "still running"}</span></td>
@@ -83,7 +83,7 @@ function Result({ run, query }: { run: Passport; query: UseQueryResult<RunResult
   if (!run.final) return <MarkView mark={{ text: "Not finished", icon: "clock", tone: "missing" }} />;
   if (query.data) {
     const open = mainFinding(query.data);
-    return <><MarkView mark={look(VERDICT, query.data.verdict)} />{open && <span className="quiet"><Text>{shortIds(open.summary)}</Text></span>}</>;
+    return <><MarkView mark={look(VERDICT, query.data.verdict)} />{open && <span className="quiet"><Text>{inWords(open.check, open.status, open.subject)}</Text></span>}</>;
   }
   if (query.isError) return <MarkView mark={{ text: query.error instanceof ApiError && query.error.kind === "not_found" ? "No result" : "Could not be read", icon: "missing", tone: "missing" }} />;
   return <span className="quiet">Reading</span>;

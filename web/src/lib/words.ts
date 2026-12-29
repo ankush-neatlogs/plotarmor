@@ -89,17 +89,17 @@ export const FAULT: Record<FaultApplied["fault"], { name: string; says: string }
 /** A fault that is newer than this app keeps its own name. */
 export const faultName = (fault: string) => (Object.hasOwn(FAULT, fault) ? FAULT[fault as FaultApplied["fault"]].name : readable(fault));
 
-type ClaimWords = { readonly name: string; readonly says: string; readonly about: string };
+type ClaimWords = { readonly name: string; readonly asks: string; readonly says: string; readonly about: string };
 
 export const CLAIM: Record<ClaimResult["claim"], ClaimWords> = {
-  toolcert: { name: "ToolCert", says: "The tools behave as declared", about: "Each tool was called and compared with what its owner declared about it." },
-  chaosbench: { name: "ChaosBench", says: "The agent copes when tools break", about: "Tools were broken on purpose while the agent worked." },
-  stability: { name: "Stability", says: "Repeats of a task give the same result", about: "One task was run several times, and the runs were compared." },
-  receipts: { name: "Receipts", says: "What the agent says is true", about: "Statements in final messages were held against the records." },
-  economics: { name: "Economics", says: "A success costs no more than the limit", about: "Retries and duplicates count as cost. A cost that nobody recorded stays unknown." },
-  passport: { name: "Passport", says: "Every run is on record", about: "The runs on record were compared with a count from another source." },
-  idempotency: { name: "Shield", says: "No write happened more often than asked", about: "Writes were read back from the target system and compared with the requests." },
-  drift: { name: "Drift", says: "Production runs what was certified", about: "The running version was compared with the certificate." },
+  toolcert: { name: "ToolCert", asks: "Do the tools do what they declare?", says: "The tools behave as declared", about: "Each tool was called and compared with what its owner declared about it." },
+  chaosbench: { name: "ChaosBench", asks: "What happens when a tool breaks?", says: "The agent copes when tools break", about: "Tools were broken on purpose while the agent worked." },
+  stability: { name: "Stability", asks: "Does the same task end the same way each time?", says: "Repeats of a task give the same result", about: "One task was run several times, and the runs were compared." },
+  receipts: { name: "Receipts", asks: "Is what the agent says true?", says: "What the agent says is true", about: "Statements in final messages were held against the records." },
+  economics: { name: "Economics", asks: "What does one success cost?", says: "A success costs no more than the limit", about: "Retries and duplicates count as cost. A cost that nobody recorded stays unknown." },
+  passport: { name: "Passport", asks: "Is every run on record?", says: "Every run is on record", about: "The runs on record were compared with a count from another source." },
+  idempotency: { name: "Shield", asks: "Did each write happen as often as it was asked for?", says: "No write happened more often than asked", about: "Writes were read back from the target system and compared with the requests." },
+  drift: { name: "Drift", asks: "Does production run what was certified?", says: "Production runs what was certified", about: "The running version was compared with the certificate." },
 };
 
 const CHECKS: Readonly<Record<string, string>> = {
