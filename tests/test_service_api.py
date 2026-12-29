@@ -130,7 +130,21 @@ class ErrorTest(ServiceCase):
                 status, answer = self.call(method, path, key, body)
                 self.assertEqual((status, answer["error"]["code"]), (400, "invalid"))
 
-    def test_an_invalid_record_says_where_and_is_not_stored(self) -> None:
+    def test_a_post_body_with_repeated_keys_at_any_depth_is_bad_for_every_address(self) -> None:
+        key = self.key()
+        for path in (
+            "/v1/actions:claim",
+            "/v1/actions:retry",
+            "/v1/actions:finish",
+            "/v1/actions:find",
+            "/v1/runs/run-1/events",
+        ):
+            with self.subTest(path=path):
+                status, body = self.call("POST", path, key, b'{"nested":{"same":1,"same":2}}')
+                self.assertEqual((status, body["error"]["code"]), (400, "invalid"))
+                self.assertEqual(body["error"]["path"], "json")
+                self.assertIn("repeats a key", body["error"]["problem"])
+
         bad = {**action().to_dict(), "identity": {}}
         body = {"action": bad, "attempt": attempt().to_dict(), "now_ms": NOW}
         status, answer = self.call("POST", "/v1/actions:claim", self.key(), body)

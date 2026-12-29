@@ -183,30 +183,52 @@ class _Outside:
         if not said.isdigit() or int(said) > self.most:
             await _error(too_large.status, too_large.code, too_large.message)(scope, receive, send)
             return
-        seen, over, answered = 0, False, False
-
-        async def limited() -> Message:
-            nonlocal seen, over
+        messages: list[Message] = []
+        body = bytearray()
+        while True:
             message = await receive()
-            seen += len(message.get("body", b""))
-            if seen > self.most:
-                over = True
-                raise too_large  # the app is reading the body, so it has not answered yet
+            messages.append(message)
+            body.extend(message.get("body", b""))
+            if len(body) > self.most:
+                await _error(too_large.status, too_large.code, too_large.message)(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                break
+        if scope["method"] == "POST":
+            content_type = dict(scope["headers"]).get(b"content-type", b"").split(b";", 1)[0].strip()
+            if content_type == b"application/json":
+                from plotarmor.contract import loads
+
+                try:
+                    loads(bytes(body))
+                except ContractError as exc:
+                    await _error(400, "invalid", str(exc), path=exc.path, problem=exc.message)(scope, receive, send)
+                    return
+        position = 0
+
+        async def replay() -> Message:
+            nonlocal position
+            message = messages[position]
+            position += 1
             return message
+
+        answered = False
 
         async def sending(message: Message) -> None:
             nonlocal answered
-            if over:
-                # Whatever the app makes of a body that it could not read, the answer is this one.
-                if not answered:
-                    answered = True
-                    await _error(too_large.status, too_large.code, too_large.message)(scope, receive, send)
-                return
             answered = True
             await send(message)
 
         try:
-            await self.app(scope, limited, sending)
+            await self.app(scope, replay, sending)
+        except Refused as exc:
+            if not answered:
+                answered = True
+                await _error(exc.status, exc.code, exc.message)(scope, receive, send)
+        except ContractError as exc:
+            if not answered:
+                answered = True
+                await _error(400, "invalid", str(exc), path=exc.path, problem=exc.message)(scope, receive, send)
         except Exception as exc:  # noqa: BLE001 - see above
             route = observe.route_of(scope)
             logger.error("%s %s failed with %s", scope["method"], route, observe.place_of(exc))
