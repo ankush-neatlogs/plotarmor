@@ -478,7 +478,14 @@ _REFUSED = {
     Decision.REFUSE_UNCERTAIN: "It may have been done already, and nothing could tell.",
     Decision.REFUSE_DONE: "It was already done, and the first answer could not be given again.",
 }
-_COSTS_EFFECTS = (GapKind.NOT_ENDED, GapKind.INCOMPLETE, GapKind.UNDECLARED, GapKind.NO_READ_BACK, GapKind.NOT_READ)
+_COSTS_EFFECTS = (
+    GapKind.NOT_ENDED,
+    GapKind.INCOMPLETE,
+    GapKind.UNDECLARED,
+    GapKind.NO_READ_BACK,
+    GapKind.UNKNOWN_ORDER,
+    GapKind.NOT_READ,
+)
 _COSTS_TOOL = (GapKind.UNDECLARED, GapKind.TWO_DEFINITIONS, GapKind.UNTYPED, GapKind.NOT_STORED)
 
 
@@ -526,6 +533,10 @@ _GAPS: dict[GapKind, Any] = {
         "",
     ),
     GapKind.NO_READ_BACK: _no_read_back,
+    GapKind.UNKNOWN_ORDER: lambda context, gap: (
+        f"The order of the calls to {gap.tool} and its reading is not recorded, so the checks are inconclusive.",
+        "Record the event snapshot before the target-system reading.",
+    ),
     GapKind.NOT_READ: lambda context, gap: (
         f"The records of {gap.tool} could not be read, or an older one may be counted as new.",
         f"If the log has a warning about the read_back of {gap.tool}, repair that. If older records exist, "

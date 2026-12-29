@@ -64,7 +64,7 @@ def to_run(
     tables = [prices] if isinstance(prices, PriceTable) else list(prices or ())
     context = calls.context
     effects = _effects(calls) if calls.complete else None
-    made = [_call(calls, others, call_id) for call_id in calls.made]
+    made = [_call(calls, others, call_id) for call_id in calls.ordered_call_ids()]
     _add_retries(calls, made)
     cut = {call["tool"] for call in made if _not_stored(calls, call["id"], effects) is not None}
     tools = [_tool(tool) for tool in calls.tools.values() if tool.name not in cut]
@@ -91,6 +91,7 @@ def to_run(
             "unclassified_text": list(unclassified_text),
             "usage": _usage(calls, tables) if calls.complete else None,
             "faults": _faults(calls) if calls.complete else None,
+            "order_unknown": tuple(sorted(calls.order_unknown_tools)),
         }
     )
 
@@ -103,6 +104,7 @@ class GapKind(StrEnum):
     UNTYPED = "untyped"  # `names` are arguments without one JSON type
     NOT_STORED = "not_stored"  # `names` are arguments or results that a check needs
     NO_READ_BACK = "no_read_back"  # the tool writes, and nothing can list what it wrote
+    UNKNOWN_ORDER = "unknown_order"  # a needed cross-run order is not recorded
     NOT_READ = "not_read"  # it can, but no reading after the last call is on record
 
 
@@ -132,7 +134,10 @@ def find_gaps(events: Iterable[Event]) -> tuple[Gap, ...]:
         if tool.side_effect is SideEffectKind.UNKNOWN:
             out.append(Gap(GapKind.UNDECLARED, name))
         elif tool.writes and name not in read:
-            out.append(Gap(GapKind.NO_READ_BACK if tool.read_back is None else GapKind.NOT_READ, name))
+            if name in calls.order_unknown_tools:
+                out.append(Gap(GapKind.UNKNOWN_ORDER, name))
+            else:
+                out.append(Gap(GapKind.NO_READ_BACK if tool.read_back is None else GapKind.NOT_READ, name))
         untyped = tuple(argument for argument, kind in _types(tool).items() if kind is None)
         if untyped:
             out.append(Gap(GapKind.UNTYPED, name, untyped))
@@ -263,7 +268,12 @@ def _add_retries(calls: Calls, made: list[dict[str, Any]]) -> None:
 
 def _repeats(calls: Calls, call_id: str, other: dict[str, Any]) -> bool:
     call, before = calls.made[call_id], calls.made[other["id"]]
-    if other["status"] == "ok" or call.tool != before.tool or calls.overlap(before.call_id, call_id):
+    if (
+        other["status"] == "ok"
+        or call.tool != before.tool
+        or not calls.began_before(other["id"], call_id)
+        or calls.overlap(before.call_id, call_id)
+    ):
         return False
     action, first = calls.action(call_id), calls.action(before.call_id)
     if action is not None and first is not None:
@@ -361,6 +371,8 @@ def _readings(calls: Calls) -> dict[str, list[dict[str, Any]]]:
         if isinstance(event.body, EffectsRead):
             found = [_plain(effect) for effect in event.body.effects]
             for name in event.body.tools:
+                if not calls.order.valid_reading(event) or calls.order_unknown_after(name, event):
+                    calls.order_unknown_tools.add(name)
                 if not calls.called_after(name, event):
                     read[name] = [effect for effect in found if effect["tool"] == name]
     return read
@@ -378,6 +390,9 @@ def _effects(calls: Calls) -> list[dict[str, Any]] | None:
     }
     # A tool of which nobody knows what it does is reported as such by the referee. It must not hide
     # what the others did.
+    # An unknown order is conflicting evidence, not an empty target system.
+    if calls.order_unknown_tools & writes:
+        return None
     if writes - unknown - read.keys() or (writes and not read):
         return None
     out = [effect for effects in read.values() for effect in effects]
@@ -445,12 +460,13 @@ def _waited(calls: Calls, fault: FaultApplied) -> dict[str, int | None]:
     told, ended = fault.details.get("retry_after_ms"), calls.ended_ms(fault.call_id)
     if fault.fault is not FaultKind.RATE_LIMIT or told is None or ended is None:
         return {}
-    ids = list(calls.made)
     tool = calls.made[fault.call_id].tool
     later = [
         reached - ended
-        for call_id in ids[ids.index(fault.call_id) + 1 :]
-        if calls.made[call_id].tool == tool
+        for call_id, call in calls.made.items()
+        if call.tool == tool
+        and call_id != fault.call_id
+        and not calls.began_before(call_id, fault.call_id)
         and not calls.overlap(fault.call_id, call_id)
         and (reached := calls.reached_ms(call_id)) is not None
     ]

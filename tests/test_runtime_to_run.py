@@ -17,6 +17,7 @@ from plotarmor.sandbox import PaymentsPack
 from plotarmor.schema import (
     ContractError,
     Decision,
+    EffectsRead,
     Event,
     FaultApplied,
     FaultKind,
@@ -82,6 +83,8 @@ class ToRunCase(RuntimeCase):
         return armor, armor.tool(create_refund, **{**settings, **changes})
 
     def numbered(self, first: Event, bodies: list[Any]) -> list[Event]:
+        """Put together by hand, so what the reading had seen by number is not true any more."""
+        bodies = [replace(body, seen=None) if isinstance(body, EffectsRead) else body for body in bodies]
         return [replace(first, seq=i, body=body) for i, body in enumerate(bodies, 1)]
 
     def judge(self, events: Any, **changes: Any) -> Any:
@@ -230,7 +233,7 @@ class JudgedTest(ToRunCase):
             e.body for e in first if e.body.kind in ("model_usage", "message", "effects_read", "run_ended")
         ]
         rest = [
-            replace(b, effects=(replace(b.effects[0], call_id=None),)) if b.kind == "effects_read" else b
+            replace(b, effects=(replace(b.effects[0], call_id=None),), seen=None) if b.kind == "effects_read" else b
             for b in rest
         ]
         bodies = [start, again, replay, replace(result, call_id="call-2"), *rest]

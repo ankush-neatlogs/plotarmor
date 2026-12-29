@@ -8,9 +8,10 @@ export type Body = Event["body"];
 export type Warn = (text: string) => void;
 
 /**
- * The time for the events of a run and of its sub-agents. Each has its own numbers, so between two of
- * them only the time says what came first. When both have an event in one millisecond, the later one
- * gets the next.
+ * The time for the events of a run and of its sub-agents. Each has its own numbers. `seen` of a reading
+ * says which calls it covers, whatever the clock says. For all other questions between two runs, and for a
+ * reader that does not know `seen`, the time tells what came first: when both have an event in one
+ * millisecond, the later one gets the next.
  */
 export class Clock {
   #last = 0;
@@ -50,6 +51,15 @@ export class RunLog {
 
   get lost(): number {
     return this.#lost;
+  }
+
+  get runId(): string {
+    return this.#context.run_id;
+  }
+
+  /** The number of the last event that is stored for sure. 0: none is. */
+  get last(): number {
+    return this.#seq;
   }
 
   /** If the start cannot be stored, it is tried again before the next event. */

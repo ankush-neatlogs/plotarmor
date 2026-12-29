@@ -25,6 +25,10 @@ from plotarmor.schema import (
 logger = logging.getLogger("plotarmor")
 
 
+def now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
 class StoredRunLog:
     """Numbers the events of one run and stores each before `record` returns.
 
@@ -59,6 +63,12 @@ class StoredRunLog:
         """Events that are not known to be stored."""
         with self._lock:
             return self._lost
+
+    @property
+    def last_seq(self) -> int:
+        """The last event number that this recorder knows it stored."""
+        with self._lock:
+            return self._seq
 
     def start(self) -> bool:
         """Store `run_started`. If that fails, it is tried again before the next event."""
@@ -174,7 +184,7 @@ class StoredRunLog:
 
     def _event(self, seq: int, body: Body) -> Event:
         c = self._context
-        return Event(c.org_id, c.project_id, c.run_id, seq, time.time_ns() // 1_000_000, body)
+        return Event(c.org_id, c.project_id, c.run_id, seq, now_ms(), body)
 
     def _drop(self, why: BaseException | str) -> None:
         self._lost += 1

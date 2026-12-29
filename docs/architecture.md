@@ -406,6 +406,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `client/` | The action store and the sending of events over HTTP. Standard library only | `Client`, `HttpActionStore`, `EventSender` | SDK |
 | `cli/`, `webapp/` | Commands, and the web pages that `plotarmor show` serves | `main(argv)` | CLI |
 | `bench/` | Scenarios, runner, report. `bench/graders/` is independent | | Benchmark |
+| `result_export.py` | Stable JSON exports for assessed and benchmarked runs | `validate`, `assess_results`, `benchmark_results` | Benchmark |
 
 Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane).
 
@@ -427,7 +428,7 @@ Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated),
 | `shield_decision` | A call that was answered takes the idempotency key of the call that made the write. If the tool has no key, both take the action key. With `ran_in_run`, `answered_from` is that call in the other run, whose events the caller passes as `earlier`. Without them, or if that run was other work, nothing shows who made the write, and the result is BLOCK. `extra_effect_ids` are passed on |
 | `retry_of` missing | The nearest earlier call to the same tool that was not `ok` and did not run at the same time, with the same action key, or the same arguments |
 | `effects_before` | Nothing. What was there before the run is no effect of it. It shows that an effect which appears later is new. If a `task_id` is set, an old effect may be of an earlier run of the task: then the tool counts as not read back, unless the new effects alone are more than was asked for |
-| `effects_read` | `effects`, if the tool was not called again later. None if a tool that writes was called and not read. A tool with side effect `unknown` does not hide the others |
+| `effects_read` | `effects`, if the tool was not called again later. `seen` names the last event of each run that was on record before the reading looked, and it covers the calls up to there only, whatever the clocks say. None if a tool that writes was called and not read. A tool with side effect `unknown` does not hide the others |
 | `shield_decision`, in guard mode | `shield_ms` is the time until the last `run` was stored, or all of the call if the Shield answered or refused. A `run` also gives `action_key` |
 | `fault_applied` | `faults`. If the referee does not know the fault yet, `faults` is None. The `effect_ids` of the event also say which call made an effect: the first one that the tool reported it to. A call with 0 `executions` made none |
 | `run_ended` | `unfired_faults` stay in the events. The run did not test them |
@@ -465,6 +466,7 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 - **Who may do what.** A key of the service belongs to one project and has scopes. `ingest` is for agents: claim and finish writes, send events. `read` is for people and pages, and never shows the stored result of a write. `settle` is for one person: it says what became of a write in doubt, and nothing else. So an agent cannot settle its own doubt, and the name in a settlement is the label of the key. On one machine, whoever can write to the claims file can settle.
 - **Agent version.** The owner names it. `AgentVersion` also has the model and the hashes of the prompt and configuration, so a change that kept its version is seen as drift.
 - **Delegation (ARCH-008).** A sub-agent has its own run, with `parent_run_id`, `root_run_id` and the parent's `task_id`, `requests` and mode. The parent records `delegation`. The same write by parent and child is therefore one action. A child that is named but has no events makes the parent's record incomplete.
+- **Order between runs.** Event numbers order one run. A recorded reading, a delegation and a recorded child end order different runs. Clocks never prove order, because different machines can have different clocks; unknown order makes dependent checks inconclusive.
 - **One writer.** A run is recorded by one process. Another process is another run with a parent.
 
 ## 8. Evidence, retention and redaction
@@ -477,7 +479,7 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 
 | Data | Kept by default | Erasure |
 |---|---|---|
-| Events and payloads | 90 days. Those cited by a valid certificate stay until it expires | By run or by task: payload values are removed, while hashes and seq stay |
+| Events and payloads | 90 days. Those cited by a valid certificate stay until it expires | By run or by task: payload values are removed, while hashes and `seq` stay |
 | Passports, receipts, assessments | 400 days | Quotes and identity values are removed. A result that can no longer be recomputed says so |
 | Certificates, revocations, audit log | 7 years | They hold no message text or tool data |
 
