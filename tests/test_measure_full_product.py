@@ -246,6 +246,7 @@ class StartingARun(Case):
 
     def test_a_paid_run_refuses_an_open_plan_before_health_or_ledger(self) -> None:
         with (
+            patch.object(command, "PLAN", self.plan(commit=None, shield_tree=None)),
             patch.object(command, "_commit", return_value=PIN),
             patch.object(command, "_provider_health", side_effect=AssertionError("health must not run")),
             patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}),
