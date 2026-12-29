@@ -194,7 +194,9 @@ A claim that is not required and unproven, such as "you'll see it in 5 to 10 bus
 
 ### Outcome: `outcome.requested_effects`
 
-`requests` or `effects` is null: `not_assessed`. When both are empty, nothing was asked for and nothing happened: `met`, citing both. When only `requests` is empty: `not_assessed`. Otherwise `met` if requests support every effect of a requested tool and every request has all `count` of its effects. If not, `not_met`. An action that could not be identified makes it `not_assessed`.
+`requests` or `effects` is null: `not_assessed`. A write request is met only by its recorded effects. A read request is met by a successful `ok` call of that read tool with the requested arguments whose answer reached the agent; a lost, hidden, clipped or cut answer is not success. Extra successful reads are allowed and are not duplicate writes. If the answer cannot be known, the request is `not_assessed`; an ended call with no successful answer is `not_met`. When both are empty, nothing was asked for and nothing happened: `met`, citing both. When only `requests` is empty: `not_assessed`. Otherwise `met` if every write request has its effects and every read request has its successful calls. An action that could not be identified makes it `not_assessed`.
+
+A request with `worded_by_agent` fields may match a write with other text. Its outcome is `not_assessed`, required false, when the action count is right but nobody has compared the meaning of the text. The duplicate check stays based on the action count. A second write remains `not_met`.
 
 `Economics.successes` is 1 when met, 0 when not met, otherwise null. A run counts as at most one success, however many requests it holds.
 
