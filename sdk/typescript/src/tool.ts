@@ -29,7 +29,8 @@ export type ToolSettings =
     readonly settle_ms?: number;
   };
 
-export type Definition = Required<Known>;
+type Optional = "status" | "worded_by_agent";
+export type Definition = Required<Omit<Known, Optional>> & Pick<Known, Optional>;
 
 export type Tool = { readonly definition: Definition; readonly readBack: ReadBack | null };
 

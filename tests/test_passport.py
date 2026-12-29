@@ -243,6 +243,14 @@ class FinalizeTest(unittest.TestCase):
             [receipt] = p.action_receipts(run)
             self.assertIs(receipt.state, state)
 
+    def test_declared_record_status_controls_action_receipts(self) -> None:
+        declared = replace(REFUND, status=s.RecordStatus("status", done=("draft",), failed=("failed",)))
+        action = s.ExternalAction.of(context(), declared, {"order_id": "order-1", "amount_minor": 5000})
+        run_it = s.ShieldDecision("call-1", s.Decision.RUN, True, "New.", action.key, 1, 1, "call-1", ())
+        failed_read = replace(READ, effects=(replace(READ.effects[0], fields=READ.effects[0].fields | {"status": "failed"}),))
+        [receipt] = p.action_receipts(events(context(), USAGE, call(), run_it, answer(), final(), failed_read, ended(), tools=(declared,)))
+        self.assertEqual((receipt.state, receipt.effect_id, receipt.confirmed_by), (s.ActionState.FAILED, None, None))
+
     def test_an_answer_without_the_id_that_the_tool_promises_is_no_receipt_of_a_write(self) -> None:
         action = s.ExternalAction.of(context(), REFUND, {"order_id": "order-1", "amount_minor": 5000})
         run_it = s.ShieldDecision("call-1", s.Decision.RUN, True, "New.", action.key, 1, 1, "call-1", ())

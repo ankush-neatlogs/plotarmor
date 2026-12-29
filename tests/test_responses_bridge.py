@@ -107,6 +107,25 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.client(cap=1e9)._ledger.spent, failed + 130)  # read again from the file
         self.assertNotIn(KEY, self.path.read_text())
 
+    def test_a_key_split_across_content_and_argument_parts_stops_the_run(self) -> None:
+        half = len(KEY) // 2
+        for item in (
+            {
+                "type": "message",
+                "content": [{"type": "output_text", "text": KEY[:half]}, {"type": "output_text", "text": KEY[half:]}],
+            },
+            {"type": "function_call", "call_id": "c", "name": "pay", "arguments": [KEY[:half], KEY[half:]]},
+        ):
+            with self.subTest(item=item):
+                self.path.unlink(missing_ok=True)
+                self.provider.seen.clear()
+                self.provider.answers[:] = [stream(wire(events(item)))]
+                client = self.client(cap=1e9)
+                with self.assertRaisesRegex(KeyCameBack, "sent our API key back in an answer"):
+                    self.ask(client)
+                self.assertEqual(len(self.provider.seen), 1)
+                self.assertNotIn(KEY, self.path.read_text())
+
     def test_an_answer_or_an_error_with_the_key_is_not_passed_on_and_nothing_more_is_sent(self) -> None:
         for name, form in forms(KEY).items():
             form = json.loads(f'"{form}"')

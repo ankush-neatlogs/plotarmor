@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import reduce
 from itertools import islice
@@ -25,7 +25,7 @@ from plotarmor.contract import (
 )
 
 # When several records are involved, the check takes the first of these that occurs.
-_WORST_FIRST = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED, Status.MET)
+_WORST_FIRST = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED, Status.MET, Status.NOT_APPLICABLE)
 
 # One summary or receipt names and cites at most this many records or fields. Without a limit, the
 # result of a run could grow with the square of its size.
@@ -76,9 +76,10 @@ class Facts:
 
     def cite(self, source: Source, id: str | None, *paths: str) -> tuple[Evidence, ...]:
         for path in paths:
-            if (source, id, path) not in self._cited:
-                self._cited[source, id, path] = self._citer.cite(source, id, path)
-        return tuple(self._cited[source, id, path] for path in paths)
+            actual = "id" if source is Source.EFFECTS and path == "fields.effect_id" else path
+            if (source, id, actual) not in self._cited:
+                self._cited[source, id, actual] = self._citer.cite(source, id, actual)
+        return tuple(self._cited[source, id, "id" if source is Source.EFFECTS and path == "fields.effect_id" else path] for path in paths)
 
     def short(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
         """Leave out long values. For evidence that several receipts or findings repeat."""
@@ -94,6 +95,37 @@ class Facts:
     def writes(self, tool: str) -> bool:
         """Whether anything recorded says the tool writes, even if its contract says it reads."""
         return tool in self._written
+
+    def status_state(self, tool: str, fields: Mapping[str, Any]) -> str | None:
+        """Classify a record only when the tool declares its status values."""
+        declared = self.tools.get(tool)
+        status = None if declared is None else declared.status
+        if status is None:
+            return None
+        value = fields.get(status["field"])
+        if any(same(value, item) for item in status["done"]):
+            return "done"
+        if any(same(value, item) for item in status["failed"]):
+            return "failed"
+        return "unknown"
+
+    def legacy_failed(self, tool: str, fields: Mapping[str, Any]) -> str | None:
+        """Find the old open point without changing the RCPT-005 claim rule."""
+        declared = self.tools.get(tool)
+        if declared is not None and declared.status is not None:
+            return None
+        for name in ("status", "state"):
+            value = fields.get(name)
+            if isinstance(value, str) and "failed" in value.casefold().replace("_", " ").replace("-", " ").split():
+                return name
+        return None
+
+    def status_detail(self, tool: str) -> tuple[str, tuple[Any, ...], tuple[Any, ...]] | None:
+        declared = self.tools.get(tool)
+        if declared is None or declared.status is None:
+            return None
+        status = declared.status
+        return status["field"], tuple(status["done"]), tuple(status["failed"])
 
     def key_of(self, effect: Effect) -> str | None:
         """The key the effect was written under: its own, or else that of the call it names."""
@@ -135,14 +167,24 @@ class Index:
             return set()
         return {canonical_json(item) for item in (value if isinstance(value, list) else [value])}
 
-    def compare(self, tool: str, fields: dict[str, Any]) -> tuple[int, int, int]:
+    def compare(
+        self, tool: str, fields: dict[str, Any], *, ignored: Iterable[str] = ()
+    ) -> tuple[int, int, int]:
         """The records of the tool with every value, those with a different one, and the rest.
 
-        The rest lack a field or have a part of it, so they cannot settle whether they fit.
+        The rest lack a field or have a part of it, so they cannot settle whether they fit. An ignored
+        field still has to be present, but its value does not decide the match.
         """
         every = equal = self._all.get(tool, 0)
         different = 0
+        ignored = set(ignored)
         for name, value in fields.items():
+            if name in ignored:
+                if value is not None:
+                    present = self._has.get((tool, name), 0)
+                    equal &= present
+                    every &= self._all.get(tool, 0)
+                continue
             if value is None:
                 equal = 0
                 continue
@@ -154,7 +196,8 @@ class Index:
                 some = reduce(or_, held) & ~matching
             equal &= matching
             different |= self._has.get((tool, name), 0) & ~matching & ~some
-        return equal, different, every & ~equal & ~different
+        unknown = every & ~equal & ~different
+        return equal, different, unknown
 
     def of(self, tool: str) -> int:
         return self._all.get(tool, 0)

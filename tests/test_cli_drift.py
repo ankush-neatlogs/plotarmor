@@ -16,6 +16,8 @@ from unittest import mock
 
 from plotarmor import certificate, cli
 from plotarmor.agents.trial import LEGACY_PROJECT, ORGANIZATION, PROJECT
+from plotarmor.cli import drift as drift_module
+from plotarmor.cli import show
 from plotarmor.cli.records import DirectoryRecords
 from plotarmor.contract import Verdict
 from plotarmor.runtime import SqliteEventStore
@@ -68,11 +70,52 @@ class DriftCommandTest(unittest.TestCase):
         self.assertTrue(out.startswith("PASS: refund-agent, version 1.4.0, is what was tested.\n2 production runs in 7 days"), out)
         self.assertIn(self.certificate_id, out)
         self.assertNotIn("DRIFT", out)
-        self.assertEqual({path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}, before)
+        after = {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}
+        self.assertGreater(len(after), len(before))
+        stored = DirectoryRecords(self.directory).every(*SCOPE, DriftReport)
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0].run_ids, ("live-1", "live-2"))
+        self.assertIsNotNone(stored[0].created_at_ms)
+        shown = show.Shown(self.directory).answer("GET", "/v1/drift-reports", {"certificate_id": self.certificate_id, "limit": "1"})
+        self.assertEqual(shown["records"][0]["report_id"], stored[0].report_id)
         code, found = self.report()
         self.assertEqual((code, found["verdict"], found["schema_version"]), (0, "PASS", "plotarmor.drift-check/v1"))
         (one,) = found["compared"]
         self.assertEqual(DriftReport.from_dict(one["report"]).run_ids, ("live-1", "live-2"))
+
+    def test_command_keeps_each_reading(self) -> None:
+        run = live("live-1")
+        self.record(run)
+        assert run[0].at_ms is not None
+        first_now = run[0].at_ms + 60 * 60 * 1000
+        drift_module.main(str(self.directory), str(self.events), days=7, as_json=False, now_ms=first_now)
+        drift_module.main(str(self.directory), str(self.events), days=7, as_json=False, now_ms=first_now + 1)
+        reports = DirectoryRecords(self.directory).every(*SCOPE, DriftReport)
+        self.assertEqual(len(reports), 2)
+        self.assertEqual([report.created_at_ms for report in reports], [first_now + 1, first_now])
+
+    def test_newest_report_order_ignores_report_id(self) -> None:
+        self.record(live("live-1"))
+        now = time.time_ns() // 1_000_000
+        compared, _ = drift_module.check(str(self.directory), str(self.events), drift_module.Window(now - 7 * 24 * HOUR, now + 1))
+        report = compared[0].report
+        assert report is not None
+        old = replace(report, report_id="zz-good-1", created_at_ms=100, window=replace(report.window, to_ms=report.window.from_ms + 2))
+        new = replace(report, report_id="aa-good-2", created_at_ms=200, window=replace(report.window, to_ms=report.window.from_ms + 1))
+        window = replace(report, report_id="aa-window", created_at_ms=300, window=replace(report.window, to_ms=report.window.from_ms + 2))
+        same = replace(report, report_id="zz-id", created_at_ms=300, window=replace(report.window, to_ms=report.window.from_ms + 2))
+        low = replace(report, report_id="aa-low", created_at_ms=300, window=replace(report.window, to_ms=report.window.from_ms + 1))
+        records = DirectoryRecords(self.directory)
+        for item in (old, new, window, same, low):
+            records.put(*SCOPE, item)
+        found = records.every(*SCOPE, DriftReport)
+        self.assertEqual([item.report_id for item in found], ["zz-id", "aa-window", "aa-low", "aa-good-2", "zz-good-1"])
+        shown = show.Shown(self.directory).answer("GET", "/v1/drift-reports", {"certificate_id": self.certificate_id, "limit": "5"})
+        self.assertEqual([item["report_id"] for item in shown["records"]], ["zz-id", "aa-window", "aa-low", "aa-good-2", "zz-good-1"])
+
+    def test_no_drift_report_is_an_empty_page(self) -> None:
+        shown = show.Shown(self.directory).answer("GET", "/v1/drift-reports", {"certificate_id": self.certificate_id, "limit": "1"})
+        self.assertEqual(shown, {"records": [], "next_cursor": None})
 
     def test_another_model_or_version_or_tool_is_drift(self) -> None:
         changed = replace(REFUND, timeout_ms=(REFUND.timeout_ms or 0) + 1)

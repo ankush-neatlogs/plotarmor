@@ -22,10 +22,31 @@ export type DemoRun = {
   } | null;
 };
 
+export type StoryColumn = {
+  readonly label: string;
+  readonly value: string;
+  readonly detail: string;
+  readonly kind: "plain" | "real" | "surplus" | "empty" | "bad";
+  readonly record: string | null;
+  readonly run_id: string | null;
+};
+
+export type DemoStory = {
+  readonly story_id: string;
+  readonly title: string;
+  readonly sentence: string;
+  readonly columns: readonly StoryColumn[];
+  readonly verdict: string;
+  readonly reason: string;
+  readonly diff: readonly string[];
+  readonly context: string;
+};
+
 export type Demo = {
   readonly schema_version: "plotarmor.demo/v1";
   readonly scenario: { readonly task: string; readonly story: readonly string[] };
   readonly runs: readonly DemoRun[];
+  readonly stories: readonly DemoStory[];
   readonly proof: { readonly holds: boolean; readonly points: readonly { readonly ok: boolean; readonly text: string }[] };
   /** What `plotarmor assess` says about the same agent. Null: nobody asked it. */
   readonly before_release: { readonly assessment_id: string; readonly verdict: "PASS" | "WARN" | "BLOCK"; readonly title: string; readonly reason: string } | null;

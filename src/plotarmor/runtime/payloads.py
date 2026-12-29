@@ -6,7 +6,7 @@ import base64
 import inspect
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -239,18 +239,29 @@ class _CannotList(Exception):
     """A hidden value can show up in a text in ways that nobody can list."""
 
 
-def error_info(error: BaseException, arguments: Mapping[str, Any], tool: ToolDef) -> ErrorInfo:
+def error_info(
+    error: BaseException, arguments: Mapping[str, Any], tool: ToolDef, *, known_values: Iterable[str] = ()
+) -> ErrorInfo:
     name = type(error).__name__
     try:
         code, text = error_code(error), str(error)
     except Exception:  # noqa: BLE001 - `code` or the text can be made by code that fails
         code, text = name, ""
-    known = code in (name, "timeout") or code in tool.errors  # none of these comes from the call
-    return safe_error(code, text, arguments, tool.redact, known_code=known, instead=name)
+    known_code = code in (name, "timeout") or code in tool.errors  # none of these comes from the call
+    return safe_error(
+        code, text, arguments, tool.redact, known=known_values, known_code=known_code, instead=name
+    )
 
 
 def safe_error(
-    code: str, text: str, arguments: Any, redact: tuple[str, ...] = (), *, known_code: bool = False, instead: str = ""
+    code: str,
+    text: str,
+    arguments: Any,
+    redact: tuple[str, ...] = (),
+    *,
+    known: Iterable[str] = (),
+    known_code: bool = False,
+    instead: str = "",
 ) -> ErrorInfo:
     """An error text often repeats what was sent, so the values of redacted fields are taken out of
     it, in each form that they can have. If a value has no known forms, the whole text goes, and `instead`
@@ -262,6 +273,8 @@ def safe_error(
             forms |= _forms(value)
             if sum(map(len, forms)) > _MAX_HIDDEN:
                 raise _CannotList
+        for value in known:
+            forms |= _forms(value)
         code = code if known_code else without_tokens(_scrub(code, forms))
         text = without_tokens(_scrub(text[: 2 * MAX_ERROR_CHARS], forms))
     except Exception:  # noqa: BLE001 - _CannotList, or a value that fails when it is read

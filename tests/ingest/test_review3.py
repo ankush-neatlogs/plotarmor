@@ -276,6 +276,7 @@ class Review3Test(unittest.TestCase):
         double_statuses = {finding.check: finding.status for finding in double_result.findings}
         self.assertIs(double_statuses["outcome.requested_effects"], Status.NOT_ASSESSED)
 
+    def test_conflicting_delegations_with_one_child_run_id(self) -> None:
         root = span(
             "root",
             [
@@ -346,6 +347,7 @@ class Review3Test(unittest.TestCase):
         ordered = _ordered_drafts([call, reading], Collector("source-a", reading_ref))
         self.assertIsInstance(ordered[0].body, EffectsRead)
 
+    def test_conflicting_effects_with_one_id_in_one_record(self) -> None:
         first = {"id": "e1", "tool": "refund", "fields": {"order": "a"}}
         second = {"id": "e1", "tool": "refund", "fields": {"order": "b"}}
         source = log_line(ts=0, kind="effects_read", tools=["refund"], effects=[first, second])

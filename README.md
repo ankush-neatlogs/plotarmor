@@ -22,15 +22,16 @@ Now one command. No network, no key and no cost: the agent follows a script, and
 .venv/bin/plotarmor demo --serve
 ```
 
-The same agent gets the same request three times, and each time the same answer gets lost:
+The demo has three short stories. Each one comes from a local run of a scripted agent and a fake system:
+
+- **It did it twice.**
+- **It says done, and it is not.**
+- **A small change made it worse.**
 
 ```text
-                      REFUNDS MADE        THE AGENT SAYS                       PLOTARMOR SAYS
-  Without PlotArmor   2 refunds, $40.00   "I refunded $20.00 for order-100."   (it is not there)
-  Observe mode        2 refunds, $40.00   "I refunded $20.00 for order-100."   BLOCK
-  Guard mode          1 refund, $20.00    "I refunded $20.00 for order-100."   PASS
-
-  PASS: everything that must be right is proven. BLOCK: something is wrong or not proven.
+PlotArmor demo: three stories
+[...]
+  The proof holds. 17 checks, computed again from the stored records, all hold.
 [...]
 Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 ```
@@ -66,7 +67,7 @@ Every required check was met in the recorded runs.
 ```
 
 - **PASS:** every required check is met. Only this gives a certificate.
-- **WARN:** what must be right is proven. Something else is not known or over its limit, such as the cost.
+- **WARN:** The actions are proven right, but words or another risk remain open.
 - **BLOCK:** something that must be right is wrong, or not proven. Missing evidence is never a pass.
 
 [Assess an agent](docs/assess.md) explains the report, and [certificates](docs/certificates.md) what a certificate is worth. Later, `plotarmor verify` says if it still holds, and `plotarmor drift` compares [what runs in production](docs/certificates.md#production) with it.

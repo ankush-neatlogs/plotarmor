@@ -11,6 +11,7 @@ An agent ends with "Your refund of $50 for order-1042 is complete." A receipt sa
 - To read every sentence. About a third of the settled statements in our test messages [stay unproven](#how-often-it-is-wrong). Unusual wording is not a pass.
 - To read other languages than English. The rules know refunds, charges, emails and closed tickets. For your own tools, see [below](#your-own-tools).
 - To grade tone or helpfulness.
+- To make a model decide a verdict. The reader marks quotes and fields only. Fixed rules and stored records decide every label.
 - That the target system is right, or that `read_back` reads it well. [ToolCert](toolcert.md) tests that.
 
 ## Prerequisites
@@ -124,7 +125,9 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 3. **The referee sets the label.** `check_run` compares each claim with the effects that were read back. [contract.md](contract.md#receipts-receiptsfinal_claims) has its table. No model takes part.
 4. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven. If two readings of the target system disagree about the record, or it was gone in the later one, the claim is unproven too, the reason names both values, and the check is `inconclusive`. The run in the result then holds that record without the values in doubt, or with the reading that disagrees with the call, so that `checked.result` says the same.
 
-**A record that says that it is not done** proves no claim: one with a `status` or `state` such as `processing`, `refund_failed` or `not sent`. The claim is then unproven, and the reason names the value. Any other value counts as done, also a word that PlotArmor does not know, and other fields such as `success: false` or `refund_status` are not read. So `read_back` has to leave out what failed. [contract.md](contract.md#receipts-receiptsfinal_claims) has the words, and [wrapping tools](wrapping-tools.md#say-what-a-tool-does) says which records to return.
+**A record status.** An owner may declare the record field and its values in `ToolDef`, such as
+`RecordStatus("status", done=("paid", "open"), failed=("failed", "canceled"))`. A declared failed value is no effect. A value in neither list is inconclusive, and never proves a claim or the requested outcome. A declared done value overrides the generic word rule, so an honest draft invoice can be proven when `draft` is declared done. Without a declaration, claims keep the RCPT-005 word rule. The outcome report names the missing declaration when a record says `failed`; missing evidence does not pass.
+
 
 A sentence is read only if every word in it is known. "I almost refunded $50" is not a refund, and no list of such words is needed. The cost is that unusual wording stays unclassified, and the result is then `not_assessed`, not a pass.
 
@@ -152,15 +155,58 @@ A `ClaimRule` is data: a `ClaimType` (the tool, and which fields pick the record
 
 `high_risk=True` is for claims that must never be wrong. The type is then always required, the judge may not read it, and it is proven only if the message names every field.
 
+## Optional reader
+
+The fixed rules read common sentences first. You can let the optional reader mark the remaining sentences:
+
+```python
+from plotarmor.judge import OpenRouterJudge
+
+armor = Armor("support-agent", "1", events="events.db", reader=OpenRouterJudge())
+report = armor.check(run)
+```
+
+The reader uses `anthropic/claude-haiku-5.5` through `https://openrouter.ai/api/v1`. It sends the final message and the claim-type definitions only. It sends no records, tool definitions, customer data from the run, or verdict. It uses temperature `0`, a strict JSON schema, a 1,000-token output limit, a 20-second limit, and a $0.005 limit per message by default. The list price is $0.10 per million input tokens and $0.50 per million output tokens. A 1,000-token input and output costs at most about $0.0006.
+
+The reader is off without `reader=`. A missing `OPENROUTER_API_KEY`, timeout, bad JSON answer, or budget failure leaves the text unread. The report says that the reader could not be used. It never makes a false statement proven.
+
+`reader=` also accepts a `RecordedJudge`. It gives the same receipts without a model.
+
 ## The judge
 
-`ModelJudge` takes models in order: list one twice for a retry, or a stronger one second. Start with the cheapest. Any client of `plotarmor.models` fits. **No live model has been tried**: that needs the dollar cap on the board.
+`ModelJudge` takes models in order: list one twice for a retry, or a stronger one second. Start with the cheapest. Any client of `plotarmor.models` fits.
+
+The reader accepts only marks whose quote is copied from the message. It rejects a changed amount, another record id, an invented field, a missing denial word, an overlapping quote, or invalid JSON. It can mark more than one claim. A denial is checked against records, but it never counts as a successful action.
 
 - A call is made only if its highest possible cost fits what is left of the budget. A model without a known price is not called.
 - If it fails, is late, passes the budget or answers in another form, the text stays unclassified, and the part says why.
 - A proposed claim is refused if the quote is not at its place, a value cannot be read in it, a value in it is left out, or the sentence holds a word of doubt, such as "not", "if" or "total".
 - `checked.judge` keeps the question, the answer and the cost. `RecordedJudge` turns stored answers into the same receipts again. The cost is PlotArmor's own and no part of the agent's economics.
 - **What remains:** in words that no rule knows, the judge can miss a qualifier that is no word of doubt. Use `high_risk` where that matters.
+
+## Derived claim types
+
+PlotArmor derives one judge claim type from each writable `ToolDef` with `identity_fields`. The type uses the tool name, identity fields, content fields, and `effect_id_field`. A reader may mark those values, and the referee compares them with the stored effects.
+
+The owner still controls `identity_fields`, `content_fields`, `effect_id_field`, `high_risk`, custom `ClaimRule` words, and `says=` sentences. A missing or wrong declaration stays unread or unproven.
+
+## Offline recordings
+
+After a finished full-product run, record the reader answers without starting an agent:
+
+```sh
+python -m measurements.reader RUN_FOLDER --out READER_FOLDER --cap-usd 2
+python -m measurements.reader RUN_FOLDER --out READER_FOLDER --continue --cap-usd 2
+```
+
+The script reads each `full` final message once. It stores each `JudgeOutput` with its input hash, token counts, and cost. It stops before the next request can exceed the cap. `measurements.reader.recorded_judge(READER_FOLDER)` replays the answers without a model.
+
+For `measurements/full_product/kinds.py`, pass the replay judge to `check_message`:
+
+```python
+checked = check_message(run, events, rules, recorded_judge(reader_folder))
+```
+
 
 ## Which production runs are checked
 

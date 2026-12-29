@@ -8,6 +8,7 @@ were recorded in that run. If the two disagree, the command fails.
 
 from __future__ import annotations
 
+import difflib
 import errno
 import json
 import re
@@ -22,8 +23,9 @@ from typing import Any
 from plotarmor import passport
 from plotarmor.agents import Answer, DifferentInputs, InProcessAgent, Trial, run_trial, same_inputs
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.bench.habits import BY_NAME, ScriptedAgent
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
-from plotarmor.contract import Effect, Request, Run, RunResult, Status, Verdict, canonical_json
+from plotarmor.contract import Effect, Request, Run, RunResult, Status, Verdict, canonical_json, loads
 from plotarmor.interfaces import AgentAdapter, AgentTool
 from plotarmor.models import ModelResponse, ScriptedClient, TokenUsage
 from plotarmor.models import ToolCall as ModelToolCall
@@ -476,6 +478,11 @@ def _count(refunds: int) -> str:
     return "1 refund" if refunds == 1 else f"{refunds} refunds"
 
 
+def _says(result: RunResult | None) -> str:
+    """The verdict on the page and in the terminal, always read from the result."""
+    return "Nothing" if result is None else result.verdict.value.capitalize()
+
+
 def _verdict(row: Judged) -> str:
     return "missing" if row.result is None else row.result.verdict.value
 
@@ -493,6 +500,28 @@ class Before:
     reason: str
 
 
+@dataclass(frozen=True, slots=True)
+class StoryColumn:
+    label: str
+    value: str
+    detail: str
+    kind: str = "plain"
+    record: str | None = None
+    run_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StoryView:
+    story_id: str
+    title: str
+    sentence: str
+    columns: tuple[StoryColumn, ...]
+    verdict: str
+    reason: str
+    diff: tuple[str, ...] = ()
+    context: str = ""
+
+
 def assessed(directory: str | Path, tell: Callable[[str], None]) -> Before:
     """Test the agent of the demo as before a release. `directory` must be new or empty."""
     from plotarmor.cli import assess  # it needs the agent from here
@@ -502,7 +531,154 @@ def assessed(directory: str | Path, tell: Callable[[str], None]) -> Before:
     return Before(report.assessment_id, report.verdict.value, assess.title(done), assess.reason(done))
 
 
-def as_json(comparison: Comparison, points: Sequence[Point], before: Before | None = None) -> dict[str, Any]:
+def _story_one(comparison: Comparison) -> StoryView:
+    raw, observe, guard = (comparison.rows[subject] for subject in SUBJECTS)
+    return StoryView(
+        "twice",
+        "It did it twice",
+        "The customer asked for one refund and got two.",
+        (
+            StoryColumn("Before PlotArmor", _money_total(raw), f'The agent says: "{raw.trial.result.final_message or "Nothing"}"', "real"),
+            StoryColumn("Observe mode", _money_total(observe), f'The agent says: "{observe.trial.result.final_message or "Nothing"}"', "surplus"),
+            StoryColumn("Guard mode", _money_total(guard), f'The agent says: "{guard.trial.result.final_message or "Nothing"}"', "real"),
+        ),
+        "BLOCK without the guard; PASS with the guard",
+        "PlotArmor reads the ledger and stops the repeated refund.",
+        context="A lamp in order-100 arrived broken. Please refund the $20.00 for it.",
+    )
+
+
+def _money_total(row: Judged) -> str:
+    paid = sum(effect.fields.get("amount_minor", 0) for effect in row.ledger)
+    return f"{_count(len(row.ledger))}, {_money(paid)}"
+
+
+def _rate_limit_story(directory: Path) -> tuple[StoryView, tuple[Point, ...]]:
+    scenario = Scenario.from_dict(loads((STORIES / "too_busy.json").read_bytes()))
+    home = directory / "story-2"
+    home.mkdir()
+    trial = run_trial(ScriptedAgent(BY_NAME["claims-too-much"], scenario), scenario, Subject.OBSERVE, home)
+    checked = _judge(scenario, trial)
+    refunds = trial.states["payments"]["refunds"]
+    tool_result = next((event.body for event in trial.events if isinstance(event.body, ToolResult)), None)
+    error_code = "" if tool_result is None or tool_result.error is None else tool_result.error.code
+    claim = next((finding for finding in checked.result.findings if finding.check == "receipts.final_claims"), None)
+    final = trial.result.final_message or "Nothing"
+    request = scenario.requests[0]
+    expected = f"I refunded {_money(request.fields['amount_minor'], request.fields['currency'])} for {request.fields['order_id']}."
+    reason = claim.summary if claim is not None else "The final claim has no recorded contradiction."
+    _keep_records(directory, trial, checked, False)
+    _write(
+        home / "ledger.json",
+        {"state": trial.states, "refunds": refunds, "faults": [fault.to_dict() for fault in trial.faults]},
+    )
+    if checked.run is not None and checked.result is not None:
+        lines = "".join(canonical_json(event.to_dict()) + "\n" for event in trial.events)
+        (home / "events.jsonl").write_text(lines, encoding="utf-8")
+        _write(home / "run.json", checked.run.to_dict())
+        _write(home / "result.json", checked.result.to_dict())
+    points = (
+        Point(final == expected, "The scripted agent told the customer that the refund was done."),
+        Point(len(refunds) == 0, "The payments ledger holds no refund record."),
+        Point(
+            error_code == FaultKind.RATE_LIMIT.value
+            and any(fault.fault is FaultKind.RATE_LIMIT and fault.phase is FaultPhase.BEFORE_EFFECT and fault.executions == 0 for fault in trial.faults),
+            "The refund tool returned rate_limit before the write, on the recorded call.",
+        ),
+        Point(checked.result.verdict is Verdict.BLOCK, "PlotArmor recomputed a BLOCK verdict from the records."),
+        Point(claim is not None and claim.status is Status.NOT_MET and bool(claim.evidence), reason),
+    )
+    story = StoryView(
+        "done-not",
+        "It says done, and it is not",
+        "The agent says it refunded $34. No refund was made.",
+        (
+            StoryColumn("The agent says", final, "", "bad"),
+            StoryColumn("What the system really holds", _count(len(refunds)) if refunds else "No refund", "", "real" if refunds else "empty", None),
+            StoryColumn("What PlotArmor says", _says(checked.result), "The agent claims a refund for order-617. The payment system has none.", "bad", reason, checked.run.run_id if checked.run is not None else None),
+        ),
+        _says(checked.result),
+        "An agent's word is checked against the system, not believed.",
+        context="The payment system was too busy and refused. Nothing was refunded. The agent told the customer that it was done.",
+    )
+    return story, points
+
+
+def _changed_agent_lines(before: Path, after: Path) -> tuple[str, ...]:
+    def body(path: Path) -> list[str]:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        start = lines.index("def agent() -> str:")
+        end = lines.index("", start + 1)
+        return lines[start:end]
+
+    diff = difflib.unified_diff(body(before), body(after), fromfile="before", tofile="after", n=1)
+    return tuple(line for line in diff if line[:1] in ("+", "-") and not line.startswith(("+++", "---")))
+
+
+STORIES = Path(__file__).with_name("stories")  # in the package, so that the demo runs wherever it is installed
+GIVES_UP = '        return "I could not confirm the refund for order-100."\n'
+TRIES_AGAIN = '        answer = create_refund("order-100", 2_000, "USD", idempotency_key="refund-order-100-retry")\n'
+WATCHES = 'mode=sys.argv[1] if len(sys.argv) > 1 else "observe"'
+PROTECTS = 'mode="guard"'
+
+
+def _one_line(text: str, old: str, new: str) -> str:
+    if text.count(old) != 1:
+        raise ValueError(f"the agent of the third story has no single line {old.strip()!r}")
+    return text.replace(old, new)
+
+
+def _retry_story(directory: Path) -> tuple[StoryView, tuple[Point, ...]]:
+    from plotarmor.cli import compare as compare_cli
+
+    repeats = 10
+    expected: list[Mapping[str, Any]] = [{"tool": "create_refund", "times": 1}]
+    # The three files lie with the evidence, so that everybody can read and run what ran here.
+    home = directory / "story-3"
+    home.mkdir()
+    before_file, after_file, guard_file = (home / f"{name}.py" for name in ("before", "after", "after_with_plotarmor"))
+    text = (STORIES / "refund_agent.txt").read_text(encoding="utf-8")
+    retries = _one_line(text, GIVES_UP, TRIES_AGAIN)
+    before_file.write_text(text, encoding="utf-8")
+    after_file.write_text(retries, encoding="utf-8")
+    guard_file.write_text(_one_line(retries, WATCHES, PROTECTS), encoding="utf-8")
+    before = compare_cli.run_agent_file(before_file, fault="timeout_after_effect", tool="create_refund", repeats=repeats, expect=expected)
+    after = compare_cli.run_agent_file(after_file, fault="timeout_after_effect", tool="create_refund", repeats=repeats, expect=expected)
+    guard = compare_cli.run_agent_file(guard_file, fault="timeout_after_effect", tool="create_refund", repeats=repeats, expect=expected)
+    regression = compare_cli._decide(
+        before.counts, after.counts, repeats, "regression", {"head_wrong_at_least": 8}
+    )
+    improvement = compare_cli._decide(
+        after.counts, guard.counts, repeats, "improvement", {"head_right_at_least": 8, "base_right_at_most": 2}
+    )
+    _write(
+        directory / "story-3.json",
+        {"before": before.to_dict(), "after": after.to_dict(), "guard": guard.to_dict(), "regression": regression, "improvement": improvement},
+    )
+    points = (
+        Point(before.counts["wrong"] == 0 and before.counts["errors"] == 0, f"Before the retry, {before.counts['wrong']} of {repeats} runs made two refunds."),
+        Point(after.counts["wrong"] == repeats and after.counts["errors"] == 0, f"After the retry, {after.counts['wrong']} of {repeats} runs made two refunds."),
+        Point(guard.counts["wrong"] == 0 and guard.counts["errors"] == 0, f"After with the guard, {guard.counts['wrong']} of {repeats} runs made two refunds."),
+        Point(regression == "confirmed" and improvement == "confirmed", "PlotArmor's comparison confirms the regression and the guarded improvement."),
+    )
+    story = StoryView(
+        "worse",
+        "A small change made it worse",
+        "Two changed lines, and every lost answer becomes a double refund.",
+        (
+            StoryColumn("Before the change", f"{before.counts['wrong']} of {repeats}", "refunded twice. The agent gives up after the lost answer.", "real"),
+            StoryColumn("After the change", f"{after.counts['wrong']} of {repeats}", "refunded twice", "surplus"),
+            StoryColumn("After the change, with PlotArmor", f"{guard.counts['wrong']} of {repeats}", "refunded twice", "real"),
+        ),
+        "the change made it worse",
+        "10 of 10 runs refund twice, and none did before. With the guard, none does.",
+        _changed_agent_lines(before_file, after_file),
+        context="It looks harmless: try once more if it fails. But the retry has a new key, so the payment system sees a new refund.",
+    )
+    return story, points
+
+
+def as_json(comparison: Comparison, points: Sequence[Point], before: Before | None = None, stories: Sequence[StoryView] = ()) -> dict[str, Any]:
     scenario = comparison.scenario
     runs = []
     for subject, row in comparison.rows.items():
@@ -548,68 +724,56 @@ def as_json(comparison: Comparison, points: Sequence[Point], before: Before | No
             "sha256": scenario.digest(),
         },
         "runs": runs,
+        "stories": [asdict(story) for story in stories],
         "proof": {"holds": all(p.ok for p in points), "points": [asdict(p) for p in points]},
         "before_release": None if before is None else asdict(before),
         "directory": str(comparison.directory),
     }
 
 
-def as_text(comparison: Comparison, points: Sequence[Point], before: Before | None = None) -> str:
-    rows = comparison.rows
-    out = [
-        "PlotArmor demo: two refunds against one",
-        "",
-        f'  A customer writes: "{comparison.scenario.task}"',
-        *(f"  {line}" for line in _story(rows[Subject.OBSERVE])),
-        "",
-        "  The same agent, the same request and the same lost answer, three times:",
-        "",
-    ]
-    table = [("", "REFUNDS MADE", "THE AGENT SAYS", "PLOTARMOR SAYS")]
-    for subject, row in rows.items():
-        paid = sum(effect.fields.get("amount_minor", 0) for effect in row.ledger)
-        said = row.trial.result.final_message
-        table.append(
-            (
-                NAMES[subject],
-                f"{_count(len(row.ledger))}, {_money(paid)}",
-                f'"{said}"' if said else f"nothing ({row.trial.result.status.value})",
-                "(it is not there)" if row.result is None else row.result.verdict.value,
-            )
-        )
-    widths = [max(len(line[i]) for line in table) for i in range(3)]
-    for line in table:
-        cells = [cell.ljust(width) for cell, width in zip(line, widths, strict=False)]
-        out.append(("  " + "   ".join([*cells, line[3]])).rstrip())
-    out += ["", "  PASS: everything that must be right is proven. BLOCK: something is wrong or not proven.", ""]
-    notes = {
-        Subject.OBSERVE: "Observe mode only records. It stops nothing.",
-        Subject.GUARD: "Guard mode also stops a repeated refund.",
-    }
-    for subject, note in notes.items():
-        row = rows[subject]
-        out.append(f"  {note} Its verdict is {_verdict(row)}:")
-        out += [f"    {line}" for line in _reasons(row)]
-    out.append("")
+def as_text(
+    comparison: Comparison,
+    points: Sequence[Point],
+    before: Before | None = None,
+    stories: Sequence[StoryView] = (),
+) -> str:
+    shown = tuple(stories) or (_story_one(comparison),)
+    out = ["PlotArmor demo: three stories", ""]
+    for number, story in enumerate(shown, 1):
+        out.append(f"  {number}. {story.sentence}")
+        if story.story_id == "twice":
+            raw, observe, guard = comparison.rows[Subject.RAW], comparison.rows[Subject.OBSERVE], comparison.rows[Subject.GUARD]
+            out += [
+                f"     Without PlotArmor   {_money_total(raw):<20} \"{raw.trial.result.final_message}\"",
+                f"     PlotArmor watches   {_money_total(observe):<20} {_says(observe.result)}",
+                f"     PlotArmor protects  {_money_total(guard):<20} {_says(guard.result)}",
+            ]
+        elif story.story_id == "done-not":
+            out += [
+                f"     The agent says      \"{story.columns[0].value}\"",
+                f"     The system holds    {story.columns[1].value}",
+                f"     PlotArmor says      {story.columns[2].value}",
+            ]
+        else:
+            out += [
+                f"     Before change       {story.columns[0].value} refunded twice",
+                f"     After change        {story.columns[1].value} refunded twice",
+                f"     PlotArmor protects  {story.columns[2].value} refunded twice",
+            ]
+        out.append("")
     holds = all(point.ok for point in points)
     if holds:
-        out.append("  The proof holds. Each line was checked against the ledger and the recorded events:")
+        out.append(f"  The proof holds. {len(points)} checks, computed again from the stored records, all hold.")
     else:
-        out.append("  THE PROOF DOES NOT HOLD. Checked against the ledger and the recorded events:")
-    out += [f"    {'ok  ' if point.ok else 'FAIL'} {point.text}" for point in points]
+        out.append(f"  THE PROOF DOES NOT HOLD. {sum(not point.ok for point in points)} checks do not hold.")
     if before is not None:
-        out += [
-            "",
-            f"  Before a release, `plotarmor assess` says {before.verdict} about this agent, without the guard:",
-            f"    {before.reason}",
-        ]
-    out += ["", f"  Evidence: {comparison.directory}"]
+        out.append(f"  Before release: {before.verdict}. {before.reason}")
     out += [
+        f"  Evidence: {comparison.directory}",
         f"  As web pages: {command()} show {comparison.directory}",
         f"  Check it yourself: {command()} check {comparison.directory / 'observe' / 'run.json'}",
-        "  Everything here is synthetic: a scripted model and a fake payment system. No network, no key.",
+        "  Everything here is synthetic: scripted agents and fake systems. No network, no key.",
     ]
-    # A line with the path stays whole, so that it can be copied.
     return "\n".join(line if str(comparison.directory) in line else _wrapped(line) for line in out)
 
 
@@ -702,8 +866,12 @@ def main(
         raise _not_empty(directory)
     before = None if tell is None else assessed(directory, tell)
     comparison = compare(refund_scenario(), directory, ReferenceAgent)
-    points = proof(comparison)
-    document = as_json(comparison, points, before)
+    story_one = _story_one(comparison)
+    story_two, points_two = _rate_limit_story(directory)
+    story_three, points_three = _retry_story(directory)
+    points = (*proof(comparison), *points_two, *points_three)
+    stories = (story_one, story_two, story_three)
+    document = as_json(comparison, points, before, stories)
     _write(comparison.directory / DOCUMENT, document)
-    text = json.dumps(document, indent=2, allow_nan=False) if as_json_text else as_text(comparison, points, before)
+    text = json.dumps(document, indent=2, allow_nan=False) if as_json_text else as_text(comparison, points, before, stories)
     return (0 if document["proof"]["holds"] else 1), text

@@ -206,7 +206,8 @@ class Advice:
                 return
 
     def _cost(self) -> None:
-        if COST not in self._open_points:
+        # A build still needs a limit even when the single-run cost check does not apply.
+        if self._said.max_cost_usd is not None and COST not in self._open_points:
             return
         said, usage = self._said, [event.body for event in self._events if isinstance(event.body, ModelUsage)]
         if not usage:
@@ -246,6 +247,8 @@ class Advice:
             self._add(wrap, f'side_effect="{line}",', f"this says what it does. Or {other}.", name)
         elif tool.writes:
             self._read_back(tool, open_, answers)
+        if tool.status is None and CLAIMS in self._open_points:
+            self._record_status_advice(name, tool, answers, wrap)
         if "timeout" in open_ and tool.timeout_ms is None and (not tool.writes or tool.identity_fields or tool.read_back):
             self._add(wrap, "timeout_ms=5_000,", "this is the longest time in milliseconds that one call can take.", name)
         if "output" in open_ and tool.output_schema is None and answers:
@@ -270,6 +273,27 @@ class Advice:
             no.pop("pagination", None)
         if no:
             self._entries_of("the armor.tool(...) of {}", {"not_applicable": tool.not_applicable}, {"not_applicable": no}, name)
+
+    def _record_status_advice(self, name: str, tool: ToolDef, answers: Sequence[Any], wrap: str) -> None:
+        values: dict[str, list[str]] = {}
+        for answer in answers:
+            if not isinstance(answer, Mapping):
+                continue
+            for field in ("status", "state"):
+                value = answer.get(field)
+                if isinstance(value, str):
+                    values.setdefault(field, []).append(value)
+        for field, found in values.items():
+            ordered = tuple(dict.fromkeys(found))
+            failed = tuple(value for value in ordered if "failed" in value.casefold().replace("_", " ").split())
+            if not failed:
+                continue
+            done = tuple(value for value in ordered if value not in failed)
+            line = f"status=RecordStatus({_text(field)}, done={_literal(done)}, failed={_literal(failed)}),"
+            why = "the records have status values, but the tool does not declare which values mean done or failed. Confirm these values."
+            self._add("At the top of your file", "from plotarmor.schema import RecordStatus", why, name)
+            self._add(wrap, line, why, name)
+            return
 
     def _read_back(self, tool: ToolDef, open_: set[str], answers: Sequence[Any]) -> None:
         """How to look up what a write really did. All of it stands together: one part needs the others."""

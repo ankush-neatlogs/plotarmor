@@ -1,10 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { queries } from "../api/queries.ts";
+import { queries, type Work } from "../api/queries.ts";
 import type { Event, Finding, Passport, RunResult } from "../api/types.ts";
 import { between, duration, money, number, times } from "../lib/format.ts";
 import { callNames, headline, readRun } from "../lib/run.ts";
+import { delegationGraph, graphChildren, type DelegationGraph, type DelegationNode } from "../lib/delegation.ts";
 import { isOpen } from "../lib/results.ts";
 import { readToolTest } from "../lib/tooltest.ts";
 import { readable, shortIds, withAmounts, withNames } from "../lib/text.ts";
@@ -19,16 +20,22 @@ const route = getRouteApi("/runs/$runId");
 export function RunPage() {
   const { runId } = route.useParams();
   const passport = useQuery(queries.passport(runId));
-  return <Async query={passport} what="this run" whole>{(data) => <RunView key={data.run_id} passport={data} />}</Async>;
+  const family = useQuery({ ...queries.work(runId), enabled: Boolean(passport.data?.parent_run_id || passport.data?.child_run_ids.length) });
+  return <Async query={passport} what="this run" whole>{(data) => <RunView key={data.run_id} passport={data} family={family} />}</Async>;
 }
 
-function RunView({ passport }: { passport: Passport }) {
+function RunView({ passport, family }: { passport: Passport; family: UseQueryResult<Work> }) {
   const { run_id: runId, final } = passport;
   const events = useQuery(queries.events(runId, !final));
   const checked = final && passport.result_sha256 !== null;
   const result = useQuery({ ...queries.result(runId), enabled: checked });
   const receipts = useQuery({ ...queries.receipts(runId), enabled: final });
-  const view = useMemo(() => events.data && readRun(events.data.events, events.data.more), [events.data]);
+  const view = useMemo(() => {
+    if (!passport.parent_run_id && family.data && family.data.length > 0) {
+      return readRun(family.data.flatMap((record) => record.events), events.data?.more ?? family.data.some((record) => record.missing));
+    }
+    return events.data && readRun(events.data.events, events.data.more);
+  }, [events.data, family.data]);
   const context = view?.start?.body.context;
   const settled = view && (!checked || !result.isPending);
   const names = useMemo(() => (view ? callNames(view) : new Map<string, string>()), [view]);
@@ -71,7 +78,7 @@ function RunView({ passport }: { passport: Passport }) {
         </Async>
       </section>
 
-      <Family passport={passport} />
+      <Family passport={passport} query={family} />
 
       {final && !test && (
         <section className="section" aria-labelledby="checks">
@@ -109,20 +116,78 @@ const OnRecord = ({ passport }: { passport: Passport }) => passport.sections.eve
   </section>
 );
 
-/** The runs that belong to the same piece of work. A graph of them is UI-011. */
-function Family({ passport }: { passport: Passport }) {
-  const { parent_run_id: parent, child_run_ids: children } = passport;
-  if (!parent && children.length === 0) return null;
-  const to = (run: string) => <Link to="/runs/$runId" params={{ runId: run }}><Text>{run}</Text></Link>;
+function Family({ passport, query }: { passport: Passport; query: UseQueryResult<Work> }) {
+  if (!passport.parent_run_id && passport.child_run_ids.length === 0) return null;
   return (
     <section className="section" aria-labelledby="family">
       <h2 id="family">Agents that worked together</h2>
-      <ul className="family">
-        {parent && <li><span className="quiet">Started by</span> {to(parent)}</li>}
-        <li aria-current="true"><span className="quiet">This run</span> <Text>{passport.agent.name}</Text></li>
-        {children.map((run) => <li key={run} className="child"><span className="quiet">Started</span> {to(run)}</li>)}
-      </ul>
+      <Async query={query} what="the work graph">
+        {(work) => {
+          const graph = delegationGraph(work, passport.run_id);
+          return (
+            <>
+              <p className="quiet">One trace, with each agent and the records that connect its work.</p>
+              <DelegationTree graph={graph} runId={graph.root_run_id} current={passport.run_id} />
+              {graph.duplicates.length > 0 && (
+                <section className="delegation-duplicates" aria-label="Writes shared by agents">
+                  <h3>Same write in more than one agent</h3>
+                  <ul>
+                    {graph.duplicates.map((duplicate) => (
+                      <li key={`${duplicate.tool}-${JSON.stringify(duplicate.identity)}`}>
+                        <strong><Text>{duplicate.tool}</Text></strong> for <Value value={duplicate.identity} /> was made by{" "}
+                        {duplicate.run_ids.map((runId, index) => <span key={runId}>{index > 0 && ", "}<Link to="/runs/$runId" params={{ runId }}><Text>{runId}</Text></Link></span>)}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
+          );
+        }}
+      </Async>
     </section>
+  );
+}
+
+function DelegationTree({ graph, runId, current }: { graph: DelegationGraph; runId: string; current: string }) {
+  const node = graph.nodes.find((item) => item.run_id === runId);
+  if (!node) return null;
+  const children = graphChildren(graph, runId);
+  return (
+    <ol className="delegation-tree">
+      <li><DelegationCard node={node} current={current} />
+        {children.length > 0 && <div className="delegation-children">{children.map((child) => <DelegationTree key={child.run_id} graph={graph} runId={child.run_id} current={current} />)}</div>}
+      </li>
+    </ol>
+  );
+}
+
+function DelegationCard({ node, current }: { node: DelegationNode; current: string }) {
+  const agent = node.passport?.agent ?? null;
+  return (
+    <article className="delegation-card" data-missing={node.missing || undefined} aria-current={node.run_id === current ? "page" : undefined}>
+      <header>
+        <p className="quiet">{node.run_id === current ? "This run" : node.parent_run_id ? "Sub-agent" : "Root agent"}</p>
+        {node.missing
+          ? <h3><Text>{node.started_by?.child_agent ?? "Unknown agent"}</Text></h3>
+          : <h3><Link to="/runs/$runId" params={{ runId: node.run_id }}><Text>{agent?.name ?? node.run_id}</Text></Link></h3>}
+        <p className="version">{agent ? <><Text>{agent.version}</Text> · <Text>{agent.model ?? "model not reported"}</Text></> : <Text>{node.run_id}</Text>}</p>
+      </header>
+      {node.missing
+        ? <Missing>This agent was started, but its run record is missing.</Missing>
+        : <>
+            <dl className="delegation-facts">
+              <div><dt>Calls</dt><dd>{node.calls} <span className="quiet">{node.call_tools.length ? node.call_tools.map((tool, index) => <span key={tool}>{index > 0 && ", "}<Text>{tool}</Text></span>) : "none"}</span></dd></div>
+              <div><dt>Writes</dt><dd>{node.writes} <span className="quiet">{node.write_tools.length ? node.write_tools.map((tool, index) => <span key={tool}>{index > 0 && ", "}<Text>{tool}</Text></span>) : "none"}</span></dd></div>
+            </dl>
+            <div className="delegation-asked">
+              <h4>Asked to do</h4>
+              {node.requests.length === 0
+                ? <Missing>No request is on record.</Missing>
+                : <ul>{node.requests.map((request) => <li key={request.id}><Text>{request.tool}</Text> × {request.count} <Value value={request.fields} /></li>)}</ul>}
+            </div>
+          </>}
+    </article>
   );
 }
 

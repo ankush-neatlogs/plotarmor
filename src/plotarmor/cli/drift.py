@@ -1,7 +1,6 @@
 """`plotarmor drift`: the production runs in an event file against the certificate in a directory.
 
-The comparison is `plotarmor.drift.compare`. This only finds the runs and the certificate, and says the
-result. It writes nothing.
+The comparison is `plotarmor.drift.compare`. This finds the runs and the certificate, then stores each report in the directory.
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -35,6 +34,7 @@ from plotarmor.schema import (
     VerificationState,
     Window,
 )
+from plotarmor.schema.results import named
 
 SCHEMA = "plotarmor.drift-check/v1"
 DAY_MS = 24 * 60 * 60 * 1000
@@ -75,6 +75,18 @@ def main(directory: str, events: str, *, days: int, as_json: bool, now_ms: int) 
     window = Window(now_ms - days * DAY_MS, now_ms + 1)  # a run that starts just now belongs to it
     compared, found = check(directory, events, window)
     project_scope = scope_for(directory)
+    made: list[Compared] = []
+    for one in compared:
+        if one.report is None:
+            made.append(one)
+            continue
+        report = named(replace(one.report, created_at_ms=now_ms), "report_id", "drift")
+        try:
+            DirectoryRecords(directory).put(*project_scope, report)
+        except OSError as exc:  # the comparison stands, also where the certificate is kept read-only
+            _note(f"the report was not stored in {directory}: {exc.strerror or type(exc).__name__}")
+        made.append(replace(one, report=report))
+    compared = made
     passed = not found.unknown and all(one.verdict is Verdict.PASS for one in compared)
     verdict = Verdict.PASS if passed else Verdict.BLOCK
     for project, count in sorted(found.elsewhere.items()):

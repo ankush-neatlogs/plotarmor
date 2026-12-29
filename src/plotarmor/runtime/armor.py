@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, TypeVar, Unpack, overload
 
-from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
+from plotarmor.interfaces import ActionStore, EventStore, Invocation, Judge, Tool
 from plotarmor.runtime.assessment import OwnAssessment, being_read, belongs_to, must_be_allowed
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
@@ -84,6 +84,7 @@ class Armor:
         max_seconds: float | None = None,
         max_cost_usd: float | None = None,
         store_timeout: float = 2.0,
+        reader: Judge | None = None,
     ) -> None:
         if isinstance(agent, str):
             if version is None:
@@ -126,6 +127,7 @@ class Armor:
         self._told: set[str] = set()
         self._assessment: OwnAssessment | None = None
         self._consent = being_read()
+        self._reader = reader
 
     @classmethod
     def local(
@@ -359,6 +361,8 @@ class Armor:
         max_cost_usd: float | None = None,
         tool_cost_usd: float | Mapping[str, float] | None = None,
         prices: PriceTable | Iterable[PriceTable] | None = None,
+        worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
+        reader: Judge | None = None,
     ) -> Report:
         """The verdict on a run that has ended, with its reasons and what to do. Print it.
 
@@ -409,6 +413,8 @@ class Armor:
             max_cost_usd=max_cost_usd,
             tool_cost_usd=tool_cost_usd,
             prices=prices,
+            worded_by_agent=worded_by_agent,
+            reader=self._reader if reader is None else reader,
         )
 
     def assessment(

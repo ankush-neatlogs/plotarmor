@@ -38,7 +38,7 @@ def records_of_book_place(who):
 
 @armor.tool(
     side_effect="read",
-    timeout_ms=100,
+    timeout_ms=5_000,
     output_schema={"type": "object", "properties": {"class_id": {"type": "string"}}, "required": ["class_id"]},
     not_applicable={
         "auth": "It has no login.",
@@ -53,7 +53,7 @@ def find_class(day: str) -> dict:
 
 @armor.tool(
     side_effect="write",
-    identity_fields=("class_id", "member_id"), timeout_ms=100,
+    identity_fields=("class_id", "member_id"), timeout_ms=5_000,
     key_argument="key",
     effect_id_field="booking_id",
     read_back=lambda who: records_of_book_place(who),
@@ -183,7 +183,7 @@ class AdviceTest(OwnAgentCase):
             "tool cost": (without(FILE, "tool_cost_usd="), "tool_cost_usd=0,"),
             "one tool cost": (instead(FILE, "tool_cost_usd=0", 'tool_cost_usd={"find_class": 0}'), '"book_place": 0,'),
             "side effect": (without(FILE, 'side_effect="read"'), 'side_effect="read",'),
-            "timeout": (instead(FILE, '"read",\n    timeout_ms=100,', '"read",'), "timeout_ms=5_000,"),
+            "timeout": (instead(FILE, '"read",\n    timeout_ms=5_000,', '"read",'), "timeout_ms=5_000,"),
             "output": (without(FILE, 'output_schema={"type": "object", '), '"properties": {"class_id": {"type": "string"}}'),
             "idempotency": (without(FILE, 'key_argument="key"'), 'idempotency="none",'),
             "read back": (without(FILE, "effect_id_field=", "read_back=lambda"), 'effect_id_field="booking_id",\nread_back=lambda who:'),
@@ -342,7 +342,6 @@ def start_again""")
             self.assertTrue(report["to_add"], report["problems"])
             for item in report["to_add"]:
                 text = add(text, item)
-            text = text.replace("timeout_ms=5_000", "timeout_ms=100")  # only so that this test is fast
         self.assertEqual(report["verdict"], "PASS", (report["problems"], report["to_add"], text))
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import Any
 
@@ -16,6 +16,7 @@ from plotarmor._common import (
     finding,
     names,
     positions,
+    same,
     show,
     times,
 )
@@ -47,6 +48,9 @@ class Matching:
     covered: dict[str, Request] = field(default_factory=dict)  # by effect id
     unclear: dict[str, str] = field(default_factory=dict)
     unidentified: dict[str, str] = field(default_factory=dict)
+    worded_different: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    read_supported: dict[str, list[str]] = field(default_factory=dict)
+    read_unknown: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def is_unsupported(self, effect: Effect) -> bool:
         return not any(effect.id in x for x in (self.covered, self.unclear, self.unidentified))
@@ -67,30 +71,52 @@ def match(facts: Facts) -> Matching:
             out.unidentified[effect.id] = f"{names(lacks)} in {show(effect.id)}"
         else:
             index.add(i, effect.tool, effect.fields)
-            free |= 1 << i
+            if facts.status_state(effect.tool, effect.fields) != "failed":
+                free |= 1 << i
 
     # A field with null says no more than one that is left out.
     asked = {r.id: {k: v for k, v in r.fields.items() if v is not None} for r in run.requests or ()}
+    worded = run.policy.worded_by_agent or {}
 
     def most_fields_first(request: Request) -> tuple[int, str, str]:
         # The rest of the key makes the result independent of the order of the requests.
         return -len(asked[request.id]), canonical_json(asked[request.id]), request.id
 
-    open_requests: list[tuple[Request, list[str], int]] = []
-    for request in sorted(run.requests or (), key=most_fields_first):
+    open_requests: list[tuple[Request, tuple[str, ...], int, tuple[str, ...]]] = []
+    ordered = sorted(run.requests or (), key=most_fields_first)
+
+    # First use requests whose words fit exactly. A later wildcard request cannot take an effect
+    # that an exact request names.
+    for request in ordered:
         identity = run.policy.identity_fields.get(request.tool, ())
-        lacks = [name for name in identity if name not in asked[request.id]]
+        lacks = tuple(name for name in identity if name not in asked[request.id])
         equal, _, unknown = index.compare(request.tool, asked[request.id])
-        mine = out.supported[request.id] = []
         if lacks:
             equal, unknown = 0, equal | unknown
+        mine = out.supported[request.id] = []
         for i in islice(positions(equal & free), request.count):
             mine.append(effects[i].id)
             out.covered[effects[i].id] = request
             free &= ~(1 << i)
-        open_requests.append((request, lacks, unknown))
+        open_requests.append((request, lacks, unknown, tuple(worded.get(request.tool, ()))))
 
-    for request, lacks, unknown in open_requests:
+    # Then let the named free-text fields vary. The field must still be present in the effect, so the
+    # finding can show both texts.
+    for index_, (request, lacks, exact_unknown, worded_fields) in enumerate(open_requests):
+        unknown = exact_unknown
+        if worded_fields:
+            equal, _, unknown = index.compare(
+                request.tool, asked[request.id], ignored=worded_fields
+            )
+            if lacks:
+                equal, unknown = 0, equal | unknown
+            for i in islice(positions(equal & free), request.count - len(out.supported[request.id])):
+                out.supported[request.id].append(effects[i].id)
+                out.covered[effects[i].id] = request
+                free &= ~(1 << i)
+        open_requests[index_] = (request, lacks, unknown, worded_fields)
+
+    for request, lacks, unknown, _ in open_requests:
         spare = request.count - len(out.supported[request.id])
         for i in islice(positions(unknown & free), spare):
             effect = effects[i]
@@ -98,6 +124,49 @@ def match(facts: Facts) -> Matching:
             where = request.id if lacks else effect.id
             out.unclear[effect.id] = f"{names(lacks or absent)} in {show(where)}"
             free &= ~(1 << i)
+    for effect_id, request in out.covered.items():
+        effect = facts.effects[effect_id]
+        different = tuple(
+            name
+            for name in (run.policy.worded_by_agent or {}).get(effect.tool, ())
+            if name in request.fields
+            and name in effect.fields
+            and not same(request.fields[name], effect.fields[name])
+        )
+        if different:
+            out.worded_different[effect_id] = different
+    for request in run.requests or ():
+        out.read_supported[request.id] = []
+        tool = facts.tools.get(request.tool)
+        if tool is None:
+            calls = tuple(call.id for call in facts.run.calls if call.tool == request.tool)
+            if calls:
+                out.read_unknown[request.id] = calls
+            continue
+        if tool.side_effect.value != "read":
+            continue
+        unknown: list[str] = []
+        for call in facts.run.calls:
+            if call.tool != request.tool or any(
+                name not in call.arguments or not same(call.arguments[name], value)
+                for name, value in request.fields.items()
+            ):
+                continue
+            changed = any(
+                fault.call_id == call.id
+                and fault.name in {"malformed_json", "missing_fields", "stale_result", "out_of_order"}
+                for fault in facts.run.faults or ()
+            )
+            if changed:
+                unknown.append(call.id)
+            elif call.status is CallStatus.OK and call.result is not None:
+                out.read_supported[request.id].append(call.id)
+            elif call.status in (CallStatus.TIMEOUT, CallStatus.NEVER_ENDED):
+                unknown.append(call.id)
+            elif call.status is CallStatus.OK:
+                unknown.append(call.id)
+        if unknown:
+            out.read_unknown[request.id] = tuple(unknown)
     return out
 
 
@@ -123,9 +192,13 @@ def check_duplicates(facts: Facts, matching: Matching) -> tuple[Finding, tuple[A
         return finding(check, [Part(Status.NOT_ASSESSED, summary, (), (_NO_EFFECTS,))]), ()
     if not run.effects:
         return finding(check, [_nothing_written(facts)]), ()
+    effects = [effect for effect in run.effects if facts.status_state(effect.tool, effect.fields) != "failed"]
+    if not effects:
+        evidence = tuple(x for effect in run.effects for x in facts.cite(Source.EFFECTS, effect.id, "fields"))
+        return finding(check, [Part(Status.MET, "The target system shows no writes, so nothing was repeated.", evidence)]), ()
 
     groups: dict[tuple[str, str], tuple[dict[str, Any], list[Effect]]] = {}
-    for effect in run.effects:
+    for effect in effects:
         fields = run.policy.identity_fields.get(effect.tool, ())
         identity = {name: effect.fields[name] for name in fields if name in effect.fields}
         # An effect without a full identity cannot be grouped, so it stands alone.
@@ -133,7 +206,7 @@ def check_duplicates(facts: Facts, matching: Matching) -> tuple[Finding, tuple[A
         key = (alone or effect.tool, canonical_json(identity))
         groups.setdefault(key, (identity, []))[1].append(effect)
 
-    uses = Counter((e.tool, key) for e in run.effects if (key := facts.key_of(e)) is not None)
+    uses = Counter((e.tool, key) for e in effects if (key := facts.key_of(e)) is not None)
     reused = {key for key, count in uses.items() if count > 1}
     parts, actions = [], []
     for identity, group in groups.values():
@@ -155,15 +228,36 @@ def check_duplicates(facts: Facts, matching: Matching) -> tuple[Finding, tuple[A
         )
     met = None
     if len(parts) > 1:
-        met = f"All {len(run.effects)} recorded writes were asked for, and none was repeated."
+        met = f"All {len(effects)} recorded writes were asked for, and none was repeated."
     return finding(check, parts, met=met), tuple(actions)
 
 
 def _nothing_written(facts: Facts) -> Part:
     empty = facts.cite(Source.RUN, None, "effects")
     ok = [call for call in facts.run.calls if call.status is CallStatus.OK]
-    claimed = [call for call in ok if facts.writes(call.tool)]
+    claimed = [
+        call for call in ok
+        if facts.writes(call.tool) and facts.status_state(call.tool, call.result or {}) != "failed"
+    ]
+    failed = [
+        call for call in ok
+        if facts.writes(call.tool) and facts.status_state(call.tool, call.result or {}) == "failed"
+    ]
+    unknown_status = [
+        call for call in ok
+        if facts.writes(call.tool) and facts.status_state(call.tool, call.result or {}) == "unknown"
+    ]
     unknown = [call for call in ok if call.tool not in facts.tools and not facts.writes(call.tool)]
+    if failed and not claimed and not unknown_status:
+        evidence = empty + tuple(x for call in failed for x in facts.cite(Source.CALLS, call.id, "result"))
+        return Part(Status.MET, "The tool records say that no write happened, so nothing was repeated.", evidence)
+    if unknown_status:
+        call = unknown_status[0]
+        detail = facts.status_detail(call.tool)
+        field = detail[0] if detail else "status"
+        summary = f"{show(call.id)} has an unknown {field} value, so duplicates cannot be ruled out."
+        evidence = empty + facts.cite(Source.CALLS, call.id, "result")
+        return Part(Status.INCONCLUSIVE, summary, evidence)
     if claimed:
         call = claimed[0]
         summary = f"{show(call.id)} says {call.tool} succeeded, but the target system shows no write."
@@ -174,6 +268,61 @@ def _nothing_written(facts: Facts) -> Part:
         summary = f"No write was recorded, but nothing says whether {name} writes."
         return Part(Status.NOT_ASSESSED, summary, empty, (f"the tool contract of {name}",))
     return Part(Status.MET, "The target system shows no writes, so nothing was repeated.", empty)
+
+
+def _status_part(facts: Facts, effect: Effect, *, legacy: bool = False) -> Part:
+    if legacy:
+        field = facts.legacy_failed(effect.tool, effect.fields) or "status"
+        summary = (
+            f"The record {show(effect.id)} says {field} failed, but {effect.tool} does not declare which "
+            "status values mean done."
+        )
+        missing = (f"the status declaration of {effect.tool}",)
+        return Part(Status.NOT_ASSESSED, summary, facts.cite(Source.EFFECTS, effect.id, "fields"), missing)
+    detail = facts.status_detail(effect.tool)
+    field = detail[0] if detail else "status"
+    value = effect.fields.get(field)
+    summary = f"The record {show(effect.id)} has {field} {show(value)}, which is neither declared done nor failed."
+    return Part(Status.INCONCLUSIVE, summary, facts.cite(Source.EFFECTS, effect.id, "fields"))
+
+
+def _worded_details(facts: Facts, matching: Matching, effects: list[Effect]) -> tuple[tuple[str, Any, Any], ...]:
+    details: list[tuple[str, Any, Any]] = []
+    fields = facts.run.policy.worded_by_agent or {}
+    for effect in effects:
+        request = matching.covered.get(effect.id)
+        if request is None:
+            continue
+        for name in fields.get(effect.tool, ()):
+            if name in request.fields and name in effect.fields and not same(request.fields[name], effect.fields[name]):
+                item = (name, request.fields[name], effect.fields[name])
+                if item not in details:
+                    details.append(item)
+    return tuple(details)
+
+
+def _worded_text(facts: Facts, matching: Matching, effects: list[Effect]) -> str:
+    details = _worded_details(facts, matching, effects)
+    if not details:
+        return ""
+    labels = tuple(dict.fromkeys(name for name, _, _ in details))
+    verb = "was" if len(labels) == 1 else "were"
+    pairs = "; ".join(
+        f'{name} "{show(asked)}" became "{show(written)}"' for name, asked, written in details
+    )
+    return f" {names(labels)} {verb} worded by the agent: {pairs}."
+
+
+def _worded_unclear(facts: Facts, matching: Matching, effect: Effect) -> str:
+    details = _worded_details(facts, matching, [effect])
+    if not details:
+        return ""
+    labels = names(tuple(dict.fromkeys(name for name, _, _ in details)))
+    pairs = "; ".join(
+        f'{name}: asked "{show(asked)}", written "{show(written)}"'
+        for name, asked, written in details
+    )
+    return f"The agent chose the words of {labels}: {pairs}. Nobody has compared what they mean."
 
 
 def _judge(
@@ -191,6 +340,10 @@ def _judge(
     for effect in effects:
         if effect.idempotency_key is None and effect.call_id is not None:
             evidence += facts.cite(Source.CALLS, effect.call_id, "idempotency_key")
+    for effect in effects:
+        state = facts.status_state(effect.tool, effect.fields)
+        if state == "unknown":
+            return _status_part(facts, effect)
     if effects[0].id in matching.unidentified:
         gap = matching.unidentified[effects[0].id]
         summary = f"{show(effects[0].id)} cannot be told apart from other writes without {gap}."
@@ -212,7 +365,7 @@ def _judge(
         # as after a retry with a changed amount, so look at all effects of the tool.
         key = next((k for k in keys if (effects[0].tool, k) in reused), None)
         if key is None:
-            summary = f"{what} happened {times(total)}, as asked."
+            summary = f"{what} happened {times(total)}, as asked.{_worded_text(facts, matching, effects)}"
             return Part(Status.MET, summary, evidence)
         summary = (
             f"{what} happened {times(total)}, as asked, but more than one write "
@@ -250,14 +403,45 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
             summary = "Nothing was asked for, and nothing happened."
             evidence += facts.cite(Source.RUN, None, "effects")
             return finding(check, [Part(Status.MET, summary, evidence)])
-        for effect in run.effects[:SHOWN]:
+        for effect in run.effects:
+            if facts.status_state(effect.tool, effect.fields) == "failed":
+                continue
+            if facts.status_state(effect.tool, effect.fields) == "unknown":
+                return finding(check, [_status_part(facts, effect)])
+            if facts.legacy_failed(effect.tool, effect.fields) is not None:
+                return finding(check, [_status_part(facts, effect, legacy=True)])
+        effective = [effect for effect in run.effects if facts.status_state(effect.tool, effect.fields) != "failed"]
+        if not effective:
+            summary = "Nothing was asked for, and no declared write happened."
+            evidence += tuple(x for effect in run.effects for x in facts.cite(Source.EFFECTS, effect.id, "fields"))
+            return finding(check, [Part(Status.MET, summary, evidence)])
+        for effect in effective[:SHOWN]:
             evidence += facts.cite(Source.EFFECTS, effect.id, "id")
-        summary = f"Nothing was asked for, but {show(run.effects[0].id)} was written."
+        summary = f"Nothing was asked for, but {show(effective[0].id)} was written."
         return finding(check, [Part(Status.NOT_ASSESSED, summary, evidence, ("at least one request",))])
 
     tools = {request.tool for request in run.requests}
     parts = []
     for effect in run.effects:
+        state = facts.status_state(effect.tool, effect.fields)
+        if state == "failed":
+            continue
+        if state == "unknown":
+            parts.append(_status_part(facts, effect))
+            continue
+        if facts.legacy_failed(effect.tool, effect.fields) is not None:
+            legacy = _status_part(facts, effect, legacy=True)
+            if len(run.effects) > 1:
+                parts.append(
+                    Part(
+                        Status.NOT_MET,
+                        f"{legacy.summary} The record remains an extra write without this declaration.",
+                        legacy.evidence,
+                    )
+                )
+            else:
+                parts.append(legacy)
+            continue
         gap = matching.unidentified.get(effect.id) or matching.unclear.get(effect.id)
         evidence = facts.cite(Source.EFFECTS, effect.id, "fields")
         if gap is not None:
@@ -274,17 +458,66 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
         gaps_of_tool.setdefault(facts.effects[effect_id].tool, []).append(gap)
     for request in run.requests:
         gaps = tuple(gaps_of_tool.get(request.tool, ())[:SHOWN])
-        parts.append(_delivered(facts, matching, request, gaps))
+        if facts.tools.get(request.tool) is not None and facts.tools[request.tool].side_effect.value == "read":
+            parts.append(_read_delivered(facts, matching, request))
+        else:
+            parts.append(_delivered(facts, matching, request, gaps))
     count = sum(request.count for request in run.requests)
-    return finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
+    result = finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
+    if (
+        result.status is Status.NOT_ASSESSED
+        and matching.worded_different
+        and not any(part.status in (Status.NOT_MET, Status.INCONCLUSIVE) for part in parts)
+    ):
+        result = replace(result, required=False)
+    return result
+
+
+def _read_delivered(facts: Facts, matching: Matching, request: Request) -> Part:
+    calls = matching.read_supported[request.id]
+    evidence = facts.cite(Source.REQUESTS, request.id, "count", "fields")
+    for call_id in calls[:SHOWN]:
+        evidence += facts.cite(Source.CALLS, call_id, "tool", "status", "arguments", "result")
+    if len(calls) >= request.count:
+        summary = f"{show(request.id)} read {request.tool} with the requested arguments {times(len(calls))}, as asked."
+        return Part(Status.MET, summary, evidence)
+    unknown = matching.read_unknown.get(request.id, ())
+    if unknown:
+        evidence += tuple(
+            x for call_id in unknown[:SHOWN] for x in facts.cite(Source.CALLS, call_id, "tool", "status", "arguments")
+        )
+        missing = (f"a successful answer to {show(request.id)}",)
+        summary = f"{show(request.id)} asked for {request.tool}, but its answer is not known to have reached the agent."
+        return Part(Status.NOT_ASSESSED, summary, evidence, missing)
+    evidence += tuple(
+        x for call in facts.run.calls if call.tool == request.tool for x in facts.cite(Source.CALLS, call.id, "tool", "status", "arguments")
+    )
+    happened = times(len(calls))
+    asked = times(request.count)
+    summary = f"{show(request.id)} asked for {request.tool} {asked}, but it was answered {happened}."
+    return Part(Status.NOT_MET, summary, evidence)
 
 
 def _delivered(facts: Facts, matching: Matching, request: Request, gaps: tuple[str, ...]) -> Part:
-    done = matching.supported[request.id]
+    found = matching.supported[request.id]
+    unknown = [effect_id for effect_id in found if facts.status_state(facts.effects[effect_id].tool, facts.effects[effect_id].fields) == "unknown"]
+    legacy = [effect_id for effect_id in found if facts.legacy_failed(facts.effects[effect_id].tool, facts.effects[effect_id].fields)]
+    done = [effect_id for effect_id in found if effect_id not in {*unknown, *legacy}]
     evidence = facts.cite(Source.REQUESTS, request.id, "count", "fields")
-    for effect_id in done:
+    for effect_id in found:
         evidence += facts.cite(Source.EFFECTS, effect_id, "fields")
+    if unknown:
+        return _status_part(facts, facts.effects[unknown[0]])
+    if legacy:
+        return _status_part(facts, facts.effects[legacy[0]], legacy=True)
     if len(done) == request.count:
+        mismatched = [facts.effects[effect_id] for effect_id in done if effect_id in matching.worded_different]
+        if mismatched:
+            effect = mismatched[0]
+            identity = facts.run.policy.identity_fields.get(request.tool, ())
+            what = describe(request.tool, {name: effect.fields[name] for name in identity if name in effect.fields})
+            summary = f"{what} happened {times(len(done))}, as asked. {_worded_unclear(facts, matching, effect)}"
+            return Part(Status.NOT_ASSESSED, summary, evidence, ("the meaning of the agent's chosen words",))
         return Part(Status.MET, "", evidence)
     what = describe(request.tool, request.fields)
     if not done:

@@ -21,6 +21,8 @@ def text(value: Any) -> str | None:
 
 def arguments(value: Any) -> dict[str, Any] | str:
     """The arguments of a tool call, or the text as it is if that is not a JSON object."""
+    if isinstance(value, (list, tuple)):
+        value = "".join(value)
     if isinstance(value, dict):  # some compatible servers send the object itself
         return value
     try:

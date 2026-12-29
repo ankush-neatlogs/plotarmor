@@ -165,7 +165,12 @@ class ResultTest(unittest.TestCase):
         result.verify_against(Run.from_dict(run_dict()))
         self.assertEqual(canonical_json(result.to_dict()), canonical_json(result_dict()))
 
-    def test_each_status_gives_its_verdict(self) -> None:
+    def test_an_old_result_version_still_verifies(self) -> None:
+        run = Run.from_dict(run_dict())
+        data = result_dict()
+        data["engine_version"] = "0.1.0"
+        RunResult.from_dict(data).verify_against(run)
+
         required, optional = "outcome.requested_effects", "economics.cost_per_success"
         for status in (Status.NOT_MET, Status.NOT_ASSESSED, Status.INCONCLUSIVE):
             for check, verdict in ((required, "BLOCK"), (optional, "WARN")):
@@ -220,6 +225,50 @@ class ResultTest(unittest.TestCase):
         data = result_dict()
         finding(data, "idempotency.readback")["required"] = False
         self.rejects("required", data)
+
+    def test_parser_allows_only_the_three_open_finding_forms(self) -> None:
+        data = result_dict()
+        item = finding(data, "receipts.final_claims")
+        item.update(required=False, status="not_assessed", evidence=[], missing=["the final message"])
+        data["verdict"] = "WARN"
+        parsed = RunResult.from_dict(data)
+        self.assertFalse(next(f for f in parsed.findings if f.check == "receipts.final_claims").required)
+
+        data = result_dict()
+        item = finding(data, "toolcert.idempotency")
+        item.update(
+            required=False,
+            status="not_met",
+            summary="call-1 to create_refund has no idempotency key, so a retry could write twice.",
+        )
+        data["verdict"] = "WARN"
+        RunResult.from_dict(data)
+
+        data = result_dict()
+        item = finding(data, "receipts.final_claims")
+        item.update(required=False, status="not_assessed", evidence=[], missing=["the final message"])
+        data["verdict"] = "WARN"
+        with self.assertRaises(ContractError):
+            RunResult.from_dict(data).verify_against(Run.from_dict(run_dict()))
+
+        data = result_dict()
+        finding(data, "idempotency.readback")["required"] = False
+        self.rejects("required", data)
+
+        data = result_dict()
+        finding(data, "outcome.requested_effects").update(
+            required=False, status="not_assessed", evidence=[], missing=["the free-text field"]
+        )
+        data["verdict"] = "WARN"
+        with self.assertRaises(ContractError):
+            RunResult.from_dict(data).verify_against(Run.from_dict(run_dict()))
+
+        data = result_dict()
+        item = finding(data, "toolcert.idempotency")
+        item.update(required=False, status="not_met", summary="a different open risk")
+        data["verdict"] = "WARN"
+        with self.assertRaises(ContractError):
+            RunResult.from_dict(data).verify_against(Run.from_dict(run_dict()))
 
     def test_evidence_must_match_the_run(self) -> None:
         run = Run.from_dict(run_dict())

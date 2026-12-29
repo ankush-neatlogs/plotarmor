@@ -206,7 +206,9 @@ function SinceThen({ certificate }: { certificate: Certificate }) {
               <p className="since">{changed.length ? `Changed in production: ${changed.map((check) => checkTitle(check.check).toLowerCase()).join(", ")}.` : "Production runs what this result covers."}
                 {unknown.length > 0 && ` ${plural(unknown.length, "part")} could not be compared.`}{" "}
                 <span className="quiet">{date(report.window.from_ms)} to {date(report.window.to_ms)}</span>
-                {live && <><br /><Link to="/results/$resultId" params={{ resultId: live.assessment_id }}>Newest production result</Link> <MarkView mark={verdictMark(live)} /></>}</p>
+                {live && <><br /><Link to="/results/$resultId" params={{ resultId: live.assessment_id }}>Newest production result</Link> <MarkView mark={verdictMark(live)} /></>}
+                <br /><Link to="/certificates/$certificateId/drift" params={{ certificateId: certificate.certificate_id }}>Open the full drift report</Link>
+              </p>
               {changed.length + unknown.length > 0 && <ul className="checks">{[...changed, ...unknown].map((check, index) => <CheckRow key={index} check={check} />)}</ul>}
             </>
           );
