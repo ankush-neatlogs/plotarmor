@@ -21,7 +21,7 @@ bookings = {}
 
 ASKED = {"tool": "book_place", "fields": {"class_id": "yoga-monday", "member_id": "member-7"}}
 CALL_OF_FIND_CLASS = {"day": "monday"}
-CALL_WITH_LOOKUPERROR = {"class_id": "judo", "member_id": "member-7", "key": "ticket-2"}
+BOOK_PLACE_WITH_LOOKUPERROR = {"class_id": "judo", "member_id": "member-7", "key": "ticket-2"}
 
 
 def start_again():
@@ -100,7 +100,7 @@ armor.assessment(
     says={"book_place": "I booked {class_id} for {member_id}."},
     max_cost_usd=0.05,
     tool_cost_usd=0,
-    tool_tests={"book_place": {"failures": {"LookupError": CALL_WITH_LOOKUPERROR}}},
+    tool_tests={"book_place": {"failures": {"LookupError": BOOK_PLACE_WITH_LOOKUPERROR}}},
 )
 '''
 
@@ -191,8 +191,8 @@ class AdviceTest(OwnAgentCase):
             ),
             "failures": (without(FILE, "tool_tests="), 'tool_tests={"book_place": {"failures": {"LookupError"'),
             "failures of a tool with others": (
-                instead(FILE, '"failures": {"LookupError": CALL_WITH_LOOKUPERROR}', '"examples": [ASKED["fields"] | {"key": "ticket-3"}]'),
-                '"failures": {"LookupError": CALL_WITH_LOOKUPERROR},',
+                instead(FILE, '"failures": {"LookupError": BOOK_PLACE_WITH_LOOKUPERROR}', '"examples": [ASKED["fields"] | {"key": "ticket-3"}]'),
+                '"failures": {"LookupError": BOOK_PLACE_WITH_LOOKUPERROR},',
             ),
             "an error that nobody listed": (without(FILE, "errors={"), 'errors={"LookupError": "unknown"},'),
             "wrong types": (
@@ -229,6 +229,27 @@ class AdviceTest(OwnAgentCase):
         (item,) = self.report(text)["to_add"]
         self.assertEqual(item["line"], '"find_class": {"examples": [CALL_OF_FIND_CLASS]},')
         self.assertEqual(self.report(add(text, item))["verdict"], "PASS")
+
+    def test_what_two_tools_need_is_in_one_line(self) -> None:
+        """A setting that is there twice is an error of Python."""
+        text = without(FILE, "tool_tests=")
+        text = instead(text, 'attempt(lambda: find_class("monday"), "class_id")', '{"class_id": "yoga-monday"}')
+        text = instead(text, 'errors={"LookupError": "no_effect"}', 'errors={"LookupError": "no_effect", "full": "no_effect"}')
+        text = instead(text, "    new = {", """    if member_id == "nobody":
+        error = RuntimeError("the class is full")
+        error.code = "full"
+        raise error
+    new = {""")
+        text = instead(text, "\n\ndef start_again", """
+BOOK_PLACE_WITH_FULL = {"class_id": "yoga-monday", "member_id": "nobody", "key": "ticket-4"}
+
+
+def start_again""")
+        (item,) = self.report(text)["to_add"]
+        self.assertIn("Write CALL_OF_FIND_CLASS", item["why"])
+        self.assertIn("Write BOOK_PLACE_WITH_FULL", item["why"])
+        report = self.report(add(text, item))
+        self.assertEqual((report["verdict"], report["to_add"]), ("PASS", []), report["problems"])
 
     def test_a_bare_file_gets_to_a_pass_with_nothing_but_these_lines(self) -> None:
         text = re.sub(r"@armor\.tool\((.|\n)*?\n\)\n", "@armor.tool()\n", FILE)

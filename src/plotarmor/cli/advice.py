@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from plotarmor.contract import Status
@@ -36,6 +37,12 @@ _CLASSES = {"string": "str", "boolean": "bool", "integer": "int", "number": "int
 _REASONS = {"auth": "It has no login.", "pagination": "It gives no lists.", "rate_limits": "It has no limit."}
 
 
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    code: str
+    why: str
+
+
 class Advice:
     """`containers` are the lists and dicts of the file that were empty at its start and that a run
     filled. In a small file they are the test system, and so the line can name them. `wrote` says which
@@ -54,11 +61,14 @@ class Advice:
         self._containers, self._wrote = containers, wrote
         # The place and the line, the tools that it is for, and why.
         self._found: dict[tuple[str, str], tuple[list[str], str]] = {}
+        self._entries: dict[str, Any] = {}
 
     def items(self) -> list[dict[str, str]]:
         self._assessment()
         for name, tool in self._tools.items():
             self._tool(name, tool)
+        said = self._said
+        self._entries_of("armor.assessment", {"says": said.says, "tool_tests": said.tool_tests}, self._entries)
         self._cost()  # last: it alone never gives a BLOCK
         return [
             {"line": line, "why": f"{place.replace('{}', _and(tools))}: {why}"}
@@ -73,28 +83,26 @@ class Advice:
         if tool and tool not in tools:
             tools.append(tool)
 
-    def _setting(self, path: Sequence[str], entries: Mapping[str, str], why: str) -> None:
-        """Entries for a dict in armor.assessment, which may already hold others."""
-        given: Any = {"says": self._said.says, "tool_tests": self._said.tool_tests, "tool_cost_usd": self._said.tool_cost_usd}
-        self._into("armor.assessment", given, path, entries, why)
+    def _put(self, *path: str, code: str, why: str) -> None:
+        """An entry for a dict in armor.assessment. They are kept until the end, because a setting can only
+        be given once: what two tools need goes into one line."""
+        tree = self._entries
+        for name in path[:-1]:
+            tree = tree.setdefault(name, {})
+        tree[path[-1]] = _Entry(code, why)
 
-    def _of_tool(self, tool: ToolDef, setting: str, entries: Mapping[str, str], why: str) -> None:
-        given = {"not_applicable": tool.not_applicable, "errors": tool.errors}
-        self._into("the armor.tool(...) of {}", given, (setting,), entries, why, tool.name)
-
-    def _into(
-        self, root: str, given: Any, path: Sequence[str], entries: Mapping[str, str], why: str, tool: str = ""
-    ) -> None:  # fmt: skip
-        there = ""
-        while path and isinstance(given, Mapping) and given.get(path[0]):
-            given, there, path = given[path[0]], there + (f'["{path[0]}"]' if there else path[0]), path[1:]
-        inside = ", ".join(f"{_text(name)}: {value}" for name, value in entries.items())
-        if path:
-            for name in reversed(path[1:] if not there else path):
-                inside = f"{_text(name)}: {{{inside}}}"
-            if not there:
-                inside = f"{path[0]}={{{inside}}}"
-        self._add(f"In {f'{there} of ' if there else ''}{root}", f"{inside},", why, tool)
+    def _entries_of(self, root: str, given: Mapping[str, Any], tree: Mapping[str, Any], tool: str = "", inside: str = "") -> None:
+        """The part that is new goes in one line, and what the file already has is only named."""
+        new = {}
+        for name, item in tree.items():
+            if isinstance(item, dict) and isinstance(given.get(name), Mapping) and given[name]:
+                self._entries_of(root, given[name], item, tool, f"{inside}[{_text(name)}]" if inside else name)
+            else:
+                new[name] = item
+        for name, item in new.items() if not inside else [("", new)] if new else []:
+            code = _code(item)
+            line = f"{name}={code}," if name else f"{code[1:-1]},"
+            self._add(f"In {inside + ' of ' if inside else ''}{root}", line, " ".join(dict.fromkeys(_whys(item))), tool)
 
     # --- armor.assessment ------------------------------------------------------------------------------
 
@@ -170,7 +178,7 @@ class Advice:
                     )
                 old = given.get(tool)
                 if old is None:
-                    self._setting(("says",), {tool: _text(sentence)}, why)
+                    self._put("says", tool, code=_text(sentence), why=why)
                     return
                 sentences = [old, sentence] if isinstance(old, str) else [*old, sentence]
                 if sentence not in sentences[:-1]:
@@ -196,9 +204,8 @@ class Advice:
         if given is None and any(name not in prices for name in self._tools):
             self._add("In armor.assessment", "tool_cost_usd=0,", "put what one call of a tool costs in dollars.")
         elif isinstance(given, Mapping):
-            unknown = {name: "0" for name in self._tools if name not in given and name not in prices}
-            if unknown:
-                self._setting(("tool_cost_usd",), unknown, "put what one call costs in dollars.")
+            unknown = {n: _Entry("0", "put what one call costs in dollars.") for n in self._tools if n not in {**given, **prices}}
+            self._entries_of("armor.assessment", {"tool_cost_usd": given}, {"tool_cost_usd": unknown})
         if said.max_cost_usd is None:
             self._add("In armor.assessment", "max_cost_usd=0.05,", "put your own limit in dollars for one success.")
 
@@ -209,12 +216,9 @@ class Advice:
         wrap = "In the armor.tool(...) of {}"
         answers, calls = list(self._answers(name)), list(self._calls(name))
         if not calls and "examples" not in self._said.tool_tests.get(name, {}) and open_:
-            call = f"CALL_OF_{name.upper()}"
-            self._setting(
-                ("tool_tests", name), {"examples": f"[{call}]"},
-                f"your agent did not call {name}, so nobody knows a call that works. Write {call}: its arguments, "
-                f"such as {_form(tool)}.",
-            )  # fmt: skip
+            call = _constant(f"CALL_OF_{name}")
+            why = f"your agent did not call {name}, so nobody knows a call that works. Write {call}: its arguments, such as {_form(tool)}."
+            self._put("tool_tests", name, "examples", code=f"[{call}]", why=why)
         if tool.side_effect is SideEffectKind.UNKNOWN:
             seen = self._status.get(("side_effect", name))
             looked = self._said.state is not None and seen is not None and "not seen to write" in seen.summary
@@ -241,14 +245,12 @@ class Advice:
                 why = "a model can send anything, and this refuses a wrong argument before something happens."
                 self._add("At the start of the function {}", "\n".join(lines), why, name)
         given = self._said.tool_tests.get(name, {})
-        no = {c: _text(_REASONS[c]) for c in _REASONS if c in open_ and c not in given and c not in tool.not_applicable}
+        why = "only what is true may stay here. For a tool that has one of these, docs/toolcert.md shows how to test it."
+        no = {c: _Entry(_text(_REASONS[c]), why) for c in _REASONS if c in open_ and c not in given and c not in tool.not_applicable}
         if tool.pagination is not None:
             no.pop("pagination", None)
         if no:
-            self._of_tool(
-                tool, "not_applicable", no,
-                "only what is true may stay here. For a tool that has one of these, docs/toolcert.md shows how to test it.",
-            )  # fmt: skip
+            self._entries_of("the armor.tool(...) of {}", {"not_applicable": tool.not_applicable}, {"not_applicable": no}, name)
 
     def _read_back(self, tool: ToolDef, open_: set[str], answers: Sequence[Any]) -> None:
         """How to look up what a write really did. All of it stands together: one part needs the others."""
@@ -282,7 +284,7 @@ class Advice:
             if found:
                 lines.append(f"read_back=lambda who: [each for each in {found} if who.items() <= each.items()],")
             else:
-                write = f"records_of_{tool.name}"
+                write = f"records_of_{re.sub(r'[^0-9a-zA-Z]+', '_', tool.name)}"
                 lines.append(f"read_back={write},")
                 form = ", ".join(f"{_text(name)}: ..." for name in identity)
                 why += f" Write {write}: a function that gets {{{form}}} and returns all records with that, as dicts."
@@ -294,11 +296,9 @@ class Advice:
         if check is not None and check.status is Status.NOT_MET:
             codes = re.findall(r"failed with (\S+), which the definition does not list", check.summary)
             if codes:
-                self._of_tool(
-                    tool, "errors", dict.fromkeys(codes, '"unknown"'),
-                    'this lists the error. Write "no_effect" if it has surely changed nothing when it fails so. '
-                    "ToolCert then tests that.",
-                )  # fmt: skip
+                why = 'this lists the error. Write "no_effect" if it has surely changed nothing when it fails so. ToolCert then tests that.'
+                new = dict.fromkeys(codes, _Entry('"unknown"', why))
+                self._entries_of("the armor.tool(...) of {}", {"errors": tool.errors}, {"errors": new}, name)
         tested = [event for events in self._tested if events[0].body.tools[0].name == name for event in events]  # type: ignore[union-attr]
         if "errors" not in open_ or not tool.writes or not tested:
             return
@@ -306,12 +306,12 @@ class Advice:
         seen |= self._said.tool_tests.get(name, {}).get("failures", {}).keys()  # there is a call for it already
         promised = [code for code, meaning in tool.errors.items() if meaning is ErrorMeaning.NO_EFFECT and code not in seen]
         for code in promised:
-            call = f"CALL_WITH_{re.sub(r'[^A-Z0-9]+', '_', code.upper())}"
-            self._setting(
-                ("tool_tests", name, "failures"), {code: call},
+            call = _constant(f"{name}_WITH_{code}")
+            why = (
                 f"nothing shows yet that {code} of {name} really has no effect. Write {call}: the arguments of a call "
-                f"that must fail with it, such as {_form(tool)}.",
-            )  # fmt: skip
+                f"that must fail with it, such as {_form(tool)}."
+            )
+            self._put("tool_tests", name, "failures", code, code=call, why=why)
 
     # --- What the runs show ------------------------------------------------------------------------------
 
@@ -344,6 +344,22 @@ def _usable(tools: Mapping[str, ToolDef], tool: str, sentence: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _code(item: Any) -> str:
+    return item.code if isinstance(item, _Entry) else "{" + ", ".join(f"{_text(name)}: {_code(each)}" for name, each in item.items()) + "}"
+
+
+def _whys(item: Any) -> Iterator[str]:
+    if isinstance(item, _Entry):
+        yield item.why
+    else:
+        for each in item.values():
+            yield from _whys(each)
+
+
+def _constant(name: str) -> str:
+    return re.sub(r"[^A-Z0-9]+", "_", name.upper())
 
 
 def _properties(tool: ToolDef) -> dict[str, Any]:
