@@ -14,7 +14,7 @@ from typing import Any
 
 from plotarmor.contract import Effect, Label, Run
 from plotarmor.receipts import ClaimRule, MessageCheck, PartKind, check_message
-from plotarmor.receipts.records import is_open
+from plotarmor.receipts.reading import is_open
 from plotarmor.runtime import to_run
 from plotarmor.schema import (
     AgentVersion,

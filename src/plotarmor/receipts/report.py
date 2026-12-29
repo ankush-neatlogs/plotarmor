@@ -12,7 +12,7 @@ from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget, JudgeFailed
 from plotarmor.receipts.check import MessageCheck, check_message
 from plotarmor.receipts.judged import JudgeState
-from plotarmor.receipts.records import is_open
+from plotarmor.receipts.reading import is_open
 from plotarmor.receipts.rules import READER, ClaimRule
 from plotarmor.schema import (
     Check,

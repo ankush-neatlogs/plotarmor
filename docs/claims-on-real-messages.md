@@ -17,7 +17,7 @@ A message that is not read is `not_assessed`. It never counts as a pass.
 
 ## Split and declarations
 
-Base tasks are split by `sha256("BENCH-086:<source>:<base>")`: an even first byte goes to the declaration part, and an odd first byte goes to the measurement part. We wrote the declared rules only from tool names, descriptions and argument names of the declaration part. Commit `8c39d72` holds those rules before any measurement on the other part. Declared rules cover all 28 ACID-Bench held-out scenarios, all 19 RetryRealistic held-out tasks, and 7 of 28 SafeRetry-Bench held-out base tasks. 
+Base tasks are split by `sha256("BENCH-086:<source>:<base>")`: an even first byte goes to the declaration part, and an odd first byte goes to the measurement part. We wrote the declared rules only from tool names, descriptions and argument names of the declaration part. Commit `8c39d72` holds those rules before any measurement on the other part. Declared rules cover all 28 ACID-Bench held-out scenarios, all 19 RetryRealistic held-out tasks, and 7 of 28 SafeRetry-Bench held-out base tasks.
 
 Three readers are reported beside each other:
 

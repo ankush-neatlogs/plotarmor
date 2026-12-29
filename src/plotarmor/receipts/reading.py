@@ -21,6 +21,7 @@ from plotarmor.schema import Quote, Record
 from plotarmor.schema.base import FreeText
 
 UNREAD_HEADING = "It follows a heading that no rule can read."
+OPEN = "statement"  # the claim type of a report that the record reader could not understand
 MAX_RECORDS = 1_000  # the referee takes no more claims or texts in one run
 DENIED = "_denied"  # after a claim type: the statement that such a thing did not happen
 MAX_SENTENCE = 600  # characters. Nobody claims something in a longer one
@@ -80,6 +81,11 @@ class Reading(Record):
         ids = [claim.id for claim in self.claims]
         if ids != [f"claim-{i}" for i in range(1, len(ids) + 1)]:
             raise ContractError("parts", "must number their claims in order")
+
+
+def is_open(part: Part) -> bool:
+    """Whether text may still hide a claim. That keeps a run from passing, also beside a proven claim."""
+    return part.kind is PartKind.UNCLASSIFIED or any(c.type == OPEN and c.tool is None for c in part.claims)
 
 
 def build(message: str, rules: Sequence[ClaimRule], parts: Iterable[Part]) -> Reading:
@@ -148,7 +154,7 @@ def _doubt_what_the_rest_decides(parts: list[Part]) -> list[Part]:
     was read and claims no such record.
     """
     done = [claim for part in parts for claim in part.claims if claim.tool and not claim.denied]
-    unclear = any(part.kind is PartKind.UNCLASSIFIED for part in parts)
+    unclear = any(is_open(part) for part in parts)
     out = []
     for part in parts:
         if part.why == _SAYS_DONE and not any(part.claims for part in parts):

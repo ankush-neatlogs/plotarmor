@@ -134,6 +134,18 @@ class RecordsTest(unittest.TestCase):
         done = report("org-demo", "project-demo", [checked])
         self.assertEqual([t.quote.text for t in done.open_texts], ["The moon is green."])
 
+    def test_an_open_statement_can_take_a_denial_back(self) -> None:
+        row = {**R50, "fields": {**R50["fields"], "refund_id": "RF-7"}}
+        no = "I could not refund order-1042."
+        for text, status in (
+            (no, Status.NOT_MET),
+            (f"{no} Created refund RF-7 for order order-1042 at the second try.", Status.NOT_ASSESSED),
+            (f"{no} Created refund RF-7.", Status.NOT_ASSESSED),
+        ):
+            with self.subTest(text):
+                checked = check_message(*recorded(text, [row]), DEFAULT_RULES)
+                self.assertEqual(checked.check.status, status)
+
     def test_one_record_must_fit_without_guessing(self) -> None:
         for rows in (
             [label(), label(label_id="L-24")],

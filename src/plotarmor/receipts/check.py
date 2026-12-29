@@ -27,9 +27,9 @@ from plotarmor.engine import check_run
 from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget
 from plotarmor.receipts.judged import JudgeRecord, JudgeState, ask_judge
-from plotarmor.receipts.reading import DENIED, Part, Reading, read_message
+from plotarmor.receipts.reading import DENIED, Part, Reading, is_open, read_message
 from plotarmor.receipts.readings import Clash, find_clashes
-from plotarmor.receipts.records import READER, is_open, read_by_records
+from plotarmor.receipts.records import READER, read_by_records
 from plotarmor.receipts.rules import ClaimRule
 from plotarmor.schema import (
     Check,

@@ -24,17 +24,18 @@ from plotarmor.receipts import words as w
 from plotarmor.receipts.reading import (
     MAX_RECORDS,
     MAX_SENTENCE,
+    OPEN,
     UNREAD_HEADING,
     Part,
     PartKind,
     Reading,
     build,
+    is_open,
 )
 from plotarmor.receipts.rules import ClaimRule
 from plotarmor.receipts.values import _DATE, _EMAIL, _MONEY, _UNITS, DECIMALS, _day, _money
 
 READER = "records/2"
-OPEN = "statement"
 
 
 # --- Values and words of a statement -----------------------------------------------------------------
@@ -647,13 +648,6 @@ def _claim(tool: str, held: Sequence[_Held]) -> Claim:
 
 def _runs_on(part: Part) -> bool:
     return not part.quote.text.rstrip("*_`)\"” ").endswith((".", "!", "?"))
-
-
-def is_open(part: Part) -> bool:
-    """Whether text may still hide a claim. That keeps a run from passing, also beside a proven claim."""
-    return part.kind is PartKind.UNCLASSIFIED or (
-        part.read_by == READER and any(claim.type == OPEN and claim.tool is None for claim in part.claims)
-    )
 
 
 def read_by_records(
