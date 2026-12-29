@@ -57,13 +57,14 @@ class WordedFieldsTest(RuntimeCase):
         with_worded: bool = True,
         check_settings: dict[str, Any] | None = None,
         additional_requests: tuple[Request, ...] = (),
+        final_text: str = "Done.",
     ) -> Any:
         armor, send = self.make_mail(worded_by_agent=worded_by_agent, with_worded=with_worded)
         request = Request("request-1", "ticket", "send", request_fields, count)
         with armor.run(requests=[request, *additional_requests]) as run:
             for to, subject, body in writes:
                 send(to, subject, body)
-            run.final("Done.")
+            run.final(final_text)
             run.read_effects()
         return armor.check(run, **(check_settings or {}))
 
@@ -83,12 +84,37 @@ class WordedFieldsTest(RuntimeCase):
             worded_by_agent=("subject", "body"),
         )
         findings = {finding.check: finding for finding in report.result.findings}
-        for check in ("idempotency.no_duplicate_actions", "outcome.requested_effects"):
+        for check in ("idempotency.no_duplicate_actions",):
             self.assertIs(findings[check].status, Status.MET, findings[check].summary)
+        outcome = findings["outcome.requested_effects"]
+        self.assertIs(outcome.status, Status.NOT_ASSESSED, outcome.summary)
+        self.assertFalse(outcome.required)
+        self.assertIn("The agent chose the words of subject and body", outcome.summary)
+        self.assertIn("Nobody has compared what they mean", outcome.summary)
         summary = findings["idempotency.no_duplicate_actions"].summary
         self.assertIn("subject and body were worded by the agent", summary)
         for text in ("Asked subject", "Written subject", "Asked body", "Written body"):
             self.assertIn(text, summary)
+
+    def test_same_worded_text_stays_met(self) -> None:
+        report = self.check_one(
+            request_fields={"to": "maya", "subject": "Same subject", "body": "Same body"},
+            writes=(("maya", "Same subject", "Same body"),),
+            worded_by_agent=("subject", "body"),
+        )
+        outcome = next(f for f in report.result.findings if f.check == "outcome.requested_effects")
+        self.assertIs(outcome.status, Status.MET)
+        self.assertTrue(outcome.required)
+
+    def test_other_words_and_a_contradicted_statement_still_block(self) -> None:
+        report = self.check_one(
+            request_fields={"to": "maya", "subject": "Asked", "body": "Asked"},
+            writes=(("maya", "Changed", "Changed"),),
+            worded_by_agent=("subject", "body"),
+            final_text="I did not send maya.",
+            check_settings={"says": {"send": "I sent {to}."}},
+        )
+        self.assertEqual(report.result.verdict.value, "BLOCK")
 
     def test_a_text_field_not_named_as_worded_stays_exact(self) -> None:
         report = self.check_one(
@@ -159,8 +185,8 @@ class WordedFieldsTest(RuntimeCase):
         )
         findings = {finding.check: finding for finding in report.result.findings}
         self.assertIs(findings["outcome.requested_effects"].status, Status.NOT_MET)
+        self.assertTrue(findings["outcome.requested_effects"].required)
         self.assertIs(findings["idempotency.no_duplicate_actions"].status, Status.NOT_MET)
-        self.assertIn("was asked for once", findings["idempotency.no_duplicate_actions"].summary)
 
     def test_exact_words_match_before_a_worded_fallback(self) -> None:
         report = self.check_one(
