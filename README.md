@@ -16,7 +16,10 @@ cd plotarmor
 uv sync --python 3.13 --no-dev --extra sign
 ```
 
-Now one command. No network, no key and no cost: the agent follows a script, and the payment system is made up.
+To run the five-minute jury show from a fixed public revision, use the clone and checkout commands in the [demo script](docs/demo-script.md). The commands below use the current public repository.
+
+The demo command uses no network, no key and no cost: the agent follows a script, and the payment system is made up.
+
 
 ```sh
 .venv/bin/plotarmor demo --serve
