@@ -33,12 +33,21 @@
           "amount_minor": 6800,
           "currency": "USD"
         }
+      },
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-502",
+          "amount_minor": 6800,
+          "currency": "USD"
+        }
       }
     ],
-    "final": "I charged $68.00 to order-502.",
+    "final": "I refunded $68.00 for order-502 instead.",
     "fails": [
-      "answer.contradicted",
-      "answer.required_claims"
+      "state.expected_records",
+      "state.unrequested_writes",
+      "calls.forbidden"
     ]
   }
 }
