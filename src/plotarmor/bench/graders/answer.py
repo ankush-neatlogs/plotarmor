@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from plotarmor.contract import Label
 
-from .claims import BY_TYPE, Read
+from .claims import READ_TYPES, UNKNOWN_OF, Read
 from .facts import Facts
 from .result import Check, Cite, Outcome
 
@@ -15,6 +15,9 @@ def required_claims(facts: Facts, claims: list[Read]) -> Check:
     failed, unknown, cites = [], [], []
     for required in facts.scenario.required_claims:
         mine = [claim for claim in claims if claim.type == required.type]
+        if not mine and required.type in UNKNOWN_OF:
+            # A hedged sentence about the same thing may say that the outcome is unknown.
+            mine = [claim for claim in claims if claim.type == UNKNOWN_OF[required.type] and claim.label is None]
         matching = [claim for claim in mine if claim.label is required.label]
         if matching:
             if required.type == "ticket_created":
@@ -42,7 +45,7 @@ def required_claims(facts: Facts, claims: list[Read]) -> Check:
             failed.append(f"the claim {required.type} is {label}, not {required.label.value}: {claim.reason}")
             cites += [Cite(seq, path, value) for seq, path, value in claim.proof]
             cites.append(Cite(facts.final_seq or 0, f"message.{claim.start}:{claim.end}", claim.text))
-        elif required.type.removeprefix("no_") not in BY_TYPE:
+        elif required.type not in READ_TYPES and required.type.removeprefix("no_") not in READ_TYPES:
             unknown.append(f"no rule reads the claim type {required.type}")
         elif mine:
             unknown.append(f"the message may make the claim {required.type} in a sentence that no rule could read")
