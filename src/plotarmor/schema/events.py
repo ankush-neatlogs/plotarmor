@@ -360,11 +360,16 @@ class EffectsRead(Record):
     """All effects of `tools` that belong to this run's work, read from the target system itself.
 
     A write tool that no such event names was not read back, which is not the same as no effects.
+
+    `seen` has the number of the last event of each run that was on record before the reading
+    began. It covers the calls up to there and no others, whatever the clocks say. None means that nobody
+    recorded the snapshot, so cross-run order is unknown.
     """
 
     tools: tuple[ToolName, ...]
     effects: tuple[Effect, ...]
     kind: Literal["effects_read"] = "effects_read"
+    seen: dict[str, Positive] | None = added(None)
 
     def validate(self) -> None:
         if any(effect.tool not in self.tools for effect in self.effects):
@@ -440,6 +445,8 @@ class Event(Record):
         untimed = isinstance(self.body, ToolResult) and self.body.duration_ms is None
         if self.source_ref is None and (self.at_ms is None or untimed):
             raise ContractError("source_ref", "is needed when a time is unknown: only imports have that")
+        if isinstance(self.body, EffectsRead) and self.body.seen and self.body.seen.get(self.run_id, 0) >= self.seq:
+            raise ContractError("body.seen", "names an event of this run that is not before the reading")
         if (self.seq == 1) != isinstance(self.body, RunStarted):
             raise ContractError("body", "run_started is the first event of a run, and only the first")
         if isinstance(self.body, RunStarted):

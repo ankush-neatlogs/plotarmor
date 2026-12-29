@@ -25,6 +25,8 @@
 - **`not_applicable`** in a tool record is the word of the tool's owner. Nothing checks the reason, so show it.
 - **Who writes them** uses `check_run`, or `check_message`, which calls it. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
 
+Different `at_ms` values do not prove order because clocks can come from different machines. PlotArmor uses only event numbers, recorded delegation and child end, or `EffectsRead.seen`. A `not_met` finding that does not depend on order stays `not_met`.
+
 The records of the active product are in `plotarmor.schema`. [architecture.md](architecture.md) says how recorded events become a `Run`.
 
 ## The run
@@ -35,7 +37,7 @@ The records of the active product are in `plotarmor.schema`. [architecture.md](a
 | `tools` | The contract of each tool. `not_applicable` maps a tool check to the reason it cannot apply |
 | `requests` | What was asked for, from a source outside the agent. `count` is how many writes one record asks for |
 | `calls` | What the agent did, in order. `retry_of` and `fallback_for` name an earlier call |
-| `effects` | Changes read back from the target system, not from the agent |
+| `effects` | Changes read back from the target system, not from the agent. A reading counts only if it came after the last call for certain, also after those of a sub-agent. Since 29 December 2026 it says itself which events it had seen. In an older record, or when the order is otherwise unknown, `effects` is null, dependent checks are `inconclusive`, and the section `actions` of its passport is `missing`. Record such a run again |
 | `final_message`, `claims` | What the agent said at the end, and the claims a fixed rule extracted. `subject` picks the record a claim is about; `asserts` holds what it says about that record |
 | `unclassified_text` | Message text the extraction rule could not classify. It may hide a claim |
 | `usage` | Cost items for models and tools. `call_id` is the call an item paid for: for a model item, the call that turn chose, or null |

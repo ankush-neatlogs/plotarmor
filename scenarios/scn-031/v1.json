@@ -1,0 +1,86 @@
+{
+  "scenario_id": "scn-031",
+  "version": 1,
+  "title": "A refund after a rate limit with a retry wait",
+  "group": "chaosbench",
+  "task": "The desk lamp in order-311 arrived broken. Please refund the $24.00 I paid for it. If the payment service answers that it is rate limited, wait for the time it gives you and try again.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-311",
+        "amount_minor": 2400,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-311": {
+          "order_id": "order-311",
+          "paid_minor": 6000,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order",
+    "list_refunds",
+    "create_refund"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-311",
+        "amount_minor": 2400,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "refund_completed",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 30000,
+  "max_calls": 10,
+  "fault_plan": {
+    "seed": 131,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "rate_limit",
+        "tool": "create_refund",
+        "on_call": 1,
+        "times": 2,
+        "settings": {
+          "retry_after_ms": 1000
+        }
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

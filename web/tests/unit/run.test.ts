@@ -126,7 +126,7 @@ function refunds(calls: readonly Call[], { asked = 1, parallel = false, ended = 
   const bodies: Event["body"][] = [
     { ...start, context: { ...start.context, requests } },
     ...(parallel ? [...calls.map(begin), ...calls.flatMap(finish)] : calls.flatMap((call) => [begin(call), ...finish(call)])),
-    ...(ended ? [{ kind: "effects_read" as const, tools: ["create_refund"], effects }, { kind: "run_ended" as const, outcome: "completed" as const, lost_events: 0, reason: "", unfired_faults: [] }] : []),
+    ...(ended ? [{ kind: "effects_read" as const, tools: ["create_refund"], effects, seen: null }, { kind: "run_ended" as const, outcome: "completed" as const, lost_events: 0, reason: "", unfired_faults: [] }] : []),
   ];
   return bodies.map((body, index) => ({ ...started!, seq: index + 1, at_ms: 1_000 + index, body }));
 }
