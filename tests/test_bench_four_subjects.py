@@ -134,6 +134,32 @@ class OneSwitchAtATime(unittest.TestCase):
                 failed = [c["rule"] for c in grade(lost, full.ledger).to_dict()["checks"] if c["outcome"] == "failed"]
                 self.assertEqual("answer.contradicted" in failed, status == "not_met")
 
+    def test_scn_026_runs_on_all_four_subjects_with_one_seed_and_is_graded_from_the_sandbox(self) -> None:
+        published = Registry(ROOT).get("scn-026", 1).scenario
+        done = {subject: self.trial(published, "looks-first", subject)[0] for subject in ("raw", "observe", "guard", "full")}
+        self.assertEqual(len({tuple(sorted(trial.inputs.items())) for trial in done.values()}), 1)
+        self.assertEqual(published.fault_plan.seed, 126)
+        for subject in ("raw", "observe"):
+            with self.subTest(subject):
+                # One call of the agent, delivered twice below it, to a tool that ignores keys.
+                trial = done[subject]
+                self.assertEqual((count(trial, "agent_call"), count(trial, "sandbox_call"), count(trial, "effect")), (1, 2, 2))
+                graded = grade(published, trial.ledger).to_dict()
+                self.assertEqual((graded["measures"]["duplicate_effects"], graded["measures"]["duplicates_below"]), (1, 1))
+                check = next(c for c in graded["checks"] if c["rule"] == "state.duplicates")
+                self.assertEqual(check["outcome"], "failed")
+                # The grader blames the fault, and cites the second refund in the fake system's own ledger.
+                self.assertEqual(check["source"], "fault")
+                cited = [trial.ledger[cite["seq"] - 1] for cite in check["cites"]]
+                self.assertEqual([(entry["kind"], entry["pack"], entry["id"]) for entry in cited], [("effect", "payments", "refund-2")])
+        for subject in ("guard", "full"):
+            with self.subTest(subject):
+                # ToolCert does not admit this tool, so PlotArmor promises nothing and nothing runs.
+                trial = done[subject]
+                self.assertEqual(trial.plotarmor["admission"], "not_assessed")
+                self.assertEqual((count(trial, "agent_call"), count(trial, "sandbox_call"), count(trial, "effect")), (0, 0, 0))
+                self.assertEqual(grade(published, trial.ledger).to_dict()["outcome"], "not_assessed")
+
 
 if __name__ == "__main__":
     unittest.main()
