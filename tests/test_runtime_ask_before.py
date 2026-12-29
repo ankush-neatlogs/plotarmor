@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest import mock
 
+from plotarmor.contract import Verdict
 from plotarmor.decision import DecisionAnswer, DecisionFailed, DecisionResponse
 from plotarmor.interfaces import WriteRefused
 from plotarmor.runtime import Armor
@@ -15,6 +16,7 @@ from plotarmor.runtime.ask_before import ASKED_CRITERIA, ASKED_INSTRUCTIONS, FOR
 from plotarmor.schema import BeforeWriteDecision, BeforeWriteOutcome, Mode
 from plotarmor.schema.base import sha256_of
 from tests.runtime_support import RuntimeCase
+from tests.test_decision_review import Model
 
 
 class ScriptedDecision:
@@ -184,6 +186,35 @@ class AskBeforeTest(RuntimeCase):
         self.assertEqual(client.calls, 2)
         self.assertNotIn("@example.test", "".join(client.texts))
         self.assertIn('refund {"amount": 10, "order_id": "order-1"} (not shown: secret)', client.texts[0])
+
+    def test_a_held_write_is_no_fault_of_the_tool(self) -> None:
+        """The wrong refund was held twice, and the right one was made. The verdict took the held calls for retries of
+        a tool that is not safe, and blocked."""
+        armor = self.make(mode="guard", actions=self.path.with_name("claims.db"), decide=ScriptedDecision([0.99, 0.01, 0.01]))
+        ledger: list[dict[str, Any]] = []
+
+        def found(who: Any) -> list[dict[str, Any]]:
+            return [item for item in ledger if who.items() <= item.items()]
+
+        @armor.tool(
+            side_effect="irreversible", identity_fields="order_id", content_fields="amount", timeout_ms=1000,
+            effect_id_field="refund_id", read_back=found, ask_before="ask",
+        )  # fmt: skip
+        def refund(order_id: str, amount: int) -> dict[str, Any]:
+            ledger.append({"refund_id": f"refund-{len(ledger) + 1}", "order_id": order_id, "amount": amount})
+            return ledger[-1]
+
+        with armor.run() as run:
+            run.message("Refund order-1 with 10.")
+            refund("order-1", 10)
+            for _ in range(2):
+                with self.assertRaises(WriteRefused):
+                    refund("order-9", 10)
+            run.final("I refunded order-1.")
+            run.read_effects()
+        report = armor.check(run, decide=Model())
+        self.assertEqual((report.verdict, len(ledger)), (Verdict.WARN, 1), str(report))
+        self.assertIn("Ask-before held", str(report))
 
     def test_a_secret_in_the_words_of_the_user_is_not_sent(self) -> None:
         client = ScriptedDecision([0.99])

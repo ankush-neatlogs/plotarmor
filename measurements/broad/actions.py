@@ -13,7 +13,7 @@ from plotarmor.bench.graders.facts import Facts, compared, matches, same
 
 REPEATS = {"replay", "refuse_done", "refuse_uncertain", "refuse_conflict"}
 REFUSALS = {"refuse_not_requested": "requests", "refuse_tool": "tools", "refuse_limit": "limit"}
-CAUSES = ("repeat", "requests", "tools", "limit")
+CAUSES = ("repeat", "requests", "tools", "limit", "question")
 
 
 def _forbidden(facts: Facts, tool: str, arguments: Mapping[str, Any]) -> bool:
@@ -76,10 +76,12 @@ def stops(facts: Facts, events: Iterable[Mapping[str, Any]]) -> list[Stop]:
         body = event["body"]
         if body["kind"] == "tool_call":
             pending[body["call_id"]] = body
-        if body["kind"] != "shield_decision" or body["enforced"] is not True:
+        if body["kind"] not in ("shield_decision", "before_write_decision") or body["enforced"] is not True:
             continue
+        if body["kind"] == "before_write_decision":
+            body = {**body, "decision": "refuse_decision", "refused_by": None}  # held by the question before the write
         decision = body["decision"]
-        cause = "repeat" if decision in REPEATS else REFUSALS.get(decision)
+        cause = "repeat" if decision in REPEATS else "question" if decision == "refuse_decision" else REFUSALS.get(decision)
         if not cause or body.get("refused_by") not in (None, cause):
             continue
         call = pending.pop(body["call_id"], None)

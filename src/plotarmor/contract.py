@@ -516,17 +516,15 @@ def _met_by_the_rules(finding: Finding) -> bool:
     return finding.status is Status.MET or bool(finding.decision)
 
 
+# PlotArmor kept these calls from the tool, so they say nothing about the tool or its next answer.
+REFUSED_CODES = frozenset({
+    "refuse_conflict", "refuse_uncertain", "refuse_done", "refuse_limit", "refuse_not_requested", "refuse_tool",
+    "refuse_decision", "requests_unknown", "shield_failed",
+})  # fmt: skip
+
+
 def _refused_call(call: Any) -> bool:
-    return call.error is not None and call.error.code in {
-        "refuse_conflict",
-        "refuse_uncertain",
-        "refuse_done",
-        "refuse_limit",
-        "refuse_not_requested",
-        "refuse_tool",
-        "requests_unknown",
-        "shield_failed",
-    }
+    return call.error is not None and call.error.code in REFUSED_CODES
 
 
 def _only_a_retry_too_early(finding: Finding, run: Run, findings: Sequence[Finding]) -> bool:

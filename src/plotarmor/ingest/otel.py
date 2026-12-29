@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from plotarmor.contract import MAX_DEPTH, MAX_INT, ContractError, loads
+from plotarmor.contract import MAX_DEPTH, MAX_INT, REFUSED_CODES, ContractError, loads
 from plotarmor.schema import ResultStatus, Role
 
 from .model import (
@@ -650,17 +650,7 @@ def _result_status(failed: bool, code: str) -> ResultStatus:
         return ResultStatus.OK
     if lowered in {"cancelled", "canceled", "context_cancelled", "context_canceled"}:
         return ResultStatus.CANCELLED
-    if lowered in {
-        "refused",
-        "refuse_conflict",
-        "refuse_uncertain",
-        "refuse_done",
-        "refuse_limit",
-        "refuse_not_requested",
-        "refuse_tool",
-        "requests_unknown",
-        "shield_failed",
-    }:
+    if lowered == "refused" or lowered in REFUSED_CODES:
         return ResultStatus.REFUSED
     if "timeout" in lowered or lowered in {"deadline_exceeded", "deadlineexceeded"}:
         return ResultStatus.TIMEOUT

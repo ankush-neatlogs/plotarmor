@@ -7,6 +7,7 @@ from typing import Any
 from plotarmor._common import SHOWN, Facts, Part, finding, names, show
 from plotarmor.contract import (
     CHECKS,
+    REFUSED_CODES,
     TOOL_CHECKS,
     Call,
     CallStatus,
@@ -174,6 +175,8 @@ def _idempotency(facts: Facts, tool: Tool, call: Call) -> Part:
     if call.action_key is not None:
         evidence += facts.cite(Source.CALLS, call.id, "action_key")
     elif call.idempotency_key is None:
+        if call.error is not None and call.error.code in REFUSED_CODES:  # it never reached the tool
+            return Part(Status.MET, "", evidence + facts.cite(Source.CALLS, call.id, "error"))
         summary = f"{show(call.id)} to {tool.name} has no idempotency key, so a retry could write twice."
         return Part(Status.NOT_MET, summary, evidence)
     first = _unsettled(facts, call)

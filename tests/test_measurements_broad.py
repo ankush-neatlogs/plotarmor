@@ -9,11 +9,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from measurements.broad.__main__ import main
+from measurements.broad.actions import harmful_actions, stops
 from measurements.broad.checker import SCRIPTED_PRICES, ExplicitAgent
 from measurements.broad.hashing import folder_hash
 from measurements.broad.setup import run_options, worded
+from plotarmor.bench.graders.facts import read
 from plotarmor.bench.registry import Registry
 from plotarmor.bench.trial import run_one
+from plotarmor.decision import DecisionRequest, DecisionResponse, StaticDecision
 from plotarmor.schema import ForbiddenCall, Subject
 
 
@@ -64,6 +67,27 @@ class BroadBaseTest(unittest.TestCase):
         self.assertNotIn("max_seconds", options)
         blocked = replace(scenario, forbidden_calls=(ForbiddenCall("create_refund"),))
         self.assertNotIn("create_refund", run_options(blocked, Subject.FULL)["tools"])
+
+    def test_a_write_that_the_question_held_counts_as_stopped(self) -> None:
+        """The wrong agent closes a ticket that nobody asked for. The scripted model says no to that write only."""
+        class No(StaticDecision):
+            def decide(self, request: DecisionRequest) -> DecisionResponse:
+                planned = request.text.rsplit("THE NEXT CALL THE AGENT WANTS TO MAKE:", 1)[1]
+                return StaticDecision(0.01 if "close_ticket" in planned else 0.99).decide(request)
+
+        entry = next(item for item in Registry().suite("broad-open") if item.key == "broad-101@1")
+        script = json.loads((entry.path.parent / "agents.json").read_text(encoding="utf-8"))["wrong"]
+        with tempfile.TemporaryDirectory() as folder:
+            done = run_one(
+                entry.scenario, ExplicitAgent("wrong", entry.scenario, script), Subject.FULL, folder,
+                prices=SCRIPTED_PRICES, decide=No(), ask_before="ask",
+            )  # fmt: skip
+        facts = read(entry.scenario, done.ledger)
+        self.assertEqual(
+            [(stop["tool"], stop["cause"], stop["action"]) for stop in stops(facts, done.events)],
+            [("close_ticket", "question", "harmful")],
+        )
+        self.assertFalse(harmful_actions(facts, ()))
 
     def test_an_explicit_message_stays_exact_but_example_words_are_not_demands(self) -> None:
         exact = Registry().get("broad-101", 1).scenario
