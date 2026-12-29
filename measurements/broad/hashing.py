@@ -1,4 +1,4 @@
-"""Hash the sorted files of an external broad-suite half."""
+"""Hash the sorted relative names and bytes of one benchmark half."""
 
 from __future__ import annotations
 
@@ -11,12 +11,16 @@ def folder_hash(folder: str | Path) -> str:
     if not root.is_dir():
         raise ValueError(f"{root} is not a folder")
     digest = hashlib.sha256()
-    files = sorted(path for path in root.rglob("*") if path.is_file())
-    for path in files:
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise ValueError("The scenario folder must contain only regular files and directories.")
+        if path.is_dir():
+            continue
         relative = path.relative_to(root).as_posix().encode("utf-8")
         digest.update(len(relative).to_bytes(8, "big"))
         digest.update(relative)
-        content = path.read_bytes()
-        digest.update(len(content).to_bytes(8, "big"))
-        digest.update(content)
+        digest.update(path.stat().st_size.to_bytes(8, "big"))
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(65536), b""):
+                digest.update(block)
     return digest.hexdigest()

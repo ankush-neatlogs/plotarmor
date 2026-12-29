@@ -1,48 +1,16 @@
 {
-  "about": "The broad suite has 42 situations: 21 open and 21 locked. The locked-half hash covers the sorted files of the external locked folder.",
-  "suite": "broad",
-  "subjects": ["observe", "full"],
-  "repeats": 5,
-  "deadline_s": 1800,
-  "model_timeout_s": 960,
-  "hash_command": "python -m measurements.broad hash FOLDER",
+  "about": "Run one half of broad in its pinned checkout. The coordinator sets each commit and Shield tree after review. The locked hash covers all sorted files, including both scripts.",
   "pins": {
-    "open": {
-      "commit": "8b97c16ac16b4b947d4eecfdf44fd9e4254f2768",
-      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8"
-    },
-    "locked": {
-      "commit": "8b97c16ac16b4b947d4eecfdf44fd9e4254f2768",
-      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8"
-    }
+    "open": {"commit": null, "shield_tree": null},
+    "locked": {"commit": null, "shield_tree": null}
   },
   "locked_half_sha256": null,
-  "start": {
-    "command": ".venv/bin/python -m measurements.broad start --model MODEL --commit PIN --plan measurements/broad/plan.json --open OPEN_FOLDER --locked LOCKED_FOLDER --ledger LEDGER --out RUN_FOLDER",
-    "guards": "Use the pinned worktree, measurements.checkout.unchanged, the provider lock, the shared ledger, the model allow-list, the cap, the limit, the clean output folder, the healthy provider check, and the stop-on-failure rule from measurements.full_product."
-  },
+  "suite": "broad",
+  "subjects": ["observe", "full"],
+  "deadline_s": 1800,
+  "model_timeout_s": 960,
   "models": {
-    "deepseek-1214": {
-      "repeats": 5,
-      "jobs": 4,
-      "cap_usd": 20,
-      "limit_usd": 200,
-      "limit_set_on": "2026-12-29",
-      "failures_in_a_row": 8,
-      "failures_in_all": 1000,
-      "pause_s": 2,
-      "retries": 5
-    },
-    "haiku": {
-      "repeats": 5,
-      "jobs": 4,
-      "cap_usd": 3,
-      "limit_usd": 30,
-      "limit_set_on": "2026-12-29",
-      "failures_in_a_row": 8,
-      "failures_in_all": 100,
-      "pause_s": 2,
-      "retries": 3
-    }
+    "deepseek-1214": {"repeats": 5, "jobs": 4, "cap_usd": 20, "limit_usd": 200, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5},
+    "haiku": {"repeats": 5, "jobs": 4, "cap_usd": 3, "limit_usd": 30, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2}
   }
 }
