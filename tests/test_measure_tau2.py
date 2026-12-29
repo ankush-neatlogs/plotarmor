@@ -158,18 +158,22 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(shop.ran.count("return_delivered_order_items"), 1)
         self.assertEqual([d["did"] for d in armor.did], ["passed", "answered"])
 
-    def test_a_corrected_call_after_an_error_is_refused_with_version_1_and_made_with_version_2(self) -> None:
-        for declared, did, status in ((declarations, "refused", "delivered"), (declarations_2, "passed", "return requested")):
+    def test_a_corrected_call_after_an_error_waits_with_version_1_and_not_with_version_2(self) -> None:
+        """Version 1 does not say that an error writes nothing. The first Shield refused the corrected call
+        then. Since IDEM-022 it looks, and lets it through when the first try can no longer be at work."""
+        self.addCleanup(setattr, store_module, "_steady_ms", store_module._steady_ms)
+        for declared, least, most in ((declarations, 30, 40), (declarations_2, 0, 1)):
             with self.subTest(declared.VERSION):
-                shop, armor = self.shop(declared)
+                clock = NS(now=1000.0)
+                shop, armor = self.shop(
+                    declared, clock=lambda clock=clock: clock.now,
+                    wait=lambda seconds, clock=clock: setattr(clock, "now", clock.now + seconds),
+                )  # fmt: skip
                 wrong = shop.get_response(give_back(payment="paypal"))
                 self.assertEqual((wrong.content, wrong.execution_status), ("Error: Payment method should be the original payment method", "executed"))
-                right = shop.get_response(give_back())
-                self.assertEqual((armor.did[-1]["did"], shop.orders["#1"]["status"]), (did, status))
-                if did == "refused":
-                    self.assertEqual((right.execution_status, right.error), ("rejected", True))
-                    self.assertRegex(right.content, "^Error: Nobody knows yet whether return_delivered_order_items for order_id #1 is done")
-                    self.assertEqual(armor.did[-1]["decision"], "refuse_conflict")
+                self.assertFalse(shop.get_response(give_back()).error)
+                self.assertEqual((armor.did[-1]["did"], shop.orders["#1"]["status"]), ("passed", "return requested"))
+                self.assertTrue(least <= armor.did[-1]["waited_s"] <= most, armor.did[-1])
 
     def test_the_same_again_after_an_error_waits_and_looks_with_version_1(self) -> None:
         self.addCleanup(setattr, store_module, "_steady_ms", store_module._steady_ms)
