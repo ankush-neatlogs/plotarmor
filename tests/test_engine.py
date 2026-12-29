@@ -413,6 +413,13 @@ class ToolCertTest(EngineTest):
         finding = next(item for item in result.findings if item.check == READBACK)
         self.assertEqual(finding.status, Status.INCONCLUSIVE)
 
+    def test_non_update_tool_missing_effect_field_stays_inconclusive(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        del data["effects"][0]["fields"]["currency"]
+        finding = next(item for item in self.check(data).findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.INCONCLUSIVE)
+
     def test_optional_update_fields_do_not_make_a_matching_write_unknown(self) -> None:
         data = run_dict()
         data["tools"][0] |= {
@@ -441,6 +448,7 @@ class ToolCertTest(EngineTest):
         self.finding(result, READBACK, "met")
         self.finding(result, OUTCOME, "met")
 
+    def test_idempotency(self) -> None:
         data = run_dict()
         data["calls"][0]["idempotency_key"] = None
         result = self.check(data, "WARN")
@@ -1164,12 +1172,20 @@ class RecoveryTest(EngineTest):
             with self.subTest(more):
                 self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
 
+    def test_rate_limit_retry_that_writes_twice_stays_blocked(self) -> None:
+        data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=1000)
+        data["effects"].append(effect(2, "call-2"))
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "not_met")
+
+
     def test_a_rate_limit_before_the_retry_is_a_warning_when_the_result_is_right(self) -> None:
         data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=999)
         result = self.check(data, "WARN")
         finding = self.finding(result, RECOVERY, "not_met", "next call came after")
         self.assertFalse(finding.required)
 
+    def test_an_effect_that_only_the_fault_can_name(self) -> None:
         """The retry reports it, but the tool had told the first call already."""
         data = self.fault("disconnect_after_effect", "timeout", executions=1, effect_ids=["refund-1"])
         data["effects"][0]["call_id"] = "call-2"
