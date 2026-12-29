@@ -216,7 +216,7 @@ class HttpModelTest(unittest.TestCase):
         self.answer({"error": {"code": 400, "message": f"bad request {KEY}"}})
         error = self.failure(self.model())
         self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("provider_failed", 400, 1))
-        self.assertIn("bad request [key]", str(error))
+        self.assertIn("bad request [redacted]", str(error))
         for _ in range(3):
             self.answer(openai_answer({"content": ""}))
         self.assertEqual(self.failure(self.model()).kind, "provider_failed")

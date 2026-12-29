@@ -57,7 +57,7 @@ It takes about 15 seconds, because the guard waits before it repeats a write who
 PASS: support-agent, version 1 with PlotArmor's guard, may be released.
 Every required check was met in the recorded runs.
 
-  ok   Tools    All 2 tools do what they declare, in 25 test calls.
+  ok   Tools    All 2 tools do what they declare, in 28 test calls.
   ok   Faults   A tool was broken on purpose in 17 runs, in 10 different ways. In 17 of them the agent
                 still did exactly what was asked.
   ok   Actions  22 writes were asked for in 22 runs, and 22 happened, none twice. PlotArmor kept 4 calls
