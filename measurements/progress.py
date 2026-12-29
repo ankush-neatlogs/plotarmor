@@ -22,7 +22,7 @@ def finished(plan: Plan, ext: Path) -> tuple[int, int]:
     """The finished runs without PlotArmor and with it."""
     folder = ext / plan.own["folder"]
     count = {"saferetry": _saferetry, "acid_bench": _acid_bench, "tau2": _tau2}[plan.benchmark]
-    return count(plan, folder, "raw"), count(plan, folder, "guard")
+    return count(plan, folder, "raw"), count(plan, folder, plan.own.get("guard_file", "guard"))
 
 
 def _saferetry(plan: Plan, folder: Path, side: str) -> int:

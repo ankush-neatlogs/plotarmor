@@ -71,6 +71,8 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
 
     def side(name: str, *guard: str) -> list[Command]:
         run = ["measurements/saferetry/run.py", "--repo", str(ext / "saferetry/repo"), *guard]
+        if plan.declarations != plan.settings["declarations"]:
+            run += ["--declarations", plan.declarations]
         rest = ["--conditions", *plan.settings["conditions"], "--workers", str(plan.own["at_a_time"])]
         rest += ["--out", str(folder / f"{name}.jsonl"), *(["--tasks", "A1-V,A1-U"] if trial else [])]
         if about["route"] == "openrouter":
@@ -89,7 +91,11 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
         arguments = [python, *bridge, *run, "--config", str(config), "--base-url", PROXY, *rest]
         return [Command(arguments, {"OPENAI_API_KEY": KEYS["responses"]})]
 
-    return Sides(side("raw"), side("guard", "--guard"))
+    return (
+        Sides([], side(f"{plan.own.get('guard_file', 'guard-2')}{'-try' if trial else ''}", "--guard"))
+        if plan.guard_only
+        else Sides(side("raw"), side("guard", "--guard"))
+    )
 
 
 def _acid_bench(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
@@ -292,20 +298,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ext", type=Path, required=True)
     parser.add_argument("--plans", type=Path, default=plans.FILE)
     parser.add_argument("--try", action="store_true", dest="trial")
+    parser.add_argument("--declarations", choices=("1", "2"), default="1")
     parser.add_argument("--show", action="store_true", help="say what would be started, and start nothing")
     args = parser.parse_args(argv)
     try:
         content = args.plans.read_bytes()  # once: what is checked is what is started
         ours = [
-            p for p in plans.read(content) if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
+            p
+            for p in plans.read(content)
+            if (p.benchmark, p.model, p.first, p.declarations)
+            == (args.benchmark, args.model, False, args.declarations)
         ]
-        here = {(p.benchmark, p.model, p.shield): p.plan_sha256 for p in plans.load()}
+        here = {(p.benchmark, p.model, p.shield, p.declarations): p.plan_sha256 for p in plans.load()}
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"cannot read the plan in {args.plans}: {error}")
     if not ours:
         parser.error(f"no plan for {args.model} on {args.benchmark} with the second Shield")
     (plan,) = ours
-    same = here.get((plan.benchmark, plan.model, plan.shield)) == plan.plan_sha256
+    same = here.get((plan.benchmark, plan.model, plan.shield, plan.declarations)) == plan.plan_sha256
     product = checkout.product(ROOT, "start")
     refused = _why_not(plan, product, same)
     with tempfile.TemporaryDirectory() as made:
@@ -328,7 +338,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if missing := sorted({key for c in (*work.raw, *work.guard) for key in c.keys.values()} - os.environ.keys()):
             parser.error(f"set {' and '.join(missing)}")
         signal.signal(signal.SIGTERM, _interrupt)
-        name = f"{plan.benchmark}-{plan.model}{'-try' if args.trial else ''}"
+        name = f"{plan.benchmark}-{plan.model}-d{plan.declarations}{'-try' if args.trial else ''}"
         with alone(args.ext.resolve(), plans.models()[plan.model]["route"]):
             return start(work, args.ext.resolve() / "logs", name, plan.stop_at, sha256)
 

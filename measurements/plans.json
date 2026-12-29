@@ -9,6 +9,12 @@
       "commit": "9c318fb1fb6a57165da9f5ce9c5ca90d37d82f2e",
       "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
+    },
+    "declarations-2": {
+      "about": "The SafeRetry version 2 declarations commit. It uses the same src/plotarmor/shield tree as the second Shield.",
+      "commit": null,
+      "shield_tree": null,
+      "stop_at": "2026-12-30T13:00:00+05:30"
     }
   },
   "limits_usd": {
@@ -88,7 +94,10 @@
 
     {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
     {"benchmark": "saferetry", "model": "qwen", "shield": "second", "at_a_time": 8, "caps_usd": {"qwen": 5}, "folder": "saferetry/runs/second-shield-qwen"},
-    {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 1500}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "rpm": 240}},
+    {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 1500}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "max_tokens": 4096, "rpm": 240}},
+    {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "declarations-2", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
+    {"benchmark": "saferetry", "model": "qwen", "shield": "declarations-2", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 8, "caps_usd": {"qwen": 5}, "folder": "saferetry/runs/second-shield-qwen"},
+    {"benchmark": "saferetry", "model": "astra", "shield": "declarations-2", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 4, "caps_usd": {"astra": 1500}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "rpm": 240}},
     {"benchmark": "acid_bench", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 20}, "folder": "acid-bench-second-shield"},
     {"benchmark": "acid_bench", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 4000}, "folder": "acid-bench-second-shield"},
     {"benchmark": "tau2", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 30}, "agent_args": {"temperature": 0.0}, "folder": "tau2/runs/second-shield-deepseek-1214"},
