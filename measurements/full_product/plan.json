@@ -1,5 +1,5 @@
 {
-  "about": "What `python -m measurements.full_product run` runs. docs/full-product-benchmark-plan.md says why. Change both in one commit, before the first request of a run. At the pin, `commit` and `shield_tree` are filled in, with all 40 characters.",
+  "about": "What `python -m measurements.full_product run` runs. docs/full-product-benchmark-plan.md says why. Change both in one commit, before the first request of a run. At the pin, `commit` and `shield_tree` are filled in, with all 40 characters. DeepSeek has a pin of its own: its first start at 9a95028 was stopped by hand on 29 December 2026 at 17:09 IST after 65 of 600 trials had started, because its provider refused about 8 percent of the requests (HTTP 502) and 100 refusals would have ended the run for good. A refused request is now sent again up to 5 times, and 1,000 refusals are allowed. Nothing else changed, and that first part is counted nowhere.",
   "commit": "9a950286c3b94066c61581b2672a7969ce7a5543",
   "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
   "suite": "first",
@@ -7,7 +7,7 @@
   "deadline_s": 1800,
   "model_timeout_s": 960,
   "models": {
-    "deepseek-1214": {"repeats": 5, "jobs": 4, "cap_usd": 20, "limit_usd": 200, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2},
+    "deepseek-1214": {"repeats": 5, "jobs": 4, "cap_usd": 20, "limit_usd": 200, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 1000, "pause_s": 2, "retries": 5, "commit": null, "shield_tree": null},
     "haiku": {"repeats": 5, "jobs": 4, "cap_usd": 3, "limit_usd": 30, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2}
   }
 }
