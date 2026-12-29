@@ -30,7 +30,6 @@ from plotarmor.runtime.referee import find_gaps
 from plotarmor.runtime.runs import Run
 from plotarmor.schema import (
     ContractError,
-    EffectsBefore,
     EffectsRead,
     Event,
     FaultKind,
@@ -38,7 +37,6 @@ from plotarmor.schema import (
     FaultSpec,
     SectionName,
     SectionState,
-    ToolCall,
 )
 from tests.test_runtime_rewrapped import ASKED, OUTCOME, SAYS, System
 
@@ -195,7 +193,7 @@ class ReadingTest(OrderCase):
                     run.read_effects()
                 self.assertEqual(len(refunds), 2 if late else 1)
                 status = self.judge(armor.read(run.id))
-                self.assertIs(status[OUTCOME], Status.NOT_ASSESSED if late else Status.MET)
+                self.assertIs(status[OUTCOME], Status.MET if not late else Status.NOT_ASSESSED)
 
     def test_a_reading_that_claims_more_than_is_on_record_covers_nothing(self) -> None:
         armor = self.make()
@@ -212,8 +210,8 @@ class ReadingTest(OrderCase):
 
         mine = reading.seq - 1
         self.assertIs(says(mine=mine, helper=last[helper]), Status.MET)  # a lie that only the recorder could tell
-        self.assertIs(says(mine=mine, helper=last[helper] + 1), Status.NOT_ASSESSED)
-        self.assertIs(says(mine=mine, helper=last[helper], nobody=1), Status.NOT_ASSESSED)
+        self.assertIs(says(mine=mine, helper=last[helper] + 1), Status.INCONCLUSIVE)
+        self.assertIs(says(mine=mine, helper=last[helper], nobody=1), Status.INCONCLUSIVE)
         self.assertIs(says(helper=last[helper]), Status.NOT_ASSESSED)
         for number in (reading.seq, 1_000_000):
             with self.assertRaisesRegex(ContractError, "body.seen.*not before the reading"):
@@ -237,7 +235,10 @@ class ReadingTest(OrderCase):
                             asyncio.run(system.pay("key-2", lose=True))
                     run.record_effects(["create_refund"], found, seen)
                 status = self.judge(armor.read(run.id))[OUTCOME]
-                self.assertIs(status, Status.MET if noted and not late else Status.NOT_ASSESSED)
+                self.assertIs(
+                    status,
+                    Status.MET if noted and not late else Status.NOT_ASSESSED if noted else Status.INCONCLUSIVE,
+                )
 
     def test_a_second_reading_settles_it(self) -> None:
         armor = self.make()
@@ -245,6 +246,48 @@ class ReadingTest(OrderCase):
         run = self.refund_twice(armor, system, handoff=True, reads=True)
         report = armor.check(run, says=SAYS)
         self.assertIs({a.check: a.status for a in report.answers}[OUTCOME], Status.NOT_MET)
+
+    def test_a_store_error_after_append_does_not_reach_the_agent(self) -> None:
+        class Lossy(SqliteEventStore):
+            lose: str | None = None
+
+            def append(self, event: Event) -> None:
+                super().append(event)
+                if self.lose == event.body.kind:
+                    self.lose = None
+                    raise OSError("the answer got lost")
+
+        for kind in ("tool_result", "message", "run_ended"):
+            with self.subTest(kind=kind):
+                store = Lossy(self.folder / f"lossy-{kind}.db")
+                self.addCleanup(store.close)
+                armor = Armor("desk", "1", events=store)
+                refunds: list[dict[str, Any]] = []
+
+                @armor.tool(
+                    side_effect="write", identity_fields="order_id", content_fields="amount", key_argument="key",
+                    effect_id_field="refund_id", timeout_ms=1000, read_back=lambda identity: list(refunds),
+                )
+                def create_refund(order_id: str, amount: int, key: str) -> dict[str, Any]:
+                    result = {"refund_id": "refund-1", "order_id": order_id, "amount": amount, "key": key}
+                    refunds.append(result)
+                    return result
+
+                with armor.run(requests=ASKED) as run:
+                    if kind == "tool_result":
+                        store.lose = kind
+                    create_refund("order-1", 50, "key-1")
+                    if kind == "message":
+                        store.lose = kind
+                    run.final("I refunded 50 for order-1.")
+                    if kind != "message" and kind != "tool_result":
+                        run.usage("scripted", cost_usd=0.001)
+                    if kind != "run_ended":
+                        run.read_effects()
+                    else:
+                        store.lose = kind
+                report = armor.check(run, says=SAYS, max_cost_usd=1, tool_cost_usd=0)
+                self.assertIsInstance(report.verdict, Verdict)
 
 
 class StoredTest(OrderCase):
@@ -263,32 +306,30 @@ class StoredTest(OrderCase):
         return out
 
     def test_a_tie_is_no_order_and_the_rest_reads_as_before(self) -> None:
-        for shift, status in ((-1, Status.MET), (0, Status.NOT_ASSESSED), (1, Status.NOT_ASSESSED)):
+        for shift in (-1, 0, 1):
             with self.subTest(shift=shift):
                 events = self.stored(shift)
-                self.assertIs(self.judge(events)[OUTCOME], status)
-                kinds = {-1: [], 0: ["same_moment"], 1: ["not_read"]}[shift]
-                self.assertEqual([gap.kind.value for gap in find_gaps(events)], kinds)
+                self.assertIs(self.judge(events)[OUTCOME], Status.INCONCLUSIVE)
+                self.assertEqual([gap.kind.value for gap in find_gaps(events)], ["unknown_order"])
 
-    def test_the_report_says_that_it_is_the_millisecond(self) -> None:
+    def test_the_report_says_that_order_is_unknown(self) -> None:
         armor = self.make()
         for event in self.stored(0):
             armor.events.append(event)
         root = next(event.run_id for event in self.stored_events if event.seq == 1)
         said = " ".join(str(armor.check(root, says=SAYS)).split())
-        self.assertIn("in the same millisecond in which a sub-agent called it, so nobody knows which came first", said)
-        self.assertIn("-> Record the run again.", said)
-        self.assertNotIn("read_back", said)
+        self.assertIn("order of events from different runs is not recorded", said)
+        self.assertIn("inconclusive", said.lower())
 
     def test_the_passport_says_the_same(self) -> None:
-        for shift, state in ((-1, SectionState.NONE), (0, SectionState.MISSING), (1, SectionState.MISSING)):
+        for shift in (-1, 0, 1):
             with self.subTest(shift=shift):
                 events = self.stored(shift)
                 helper = next(event.run_id for event in events if event.run_id != events[0].run_id)
                 made = passport.finalize(events, helper)
                 actions = next(s for s in made.sections if s.name is SectionName.ACTIONS)
-                self.assertIs(actions.state, state)
-                self.assertEqual(any("same millisecond" in text for text in actions.missing), shift == 0)
+                self.assertIs(actions.state, SectionState.MISSING)
+                self.assertTrue(any("order" in text for text in actions.missing))
 
     def test_a_look_before_the_run_in_the_millisecond_of_a_call(self) -> None:
         """Only that look can tell that the old refund is older, for a tool without a key."""
@@ -306,17 +347,12 @@ class StoredTest(OrderCase):
         run.read_effects()
         events = armor.read(run.id)
         self.assertIs(self.judge(events)[OUTCOME], Status.MET)
-        look = next(event for event in events if isinstance(event.body, EffectsBefore))
-        start = next(event for event in events if event.body.kind == "delegation")
-        # As if the helper had been started first. Then only the time could tell, and it does not.
-        swapped = [
-            replace(event, seq={look.seq: start.seq, start.seq: look.seq}.get(event.seq, event.seq))
-            if event.run_id == run.id else event for event in events
-        ]  # fmt: skip
         self.assertIn("create_refund", Calls(events).before)
-        self.assertNotIn("create_refund", Calls(swapped).before)
-        later = [replace(e, at_ms=(e.at_ms or 0) + 1) if e.run_id != run.id else e for e in swapped]
-        self.assertIn("create_refund", Calls(later).before)
+        shifted = [
+            replace(event, at_ms=(event.at_ms or 0) + 1) if event.run_id != run.id else event
+            for event in events
+        ]
+        self.assertIn("create_refund", Calls(shifted).before)
 
 
 class RetryTest(OrderCase):
@@ -357,9 +393,9 @@ class RetryTest(OrderCase):
         armor = self.make()
         run = self.lost_then_again(armor, System(armor, True), "key-2")
         events = armor.read(run.id)
-        helper = max(event.at_ms or 0 for event in events if event.run_id != run.id)
-        after = [event for event in events if event.run_id == run.id and isinstance(event.body, ToolCall)]
-        self.assertGreater(after[0].at_ms or 0, helper)
+        made = to_run(events)
+        self.assertEqual([call.idempotency_key for call in made.calls], ["key-1", "key-2"])
+        self.assertEqual(made.calls[1].retry_of, made.calls[0].id)
 
     def test_the_end_of_a_sub_agent_holds_up_no_other_task(self) -> None:
         """The real clock counts here only how often the other task ran, and not how fast."""
@@ -377,14 +413,13 @@ class RetryTest(OrderCase):
                 async with armor.run():
                     pass
                 task = asyncio.create_task(other())
-                with mock.patch("plotarmor.runtime.runs.time.sleep", side_effect=AssertionError("blocks the loop")):
-                    async with armor.run():
-                        pass
-                    during = turns
-                    with armor.run():
-                        pass
+                await asyncio.sleep(0)
+                before = turns
+                async with armor.run():
+                    pass
+                await asyncio.sleep(0)
+                self.assertGreater(turns, before)
                 task.cancel()
-            self.assertGreater(during, 1)
 
         asyncio.run(whole())
 
@@ -427,8 +462,8 @@ class LongChainTest(OrderCase):
             replace(event, body=replace(event.body, seen=None)) if isinstance(event.body, EffectsRead) else event
             for event in armor.read(run.id)
         ]
-        self.assertIs(self.judge(events)[OUTCOME], Status.NOT_ASSESSED)
-        self.assertIn("not_read", [gap.kind.value for gap in find_gaps(events)])
+        self.assertIs(self.judge(events)[OUTCOME], Status.INCONCLUSIVE)
+        self.assertIn("unknown_order", [gap.kind.value for gap in find_gaps(events)])
 
 
 if __name__ == "__main__":

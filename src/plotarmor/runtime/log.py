@@ -64,6 +64,12 @@ class StoredRunLog:
         with self._lock:
             return self._lost
 
+    @property
+    def last_seq(self) -> int:
+        """The last event number that this recorder knows it stored."""
+        with self._lock:
+            return self._seq
+
     def start(self) -> bool:
         """Store `run_started`. If that fails, it is tried again before the next event."""
         with self._lock:

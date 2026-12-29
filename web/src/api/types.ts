@@ -3,6 +3,7 @@
 export type AcceptedJob = {
   readonly job_id: string;
   readonly answer: Payload;
+  readonly shared: boolean;
 };
 
 export type Action = {
@@ -91,6 +92,7 @@ export type Attempt = {
   readonly settles_at_ms: number;
   readonly known_effect_ids: readonly (string)[] | null;
   readonly total: TotalRead | null;
+  readonly read_at_ms: number | null;
 };
 
 export type Behavior = {
@@ -600,6 +602,7 @@ export type Run = {
   readonly unclassified_text: readonly (string)[];
   readonly usage: readonly (Usage)[] | null;
   readonly faults: readonly (Fault)[] | null;
+  readonly order_unknown: readonly (string)[];
 };
 
 export type RunContext = {

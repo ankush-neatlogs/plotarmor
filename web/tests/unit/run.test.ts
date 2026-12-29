@@ -118,7 +118,7 @@ function refunds(calls: readonly Call[], { asked = 1, parallel = false, ended = 
     retry_of: call.retry ?? null, fallback_for: null, arguments: { state: "complete", value: args(call), removed: [], sha256: null },
   });
   const finish = (call: Call): Event["body"][] => call.status === null ? [] : [{
-    kind: "tool_result", call_id: call.id, status: call.status ?? "ok", duration_ms: 10, effect_id: null,
+    kind: "tool_result", call_id: call.id, status: call.status ?? "ok", duration_ms: 10, effect_id: null, effect_hidden: false,
     result: (call.status ?? "ok") === "ok" ? { state: "complete", value: {}, removed: [], sha256: null } : null,
     error: (call.status ?? "ok") === "ok" ? null : { code: "timeout", message: "" },
   }];

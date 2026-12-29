@@ -26,7 +26,7 @@ export type ToolSettings =
     readonly settle_ms?: number;
   };
 
-export type Definition = Required<ToolDef>;
+export type Definition = Required<Omit<ToolDef, "total" | "job">> & Pick<ToolDef, "total" | "job">;
 
 export type Tool = { readonly definition: Definition; readonly readBack: ReadBack | null };
 

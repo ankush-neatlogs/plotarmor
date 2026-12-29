@@ -66,6 +66,7 @@ class Calls:
         self._let_run: dict[str, Event] = {}  # when the Shield let a write go on to the tool
         looked: dict[str, Event] = {}  # the reading behind each entry of `before`
         self.extra: dict[str, tuple[str, ...]] = {}  # effects that the Shield found and cannot explain
+        self.order_unknown_tools: set[str] = set()
         for i, event in enumerate(self.events):
             body = event.body
             if isinstance(body, ToolCall):
@@ -136,22 +137,45 @@ class Calls:
         return [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]
 
     def called_after(self, tool: str, event: Event) -> bool:
-        """The run or a sub-agent called the tool after this event, or may have."""
-        return not all(self.order.before(call, event) for call in self._calls_of(tool))
+        """The run or a sub-agent called the tool after this event, or its order is unknown."""
+        return any(self.order.relation(call, event) is not True for call in self._calls_of(tool))
 
     def called_in_the_moment_of(self, tool: str, event: Event) -> bool:
-        """Nobody can tell if this event came after the last call to the tool, and only because a call has the
-        same millisecond."""
-        open_ = [call for call in self._calls_of(tool) if not self.order.before(call, event)]
-        return bool(open_) and all(self.order.is_tie(call, event) for call in open_)
+        """Whether the order of this reading and a call is unknown."""
+        return self.order_unknown_after(tool, event)
+
+    def order_unknown_after(self, tool: str, event: Event) -> bool:
+        return any(self.order.relation(call, event) is None for call in self._calls_of(tool))
 
     def began_before(self, first: str, second: str) -> bool:
-        """For certain."""
         return self.order.before(self._started[first][1], self._started[second][1])
 
+    def ordered_call_ids(self) -> list[str]:
+        """Return calls in a stable order that honors every proven relation."""
+        remaining = list(self.made)
+        out: list[str] = []
+        while remaining:
+            next_id = next(
+                (
+                    call_id
+                    for call_id in remaining
+                    if not any(
+                        self.order.before(self._started[other][1], self._started[call_id][1])
+                        for other in remaining
+                        if other != call_id
+                    )
+                ),
+                remaining[0],
+            )
+            remaining.remove(next_id)
+            out.append(next_id)
+        return out
+
     def overlap(self, earlier: str, later: str) -> bool:
-        """The later call began before the earlier one had ended, for certain."""
-        return earlier in self._ended and self.order.before(self._started[later][1], self._ended[earlier][1])
+        """Whether the record does not prove that the later call began after the earlier ended."""
+        return earlier in self._ended and self.order.relation(
+            self._started[later][1], self._ended[earlier][1]
+        ) is None
 
     def action(self, call_id: str) -> ExternalAction | None:
         """What the call wanted to write, if its arguments are on record and say so."""
@@ -252,15 +276,8 @@ def _start(events: list[Event]) -> RunStarted:
 
 
 def _in_order(runs: Iterable[list[Event]]) -> list[Event]:
-    """By time, but never against the numbers of a run: a clock can be set back. It is an order to list the
-    events in. Whoever concludes something from the order of two runs asks `Order`, which knows when nobody knows."""
-    timed = []
-    for i, events in enumerate(runs):
-        latest = 0
-        for event in events:
-            latest = max(latest, event.at_ms or 0)  # an import may have no times
-            timed.append(((latest, i, event.seq), event))
-    return [event for _, event in sorted(timed, key=lambda pair: pair[0])]
+    """Return a deterministic list. Verdict code asks `Order` before it infers anything from it."""
+    return [event for mine in runs for event in mine]
 
 
 def _is_complete(runs: dict[str, list[Event]], first: RunContext) -> bool:

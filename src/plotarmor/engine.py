@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from plotarmor import __version__
@@ -53,6 +54,7 @@ def check_run(run: Run) -> RunResult:
     recovery = _check_recovery(facts, matching, outcome)
     cost, economics = _check_cost(facts, matching, outcome)
     findings += [duplicates, readback, claims, recovery, outcome, cost]
+    findings = _order_findings(run, findings)
     result = RunResult(
         RESULT_SCHEMA,
         __version__,
@@ -72,7 +74,28 @@ def check_run(run: Run) -> RunResult:
     return checked
 
 
-# --- Read-back -------------------------------------------------------------------------------
+def _order_findings(run: Run, findings: list[Finding]) -> list[Finding]:
+    """Unknown cross-run order makes every dependent check inconclusive."""
+    if not run.order_unknown:
+        return findings
+    dependent = {
+        "toolcert.idempotency",
+        "idempotency.no_duplicate_actions",
+        "idempotency.readback",
+        "receipts.final_claims",
+        "chaos.recovery",
+        "outcome.requested_effects",
+        "economics.cost_per_success",
+    }
+    evidence = Facts(run).cite(Source.RUN, None, "order_unknown")
+    summary = "The order of events from different runs is not recorded, so this check is inconclusive."
+    return [
+        replace(finding, status=Status.INCONCLUSIVE, summary=summary, evidence=evidence, missing=())
+        if finding.check in dependent
+        else finding
+        for finding in findings
+    ]
+
 
 # After these faults, the result that the agent got is not what the tool said.
 _CHANGED_RESULT = {"malformed_json", "missing_fields", "stale_result", "out_of_order"}

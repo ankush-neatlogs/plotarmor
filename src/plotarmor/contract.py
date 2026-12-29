@@ -300,6 +300,7 @@ class Run:
     unclassified_text: Annotated[tuple[str, ...], MaxItems(MAX_RECORDS)]
     usage: Annotated[tuple[Usage, ...], MaxItems(MAX_RECORDS)] | None
     faults: Annotated[tuple[Fault, ...], MaxItems(MAX_RECORDS)] | None
+    order_unknown: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)] = added(())
 
     @classmethod
     def from_dict(cls, data: Any) -> Run:
@@ -823,6 +824,7 @@ def _parse_run(data: Any) -> Run:
         _list(d["unclassified_text"], "run.unclassified_text", _text),
         many("usage", _parse_usage),
         many("faults", _parse_fault),
+        _list(d["order_unknown"], "run.order_unknown", _name),
     )
     _unique(run.tools, "run.tools", "name")
     for name in ("requests", "effects", "claims", "usage", "faults"):

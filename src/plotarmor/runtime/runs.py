@@ -10,7 +10,6 @@ import logging
 import math
 import os
 import threading
-import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent import futures
@@ -35,7 +34,7 @@ from plotarmor.runtime.effects import (
     seen_in,
 )
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
-from plotarmor.runtime.log import StoredRunLog, now_ms
+from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
 from plotarmor.runtime.payloads import must_be_there, payload
 from plotarmor.runtime.store import read_work
@@ -221,9 +220,6 @@ class Run:
         me = threading.get_ident()  # a call on this thread is a task that cannot go on before we return
         futures.wait([call.done for call in held if call.thread != me], self._log.patience)
         self._store_end(outcome, reason, held)
-        if not _in_a_loop():  # nobody may hold up the other tasks of a loop. `async with` waits as one of them
-            for seconds in self._next_moment():
-                time.sleep(seconds)
 
     def _close(self) -> list[_Running]:
         """No more calls belong to the run. Returns those that a planned fault held until now, and
@@ -238,14 +234,6 @@ class Run:
             held = [self._running[call_id] for call_id in self._faults.hanging if call_id in self._running]
         self._faults.finish()
         return held
-
-    def _next_moment(self) -> Iterator[float]:
-        """For how long to sleep, until the clock shows a later millisecond than the end of this sub-agent. What
-        its caller does next then stands after all of it, also where only the clocks can tell. A clock that
-        stands still or was set back holds nobody up for longer than a few milliseconds."""
-        ended, stop = now_ms(), time.monotonic() + 0.005
-        while self.context.parent_run_id is not None and now_ms() <= ended and time.monotonic() < stop:
-            yield 0.0002
 
     def _store_end(self, outcome: RunOutcome, reason: str, held: list[_Running]) -> None:
         unfired = () if self._faults is None else self._faults.report().unfired
@@ -281,8 +269,6 @@ class Run:
                 await asyncio.wait(ends, timeout=self._log.patience)
         finally:
             self._store_end(*_outcome(error), held)
-        for seconds in self._next_moment():
-            await asyncio.sleep(seconds)
 
     def __enter__(self) -> Self:
         for name in self._to_read:
@@ -484,6 +470,10 @@ class Run:
         return self._read(attributed(self._events(), tools, effects, seen))
 
     def _read(self, body: EffectsRead) -> EffectsRead:
+        if body.seen is not None:
+            seen = dict(body.seen)
+            seen[self.id] = min(seen.get(self.id, self._log.last_seq), self._log.last_seq)
+            body = replace(body, seen=seen)
         self._log.record(body)
         return body
 
