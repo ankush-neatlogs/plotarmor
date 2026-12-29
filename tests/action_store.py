@@ -154,6 +154,11 @@ class MemoryActionStore:
     ) -> bool:
         if record.state not in OPEN:
             raise ValueError("ended")
+        person = ConfirmedBy.PERSON
+        if (confirmed_by is person and settlement is None) or (settlement is not None and result is not None):
+            raise ContractError("settlement", "is what one person said, and nothing else")
+        if settlement is not None and (state, confirmed_by) != ((DONE, person) if settlement.happened else (FAILED, None)):
+            raise ContractError("settlement", "says something else")
         with self.lock:
             now = self.now()
             row = self._row(record)
@@ -461,6 +466,20 @@ class ActionStoreConformance:
         self.assertEqual((again.state, again.job, again.finished_at_ms), (CLAIMED, None, None))
 
     # --- a person ---
+
+    def test_the_word_of_a_person_is_stored_whole_or_not_at_all(self: Any) -> None:
+        said_no = Settlement("Ana", "Not in the dashboard.", False, NOW)
+        for more in (
+            {},  # done by a person, and nobody says who
+            {"settlement": said_no},
+            {"settlement": replace(said_no, happened=True), "result": Payload.of({"refund_id": "refund-1"})},
+        ):
+            with self.subTest(more):
+                record = self.store.claim(action(), attempt(lasts=0), NOW).record
+                with self.assertRaises(ContractError):
+                    self.store.finish(record, DONE, NOW, confirmed_by=ConfirmedBy.PERSON, **more)
+                (stored,) = self.store.find(record.org_id, record.project_id, record.action_key)
+                self.assertEqual((stored.state, stored.settlements), (record.state, ()))
 
     def test_a_person_settles_a_write_that_is_over(self: Any) -> None:
         says = Settlement("Ana", "I looked", False, 1)

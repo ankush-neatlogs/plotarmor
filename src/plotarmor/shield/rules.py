@@ -149,6 +149,25 @@ def check_may_run_again(stored: ActionRecord) -> None:
         )
 
 
+def check_person(
+    state: ActionState, confirmed_by: ConfirmedBy | None, settlement: Settlement | None, **by_tool: object
+) -> None:
+    """A person's word is stored whole or not at all: who said it, and the state that follows from it. What
+    only the tool can know, in `by_tool`, is refused: an agent would take it for the answer of the tool."""
+    if settlement is None:
+        if confirmed_by is ConfirmedBy.PERSON:
+            raise ContractError("settlement", "must say which person confirmed the write")
+        return
+    for name, value in by_tool.items():
+        if value is not None:
+            raise ContractError(name, "is not for a person to say. Only the tool can")
+    if confirmed_by not in (None, ConfirmedBy.PERSON):
+        raise ContractError("confirmed_by", "must be person if there is a settlement")
+    says = (ActionState.DONE, ConfirmedBy.PERSON) if settlement.happened else (ActionState.FAILED, None)
+    if (state, confirmed_by) != says:
+        raise ContractError("settlement", "does not fit `state` and `confirmed_by`")
+
+
 def add_settlement(ended: ActionRecord, settlement: Settlement, now_ms: int) -> ActionRecord:
     """A person can look too early as well: a write that is still running may land after that."""
     over_at = ended.attempt.over_at_ms
@@ -565,14 +584,17 @@ def after_error(action: ExternalAction, tool: ToolDef, error: BaseException) -> 
     return Ending(ActionState.FAILED if no_effect else ActionState.UNCERTAIN)
 
 
-def check_status(tool: ToolDef, answer: Any) -> JobStatus:
-    """What `job_status` returned, with a successful result checked against the tool contract."""
+def check_status(tool: ToolDef, job_id: str, answer: Any) -> JobStatus:
+    """What `job_status` returned for this job, with a successful result checked against the tool contract."""
     status = answer if isinstance(answer, JobStatus) else JobStatus(answer)
     state = JobState(status.state)
     if status.effect_id is not None and not (isinstance(status.effect_id, str) and status.effect_id.strip()):
         raise TypeError("the effect_id of a JobStatus must be text")
     if state is JobState.SUCCEEDED and status.result is not None and not _fits(tool, status.result):
         raise ValueError("the result of a succeeded job does not match output_schema")
+    about = _effect_id(status.result, tool.job.id_field) if tool.job else None
+    if about is not None and about != job_id:
+        raise ValueError("the result is that of another job")
     named = _effect_id(status.result, tool.effect_id_field)
     if None not in (named, status.effect_id) and named != status.effect_id:
         raise ValueError("the result of a job names another effect than its status")

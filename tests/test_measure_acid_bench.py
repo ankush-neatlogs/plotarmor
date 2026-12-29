@@ -408,6 +408,19 @@ class GradeTest(unittest.TestCase):
                 runner.main()
             dispatch.assert_not_called()
 
+    def test_a_new_bench_folder_gets_a_ledger_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            args = ["acid", "run", "--bench", folder, "--model", "deepseek-1214", "--cap-usd", "1"]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch.dict(os.environ, OPENAI_API_KEY="synthetic"),
+                mock.patch.object(runner, "check_checkout"),
+                mock.patch.object(runner, "Relay", side_effect=InterruptedError),
+            ):
+                with self.assertRaises(InterruptedError):
+                    runner.main()
+            self.assertTrue(Path(folder, "runs", "deepseek-1214.ledger.jsonl").is_file())
+
     def test_partial_run_cannot_switch_ledger_or_silently_adopt_a_budget(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -650,7 +663,7 @@ class GradeTest(unittest.TestCase):
         commit = "5" * 40
         with tempfile.TemporaryDirectory() as folder:
             runs = self.full(folder, commit)
-            with self.assertRaisesRegex(SystemExit, "no committed plan .* second Shield is not pinned yet"):
+            with pinned(None), self.assertRaisesRegex(SystemExit, "no committed plan .* second Shield is not pinned yet"):
                 report(runs, ["astra"])
             with pinned(commit):
                 said = report(runs, ["astra"])

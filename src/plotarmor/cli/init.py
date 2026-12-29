@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from importlib.resources import files
 from importlib.util import find_spec
@@ -26,7 +27,7 @@ def main(file: str) -> int:
         raise there
     if _is_taken(path.stem):
         raise CannotInit(f"{file} would hide the module {path.stem} that Python or PlotArmor needs. Give another name")
-    text = files("plotarmor.cli").joinpath("starter.txt").read_text(encoding="utf-8").replace("FILE", path.name)
+    text = _starter().replace("FILE", path.name)
     try:
         with path.open("x", encoding="utf-8") as out:  # never over a file that is there
             out.write(text)
@@ -36,12 +37,24 @@ def main(file: str) -> int:
 
 1. See it fail:        {command()} assess {file}
 2. See it protected:   {command()} assess {file} --guard
-3. Put your own in. First part 1 alone: from then on PlotArmor calls nothing until you say yes in part 5.
-   Then parts 2 to 5 together, because they use each other's names. Run it again.
+3. Put your own in. Parts 2 to 5 go together, because they use each other's names. As soon as you change
+   anything, PlotArmor calls nothing until you say yes in part 5. Then run it again.
 4. In production:      {command()} drift says if what runs is what was tested. The file shows how.
 
 PlotArmor really calls the tools in the file, many times. Use a test system, never the real one.""")
     return 0
+
+
+def is_untouched(file: str) -> bool:
+    """The yes of the file, that PlotArmor may call its tools, is for what `init` wrote. After any change the
+    tools may be the user's own."""
+    text = Path(file).read_text(encoding="utf-8")
+    name = re.search(r"plotarmor assess (\S+)", text)  # it may have been renamed since
+    return name is not None and text == _starter().replace("FILE", name[1])
+
+
+def _starter() -> str:
+    return files("plotarmor.cli").joinpath("starter.txt").read_text(encoding="utf-8")
 
 
 def _is_taken(name: str) -> bool:
