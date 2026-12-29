@@ -6,9 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from itertools import groupby
-from collections.abc import Mapping
 from typing import Any
 
 from plotarmor import __version__
