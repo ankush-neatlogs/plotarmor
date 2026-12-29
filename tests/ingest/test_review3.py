@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import json
 import unittest
 from dataclasses import replace
 
 from plotarmor.contract import Status
 from plotarmor.engine import check_run
 from plotarmor.ingest import read
+from plotarmor.ingest.model import Collector, _Draft, _ordered_drafts
+from plotarmor.ingest.types import Place, Ref
 from plotarmor.runtime import to_run
 from plotarmor.schema import (
     Delegation,
     EffectsRead,
     Event,
+    Payload,
     ReadBack,
     RunEnded,
     RunOutcome,
@@ -22,6 +26,115 @@ from plotarmor.schema import (
 )
 from tests.ingest.support import context
 from tests.ingest.test_damage import attr, log_line, otel, span, tool_span
+
+
+def _array_mapping() -> dict[str, str]:
+    return {
+        name: name
+        for name in (
+            "kind",
+            "timestamp",
+            "call_id",
+            "tool",
+            "arguments",
+            "result",
+            "status",
+            "duration_ms",
+            "requests",
+            "tools",
+            "effects",
+        )
+    }
+
+
+def _array_source(*, reading_before_call: bool, second_call: bool = False) -> str:
+    request = {
+        "kind": "requests",
+        "timestamp": 100,
+        "requests": [
+            {
+                "id": "request-1",
+                "source": "test",
+                "tool": "refund",
+                "fields": {"order": "o1", "amount": 10},
+                "count": 1,
+            }
+        ],
+    }
+    def call(call_id: str) -> dict:
+        return {
+            "kind": "tool_call",
+            "timestamp": 100,
+            "call_id": call_id,
+            "tool": "refund",
+            "arguments": {"order": "o1", "amount": 10},
+        }
+
+    def result(call_id: str, effect_id: str) -> dict:
+        return {
+            "kind": "tool_result",
+            "timestamp": 100,
+            "call_id": call_id,
+            "status": "ok",
+            "result": {"refund_id": effect_id, "order": "o1", "amount": 10},
+            "duration_ms": 0,
+        }
+    reading = {
+        "kind": "effects_read",
+        "timestamp": 100,
+        "tools": ["refund"],
+        "effects": [
+            {
+                "id": "refund-1",
+                "tool": "refund",
+                "call_id": "call-1",
+                "fields": {"order": "o1", "amount": 10},
+            }
+        ],
+    }
+    records: list[dict | None] = [request, {"kind": "message", "timestamp": 100, "message": "filler-1"}]
+    if reading_before_call:
+        records.extend([reading, *({"kind": "message", "timestamp": 100, "message": f"filler-{i}"} for i in range(3, 10)), call("call-1"), result("call-1", "refund-1")])
+    else:
+        records.extend([call("call-1"), result("call-1", "refund-1"), *({"kind": "message", "timestamp": 100, "message": f"filler-{i}"} for i in range(4, 10)), reading])
+        if second_call:
+            records.extend([call("call-2"), result("call-2", "refund-2")])
+    return json.dumps(records, separators=(",", ":"))
+
+
+def _assess_imported(source: str):
+    imported = read(source, context("array.json", _array_mapping()))
+    tool = ToolDef(
+        "refund",
+        "1",
+        {
+            "type": "object",
+            "properties": {"order": {"type": "string"}, "amount": {"type": "integer"}},
+            "required": ["order", "amount"],
+        },
+        SideEffectKind.WRITE,
+        timeout_ms=1000,
+        identity_fields=("order", "amount"),
+        read_back=ReadBack(0),
+    )
+    events = [
+        replace(event, body=replace(event.body, tools=(tool,)))
+        if isinstance(event.body, RunStarted)
+        else event
+        for event in imported.events
+    ]
+    events.append(
+        Event(
+            "org-demo",
+            "project-demo",
+            "run-1",
+            len(events) + 1,
+            100,
+            RunEnded(RunOutcome.COMPLETED),
+            source_ref=events[-1].source_ref,
+        )
+    )
+    return imported, check_run(to_run(events))
 
 
 def codes(result) -> list[str]:
@@ -140,7 +253,29 @@ class Review3Test(unittest.TestCase):
         self.assertIs(statuses["outcome.requested_effects"], Status.NOT_ASSESSED)
         self.assertIs(statuses["idempotency.no_duplicate_actions"], Status.NOT_ASSESSED)
 
-    def test_conflicting_delegations_with_one_child_run_id(self) -> None:
+    def test_equal_time_array_order_uses_numeric_indexes(self) -> None:
+        honest, honest_result = _assess_imported(_array_source(reading_before_call=False))
+        self.assertEqual(
+            [event.body.kind for event in honest.events[1:]],
+            ["tool_call", "tool_result", "effects_read"],
+        )
+        honest_statuses = {finding.check: finding.status for finding in honest_result.findings}
+        self.assertIs(honest_statuses["outcome.requested_effects"], Status.MET)
+
+        before, before_result = _assess_imported(_array_source(reading_before_call=True))
+        self.assertLess(
+            next(event.seq for event in before.events if isinstance(event.body, EffectsRead)),
+            next(event.seq for event in before.events if isinstance(event.body, ToolCall)),
+        )
+        before_statuses = {finding.check: finding.status for finding in before_result.findings}
+        self.assertIs(before_statuses["outcome.requested_effects"], Status.NOT_ASSESSED)
+
+        double, double_result = _assess_imported(
+            _array_source(reading_before_call=False, second_call=True)
+        )
+        double_statuses = {finding.check: finding.status for finding in double_result.findings}
+        self.assertIs(double_statuses["outcome.requested_effects"], Status.NOT_ASSESSED)
+
         root = span(
             "root",
             [
@@ -195,7 +330,22 @@ class Review3Test(unittest.TestCase):
         self.assertEqual(len(equal_delegations), 1)
         self.assertFalse(any(code == "conflicting_delegation" for code in codes(equal)))
 
-    def test_conflicting_effects_with_one_id_in_one_record(self) -> None:
+    def test_missing_source_position_puts_reading_before_calls(self) -> None:
+        reading_ref = Ref("source-a", Place(None, None, "$[2]"), "a" * 64)
+        call_ref = Ref("source-a", Place(None, None, "$[10]"), "b" * 64)
+        reading = _Draft(100, 100, 70, "reading", reading_ref, EffectsRead(("refund",), ()))
+        call = _Draft(100, 100, 30, "call", call_ref, ToolCall("call-1", "refund", "1", Payload.of({})))
+        ordered = _ordered_drafts([call, reading], Collector("source-a", reading_ref))
+        self.assertIsInstance(ordered[0].body, EffectsRead)
+
+    def test_different_sources_put_reading_before_calls(self) -> None:
+        reading_ref = Ref("source-b", Place(2, 1, "line[2]"), "a" * 64)
+        call_ref = Ref("source-a", Place(1, 1, "line[1]"), "b" * 64)
+        reading = _Draft(100, 100, 70, "reading", reading_ref, EffectsRead(("refund",), ()))
+        call = _Draft(100, 100, 30, "call", call_ref, ToolCall("call-1", "refund", "1", Payload.of({})))
+        ordered = _ordered_drafts([call, reading], Collector("source-a", reading_ref))
+        self.assertIsInstance(ordered[0].body, EffectsRead)
+
         first = {"id": "e1", "tool": "refund", "fields": {"order": "a"}}
         second = {"id": "e1", "tool": "refund", "fields": {"order": "b"}}
         source = log_line(ts=0, kind="effects_read", tools=["refund"], effects=[first, second])
