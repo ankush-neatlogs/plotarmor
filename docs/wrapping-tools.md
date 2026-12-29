@@ -133,7 +133,7 @@ It prints `met`. `print(report)` shows the verdict, the reasons in plain words a
 | Tell PlotArmor | With | Otherwise |
 |---|---|---|
 | What was asked for, from a source outside the agent | `armor.run(requests=[...])` | Nobody can tell if a write was wanted: BLOCK |
-| The last message of the agent | `run.final(text)` | Its claims are not proven: BLOCK |
+| The last message of the agent | `run.final(text)`, or `run.final(await agent())`. Something that is still to be awaited is refused with a `TypeError`: the agent has not run | Its claims are not proven: BLOCK |
 | How the agent words what a tool did | `armor.check(run, says={...})`. Sentences about refunds, charges, emails and tickets of the sandbox tools [are known](receipts.md) | The same |
 | What it cost, and your limit | `run.usage("model", cost_usd=0.002)`, `armor.check(run, tool_cost_usd=0, max_cost_usd=0.05)` | Not known: WARN |
 

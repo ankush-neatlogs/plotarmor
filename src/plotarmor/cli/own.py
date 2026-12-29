@@ -19,7 +19,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from plotarmor import certificate, receipts
+from plotarmor import certificate, chaosbench, receipts
 from plotarmor.agents import Trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.certificate import gap
@@ -189,6 +189,7 @@ class OwnJob:
         self._filled: dict[str, Any] = {}
         self._wrote: dict[str, bool] = {}  # by tool, if its test changed one of them
         self._tested: list[ToolCertResult] = []
+        self._gave_up: dict[str, None] = {}  # tools that only read, after whose failure the agent wrote nothing
         self._mode, self._tell, self._told = Mode.GUARD if guard else Mode.OBSERVE, tell, set[str]()
         self._code, self._file = code, file
         self.tools: Mapping[str, Tool] = self._armor.tools
@@ -321,6 +322,8 @@ class OwnJob:
             trial.events, says=said.says, max_cost_usd=said.max_cost_usd, prices=self.prices,
             title=title_of(f"{self.version.name}: your task", trial),
         )  # fmt: skip
+        if chaosbench.gave_up(Judged(trial, checked.run, checked.result)):
+            self._gave_up |= dict.fromkeys(fault["tool"] for fault in trial.inputs["fault_plan"]["faults"])
         return checked
 
     def tests(self, normal: Sequence[Judged]) -> tuple[list[ToolCertResult], list[Check]]:
@@ -372,7 +375,7 @@ class OwnJob:
             answers = review(run.trial.events, says=said.says, max_cost_usd=said.max_cost_usd, prices=self.prices)
             runs.append((run.trial.events, answers))
         tested = [result.events for result in self._tested]
-        return Advice(self.tools, said, runs, checks, tested, self._filled, self._wrote).items()
+        return Advice(self.tools, said, runs, checks, tested, self._filled, self._wrote, list(self._gave_up)).items()
 
     def _say_once(self, text: str) -> None:
         if text not in self._told:

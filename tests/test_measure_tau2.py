@@ -22,7 +22,9 @@ from unittest import mock
 
 from measurements.responses_bridge import Ledger
 from measurements.tau2 import declarations, declarations_2, gate, guard, report, run, tasks
+from plotarmor.models.keys import without_key
 from plotarmor.shield import sqlite as store_module
+from tests.key_forms import forms
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 # The declarations were fixed before the first run with a model. A change needs a new version and a new file.
@@ -503,19 +505,21 @@ class Upstream(ThreadingHTTPServer):
     def __init__(self) -> None:
         self.seen: list[tuple[str, dict[str, Any]]] = []
         self.status = 200
+        self.sends_back = "synth***uter"  # in every answer
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(handler) -> None:  # noqa: N805
                 body = json.loads(handler.rfile.read(int(handler.headers["Content-Length"])))
                 self.seen.append((handler.headers["Authorization"], body))
-                answer: dict[str, Any] = {"error": {"message": "key synthetic-router, why it failed"}}
+                answer: dict[str, Any] = {"error": {"message": f"key {self.sends_back}, why it failed"}}
                 if self.status == 200:
                     answer = {
                         "model": "another" if getattr(self, "wrong_model", False) else body["model"],
                         "choices": [{"message": {"role": "assistant", "content": "Hi"}}],
+                        "id": None if self.sends_back == "synth***uter" else self.sends_back,
                         "usage": {"prompt_tokens": 10, "completion_tokens": 2},
                     }
-                data = json.dumps(answer).encode()
+                data = json.dumps(answer).encode().replace(b"\\\\u", b"\\u")  # escapes arrive as such
                 if getattr(self, "ambiguous", False):
                     data = data.replace(b'"model":', b'"model":"wrong", "model":')
                 handler.send_response(self.status)
@@ -732,7 +736,32 @@ class GateTest(unittest.TestCase):
             status, text = self.ask(self.gate("qwen"))
             self.assertEqual(status, self.upstream.status)
             self.assertIn(says, text)
-            self.assertNotIn("synthetic-router", text)
+            self.assertNotIn("synth***uter", text)
+
+    def test_an_answer_or_an_error_with_the_key_is_not_passed_on_and_ends_the_run(self) -> None:
+        for self.upstream.status, where in ((200, "an answer"), (500, "an error with HTTP 500"), (401, "an error with HTTP 401")):
+            for name, self.upstream.sends_back in forms("synthetic-router").items():
+                with self.subTest(status=self.upstream.status, form=name):
+                    self.upstream.seen.clear()
+                    door = self.gate("qwen")
+                    answers = [self.ask(door) for _ in range(2)]
+                    self.assertEqual(([status for status, _ in answers], len(self.upstream.seen)), ([403, 403], 1))
+                    self.assertIn(f"sent our API key back in {where}", str(door.stopped))
+                    ledger = door.models[QWEN].ledger._path.read_text()
+                    self.assertIn(f"the key came back in {where}", ledger)
+                    for text in (ledger, str(door.stopped), *(text for _, text in answers)):
+                        self.assertNotIn(self.upstream.sends_back, text)
+                        self.assertFalse(without_key("synthetic-router", text)[1])
+
+    def test_the_local_proxy_that_sends_the_key_back_ends_the_run(self) -> None:
+        provider = Provider()
+        self.serve(provider)
+        provider.answers[:] = [stream(wire(events(message(f"Here it is: {KEY}"), model=ASTRA)))]
+        door = self.gate("astra", cap=1e9, responses_url=f"http://127.0.0.1:{provider.server_port}/v1")
+        answers = [self.ask(door, model=ASTRA) for _ in range(2)]
+        self.assertEqual(([status for status, _ in answers], len(provider.seen)), ([403, 403], 1))
+        self.assertIn("sent our API key back", str(door.stopped))
+        self.assertNotIn(KEY, str(answers) + str(door.stopped))
 
     def test_a_refusal_that_all_would_get_ends_the_run_and_a_passing_one_does_not(self) -> None:
         for self.upstream.status, ends in ((404, True), (400, True), (429, False), (500, False)):

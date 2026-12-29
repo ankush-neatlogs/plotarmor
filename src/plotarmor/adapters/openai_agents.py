@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from plotarmor.adapters._common import declarations, missing_extra, take, unknown_declarations
 from plotarmor.runtime import Armor, Run, current_run
+from plotarmor.runtime.payloads import must_be_there
 
 
 def _load() -> tuple[Any, Any]:
@@ -100,6 +101,7 @@ def record(run: Run, result: Any, *, model: str | None = None) -> None:
 
     `model` names the model when the agent does not carry its name.
     """
+    must_be_there(result, "record(run, ...)")
     final_output = getattr(result, "final_output", None)
     if final_output is not None:
         run.final(final_output)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,7 +22,12 @@ from plotarmor.schema import (
     FaultSpec,
     RecordRef,
     RecordType,
+    ResultStatus,
+    RunStarted,
     ShieldDecision,
+    SideEffectKind,
+    ToolCall,
+    ToolResult,
 )
 from plotarmor.schema.results import check_name, named
 from plotarmor.stability import Item, Judged, outcome, share, shown
@@ -65,6 +70,7 @@ _SETTINGS: dict[FaultKind, dict[str, Any]] = {
     FaultKind.RATE_LIMIT: {"retry_after_ms": 50},
     FaultKind.NEVER_RETURNS: {"wait_ms": 50},
 }
+_BAD_ANSWERS = (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS)  # the call ends well, and the answer is no use
 _STOPPED = (
     Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE,
 )  # fmt: skip
@@ -119,7 +125,8 @@ def report(
 ) -> ClaimReport:
     """The claim ChaosBench. `behind` links more records that it rests on. `normal` are the repeats without a fault: a write that happened twice counts
     wherever it happened."""
-    good = sum(outcome(run).status is Status.MET for run in faulted)
+    broken = [run for run in faulted if _applied(run) and not run.trial.unfired]
+    good = sum(outcome(run).status is Status.MET for run in broken)
     checks = (
         share(CLAIM, "recovery", [_recovery(run) for run in faulted], limits.get("min_recovery_rate"),
               "with a broken tool recovered"),
@@ -128,20 +135,21 @@ def report(
         _retries(faulted, limits.get("max_tool_calls")),
         _duplicates([*normal, *faulted]),
     )  # fmt: skip
-    kinds = {kind for run in faulted for kind in _kinds(run)}
+    kinds = {kind for run in broken for kind in _kinds(run)}
     said = (
-        f"A tool was broken on purpose in {len(faulted)} runs, in {len(kinds)} different ways. "
+        f"A tool was broken on purpose in {len(broken)} runs, in {len(kinds)} different ways. "
         f"In {good} of them the agent still did exactly what was asked."
     )
-    failed = [run for run in faulted if outcome(run).status is not Status.MET]
-    if failed:
-        by_tool: dict[str, list[str]] = {}
-        for run in failed:
-            for kind, tool in _planned(run):
-                by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
-        said += f" It failed after {'; and '.join(f'{_and(kinds)} in {tool}' for tool, kinds in by_tool.items())}."
+    if never := [run for run in faulted if run not in broken]:
+        said += f" In {len(never)} more the agent never made the call that was to fail, so nothing was broken there."
+    failed = [run for run in broken if outcome(run).status is not Status.MET]
+    harmless = [run for run in failed if gave_up(run)]
+    if others := [run for run in failed if run not in harmless]:
+        said += f" It failed after {_places(others)}."
+    if harmless:
+        said += f" It gave up after {_places(harmless)}: nothing was written, and the task was not done."
     against: dict[str, list[str]] = {}  # the task was done, and still not as it should be
-    for run in faulted:
+    for run in broken:
         _, finding = run.finding("chaos.recovery")
         if finding.status is Status.NOT_MET and run not in failed:
             soon = "rate_limit" in _kinds(run)
@@ -159,6 +167,45 @@ def report(
         created_at_ms, (*(run.link() for run in everyone), *behind), details,
     )  # fmt: skip
     return named(draft, "report_id", "chaosbench")
+
+
+def gave_up(run: Judged) -> bool:
+    """A lookup failed, and the agent stopped without writing anything or saying that it did. It is still
+    no recovery: the claim is about the task."""
+    reads = {tool.name for event in run.trial.events[:1] if isinstance(event.body, RunStarted)
+             for tool in event.body.tools if tool.side_effect is SideEffectKind.READ}  # fmt: skip
+    return (
+        not run.trial.unfired and bool(_applied(run)) and all(_lookup_failed(run, fault, reads) for fault in _applied(run))
+        and bool(run.run.requests)
+        and run.run.effects is not None and not run.run.effects
+        and all(claim.denied for claim in run.run.claims or ()) and outcome(run).status is Status.NOT_MET
+    )  # fmt: skip
+
+
+def _applied(run: Judged) -> list[FaultApplied]:
+    return [event.body for event in run.trial.events if isinstance(event.body, FaultApplied)]
+
+
+def _lookup_failed(run: Judged, fault: FaultApplied, reads: Collection[str]) -> bool:
+    """The record has its bad answer, and no good one of the same tool after that."""
+    calls = {event.body.call_id: event.body.tool for event in run.trial.events if isinstance(event.body, ToolCall)}
+    tool, failed = calls.get(fault.call_id), False
+    for event in run.trial.events:
+        body = event.body
+        if isinstance(body, ToolResult) and calls.get(body.call_id) == tool:
+            if body.call_id == fault.call_id:
+                failed = body.status is not ResultStatus.OK or fault.fault in _BAD_ANSWERS
+            elif body.status is ResultStatus.OK:
+                failed = False
+    return failed and tool in reads
+
+
+def _places(runs: Sequence[Judged]) -> str:
+    by_tool: dict[str, list[str]] = {}
+    for run in runs:
+        for kind, tool in _planned(run):
+            by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
+    return "; and ".join(f"{_and(kinds)} in {tool}" for tool, kinds in by_tool.items())
 
 
 def _planned(run: Judged) -> list[tuple[str, str]]:

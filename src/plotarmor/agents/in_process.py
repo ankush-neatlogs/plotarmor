@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -31,7 +32,8 @@ class InProcessAgent:
 
     The function runs on the caller's thread, so the tools see the run that the caller started. It
     cannot be interrupted from outside: after `stop()` or the deadline, the next tool call ends it,
-    and that call does not reach the tool.
+    and that call does not reach the tool. Give an async agent as a function that runs it to its end:
+    `lambda message, tools: asyncio.run(agent(message, tools))`.
     """
 
     def __init__(self, version: AgentVersion, function: Callable[[str, Sequence[AgentTool]], Answer]) -> None:
@@ -61,6 +63,13 @@ class InProcessAgent:
         except Exception as exc:  # noqa: BLE001 - a fault of the agent is a result, not an error here
             error = ErrorInfo(type(exc).__name__, str(exc))
             return AgentResult(ExitStatus.FAILED, self._version, None, None, error)
+        if inspect.isawaitable(answer):
+            if inspect.iscoroutine(answer):
+                answer.close()
+            raise TypeError(
+                "the function of this InProcessAgent is async, so the agent has not run. Give one that runs it to its "
+                "end: lambda message, tools: asyncio.run(agent(message, tools))"
+            )
         if answer.failed is not None:
             error = ErrorInfo(answer.failed, f"The agent ended without an answer: {answer.failed}.")
             return AgentResult(ExitStatus.FAILED, self._version, answer.text, answer.usage, error)
