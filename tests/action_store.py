@@ -128,9 +128,9 @@ class MemoryActionStore:
             if row.attempt.settles_at_ms >= NEVER_MS:
                 raise ValueError("Only a person can say")
             again = replace(
-                record,
+                row,
                 state=CLAIMED,
-                attempt_number=record.attempt_number + 1,
+                attempt_number=row.attempt_number + 1,
                 attempt=self.shifted(attempt, self.now() - now_ms),
                 finished_at_ms=None,
                 job=None,
@@ -156,51 +156,52 @@ class MemoryActionStore:
             raise ValueError("ended")
         with self.lock:
             now = self.now()
-            settles = record.attempt.settles_at_ms
+            row = self._row(record)
+            if row is None:
+                return False
+            settles = row.attempt.settles_at_ms
             if settles_at_ms is not None and settles_at_ms - now_ms + now > settles:
                 settles = settles_at_ms - now_ms + now
+            effective_job = row.job if row.job is not None else job
             ended = replace(
-                record,
+                row,
                 state=state,
-                attempt=replace(record.attempt, settles_at_ms=settles),
+                attempt=replace(row.attempt, settles_at_ms=settles),
                 finished_at_ms=now,
                 effect_id=effect_id,
                 extra_effect_ids=extra_effect_ids,
                 result=result,
                 confirmed_by=confirmed_by,
-                job=job if job else record.job,
+                job=effective_job,
             )
             if settlement is not None:
                 over_at = settles - NEVER_MS if settles >= NEVER_MS else settles
                 if now < over_at:
                     raise ValueError("The write may still be running")
                 known = replace(ended.attempt, settles_at_ms=over_at)
-                ended = replace(ended, attempt=known, settlements=(*record.settlements, settlement))
-            row = self._row(record)
-            if row is None:
-                return False
+                ended = replace(ended, attempt=known, settlements=(*row.settlements, settlement))
             if state is FAILED and settlement is None and row.attempt.settles_at_ms >= NEVER_MS:
                 raise ValueError("Only a person can say")
-            for other in self._others(record) if effect_id else ():
+            for other in self._others(row) if effect_id else ():
                 if other.effect_id != effect_id:
                     continue
                 if confirmed_by not in (ConfirmedBy.RESPONSE, ConfirmedBy.JOB):
                     return False
-                if other.confirmed_by is not ConfirmedBy.READ_BACK or other.finished_at_ms < record.attempt.at_ms:
+                if other.confirmed_by is not ConfirmedBy.READ_BACK or other.finished_at_ms < row.attempt.at_ms:
                     ended = replace(ended, effect_id=None)
                 else:
                     nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
                     self._put(replace(other, state=UNCERTAIN, extra_effect_ids=(), **nothing))
-            if job is not None:
+            if effective_job is not None:
                 for place, slots in self.rows.items():
-                    if place[:2] != (record.org_id, record.project_id):
+                    if place[:2] != (row.org_id, row.project_id):
                         continue
                     for other in slots:
-                        if other == record or other.tool != record.tool:
+                        if other == row or other.tool != row.tool:
                             continue
-                        if other.job and other.job.job_id == job.job_id:
+                        if other.job and other.job.job_id == effective_job.job_id:
                             self._put(replace(other, job=replace(other.job, shared=True)))
-                            ended = replace(ended, job=replace(job, shared=True))
+                            ended = replace(ended, job=replace(effective_job, shared=True))
             self._put(ended)
             return True
 

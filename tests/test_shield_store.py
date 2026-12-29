@@ -12,11 +12,12 @@ import threading
 import time
 import unittest
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from plotarmor.schema import AcceptedJob, ActionState, ClaimOutcome, Payload, TotalRead
+from plotarmor.schema import AcceptedJob, ActionState, ClaimOutcome, Payload, Settlement, TotalRead
 from plotarmor.shield import ActionStoreError, SqliteActionStore
 from tests.action_store import NOW, ActionStoreConformance, MemoryActionStoreTest, action, attempt
 
@@ -144,6 +145,41 @@ class SqliteFileTest(StoreCase, unittest.TestCase):
         for order in ("order-1", "order-2"):
             stored = store.claim(action(order), attempt("repeat"), NOW).record
             self.assertTrue(stored.job.shared)
+
+    def test_a_caller_cannot_drop_a_settlement_or_rename_the_write(self) -> None:
+        store = self.open(clock=lambda: 100.0)
+        first = store.claim(action(), attempt(lasts=0), NOW).record
+        settlement = Settlement("Ana", "I looked", False, 1)
+        self.assertTrue(store.finish(first, ActionState.FAILED, NOW, settlement=settlement))
+        second = store.claim(action(), attempt("call-2", lasts=0), NOW).record
+        forged = replace(second, tool="other", content_sha256="0" * 64, settlements=())
+        self.assertTrue(store.finish(forged, ActionState.FAILED, NOW))
+        kept = store.find("org-1", "project-1", action().key)[0]
+        self.assertEqual((kept.tool, kept.content_sha256, kept.settlements), ("create_refund", action().content_sha256, (settlement,)))
+
+    def test_a_retry_uses_the_stored_record(self) -> None:
+        store = self.open(clock=lambda: 100.0)
+        first = store.claim(action(), attempt(lasts=0), NOW).record
+        settlement = Settlement("Ana", "I looked", False, 1)
+        self.assertTrue(store.finish(first, ActionState.FAILED, NOW, settlement=settlement))
+        second = store.claim(action(), attempt("call-2", lasts=0), NOW).record
+        forged = replace(second, tool="other", content_sha256="0" * 64, settlements=())
+        again = store.retry(forged, attempt("call-3", lasts=0), NOW)
+        self.assertIsNotNone(again)
+        self.assertEqual((again.tool, again.content_sha256, again.settlements), ("create_refund", action().content_sha256, (settlement,)))
+
+    def test_a_caller_cannot_replace_an_accepted_job(self) -> None:
+        store = self.open(clock=lambda: 100.0)
+        first = store.claim(action("order-1"), attempt(), NOW).record
+        second = store.claim(action("order-2"), attempt("call-2"), NOW).record
+        job_one = AcceptedJob("job-1", Payload.of({"answer": "one"}))
+        self.assertTrue(store.finish(first, ActionState.ACCEPTED, NOW, job=job_one))
+        self.assertTrue(store.finish(second, ActionState.ACCEPTED, NOW, job=job_one))
+        stored = store.find("org-1", "project-1", first.action_key)[0]
+        job_two = AcceptedJob("job-2", Payload.of({"answer": "two"}))
+        self.assertTrue(store.finish(stored, ActionState.UNCERTAIN, NOW, job=job_two))
+        kept = store.find("org-1", "project-1", first.action_key)[0]
+        self.assertEqual((kept.job.job_id, kept.job.shared), ("job-1", True))
 
     def test_a_file_of_version_1_keeps_its_claims(self) -> None:
         store = self.open()
