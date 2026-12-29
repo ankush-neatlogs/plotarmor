@@ -66,7 +66,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "certificate": BASE,
     "drift": BASE | {"stats"},
     # The outside.
-    "adapters": BASE | {"runtime"},
+    "adapters": BASE | {"runtime", "runtime.payloads"},
     "ingest": BASE | {"runtime.payloads"},
     "storage": BASE | {"shield.rules"},
     "client": BASE,
