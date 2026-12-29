@@ -23,7 +23,7 @@ from typing import Any
 
 from plotarmor import receipts, toolcert
 from plotarmor.agents import run_trial
-from plotarmor.agents.trial import ORGANIZATION, PROJECT, trial_inputs
+from plotarmor.agents.trial import trial_inputs
 from plotarmor.bench import sandbox_tools
 from plotarmor.bench.environment import Environment, World, Wrap, environment, packs_of
 from plotarmor.contract import Status
@@ -35,8 +35,6 @@ from plotarmor.schema import (
     Event,
     ExitStatus,
     PriceTable,
-    RunEnded,
-    RunOutcome,
     Scenario,
     Subject,
     sha256_of,
