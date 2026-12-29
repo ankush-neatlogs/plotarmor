@@ -19,13 +19,23 @@ from plotarmor.schema import Delegation, EffectsRead, Event
 
 
 class Order:
+    """`events` are all that there is of the work, so that a claim about more than that is noticed."""
+
     def __init__(self, events: Iterable[Event]) -> None:
-        self._started_by = {e.body.child_run_id: e for e in events if isinstance(e.body, Delegation)}
+        self._started_by: dict[str, Event] = {}
+        self._last: dict[str, int] = {}
+        for event in events:
+            self._last[event.run_id] = max(event.seq, self._last.get(event.run_id, 0))
+            if isinstance(event.body, Delegation):
+                self._started_by[event.body.child_run_id] = event
 
     def before(self, first: Event, second: Event) -> bool:
         if isinstance(second.body, EffectsRead) and second.body.seen is not None:
+            seen = second.body.seen
+            if any(last > self._last.get(run_id, 0) for run_id, last in seen.items()):
+                return False  # it says that it saw what is not on record, so nothing that it says counts
             # Also in its own run: another thread can call a tool while this one reads.
-            return first.seq <= second.body.seen.get(first.run_id, 0)
+            return first.seq <= seen.get(first.run_id, 0)
         if first.run_id == second.run_id:
             return first.seq < second.seq
         if self._leads_to(first, second):
@@ -33,6 +43,13 @@ class Order:
         if self._leads_to(second, first) or first.at_ms is None or second.at_ms is None:
             return False
         return first.at_ms < second.at_ms
+
+    def is_tie(self, first: Event, second: Event) -> bool:
+        """Only the clocks could tell, and both have the same millisecond."""
+        if isinstance(second.body, EffectsRead) and second.body.seen is not None or first.run_id == second.run_id:
+            return False
+        led = self._leads_to(first, second) or self._leads_to(second, first)
+        return not led and first.at_ms is not None and first.at_ms == second.at_ms
 
     def _leads_to(self, first: Event, second: Event) -> bool:
         """The run of `second` was started by `first` or after it, by one agent or down a chain of them."""

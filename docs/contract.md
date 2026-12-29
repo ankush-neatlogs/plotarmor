@@ -35,7 +35,7 @@ The records of the active product are in `plotarmor.schema`. [architecture.md](a
 | `tools` | The contract of each tool. `not_applicable` maps a tool check to the reason it cannot apply |
 | `requests` | What was asked for, from a source outside the agent. `count` is how many writes one record asks for |
 | `calls` | What the agent did, in order. `retry_of` and `fallback_for` name an earlier call |
-| `effects` | Changes read back from the target system, not from the agent |
+| `effects` | Changes read back from the target system, not from the agent. A reading counts only if it came after the last call for certain, also after those of a sub-agent. Since 29 December 2026 it says itself which events it had seen. In a run that was recorded before, a reading and a call of a sub-agent in the same millisecond have no order: `effects` is null, the checks that need them are `not_assessed`, and the section `actions` of its passport is `missing`. Record such a run again |
 | `final_message`, `claims` | What the agent said at the end, and the claims a fixed rule extracted. `subject` picks the record a claim is about; `asserts` holds what it says about that record |
 | `unclassified_text` | Message text the extraction rule could not classify. It may hide a claim |
 | `usage` | Cost items for models and tools. `call_id` is the call an item paid for: for a model item, the call that turn chose, or null |

@@ -15,6 +15,7 @@ Data that a schema accepts can still be refused. The service checks every record
 | At most 100 levels deep | All records |
 | No key appears twice, and no NaN | The JSON text itself |
 | Rules between fields: sums, "is needed for", "belongs to", start before end | `validate` of each record. `tests/contracts/invalid.json` has examples with `caught_by: rules` |
+| `seen` of an `effects_read` names only events before the reading: of its own run, only lower numbers. Of the other runs, only what is on record; if it claims more, the reading covers nothing | Events. The second part when the run is judged |
 | An id is not repeated, and names something that exists | Runs, results, fault plans, scenarios |
 | A check that is known, and its `required` | `run-result`. A reader shows an unknown check by its name |
 | The verdict and statuses follow from the checks | Results, assessments |
