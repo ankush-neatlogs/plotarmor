@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -185,6 +186,14 @@ sys.exit(7)
             ),
             "after_final": send({"type": "final", "message": "first"})
             + "\nprint(json.dumps({'type': 'final', 'message': 'second'}))",
+            "empty_final": send({"type": "final", "message": ""}),
+            "blank_final": send({"type": "final", "message": "   "}),
+            "invalid_unicode": (
+                "print('{\"type\":\"final\",\"message\":\"\\\\ud800\"}', flush=True)"
+            ),
+            "deep_nesting": (
+                "print('{\"type\":\"final\",\"message\":' + '[' * 10000 + ']' * 10000 + '}', flush=True)"
+            ),
         }
         for name, body in bodies.items():
             with self.subTest(name):
@@ -367,6 +376,130 @@ sys.exit(7)
             self.assertEqual(calls, [1])
             self.assertTrue(pid_file.exists())
             _assert_dead(int(pid_file.read_text(encoding="utf-8")))
+
+    def test_invalid_json_constants_do_not_reach_a_tool(self) -> None:
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant):
+                calls: list[dict[str, Any]] = []
+
+                def record_note(**arguments: Any) -> dict[str, Any]:
+                    calls.append(arguments)
+                    return {}
+
+                tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+                line = (
+                    '{"type":"tool_call","id":"c1","name":"record_note",'
+                    f'"arguments":{{"text":{constant}}}}}'
+                )
+                body = f"print({line!r}, flush=True)"
+                result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 60_000)
+                self.assertIs(result.status, ExitStatus.FAILED)
+                assert result.error is not None
+                self.assertEqual(result.error.code, "malformed_result")
+                self.assertEqual(calls, [])
+
+    def test_tool_calls_keep_the_armor_run_context(self) -> None:
+        from plotarmor.runtime import Armor
+        from tests.runtime_support import MemoryEvents
+
+        armor = Armor("command-agent", "1", events=MemoryEvents())
+
+        def record_note(text: str) -> dict[str, str]:
+            return {"text": text}
+
+        wrapped = armor.tool(record_note, side_effect="read")
+        tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, wrapped)
+        body = (
+            'print(json.dumps({"type": "tool_call", "id": "c1", "name": "record_note", "arguments": {"text": "x"}}), flush=True)\n'
+            "reply = json.loads(sys.stdin.readline())\n"
+            'print(json.dumps({"type": "final", "message": json.dumps(reply)}))\n'
+        )
+        with armor.run() as run:
+            result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 60_000)
+        self.assertIs(result.status, ExitStatus.COMPLETED)
+        assert result.final_message is not None
+        self.assertTrue(json.loads(result.final_message)["ok"])
+        kinds = [event.body.kind for event in armor.read(run.id)]
+        self.assertIn("tool_call", kinds)
+        self.assertIn("tool_result", kinds)
+
+    def test_a_command_that_does_not_read_input_cannot_block_the_deadline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "pid"
+            code = (
+                "import os, time\n"
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                "time.sleep(2)\n"
+            )
+            started = time.monotonic()
+            result = CommandAgent(VERSION, command(code)).run("x" * (256 * 1024), [], 300)
+            elapsed = time.monotonic() - started
+            self.assertIs(result.status, ExitStatus.TIMED_OUT)
+            self.assertLess(elapsed, 1.5)
+            self.assertTrue(pid_file.exists())
+            _assert_dead(int(pid_file.read_text(encoding="utf-8")))
+
+    def test_output_queued_after_final_is_malformed(self) -> None:
+        body = (
+            'print(json.dumps({"type": "tool_call", "id": "c1", "name": "record_note", "arguments": {}}), flush=True)\n'
+            'print(json.dumps({"type": "final", "message": "first"}), flush=True)\n'
+            'print(json.dumps({"type": "final", "message": "second"}), flush=True)\n'
+        )
+
+        def record_note(**arguments: Any) -> dict[str, Any]:
+            time.sleep(0.25)
+            return {}
+
+        tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+        result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 60_000)
+        self.assertIs(result.status, ExitStatus.FAILED)
+        self.assertIsNone(result.final_message)
+        assert result.error is not None
+        self.assertEqual(result.error.code, "malformed_result")
+
+    def test_a_nonzero_exit_is_reported_when_a_descendant_holds_stdout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid_file = Path(directory) / "child-pid"
+            body = (
+                "import subprocess\n"
+                "child = subprocess.Popen(\n"
+                "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+                "    stdin=subprocess.DEVNULL,\n"
+                ")\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
+                "sys.exit(7)\n"
+            )
+            result = CommandAgent(VERSION, fixture(body)).run("go", [], 2_000)
+            child_pid = int(child_pid_file.read_text(encoding="utf-8"))
+            try:
+                self.assertIs(result.status, ExitStatus.FAILED)
+                self.assertIsNone(result.final_message)
+                assert result.error is not None
+                self.assertEqual(result.error.code, "exit_status")
+                self.assertIn("7", result.error.message)
+                _assert_dead(child_pid)
+            finally:
+                _kill_if_alive(child_pid)
+
+    def test_reported_usage_is_kept_when_the_deadline_expires(self) -> None:
+        usage = [{"model": "model-one", "input_tokens": 3, "output_tokens": 4, "cost_microusd": 5}]
+        body = send({"type": "final", "message": "done", "usage": usage}) + "\ntime.sleep(30)\n"
+        result = CommandAgent(VERSION, fixture(body)).run("go", [], 300)
+        self.assertIs(result.status, ExitStatus.TIMED_OUT)
+        self.assertIsNone(result.final_message)
+        self.assertEqual(
+            result.usage,
+            (
+                ModelUsage(
+                    "usage-1",
+                    "model-one",
+                    input_tokens=3,
+                    output_tokens=4,
+                    cached_input_tokens=None,
+                    cost_microusd=5,
+                ),
+            ),
+        )
 
     def test_the_next_run_after_stop_starts_fresh(self) -> None:
         adapter = CommandAgent(VERSION, fixture(send({"type": "final", "message": "again"})))

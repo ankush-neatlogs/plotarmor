@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import queue
+import re
 import signal
 import subprocess
 import threading
@@ -12,6 +14,7 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import Any, BinaryIO, cast
 
+from plotarmor.contract import NOT_BLANK
 from plotarmor.interfaces import AgentTool
 from plotarmor.schema import AgentResult, AgentVersion, ErrorInfo, ExitStatus, ModelUsage
 
@@ -83,7 +86,7 @@ class CommandAgent:
                     ],
                 }
             )
-        except (TypeError, ValueError) as error:
+        except (TypeError, ValueError, RecursionError) as error:
             return self._failed("invalid_input", f"The run input is not valid JSON: {error}.")
         try:
             process = subprocess.Popen(
@@ -100,7 +103,7 @@ class CommandAgent:
         with self._lock:
             self._process = process
         if self._stopped.is_set():
-            _finish(process, ())
+            _finish(process, (), ())
             self._release(process)
             return self._result(ExitStatus.STOPPED)
         out: queue.Queue[tuple[str, str]] = queue.Queue()
@@ -110,10 +113,11 @@ class CommandAgent:
         )
         for reader in readers:
             reader.start()
+        writers: list[threading.Thread] = []
         try:
-            return self._converse(process, request, tools, out, ends_at)
+            return self._converse(process, request, tools, out, ends_at, writers)
         finally:
-            _finish(process, readers)
+            _finish(process, readers, writers)
             self._release(process)
 
     def _converse(
@@ -123,21 +127,80 @@ class CommandAgent:
         tools: Sequence[AgentTool],
         out: queue.Queue[tuple[str, str]],
         ends_at: float,
+        writers: list[threading.Thread],
     ) -> AgentResult:
         by_name = {tool.name: tool for tool in tools}
-        _write(process, request)
         final_seen = False
         final_message: str | None = None
         final_usage: tuple[ModelUsage, ...] | None = None
         stdout_done = False
         stdin_open = True
+        written = _write_before(process, request, ends_at, self._stopped, writers)
+        if self._stopped.is_set():
+            return self._result(ExitStatus.STOPPED, final_usage)
+        if written is None or time.monotonic() >= ends_at:
+            return self._result(ExitStatus.TIMED_OUT, final_usage)
         while True:
             if self._stopped.is_set():
-                return self._result(ExitStatus.STOPPED)
-            if time.monotonic() >= ends_at:
-                return self._result(ExitStatus.TIMED_OUT)
+                return self._result(ExitStatus.STOPPED, final_usage)
+            remaining = ends_at - time.monotonic()
+            if remaining <= 0:
+                return self._result(ExitStatus.TIMED_OUT, final_usage)
+            try:
+                kind, payload = out.get(timeout=min(POLL_SECONDS, remaining))
+            except queue.Empty:
+                kind, payload = "", ""
+            if kind == "stdout_eof":
+                stdout_done = True
+            elif kind == "malformed":
+                return self._malformed(payload)
+            elif kind == "line":
+                if final_seen:
+                    return self._malformed("The command wrote data after its final result.")
+                try:
+                    event = _decode(payload)
+                except ValueError as error:
+                    return self._malformed(str(error))
+                event_type = event.get("type")
+                if event_type == "final":
+                    parsed = _parse_final(event)
+                    if isinstance(parsed, str):
+                        return self._malformed(parsed)
+                    final_message, final_usage = parsed
+                    final_seen = True
+                    if stdin_open:
+                        _close_stdin(process)
+                        stdin_open = False
+                    continue
+                if event_type == "tool_call":
+                    parsed_call = _parse_tool_call(event)
+                    if isinstance(parsed_call, str):
+                        return self._malformed(parsed_call)
+                    call_id, name, arguments = parsed_call
+                    if self._stopped.is_set():
+                        return self._result(ExitStatus.STOPPED, final_usage)
+                    if time.monotonic() >= ends_at:
+                        return self._result(ExitStatus.TIMED_OUT, final_usage)
+                    response = _call_tool_before(
+                        by_name, call_id, name, arguments, ends_at, self._stopped
+                    )
+                    if self._stopped.is_set():
+                        return self._result(ExitStatus.STOPPED, final_usage)
+                    if response is None or time.monotonic() >= ends_at:
+                        return self._result(ExitStatus.TIMED_OUT, final_usage)
+                    written = _write_before(
+                        process, _encode(response), ends_at, self._stopped, writers
+                    )
+                    if self._stopped.is_set():
+                        return self._result(ExitStatus.STOPPED, final_usage)
+                    if written is None or time.monotonic() >= ends_at:
+                        return self._result(ExitStatus.TIMED_OUT, final_usage)
+                    continue
+                return self._malformed("The command wrote an event that is not tool_call or final.")
             code = process.poll()
-            if final_seen and code is not None:
+            if code is None:
+                continue
+            if final_seen:
                 if code == 0:
                     return AgentResult(ExitStatus.COMPLETED, self._version, final_message, final_usage)
                 return AgentResult(
@@ -147,68 +210,26 @@ class CommandAgent:
                     final_usage,
                     ErrorInfo("exit_status", f"The command exited with status {code}."),
                 )
-            if not final_seen and stdout_done and code is not None:
-                if code != 0:
-                    return AgentResult(
-                        ExitStatus.FAILED,
-                        self._version,
-                        None,
-                        None,
-                        ErrorInfo("exit_status", f"The command exited with status {code}."),
-                    )
-                return self._malformed("The command ended without a final result.")
-            try:
-                kind, payload = out.get(timeout=POLL_SECONDS)
-            except queue.Empty:
-                continue
-            if kind == "stdout_eof":
-                stdout_done = True
-                continue
-            if kind == "malformed":
-                return self._malformed(payload)
-            if final_seen:
-                return self._malformed("The command wrote data after its final result.")
-            try:
-                event = _decode(payload)
-            except ValueError as error:
-                return self._malformed(str(error))
-            event_type = event.get("type")
-            if event_type == "final":
-                parsed = _parse_final(event)
-                if isinstance(parsed, str):
-                    return self._malformed(parsed)
-                final_message, final_usage = parsed
-                final_seen = True
-                if stdin_open:
-                    _close_stdin(process)
-                    stdin_open = False
-            elif event_type == "tool_call":
-                parsed_call = _parse_tool_call(event)
-                if isinstance(parsed_call, str):
-                    return self._malformed(parsed_call)
-                call_id, name, arguments = parsed_call
-                if self._stopped.is_set():
-                    return self._result(ExitStatus.STOPPED)
-                if time.monotonic() >= ends_at:
-                    return self._result(ExitStatus.TIMED_OUT)
-                response = _call_tool_before(
-                    by_name, call_id, name, arguments, ends_at, self._stopped
+            if code != 0:
+                return AgentResult(
+                    ExitStatus.FAILED,
+                    self._version,
+                    None,
+                    None,
+                    ErrorInfo("exit_status", f"The command exited with status {code}."),
                 )
-                if self._stopped.is_set():
-                    return self._result(ExitStatus.STOPPED)
-                if response is None or time.monotonic() >= ends_at:
-                    return self._result(ExitStatus.TIMED_OUT)
-                _write(process, _encode(response))
-            else:
-                return self._malformed("The command wrote an event that is not tool_call or final.")
+            if stdout_done or kind == "":
+                return self._malformed("The command ended without a final result.")
 
     def _release(self, process: subprocess.Popen[bytes]) -> None:
         with self._lock:
             if self._process is process:
                 self._process = None
 
-    def _result(self, status: ExitStatus) -> AgentResult:
-        return AgentResult(status, self._version, None, None)
+    def _result(
+        self, status: ExitStatus, usage: tuple[ModelUsage, ...] | None = None
+    ) -> AgentResult:
+        return AgentResult(status, self._version, None, usage)
 
     def _failed(self, code: str, message: str) -> AgentResult:
         return AgentResult(ExitStatus.FAILED, self._version, None, None, ErrorInfo(code, message))
@@ -222,18 +243,45 @@ def _environment() -> dict[str, str]:
 
 
 def _encode(payload: object) -> bytes:
-    return (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+    return (json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
 
 
-def _write(process: subprocess.Popen[bytes], data: bytes) -> bool:
-    if process.stdin is None:
+def _write_before(
+    process: subprocess.Popen[bytes],
+    data: bytes,
+    ends_at: float,
+    stopped: threading.Event,
+    writers: list[threading.Thread],
+) -> bool | None:
+    if stopped.is_set() or time.monotonic() >= ends_at:
+        return None
+    stream = process.stdin
+    if stream is None:
         return False
-    try:
-        process.stdin.write(data)
-        process.stdin.flush()
-        return True
-    except (BrokenPipeError, OSError, ValueError):
-        return False
+    completed = threading.Event()
+    failed = False
+
+    def write() -> None:
+        nonlocal failed
+        try:
+            stream.write(data)
+            stream.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            failed = True
+        finally:
+            completed.set()
+
+    thread = threading.Thread(target=write, daemon=True)
+    writers.append(thread)
+    thread.start()
+    while True:
+        remaining = ends_at - time.monotonic()
+        if remaining <= 0:
+            return None
+        if completed.wait(min(remaining, POLL_SECONDS)):
+            return not failed
+        if stopped.is_set():
+            return None
 
 
 def _close_stdin(process: subprocess.Popen[bytes]) -> None:
@@ -281,9 +329,19 @@ def _decode(line: str) -> dict[str, Any]:
     stripped = line.strip()
     if not stripped:
         raise ValueError("The command wrote an empty result line.")
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        out = dict(items)
+        if len(out) != len(items):
+            raise ValueError("The command wrote a result that repeats a key.")
+        return out
+
+    def constant(name: str) -> Any:
+        raise ValueError(f"The command wrote the invalid JSON value {name}.")
+
     try:
-        value = json.loads(stripped)
-    except json.JSONDecodeError as error:
+        value = json.loads(stripped, object_pairs_hook=pairs, parse_constant=constant)
+    except (ValueError, RecursionError) as error:
         raise ValueError("The command wrote a result that is not JSON.") from error
     if not isinstance(value, dict):
         raise ValueError("The command wrote a result that is not a JSON object.")
@@ -294,6 +352,12 @@ def _parse_final(event: Mapping[str, Any]) -> tuple[str, tuple[ModelUsage, ...] 
     message = event.get("message")
     if not isinstance(message, str):
         return "The final result must have a string message."
+    if not re.search(NOT_BLANK, message):
+        return "The final result must have a non-empty message."
+    try:
+        message.encode("utf-8")
+    except UnicodeEncodeError:
+        return "The final result must have valid Unicode text."
     try:
         usage = _parse_usage(event.get("usage"))
     except ValueError as error:
@@ -368,10 +432,11 @@ def _call_tool_before(
 ) -> dict[str, Any] | None:
     completed = threading.Event()
     results: list[dict[str, Any]] = []
+    context = contextvars.copy_context()
 
     def call() -> None:
         try:
-            results.append(_call_tool(by_name, call_id, name, arguments))
+            results.append(context.run(_call_tool, by_name, call_id, name, arguments))
         finally:
             completed.set()
 
@@ -406,16 +471,17 @@ def _call_tool(
             "ok": False,
             "error": {"type": type(error).__name__, "message": str(error)},
         }
+    response = {"type": "tool_result", "id": call_id, "ok": True, "result": result}
     try:
-        json.dumps(result)
-    except (TypeError, ValueError) as error:
+        _encode(response)
+    except (TypeError, ValueError, RecursionError) as error:
         return {
             "type": "tool_result",
             "id": call_id,
             "ok": False,
             "error": {"type": type(error).__name__, "message": str(error)},
         }
-    return {"type": "tool_result", "id": call_id, "ok": True, "result": result}
+    return response
 
 
 def _terminate(process: subprocess.Popen[bytes]) -> None:
@@ -481,9 +547,15 @@ def _terminate_process(process: subprocess.Popen[bytes]) -> None:
             pass
 
 
-def _finish(process: subprocess.Popen[bytes], readers: Sequence[threading.Thread]) -> None:
-    _close_stdin(process)
+def _finish(
+    process: subprocess.Popen[bytes],
+    readers: Sequence[threading.Thread],
+    writers: Sequence[threading.Thread] = (),
+) -> None:
     _terminate(process)
+    for writer in writers:
+        writer.join(timeout=1)
+    _close_stdin(process)
     for reader in readers:
         reader.join(timeout=1)
     for stream in (process.stdout, process.stderr):

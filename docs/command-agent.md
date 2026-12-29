@@ -43,7 +43,9 @@ stdin:
 {"type":"run","message":"Please refund order-1.","tools":[{"name":"record_note","description":"Record one note.","input_schema":{"type":"object"}}]}
 ```
 
-The command writes events to stdout. A `tool_call` event asks for one tool call:
+The command writes events to stdout. The adapter reads strict JSON only. `NaN`, `Infinity`,
+duplicate object keys, and deeply nested input are malformed results. A `tool_call` event asks for
+one tool call:
 
 ```json
 {"type":"tool_call","id":"call-1","name":"record_note","arguments":{"text":"hello"}}
@@ -63,36 +65,42 @@ The command sends its final answer with a `final` event:
 {"type":"final","message":"I recorded the note.","usage":null}
 ```
 
-`message` is a string. `usage` is `null`, missing, or a list of model turns. A missing or null
-`usage` means unknown usage. It is not zero usage. Each usage item has a `model` and optional
-`input_tokens`, `output_tokens`, `cached_input_tokens`, `cost_microusd`, `usage_id` and `chose`.
-A missing or null token count or cost stays `None`. The adapter never invents a cost.
+`message` is a non-empty string. Blank text is malformed. `usage` is `null`, missing, or a list of
+model turns. A missing or null `usage` means unknown usage. It is not zero usage. Each usage item
+has a `model` and optional `input_tokens`, `output_tokens`, `cached_input_tokens`, `cost_microusd`,
+`usage_id` and `chose`. A missing or null token count or cost stays `None`. The adapter never
+invents a cost.
 
-After the `final` event, the command must exit with status 0. The adapter reads until the process
-exits, within the deadline. A nonzero exit status is a failed run, even if a `final` event came
-first. stdout after the `final` event is malformed.
+After the `final` event, the command must exit with status 0. The adapter reads all queued output
+until the process exits, within the deadline. A nonzero exit status is a failed run, even if a
+`final` event came first. Any stdout after the `final` event is malformed, also when it arrived
+before the process exited.
 
 ## Outcome and limits
 
 - Exit status 0 after one `final` event gives status `completed`.
 - A nonzero exit status gives status `failed` with error code `exit_status`. The message includes
-  the actual exit status.
+  the actual exit status, also when a descendant keeps stdout open.
 - A run without a `final` event, invalid JSON, an unknown event type, or an invalid field gives
   status `failed` with error code `malformed_result`.
 - A command that cannot start gives status `failed` with error code `start_failed`.
 - A tool that raises reaches the command as a `tool_result` with `"ok":false`.
 - An unknown tool gives a `tool_result` with error type `UnknownTool`.
-- The deadline gives status `timed_out`. The adapter ends the process group.
+- The deadline gives status `timed_out`. The adapter ends the process group. If the command
+  reported usage before the deadline, the result keeps that usage.
+- The deadline also ends a blocked write to the command's stdin.
 - `stop()` gives status `stopped`. The adapter ends the process group. The next run starts fresh.
 
 On POSIX, the adapter starts the command in its own process group. It ends that process group when
 the run ends, including after a normal exit. This stops descendants that the command leaves alive.
 On other systems, it signals the command only.
 
-The deadline applies while a tool call runs. When the deadline expires during a synchronous tool
-call, `run()` returns `timed_out` without waiting for the tool. The adapter never retries the call
-or starts it a second time. The adapter cannot stop synchronous Python tool code safely. The tool
-can still complete its side effect after the timeout.
+The deadline applies while a tool call runs and while the adapter writes to the command. When the
+deadline expires during a synchronous tool call, `run()` returns `timed_out` without waiting for the
+tool. A tool call keeps the context variables of the caller, so an Armor-wrapped tool records the
+call under the active run. The adapter never retries the call or starts it a second time. The
+adapter cannot stop synchronous Python tool code safely. The tool can still complete its side
+effect after the timeout.
 
 The adapter refuses a line longer than 1,000,000 bytes. It discards stderr, but drains it so the
 command cannot block. The adapter makes no network call.
