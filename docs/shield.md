@@ -111,7 +111,48 @@ Answer these questions for each write tool, where you wrap it:
 | `errors` | Which error codes guarantee that nothing was written? | Such an error counts as unknown |
 | `redact` | Which result fields must never be stored? | They are stored. With them, a repeat is refused as done instead of answered |
 
-`read_back` must read the target system itself, with the same access as the write, and raise if it cannot. After a lost answer, an empty list means "it did not happen", and the refund is then made. With access to other tenants' data, their refund could be taken for this one.
+### Batch writes
+
+A tool that accepts a list can declare one `Batch` part of `ToolDef`:
+
+```python
+from plotarmor.schema import Batch
+
+batch = Batch(
+    items_field="items",
+    identity_fields=("customer_id",),
+    content_fields=("title",),
+    results_field="results",
+    result_by="identity",
+    status_field="status",
+    done=("done",),
+    not_done=("failed", "rejected"),
+)
+
+@armor.tool(
+    side_effect="irreversible",
+    timeout_ms=30_000,
+    batch=batch,
+    effect_id_field="task_id",
+    read_back=read_tasks,
+    settle_ms=500,
+)
+def create_tasks_batch(items: list[dict]) -> dict:
+    ...
+```
+
+The Shield makes one action for each item. It claims the items in input order in one store transaction.
+It reads each identity before it claims the batch. It stores each item result separately.
+
+The Shield sends only new items and items that are known not done. It rebuilds one answer in the original item order.
+`result_by="position"` matches result items by position. `result_by="identity"` matches the declared identity fields.
+
+A result with a word in `done` is complete. A result with a word in `not_done` is safe to try again. Every other status is unclear.
+If one item is unclear or conflicts, the Shield refuses the whole batch. No clear item runs because the tool has no standard partial-answer form.
+
+The same item twice creates two slots. A crash resolves each item separately after the next read-back.
+A tool without `batch` keeps the single-call behavior.
+
 
 **Which records to return.** For the Shield every returned record is a write that happened.
 
