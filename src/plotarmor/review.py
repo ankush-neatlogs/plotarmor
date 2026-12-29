@@ -328,10 +328,16 @@ class _Context:
             finding.subject,
             finding.status,
             finding.required,
-            in_words(finding.check, finding.status, finding.subject),
+            self._title(finding),
             why,
             todo,
         )
+
+    @staticmethod
+    def _title(finding: Finding) -> str:
+        if finding.check == "outcome.requested_effects" and finding.status is Status.NOT_ASSESSED and not finding.required:
+            return "What was asked for happened, in words that the agent chose."
+        return in_words(finding.check, finding.status, finding.subject)
 
     def did(self) -> tuple[str, ...]:
         """What the Shield did to calls. Letting one through is not worth a line."""
