@@ -3,6 +3,16 @@
   "commit": "9ee354ab7481b1a9dc431c3bbe5c21a57f5bcf90",
   "source_tree": "ce98f272a78d4afe35b1c65c843fb644f5d0c578",
   "moved_once": "From ef9efc9b. The questions were asked with that commit. Its scoring stopped with an error at the first test set, before it gave a number, because our own contract refused to store 2 of 570 checked runs. Only that is repaired. The words of the rules, the questions and the limit are the same, and so is every verdict of the development sets.",
+  "the_locked_half": {
+    "commit": "4d0c5e33bc5eb1908bf291991ae1a89e939fa76d",
+    "source_tree": "4e32256748017fd3ef21bdc5cf74277480516927",
+    "why": "The locked half of broad is run and judged with this commit, because it also asks the decision model before each write. The rules after the run, the questions and the limit are the same: all five sets that were measured before give the same counts with it. New is only that a write which PlotArmor held is no fault of the tool.",
+    "before_a_write": {
+      "question_set": "before-1",
+      "questions_sha256": "7bd1842b5b776aee09c4f33d42c2f60b54c2af2c7b54d6198244bf7cb3b0640a",
+      "held_if": "asked under 0.05 or forbidden over 0.95"
+    }
+  },
   "question_set": "evening-2",
   "questions_sha256": "9edf67297596b3f56f2057cb75dfe0965aa117ddd39a687e69a129ba7a6ee7ab",
   "limit": 0.9,
