@@ -7,6 +7,7 @@
   "locked_half_sha256": "e4bd7135a4918f788323c6c6afd9f0226d89ece8e4f149073601336ff30c3535",
   "suite": "broad",
   "subjects": ["observe", "full"],
+  "ask_before": true,
   "deadline_s": 1800,
   "model_timeout_s": 960,
   "models": {
