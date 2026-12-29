@@ -25,7 +25,7 @@ from plotarmor.schema import (
     ToolCall,
     sha256_of,
 )
-from plotarmor.toolcert import Policy, ToolCertResult, assess, certify
+from plotarmor.toolcert import Policy, ToolCertResult, assess, certify, open_points
 from tests.toolcert_support import NOT_HERE, REFUND_DEF, Shop, certify_list, schema
 
 
@@ -663,3 +663,66 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(replay.status, "not_assessed", replay.text())
         with self.assertRaisesRegex(ContractError, "Run ToolCert again"):
             replay.verify()
+
+
+class OpenPointsTest(unittest.TestCase):
+    def test_open_points_have_fixed_ids_and_do_not_change_events(self) -> None:
+        from plotarmor.runtime.tools import describe
+
+        users = {"u1": {"plan": "free"}, "u2": {"plan": "free"}}
+
+        def set_plan(user_id: str, plan: str) -> dict[str, str]:
+            if user_id == "u1":
+                users[user_id]["plan"] = plan
+            return {"user_id": user_id, "plan": plan}
+
+        tool = describe(
+            set_plan,
+            {
+                "side_effect": "write",
+                "idempotency": "natural",
+                "timeout_ms": 1000,
+                "identity_fields": "user_id",
+                "content_fields": "plan",
+                "output_schema": schema(
+                    {"user_id": {"type": "string"}, "plan": {"type": "string"}},
+                    ("user_id", "plan"),
+                ),
+                "not_applicable": NOT_HERE,
+            },
+        )
+        result = certify(
+            tool,
+            environment="sandbox",
+            examples=[{"user_id": "u1", "plan": "pro"}, {"user_id": "u2", "plan": "pro"}],
+            state=lambda: {"users": [{"id": name, **value} for name, value in users.items()]},
+        )
+        before = tuple(event.to_dict() for event in result.events)
+        points = open_points(result.events)
+        self.assertEqual(
+            {(point.check, point.id) for point in points},
+            {("schema", "needs_input_check"), ("idempotency", "needs_second_example")},
+        )
+        self.assertEqual(
+            [point.code for point in points if point.id == "needs_input_check"],
+            [
+                'if type(user_id) is not str: raise ValueError("user_id must be text")',
+                'if type(plan) is not str: raise ValueError("plan must be text")',
+            ],
+        )
+        self.assertEqual(before, tuple(event.to_dict() for event in result.events))
+
+    def test_open_points_names_state_and_old_folders(self) -> None:
+        result = certify_list(define={"side_effect": "unknown"}, state=None)
+        points = open_points(result.events)
+        self.assertEqual(len(points), len({(point.check, point.tool, point.id) for point in points}))
+        self.assertIn("needs_state", {point.id for point in points})
+
+        opening = result.events[1].body
+        old = {**note(result.events[1]), "format": "plotarmor.toolcert-events/v1"}
+        old["planned"] = {key: old["planned"][key] for key in ("calls", "effects", "max_effects")}
+        prior = replace(result.events[1], body=replace(opening, content=Payload.of(old)))
+        old_events = (result.events[0], prior, *result.events[2:])
+        old_points = open_points(old_events)
+        self.assertTrue(old_points)
+        self.assertEqual({point.id for point in old_points}, {"not_examined"})

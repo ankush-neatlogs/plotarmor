@@ -6,9 +6,14 @@ from __future__ import annotations
 import re
 import textwrap
 import unittest
+from dataclasses import replace
 from typing import Any
 
+from plotarmor.cli.advice import Advice
+from plotarmor.runtime.assessment import OwnAssessment
+from plotarmor.toolcert import certify
 from tests.test_own_agent import OwnAgentCase
+from tests.toolcert_support import REFUND_DEF, Shop
 
 # Every setting has a line of its own, so that a test can leave it out. What only the owner can write has
 # the names that the advice gives it.
@@ -155,6 +160,29 @@ def _after(text: str, pattern: str, new: str) -> str:
 
 
 class AdviceTest(OwnAgentCase):
+    def test_changed_toolcert_sentence_does_not_change_input_advice(self) -> None:
+        shop = Shop()
+
+        def lenient(order_id: Any, amount: Any, key: Any = None) -> Any:
+            return shop.create_refund(order_id, int(amount), key)
+
+        fields = {**REFUND_DEF.input_schema["properties"], "amount": {"type": "integer"}}
+        test = shop.refund_test(function=lenient, define={"input_schema": {**REFUND_DEF.input_schema, "properties": fields}})
+        result = certify(test)
+        checks = [replace(check, summary="a changed ToolCert sentence") if check.check == "toolcert.schema" else check for check in result.checks]
+        advice = Advice(
+            {result.tool.name: test.tool},
+            OwnAssessment(lambda: None, None, None, True),
+            [],
+            checks,
+            [result.events],
+            {},
+            {},
+            [],
+        )
+        items = advice.items()
+        self.assertIn("if not isinstance(amount, int):", "\n".join(item["line"] for item in items))
+
     def report(self, text: str) -> dict[str, Any]:
         code, report, said = self.assess(text.replace("FOLDER", repr(str(self.folder / ".plotarmor"))))
         self.assertIn(code, (0, 1), f"the file no longer runs: {said}\n{text}")

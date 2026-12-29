@@ -47,6 +47,18 @@ class Part:
     text: str = ""
     evidence: Evidence = ()
     missing: str = ""
+    point_id: str | None = None
+    setting: str | None = None
+    code: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OpenPoint:
+    check: str
+    tool: str
+    id: str
+    setting: str | None = None
+    code: str | None = None
 
 
 # --- The checks ------------------------------------------------------------------------------------------
@@ -57,6 +69,28 @@ def assess(events: Sequence[Event]) -> tuple[Check, ...]:
     not the events of such a test."""
     facts = Facts(events)
     return tuple(_check(facts, name, decide) for name, decide in CHECKS.items())
+
+
+def open_points(events: Sequence[Event]) -> tuple[OpenPoint, ...]:
+    """Return stable advice points from ToolCert events without reading report sentences."""
+    facts = Facts(events)
+    points: list[OpenPoint] = []
+    for name, decide in CHECKS.items():
+        parts = _parts(facts, name, decide)
+        status = combine(part.status for part in parts)
+        if status is OPEN and _does_not_apply(facts, name) is not None:
+            continue
+        for part in parts:
+            if part.status is not OPEN and part.point_id != "needs_input_check":
+                continue
+            point = _point(name, facts.tool.name, part)
+            if point is not None and point not in points:
+                points.append(point)
+    for code in _undeclared_errors(facts):
+        point = OpenPoint("errors", facts.tool.name, "needs_error_declaration", "errors", code)
+        if point not in points:
+            points.append(point)
+    return tuple(points)
 
 
 def _check(facts: Facts, name: str, decide: Callable[[Facts], Iterable[Part]]) -> Check:
@@ -79,6 +113,48 @@ def _check(facts: Facts, name: str, decide: Callable[[Facts], Iterable[Part]]) -
     measured, limit = _measured(facts) if name == "timeout" else (None, None)
     summary = " ".join(texts[:MAX_TEXTS] + more)
     return Check(full, tool.name, status, summary, tuple(evidence), tuple(missing), measured, limit)
+
+
+def _parts(facts: Facts, name: str, decide: Callable[[Facts], Iterable[Part]]) -> list[Part]:
+    if facts.gap:
+        return [Part(OPEN, facts.gap, missing="a complete ToolCert record", point_id="not_examined")]
+    return [*decide(facts), *_left_out(facts, name)]
+
+
+def _point(check: str, tool: str, part: Part) -> OpenPoint | None:
+    point_id, setting, code = part.point_id, part.setting, part.code
+    if point_id is None:
+        missing = part.missing if isinstance(part.missing, str) else ""
+        match = re.match(r"`([A-Za-z_]\w*)=([^`]*)`", missing)
+        if match is not None:
+            setting, code = match.groups()
+            point_id = {
+                "state": "needs_state",
+                "output_schema": "needs_output_schema",
+                "examples": "needs_example",
+                "not_applicable": "needs_not_applicable",
+                "read_back": "needs_read_back",
+                "failures": "needs_failure_example",
+                "timeout_ms": "needs_timeout",
+            }.get(setting, f"needs_{setting}")
+        elif "second item in `examples`" in missing or missing.startswith("another example"):
+            point_id, setting = "needs_second_example", "examples"
+        elif missing.startswith(("an example", "a call that works")):
+            point_id, setting = "needs_example", "examples"
+        elif missing.startswith(("a complete ToolCert record", "a complete test")):
+            point_id = "not_examined"
+    if point_id is None:
+        point_id = f"needs_{check}"
+    return OpenPoint(check, tool, point_id, setting, code)
+
+
+def _undeclared_errors(facts: Facts) -> tuple[str, ...]:
+    found: dict[str, None] = {}
+    for step in facts.steps:
+        for call in step.calls:
+            if call.status is ResultStatus.ERROR and call.code not in (*facts.tool.errors, *_CRASHES):
+                found[call.code] = None
+    return tuple(found)
 
 
 def _does_not_apply(facts: Facts, name: str) -> tuple[str, Evidence] | None:
@@ -229,7 +305,10 @@ def _hints_only(facts: Facts, invalid: list[Step]) -> Iterator[Part]:
     rules = facts.tool.input_schema["properties"]
     evidence = tuple(ref for step in taken for ref in facts.call(step.calls[0]) + facts.seen(step))
     for line in dict.fromkeys(check_line(facts.tool, step, rules[step.facts["field"]]) for step in taken):
-        yield Part(OPEN, text, evidence, f"in the function: `{line}`" if line else "an input check in the function")
+        yield Part(
+            OPEN, text, evidence, f"in the function: `{line}`" if line else "an input check in the function",
+            point_id="needs_input_check", code=line or None,
+        )
 
 
 def _wrong_input(facts: Facts, step: Step) -> Part:
@@ -260,7 +339,7 @@ def _wrong_input(facts: Facts, step: Step) -> Part:
     fix = f"Add to the tool: `{line}`." if line else "Refuse this input in the tool."
     if line and any(word in step.about for word in ("below the", "above the", "not allowed", "too ")):
         fix += " Or widen the input schema."
-    return Part(NOT_MET, f"{what} {fix}", evidence)
+    return Part(NOT_MET, f"{what} {fix}", evidence, point_id="needs_input_check", code=line or None)
 
 
 def _example_fails(facts: Facts, call: Call) -> Part:
@@ -287,7 +366,7 @@ def _refusal(facts: Facts, step: Step, call: Call, accepted: str) -> Part:
         return Part(OPEN, text, evidence, f"an answer to {step.about}")
     if step.wrote is None and facts.tool.writes:
         text = f"{facts.tool.name} refused {step.about}, but nobody can see whether it wrote something."
-        return Part(OPEN, text, evidence, _STATE)
+        return Part(OPEN, text, evidence, _STATE, point_id="needs_state", setting="state", code=_STATE.removeprefix("`").partition("`")[0])
     return Part(MET, "", evidence)
 
 
@@ -641,7 +720,10 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
     content, twice = facts.one(Probe.OTHER_CONTENT), facts.one(Probe.PARALLEL)
     if keyed and content is None and facts.tool.content_fields:
         text = "Nobody tried the same key with other content."
-        yield Part(OPEN, text, facts.defined("content_fields"), "another example with the same identity and other content")
+        yield Part(
+            OPEN, text, facts.defined("content_fields"), "another example with the same identity and other content",
+            point_id="needs_second_example", setting="examples",
+        )
     if keyed and content is not None:
         evidence = facts.call(content.calls[0]) + facts.seen(content)
         if content.wrote_again is None:
@@ -680,7 +762,10 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
         yield Part(NOT_MET, f"The same call twice at once had {count} effects.", evidence)
     elif not count:
         text = "Two calls at once had no effect, so they show nothing."
-        yield Part(OPEN, text, evidence, "a second item in `examples`, about another thing, that works")
+        yield Part(
+            OPEN, text, evidence, "a second item in `examples`, about another thing, that works",
+            point_id="needs_second_example", setting="examples",
+        )
     else:
         yield Part(MET, "", evidence)
 
@@ -824,7 +909,10 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
         found = "It wrote" if changed else "It was not seen to write" if looked else "Nobody could see whether it writes"
         text = f"{tool.name} does not declare its side effect. {found}."
         line = '`side_effect="write"`' if changed else '`side_effect="write"`, or "read" if it never writes'
-        yield Part(OPEN, text, declared, line)
+        yield Part(
+            OPEN, text, declared, line, point_id="needs_side_effect", setting="side_effect",
+            code=line.removeprefix("`").partition("`")[0],
+        )
     elif tool.side_effect is SideEffectKind.READ:
         for step in changed:
             names = ", ".join(item["record"] for item in (step.changed or ())[:3])
