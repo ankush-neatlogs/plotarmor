@@ -419,15 +419,15 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> _Valida
                 )
         if latest["superseded"]:
             validation.record_problem(latest_index, f"the trial {latest['trial_id']} is superseded although it is the latest attempt")
-    for by_attempt in attempts_by_group.values():
-        for attempt_records in by_attempt.values():
+    for group_attempts in attempts_by_group.values():
+        for attempt_records in group_attempts.values():
             retryable = any(_retryable(record) for record, _ in attempt_records)
             if retryable:
                 continue
-            for record, index in attempt_records:
-                if record["superseded"]:
+            for attempt_record, index in attempt_records:
+                if attempt_record["superseded"]:
                     validation.record_problem(
-                        index, f"the trial {record['trial_id']} is superseded although the benchmark did not fail in it"
+                        index, f"the trial {attempt_record['trial_id']} is superseded although the benchmark did not fail in it"
                     )
     if not fatal:
         _fairness_problems(records, validation)
