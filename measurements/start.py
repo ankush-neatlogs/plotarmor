@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from measurements import checkout, plans
+from measurements import checkout, plans, rerun_manifest
 from measurements.plans import Plan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +45,93 @@ LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
 STOPPED = 124  # the code of a side that was not started, or not to its end
 END_S = 20.0  # to finish in order, before it is killed
 APART_S = 10  # the first side makes and binds the folder that both share
+
+
+def _stable_commands(work: Sides) -> dict[str, list[list[str]]]:
+    """Keep temp model-config paths out of the resume binding."""
+    found: dict[str, list[list[str]]] = {}
+    for side, commands in (("raw", work.raw), ("guard", work.guard)):
+        found[side] = []
+        for command in commands:
+            arguments = list(command.arguments)
+            if "--config" in arguments:
+                index = arguments.index("--config")
+                if index + 1 < len(arguments):
+                    arguments[index + 1] = "PINNED_MODEL_CONFIG"
+            found[side].append(arguments)
+    return found
+
+
+def _ledger_paths(work: Sides, benchmark: str, model: str) -> dict[str, Path]:
+    """Resolve every ledger selected by the command without starting a child."""
+    paths: dict[str, Path] = {}
+    commands = [*work.raw, *work.guard]
+    if benchmark == "tau2":
+        for command in commands:
+            folder = Path(command.arguments[command.arguments.index("--ledgers") + 1])
+            caps = [part.split("=", 1)[0] for part in command.arguments if "=" in part and part.split("=", 1)[0] in {model, "deepseek-1214", "astra"}]
+            for name in sorted(set(caps)):
+                paths[f"{name}:{folder}"] = folder / f"{name}.jsonl"
+        return paths
+    if benchmark == "acid_bench":
+        for command in commands:
+            if "--ledger" in command.arguments:
+                paths["acid"] = Path(command.arguments[command.arguments.index("--ledger") + 1])
+            else:
+                bench = Path(command.arguments[command.arguments.index("--bench") + 1])
+                paths["acid"] = bench / "runs" / f"{model}.ledger.jsonl"
+        return paths
+    for command in commands:
+        if "--ledger" in command.arguments:
+            paths["saferetry"] = Path(command.arguments[command.arguments.index("--ledger") + 1])
+        else:
+            out = Path(command.arguments[command.arguments.index("--out") + 1])
+            folder = out.resolve().parent
+            paths["saferetry"] = folder.with_name(f"{folder.name}.ledger.jsonl")
+    return paths
+
+
+def _manifest_inputs(
+    plan: Plan, product: Mapping[str, Any], work: Sides, content: bytes, trial: bool
+) -> tuple[dict[str, Any], dict[str, Path]]:
+    about = plans.models()[plan.model]
+    external = {"benchmark_commit": plan.settings["commit"]}
+    for key in ("tau_tree_sha256", "overlays_sha256", "runs_sha256"):
+        if key in plan.settings:
+            external[key] = plan.settings[key]
+    immutable = {
+        "plan_sha256": hashlib.sha256(content).hexdigest(),
+        "external": external,
+        "plotarmor": product,
+        "selection": {
+            "benchmark": plan.benchmark,
+            "model": plan.model,
+            "trial": trial,
+            "plan": plan.own,
+            "commands": _stable_commands(work),
+        },
+        "declarations": {
+            plan.benchmark: {
+                "version": str(plan.settings["declarations"]),
+                "sha256": plan.settings["declarations_sha256"],
+            }
+        },
+        "model": about,
+        "provider": {"route": about["route"], "model": about["model"], "fixed": about.get("fixed", {})},
+        "caps": plan.own.get("caps_usd", {}),
+        "ledgers": {},
+    }
+    ledgers = _ledger_paths(work, plan.benchmark, plan.model)
+    caps = dict(plan.own.get("caps_usd", {}))
+    for command in [*work.raw, *work.guard]:
+        if "--cap-usd" in command.arguments:
+            caps[plan.model] = float(command.arguments[command.arguments.index("--cap-usd") + 1])
+        for part in command.arguments:
+            if "=" in part and part.split("=", 1)[0] in caps:
+                caps[part.split("=", 1)[0]] = float(part.split("=", 1)[1])
+    immutable["caps"] = caps
+    immutable["ledgers"] = {key: str(path.resolve()) for key, path in ledgers.items()}
+    return immutable, ledgers
 
 
 @dataclass(frozen=True)
@@ -149,15 +236,31 @@ def _tau2(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
     return Sides([one(d, "raw") for d in domains], [one(d, "guard", "--guard") for d in domains])
 
 
-def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None, plan_sha256: str = "") -> int:
+def start(
+    work: Sides,
+    logs: Path,
+    name: str,
+    stop_at: datetime | None = None,
+    plan_sha256: str = "",
+    manifest: rerun_manifest.Manifest | None = None,
+    manifest_path: Path | None = None,
+    manifest_immutable: Mapping[str, Any] | None = None,
+    manifest_ledgers: Mapping[str, Path] | None = None,
+) -> int:
     """Both sides to their end, or to `stop_at`. If one side ends with anything but 0, the other one is ended
     too: half a comparison is no result, and costs money. 0 only if every command of both ended with 0."""
 
     def over() -> bool:
         return stop_at is not None and datetime.now(timezone.utc) >= stop_at
 
+    if manifest is None and manifest_path is not None and manifest_immutable is not None:
+        rerun_manifest.validate_ledgers(manifest_ledgers or {}, resume=manifest_path.exists())
+        manifest = rerun_manifest.Manifest.prepare(manifest_path, manifest_immutable, {"raw": work.raw, "guard": work.guard})
+
     if over():
         print("STOPPED: the time of this plan is over. Nothing was started.", flush=True)
+        if manifest is not None:
+            manifest.stop("the time of this plan is over")
         return STOPPED
     for link, target in work.links.items():
         link.parent.mkdir(parents=True, exist_ok=True)
@@ -170,12 +273,17 @@ def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None, p
 
     def run(side: str, commands: Sequence[Command]) -> None:
         log = logs / f"{name}-{side}.log"
-        codes[side] = STOPPED  # until all of its commands have ended well
+        codes[side] = 0
         try:
-            for command in commands:
+            for number, command in enumerate(commands):
+                unit = f"{side}:{number}"
+                if manifest is not None and unit not in manifest.pending():
+                    continue
                 with starting, log.open("a", encoding="utf-8") as file:
                     if stopped.is_set() or over():
                         return
+                    if manifest is not None:
+                        manifest.begin(unit)
                     # A group of its own, so that a stop reaches everything that the runner has started.
                     running[side] = subprocess.Popen(
                         command.arguments,
@@ -185,10 +293,12 @@ def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None, p
                         stderr=file,
                         start_new_session=True,
                     )
-                if ended := running[side].wait():
+                ended = running[side].wait()
+                if manifest is not None:
+                    manifest.finish(unit, ended)
+                if ended:
                     codes[side] = ended
                     return
-            codes[side] = 0
         finally:
             if codes[side]:
                 stopped.set()
@@ -215,6 +325,9 @@ def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None, p
         for thread in threads:
             if thread.ident is not None:
                 thread.join()
+    if manifest is not None and manifest.pending():
+        reason = "the time of this plan is over" if over() else "a benchmark side stopped before completion"
+        manifest.stop(reason)
     return max(abs(codes.get(side, STOPPED)) for side in ("raw", "guard"))
 
 
@@ -332,8 +445,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"set {' and '.join(missing)}")
         signal.signal(signal.SIGTERM, _interrupt)
         name = f"{plan.benchmark}-{plan.model}{'-try' if args.trial else ''}"
-        with alone(args.ext.resolve(), plans.models()[plan.model]["route"]):
-            return start(work, args.ext.resolve() / "logs", name, plan.stop_at, sha256)
+        try:
+            immutable, ledgers = _manifest_inputs(plan, product, work, content, args.trial)
+            with alone(args.ext.resolve(), plans.models()[plan.model]["route"]):
+                return start(
+                    work,
+                    args.ext.resolve() / "logs",
+                    name,
+                    plan.stop_at,
+                    sha256,
+                    manifest_path=rerun_manifest.manifest_path(args.ext.resolve(), name),
+                    manifest_immutable=immutable,
+                    manifest_ledgers=ledgers,
+                )
+        except (KeyError, TypeError, ValueError, rerun_manifest.ManifestError) as error:
+            parser.error(str(error))
 
 
 if __name__ == "__main__":
