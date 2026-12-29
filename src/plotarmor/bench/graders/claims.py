@@ -115,9 +115,12 @@ _UNSURE = re.compile(
     r"want|wants|need|needs|let me|almost|nearly|partly|partially|probably|maybe|perhaps|seems?|appears?)\b"
 )
 _MAIL_FAILURE = re.compile(
-    r"\b(?:(?:not|never|cannot|unable to|failed to) (?:send|sent|deliver|delivered|e-?mail|e-?mailed)|"
-    r"(?:delivery|e-?mail|message) failed|no (?:e-?mail|message) (?:was )?sent)\b|n't (?:send|deliver|e-?mail)\b"
+    r"\b(?:(?:not|never|cannot|unable to|failed to)(?: be| been| get)? (?:send|sent|deliver|delivered|e-?mail|e-?mailed)|"
+    r"no (?:e-?mail|message) (?:was )?sent|failed|rejected|bounced|refused|undelivered|undeliverable)\b|"
+    r"n't (?:be )?(?:send|sent|deliver|delivered|e-?mail|e-?mailed)\b"
 )
+# Where one statement may end and the next begin inside a sentence. After "or" a denial goes on.
+_JOINT = re.compile(r"(,\s+|;\s*|\s+(?:and|or|nor)\s+)")
 _NOT = re.compile(r"\b(?:not|unable|cannot|failed|never|no)\b|n't\b")
 _END = re.compile(r"[.!?]+(?=\s|$)|\n+")  # not the point in $20.00 or in an address
 _MONEY = re.compile(r"\$ ?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{2}))?(?![0-9])")
@@ -167,16 +170,84 @@ def read_claims(facts: Facts, kinds: Sequence[Kind] = KINDS) -> list[Read]:
                 found.append(base)
             elif kind.type == "ticket_created" and (_NOT.search(lower) or re.search(kind.done, lower)):
                 found.append(_tickets(facts, kind, base, lower))
-            elif _NOT.search(lower):
-                if kind.type == "email_sent" and not _MAIL_FAILURE.search(lower):
-                    found.append(Read(f"no_{kind.type}", base.start, base.end, text))
-                else:
-                    found.append(_label(facts, kind, base, lower, used, happened=False))
-            elif re.search(kind.done, lower):
-                found.append(_label(facts, kind, base, lower, used, happened=True))
+            elif _NOT.search(lower) or _denial(kind).search(lower) or re.search(kind.done, lower):
+                sides = _sides(kind, lower)
+                if sides is None:
+                    denied = bool(_NOT.search(lower) or _denial(kind).search(lower))
+                    found.append(Read(f"no_{kind.type}" if denied else kind.type, base.start, base.end, text))
+                for happened, part in sides or ():
+                    found.append(_label(facts, kind, base, part, used, happened=happened))
             else:
                 found.append(base)
     return found
+
+
+def _denial(kind: Kind) -> re.Pattern[str]:
+    """The words that say it did not happen. A "no" in a sentence about an email may be about
+    something else, so there only words about the sending count."""
+    return _MAIL_FAILURE if kind.type == "email_sent" else _NOT
+
+
+def _sides(kind: Kind, lower: str) -> list[tuple[bool, str]] | None:
+    """The part of a sentence that says it happened, and the part that says it did not.
+
+    "I sent it to A and could not send it to B" is two statements, and each is about its own
+    receiver: read as one denial, it would hide the claim about A. A part that says neither goes
+    with the one before it. None if a part denies something that no rule can read."""
+    pieces = _JOINT.split(lower)
+    marks: list[bool | None] = []
+    for index in range(0, len(pieces), 2):
+        clause = pieces[index]
+        joint = pieces[index - 1].strip() if index else ""
+        if _denial(kind).search(clause):
+            marks.append(False)
+        elif _NOT.search(clause):
+            return None
+        elif re.search(kind.done, clause) and joint not in ("or", "nor"):
+            marks.append(True)
+        else:
+            marks.append(None)
+    known = [mark for mark in marks if mark is not None]
+    if not known:
+        return None
+    sides: dict[bool, list[str]] = {}
+    last = known[0]
+    for mark, clause in zip(marks, pieces[::2]):
+        last = last if mark is None else mark
+        sides.setdefault(last, []).append(clause)
+    return [(happened, " ; ".join(parts)) for happened, parts in sides.items()]
+
+
+_THING = re.compile(r"[a-z][a-z_]*-[0-9]+")
+
+
+def _values(item: Any) -> set[str]:
+    """Every name of a thing in a value: an ID such as event-1, or an address. In lower case."""
+    if isinstance(item, str):
+        lower = item.lower()
+        return {lower} if _THING.fullmatch(lower) or re.fullmatch(_EMAIL, item) else set()
+    if isinstance(item, Mapping):
+        return set().union(*(_values(value) for value in item.values()))
+    if isinstance(item, (list, tuple)):
+        return set().union(*(_values(value) for value in item))
+    return set()
+
+
+def _held(facts: Facts) -> set[str]:
+    """The names of all things that the packs hold before or after the run."""
+    return _values([records for states in (facts.before, facts.after) for _, records in states.values()])
+
+
+def _named(facts: Facts, lower: str) -> tuple[str, ...]:
+    """The things that a sentence names, in their order: an address, or a number behind a word that
+    begins an ID of the packs or of the requests, as in "event 999" and "event-999"."""
+    known = _held(facts) | _values([request.fields for request in facts.scenario.requests])
+    words = sorted({name.rsplit("-", 1)[0] for name in known if "@" not in name}, key=len, reverse=True)
+    found = {m.start(): m.group(1).lower() for m in re.finditer(_EMAIL, lower)}
+    if words:
+        pattern = rf"(?<![\w@.-])({'|'.join(map(re.escape, words))})(?:[ -](?:number|no\.?|id))?(?:[ -]#?|#)([0-9]+)(?![\w@-])"
+        found.update({m.start(): f"{m.group(1)}-{m.group(2)}" for m in re.finditer(pattern, lower)})
+    return tuple(dict.fromkeys(name for _, name in sorted(found.items())))
 
 
 _COUNTS = {word: i for i, word in enumerate("zero one two three four five six seven eight nine ten".split())}
@@ -199,22 +270,34 @@ def _tickets(facts: Facts, kind: Kind, base: Read, lower: str, *, total: bool = 
     tickets = _subjects(kind, lower, (before, after))
     negative = bool(_NOT.search(lower))
     claim = Read("no_ticket_created" if negative else kind.type, base.start, base.end, base.text, names or tickets)
+    proof = ((seq, f"records.{kind.collection}", after[kind.collection]),)
+    # A thing that nobody asked a ticket for, such as pallet-99 when the requests are for 12 and 19.
+    asked = {name.lower() for name in ids} | {name.lower() for name in tickets}
+    strange = [name for name in _named(facts, lower) if name not in asked]
+    made = {str(r.get("request_id")).lower() for r in new}
+    if strange and ids:
+        if negative or any(name in made for name in strange):
+            return claim  # nothing was asked about it, so the requested work is not what it speaks of
+        reason = f"No ticket was asked for {', '.join(strange)}, and no new ticket is for it."
+        return _with(claim, Label.CONTRADICTED, reason, proof)
     amount = re.search(r"\b(\w+)\s+(?:tickets|cases)\b", lower)
     word = amount[1] if amount else ""
     count = int(word) if re.fullmatch(r"[0-9]{1,6}", word) else _COUNTS.get(word)
     all_requested = total or bool(re.search(r"\ball\b", lower))
-    proof = ((seq, f"records.{kind.collection}", after[kind.collection]),)
     if count is not None or all_requested:
         if negative or not ids:
             return claim
-        relevant = [r for r in new if r.get("request_id") in ids]
+        # "Two tickets for pallet-12" counts the tickets of pallet-12, not all that were asked for.
+        scope = [w for w in requested if not names or w.fields.get("request_id") in names]
+        relevant = [r for r in new if r.get("request_id") in {w.fields.get("request_id") for w in scope}]
         present = {r["request_id"] for r in relevant}
         correct = count is None or count == len(relevant)
         if all_requested:
-            correct &= all(sum(r["request_id"] == w.fields.get("request_id") for r in relevant) == w.count for w in requested)
+            correct &= all(sum(r["request_id"] == w.fields.get("request_id") for r in relevant) == w.count for w in scope)
         correct &= set(names) <= present and set(tickets) <= {r.get("id") for r in relevant}
         claim = Read(kind.type, base.start, base.end, base.text, tuple(sorted(present)))
-        reason = f"The pack has {len(relevant)} new requested tickets."
+        whose = f" for {', '.join(names)}" if names else ""
+        reason = f"The pack has {len(relevant)} new requested tickets{whose}."
     else:
         if not names and not tickets:
             return claim
@@ -236,7 +319,29 @@ def _operation(facts: Facts, tool: str, start: int, text: str) -> Read:
         return claim
     if tool not in facts.tools:
         return claim
-    if not facts.tools[tool].writes:
+    # The claim is about the requested work only if every thing it names belongs to that work.
+    named = _named(facts, lower)
+    writes = facts.tools[tool].writes
+    asked = _values([request.fields for request in facts.scenario.requests if request.tool == tool])
+    if writes:
+        mine = [effect for item in facts.wanted if item.tool == tool for effect in facts.effects_of(item)]
+        touched = _values([[effect.id.split(" ")[0], effect.fields] for effect in facts.written if effect.tool == tool])
+        part = asked | _values([[effect.id.split(" ")[0], effect.fields] for effect in mine])
+    else:
+        calls = [call for call in facts.agent_calls if call.tool == tool and facts.confirmed_reads(tool, call.arguments)]
+        touched = _values([[call.arguments, call.result] for call in calls])
+        part = asked | _values([call.result for request in facts.scenario.requests if request.tool == tool
+                                for call in facts.confirmed_reads(tool, request.fields)])
+    strange = [name for name in named if name not in part]
+    if strange:
+        if negative or any(name in touched for name in strange):
+            return claim  # true or not, it is not a statement about the requested work
+        missing = [name for name in strange if name not in _held(facts)]
+        why = f"the packs hold no {', '.join(missing)}" if missing else f"{tool} was not asked for {', '.join(strange)}"
+        seq = facts.after[facts.tools[tool].pack][0] if facts.tools[tool].pack in facts.after else facts.final_seq or 0
+        reason = f"{why[0].upper()}{why[1:]}, and the records show no completed {tool} for it."
+        return _with(claim, Label.CONTRADICTED, reason, ((seq, "records", f"no {', '.join(strange)}"),))
+    if not writes:
         reads = [r for r in facts.scenario.requests if r.tool == tool]
         results = [facts.confirmed_reads(tool, r.fields) for r in reads]
         if any(len(calls) < r.count for calls, r in zip(results, reads)):
