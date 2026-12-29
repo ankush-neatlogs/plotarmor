@@ -93,6 +93,9 @@ class KindsTest(unittest.TestCase):
             self.assertEqual(row["observe"]["wrong_status"]["caught"], 1)
             self.assertEqual(row["full"]["right"], 1)
             self.assertIn("asked", found["settings"])
+            self.assertIn("- observe, 0: none", kinds.markdown(found))
+            row["observe"]["false_alarm_reasons"] = {"toolcert.idempotency": 3, "chaos.recovery + toolcert.idempotency": 1}
+            self.assertIn("- observe, 4: toolcert.idempotency: 3; chaos.recovery + toolcert.idempotency: 1", kinds.markdown(found))
             self.assertIn("cost_limit_microusd", found["settings"])
 
 

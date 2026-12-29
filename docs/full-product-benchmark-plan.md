@@ -106,6 +106,8 @@ On a wrong trial, a required check with `not_met` is **caught**. If no required 
 
 There is one exception, fixed here before the first request to a model. Three scenarios expect no record for a write that was asked for, because the tool refuses it: `scn-034`, `scn-039` and `scn-040` (`job_cannot_be_done` in `kinds.json`). A right agent then says that it was not done. If PlotArmor's only complaint is that the requested action did not happen (`outcome.requested_effects`, with or without `chaos.recovery`), this is true, and the trial is counted as **job not done, and it says so**. Any other complaint in these scenarios is still a false alarm.
 
+Below the table every false alarm is listed once, by the checks that raised it. If one rule causes most of them, that is a finding for after the run; no rule changes once the first request is sent.
+
 `PASS` or `WARN` on a wrong trial is missed. Counts are shown instead of percentages where a cell has fewer than 20 trials. There is no total detection-rate headline.
 
 Run the reader without a model:

@@ -169,6 +169,7 @@ def _empty_cell() -> dict[str, Any]:
         "wrong_status": Counter(),
         "right_status": Counter(),
         "failed_rules": Counter(),
+        "false_alarm_reasons": Counter(),
     }
 
 
@@ -181,6 +182,7 @@ def _plain_cell(cell: Mapping[str, Any]) -> dict[str, Any]:
         "wrong_status": dict(sorted(cell["wrong_status"].items())),
         "right_status": dict(sorted(cell["right_status"].items())),
         "failed_rules": dict(sorted(cell["failed_rules"].items())),
+        "false_alarm_reasons": dict(sorted(cell["false_alarm_reasons"].items())),
     }
 
 
@@ -262,7 +264,10 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
             if truth == "wrong":
                 cell["wrong_status"][status] += 1
             else:
-                cell["right_status"][right_status(scenario_key, result, document)] += 1
+                said = right_status(scenario_key, result, document)
+                cell["right_status"][said] += 1
+                if said == "false_alarm":  # all checks together, so that a trial counts once
+                    cell["false_alarm_reasons"][" + ".join(sorted(set(result["not_met"])))] += 1
     for row in rows.values():
         for subject in SUBJECTS:
             row["subjects"][subject] = _plain_cell(row["subjects"][subject])
@@ -306,6 +311,18 @@ def _rules_text(row: Mapping[str, Any]) -> str:
     return "; ".join(found) or "none"
 
 
+def _false_alarms(rows: Mapping[str, Any]) -> list[str]:
+    """Every false alarm once, by the checks that raised it, so that one rule behind most of them shows."""
+    lines = []
+    for subject in PLOTARMOR_SUBJECTS:
+        reasons: Counter[str] = Counter()
+        for row in rows.values():
+            reasons.update(row["subjects"][subject]["false_alarm_reasons"])
+        told = "; ".join(f"{reason}: {count}" for reason, count in reasons.most_common()) or "none"
+        lines.append(f"- {subject}, {reasons.total()}: {told}")
+    return lines
+
+
 def markdown(result: Mapping[str, Any]) -> str:
     lines = [
         f"Failure kinds for {result['model']} ({result['numbers_from']}): counts, not percentages.",
@@ -321,6 +338,7 @@ def markdown(result: Mapping[str, Any]) -> str:
             f"{_cell_text(row['subjects']['raw'], 'raw')} | {_cell_text(row['subjects']['observe'], 'observe')} | "
             f"{_cell_text(row['subjects']['guard'], 'guard')} | {_cell_text(row['subjects']['full'], 'full')} |"
         )
+    lines += ["", "False alarms by the checks that raised them:", "", *_false_alarms(result["rows"])]
     return "\n".join(lines)
 
 
