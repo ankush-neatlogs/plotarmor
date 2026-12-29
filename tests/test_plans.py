@@ -390,6 +390,16 @@ class StartTest(unittest.TestCase):
             self.assertEqual(start.start(start.Sides(raw, guard), folder / "logs", "x", None, "c" * 64), 0)
             self.assertEqual([(folder / side).read_text() for side in ("raw", "guard")], ["c" * 64] * 2)
 
+    def test_every_plan_of_the_second_shield_can_be_started(self) -> None:
+        """With the commands of docs/second-shield-runs.md: --declarations only for the rows that have one side."""
+        for plan in plans.load():
+            if plan.first:
+                continue
+            more = ["--declarations", plan.declarations] if plan.guard_only else []
+            with self.subTest(plan.title, benchmark=plan.benchmark), mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                self.assertEqual(start.main([plan.benchmark, plan.model, "--ext", "/ext", "--show", *more]), 0)
+                self.assertIn(f"{plan.benchmark}, {plan.title}, PlotArmor", said.getvalue())
+
     def test_two_runs_through_one_provider_do_not_overlap(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             ext = Path(name)

@@ -299,7 +299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ext", type=Path, required=True)
     parser.add_argument("--plans", type=Path, default=plans.FILE)
     parser.add_argument("--try", action="store_true", dest="trial")
-    parser.add_argument("--declarations", choices=("1", "2"), default="1")
+    parser.add_argument("--declarations", choices=("1", "2"), help="2: SafeRetry with PlotArmor only, told about totals and jobs")
     parser.add_argument("--show", action="store_true", help="say what would be started, and start nothing")
     args = parser.parse_args(argv)
     try:
@@ -307,8 +307,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ours = [
             p
             for p in plans.read(content)
-            if (p.benchmark, p.model, p.first, p.declarations)
-            == (args.benchmark, args.model, False, args.declarations)
+            if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
+            and (p.declarations == args.declarations if args.declarations else not p.guard_only)
         ]
         here = {(p.benchmark, p.model, p.shield, p.declarations): p.plan_sha256 for p in plans.load()}
     except (OSError, ValueError, KeyError, TypeError) as error:
