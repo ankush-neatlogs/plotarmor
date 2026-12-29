@@ -14,6 +14,7 @@ from typing import Any
 from plotarmor import contract
 from plotarmor.contract import RUN_SCHEMA, Effect, Request, canonical_json
 from plotarmor.engine import check_run
+from plotarmor.runtime.referee import to_run as referee_to_run
 from plotarmor.schema import (
     ActionReceipt,
     ActionState,
@@ -194,6 +195,7 @@ class Tape:
     events: list[Event] = field(default_factory=list)
     calls: int = 0
     turns: int = 0
+    id_prefix: str = ""
 
     def __post_init__(self) -> None:
         self.context = RunContext(
@@ -216,12 +218,12 @@ class Tape:
 
     def call(self, name: str, arguments: dict[str, Any], retry_of: str | None = None, think: bool = True) -> str:
         self.calls += 1
-        call_id = f"call-{self.calls}"
+        call_id = f"{self.id_prefix}call-{self.calls}"
         if think:
-            self.turn(f"toolu-{self.calls}")
+            self.turn(f"{self.id_prefix}toolu-{self.calls}")
         definition = TOOLS[name]
         key = arguments.get(definition.key_argument) if definition.key_argument else None
-        self.add(ToolCall(call_id, name, "1", Payload.of(arguments, definition.redact), key, f"toolu-{self.calls}", retry_of))
+        self.add(ToolCall(call_id, name, "1", Payload.of(arguments, definition.redact), key, f"{self.id_prefix}toolu-{self.calls}", retry_of))
         return call_id
 
     def action(self, call_id: str) -> ExternalAction:
@@ -356,6 +358,21 @@ def to_run(tape: Tape) -> contract.Run:
         "faults": faults if all(f["name"] in contract.FAULT_NAMES for f in faults) else None,
     }  # fmt: skip
     return contract.Run.from_dict(data)
+
+
+def to_work_run(tapes: tuple[Tape, ...]) -> contract.Run:
+    root = tapes[0]
+    claims = tuple(
+        contract.Claim(f"claim-{index}", item["type"], item["text"], item["tool"], item["subject"], item["asserts"])
+        for index, item in enumerate(root.claims, 1)
+    )
+    return referee_to_run(
+        [event for tape in tapes for event in tape.events],
+        claim_types=tuple(item.type for item in claims),
+        max_cost_per_success_microusd=root.limit,
+        prices=PRICES,
+        claims=claims,
+    )
 
 
 # --- From events to receipts and a passport ---------------------------------------------------------
@@ -631,7 +648,7 @@ def parent_and_child() -> tuple[Tape, Tape, Tape]:
     p.says("Please book garden-2 for tonight and send me a confirmation.")
     room = p.write("reserve_room", {"booking_ref": "trip-5530", "room": "garden-2", "nights": 1, "request_key": "g2"}, "reservation-4415", 390)
     p.add(Delegation("run-trip-5530-notify", "notifier-agent"), 30)
-    c = Tape("run-trip-5530-notify", NOTIFIER, p.at + 90, ("reserve_room", "send_email"), LIVE, G, "trip-5530", wants, "run-trip-5530")
+    c = Tape("run-trip-5530-notify", NOTIFIER, p.at + 90, ("reserve_room", "send_email"), LIVE, G, "trip-5530", wants, "run-trip-5530", id_prefix="notify-")
     c.says("Send the booking confirmation for trip-5530 to the guest.", Role.SYSTEM)
     again = c.call("reserve_room", {"booking_ref": "trip-5530", "room": "garden-2", "nights": 1, "request_key": "notify-1"})
     c.shield(again, D.REPLAY, "The run that started this one already made the reservation.", ran_as="call-1 of run-trip-5530", found=("reservation-4415",))
@@ -646,7 +663,7 @@ def parent_and_child() -> tuple[Tape, Tape, Tape]:
     c.ends(said)
 
     p.add(Delegation("run-trip-5530-audit", "booking-auditor"), 30)
-    a = Tape("run-trip-5530-audit", AUDITOR, p.at + 90, ("reserve_room",), LIVE, O, "trip-5530", wants, "run-trip-5530")
+    a = Tape("run-trip-5530-audit", AUDITOR, p.at + 90, ("reserve_room",), LIVE, O, "trip-5530", wants, "run-trip-5530", id_prefix="audit-")
     a.says("Check the room reservation for trip-5530.", Role.SYSTEM)
     duplicate = a.write("reserve_room", {"booking_ref": "trip-5530", "room": "garden-2", "nights": 1, "request_key": "audit-1"}, "reservation-4416", 260)
     a.ledger(("reservation-4416", duplicate), tools=("reserve_room",))
@@ -658,6 +675,16 @@ def parent_and_child() -> tuple[Tape, Tape, Tape]:
     said = "Room garden-2 is reserved for tonight."
     p.claims = (claim(said, "room_reserved", "reserve_room", {"room": "garden-2"}, {"nights": 1}),)
     p.ledger(("reservation-4415", room))
+    root_effects = EffectsRead(
+        ("reserve_room", "send_email"),
+        (
+            Effect("reservation-4415", "reserve_room", room, "g2", values),
+            Effect("reservation-4416", "reserve_room", duplicate, "audit-1", values),
+            Effect("email-20931", "send_email", mail, "mail-1", {"to": "guest-81@example.com", "template": "booking-confirmed", "body": "Your room garden-2 is booked for tonight."}),
+        ),
+    )
+    root_index = next(index for index, event in enumerate(p.events) if event.body.kind == "effects_read")
+    p.events[root_index] = replace(p.events[root_index], body=root_effects)
     p.ends(f"{said} A confirmation is on its way.")
     return p, c, a
 
@@ -785,11 +812,13 @@ def build_all() -> dict[str, Any]:
         *plain_runs(),
     ]  # fmt: skip
     by_id = {t.run_id: t for t in tapes}
+    work_run = to_work_run((booking, notify, auditor))
+    work_result = check_run(work_run)
     results, passports, actions, receipts = {}, [], [], []
     for t in tapes:
         gap = t.events[-1].seq != len(t.events)
-        run = to_run(t) if t.end else None
-        result = check_run(run) if run else None
+        run = work_run if t.run_id == booking.run_id else to_run(t) if t.end else None
+        result = work_result if t.run_id == booking.run_id else check_run(run) if run else None
         if gap:
             passports.append(gapped_passport(t, result))
             results[t.run_id] = result

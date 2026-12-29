@@ -70,12 +70,12 @@ test("a run with a thousand calls opens, and its last record can be reached", as
 test("going from one run to another never shows the records of the first under the name of the second", async ({ app }) => {
   await app.goto("/runs/run-trip-5530-notify");
   await expect(app.getByRole("region", { name: "Send email" })).toBeVisible();
-  await app.getByRole("region", { name: "Agents that worked together" }).getByRole("link").click();
+  await app.getByRole("region", { name: "Agents that worked together" }).getByRole("link", { name: "booking-agent" }).click();
   await expect(app.getByRole("region", { name: "Reserve room" })).toBeVisible();
   // Its passport is known by now, but its events are read again and do not come.
   await app.route(/\/runs\/run-trip-5530-notify\/events/, () => new Promise(() => {}));
   await app.clock.setFixedTime(examples.now_ms + 3_600_000);
-  await app.getByRole("link", { name: "Open the run of the sub-agent" }).click();
+  await app.getByRole("link", { name: "Open the run of the sub-agent" }).first().click();
   await expect(app).toHaveURL("/runs/run-trip-5530-notify");
   await expect(app.getByText("notifier-agent").first()).toBeVisible();
   await expect(app.getByText("Please book garden-2 for tonight")).toHaveCount(0);

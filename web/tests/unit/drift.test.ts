@@ -10,7 +10,7 @@ describe("drift report view data", () => {
     expect(summary.changed.map((check) => check.check)).toEqual(["drift.model"]);
     expect(summary.unknown.map((check) => check.subject)).toEqual(["answer_time"]);
     expect(summary.clear).toHaveLength(5);
-    expect(driftHeadline(report)).toBe("1 difference need attention.");
+    expect(driftHeadline(report)).toBe("One difference needs attention.");
   });
 
   it("reports a clean comparison without inventing a difference", () => {

@@ -221,8 +221,8 @@ def _parser() -> argparse.ArgumentParser:
         "drift",
         help="compare what runs in production with its certificate",
         description="Compare the production runs in an event file with the signed certificate in a directory: "
-        "version, model, prompt, configuration, tools, side effects, and each behavior with a limit. It reads "
-        "both and changes nothing.",
+        "version, model, prompt, configuration, tools, side effects, and each behavior with a limit. "
+        "It stores each report in the directory.",
         epilog="Exit codes: 0 if everything is as it was tested, 1 if something drifted, is not known, or has no "
         "usable certificate, 2 when nothing could be compared.",
     )

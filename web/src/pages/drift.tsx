@@ -4,8 +4,8 @@ import { queries } from "../api/queries.ts";
 import type { Certificate, DriftReport } from "../api/types.ts";
 import { dateTime, number } from "../lib/format.ts";
 import { driftHeadline, driftSummary } from "../lib/drift.ts";
-import { shortIds } from "../lib/text.ts";
-import { Async, CheckRow, Details, Fact, Facts, Empty, Text, Time, useTitle, Value } from "../ui/parts.ts";
+import { readable, shortIds } from "../lib/text.ts";
+import { Async, CheckRow, Details, Fact, Facts, Empty, Text, useTitle, Value } from "../ui/parts.ts";
 
 const route = getRouteApi("/certificates/$certificateId/drift");
 
@@ -51,7 +51,7 @@ function DriftView({ certificate, report }: { certificate: Certificate; report: 
           <Fact name="Model">{certificate.assessment.agent.model ? <Value value={certificate.assessment.agent.model} /> : "Not reported"}</Fact>
           <Fact name="Provider">{certificate.assessment.agent.provider ? <Value value={certificate.assessment.agent.provider} /> : "Not reported"}</Fact>
           <Fact name="Tools"><span className="pairs">{tools.map((tool) => <span className="pair" key={tool.name}><Value value={tool.name} /> <span className="quiet">version <Text>{tool.version}</Text></span></span>)}</span></Fact>
-          <Fact name="Behaviours">{behaviors.length ? behaviors.map((behavior) => <span className="pair" key={behavior.name}><Text>{behavior.name}</Text> <span className="quiet">at {behavior.measured}</span></span>) : "None recorded"}</Fact>
+          <Fact name="Behavior">{behaviors.length ? behaviors.map((behavior) => <span className="pair" key={behavior.name}><Text>{readable(behavior.name)}</Text> <span className="quiet">at {behavior.measured}</span></span>) : "None recorded"}</Fact>
         </Facts>
       </section>
 
@@ -71,7 +71,7 @@ function DriftView({ certificate, report }: { certificate: Certificate; report: 
 
       <section className="section" aria-labelledby="differs">
         <h2 id="differs">What differs</h2>
-        <p className="quiet">{changed.length ? `${changed.length} check${changed.length === 1 ? "" : "s"} show a difference.` : "No checked part differs."}{unknown.length ? ` ${unknown.length} cannot be compared.` : ""}</p>
+        <p className="quiet">{changed.length ? `${changed.length === 1 ? "One check shows" : `${changed.length} checks show`} a difference.` : "No checked part differs."}{unknown.length ? ` ${unknown.length === 1 ? "One part cannot" : `${unknown.length} parts cannot`} be compared.` : ""}</p>
         <ul className="checks"><>{checks.map((check, index) => <CheckRow key={`${check.check}-${check.subject ?? index}`} check={check} />)}</></ul>
       </section>
 
@@ -82,7 +82,7 @@ function DriftView({ certificate, report }: { certificate: Certificate; report: 
           : unknown.length > 0
             ? "The report lacks evidence for every comparison. Collect the missing evidence before relying on this result."
             : "No action follows from this report. The running agent matches the certified record for the checked parts."}</p>
-        <p className="quiet"><Link to="/certificates/$certificateId" params={{ certificateId: certificate.certificate_id }}>Return to the certificate</Link> · Report made <Time at={certificate.issued_at_ms} /></p>
+        <p className="quiet"><Link to="/certificates/$certificateId" params={{ certificateId: certificate.certificate_id }}>Return to the certificate</Link></p>
       </section>
     </article>
   );

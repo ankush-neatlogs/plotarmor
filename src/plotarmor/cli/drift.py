@@ -1,7 +1,6 @@
 """`plotarmor drift`: the production runs in an event file against the certificate in a directory.
 
-The comparison is `plotarmor.drift.compare`. This only finds the runs and the certificate, and says the
-result. It writes nothing.
+The comparison is `plotarmor.drift.compare`. This finds the runs and the certificate, then stores each report in the directory.
 """
 
 from __future__ import annotations
@@ -75,6 +74,9 @@ def main(directory: str, events: str, *, days: int, as_json: bool, now_ms: int) 
     """Raises CannotCompare, Unreadable, ContractError or an error of the file system or of SQLite."""
     window = Window(now_ms - days * DAY_MS, now_ms + 1)  # a run that starts just now belongs to it
     compared, found = check(directory, events, window)
+    for one in compared:
+        if one.report is not None:
+            DirectoryRecords(directory).put(*SCOPE, one.report)
     passed = not found.unknown and all(one.verdict is Verdict.PASS for one in compared)
     verdict = Verdict.PASS if passed else Verdict.BLOCK
     for project, count in sorted(found.elsewhere.items()):

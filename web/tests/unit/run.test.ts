@@ -280,7 +280,7 @@ describe("the sentence at the top", () => {
     ["run-ticket-2119", /not finished/, /so far/],
     ["run-build-1.5.0-amount", /other content was refused/, /A check is open: Call 2 retried call 1/],
     ["run-ticket-2080", /happened once, as asked/, /^$/],
-    ["run-trip-5530", /^Send email was asked for, and this run did not do it/, /another agent/],
+    ["run-trip-5530", /^Reserve room for trip-5530 happened twice\. It was asked for once\.$/, /another agent/],
   ])("%s", (id, text, more) => {
     expect(says(id).text).toMatch(text);
     expect(says(id).more ?? "").toMatch(more);

@@ -30,7 +30,12 @@ function RunView({ passport, family }: { passport: Passport; family: UseQueryRes
   const checked = final && passport.result_sha256 !== null;
   const result = useQuery({ ...queries.result(runId), enabled: checked });
   const receipts = useQuery({ ...queries.receipts(runId), enabled: final });
-  const view = useMemo(() => events.data && readRun(events.data.events, events.data.more), [events.data]);
+  const view = useMemo(() => {
+    if (!passport.parent_run_id && family.data && family.data.length > 0) {
+      return readRun(family.data.flatMap((record) => record.events), events.data?.more ?? family.data.some((record) => record.missing));
+    }
+    return events.data && readRun(events.data.events, events.data.more);
+  }, [events.data, family.data]);
   const context = view?.start?.body.context;
   const settled = view && (!checked || !result.isPending);
   const names = useMemo(() => (view ? callNames(view) : new Map<string, string>()), [view]);

@@ -132,11 +132,11 @@ test("runs can be filtered and paged, and the address keeps both", async ({ app 
 
 test("a run leads to the run of its sub-agent and back", async ({ app }) => {
   await app.goto("/runs/run-trip-5530");
-  await app.getByRole("link", { name: "Open the run of the sub-agent" }).click();
+  await app.getByRole("region", { name: "Agents that worked together" }).getByRole("link", { name: "notifier-agent" }).click();
   await expect(app).toHaveURL("/runs/run-trip-5530-notify");
   await expect(app.getByRole("main")).toBeFocused();
   await expect(app.getByText("Stopped the repeat", { exact: true })).toBeVisible();
-  await app.getByRole("region", { name: "Agents that worked together" }).getByRole("link").click();
+  await app.getByRole("region", { name: "Agents that worked together" }).getByRole("link", { name: "booking-agent" }).click();
   await expect(app).toHaveURL("/runs/run-trip-5530");
 });
 

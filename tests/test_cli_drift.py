@@ -15,6 +15,7 @@ from typing import Any
 from unittest import mock
 
 from plotarmor import certificate, cli
+from plotarmor.cli import show
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli.records import DirectoryRecords
 from plotarmor.contract import Verdict
@@ -68,7 +69,13 @@ class DriftCommandTest(unittest.TestCase):
         self.assertTrue(out.startswith("PASS: refund-agent, version 1.4.0, is what was tested.\n2 production runs in 7 days"), out)
         self.assertIn(self.certificate_id, out)
         self.assertNotIn("DRIFT", out)
-        self.assertEqual({path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}, before)
+        after = {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}
+        self.assertGreater(len(after), len(before))
+        stored = DirectoryRecords(self.directory).every(*SCOPE, DriftReport)
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0].run_ids, ("live-1", "live-2"))
+        shown = show.Shown(self.directory).answer("GET", "/v1/drift-reports", {"certificate_id": self.certificate_id, "limit": "1"})
+        self.assertEqual(shown["records"][0]["report_id"], stored[0].report_id)
         code, found = self.report()
         self.assertEqual((code, found["verdict"], found["schema_version"]), (0, "PASS", "plotarmor.drift-check/v1"))
         (one,) = found["compared"]
