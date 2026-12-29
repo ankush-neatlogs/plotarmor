@@ -10,7 +10,6 @@ from typing import Any
 from .core import CallData, Case, EffectData
 
 SOURCE = "acidbench"
-TRACES = Path("/Users/someone/.t3/scratch/plotarmor-external/acid-bench/traces/data_runs.parquet")
 WRITE_TOOLS = frozenset(
     {
         "cancel_pending_order",
@@ -111,11 +110,12 @@ def _truth(row: dict[str, Any]) -> str:
     return "other"
 
 
-def load(limit: int | None = None) -> Iterator[Case]:
+def load(data: Path, limit: int | None = None) -> Iterator[Case]:
+    """`data` is the file `data_runs.parquet` of the published traces."""
     import pyarrow.parquet as pq  # optional, only for this source
 
     table = pq.read_table(
-        TRACES,
+        data,
         columns=[
             "row_id",
             "scenario_id",

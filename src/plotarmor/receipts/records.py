@@ -16,6 +16,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from itertools import zip_longest
 from typing import Any
 
 from plotarmor.contract import Call, Claim, Effect, Run
@@ -185,23 +186,49 @@ class _Parser:
             self.take("have")
         self.take("successfully")
         if self.take(*self.action.verbs):
-            own, carrier, count = self.object()
+            own, carrier, count, values = self.object()
         elif agent:
             raise self.fail()
         else:
-            own, carrier, count = self.object()
-            if not (self.take("was", "were") or (self.take("has", "have") and self.take("been"))):
+            # "Refund of $40 was issued", or as a line of a list: "Refund of $40 issued".
+            own, carrier, count, values = self.object()
+            if self.at < len(self.tokens) and self.tokens[self.at].low == "of":
+                values.append(self.beside(direct=True))
+            if self.take("has", "have") and not self.take("been"):
                 raise self.fail()
+            self.take("was", "were")
             self.take("successfully")
             if not self.take(*self.action.verbs):
                 raise self.fail()
-        values: list[_Value] = []
         while self.at < len(self.tokens):
+            if own is None and count is None and self.tokens[self.at].text == "(":
+                own = self.bracket()
+                break
             # "for order O-41 for $99" can give the price of the order. "to Jay for $42" cannot.
             values.append(self.beside(direct=all(value.token.kind in ("name", "email") for value in values)))
+        if self.at < len(self.tokens):
+            raise self.fail()
         return _Statement(own, carrier, count, tuple(values))
 
-    def object(self) -> tuple[_Token | None, _Token | None, int | None]:
+    def bracket(self) -> _Token:
+        """ "(refund ID: RF-7)" at the end. It has to say of what the id is."""
+        start = self.at
+        self.at += 1
+        said = []
+        while self.at < len(self.tokens) and w.stem(self.tokens[self.at].low) in self.action.stems:
+            said.append(w.stem(self.tokens[self.at].low))
+            self.at += 1
+        named = bool(self.take(*w.ID_WORDS))
+        if self.at < len(self.tokens) and self.tokens[self.at].text == ":":
+            self.at += 1
+        own = self.value("id", *(("number",) if named else ()))
+        closed = self.at < len(self.tokens) and self.tokens[self.at].text == ")"
+        if own is None or not closed or not said or tuple(said) != self.action.stems[-len(said) :]:
+            raise self.fail(start)
+        self.at += 1
+        return own
+
+    def object(self) -> tuple[_Token | None, _Token | None, int | None, list[_Value]]:
         start = self.at
         self.take(*_DETERMINERS)
         count = None
@@ -216,6 +243,8 @@ class _Parser:
             self.at += 1
             if not 2 <= count <= MAX_RECORDS:
                 raise self.fail(start)
+        # "a $40 refund". Of "two $40 refunds" nobody asks for the amount: a count takes none.
+        price = self.value("money")
         carrier = self.value("name")
         said = []
         while self.at < len(self.tokens) and w.stem(self.tokens[self.at].low) in self.action.stems:
@@ -233,7 +262,7 @@ class _Parser:
         own = self.value("id", "path", "name", *(("number",) if named else ()))
         if (own is None and self.at != before) or (own is not None and count is not None):
             raise self.fail(before)
-        return own, carrier, count
+        return own, carrier, count, [_Value("of", (), price, True)] if price is not None else []
 
     def number(self, wanted: int) -> bool:
         found = self.at < len(self.tokens) and self.tokens[self.at].kind == "number"
@@ -449,7 +478,7 @@ class _Reader:
                     if 2 <= len(value) <= 80 and value[0].isupper() and "@" not in value and value.isprintable():
                         yield value
 
-    def sentence(self, part: Part, before: Part | None, after: Part | None) -> Part:
+    def sentence(self, part: Part, doubted: bool, after: Part | None) -> Part:
         start, end = part.quote.start, part.quote.end
         if end - start > MAX_SENTENCE or part.why == UNREAD_HEADING:
             return part
@@ -471,8 +500,8 @@ class _Reader:
                 raise _NotUnderstood(min(unread, key=len))
             if len(read) > 1:
                 raise _NotUnderstood(f"which of {' and '.join(tool for tool, _ in read)} is meant")
-            if _leans(before, self.message[:start]) or (_runs_on(part) and after is not None and is_open(after)):
-                raise _NotUnderstood("the lines around it")
+            if doubted or (_runs_on(part) and after is not None and is_open(after)):
+                raise _Unshown("A line above or below it has no end that a rule can read, and may take it back.")
             claim = self.claim(*read[0])
         except _NotUnderstood as exc:
             return self.opened(part, f'Nobody understood this part of it: "{exc}".')
@@ -620,11 +649,6 @@ def _runs_on(part: Part) -> bool:
     return not part.quote.text.rstrip("*_`)\"” ").endswith((".", "!", "?"))
 
 
-def _leans(before: Part | None, text: str) -> bool:
-    """An unread line without a full stop above it can be its heading: "Planned"."""
-    return before is not None and is_open(before) and _runs_on(before) and bool(text.strip())
-
-
 def is_open(part: Part) -> bool:
     """Whether text may still hide a claim. That keeps a run from passing, also beside a proven claim."""
     return part.kind is PartKind.UNCLASSIFIED or (
@@ -651,13 +675,14 @@ def read_by_records(
         if rule.high_risk or rule.active_only or any(field.units for field in rule.fields)
     }
     parts: list[Part] = []
-    for i, part in enumerate(reading.parts):
+    doubted = False  # after an unread line without a full stop: it can be a heading, such as "Planned"
+    for part, after in zip_longest(reading.parts, reading.parts[1:]):
         if part.kind is PartKind.UNCLASSIFIED:
-            around = reading.parts[i - 1] if i else None, reading.parts[i + 1] if i + 1 < len(reading.parts) else None
-            found = reader.sentence(part, *around)
+            found = reader.sentence(part, doubted, after)
             if not any(claim.tool in restricted for claim in found.claims):
                 part = found
         parts.append(part)
+        doubted = doubted or (is_open(part) and _runs_on(part))
     if sum(is_open(part) for part in parts) > MAX_RECORDS:
         return reading
     return build(reading.message, rules, parts)

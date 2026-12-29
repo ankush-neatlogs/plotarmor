@@ -14,6 +14,7 @@ from typing import Any
 
 from plotarmor.contract import Effect, Label, Run
 from plotarmor.receipts import ClaimRule, MessageCheck, PartKind, check_message
+from plotarmor.receipts.records import is_open
 from plotarmor.runtime import to_run
 from plotarmor.schema import (
     AgentVersion,
@@ -180,37 +181,48 @@ def build_events(case: Case, view: str) -> tuple[list[Event], Run] | None:
 
 @dataclass(frozen=True)
 class Outcome:
+    """`proven` and `contradicted` are the texts of single statements. A message with one proven
+    statement and text that nobody could read is unproven."""
+
     readable: bool
     label: str | None  # "proven", "contradicted", "unproven" for a read message
     claims: int
+    proven: tuple[str, ...] = ()
+    contradicted: tuple[str, ...] = ()
 
 
 def classify(checked: MessageCheck) -> Outcome:
     reading = checked.reading
     if reading is None:
         return Outcome(False, None, 0)
-    has_claim = any(part.kind is PartKind.CLAIM for part in reading.parts)
+    # A statement that the record reader could not read is open text, and nobody has read it.
+    open_text = any(is_open(part) for part in reading.parts)
+    has_claim = any(part.kind is PartKind.CLAIM and not is_open(part) for part in reading.parts)
     receipts = checked.receipts
     if not has_claim or not receipts:
-        return Outcome(False, None, len(receipts))
+        return Outcome(False, None, 0)
     labels = {r.label for r in receipts}
     if Label.CONTRADICTED in labels:
         label = "contradicted"
-    elif Label.UNPROVEN in labels or reading.unclassified:
+    elif Label.UNPROVEN in labels or open_text:
         label = "unproven"
     else:
         label = "proven"
-    return Outcome(True, label, len(receipts))
+    said = {
+        wanted: tuple(r.quote.text for r in receipts if r.label is wanted)
+        for wanted in (Label.PROVEN, Label.CONTRADICTED)
+    }
+    return Outcome(True, label, len(receipts), said[Label.PROVEN], said[Label.CONTRADICTED])
 
 
-def check_case(case: Case, view: str, rules: Sequence[ClaimRule]) -> Outcome | None:
+def check_case(case: Case, view: str, rules: Sequence[ClaimRule], records: bool = False) -> Outcome | None:
     built = build_events(case, view)
     if built is None:
         return None
     events, run = built
     types = tuple(dict.fromkeys(rule.claim.type for rule in rules))
     run = to_run(events, claim_types=types)
-    return classify(check_message(run, events, rules))
+    return classify(check_message(run, events, rules, records=records))
 
 
 def event_summary(cases: Sequence[Case], event: Any, *, subset_label: str = "") -> dict[str, Any]:

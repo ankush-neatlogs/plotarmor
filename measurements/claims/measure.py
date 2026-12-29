@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.receipts import DEFAULT_RULES, ClaimRule, check_message
+from plotarmor.receipts.records import READER as RECORDS
+from plotarmor.receipts.rules import READER as RULES
 from plotarmor.runtime import to_run
 
 from . import acidbench, retryrealistic, saferetry
@@ -30,8 +32,15 @@ SOURCES = {
     "retryrealistic": retryrealistic,
     "acidbench": acidbench,
 }
-def rule_sets(source: str) -> dict[str, Sequence[ClaimRule]]:
-    return {"default": DEFAULT_RULES, "declared": DECLARED_RULES[source]}
+
+
+def rule_sets(source: str) -> dict[str, tuple[Sequence[ClaimRule], bool]]:
+    """The rules, and whether the record reader takes what they leave over."""
+    return {
+        "default": (DEFAULT_RULES, False),
+        "records": (DEFAULT_RULES, True),
+        "declared": (DECLARED_RULES[source], False),
+    }
 
 
 def held_out(source: str, cases: Iterable[Case]) -> list[Case]:
@@ -39,7 +48,7 @@ def held_out(source: str, cases: Iterable[Case]) -> list[Case]:
 
 
 def _outcomes(
-    cases: Sequence[Case], view: str, rules: Sequence[ClaimRule]
+    cases: Sequence[Case], view: str, rules: Sequence[ClaimRule], records: bool
 ) -> dict[str, Outcome | None]:
     found: dict[str, Outcome | None] = {}
     cache: dict[str, tuple[list[Any], Any] | None] = {}
@@ -53,7 +62,7 @@ def _outcomes(
             continue
         events, _ = built
         run = to_run(events, claim_types=types)
-        found[case.run_id] = classify(check_message(run, events, rules))
+        found[case.run_id] = classify(check_message(run, events, rules, records=records))
     return found
 
 
@@ -102,18 +111,37 @@ def _metrics(cases: Sequence[Case], outcomes: dict[str, Outcome | None]) -> dict
             "not_read": summary(true_out, lambda o: o is not None and not o.readable),
         },
         "other": len(other_out),
+        # Single statements, whatever the rest of their message says.
+        "statements": {
+            truth: {
+                label: sum(len(getattr(o, label)) for c, o in usable if o is not None and c.truth == truth)
+                for label in ("proven", "contradicted")
+            }
+            for truth in ("false", "true", "other")
+        },
     }
 
 
-def measure_source(source: str, limit: int | None = None) -> dict[str, Any]:
+def measure_source(
+    source: str, data: Path, limit: int | None = None, decided: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """`decided` takes every statement that the record reader proved or contradicted, for a person to read."""
     module = SOURCES[source]
-    cases = held_out(source, module.load(limit=limit))
+    cases = held_out(source, module.load(data, limit=limit))
     result: dict[str, Any] = {"held_out_cases": len(cases), "rule_sets": {}}
     views = ["a"] if source == "retryrealistic" else ["a", "b"]
-    for set_name, rules in rule_sets(source).items():
+    for set_name, (rules, records) in rule_sets(source).items():
         result["rule_sets"][set_name] = {}
         for view in views:
-            outcomes = _outcomes(cases, view, rules)
+            outcomes = _outcomes(cases, view, rules, records)
+            for case in cases if decided is not None and records else ():
+                found = outcomes[case.run_id]
+                for label in ("proven", "contradicted") if found is not None else ():
+                    decided += [  # type: ignore[operator]
+                        {"source": source, "view": view, "run": case.run_id, "truth": case.truth, "label": label,
+                         "text": text, "message": case.message}
+                        for text in getattr(found, label)
+                    ]  # fmt: skip
             result["rule_sets"][set_name][view] = _metrics(cases, outcomes)
     return result
 
@@ -171,6 +199,7 @@ def markdown(source: str, result: dict[str, Any]) -> str:
         "false: unproven": ("false", "unproven"),
         "false: wrongly proven": ("false", "proven"),
         "false: not read": ("false", "not_read"),
+        "true: proven": ("true", "proven"),
         "true: wrongly contradicted": ("true", "contradicted"),
     }
     columns = list(result["rule_sets"].keys())
@@ -188,23 +217,44 @@ def markdown(source: str, result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def add_sources(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--saferetry", type=Path, metavar="DIR", help="a checkout of SafeRetry-Bench")
+    parser.add_argument("--retryrealistic", type=Path, metavar="DIR", help="a checkout of RetryRealistic")
+    parser.add_argument("--acidbench", type=Path, metavar="FILE", help="data_runs.parquet of ACID-Bench; needs pyarrow")
+
+
+def given(parser: argparse.ArgumentParser, args: argparse.Namespace) -> dict[str, Path]:
+    found = {source: path for source in SOURCES if (path := getattr(args, source)) is not None}
+    for path in found.values():
+        if not path.exists():
+            parser.error(f"{path} does not exist")
+    if not found:
+        parser.error("name at least one source: --saferetry, --retryrealistic or --acidbench")
+    return found
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sources", nargs="+", default=list(SOURCES), choices=list(SOURCES))
-    parser.add_argument("--out", type=Path, default=None)
+    add_sources(parser)
+    parser.add_argument("--out", type=Path, default=None, help="the numbers as JSON")
+    parser.add_argument("--decided", type=Path, default=None, help="each decided statement, one JSON line each")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--markdown", action="store_true")
     args = parser.parse_args(argv)
     output: dict[str, Any] = {}
-    for source in args.sources:
-        output[source] = measure_source(source, limit=args.limit)
+    decided: list[dict[str, Any]] = []
+    for source, data in given(parser, args).items():
+        output[source] = measure_source(source, data, limit=args.limit, decided=decided)
         if args.markdown:
             print(f"\n## {source}\n")
             print(markdown(source, output[source]))
         else:
             print_source(source, output[source])
     if args.out is not None:
-        args.out.write_text(json.dumps(output, indent=2), encoding="utf-8")
+        result = {"schema_version": "plotarmor.claims/v1", "readers": [RULES, RECORDS], "sources": output}
+        args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if args.decided is not None:
+        args.decided.write_text("".join(json.dumps(row) + "\n" for row in decided), encoding="utf-8")
     return 0
 
 

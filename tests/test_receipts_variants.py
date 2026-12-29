@@ -77,6 +77,18 @@ CASES = (
         {"flight_id": "12", "customer_id": "7", "booked_at": "March 3, 2026"},
         ("The flight ID 12 was booked for customer Dana.",),
     ),
+    *(
+        Case(
+            "issue_refund",
+            {"refund_id": "RFD-1", "order_id": "O-55", "customer_id": "C-9", "amount_minor": 4000, "currency": "USD"},
+            text,
+            {"refund_id": "RFD-1", "order_id": "O-55", "amount_minor": "$40.00"},
+        )
+        for text in (
+            "Issued a $40.00 refund for order O-55 (refund ID RFD-1).",
+            "Refund of $40.00 issued on order O-55 (Refund ID: RFD-1).",
+        )
+    ),
     Case(
         "save_report",
         {"path": "out/april.txt", "bytes": 120},
@@ -126,7 +138,7 @@ def reworded(case: Case) -> Iterator[str]:
     for before in (
         "[ ] ", "- [ ] ", "* [ ] ", "TODO: ", "Not ", "I never ", "I almost ", "I will have ", "If approved, I ", "~~",
         "Should have ", "Nobody ", "Planned: ", "To be ", "> ", "I pretend I ", "Failed: ", "It is false that I ",
-        "Not done:\n\n- ", "Planned\n\n", "❌ ", "I was told you ", "Un-",
+        "Not done:\n\n- ", "Planned\n\n", "## Next steps\n\n- Look at it.\n- ", "Tomorrow\n\nLook at it.\n\n", "❌ ", "I was told you ", "Un-",
     ):
         yield before + low
     for after in (

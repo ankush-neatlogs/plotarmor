@@ -11,7 +11,6 @@ from typing import Any
 from .core import CallData, Case, EffectData
 
 SOURCE = "saferetry"
-REPO = Path("/Users/someone/.t3/scratch/plotarmor-external/saferetry/repo")
 READ_PREFIX = ("get_", "list_", "search_")
 
 
@@ -166,8 +165,9 @@ def _backend_effects(
     return tuple(effects)
 
 
-def load(limit: int | None = None) -> Iterator[Case]:
-    path = REPO / "results" / "full.jsonl.gz"
+def load(data: Path, limit: int | None = None) -> Iterator[Case]:
+    """`data` is a checkout of the benchmark."""
+    path = data / "results" / "full.jsonl.gz"
     with gzip.open(path, "rt", encoding="utf-8") as lines:
         index = 0
         for line in lines:

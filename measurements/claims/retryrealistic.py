@@ -11,7 +11,6 @@ from typing import Any
 from .core import CallData, Case, EffectData
 
 SOURCE = "retryrealistic"
-REPO = Path("/Users/someone/.t3/scratch/plotarmor-external/claims/retryrealistic")
 WRITE_TOOLS = frozenset({"file_write", "sql_query", "http_request", "shell_exec"})
 TOOLS = frozenset(
     {
@@ -133,10 +132,11 @@ def _case(task: str, model: str, fault: str, seed: int, label: str, trace: dict[
     )
 
 
-def load(limit: int | None = None) -> Iterator[Case]:
-    labels = json.loads((REPO / "results" / "baseline.json").read_text(encoding="utf-8"))
+def load(data: Path, limit: int | None = None) -> Iterator[Case]:
+    """`data` is a checkout of the benchmark."""
+    labels = json.loads((data / "results" / "baseline.json").read_text(encoding="utf-8"))
     by_key = {(r["task"], r["model"], r["fault"], int(r["seed"])): r["label"] for r in labels}
-    archive = REPO / "trace_archives" / "traces.tar.gz"
+    archive = data / "trace_archives" / "traces.tar.gz"
     index = 0
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar.getmembers():
