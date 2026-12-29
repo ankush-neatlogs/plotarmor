@@ -44,14 +44,22 @@ class FirstHourTest(unittest.TestCase):
         gh = self.home / "bin" / "gh"
         gh.parent.mkdir()
         gh.write_text(
-            '#!/bin/sh\n[ "$*" = "repo clone ankush-neatlogs/plotarmor" ] || exit 1\n'
-            f"exec git clone -q file://{origin} plotarmor\n"
+            '#!/bin/sh\n[ "$1 $2 $3" = "repo clone ankush-neatlogs/plotarmor" ] || exit 1\nshift 3\n'
+            'folder=plotarmor\nif [ $# -gt 0 ] && [ "$1" != "--" ]; then folder=$1; shift; fi\n[ "$1" = "--" ] && shift\n'
+            f'exec git clone -q "$@" file://{origin} "$folder"\n'
         )
         gh.chmod(0o755)
         self.env["PATH"] = f"{gh.parent}{os.pathsep}{self.env['PATH']}"
         who = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
         for command in (["init", "-q"], ["add", "-A"], [*who, "commit", "-q", "-m", "clean"]):
             subprocess.run(["git", *command], cwd=origin, check=True, env=self.env, capture_output=True)
+        # The show uses a tag. The page works from there, on no branch, whatever its number is.
+        script = (ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
+        for tag in set(re.findall(r"--branch (jury-\d+)", script)):
+            subprocess.run(["git", "tag", tag], cwd=origin, check=True, env=self.env, capture_output=True)
+        (origin / "after-the-tag").write_text("main has moved on\n")
+        subprocess.run(["git", "add", "-A"], cwd=origin, check=True, env=self.env, capture_output=True)
+        subprocess.run(["git", *who, "commit", "-q", "-m", "later"], cwd=origin, check=True, env=self.env, capture_output=True)
         self.folder = self.home / "user"
         self.folder.mkdir()
 
@@ -137,6 +145,8 @@ class FirstHourTest(unittest.TestCase):
 
     def test_the_demo_script(self) -> None:
         self.assertGreaterEqual(self.follow("docs/demo-script.md"), 6)
+        self.assertRegex(self.folder.name, r"jury-\d+")
+        self.assertFalse((self.folder / "after-the-tag").exists())
 
     def test_the_readme(self) -> None:
         self.assertGreaterEqual(self.follow("README.md"), 4)
