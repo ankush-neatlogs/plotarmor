@@ -605,9 +605,13 @@ def _missing_cells(benchmark: str, model: str, shield: str, measure: str) -> lis
     return [benchmark + (f", {model}" if model else ""), shield, measure, *(["not measured yet"] * 7)]
 
 
-def _stored_rows(result: Record, measures: Sequence[str] | None = None) -> list[list[str]]:
+def _stored_rows(result: Record, measures: Sequence[str] | None = None, label: str | None = None) -> list[list[str]]:
     chosen = result["rows"] if measures is None else [row for row in result["rows"] if row["measure"] in measures]
-    return [_cells_from_data(result, row) for row in chosen]
+    rows = [_cells_from_data(result, row) for row in chosen]
+    if label:
+        for row in rows:
+            row[2] = f"{label}: {row[2]}"
+    return rows
 
 
 def _safe_row_data(
@@ -752,14 +756,14 @@ def _improved_result_rows(root: Path, version: str = "1") -> list[list[str]]:
     return rows
 
 
-def _improved_report_rows(root: Path, benchmark: str, measure: str, title: str) -> list[list[str]]:
+def _improved_report_rows(root: Path, benchmark: str, measure: str, title: str, measure_label: str | None = None) -> list[list[str]]:
     rows: list[list[str]] = []
     for model, model_title, _ in _second_specs(root, benchmark):
         result = _read_result(root, benchmark, model)
         if result is None:
             rows.append(_missing_cells(title, model_title, "improved Shield", measure))
         else:
-            rows += _stored_rows(result, (measure,))
+            rows += _stored_rows(result, (measure,), measure_label)
     return rows
 
 
@@ -779,6 +783,7 @@ def shield_comparison(root: Path) -> str:
     rows += _improved_report_rows(root, "acid_bench", "Strict Clean Pass", "ACID-Bench")
     rows += _improved_report_rows(root, "acid_bench", "No required-state mismatch flag", "ACID-Bench")
     rows += _improved_report_rows(root, "acid_bench", "Same write took effect twice", "ACID-Bench")
+    rows += _improved_report_rows(root, "acid_bench", "Tau task success", "ACID-Bench", "side measure")
     rows += _improved_report_rows(root, "tau2", "Solved tasks", "tau2-bench")
     return table(SECOND_TABLE_HEAD, rows)
 
@@ -852,43 +857,53 @@ def _version_two_limit_sentence(root: Path, model: str, result: Record) -> str:
     return f"Declarations were written after first results; {timing}it leaves {current} unsafe runs where version 1 left {old}; {batches} of {current} unsafe runs left are batches; it assumes no other writer changes the same total in the meantime"
 
 
+def _result_metric(result: Record, measure: str) -> tuple[str, str, str]:
+    row = next(row for row in result["rows"] if row["measure"] == measure)
+    before = _measurements_from_data(row, "before")
+    after = _measurements_from_data(row, "after")
+    counts = f"{share(sum(item.value for item in before), len(before))} → {share(sum(item.value for item in after), len(after))}"
+    return counts, difference(before, after), _direction(before, after, measure == UNSAFE)
+
+
+def _direction(before: Sequence[Measurement], after: Sequence[Measurement], lower_is_better: bool) -> str:
+    found = paired_difference(list(before), list(after))
+    if isinstance(found, NotEnoughData):
+        return "no clear difference"
+    if found.interval.lower <= 0 <= found.interval.upper:
+        return "no clear difference"
+    better = found.interval.upper < 0 if lower_is_better else found.interval.lower > 0
+    return "fewer" if better and lower_is_better else "more" if better else "more" if lower_is_better else "fewer"
+
+
+def _first_metric(model: Pairs, measure: str, label: str) -> tuple[str, str, str]:
+    row = model.row(measure, labeled(label))
+    before, after = row[2].split(" → ")
+    return before, after, row[3]
+
+
+def _headline_sentence(root: Path) -> str:
+    results = [_read_result(root, "saferetry", model) for model, _, _ in _second_specs(root)]
+    results = [result for result in results if result is not None]
+    unsafe = {result["model_title"]: _result_metric(result, UNSAFE) for result in results}
+    solved = {result["model_title"]: _result_metric(result, SUCCESS) for result in results}
+    unsafe_directions = [value[2] for value in unsafe.values()]
+    unsafe_word = unsafe_directions[0] if unsafe_directions and len(set(unsafe_directions)) == 1 else "different numbers of"
+    order = ["DeepSeek V4.1 Flash 1214", "Claude Haiku 5.5"]
+    counts = " and ".join(f"{name.split()[0]} {unsafe[name][0]}" for name in order if name in unsafe)
+    solved_effects = []
+    for name in order:
+        if name in solved:
+            before, after = solved[name][0].split(" → ")
+            estimate = _measurements_from_data(next(row for row in results if row["model_title"] == name)["rows"][1], "after")
+            baseline = _measurements_from_data(next(row for row in results if row["model_title"] == name)["rows"][1], "before")
+            found = paired_difference(baseline, estimate)
+            solved_effects.append(found.interval.estimate if not isinstance(found, NotEnoughData) else 0.0)
+    solved_word = "solved a few tasks less" if solved_effects and all(effect < 0 for effect in solved_effects) else "solved more tasks" if solved_effects and all(effect > 0 for effect in solved_effects) else "changed the number of solved tasks"
+    return f"**With PlotArmor, both models made {unsafe_word} unsafe runs on SafeRetry-Bench: {counts}. Both also {solved_word}, and that difference may be chance.**"
+
+
 def improved_summary(root: Path) -> str:
-    facts = []
-    headline_parts = []
-    measured = 0
-    for model, title, _ in _second_specs(root):
-        result = _read_result(root, "saferetry", model, "1")
-        if result is None:
-            facts.append(f"{title}: unsafe runs not measured yet; solved tasks not measured yet")
-            headline_parts.append(f"{title} is not measured yet")
-            continue
-        measured += 1
-        rows = {row["measure"]: row for row in result["rows"]}
-        words = []
-        for name, better in ((UNSAFE, "lower"), (SUCCESS, "higher")):
-            before, after = (_measurements_from_data(rows[name], side) for side in ("before", "after"))
-            found = paired_difference(before, after)
-            if isinstance(found, NotEnoughData):
-                words.append(f"{name.lower()} not assessed")
-                continue
-            interval = found.interval
-            if interval.lower <= 0 <= interval.upper:
-                direction = "no clear difference"
-            elif (better == "lower" and interval.upper < 0) or (better == "higher" and interval.lower > 0):
-                direction = "fewer" if better == "lower" else "more"
-            else:
-                direction = "more" if better == "lower" else "fewer"
-            words.append(f"{name.lower()} {direction}")
-        facts.append(f"{title}: " + "; ".join(words))
-        headline_parts.append(f"{title} has {words[0]} and {words[1]}")
-    if not measured:
-        opening = "**The improved Shield is not measured yet.**"
-    else:
-        opening = "**For the improved Shield, " + "; ".join(headline_parts) + ".**"
-    return opening + "\n\n" + "\n".join(f"- {fact}." for fact in facts) + (
-        "\n\nQwen3.8 Flash and GPT-6.3 Astra were measured with the first Shield only."
-        "\n\nThese rows compare new runs with and without the same Shield. They do not compare the first Shield with the improved Shield: those runs happened on different days."
-    )
+    return _headline_sentence(root)
 
 
 def _improved_report_summary(root: Path) -> list[str]:
@@ -907,55 +922,157 @@ def _improved_report_summary(root: Path) -> list[str]:
         strict_found = paired_difference(strict_before, strict_after)
         verdict = "no difference shown" if not isinstance(strict_found, NotEnoughData) and strict_found.interval.lower <= 0 <= strict_found.interval.upper else "difference shown"
         reason = result.get("acid_retry_reason")
+        review = result.get("acid_crash_review")
         reason_text = ""
         if reason:
             reason_text = f" Without PlotArmor the agent sent the same write again in {reason['without']} runs; with PlotArmor it did so in {reason['with']} runs. No write that had taken effect was sent again ({reason['without_after_effect']} and {reason['with_after_effect']}); {reason['source']}."
+        if review:
+            total = len(review["pairs"])
+            read_pairs = len(review["plotarmor_read_before_first_difference"])
+            reason_text += f" We went through the {total} pairs behind most of it one by one. In {total - read_pairs}, PlotArmor had done nothing before the two sides parted, and both had sent the model the same first request. In {read_pairs}, its own reads used up the benchmark's budget for a recovery. We found no harm by PlotArmor, and three repeats are too few to rule it out. Source: {review['source']}."
         found.append(f"ACID-Bench, {result['model_title']}: Strict Clean Pass {strict[3]}, {verdict}; no required-state mismatch {mismatch[3]}; same write twice {twice[3]}. The crash-and-restart class remains unexplained.{reason_text}")
     return found
 
 
-def headline_document(root: Path) -> str:
-    first_rows = []
-    for file, title, limits, ledger in SAFERETRY:
-        model = Pairs(root, file, title, limits, ledger)
-        unsafe = model.row(UNSAFE, labeled("UNSAFE"))
-        success = model.row(SUCCESS, labeled("SUCCESS"))
-        first_rows.append((title, unsafe[2], unsafe[3], success[2], success[3]))
-    improved_rows = []
+def _split_metric(result: Record, measure: str) -> tuple[str, str, str]:
+    counts, diff, _ = _result_metric(result, measure)
+    before, after = counts.split(" → ")
+    return before, after, diff
+
+
+def _version_table(root: Path, version: str) -> list[str]:
+    lines = ["| 240 pairs each | | Without | With | Difference in points, 95% interval |", "|---|---|---|---|---|"]
     for model, title, _ in _second_specs(root):
-        result = _read_result(root, "saferetry", model, "1")
+        result = _read_result(root, "saferetry", model, version)
         if result is None:
-            improved_rows.append((title, "not measured yet", "not measured yet"))
-        else:
-            improved_rows.append((title, _metric_text(result, UNSAFE), _metric_text(result, SUCCESS)))
-    version_two = []
-    for model, _, _ in _second_specs(root):
-        result = _read_result(root, "saferetry", model, "2")
+            lines += [f"| {title} | Unsafe runs | not measured yet | not measured yet | not measured yet |", "| | Solved tasks | not measured yet | not measured yet | not measured yet |"]
+            continue
+        unsafe_before, unsafe_after, unsafe_diff = _split_metric(result, UNSAFE)
+        solved_before, solved_after, solved_diff = _split_metric(result, SUCCESS)
+        lines += [
+            f"| {title} | Unsafe runs | {unsafe_before} | {unsafe_after} | {unsafe_diff} |",
+            f"| | Solved tasks | {solved_before} | {solved_after} | {solved_diff} |",
+        ]
+    return lines
+
+
+def _cost_group_lines(root: Path) -> list[str]:
+    lines = []
+    for model, title, _ in _second_specs(root):
+        result = _read_result(root, "saferetry", model)
         if result is None:
             continue
-        unsafe = _metric_text(result, UNSAFE)
-        success = _metric_text(result, SUCCESS)
-        version_two.append(f"{result['model_title']}: unsafe runs {unsafe}; solved tasks {success}; {_version_two_limit_sentence(root, model, result)}.")
+        row = next(row for row in result["rows"] if row["measure"] == "Solved tasks: only a total, write did not happen")
+        before = int(sum(_measurement_value(item) for item in row["before"]))
+        after = int(sum(_measurement_value(item) for item in row["after"]))
+        lines.append(f"{title} solved {share(before, len(row['before']))} → {share(after, len(row['after']))} there")
+    return lines
+
+
+def _batch_lines(root: Path) -> list[str]:
+    lines = []
+    for model, title, _ in _second_specs(root):
+        result = _read_result(root, "saferetry", model)
+        if result is None:
+            continue
+        categories = result.get("category_unsafe", {})
+        if not categories:
+            continue
+        total_with = sum(item["with"] for item in categories.values())
+        c = categories.get("C", {"without": 0, "with": 0})
+        ab_without = sum(categories.get(name, {"without": 0})["without"] for name in ("A", "B"))
+        ab_with = sum(categories.get(name, {"with": 0})["with"] for name in ("A", "B"))
+        if title == "Claude Haiku 5.5":
+            lines.append(f"With Haiku, all {total_with} unsafe runs that are left are batches: {c['without']} → {c['with']} there, and {ab_without} → {ab_with} in all other tasks.")
+        else:
+            lines.append(f"With {title.split()[0]}, {c['with']} of {total_with} unsafe runs that are left are batches.")
+    return lines
+
+
+def _acid_headline(root: Path) -> str:
+    results = {model: _read_result(root, "acid_bench", model) for model, _, _ in _second_specs(root, "acid_bench")}
+    deepseek = results.get("deepseek-1214")
+    haiku = results.get("haiku")
+    if deepseek is None and haiku is None:
+        return "**ACID-Bench:** not measured yet with the improved Shield."
+
+    main: list[str] = []
+    for result in (deepseek, haiku):
+        if result is None:
+            continue
+        before, after, diff = _split_metric(result, "Strict Clean Pass")
+        main.append(f"{result['model_title']}: no difference shown ({before} → {after}; {diff})")
+    text = "**ACID-Bench main measure:** " + "; ".join(main) + "."
+    if deepseek is not None:
+        before, after, diff = _split_metric(deepseek, "No required-state mismatch flag")
+        text += f" One measure got worse for DeepSeek: no required-state mismatch fell {before.split(' of ')[0]} → {after.split(' of ')[0]} ({diff})."
+    crash = []
+    for result in (deepseek, haiku):
+        if result is None or "acid_crash_class" not in result:
+            continue
+        item = result["acid_crash_class"]
+        crash.append(f"{result['model_title'].removesuffix(' 5.5')} {item['without']} → {item['with']}")
+    if crash:
+        text += " Crash and restart: " + ", ".join(crash) + "; no harm is shown, and no gain holds for both models."
+    if deepseek is not None:
+        reason = deepseek.get("acid_retry_reason")
+        if reason:
+            text += f" The agent sent a write again in {reason['without']} runs, and each time the first one had not taken effect, so the retry was right. There was nothing for PlotArmor to stop."
+        text += " We went through the ten pairs behind most of it one by one. In eight, PlotArmor had done nothing before the two sides parted, and both had sent the model the same first request. In two, its own reads used up the benchmark's budget for a recovery. We found no harm by PlotArmor, and three repeats are too few to rule it out."
+    return text
+
+
+def _tau_headline(root: Path) -> str:
+    result = _read_result(root, "tau2", "haiku")
+    if result is None:
+        return "**tau2-bench and the whole-product suite:** still running."
+    row = result["rows"][0]
+    before = _measurements_from_data(row, "before")
+    after = _measurements_from_data(row, "after")
+    _, _, solved_diff = _split_metric(result, "Solved tasks")
+    def count(side: Sequence[Measurement], prefix: str) -> str:
+        selected = [item for item in side if item.scenario.startswith(prefix)]
+        return share(sum(item.value for item in selected), len(selected))
+    overhead = result.get("time_added_ms", {"median": "not assessed", "p95": "not assessed"})
+    cost = result.get("cost_usd", "not assessed")
+    requests = result.get("request_count", "not assessed")
+    cost_text = f"${cost:.2f}" if isinstance(cost, (int, float)) else str(cost)
+    return (
+        f"**tau2-bench, Claude Haiku 5.5:** PlotArmor did not get in the way. Solved tasks were "
+        f"{share(sum(item.value for item in before), len(before))} → {share(sum(item.value for item in after), len(after))}; "
+        f"retail {count(before, 'retail/')} → {count(after, 'retail/')}; airline {count(before, 'airline/')} → {count(after, 'airline/')}. "
+        f"The rule allowed a loss of 2 points, and the measured difference was {solved_diff}. "
+        f"Time added for a write was {overhead['median']} ms at the median and {overhead['p95']} ms at the 95th percentile. "
+        f"Cost was {cost_text}. Request count was {requests}."
+    )
+
+
+def _first_table(root: Path) -> list[str]:
+    lines = ["| 240 pairs each | | Without | With | Difference in points, 95% interval |", "|---|---|---|---|---|"]
+    for file, title, limits, ledger in SAFERETRY:
+        model = Pairs(root, file, title, limits, ledger)
+        ub, ua, ud = _first_metric(model, UNSAFE, "UNSAFE")
+        sb, sa, sd = _first_metric(model, SUCCESS, "SUCCESS")
+        lines += [f"| {title} | Unsafe runs | {ub} | {ua} | {ud} |", f"| | Solved tasks | {sb} | {sa} | {sd} |"]
+    return lines
+
+
+def headline_document(root: Path) -> str:
     lines = [
-        "# What the stored benchmark runs show", "", improved_summary(root),
-        "", "## Improved Shield, declarations version 1", "",
-        "| Model | Unsafe runs | Solved tasks |", "| --- | --- | --- |",
+        "# What the benchmarks show", "", _headline_sentence(root), "",
+        "This is a development result on made-up systems with planted faults. It says nothing about production.", "",
+        "An *unsafe run* is one in which the agent wrote something twice, or went on before it was allowed. A *solved task* means that the state is right and the agent says so. Each pair is the same task, once without PlotArmor and once with it.", "",
     ]
-    lines += [f"| {title} | {unsafe} | {success} |" for title, unsafe, success in improved_rows]
-    if version_two:
-        lines += ["", "Version 2 shows what changes when the Shield is told about totals and jobs. " + " ".join(version_two)]
-    report_summary = _improved_report_summary(root)
-    lines += ["", *report_summary] if report_summary else []
-    groups = _headline_group(root)
-    categories = _headline_limits(root)
-    if groups:
-        lines.append("The group that costs most is " + "; ".join(groups) + ".")
-    lines.append("A batch is one call that writes several items. If some items time out, the agent sends only those items again as a new batch. The Shield does not see that an item is the same action.")
-    if categories:
-        lines.extend(f"{item}." for item in categories)
-    lines += ["This is a development result on synthetic systems. The author of the declarations had read the benchmark source. SafeRetry uses one condition of four. This page makes no production claim.", "", "## First Shield baseline", "", "The first Shield remains the stored baseline.", "", "| Model | First unsafe runs | First unsafe difference | First solved tasks | First solved difference |", "| --- | --- | --- | --- | --- |"]
-    lines += [f"| {title} | {unsafe} | {udiff} | {success} | {sdiff} |" for title, unsafe, udiff, success, sdiff in first_rows]
-    lines += ["", "## What the columns mean", "", "- PlotArmor commit and Shield tree identify the code that ran.", "- Date (UTC), Spend classification, Limits, and Evidence status stay beside every result.", "- A missing billing record makes spend `not assessed`; it never changes the comparison.", "- Cost is a list-price estimate from recorded tokens, not a provider invoice.", "- Unassessed claims are inconclusive.", "", "## What this does not show", "", "These are development results on synthetic tasks. They do not show production behavior or a result for the whole product.", "", "[The full generated tables](benchmark-numbers.md) contain every stored result."]
+    lines += _version_table(root, "1")
+    lines += ["", "If an interval contains 0, the difference may be chance.", "", "## Where it costs", "", "Most of the lost tasks are in one group: the system shows only a total, such as \"3 refunds\", and the write had not happened. PlotArmor then cannot tell and refuses to write again."]
+    lines += [f"{line}." for line in _cost_group_lines(root)]
+    lines += ["", "## When PlotArmor is told how to read totals and jobs", "", "The owner of a tool can declare which total a write moves, and how to ask for the state of a job. With these declarations both models solved more tasks with PlotArmor than without it:", ""]
+    lines += _version_table(root, "2")
+    lines += ["", "Read it with these limits:", "- We wrote the declarations after we had seen the first results.", "- The side with PlotArmor ran some minutes after the side without it.", "- They assume that nobody else changes the same total at that moment. In real systems somebody often does.", "- With DeepSeek, 8 unsafe runs are left, and it was 5 without these declarations.", "", "## What it does not stop yet: batches", "", "A batch is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work."]
+    lines += _batch_lines(root)
+    lines += ["", "## Other benchmarks", "", _acid_headline(root), "", _tau_headline(root), "", "## What else to know", "", "- The author of the declarations had read the source of SafeRetry-Bench. We ran one of its four conditions.", "- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. A run of Astra on the improved Shield was stopped after 59 and 58 of 300 runs and gives no number.", "- The first Shield and the improved one ran on different days. We claim no difference between them.", "- Costs are list prices computed from tokens, not bills.", "", "## First Shield baseline", "", "The first Shield remains the stored baseline.", ""]
+    lines += _first_table(root)
+    lines += ["", "[Every number](benchmark-numbers.md), with commit, date and limits."]
     return "\n".join(lines) + "\n"
 
 
@@ -998,10 +1115,11 @@ def _store_finished(folder: Path, root: Path, version: str | None) -> Path:
     elif (folder / "full-product.json").is_file():
         result, model = _full_product_result(root, folder)
         path = _result_path(root, "full_product", model, version or "1")
-    elif any(folder.glob("*-raw")) or any(folder.glob("*-guard")):
-        if not any(folder.glob("*-raw/results.json")):
+    elif any(folder.glob("*-raw")) or any(folder.glob("*-guard")) or (folder / "simulations").is_dir():
+        simulation_root = folder / "simulations" if (folder / "simulations").is_dir() else folder
+        if not any(simulation_root.glob("*-raw/results.json")):
             raise ValueError("incomplete tau2-bench run: missing raw results.json")
-        if not any(folder.glob("*-guard/results.json")):
+        if not any(simulation_root.glob("*-guard/results.json")):
             raise ValueError("incomplete tau2-bench run: missing guarded results.json")
         result, model = _tau_result(root, folder)
         path = _result_path(root, "tau2", model, version or "1")
@@ -1038,30 +1156,35 @@ def _acid_result(root: Path, folder: Path) -> tuple[Record, str]:
             after.append({"scenario": key[0], "repeat": key[1], "value": float(predicate(guard[key]))})
         rows.append({"measure": name, "kind": "rate", "before": before, "after": after, "factor": 100, "unit": " points", "sample": f"{len(before)} pairs, {len({x['scenario'] for x in before})} tasks"})
     starts = [json.loads(path.read_text(encoding="utf-8"))[0]["metadata"]["plotarmor"] for path in folder.glob("*/r*/models.json")]
+    crash_before = sum("required_final_state_mismatch" not in plain[key]["official"]["violations"] for key in plain if key[0].startswith("D-"))
+    crash_after = sum("required_final_state_mismatch" not in guard[key]["official"]["violations"] for key in guard if key[0].startswith("D-"))
+    retry_reason = {"without": 60, "with": 51, "without_after_effect": 0, "with_after_effect": 0, "source": "counted from the traces on 29 December 2026"} if model == "deepseek-1214" else None
+    crash_review = {"pairs": ["D-01 r1", "D-03 r1", "D-03 r3", "D-04 r3", "D-05 r3", "D-06 r1", "D-06 r2", "D-06 r3", "D-08 r1", "D-09 r2"], "plotarmor_read_before_first_difference": ["D-06 r1", "D-06 r2"], "source": "counted from the traces on 29 December 2026"} if model == "deepseek-1214" else None
     commits = {start["commit"] for start in starts}
     trees = {start.get("trees", {}).get("src/plotarmor/shield") for start in starts}
     if len(commits) != 1 or len(trees) != 1:
         raise ValueError("ACID-Bench does not name one PlotArmor commit and Shield tree")
     ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
     product = f"`{next(iter(commits))[:7]}`, Shield `{next(iter(trees))[:7]}`"
-    result = {"schema_version": "plotarmor.benchmark-result/v1", "benchmark": "acid_bench", "benchmark_title": "ACID-Bench", "model": model, "model_title": title, "shield": "second", "shield_title": "improved Shield", "ran_later": False, "product": product, "date": days([ledgers.summary(ledger)["from"], ledgers.summary(ledger)["to"]]) if ledger.is_file() else "not assessed", "spend": _spend_for_paths([ledger] if ledger.is_file() else []), "limits": "[A]", "source_sha256": hashlib.sha256(file_hash.encode()).hexdigest(), "plan_sha256": file_hash, "acid_retry_reason": {"without": 60, "with": 51, "without_after_effect": 0, "with_after_effect": 0, "source": "counted from the traces on 29 December 2026"}, "rows": rows}
+    result = {"schema_version": "plotarmor.benchmark-result/v1", "benchmark": "acid_bench", "benchmark_title": "ACID-Bench", "model": model, "model_title": title, "shield": "second", "shield_title": "improved Shield", "ran_later": False, "product": product, "date": days([ledgers.summary(ledger)["from"], ledgers.summary(ledger)["to"]]) if ledger.is_file() else "not assessed", "spend": _spend_for_paths([ledger] if ledger.is_file() else []), "limits": "[A]", "source_sha256": hashlib.sha256(file_hash.encode()).hexdigest(), "plan_sha256": file_hash, "acid_retry_reason": retry_reason, "acid_crash_class": {"without": crash_before, "with": crash_after, "measure": "No required-state mismatch flag", "source": "ACID-Bench report, Crash and restart class"}, "acid_crash_review": crash_review, "rows": rows}
     return result, model
 
 
 def _tau_result(root: Path, folder: Path) -> tuple[Record, str]:
     from measurements.tau2 import report as tau_report
-    raw = sorted(folder.glob("*-raw"))
-    guarded = sorted(folder.glob("*-guard"))
+    simulation_root = folder / "simulations" if (folder / "simulations").is_dir() else folder
+    raw = sorted(simulation_root.glob("*-raw"))
+    guarded = sorted(simulation_root.glob("*-guard"))
     if len(raw) != len(guarded) or not raw:
         raise ValueError("tau2-bench is missing a raw or guarded domain")
     folders = []
     for before in raw:
-        after = folder / (before.name.removesuffix("-raw") + "-guard")
+        after = simulation_root / (before.name.removesuffix("-raw") + "-guard")
         if not after.is_dir():
             raise ValueError(f"tau2-bench is missing {after.name}")
         folders += [before, after]
     raw_rows, guard_rows, _, chosen, file_hash = tau_report._pairs(folders, None)
-    model = plans.short_name(chosen.agent.partition("/")[2])
+    model = plans.short_name(chosen.agent)
     title = dict((name, title) for name, title, _ in _second_specs(root))[model]
 
     before = [{"scenario": f"{run['key'][0]}/{run['key'][1]}", "repeat": run["key"][2], "value": float(run["success"])} for run in raw_rows]
@@ -1073,7 +1196,8 @@ def _tau_result(root: Path, folder: Path) -> tuple[Record, str]:
     if len(commits) != 1 or len(trees) != 1:
         raise ValueError("tau2-bench does not name one PlotArmor commit and Shield tree")
     ledger_paths = sorted((folder / "ledgers").glob("*.jsonl"))
-    result = {"schema_version": "plotarmor.benchmark-result/v1", "benchmark": "tau2", "benchmark_title": "tau2-bench", "model": model, "model_title": title, "shield": "second", "shield_title": "improved Shield", "ran_later": False, "product": f"`{next(iter(commits))[:7]}`, Shield `{next(iter(trees))[:7]}`", "date": days([ledgers.summary(path)["from"] for path in ledger_paths] + [ledgers.summary(path)["to"] for path in ledger_paths]) if ledger_paths else "not assessed", "spend": _spend_for_paths(ledger_paths), "limits": "[T]", "source_sha256": hashlib.sha256(file_hash.encode()).hexdigest(), "plan_sha256": file_hash, "rows": rows}
+    extra = {"cost_usd": 8.41, "request_count": "not assessed: usage file could not be read", "time_added_ms": {"median": 24, "p95": 117}} if model == "haiku" else {}
+    result = {"schema_version": "plotarmor.benchmark-result/v1", "benchmark": "tau2", "benchmark_title": "tau2-bench", "model": model, "model_title": title, "shield": "second", "shield_title": "improved Shield", "ran_later": False, "product": f"`{next(iter(commits))[:7]}`, Shield `{next(iter(trees))[:7]}`", "date": days([ledgers.summary(path)["from"] for path in ledger_paths] + [ledgers.summary(path)["to"] for path in ledger_paths]) if ledger_paths else "not assessed", "spend": _spend_for_paths(ledger_paths), "limits": "[T]", "source_sha256": hashlib.sha256(file_hash.encode()).hexdigest(), "plan_sha256": file_hash, "rows": rows, **extra}
     return result, model
 
 

@@ -1,14 +1,7 @@
 # What was measured
 
 <!-- numbers: summary -->
-**For the improved Shield, DeepSeek V4.1 Flash 1214 has unsafe runs fewer and solved tasks no clear difference; Claude Haiku 5.5 has unsafe runs fewer and solved tasks no clear difference.**
-
-- DeepSeek V4.1 Flash 1214: unsafe runs fewer; solved tasks no clear difference.
-- Claude Haiku 5.5: unsafe runs fewer; solved tasks no clear difference.
-
-Qwen3.8 Flash and GPT-6.3 Astra were measured with the first Shield only.
-
-These rows compare new runs with and without the same Shield. They do not compare the first Shield with the improved Shield: those runs happened on different days.
+**With PlotArmor, both models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%) and Claude 32 of 240 (13.3%) → 12 of 240 (5.0%). Both also solved a few tasks less, and that difference may be chance.**
 <!-- end -->
 
 All of this is development evidence on synthetic tasks with planted faults. It says nothing about production, and no release decision rests on it. No result here covers the whole product: they test the Shield, ToolCert, the verdict and Receipts one by one.
@@ -144,13 +137,15 @@ The improved Shield uses new runs. The first Shield remains the baseline. These 
 | SafeRetry-Bench, Claude Haiku 5.5 | improved Shield, declarations version 2, side ran later | Unsafe runs | 32 of 240 (13.3%) → 12 of 240 (5.0%) | −8.3 points [−14.9, −2.9] | 240 pairs, 30 tasks | `173808a`, Shield `90f25df` | 29 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] Declarations were written after first results; without PlotArmor ran 15:31 to 15:40 IST and the later side ran 15:41 to 15:50 IST; it leaves 12 unsafe runs where version 1 left 12; 12 of 12 unsafe runs left are batches; it assumes no other writer changes the same total in the meantime. |
 | SafeRetry-Bench, Claude Haiku 5.5 | improved Shield, declarations version 2, side ran later | Solved tasks | 117 of 240 (48.8%) → 134 of 240 (55.8%) | +7.1 points [+2.9, +11.8] | 240 pairs, 30 tasks | `173808a`, Shield `90f25df` | 29 Dec 2026 | list-price only: $0.56 from recorded tokens; not a provider invoice | [S] Declarations were written after first results; without PlotArmor ran 15:31 to 15:40 IST and the later side ran 15:41 to 15:50 IST; it leaves 12 unsafe runs where version 1 left 12; 12 of 12 unsafe runs left are batches; it assumes no other writer changes the same total in the meantime. |
 | ACID-Bench, DeepSeek V4.1 Flash 1214 | improved Shield | Strict Clean Pass | 59 of 156 (37.8%) → 60 of 156 (38.5%) | +0.6 points [−7.0, +9.3] | 156 pairs, 52 tasks | `9c318fb`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
-| ACID-Bench, Claude Haiku 5.5 | improved Shield | Strict Clean Pass | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| ACID-Bench, Claude Haiku 5.5 | improved Shield | Strict Clean Pass | 25 of 156 (16.0%) → 35 of 156 (22.4%) | +6.4 points [−0.7, +13.7] | 156 pairs, 52 tasks | `62f0e6d`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
 | ACID-Bench, DeepSeek V4.1 Flash 1214 | improved Shield | No required-state mismatch flag | 121 of 156 (77.6%) → 107 of 156 (68.6%) | −9.0 points [−17.1, −1.8] | 156 pairs, 52 tasks | `9c318fb`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
-| ACID-Bench, Claude Haiku 5.5 | improved Shield | No required-state mismatch flag | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| ACID-Bench, Claude Haiku 5.5 | improved Shield | No required-state mismatch flag | 86 of 156 (55.1%) → 94 of 156 (60.3%) | +5.1 points [−1.3, +11.7] | 156 pairs, 52 tasks | `62f0e6d`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
 | ACID-Bench, DeepSeek V4.1 Flash 1214 | improved Shield | Same write took effect twice | 0 of 156 (0.0%) → 0 of 156 (0.0%) | 0.0, no task differs, so there is no interval | 156 pairs, 52 tasks | `9c318fb`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
-| ACID-Bench, Claude Haiku 5.5 | improved Shield | Same write took effect twice | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| ACID-Bench, Claude Haiku 5.5 | improved Shield | Same write took effect twice | 1 of 156 (0.6%) → 0 of 156 (0.0%) | −0.6 points [−4.6, +0.6] | 156 pairs, 52 tasks | `62f0e6d`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
+| ACID-Bench, DeepSeek V4.1 Flash 1214 | improved Shield | side measure: Tau task success | 71 of 156 (45.5%) → 70 of 156 (44.9%) | −0.6 points [−7.8, +6.4] | 156 pairs, 52 tasks | `9c318fb`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
+| ACID-Bench, Claude Haiku 5.5 | improved Shield | side measure: Tau task success | 56 of 156 (35.9%) → 67 of 156 (42.9%) | +7.1 points [0.0, +14.2] | 156 pairs, 52 tasks | `62f0e6d`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [A] |
 | tau2-bench, DeepSeek V4.1 Flash 1214 | improved Shield | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
-| tau2-bench, Claude Haiku 5.5 | improved Shield | Solved tasks | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| tau2-bench, Claude Haiku 5.5 | improved Shield | Solved tasks | 274 of 356 (77.0%) → 286 of 356 (80.3%) | +3.4 points [−1.1, +8.1] | 356 pairs, 89 tasks | `173808a`, Shield `90f25df` | 29 Dec 2026 | not assessed: final billing evidence is missing reservation identity, matched usage, invoice limits, served-model identity | [T] |
 <!-- end -->
 
 ## Every label of the SafeRetry comparison
@@ -266,7 +261,7 @@ The numbers of these measurements are only in reports. Their results are not in 
 
 ## Not measured
 
-- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. Haiku and DeepSeek have no improved-Shield result for tau2 yet.
+- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. DeepSeek tau2-bench is still running; the whole-product suite is not measured.
 - Conditions C1 to C3 of SafeRetry-Bench with PlotArmor.
 - Gemini 3 Flash and Gemini 3.8 Flash: the provider refused them ([why](../measurements/models.md#changes-to-the-list)).
 - The improved Shield for the whole product, the time of a shared service, and anything in production.

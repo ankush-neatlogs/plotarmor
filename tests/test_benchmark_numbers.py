@@ -66,14 +66,15 @@ class HeadlineTest(unittest.TestCase):
             for measure, label in ((numbers.UNSAFE, "UNSAFE"), (numbers.SUCCESS, "SUCCESS")):
                 row = model.row(measure, numbers.labeled(label))
                 with self.subTest(model=model.name, measure=measure):
-                    self.assertIn(f"| {row[2]} | {row[3]} |", self.page)
+                    before, after = row[2].split(" → ")
+                    self.assertIn(before, self.page)
+                    self.assertIn(after, self.page)
+                    self.assertIn(row[3], self.page)
 
-    def test_headline_has_evidence_labels(self) -> None:
-        for label in ("PlotArmor commit", "Shield tree", "Date (UTC)", "Spend classification", "Limits", "Evidence status"):
-            with self.subTest(label=label):
-                self.assertIn(label, self.page)
-        self.assertIn("Cost is a list-price estimate", self.page)
-        self.assertIn("Unassessed claims are inconclusive", self.page)
+    def test_headline_has_generated_evidence_and_no_column_legend(self) -> None:
+        self.assertIn("Costs are list prices computed from tokens, not bills.", self.page)
+        self.assertNotIn("What the columns mean", self.page)
+        self.assertNotIn("Evidence status", self.page)
 
     def test_demo_script_counts_match_first_shield_source(self) -> None:
         page = (ROOT / "docs/demo-script.md").read_text(encoding="utf-8")
@@ -97,10 +98,21 @@ class HeadlineTest(unittest.TestCase):
 
     def test_headline_has_released_rows_and_acid_reason(self) -> None:
         page = (ROOT / "docs/headline.md").read_text(encoding="utf-8")
-        self.assertIn("25 of 240 (10.4%) → 5 of 240 (2.1%)", page)
-        self.assertIn("141 of 240 (58.8%) → 156 of 240 (65.0%)", page)
-        self.assertIn("same write twice 0 of 156 (0.0%) → 0 of 156 (0.0%)", page)
-        self.assertIn("same write again in 60 runs", page)
+        self.assertIn("25 of 240 (10.4%)", page)
+        self.assertIn("5 of 240 (2.1%)", page)
+        self.assertIn("141 of 240 (58.8%)", page)
+        self.assertIn("156 of 240 (65.0%)", page)
+        self.assertIn("We went through the ten pairs behind most of it one by one.", page)
+        self.assertIn("In eight, PlotArmor had done nothing", page)
+        self.assertIn("In two, its own reads used up", page)
+        self.assertIn("We found no harm by PlotArmor, and three repeats are too few to rule it out.", page)
+        self.assertIn("Claude Haiku 5.5: no difference shown", page)
+        self.assertIn("Crash and restart: DeepSeek V4.1 Flash 1214 26 → 17, Claude Haiku 19 → 20", page)
+        self.assertIn("PlotArmor did not get in the way", page)
+        self.assertIn("Cost was $8.41", page)
+        self.assertIn("Request count was not assessed", page)
+        self.assertNotIn("Tau task success", page)
+        self.assertLess(page.index("three repeats are too few"), page.index("**tau2-bench"))
         for model, count in (("deepseek-1214", 3324), ("haiku", 2729)):
             result = json.loads((ROOT / "measurements/saferetry/results" / f"second-{model}.json").read_text(encoding="utf-8"))
             self.assertEqual(result["request_count"], count)
