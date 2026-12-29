@@ -41,7 +41,10 @@ def add_commands(commands: Any, plan_path: Path, names: list[str], scenarios: Pa
     dry = commands.add_parser("rehearse", help="the same run with a scripted provider, at no cost")
     dry.add_argument("--model", required=True, choices=names)
     dry.add_argument("--out", type=Path, required=True, help="a new or empty folder")
-    dry.add_argument("--habit", default="retries-new-key", choices=list(habits.BY_NAME), help="default: %(default)s")
+    if broad:
+        dry.set_defaults(habit="right")
+    else:
+        dry.add_argument("--habit", default="retries-new-key", choices=list(habits.BY_NAME), help="default: %(default)s")
     dry.add_argument("--plan", type=Path, default=plan_path, help="another plan, to try something small")
     dry.add_argument("--scenarios", type=Path, default=None if broad else scenarios)
     dry.add_argument("--outage-after", type=int, metavar="N", help="the provider refuses every request after the first N")

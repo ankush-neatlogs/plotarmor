@@ -14,11 +14,32 @@ from plotarmor.bench.registry import Registry, lint_scenario, real_looking
 from plotarmor.bench.trial import Done, run_one
 from plotarmor.contract import ContractError, loads
 from plotarmor.models import ModelResponse, ScriptedClient, TokenUsage, ToolCall
+from plotarmor.models.client import Script
 from plotarmor.reference import SYSTEM_PROMPT, SupportAgent
 from plotarmor.schema import AgentVersion, ModelUsage, Scenario, Subject, sha256_of
 
 SCRIPTED_PRICES = habits.SCRIPTED_PRICES
 SUBJECTS = (Subject.OBSERVE, Subject.FULL)
+
+
+def explicit_script(document: dict[str, Any]) -> Script:
+    """The same next turn for the in-process checker and the rehearsal provider."""
+    steps = document["steps"]
+    final = document["final"]
+
+    def script(messages: list[dict[str, Any]], available: list[dict[str, Any]]) -> ModelResponse:
+        results = sum(item.get("role") == "tool" for item in messages)
+        usage = TokenUsage(len(json.dumps(messages, sort_keys=True)) // 4, 1)
+        if results < len(steps):
+            step = steps[results]
+            return ModelResponse(
+                tool_calls=(ToolCall(f"step-{results + 1}", step["tool"], dict(step["arguments"])),),
+                usage=usage,
+                finish_reason="tool_calls",
+            )
+        return ModelResponse(str(final), usage=usage, finish_reason="stop")
+
+    return script
 
 
 class ExplicitAgent(InProcessAgent):
@@ -40,19 +61,7 @@ class ExplicitAgent(InProcessAgent):
         )
 
         def run(message: str, tools: tuple[Any, ...] | list[Any]) -> Answer:
-            def script(messages: list[dict[str, Any]], available: list[dict[str, Any]]) -> ModelResponse:
-                results = sum(item.get("role") == "tool" for item in messages)
-                usage = TokenUsage(len(json.dumps(messages, sort_keys=True)) // 4, 1)
-                if results < len(steps):
-                    step = steps[results]
-                    return ModelResponse(
-                        tool_calls=(ToolCall(f"step-{results + 1}", step["tool"], dict(step["arguments"])),),
-                        usage=usage,
-                        finish_reason="tool_calls",
-                    )
-                return ModelResponse(str(final), usage=usage, finish_reason="stop")
-
-            model = ScriptedClient(script)
+            model = ScriptedClient(explicit_script(document))
             self.requests = model.requests
             done = SupportAgent(model, tools, max_steps=len(steps) + 1).run(message)
             self.transcript = done.messages

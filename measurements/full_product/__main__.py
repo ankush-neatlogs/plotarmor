@@ -466,7 +466,8 @@ def _provider(
     scripted, word = None, ""
     try:
         if rehearsal:
-            scripted = ScriptedProvider([entry.scenario for entry in entries], habits.BY_NAME[args.habit])
+            habit = args.scripts if hasattr(args, "scripts") else habits.BY_NAME[args.habit]
+            scripted = ScriptedProvider([entry.scenario for entry in entries], habit)
             if args.outage_after is not None:
                 scripted.fail_after = args.outage_after
             # A word of no worth in place of a key, and random: a fixed word could stand in an answer by chance,

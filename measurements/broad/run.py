@@ -15,6 +15,7 @@ from measurements.full_product import __main__ as runner
 from plotarmor.bench import freeze
 from plotarmor.bench.registry import Registry
 
+from .checker import _agents, explicit_script
 from .hashing import folder_hash
 
 PLAN = Path(__file__).with_name("plan.json")
@@ -84,4 +85,10 @@ def start(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="plotarmor-broad-") as temporary:
         target = Path(temporary)
         args.scenarios_sha256 = snapshot(args.scenarios or runner.SCENARIOS, target, plan, paid)
+        if not paid:
+            args.scripts = {}
+            for entry in Registry(target).suite(plan["suite"]):
+                if entry.scenario.task in args.scripts:
+                    raise Refused("Two scenarios give the same task to the scripted provider.")
+                args.scripts[entry.scenario.task] = explicit_script(_agents(entry.path.parent)["right"])
         return runner.execute(args, plan=plan, checkout=PLAN, scenarios=target)

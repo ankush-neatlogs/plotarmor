@@ -70,6 +70,8 @@ class BroadCommand(unittest.TestCase):
         summary = json.loads((self.out / "broad.json").read_text())
         self.assertEqual(summary["trials"]["planned"], 2)
         self.assertEqual(set(summary["subjects"]), {"observe", "full"})
+        self.assertEqual(summary["rehearsal"], {"habit": "right"})
+        self.assertTrue(all(values["done"] == 1 for values in summary["subjects"].values()))
         self.assertNotIn("against_raw", summary)
         self.assertGreater(summary["requests"]["in_the_ledger"], 0)
         manifest = json.loads((self.out / "bench/manifest.json").read_text())
@@ -79,7 +81,8 @@ class BroadCommand(unittest.TestCase):
         self.invoke(*args, "--continue")
         self.assertEqual(ledger.read_bytes(), before)
         self.assertIn("Broad benchmark (open)", self.invoke("summary", self.out))
-        (folder / "agents.json").write_text("{}")
+        script = folder / "agents.json"
+        script.write_bytes(script.read_bytes() + b"\n")
         self.assertIn("only as it was started", self.invoke(*args, "--continue", expected=2))
 
     def test_locked_hash_covers_scripts_and_checks_before_provider_and_output(self) -> None:

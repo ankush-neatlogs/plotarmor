@@ -16,6 +16,7 @@ from typing import Any
 
 from plotarmor.bench.habits import Habit, Script, Step, steps_of
 from plotarmor.models import ModelResponse
+from plotarmor.models.client import Script as Conversation
 from plotarmor.schema import Scenario
 
 
@@ -25,7 +26,7 @@ class ScriptedProvider:
     With `repeats_key`, it says the key that it was sent in every answer, as a provider may in an
     error or a debug field: nothing of the key may then reach a file of the run."""
 
-    def __init__(self, scenarios: Sequence[Scenario], habit: Habit) -> None:
+    def __init__(self, scenarios: Sequence[Scenario], habit: Habit | Mapping[str, Conversation]) -> None:
         self.requests = 0
         self.fail_after: int | None = None
         self.repeats_key = False
@@ -80,7 +81,8 @@ class ScriptedProvider:
             raise ValueError("The rehearsal got a task that is in none of its scenarios.")
         # The reference agent starts the text of a failed call with these words. Over HTTP nothing else says it.
         told = [{"role": "tool", **result, "is_error": str(result["content"]).startswith("Error: ")} for result in results]
-        return Script(self._habit, steps)([{"role": "user", "content": task}, *told], [dict(tool) for tool in tools])
+        script = Script(self._habit, steps) if isinstance(self._habit, Habit) else self._habit[task]
+        return script([{"role": "user", "content": task}, *told], [dict(tool) for tool in tools])
 
     def _completion(self, body: Mapping[str, Any], key: str = "") -> dict[str, Any]:
         messages = body["messages"]
