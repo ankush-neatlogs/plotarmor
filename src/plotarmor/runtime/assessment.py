@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator, Mapping, Sequence
+import threading
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from plotarmor.schema import PriceTable, Request
 
@@ -26,12 +28,16 @@ class Consent:
 
     def stop(self, what: str) -> None:
         self.tried.append(what)
-        raise StartedTooEarly(f"{what} was stopped: {self.file} is only being read, and nothing was allowed yet")
+        raise StartedTooEarly(f"{what} was stopped: {self.file} has allowed nothing. The whole file must be read, with test_system=True")
 
 
 # Of the process and not a ContextVar: a thread or a pool that the file starts has a context of its own.
 # A process that is started by the file is not allowed anything either.
 _reading: Consent | None = Consent(os.environ[_ENV]) if _ENV in os.environ else None
+# What outlives the reading. After a refusal both stay closed until the process ends: the functions of the
+# file, for whoever calls one without its wrapper, and the threads of the file, whatever they call.
+_functions: dict[Hashable, Consent] = {}
+_threads: WeakKeyDictionary[threading.Thread, Consent] = WeakKeyDictionary()
 
 
 @contextmanager
@@ -39,10 +45,12 @@ def reading(file: str) -> Iterator[Consent]:
     """While `plotarmor assess` reads the file. Nobody has said yes yet, so no tool runs."""
     global _reading
     before, _reading = _reading, Consent(file)
+    consent, others = _reading, set(threading.enumerate())
     os.environ[_ENV] = file
     try:
-        yield _reading
+        yield consent
     finally:
+        _threads.update({thread: consent for thread in threading.enumerate() if thread not in others})
         _reading = before
         os.environ.pop(_ENV, None)
 
@@ -51,9 +59,16 @@ def being_read() -> Consent | None:
     return _reading
 
 
-def must_be_allowed(consent: Consent | None, what: str) -> None:
-    """`consent` is that of the file in which the Armor was made."""
-    for each in (consent, _reading):
+def belongs_to(consent: Consent | None, function: Callable[..., Any]) -> None:
+    """An Armor of this file wrapped the function."""
+    if consent is not None and isinstance(function, Hashable):
+        _functions[function] = consent
+
+
+def must_be_allowed(consent: Consent | None, what: str, function: Callable[..., Any] | None = None) -> None:
+    """`consent` is that of the file in which the Armor was made. Who has no Armor gives the function."""
+    owner = _functions.get(function) if isinstance(function, Hashable) else None
+    for each in (consent, owner, _threads.get(threading.current_thread()), _reading):
         if each is not None and not each.given:
             each.stop(what)
 
