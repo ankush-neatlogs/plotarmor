@@ -27,7 +27,7 @@ Every trial has a world of fake systems, an Armor and a claim store of its own. 
 
 ## Scenarios
 
-The suite `first` of [`scenarios/suites.json`](../scenarios/suites.json) at the commit of the run: 22 scenarios today, 17 of them with a planted fault. The manifest of the run stores the hash of each. With scripted agents, ToolCert admits 20 and refuses `scn-008@1` and `scn-026@1`, whose refund tool ignores its idempotency key. If the suite on main has changed when the run starts (W2 repairs scenarios today, and SCN-022@4 and SCN-030@2 may join it), the run takes it as it is on that commit, and both models run from the same commit.
+The suite `first` of [`scenarios/suites.json`](../scenarios/suites.json) at the commit of the run: 22 scenarios today, 17 of them with a planted fault. The manifest of the run stores the hash of each. With scripted agents, 20 are admitted and `scn-008@1` and `scn-026@1` are not: 16 of the 352 trials, on guard and on full. Their refund tool is set to ignore its idempotency key. That is another tool definition than the one that ToolCert tested successfully in its disposable copy, so there is no test for it, and no admission. If the suite on main has changed when the run starts (W2 repairs scenarios today, and SCN-022@4 and SCN-030@2 may join it), the run takes it as it is on that commit, and both models run from the same commit.
 
 ## Repeats and order
 
@@ -138,7 +138,7 @@ A run leaves `run.json` (what was run and what the ledger says), `full-product.j
 
 ## Tried
 
-On 0ad3e47, with the scripted habit `retries-new-key` in place of the model, on this plan. Both rehearsals ended with exit code 0, in about a minute each.
+On ff599a9, which holds the final ToolCert of TOOL-016 (1e106b4), with the scripted habit `retries-new-key` in place of the model, on this plan. Both rehearsals ended with exit code 0, in about a minute each.
 
 | | `deepseek-1214` route | `astra` route |
 |---|---|---|
