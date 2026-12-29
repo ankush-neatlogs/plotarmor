@@ -76,11 +76,13 @@ armor.assessment(
 
 **PlotArmor really calls your tools:** 5 runs of the agent, one more for each way to break a tool, and about 5 to 20 test calls for each tool, some with wrong input and some repeated. Point them at a test system that nobody else uses. It says so before the first call. A tool that your agent never calls is not called by the test either, unless you give an example in `tool_tests`.
 
-- PlotArmor reads your file first, and no tool may be called while it does. Put the lines that start your agent by themselves under `if __name__ == "__main__":`.
+- PlotArmor reads your file first, and until it has found `test_system=True` it stops every wrapped tool, also in a thread, a pool or a process that the file starts. If something was stopped, the command says which tool, and ends. Put the lines that start your agent by themselves under `if __name__ == "__main__":`. A function that you call without its wrapper cannot be stopped, because PlotArmor does not see it.
+- What your file and your agent print goes to stderr. On stdout is only the report, so `--json` can be read by a program.
+- If your file imports from its own package (`from .settings import ...`), the command names a second file with one line to make, and you assess that one.
 - `mode=sys.argv[1]` in the file gets `observe` or `guard`, as `--guard` says. The mode of the assessment never depends on it.
 - After a lost answer the guard waits until the write can no longer happen, up to `timeout_ms` of the tool. A small `timeout_ms` on the test system makes it fast.
 - An agent with a real model calls it in every run. That costs money, and its answers differ. All limits are strict here: every run must succeed.
-- The report has a part **What to add**: the lines for your file that close what is open. With all of them a good agent gets a PASS.
+- The report has a part **What to add**. Each line there can be pasted as it is, at the place that its explanation names first. What only you can know has a name in capitals or the name of a function, such as `asked=ASKED`, and the explanation says what to write under it. New lines may come after you have added the first ones. If you wrap with `declare={"book_place": ...}`, write that entry as `dict(side_effect="write", ...)`, and the lines for a tool fit there too. A point that needs a change in your own code has no line, and the list of problems says what is missing.
 - A tool that writes and takes no idempotency key cannot get one, not even with the guard: if the network delivers one call twice, nothing can recognize the second. The report says so.
 
 An agent behind an `AgentAdapter` can also run on the fake systems: `--agent MODULE:NAME`, with a task of your own in `--scenario FILE` (`schemas/scenario.schema.json`).
