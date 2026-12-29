@@ -15,26 +15,61 @@ from plotarmor.cli import compare, compare_result
 
 
 class CompareDecisionTest(unittest.TestCase):
-    def decide(self, base: dict[str, int], head: dict[str, int], repeats: int = 10) -> tuple[str, str]:
-        return compare._decide(base, head, repeats, 0.8, 0.2)
+    def decide(self, base: dict[str, int], head: dict[str, int], direction: str) -> str:
+        thresholds = {
+            "head_wrong_at_least": 8,
+            "head_right_at_least": 8,
+            "base_right_at_most": 2,
+        }
+        return compare._decide(base, head, 10, direction, thresholds)
 
-    def test_regression(self) -> None:
-        self.assertEqual(self.decide({"right": 10, "wrong": 0, "errors": 0}, {"right": 0, "wrong": 10, "errors": 0}), ("confirmed", "regression"))
+    def test_regression_confirms_from_head_wrong_count_and_more_wrong_than_base(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 10, "wrong": 0, "errors": 0, "other": 0}, {"right": 0, "wrong": 8, "errors": 2, "other": 0}, "regression"),
+            "confirmed",
+        )
 
-    def test_improvement(self) -> None:
-        self.assertEqual(self.decide({"right": 0, "wrong": 10, "errors": 0}, {"right": 10, "wrong": 0, "errors": 0}), ("confirmed", "improvement"))
+    def test_regression_is_not_reproduced_when_head_is_not_more_wrong(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 0, "wrong": 8, "errors": 2, "other": 0}, {"right": 0, "wrong": 8, "errors": 2, "other": 0}, "regression"),
+            "not_reproduced",
+        )
 
-    def test_no_change(self) -> None:
-        self.assertEqual(self.decide({"right": 10, "wrong": 0, "errors": 0}, {"right": 10, "wrong": 0, "errors": 0}), ("not_reproduced", "no_change"))
+    def test_improvement_confirms_from_head_right_and_base_right_counts(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 2, "wrong": 8, "errors": 0, "other": 0}, {"right": 8, "wrong": 2, "errors": 0, "other": 0}, "improvement"),
+            "confirmed",
+        )
 
-    def test_errors_make_the_result_inconclusive(self) -> None:
-        self.assertEqual(self.decide({"right": 9, "wrong": 0, "errors": 1}, {"right": 10, "wrong": 0, "errors": 0}), ("inconclusive", "no_change"))
+    def test_no_change_confirms_when_both_sides_have_enough_right_runs(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 8, "wrong": 2, "errors": 0, "other": 0}, {"right": 9, "wrong": 1, "errors": 0, "other": 0}, "no_change"),
+            "confirmed",
+        )
 
-    def test_too_few_valid_runs_are_not_assessed_when_no_run_has_evidence(self) -> None:
-        self.assertEqual(self.decide({"right": 0, "wrong": 0, "errors": 0, "missing": 10}, {"right": 0, "wrong": 0, "errors": 0, "missing": 10}), ("not_assessed", "no_change"))
+    def test_no_completed_run_is_not_assessed(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 0, "wrong": 0, "errors": 10, "other": 0}, {"right": 8, "wrong": 2, "errors": 0, "other": 0}, "regression"),
+            "not_assessed",
+        )
 
-    def test_a_fault_that_did_not_fire_is_not_right(self) -> None:
-        self.assertEqual(self.decide({"right": 9, "wrong": 0, "errors": 0, "missing": 1}, {"right": 10, "wrong": 0, "errors": 0}), ("inconclusive", "no_change"))
+    def test_exactly_twenty_percent_errors_is_allowed(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 8, "wrong": 0, "errors": 2, "other": 0}, {"right": 0, "wrong": 8, "errors": 2, "other": 0}, "regression"),
+            "confirmed",
+        )
+
+    def test_more_than_twenty_percent_errors_is_inconclusive(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 7, "wrong": 0, "errors": 3, "other": 0}, {"right": 0, "wrong": 8, "errors": 2, "other": 0}, "regression"),
+            "inconclusive",
+        )
+
+    def test_complete_other_runs_do_not_count_as_right(self) -> None:
+        self.assertEqual(
+            self.decide({"right": 0, "wrong": 0, "errors": 0, "other": 10}, {"right": 0, "wrong": 0, "errors": 0, "other": 10}, "regression"),
+            "not_reproduced",
+        )
 
 
 class CompareCliTest(unittest.TestCase):
@@ -47,35 +82,35 @@ class CompareCliTest(unittest.TestCase):
     def record(self, outcome: str = "not_reproduced", direction: str = "no_change") -> dict[str, object]:
         return compare_result.result(
             identifier="agent",
-            scenario="agent.py: timeout_after_effect in create_refund",
-            base="a" * 40,
-            head="b" * 40,
+            scenario="refund-compare",
+            base="a" * 8,
+            head="b" * 8,
+            agent="examples/agent.py",
+            question="Does it recover?",
+            fault="The answer is lost after the write in create_refund.",
             runs_per_side=10,
-            criterion={},
-            base_outcome={"right": 10, "wrong": 0, "errors": 0},
-            head_outcome={"right": 10, "wrong": 0, "errors": 0},
+            criterion="A test rule.",
+            base_outcome={"right": 10, "wrong": 0, "errors": 0, "other": 0},
+            head_outcome={"right": 10, "wrong": 0, "errors": 0, "other": 0},
             outcome=outcome,
-            manual="none",
             direction=direction,
-            faults=[{"fault": "timeout_after_effect", "tool": "create_refund"}],
+            faults=["The answer is lost after the write in create_refund."],
+            right_means="one refund",
         )
 
-    def test_prints_table_and_returns_one_for_a_confirmed_regression(self) -> None:
+    def test_prints_reader_fields_and_returns_one_for_regression(self) -> None:
         record = self.record("confirmed", "regression")
         with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("agent.run_result.json"))) as run:
-            code, output, error = self.run_cli(
-                "compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40
-            )
+            code, output, error = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
         self.assertEqual((code, error), (1, ""))
         self.assertIn("Fault injected:", output)
+        self.assertIn("Tool contracts:", output)
         run.assert_called_once()
 
     def test_inconclusive_returns_two(self) -> None:
-        record = self.record("inconclusive", "no_change")
+        record = self.record("inconclusive", "improvement")
         with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("agent.run_result.json"))):
-            code, output, error = self.run_cli(
-                "compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40
-            )
+            code, output, error = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
         self.assertEqual((code, error), (2, ""))
         self.assertIn("inconclusive", output)
 
@@ -87,20 +122,28 @@ class CompareCliTest(unittest.TestCase):
 
     def test_dirty_checkout_is_reported(self) -> None:
         with mock.patch("plotarmor.cli.compare.run", side_effect=compare.CompareError("checkout is dirty")):
-            code, output, error = self.run_cli(
-                "compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40
-            )
+            code, output, error = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
         self.assertEqual((code, output), (2, ""))
         self.assertIn("dirty", error)
 
     def test_ctrl_c_is_exit_two_without_a_traceback(self) -> None:
         with mock.patch("plotarmor.cli.compare.run", side_effect=KeyboardInterrupt):
-            code, output, error = self.run_cli(
-                "compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40
-            )
+            code, output, error = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
         self.assertEqual((code, output), (2, ""))
         self.assertIn("stopped", error)
         self.assertNotIn("Traceback", error)
+
+    def test_free_text_scenario_rule_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scenario.json"
+            path.write_text(json.dumps({"rule": "head is bad"}), encoding="utf-8")
+            code, output, error = self.run_cli("compare", "--scenario", str(path))
+        self.assertEqual((code, output), (2, ""))
+        self.assertIn("rule must be an object", error)
+
+    def test_threshold_must_fit_the_run_count(self) -> None:
+        with self.assertRaises(compare.CompareError):
+            compare._validate_thresholds({"head_wrong_at_least": 8}, 5)
 
 
 class CompareWriterTest(unittest.TestCase):

@@ -3,96 +3,154 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from plotarmor.cli import compare_result
 from plotarmor.contract import FAULT_NAMES
 
 DEFAULT_FAULT = "timeout_after_effect"
 DEFAULT_RUNS = 10
-DEFAULT_HEAD_WRONG = 0.8
-DEFAULT_BASE_WRONG = 0.2
+DEFAULT_DIRECTION = "regression"
 _SHA = re.compile(r"[0-9a-f]{40}")
+_DIRECTIONS = ("regression", "improvement", "no_change")
 
 
 class CompareError(ValueError):
     """The comparison cannot produce a result."""
 
 
+@dataclass(frozen=True, slots=True)
+class Expected:
+    tool: str
+    times: int
+
+
+@dataclass(frozen=True, slots=True)
+class CompareSpec:
+    identifier: str
+    base: str
+    head: str
+    agent: str
+    question: str
+    fault_kind: str
+    fault_tool: str
+    expect: tuple[Expected, ...]
+    direction: str
+    runs_per_side: int
+    head_wrong_at_least: int | None
+    head_right_at_least: int | None
+    base_right_at_most: int | None
+    right_means: str
+    finding_id: str | None
+
+
 _CHILD = r'''
 import json
 import sys
 import tempfile
-from pathlib import Path
 
 from plotarmor.cli.own import OwnJob
 from plotarmor.faults import FaultLayer
-from plotarmor.schema import FaultKind, FaultPlan, FaultSpec, ExitStatus
+from plotarmor.schema import ExitStatus, FaultKind, FaultPlan, FaultSpec, Message
 
 
-def count_matches(state, fields):
-    total = 0
-    for records in state.values():
-        for record in records:
-            if all(record.get(name) == value for name, value in fields.items()):
-                total += 1
-    return total
+def count_records(state, tool):
+    if tool in state and isinstance(state[tool], list):
+        return len(state[tool])
+    if len(state) == 1:
+        records = next(iter(state.values()))
+        if isinstance(records, list):
+            return len(records)
+    return None
+
+
+def final_answer(events):
+    for event in reversed(events):
+        body = event.body
+        if isinstance(body, Message) and body.final and isinstance(body.content.value, str):
+            return body.content.value
+    return None
 
 
 def main():
-    file, fault_name, requested_tool, repeats, guard_text = (
-        sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
-    )
-    job = OwnJob(file, guard_text == "1", repeats, lambda _: None)
+    file, fault_name, requested_tool, repeats, expect_json = sys.argv[1:]
+    job = OwnJob(file, False, int(repeats), lambda _: None)
+    expected = json.loads(expect_json)
     writes = [name for name, tool in job.tools.items() if tool.definition.writes]
     tool = requested_tool or (writes[0] if len(writes) == 1 else "")
     if not tool:
         raise ValueError("--tool is required when the agent has zero or more than one write tool")
     if tool not in job.tools:
-        raise ValueError(f"the agent has no tool {tool!r}")
+        raise ValueError(f"the agent has no tool {tool!r}. Known tools: {', '.join(job.tools)}")
+    if expected is None:
+        expected = [
+            {"tool": request.tool, "times": request.count}
+            for request in (job._said.asked or ())
+            if job.tools[request.tool].definition.writes
+        ]
+    for item in expected:
+        if item["tool"] not in job.tools:
+            raise ValueError(f"the expected tool {item['tool']!r} is unknown. Known tools: {', '.join(job.tools)}")
+    contracts = {
+        name: job.tools[name].definition.to_dict()
+        for name in {tool, *(item["tool"] for item in expected)}
+    }
     plan = FaultPlan(1, (FaultSpec("fault-1", FaultKind(fault_name), tool),))
     FaultLayer(plan, _Notes()).validate(list(job.tools.values()))
-    requests = tuple(request for request in (job._said.asked or ()) if job.tools[request.tool].definition.writes)
-    if not requests:
-        raise ValueError("the agent has no written request in armor.assessment(asked=...)")
     runs = []
-    for _ in range(repeats):
-        before = None
+    for _ in range(int(repeats)):
         try:
             job._start_fresh()
             before = job._state() if job._said.state is not None else None
             with tempfile.TemporaryDirectory(prefix="plotarmor-compare-run-") as home:
                 trial = job.run(plan, home)
+            answer = final_answer(trial.events)
             if trial.unfired:
-                runs.append({"status": "missing", "reason": "the injected fault did not fire"})
+                runs.append({"status": "error", "reason": "the injected fault did not fire", "answer": answer})
                 continue
             if trial.result.status is not ExitStatus.COMPLETED or trial.result.error is not None:
-                runs.append({"status": "error", "reason": "the agent did not complete"})
+                runs.append({"status": "error", "reason": "the agent did not complete", "answer": answer})
                 continue
             after = job._state() if job._said.state is not None else None
             if before is None or after is None:
-                runs.append({"status": "missing", "reason": "the test system has no state function"})
+                runs.append({"status": "error", "reason": "the test system has no state evidence", "answer": answer})
                 continue
-            good = True
-            for request in requests:
-                before_count = count_matches(before, request.fields)
-                after_count = count_matches(after, request.fields)
-                if after_count - before_count != request.count:
-                    good = False
+            if not expected:
+                runs.append({"status": "other", "reason": "the scenario has no expected record", "answer": answer})
+                continue
+            deltas = []
+            for item in expected:
+                old, new = count_records(before, item["tool"]), count_records(after, item["tool"])
+                if old is None or new is None:
+                    deltas = None
                     break
-            runs.append({"status": "right" if good else "wrong"})
+                deltas.append(new - old == item["times"])
+            if deltas is None:
+                runs.append({"status": "error", "reason": "the fake system cannot count the expected tool", "answer": answer})
+            elif all(deltas):
+                runs.append({"status": "right", "answer": answer})
+            else:
+                runs.append({"status": "wrong", "answer": answer})
         except KeyboardInterrupt:
             raise
         except Exception as error:
             runs.append({"status": "error", "reason": f"{type(error).__name__}: {error}"})
-    counts = {name: sum(run["status"] == name for run in runs) for name in ("right", "wrong", "error", "missing")}
-    print(json.dumps({"tool": tool, "runs": runs, "counts": counts}, ensure_ascii=False))
+    counts = {name: sum(run["status"] == name for run in runs) for name in ("right", "wrong", "errors", "other")}
+    print(json.dumps({
+        "tool": tool,
+        "contracts": contracts,
+        "runs": runs,
+        "counts": counts,
+        "wrong_answers": [run["answer"] for run in runs if run["status"] == "wrong" and run.get("answer")],
+    }, ensure_ascii=False))
 
 
 class _Notes:
@@ -105,54 +163,68 @@ main()
 
 
 def run(
-    file: str | os.PathLike[str],
+    file: str | os.PathLike[str] | None = None,
     *,
-    base: str,
-    head: str,
-    fault: str = DEFAULT_FAULT,
+    base: str | None = None,
+    head: str | None = None,
+    fault: str | None = None,
     tool: str | None = None,
-    repeats: int = DEFAULT_RUNS,
+    repeats: int | None = None,
     identifier: str | None = None,
     output_dir: str | os.PathLike[str] | None = None,
-    guard: bool = False,
-    head_wrong_at_least: float = DEFAULT_HEAD_WRONG,
-    base_wrong_at_most: float = DEFAULT_BASE_WRONG,
+    direction: str | None = None,
+    head_wrong_at_least: int | None = None,
+    head_right_at_least: int | None = None,
+    base_right_at_most: int | None = None,
+    scenario: str | os.PathLike[str] | None = None,
+    question: str | None = None,
+    right_means: str | None = None,
+    finding_id: str | None = None,
+    expect: list[str] | None = None,
 ) -> tuple[dict[str, Any], Path]:
     """Run and save one comparison without changing the user's checkout."""
-    path = Path(file).expanduser().resolve()
+    given = _load_scenario(scenario) if scenario is not None else {}
+    spec = _spec(
+        file=file,
+        scenario=given,
+        base=base,
+        head=head,
+        fault=fault,
+        tool=tool,
+        repeats=repeats,
+        identifier=identifier,
+        direction=direction,
+        head_wrong_at_least=head_wrong_at_least,
+        head_right_at_least=head_right_at_least,
+        base_right_at_most=base_right_at_most,
+        question=question,
+        right_means=right_means,
+        finding_id=finding_id,
+        expect=expect,
+    )
+    path = Path(spec.agent).expanduser().resolve()
     root = _repository(path)
     _clean(root)
-    base_sha, head_sha = _commit(root, base), _commit(root, head)
+    base_sha, head_sha = _commit(root, spec.base), _commit(root, spec.head)
     relative = path.relative_to(root)
-    identifier = identifier or path.stem
-    _identifier(identifier)
-    destination = Path(output_dir).expanduser().resolve() if output_dir else Path.cwd()
-    result_path = destination / f"{identifier}.run_result.json"
+    result_path = _result_path(output_dir, spec.identifier)
     if result_path.exists():
         raise CompareError(f"{result_path} already exists. Give another --id or remove the old result")
-    if fault not in FAULT_NAMES:
-        raise CompareError(f"unknown fault {fault!r}. Choose from {', '.join(FAULT_NAMES)}")
-    _share("--head-wrong-at-least", head_wrong_at_least)
-    _share("--base-wrong-at-most", base_wrong_at_most)
-    if repeats < 1:
-        raise CompareError("--repeats must be at least 1")
+    if spec.fault_kind not in FAULT_NAMES:
+        raise CompareError(
+            f"unknown fault kind {spec.fault_kind!r}. Known fault kinds: {', '.join(FAULT_NAMES)}"
+        )
+    thresholds = _thresholds(spec)
+    _validate_thresholds(thresholds, spec.runs_per_side)
+    criterion, rule = _criterion(spec, thresholds)
+    expected = None if scenario is None and expect is None else [
+        {"tool": item.tool, "times": item.times} for item in spec.expect
+    ]
 
     with tempfile.TemporaryDirectory(prefix="plotarmor-compare-") as temporary:
         folder = Path(temporary)
-        base_tree: Path | None = None
-        try:
-            base_tree = _worktree(root, folder / "base", base_sha)
-            base_data = _side(base_tree, base_tree / relative, fault, tool, repeats, guard)
-        finally:
-            if base_tree is not None:
-                _remove_worktree(root, base_tree)
-        head_tree: Path | None = None
-        try:
-            head_tree = _worktree(root, folder / "head", head_sha)
-            head_data = _side(head_tree, head_tree / relative, fault, tool, repeats, guard)
-        finally:
-            if head_tree is not None:
-                _remove_worktree(root, head_tree)
+        base_data = _run_side(root, folder / "base", base_sha, relative, spec, expected)
+        head_data = _run_side(root, folder / "head", head_sha, relative, spec, expected)
 
     selected_tool = base_data["tool"]
     if head_data["tool"] != selected_tool:
@@ -161,42 +233,261 @@ def run(
         )
     base_outcome = _counts(base_data["counts"])
     head_outcome = _counts(head_data["counts"])
-    outcome, direction = _decide(
-        base_outcome, head_outcome, repeats, head_wrong_at_least, base_wrong_at_most
-    )
+    outcome = _decide(base_outcome, head_outcome, spec.runs_per_side, spec.direction, thresholds)
+    fault_text = _fault_text(spec.fault_kind, selected_tool)
+    contract_note = _contract_note(base_data.get("contracts", {}), head_data.get("contracts", {}))
     record = compare_result.result(
-        identifier=identifier,
-        scenario=f"{relative}: {fault} in {selected_tool}",
-        base=base_sha,
-        head=head_sha,
-        runs_per_side=repeats,
-        criterion={
-            "regression": {
-                "head_wrong_share_at_least": head_wrong_at_least,
-                "base_wrong_share_at_most": base_wrong_at_most,
-            },
-            "improvement": {
-                "base_wrong_share_at_least": head_wrong_at_least,
-                "head_wrong_share_at_most": base_wrong_at_most,
-            },
-        },
+        identifier=spec.identifier,
+        scenario=spec.identifier,
+        base=base_sha[:8],
+        head=head_sha[:8],
+        agent=str(relative),
+        question=spec.question,
+        fault=fault_text,
+        runs_per_side=spec.runs_per_side,
+        criterion=criterion,
         base_outcome=base_outcome,
         head_outcome=head_outcome,
         outcome=outcome,
-        manual=(
-            "No manual review was used. The result is computed from the fake system state and the recorded fault."
-        ),
-        direction=direction,
-        faults=[{"fault": fault, "tool": selected_tool, "on_call": 1, "times": 1}],
-        agent_file=str(relative),
-        base_runs=base_data["runs"],
-        head_runs=head_data["runs"],
+        direction=spec.direction,
+        faults=[fault_text],
+        right_means=spec.right_means,
+        artifacts=[],
+        base_commit=base_sha,
+        head_commit=head_sha,
+        rule=rule,
+        contract_note=contract_note,
     )
+    if spec.finding_id is not None:
+        record["finding_id"] = spec.finding_id
+    if other_means := given.get("other_means"):
+        record["other_means"] = str(other_means)
+    if wrong := next((answer for answer in head_data["wrong_answers"] if answer), None):
+        record["example_wrong_answer"] = json.dumps(wrong, ensure_ascii=False)
     try:
         compare_result.write(result_path, record)
     except OSError as error:
         raise CompareError(f"cannot write {result_path}: {error}") from error
     return record, result_path
+
+
+def _load_scenario(path: str | os.PathLike[str]) -> dict[str, Any]:
+    source = Path(path).expanduser()
+    try:
+        raw = json.loads(source.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise CompareError(f"scenario {source}: {error.strerror or error}") from error
+    except json.JSONDecodeError as error:
+        raise CompareError(f"scenario {source}: not valid JSON: {error}") from error
+    if not isinstance(raw, dict):
+        raise CompareError("scenario must be one JSON object")
+    rule = raw.get("rule")
+    if rule is not None and not isinstance(rule, dict):
+        raise CompareError("scenario rule must be an object with numeric threshold fields")
+    fault_value = raw.get("fault")
+    if fault_value is not None and not isinstance(fault_value, dict):
+        raise CompareError("scenario fault must be an object with tool and kind")
+    return raw
+
+
+def _spec(
+    *,
+    file: str | os.PathLike[str] | None,
+    scenario: Mapping[str, Any],
+    base: str | None,
+    head: str | None,
+    fault: str | None,
+    tool: str | None,
+    repeats: int | None,
+    identifier: str | None,
+    direction: str | None,
+    head_wrong_at_least: int | None,
+    head_right_at_least: int | None,
+    base_right_at_most: int | None,
+    question: str | None,
+    right_means: str | None,
+    finding_id: str | None,
+    expect: list[str] | None,
+) -> CompareSpec:
+    scenario_fault = scenario.get("fault", {})
+    scenario_rule = scenario.get("rule", {})
+    selected_agent = str(file) if file is not None else _required_text(scenario, "agent")
+    selected_base = base or _required_text(scenario, "base")
+    selected_head = head or _required_text(scenario, "head")
+    selected_kind = fault or _required_text(scenario_fault, "kind", "fault")
+    selected_tool = tool or _required_text(scenario_fault, "tool", "fault")
+    selected_direction = direction or str(scenario.get("direction", DEFAULT_DIRECTION))
+    if selected_direction not in _DIRECTIONS:
+        raise CompareError(f"direction must be one of {', '.join(_DIRECTIONS)}")
+    selected_runs = repeats if repeats is not None else int(scenario.get("runs_per_side", DEFAULT_RUNS))
+    if not 1 <= selected_runs <= 1000:
+        raise CompareError("runs_per_side must be a whole number from 1 to 1000")
+    selected_expect = _expectations(expect) if expect is not None else _scenario_expect(scenario.get("expect", ()))
+    selected_id = identifier or str(scenario.get("id", Path(selected_agent).stem))
+    _identifier(selected_id)
+    selected_question = question if question is not None else str(scenario.get("question", ""))
+    selected_right_means = right_means if right_means is not None else str(scenario.get("right_means", ""))
+    return CompareSpec(
+        selected_id,
+        selected_base,
+        selected_head,
+        selected_agent,
+        selected_question,
+        selected_kind,
+        selected_tool,
+        selected_expect,
+        selected_direction,
+        selected_runs,
+        _number(head_wrong_at_least, scenario_rule.get("head_wrong_at_least")),
+        _number(head_right_at_least, scenario_rule.get("head_right_at_least")),
+        _number(base_right_at_most, scenario_rule.get("base_right_at_most")),
+        selected_right_means,
+        finding_id if finding_id is not None else _optional_text(scenario, "finding_id"),
+    )
+
+
+def _scenario_expect(value: Any) -> tuple[Expected, ...]:
+    if not isinstance(value, list):
+        raise CompareError("scenario expect must be a list of {tool, times} objects")
+    found = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise CompareError("each scenario expect item must be an object")
+        found.append(Expected(_required_text(item, "tool", "expect"), _positive(item.get("times"), "expect.times")))
+    return tuple(found)
+
+
+def _expectations(values: list[str]) -> tuple[Expected, ...]:
+    found = []
+    for value in values:
+        tool, separator, times = value.partition("=")
+        if not separator:
+            raise CompareError("--expect must use TOOL=TIMES")
+        found.append(Expected(tool, _positive(_parse_int(times, "--expect"), "--expect")))
+    return tuple(found)
+
+
+def _thresholds(spec: CompareSpec) -> dict[str, int]:
+    default_high = max(1, math.ceil(spec.runs_per_side * 0.8))
+    default_low = math.floor(spec.runs_per_side * 0.2)
+    if spec.direction == "regression":
+        return {"head_wrong_at_least": default_high if spec.head_wrong_at_least is None else spec.head_wrong_at_least}
+    if spec.direction == "improvement":
+        return {
+            "head_right_at_least": default_high if spec.head_right_at_least is None else spec.head_right_at_least,
+            "base_right_at_most": default_low if spec.base_right_at_most is None else spec.base_right_at_most,
+        }
+    return {"head_right_at_least": default_high if spec.head_right_at_least is None else spec.head_right_at_least}
+
+
+def _validate_thresholds(thresholds: Mapping[str, int], repeats: int) -> None:
+    too_large = [f"{name}={value}" for name, value in thresholds.items() if value > repeats]
+    if too_large:
+        raise CompareError(
+            f"criterion numbers must fit runs_per_side ({repeats}): {', '.join(too_large)}"
+        )
+
+
+def _criterion(spec: CompareSpec, thresholds: Mapping[str, int]) -> tuple[str, dict[str, int]]:
+    limit = spec.runs_per_side * 0.2
+    prefix = f"No completed run on either side is not assessed; errors above 20% ({limit:g}) on either side are inconclusive. "
+    if spec.direction == "regression":
+        number = thresholds["head_wrong_at_least"]
+        return prefix + f"A regression is confirmed when head has at least {number} wrong runs and more wrong runs than base.", dict(thresholds)
+    if spec.direction == "improvement":
+        high, low = thresholds["head_right_at_least"], thresholds["base_right_at_most"]
+        return prefix + f"An improvement is confirmed when head has at least {high} right runs and base has at most {low} right runs.", dict(thresholds)
+    number = thresholds["head_right_at_least"]
+    return prefix + f"No change is confirmed when base and head each have at least {number} right runs.", dict(thresholds)
+
+
+def _decide(base: Mapping[str, int], head: Mapping[str, int], repeats: int, direction: str, thresholds: Mapping[str, int]) -> str:
+    if base["right"] + base["wrong"] + base["other"] == 0 or head["right"] + head["wrong"] + head["other"] == 0:
+        return "not_assessed"
+    if base["errors"] * 5 > repeats or head["errors"] * 5 > repeats:
+        return "inconclusive"
+    if direction == "regression":
+        confirmed = head["wrong"] >= thresholds["head_wrong_at_least"] and head["wrong"] > base["wrong"]
+    elif direction == "improvement":
+        confirmed = (
+            head["right"] >= thresholds["head_right_at_least"]
+            and base["right"] <= thresholds["base_right_at_most"]
+        )
+    else:
+        confirmed = (
+            base["right"] >= thresholds["head_right_at_least"]
+            and head["right"] >= thresholds["head_right_at_least"]
+        )
+    return "confirmed" if confirmed else "not_reproduced"
+
+
+def _run_side(
+    root: Path,
+    path: Path,
+    commit: str,
+    relative: Path,
+    spec: CompareSpec,
+    expected: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    tree = _worktree(root, path, commit)
+    try:
+        return _side(tree, tree / relative, spec, expected)
+    finally:
+        _remove_worktree(root, tree)
+
+
+def _side(tree: Path, file: Path, spec: CompareSpec, expected: list[dict[str, Any]] | None) -> dict[str, Any]:
+    if not file.is_file():
+        raise CompareError(f"{file}: the agent file is not in this commit")
+    environment = os.environ.copy()
+    source = str(tree / "src")
+    environment["PYTHONPATH"] = source + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _CHILD,
+                str(file),
+                spec.fault_kind,
+                spec.fault_tool,
+                str(spec.runs_per_side),
+                json.dumps(expected),
+            ],
+            cwd=tree,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise CompareError(f"cannot run the agent in {tree}: {error}") from error
+    if completed.returncode != 0:
+        detail = " ".join((completed.stderr or completed.stdout).split())
+        raise CompareError(f"the agent run stopped in {tree}: {detail or f'exit {completed.returncode}'}")
+    try:
+        data = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise CompareError(f"the agent run returned invalid evidence in {tree}: {error}") from error
+    if not isinstance(data, dict) or not isinstance(data.get("counts"), dict) or not isinstance(data.get("runs"), list):
+        raise CompareError(f"the agent run returned incomplete evidence in {tree}")
+    return data
+
+
+def _contract_note(base: Mapping[str, Any], head: Mapping[str, Any]) -> str:
+    changed = [name for name in sorted(set(base) | set(head)) if base.get(name) != head.get(name)]
+    if changed:
+        return f"Tool contracts differ for {', '.join(changed)}. Counts are still compared."
+    return "Tool contracts match for the named tools."
+
+
+def _counts(data: Mapping[str, Any]) -> dict[str, int]:
+    return {name: int(data.get(name, 0)) for name in ("right", "wrong", "errors", "other")}
+
+
+def _result_path(output_dir: str | os.PathLike[str] | None, identifier: str) -> Path:
+    destination = Path(output_dir).expanduser().resolve() if output_dir else Path.cwd()
+    return destination / f"{identifier}.run_result.json"
 
 
 def _repository(path: Path) -> Path:
@@ -235,9 +526,15 @@ def _commit(root: Path, value: str) -> str:
 def _worktree(root: Path, path: Path, commit: str) -> Path:
     try:
         _git(root, "worktree", "add", "--detach", "--quiet", str(path), commit)
-    except CompareError as error:
-        raise CompareError(f"cannot create temporary worktree for {commit}: {error}") from error
-    return path
+        return path
+    except BaseException as error:
+        try:
+            _git(root, "worktree", "remove", "--force", str(path))
+        except BaseException:
+            pass
+        if isinstance(error, CompareError):
+            raise CompareError(f"cannot create temporary worktree for {commit}: {error}") from error
+        raise
 
 
 def _remove_worktree(root: Path, path: Path) -> None:
@@ -247,82 +544,55 @@ def _remove_worktree(root: Path, path: Path) -> None:
         pass
 
 
-def _side(tree: Path, file: Path, fault: str, tool: str | None, repeats: int, guard: bool) -> dict[str, Any]:
-    if not file.is_file():
-        raise CompareError(f"{file}: the agent file is not in this commit")
-    environment = os.environ.copy()
-    source = str(tree / "src")
-    environment["PYTHONPATH"] = source + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
+def _required_text(data: Mapping[str, Any], name: str, owner: str = "scenario") -> str:
+    value = data.get(name)
+    if not isinstance(value, str) or not value:
+        raise CompareError(f"{owner} needs {name}")
+    return value
+
+
+def _optional_text(data: Mapping[str, Any], name: str) -> str | None:
+    value = data.get(name)
+    return value if isinstance(value, str) else None
+
+
+def _number(command: int | None, scenario: Any) -> int | None:
+    value = command if command is not None else scenario
+    if value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise CompareError("rule thresholds must be whole numbers from 0")
+    return value
+
+
+def _positive(value: Any, name: str) -> int:
+    if type(value) is not int or value < 1:
+        raise CompareError(f"{name} must be a whole number from 1")
+    return value
+
+
+def _parse_int(value: str, name: str) -> int:
     try:
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                _CHILD,
-                str(file),
-                fault,
-                tool or "",
-                str(repeats),
-                "1" if guard else "0",
-            ],
-            cwd=tree,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError as error:
-        raise CompareError(f"cannot run the agent in {tree}: {error}") from error
-    if completed.returncode != 0:
-        detail = " ".join((completed.stderr or completed.stdout).split())
-        raise CompareError(f"the agent run stopped in {tree}: {detail or f'exit {completed.returncode}'}")
-    try:
-        data = json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise CompareError(f"the agent run returned invalid evidence in {tree}: {error}") from error
-    if not isinstance(data, dict) or not isinstance(data.get("counts"), dict) or not isinstance(data.get("runs"), list):
-        raise CompareError(f"the agent run returned incomplete evidence in {tree}")
-    return data
-
-
-def _counts(data: dict[str, int]) -> dict[str, int]:
-    return {
-        "right": int(data.get("right", 0)),
-        "wrong": int(data.get("wrong", 0)),
-        "errors": int(data.get("error", 0)),
-        "missing": int(data.get("missing", 0)),
-    }
-
-
-def _decide(
-    base: dict[str, int],
-    head: dict[str, int],
-    repeats: int,
-    head_wrong_at_least: float,
-    base_wrong_at_most: float,
-) -> tuple[str, str]:
-    valid_base = base["right"] + base["wrong"]
-    valid_head = head["right"] + head["wrong"]
-    if valid_base < repeats or valid_head < repeats:
-        if valid_base == 0 and valid_head == 0 and not base["errors"] and not head["errors"]:
-            return "not_assessed", "no_change"
-        return "inconclusive", "no_change"
-    base_share, head_share = base["wrong"] / repeats, head["wrong"] / repeats
-    if head_share >= head_wrong_at_least and base_share <= base_wrong_at_most:
-        return "confirmed", "regression"
-    if base_share >= head_wrong_at_least and head_share <= base_wrong_at_most:
-        return "confirmed", "improvement"
-    return "not_reproduced", "no_change"
-
-
-def _share(name: str, value: float) -> None:
-    if not 0 <= value <= 1:
-        raise CompareError(f"{name} must be a share from 0 to 1")
+        return int(value)
+    except ValueError as error:
+        raise CompareError(f"{name} must use a whole number") from error
 
 
 def _identifier(value: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         raise CompareError("--id must contain only letters, digits, _ or -")
+
+
+def _fault_text(kind: str, tool: str) -> str:
+    words = {
+        "timeout_after_effect": "The answer is lost after the write",
+        "disconnect_after_effect": "The connection is cut after the write",
+        "crash_after_effect": "The tool crashes after the write",
+        "duplicate_delivery": "The call is delivered twice",
+        "timeout_before_effect": "The tool gives no answer before the write",
+        "disconnect_before_effect": "The connection is cut before the write",
+    }
+    return f"{words.get(kind, kind)} in {tool}."
 
 
 def _git(root: Path, *arguments: str) -> str:

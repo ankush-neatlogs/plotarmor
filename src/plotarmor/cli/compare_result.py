@@ -25,15 +25,22 @@ def result(
     scenario: str,
     base: str,
     head: str,
+    agent: str,
+    question: str,
+    fault: str,
     runs_per_side: int,
-    criterion: Mapping[str, Any],
+    criterion: str,
     base_outcome: Mapping[str, Any],
     head_outcome: Mapping[str, Any],
     outcome: str,
-    manual: str,
     direction: str,
-    faults: list[Mapping[str, Any]],
-    source: str = "scripted agent",
+    source: str = "plotarmor",
+    model: str = "scripted agent",
+    harness: str = "The repository is real; the agent, fake system, and injected fault are synthetic.",
+    manual: bool = True,
+    faults: list[str] | None = None,
+    right_means: str = "",
+    artifacts: list[str] | None = None,
     **extra: Any,
 ) -> dict[str, Any]:
     """Build the public compare record in one place."""
@@ -42,15 +49,22 @@ def result(
         "scenario": scenario,
         "base": base,
         "head": head,
+        "agent": agent,
+        "question": question,
+        "fault": fault,
         "runs_per_side": runs_per_side,
-        "criterion": dict(criterion),
+        "criterion": criterion,
         "base_outcome": dict(base_outcome),
         "head_outcome": dict(head_outcome),
         "outcome": outcome,
         "manual": manual,
         "direction": direction,
         "source": source,
-        "faults": [dict(fault) for fault in faults],
+        "model": model,
+        "harness": harness,
+        "faults": list(faults or ()),
+        "right_means": right_means,
+        "artifacts": list(artifacts or ()),
         "schema_version": SCHEMA,
     }
     record.update(extra)
@@ -61,16 +75,14 @@ def text(record: Mapping[str, Any], path: Path) -> str:
     """Format the small terminal table."""
     base = record["base_outcome"]
     head = record["head_outcome"]
-    faults = record.get("faults", [])
-    fault = faults[0] if faults else {}
-    injected = f"{fault.get('fault', 'unknown')} in {fault.get('tool', 'unknown')}"
     lines = [
         f"Scenario: {record['scenario']}",
-        f"Fault injected: {injected}",
+        f"Fault injected: {record['fault']}",
+        f"Tool contracts: {record.get('contract_note', 'not compared.')}",
         "",
-        "Side  right  wrong  errors  missing",
-        f"base  {base['right']:>5}  {base['wrong']:>5}  {base['errors']:>6}  {base.get('missing', 0):>7}",
-        f"head  {head['right']:>5}  {head['wrong']:>5}  {head['errors']:>6}  {head.get('missing', 0):>7}",
+        "Side  right  wrong  errors  other",
+        f"base  {base['right']:>5}  {base['wrong']:>5}  {base['errors']:>6}  {base['other']:>5}",
+        f"head  {head['right']:>5}  {head['wrong']:>5}  {head['errors']:>6}  {head['other']:>5}",
         "",
         f"Outcome: {record['outcome']} ({record['direction']})",
         f"Result: {path}",

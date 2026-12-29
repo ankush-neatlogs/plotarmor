@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CompareScenario",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "base": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "agent": {"type": "string", "minLength": 1},
+    "question": {"type": "string"},
+    "fault": {"$ref": "#/$defs/Fault"},
+    "expect": {"type": "array", "items": {"$ref": "#/$defs/Expected"}},
+    "direction": {"enum": ["regression", "improvement", "no_change"]},
+    "runs_per_side": {"type": "integer", "minimum": 1},
+    "rule": {"$ref": "#/$defs/Rule"},
+    "right_means": {"type": "string"},
+    "finding_id": {"type": "string"}
+  },
+  "required": ["id", "base", "head", "agent", "question", "fault", "expect", "direction", "runs_per_side", "rule", "right_means", "finding_id"],
+  "$defs": {
+    "Fault": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "tool": {"type": "string", "minLength": 1},
+        "kind": {"type": "string", "minLength": 1}
+      },
+      "required": ["tool", "kind"]
+    },
+    "Expected": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "tool": {"type": "string", "minLength": 1},
+        "times": {"type": "integer", "minimum": 1}
+      },
+      "required": ["tool", "times"]
+    },
+    "Rule": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "head_wrong_at_least": {"type": "integer", "minimum": 0},
+        "head_right_at_least": {"type": "integer", "minimum": 0},
+        "base_right_at_most": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

@@ -1,62 +1,95 @@
 # Compare two commits
 
-`plotarmor compare` checks a pull request against its base commit.
+`plotarmor compare` checks one agent at two commits with one injected fault.
 
-It checks out the agent file in two temporary Git worktrees. It runs the same agent and the same injected fault on both sides. It removes both worktrees after the command, including after Ctrl-C. It never changes the user's checkout.
+It checks out each commit in a temporary Git worktree. It runs the agent and the fake system on each side. It removes each worktree after the run, including after Ctrl-C. It never changes the user's checkout.
 
-The fake system decides each run. A run is `right` when the requested records change by the requested count. A run is `wrong` when the fake system state does not match that request. A run is `errors` when the run or its fake-system evidence stops. Missing evidence never counts as right.
+The agent file controls its own mode. A guard setting in the file applies only to that commit. The command has no `--guard` option.
 
 ## Command
 
 ```sh
 plotarmor compare examples/refund_compare_agent.py \
   --base BASE_COMMIT --head HEAD_COMMIT \
-  --fault timeout_after_effect --tool create_refund --repeats 10
+  --fault timeout_after_effect --tool create_refund \
+  --direction regression --repeats 10
 ```
 
-The agent file must be in a clean Git checkout. Both commits must be full commit IDs. The command writes `refund_compare_agent.run_result.json` by default. Use `--id` or `--output-dir` to change the result path.
+The command writes `refund_compare_agent.run_result.json` by default.
 
-The default regression rule is fixed in the result before the first run:
+The default regression rule uses eight wrong runs. The base must have fewer wrong runs than the head. The default improvement rule uses eight right head runs and at most two right base runs. Use count options to change these numbers.
 
-- The head is wrong in at least 0.8 of the runs.
-- The base is wrong in at most 0.2 of the runs.
+```sh
+plotarmor compare --scenario examples/refund_compare.scenario.json
+```
 
-The improvement rule is the mirror image. Use `--head-wrong-at-least` and `--base-wrong-at-most` to set other shares.
+The scenario file supplies the agent, commits, question, fault, expected fake-system records, direction, run count, rule, `right_means`, and `finding_id`.
+
+Command options replace scenario values. Unknown scenario fields are ignored. A free-text `rule` is refused. The scenario file does not grant consent. The agent file must still say `test_system=True`.
+
+## Result
+
+The result uses `schemas/pull-request-result.schema.json`.
+
+- `source` is `plotarmor`.
+- `model` says `scripted agent` when no real model runs.
+- `harness` says what is real and what is synthetic.
+- `base` and `head` hold eight-character commit ids.
+- `base_commit` and `head_commit` hold the full commit ids.
+- `manual` is `true`.
+- `direction` is the requested criterion direction.
+- `faults` is a list of short fault descriptions.
+- `artifacts` contains relative paths, or an empty list.
+
+Each side has `right`, `wrong`, `errors`, and `other`. A run without evidence counts as `errors`. `other` is only for a complete run that is neither right nor wrong. There is no `missing` field.
+
+`right_means` defines a right run. `other_means` describes an other run. `example_wrong_answer` quotes one wrong head answer when one exists.
+
+## Outcome rules
+
+The command writes the criterion before the first run.
+
+- A side with no completed run gives `not_assessed`.
+- More than 20 percent errors on either side gives `inconclusive`.
+- `regression` confirms when head has at least N wrong runs and more wrong runs than base.
+- `improvement` confirms when head has at least N right runs and base has at most M right runs.
+- `no_change` confirms when both sides have at least N right runs.
+- All other complete results give `not_reproduced`.
+
+The direction never changes after the command starts. A result that shows no change keeps its requested direction and uses `not_reproduced`.
 
 ## Example
 
-The example agent has no retry at the base commit. The head commit adds a retry around `create_refund` without an idempotency key. The fault loses the answer after the write.
+The base agent makes one refund without a key. The head agent retries after the answer is lost. The fault is `timeout_after_effect`.
 
 ```text
-Scenario: examples/refund_compare_agent.py: timeout_after_effect in create_refund
-Fault injected: timeout_after_effect in create_refund
+Scenario: refund-compare
+Fault injected: The answer is lost after the write in create_refund.
+Tool contracts: Tool contracts match for the named tools.
 
-Side  right  wrong  errors  missing
-base     10      0       0        0
-head      0     10       0        0
+Side  right  wrong  errors  other
+base      10      0       0      0
+head       0     10       0      0
 
 Outcome: confirmed (regression)
-Result: refund_compare_agent.run_result.json
 ```
 
-A third commit can enable PlotArmor's guard. The same fault then gives zero double refunds in the fake system.
+The guard commit sets guard mode in its agent file. This command shows the improvement without an option that changes both sides:
 
-## Result file
+```sh
+plotarmor compare examples/refund_compare_agent.py \
+  --base RETRY_COMMIT --head GUARD_COMMIT \
+  --direction improvement --repeats 10
+```
 
-The result uses `schemas/pull-request-result.schema.json`. Its required fields are:
+## Contract changes
 
-- `id`, `scenario`, `base`, `head`, and `runs_per_side`.
-- `criterion`, `base_outcome`, and `head_outcome`.
-- `outcome`, `manual`, and `direction`.
-
-Each side has `right`, `wrong`, and `errors`. It can also have `missing`. Extra fields are allowed. The `faults` field names the injected fault. The `source` field says `scripted agent` when no real model runs.
-
-`outcome` is `confirmed` for a regression or improvement that meets the rule. `not_reproduced` means all runs have valid evidence but neither rule holds. `inconclusive` means some valid runs exist but too few runs can support a result. `not_assessed` means no valid evidence exists.
+The command compares the contracts for the fault tool and expected tools. It reports a plain contract difference. It still keeps the fake-system counts.
 
 ## What it does not show
 
 - It does not show production behavior or a real payment system.
 - It does not prove behavior for faults that were not injected.
 - It does not judge the agent's words.
-- It does not prove behavior outside the selected commits, task, fault, and run count.
-- A missing or conflicting record stays open; it never becomes a pass.
+- It does not prove behavior outside the selected commits, question, fault, expected records, and run count.
+- Missing evidence never becomes right.

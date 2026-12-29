@@ -7,21 +7,36 @@
     "schema_version": {"const": "plotarmor.pull-request-result/v1"},
     "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
     "scenario": {"type": "string", "minLength": 1},
-    "base": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "base": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+    "base_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "head_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "agent": {"type": "string", "minLength": 1},
+    "question": {"type": "string"},
+    "fault": {"type": "string", "minLength": 1},
     "runs_per_side": {"type": "integer", "minimum": 1},
-    "criterion": {"type": "object", "additionalProperties": true},
+    "criterion": {"type": "string", "minLength": 1},
+    "rule": {"type": "object", "additionalProperties": true},
     "base_outcome": {"$ref": "#/$defs/Outcome"},
     "head_outcome": {"$ref": "#/$defs/Outcome"},
     "outcome": {"enum": ["confirmed", "not_reproduced", "inconclusive", "not_assessed"]},
-    "manual": {"type": "string"},
+    "manual": {"type": "boolean"},
     "direction": {"enum": ["regression", "improvement", "no_change"]},
-    "source": {"type": "string"},
-    "faults": {"type": "array", "items": {"$ref": "#/$defs/Fault"}}
+    "source": {"const": "plotarmor"},
+    "model": {"type": "string", "minLength": 1},
+    "harness": {"type": "string", "minLength": 1},
+    "faults": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "right_means": {"type": "string"},
+    "other_means": {"type": "string"},
+    "example_wrong_answer": {"type": "string"},
+    "artifacts": {"type": "array", "items": {"type": "string"}},
+    "contract_note": {"type": "string"},
+    "finding_id": {"type": "string"}
   },
   "required": [
-    "id", "scenario", "base", "head", "runs_per_side", "criterion", "base_outcome",
-    "head_outcome", "outcome", "manual", "direction"
+    "id", "scenario", "base", "head", "agent", "question", "fault", "runs_per_side", "criterion",
+    "base_outcome", "head_outcome", "outcome", "manual", "direction", "source", "model", "harness",
+    "faults", "right_means", "artifacts"
   ],
   "$defs": {
     "Outcome": {
@@ -31,20 +46,9 @@
         "wrong": {"type": "integer", "minimum": 0},
         "right": {"type": "integer", "minimum": 0},
         "errors": {"type": "integer", "minimum": 0},
-        "missing": {"type": "integer", "minimum": 0}
+        "other": {"type": "integer", "minimum": 0}
       },
-      "required": ["wrong", "right", "errors"]
-    },
-    "Fault": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "fault": {"type": "string", "minLength": 1},
-        "tool": {"type": "string", "minLength": 1},
-        "on_call": {"type": "integer", "minimum": 1},
-        "times": {"type": "integer", "minimum": 1}
-      },
-      "required": ["fault", "tool"]
+      "required": ["wrong", "right", "errors", "other"]
     }
   }
 }

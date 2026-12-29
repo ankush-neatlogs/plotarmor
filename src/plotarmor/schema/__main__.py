@@ -51,7 +51,7 @@ PUBLISHED: dict[str, type] = {
 }
 
 
-MANUAL = frozenset({"pull-request-result.schema.json"})
+MANUAL = frozenset({"compare-scenario.schema.json", "pull-request-result.schema.json"})
 
 
 # The referee cites every field by its name, so in its records each key must be a name. An event also

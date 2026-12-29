@@ -73,7 +73,6 @@ def _run(given: Sequence[str]) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    from plotarmor.cli.compare import DEFAULT_BASE_WRONG, DEFAULT_FAULT, DEFAULT_HEAD_WRONG, DEFAULT_RUNS
     from plotarmor.contract import FAULT_NAMES
 
     parser = argparse.ArgumentParser(
@@ -199,23 +198,23 @@ def _parser() -> argparse.ArgumentParser:
         "The fake system decides right and wrong; agent words do not decide the result.",
         epilog="Exit codes: 0 when no regression is confirmed, 1 for a confirmed regression, 2 when it could not be decided.",
     )
-    compare.add_argument("file", metavar="FILE", help="the agent file that `plotarmor assess FILE` takes")
-    compare.add_argument("--base", required=True, metavar="COMMIT", help="the full base commit")
-    compare.add_argument("--head", required=True, metavar="COMMIT", help="the full head commit")
-    compare.add_argument("--fault", choices=FAULT_NAMES, default=DEFAULT_FAULT, help=f"default: {DEFAULT_FAULT}")
+    compare.add_argument("file", nargs="?", metavar="FILE", help="the agent file that `plotarmor assess FILE` takes")
+    compare.add_argument("--scenario", metavar="FILE", help="a compare scenario JSON file")
+    compare.add_argument("--base", metavar="COMMIT", help="the full base commit, or use the scenario file")
+    compare.add_argument("--head", metavar="COMMIT", help="the full head commit, or use the scenario file")
+    compare.add_argument("--fault", choices=FAULT_NAMES, help="the injected fault kind")
     compare.add_argument("--tool", help="the write tool to fault; infer it when there is one write tool")
-    compare.add_argument("--guard", action="store_true", help="run both sides with PlotArmor's guard switched on")
-    compare.add_argument("--repeats", type=_runs, default=DEFAULT_RUNS, metavar="N", help="runs per side; default: 10")
+    compare.add_argument("--repeats", type=_runs, metavar="N", help="runs per side; default: 10")
+    compare.add_argument("--direction", choices=("regression", "improvement", "no_change"), help="criterion direction")
+    compare.add_argument("--head-wrong-at-least", type=_count, metavar="N", help="regression threshold")
+    compare.add_argument("--head-right-at-least", type=_count, metavar="N", help="improvement or no-change threshold")
+    compare.add_argument("--base-right-at-most", type=_count, metavar="N", help="improvement base threshold")
+    compare.add_argument("--expect", action="append", metavar="TOOL=TIMES", help="expected fake-system records")
+    compare.add_argument("--question", help="the question for the result reader")
+    compare.add_argument("--right-means", dest="right_means", help="what right means")
+    compare.add_argument("--finding-id", help="the finding id")
     compare.add_argument("--id", help="result id; default: the agent file stem")
     compare.add_argument("--output-dir", "--dir", dest="output_dir", metavar="DIR", help="directory for <id>.run_result.json")
-    compare.add_argument(
-        "--head-wrong-at-least", type=_share, default=DEFAULT_HEAD_WRONG, metavar="SHARE",
-        help="regression head wrong share; default: 0.8",
-    )
-    compare.add_argument(
-        "--base-wrong-at-most", type=_share, default=DEFAULT_BASE_WRONG, metavar="SHARE",
-        help="regression base wrong share; default: 0.2",
-    )
 
     for name, help_text in (
         ("chaosbench", "break the built-in agent's tools and show the fault report"),
@@ -292,14 +291,10 @@ def _runs(text: str) -> int:
     return int(text)
 
 
-def _share(text: str) -> float:
-    try:
-        value = float(text)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("must be a share from 0 to 1") from exc
-    if not 0 <= value <= 1:
-        raise argparse.ArgumentTypeError("must be a share from 0 to 1")
-    return value
+def _count(text: str) -> int:
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError("must be a whole number from 0")
+    return int(text)
 
 
 def _days(text: str) -> int:
@@ -469,9 +464,15 @@ def _compare(args: argparse.Namespace) -> int:
             repeats=args.repeats,
             identifier=args.id,
             output_dir=args.output_dir,
-            guard=args.guard,
+            direction=args.direction,
             head_wrong_at_least=args.head_wrong_at_least,
-            base_wrong_at_most=args.base_wrong_at_most,
+            head_right_at_least=args.head_right_at_least,
+            base_right_at_most=args.base_right_at_most,
+            scenario=args.scenario,
+            question=args.question,
+            right_means=args.right_means,
+            finding_id=args.finding_id,
+            expect=args.expect,
         )
     except KeyboardInterrupt:
         raise _InputError("compare: stopped. Temporary worktrees were removed; no result was written") from None
