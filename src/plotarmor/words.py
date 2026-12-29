@@ -109,7 +109,7 @@ assert CHECK_WORDS.keys() == CHECKS.keys()
 
 VERDICT_WORDS: Mapping[Verdict, str] = {
     Verdict.PASS: "Everything that was checked is proven.",
-    Verdict.WARN: "Everything that must be right is proven. Something else is not.",
+    Verdict.WARN: "The actions are right. Something else is open.",
     Verdict.BLOCK: "Something that must be right is wrong or not proven.",
 }
 

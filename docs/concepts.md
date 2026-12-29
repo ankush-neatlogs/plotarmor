@@ -44,7 +44,7 @@ The demo prints a `plotarmor check` command for an installed CLI. From the check
 PYTHONPATH=src python3 -m plotarmor check "$evidence/guard/run.json"
 ```
 
-Fixed rules recompute the verdict from stored records. No model or tool runs again. Expect `"verdict": "PASS"` in the JSON. Read the verdict because `check` exits `0` for both `PASS` and `WARN`.
+Fixed rules recompute the verdict from stored records. No model or tool runs again. Read the verdict because `check` exits `0` for both `PASS` and `WARN`.
 
 The `idempotency.no_duplicate_actions` check cites `refund-1`. In `$evidence/observe/result.json`, the same check cites both `refund-1` and `refund-2`.
 
@@ -58,7 +58,7 @@ The `idempotency.no_duplicate_actions` check cites `refund-1`. In `$evidence/obs
 
 ## What the verdict covers
 
-The demo judges individual runs. It does not certify an agent or predict future behavior. A required check that fails or lacks proof gives `BLOCK`.
+A required check that proves a wrong action, a contradicted statement, or an unreadable target gives `BLOCK`. An open word or unrealized risk after the actions are right gives `WARN`.
 
 - **Build Plane:** Before release, the owner sets limits for one agent version. An [assessment](assess.md) tests [tool contracts](toolcert.md), repeats a task and introduces faults. Only a Build `PASS` gives a certificate. `WARN` gives an uncertified baseline. `BLOCK` gives a report only.
 - **Production Plane:** After release, a Trace Passport records evidence for a covered run. The [production design](architecture.md#2-the-two-planes) checks a sample of runs for final claims. It compares behavior over a time window with the Build baseline. A production `PASS` never certifies a version.

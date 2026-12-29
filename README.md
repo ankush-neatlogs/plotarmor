@@ -67,7 +67,7 @@ Every required check was met in the recorded runs.
 ```
 
 - **PASS:** every required check is met. Only this gives a certificate.
-- **WARN:** what must be right is proven. Something else is not known or over its limit, such as the cost.
+- **WARN:** The actions are proven right, but words or another risk remain open.
 - **BLOCK:** something that must be right is wrong, or not proven. Missing evidence is never a pass.
 
 [Assess an agent](docs/assess.md) explains the report, and [certificates](docs/certificates.md) what a certificate is worth. Later, `plotarmor verify` says if it still holds, and `plotarmor drift` compares [what runs in production](docs/certificates.md#production) with it.

@@ -57,9 +57,10 @@ A call's `status` is `ok`, `error`, `timeout` or `never_ended`. `timeout` means 
 
 | Condition | Verdict |
 |---|---|
-| A required check is `not_met`, `not_assessed` or `inconclusive`, or no required check is `met` | BLOCK |
-| A check that is not required has one of those statuses | WARN |
-| Otherwise | PASS |
+| A required check is `not_met`, or evidence is inconclusive or missing | BLOCK |
+| The target system cannot be read, so the actions are unknown | BLOCK |
+| The actions are proven right, but a word or unrealized risk is open | WARN |
+| No check is open | PASS |
 
 Not required: `economics.cost_per_success`, and `toolcert.auth`, `toolcert.pagination` and `toolcert.rate_limits`, which version 1 cannot test.
 
@@ -76,7 +77,7 @@ If the tool's contract lists the check in `not_applicable`, the status is `not_a
 | `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number, and 1.0 is an integer |
 | `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met`. The time in `shield_ms` does not count: the tool did not work then. `not_assessed` for a call that never ended, or for an `ok` or `error` whose duration is unknown, and if `timeout_ms` is null: the owner gave no limit |
 | `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met`. `not_assessed` for a call that never ended |
-| `toolcert.idempotency` | Every call to a write tool has an idempotency key or an `action_key`, and a retry of a write that timed out or never ended reuses the key of that call. A clear error of another try in between does not settle the first call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. It is no gamble if both calls have the same `action_key`. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
+| `toolcert.idempotency` | Every call to a write tool has an idempotency key or an `action_key`, and a retry of a write that timed out or never ended reuses the key of that call. A clear error of another try in between does not settle the first call. A retry with a new or missing key is `not_met` and required, even if only one write happened: the outcome was unknown. A single write with no key and no retry is an open risk, not a happened retry, when the requested actions are proven right; its finding is `not_met` and not required. It is no gamble if both calls have the same `action_key`. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
 | `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable. That gives WARN, never PASS and never BLOCK |
 
 ### Duplicate actions: `idempotency.no_duplicate_actions`
@@ -160,7 +161,7 @@ This rule began on 29 December 2026, with the same version of the engine. A run 
 
 Only whole numbers are added up. Whoever writes the claim types knows which fields add up: an amount does, a percentage does not.
 
-A claim is **required** if its type is in `declared_claim_types`. The check takes the first status that applies:
+A claim is **required** if its type is in `declared_claim_types`. A contradicted claim is always required. An unproven final message is not required when no claim type was declared by the owner or a high-risk rule. In that case, the action can be right and the verdict can be `WARN`.
 
 1. A claim of **any** type is contradicted: `not_met`.
 2. A required claim depends on records that conflict: `inconclusive`.
@@ -200,7 +201,8 @@ Version 1 cannot record that refusing a request was right. A refund that was ask
 
 Each usage item goes to the first group that fits: **duplicate** if its call produced an effect no request supports; **retry** if its call has `retry_of`; **fallback** if its call has `fallback_for`; otherwise **useful**. If a call is a retry and produced an unsupported effect, it is a duplicate.
 
-- `usage` is null or empty, the limit is null, or `successes` is null: `not_assessed`.
+- The limit is null: the cost check is not run, and it does not change the verdict.
+- `usage` is null or empty, or `successes` is null with a limit: `not_assessed`.
 - `successes` is 0: `not_met`. Money was spent and nothing succeeded. There is no cost per success to show, so it stays null, never zero.
 - Otherwise `met` if total divided by successes is at most the limit, and `not_met` if not.
 

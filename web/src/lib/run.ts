@@ -355,6 +355,13 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   if (left) return { text: `${readable(left.tool)} was asked for, and this run did not do it.`, more: handedOver };
 
   const finding = result && mainFinding(result);
+  if (finding && result?.verdict === "WARN" && !finding.required) {
+    const done = writes.find((item) => item.happened !== null && item.asked !== null && item.happened === item.asked);
+    return {
+      text: done ? `${nameOf(done)} happened ${countOf(done)}, as asked.` : "Everything that was asked for happened.",
+      more: plain(finding.summary),
+    };
+  }
   // The task was done, and the page says Block. Without a word about it, one of the two looks wrong.
   const lucky = finding?.check === "toolcert.idempotency" && writes.find((item) =>
     item.tool === finding.subject && item.happened !== null && item.happened > 0 && item.happened === item.asked);

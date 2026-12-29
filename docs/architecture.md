@@ -98,7 +98,7 @@ print(len(refunds), "refund,", report.verdict)
 | 7 to 9 | The agent tries again. The Shield finds the refund and answers with it. The tool does not run, so there is no second fault |
 | 10 to 12 | The final message, the end of the run, and what the payment system holds now |
 
-`armor.check` computes the verdict from these events. It is WARN and not PASS, because nobody told it what the run cost. `print(report)` shows the reasons.
+`armor.check` computes the verdict from these events. It is WARN and not PASS when the actions are right but the cost, words or another risk remain open. `print(report)` shows the reasons.
 
 ### When something is wrong
 
