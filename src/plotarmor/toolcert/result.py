@@ -8,7 +8,8 @@ from typing import Any, Literal
 
 from plotarmor.contract import ContractError, Status
 from plotarmor.schema import Check, ClaimName, ClaimResult, Event, Record, RecordType, ToolDef, combine
-from plotarmor.toolcert.checks import Facts, assess
+from plotarmor.toolcert.checks import assess
+from plotarmor.toolcert.facts import Facts
 
 
 @dataclass(frozen=True, slots=True)

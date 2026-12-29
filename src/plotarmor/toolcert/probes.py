@@ -12,6 +12,7 @@ Each step is recorded like this. What does not apply, such as the calls of a las
 
 from __future__ import annotations
 
+import inspect
 import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -20,7 +21,9 @@ from typing import Any
 
 from plotarmor.contract import Effect, canonical_json
 from plotarmor.interfaces import FoundEffect
+from plotarmor.runtime.layers import is_unfinished
 from plotarmor.runtime.payloads import payload
+from plotarmor.runtime.tools import input_schema
 from plotarmor.schema import (
     AgentVersion,
     ContractError,
@@ -44,9 +47,10 @@ from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere
 from plotarmor.toolcert.recording import Answer, Caller, Clock, Log, retry_hint
 from plotarmor.toolcert.setup import ToolTest
 
-NOTE = "plotarmor.toolcert-events/v1"
+NOTE = "plotarmor.toolcert-events/v2"
 MAX_PAGES = 50
 MAX_ACCEPTED = 3  # so many bad calls that went through are proof enough, and each may have written
+MAX_LATE_MS = 5_000  # nobody waits for the 30 seconds of a slow tool when all of its calls were fast
 MAX_SHOWN = 20  # changed records in one note
 Records = dict[str, Any]  # "collection/id" -> the record
 
@@ -76,8 +80,10 @@ class Probes:
         self._caller = Caller(test.tool, self._log)
         self._messages = self._calls = 0
         self._made = 0  # effects so far, or calls that may have had one
+        self._key_deadline: int | None = None
         self._sees = test.state is not None  # an effect would be seen. For read_back that has to be shown
         self._accepted = 0
+        self._hung = False
         self._identities: list[dict[str, Any]] = []
         self._listed: dict[int, list[FoundEffect]] = {}  # the last list, by the number of the identity
         self._new: dict[str, FoundEffect] = {}
@@ -101,11 +107,12 @@ class Probes:
         outcome, reason, todo = RunOutcome.COMPLETED, "", list(self._plan.steps)
         try:
             while todo:
-                self._run_step(todo.pop(0))
+                self._run_step(todo[0])
+                todo.pop(0)
         except _Stop as stop:
             outcome, reason = RunOutcome.FAILED, str(stop)
             self._note({"left_out": sorted({step.probe for step in todo}), "why": reason})
-        self._note({"left_behind": self._left_behind(start), "effects": self._made})
+        self._note({"left_behind": self._left_behind(start), "effects": self._made, "events_before": len(self._log.events)})
         self._log.record(RunEnded(outcome, self._log.lost, reason))
         self._log.close()
         self._caller.close()
@@ -116,11 +123,22 @@ class Probes:
         return {
             "format": NOTE,
             "environment": test.environment,
-            "planned": {"calls": plan.calls, "effects": plan.effects, "max_effects": plan.max_effects},
+            "planned": {
+                "calls": plan.calls,
+                "effects": plan.effects,
+                "max_effects": plan.max_effects,
+                "probes": [step.probe for step in plan.steps],
+                "key_lasts_ms": test.key_lasts_ms,
+            },
             "example_given": not plan.generated,
             "policy": test.policy.to_dict() if test.policy else None,
             "patience_ms": self._patience_ms,
+            "from_hints": self._from_hints(),
         }
+
+    def _from_hints(self) -> bool:
+        """The input schema says no more than the type hints of the function, so nobody declared one."""
+        return self._def.input_schema == input_schema(self._tool.function)
 
     # --- Steps -----------------------------------------------------------------------------------
 
@@ -137,17 +155,32 @@ class Probes:
         elif step.probe is Probe.PAGES:
             self._pages(step)
         else:
-            self._make(step)
+            went_through = self._make(step)
+            if went_through and step.probe is Probe.INVALID and step.facts["field"] == self._def.key_argument:
+                again = replace(step, probe=Probe.ODD_KEY, about=f"{step.about}, sent again")
+                self._run_step(again)
 
     def _leave_out(self, step: Planned, why: str) -> None:
         self._note({"left_out": [step.probe], "about": step.about, "why": why})
 
-    def _make(self, step: Planned) -> None:
+    def _make(self, step: Planned) -> bool:
+        """True if a call went through."""
         identity = self._identity(step.calls[0])
+        deadline = self._key_deadline
+        if deadline is not None and "wait_ms" in step.facts:
+            self._clock.wait(deadline - self._clock.now_ms())
         self._begin(step, identity)
+        if step.probe is Probe.FIRST and self._test.key_lasts_ms and self._def.key_argument:
+            self._key_deadline = self._clock.now_ms() + self._test.key_lasts_ms
+        if deadline is not None and step.probe in (Probe.REPEAT, Probe.OTHER_CONTENT, Probe.AGAIN_LATER):
+            now = self._clock.now_ms()
+            if now > deadline or ("wait_ms" in step.facts and now != deadline):
+                self._leave_out(step, "the clock missed the declared key lifetime")
+                return False
         answers = self._call(step, step.calls)
+        fits = [_fits(step.function or self._tool.function, arguments) for arguments in step.calls]
         went_through = [a for a in answers.values() if a.ended and a.error is None]
-        silent = self._end(identity, answers)
+        silent = self._end(identity, answers, ran=any(fits))
         if step.probe is Probe.INVALID and went_through:
             self._accepted += 1
         if step.probe is Probe.FIRST and went_through and silent and self._def.writes:
@@ -155,6 +188,7 @@ class Probes:
             # be taken for one of the next calls.
             if self._look_later():
                 raise _Stop("effects appear later than declared, so they cannot be counted")
+        return bool(went_through)
 
     def _call(self, step: Planned, arguments: Sequence[dict[str, Any]]) -> dict[str, Answer]:
         calls = {}
@@ -190,8 +224,11 @@ class Probes:
     def _look_later(self) -> bool:
         """Wait until no call may still be writing, and look at everything again. True if something
         appeared since the last look."""
-        self._clock.wait(self._def.timeout_ms or 0)
-        step = Planned(Probe.LATE, "a last look, after the timeout of the tool")
+        wait_ms = self._def.timeout_ms or 0
+        if self._test.wait_ms is None and self._test.slow is None and not self._hung:
+            wait_ms = min(wait_ms, MAX_LATE_MS)  # every call has ended, so this is only for work left behind
+        self._clock.wait(wait_ms)
+        step = Planned(Probe.LATE, f"a last look, {wait_ms} ms after the last call")
         look_at: list[dict[str, Any] | None] = [*self._identities] or [None]
         return any([self._begin(step, identity) for identity in look_at])
 
@@ -224,8 +261,9 @@ class Probes:
         self._remember(number, look)
         return bool(changed) or appeared
 
-    def _end(self, identity: dict[str, Any] | None, answers: Mapping[str, Answer]) -> bool:
-        """Look again after the calls. True if somebody looked and nothing changed."""
+    def _end(self, identity: dict[str, Any] | None, answers: Mapping[str, Answer], ran: bool = True) -> bool:
+        """Look again after the calls. True if somebody looked and nothing changed. `ran` is False if
+        Python refused the arguments before the first line of the tool."""
         accepted = sum(a.ended and a.error is None for a in answers.values())
         hung = sum(not a.ended for a in answers.values())
         if self._def.read_back is not None and (accepted or hung or self._records is None):
@@ -240,6 +278,7 @@ class Probes:
         self._note(
             {
                 "observed": {
+                    "ran": ran,
                     "changed": self._shown(changed),
                     "read_back_problem": look.problem,
                     "answers": [self._answer(call_id, a) for call_id, a in answers.items()],
@@ -254,6 +293,7 @@ class Probes:
         self._sees = self._sees or bool(fresh)
         self._made += max(len(fresh or ()), bool(changed), 0 if self._sees and seen else accepted + hung)
         if hung:
+            self._hung = True
             self._look_later()
             raise _Stop(f"a call had not ended after {self._patience_ms} ms, and may still write")
         return seen and not fresh and not changed
@@ -261,13 +301,21 @@ class Probes:
     def _answer(self, call_id: str, answer: Answer) -> dict[str, Any]:
         problems = self._problems(answer.result) if answer.ended and answer.error is None else []
         hint = retry_hint(answer.error)
-        return {"call_id": call_id, "ended": answer.ended, "problems": problems, "retry": hint}
+        return {
+            "call_id": call_id,
+            "ended": answer.ended,
+            "unfinished": is_unfinished(answer.result),
+            "problems": problems,
+            "retry": hint,
+        }
 
     def _problems(self, result: Any) -> list[str]:
         """What breaks the output schema. It is worked out here, from the whole answer: the stored one
         can lack a redacted field."""
         schema = self._def.output_schema
-        return [] if schema is None else list(mismatches(schema, result, "result")[:5])
+        if schema is None:
+            return []
+        return [*mismatches(schema, result, "result"), *decimals(schema, result, "result", schema)][:5]
 
     def _found(self, effect: FoundEffect) -> dict[str, Any]:
         return {
@@ -353,6 +401,50 @@ class Probes:
         if self._listed:
             return [f"{effect.effect_id} (added)" for effect in self._new.values()]
         return None
+
+
+def decimals(schema: Any, value: Any, where: str, root: Any) -> list[str]:
+    """Where a value is a decimal, such as 100.0, and the schema says whole number. In JSON Schema these
+    are one number. For a program that reads the answer they are two types, and often only some values
+    come back like this."""
+    if not isinstance(schema, dict):
+        return []
+    out: list[str] = []
+    if "$ref" in schema:
+        target = root.get("$defs", {}).get(str(schema["$ref"]).removeprefix("#/$defs/"))
+        out += decimals(target, value, where, root)
+    alternatives: list[str] = []
+    for option in schema.get("anyOf", ()):
+        rule = {"$defs": root.get("$defs", {}), **option} if isinstance(option, dict) else option
+        if not mismatches(rule, value):
+            alternatives = decimals(option, value, where, root)
+            if not alternatives:
+                break
+    out += alternatives
+    if isinstance(value, float) and value.is_integer():
+        kinds = schema.get("type", ())
+        if "integer" in kinds and "number" not in kinds:
+            out.append(f"{where} is {value}, a decimal, and not a whole number")
+    if isinstance(value, dict):
+        for name, item in value.items():
+            field = schema.get("properties", {}).get(name, schema.get("additionalProperties"))
+            out += decimals(field, item, f"{where}.{name}", root)
+    if isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            out += decimals(schema.get("items"), item, f"{where}[{i}]", root)
+    return out
+
+
+def _fits(function: Any, arguments: Mapping[str, Any]) -> bool:
+    """Whether Python would start the function with these arguments. A wrapper counts as it is: it may do
+    something before it calls the function inside."""
+    try:
+        inspect.signature(function, follow_wrapped=False).bind(**arguments)
+    except TypeError:
+        return False
+    except ValueError:  # a function without a signature
+        return True
+    return True
 
 
 def new(before: Sequence[Any], after: Sequence[Any]) -> list[Any]:
