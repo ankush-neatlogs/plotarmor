@@ -56,6 +56,7 @@ It takes about 15 seconds, because the guard waits before it repeats a write who
 
 ```text
 PASS: support-agent, version 1 with PlotArmor's guard, may be released.
+Mode: guard (--guard)
 Every required check was met in the recorded runs.
 
   ok   Tools    All 2 tools do what they declare, in 28 test calls.

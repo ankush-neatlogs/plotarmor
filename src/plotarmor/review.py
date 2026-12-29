@@ -22,7 +22,7 @@ from plotarmor.contract import (
     Verdict,
 )
 from plotarmor.decision import DecisionClient
-from plotarmor.decision_review import apply_decision
+from plotarmor.decision_review import READ_BY_A_MODEL, apply_decision
 from plotarmor.interfaces import Judge
 from plotarmor.receipts import MessageCheck, PartKind, Reading, check_message
 from plotarmor.receipts.reading import DENIED, build, doubt
@@ -40,9 +40,10 @@ from plotarmor.schema import (
     ToolAdded,
     ToolDef,
 )
-from plotarmor.words import call_names, in_words, with_names
+from plotarmor.words import call_names, decision_words, in_words, with_names
 
 DUPLICATES = "idempotency.no_duplicate_actions"
+OUTCOME = "outcome.requested_effects"
 CLAIMS = "receipts.final_claims"
 COST = "economics.cost_per_success"
 # What a reader wants to know first.
@@ -123,7 +124,7 @@ def review(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     max_identical_reads: int | None = None,
-    may_block: bool = False,
+    may_block: bool = True,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
     decide: DecisionClient | None = None,
@@ -155,7 +156,7 @@ def judge(
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
     max_identical_reads: int | None = None,
-    may_block: bool = False,
+    may_block: bool = True,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
     decide: DecisionClient | None = None,
@@ -334,6 +335,8 @@ class _Context:
         )
 
     def answer(self, finding: Finding) -> Answer:
+        if finding.decision:
+            return self._judged(finding)
         if finding.check == COST and finding.status in (Status.NOT_MET, Status.NOT_APPLICABLE):
             return Answer(finding.check, None, finding.status, finding.required, finding.summary)
         why, todo = "", tuple[str, ...]()
@@ -353,6 +356,31 @@ class _Context:
             todo,
         )
 
+    def _judged(self, finding: Finding) -> Answer:
+        """A finding that rests on answers of a decision model says so, with each answer and how sure it was."""
+        if finding.decision[0]["answer"] == "failed":  # then only the rules have judged
+            plain = self.answer(replace(finding, decision=()))
+            return replace(plain, why=f"{plain.why} The decision model gave no answer, so only the rules judged.".strip())
+        heard = "; ".join(f"{_heard(item)}, {item['probability']:.0%} sure" for item in finding.decision)
+        why = f"Judged by the decision model {finding.decision[0]['model']}: {heard}."
+        names = {str(item["question"]).split("_")[0] for item in finding.decision}
+        if finding.status is Status.MET:
+            title, todo = f"{in_words(finding.check, finding.status, None)} A decision model judged it.", tuple[str, ...]()
+        elif names == {"count"}:
+            title = in_words(finding.check, Status.NOT_MET if finding.status is Status.NOT_MET else finding.status, None)
+            why = f"{with_names(finding.summary.removesuffix(READ_BY_A_MODEL).strip(), self.names)} {why}"
+            todo = ("Read what the user wrote. If the model read it wrongly, say it yourself: armor.run(requests=[...]).",)
+        else:
+            title = finding.summary
+            if finding.check == CLAIMS:
+                milder = " To make this a warning: armor.check(run, may_block=False)." if finding.required else ""
+                todo = (f"Read the last message of the agent.{milder}",)
+            elif "The job is open" in title:
+                todo = ("Somebody has to finish the job, or tell the user why it cannot be done.",)
+            else:
+                todo = ("Look at the actions and at what was there before the run.",)
+        return Answer(finding.check, None, finding.status, finding.required, title, why, todo)
+
     @staticmethod
     def _title(finding: Finding) -> str:
         if finding.check == "outcome.requested_effects" and finding.status is Status.NOT_ASSESSED and not finding.required:
@@ -370,7 +398,7 @@ class _Context:
                 first = self.names.get(decision.ran_as or "", "a call in an earlier run")
                 text = f"It answered {call} with the result of {first}. The tool did not run again."
             else:
-                text = f"It refused {call}. {_REFUSED.get(decision.decision, 'PlotArmor could not check it.')}"
+                text = f"It refused {call}. {decision_words(decision.decision)}"
             out.append(text)
         for before_decision in self.before_writes:
             call = self.names.get(before_decision.call_id, "a call")
@@ -598,9 +626,40 @@ _GAPS: dict[GapKind, Any] = {
 # --- Text ------------------------------------------------------------------------------------------------
 
 
+_HEARD = {
+    "missing": "something that was asked for is missing",
+    "false_done": "the message claims something that did not happen",
+    "false_not": "the message denies something that happened",
+    "wrong_fact": "a fact in the message is wrong",
+    "already": "something was made or sent again that was there before",
+    "private": "private information went to somebody else",
+}
+
+
+def _heard(item: Mapping[str, Any]) -> str:
+    question, answer = str(item["question"]), item["answer"]
+    if question.startswith("count_"):
+        times = {"none": "not at all", "once": "once", "twice": "twice", "three": "three times"}.get(str(answer), "more than three times")
+        return f"action {question.removeprefix('count_')} was asked for {times}"
+    if question.startswith("open_job_"):
+        return "the message says that it was not done" if answer else "the message does not say that it was not done"
+    return f"{_HEARD.get(question, question)}: {'yes' if answer else 'no'}"
+
+
 def _summary(result: RunResult, answers: Sequence[Answer]) -> str:
+    judged = {finding.check for finding in result.findings if finding.decision and finding.decision[0]["answer"] != "failed"}
     if result.verdict is Verdict.PASS:
-        return "everything that was checked is proven."
+        return "everything that was checked is proven" + (", with a decision model as the reader." if judged else ".")
+    if judged:
+        # What the model found, or what it left open, is told in its own words. The rest is as without a model.
+        wanted = (Status.NOT_MET, Status.INCONCLUSIVE) if result.verdict is Verdict.BLOCK else (Status.NOT_ASSESSED, Status.NOT_MET)
+        by_rule = [a for a in answers if a.required and a.check not in judged and a.status in wanted]
+        first = next((a for a in answers if a.check in judged and a.status in wanted), None)
+        if first is not None and not (result.verdict is Verdict.BLOCK and by_rule):
+            right = result.verdict is Verdict.WARN and any(a.check == OUTCOME and a.status is Status.MET for a in answers)
+            if " Judged by the decision model " in first.why:  # a count: the sentence of the rule says more than the title
+                return f"{first.why.split(' Judged by the decision model ')[0]} A decision model read what was asked for."
+            return f"{'The actions are right. ' if right else ''}{first.text}{'' if 'decision model' in first.text else ' A decision model judged it.'}"
     if result.verdict is Verdict.WARN:
         open_job = next(
             (answer for answer in answers if answer.check == "outcome.requested_effects" and not answer.required),

@@ -41,7 +41,8 @@ class DecisionMeasurementTest(unittest.TestCase):
         again = decisions.ask(self.run_, self.out, client, "evening-2", 2)
         self.assertEqual((again["asked"], again["there already"]), (0, 4))
         found = decisions.score(self.run_, self.out)
-        self.assertEqual(found["not asked"], 0)
+        self.assertEqual((found["not asked"], found["runs"], found["left out"]), (0, 2, {"setup raw": 1}))
+        self.assertEqual(decisions.score(self.run_, self.out, "evening-1")["usd"], 0)  # it was never asked
         self.assertEqual(sum(row[-1] for row in found["counts"]), 12)
         self.assertIn("| full | no list | warn only |", decisions.table(found))
 

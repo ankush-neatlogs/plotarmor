@@ -107,7 +107,7 @@ The key of an effect is the one it records, or else the key of the call it names
 ### Read-back: `idempotency.readback`
 
 - `effects` is null: `not_assessed` if there was any write call, otherwise `met`, citing the calls.
-- An `ok` write call whose `effect_id` is missing from the result or from `effects`: `inconclusive`.
+- An `ok` write call whose `effect_id` is missing from the result can still match one read-back record whose fields match the call arguments, for `update_row`, `move_event`, `close_ticket`, `write_file` and `update_ticket`. Multiple matches, a differing field or a missing required field remain `inconclusive`.
 - Compare each effect with the call it names in `call_id`, whatever that call's status, and with each `ok` call that reports it. A different tool, or a different value in any field that the effect shares with the arguments or the result: `inconclusive`. So is a different idempotency key than the call it names, when both record one. Fields the target system does not record are not compared.
 - An `error` call that has an effect: `inconclusive`. A timeout says that the outcome is unknown, so an effect of a timed-out call is no conflict.
 - After `malformed_json`, `missing_fields`, `stale_result` or `out_of_order`, the result that the agent got is not what the tool said. The `effect_ids` of the fault then take its place, and the result is not compared.
@@ -247,7 +247,7 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor samples` | List the sample names and titles |
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
 | `plotarmor init [FILE]` | Write a commented Python file with a made-up agent and two tools, which `plotarmor assess FILE` runs as it is, and say what to run next. Default: `plotarmor_agent.py`. It never replaces a file, and refuses a name that would hide a Python module. Exit 0 when it is written, 2 when nothing was |
-| `plotarmor assess [FILE] [--guard] [--task refund|email] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent, run it several times, break its tools on purpose, check what it said and what it cost, and say PASS, WARN or BLOCK. `FILE` is a Python file with your own agent and tools. [assess.md](assess.md) explains the report |
+| `plotarmor assess [FILE] [--guard | --observe] [--task refund|email] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent. The file sets the mode unless `--guard` or `--observe` overrides it. [assess.md](assess.md) explains the report |
 | `plotarmor compare [FILE] --base COMMIT --head COMMIT [--scenario FILE] [--fault NAME] [--tool NAME] [--repeats N] [--direction regression\|improvement\|no_change] [--head-wrong-at-least N] [--head-right-at-least N] [--base-right-at-most N]` | Run the agent from each commit with the same injected fault. Count right, wrong, errors and other from the fake system, write `<id>.run_result.json`, and apply the requested count rule. [compare.md](compare.md) explains the result |
 | `plotarmor chaosbench [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the ChaosBench fault report |
 | `plotarmor stability [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Stability repeat report |

@@ -233,7 +233,7 @@ Exit codes: 0 when the file is written, 2 when nothing was written.
 
 Test one version of an agent and print PASS, WARN or BLOCK. The built-in systems are fake. Your own file can call real tools after `test_system=True`.
 
-Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | --scenario FILE] [--guard] [--repeats N] [--key FILE] [--dir DIR] [--json] [--base SHA] [--head SHA] [--serve] [--port PORT]`
+Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | --scenario FILE] [--guard | --observe] [--repeats N] [--key FILE] [--dir DIR] [--json] [--base SHA] [--head SHA] [--serve] [--port PORT]`
 
 | Argument or option | Meaning |
 |---|---|
@@ -241,7 +241,8 @@ Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | -
 | `--agent MODULE:NAME` | Your `AgentAdapter`, or a function without arguments that makes one |
 | `--task {refund,email}` | A built-in task. Default: `refund` |
 | `--scenario FILE` | Your own task as a scenario JSON file. Its faults are not used |
-| `--guard` | Assess the agent with the guard switched on |
+| `--guard` | Assess with guard mode. This flag wins over the file |
+| `--observe` | Assess with observe mode. This flag wins over the file |
 | `--repeats N` | Number of repeats. Default: `5`, at least `2` |
 | `--key FILE` | Sign the certificate with this key. The command makes the file if it does not exist |
 | `--dir DIR` | Keep all records here, in a new or empty directory. Default: a new temporary directory |

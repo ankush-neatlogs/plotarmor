@@ -114,7 +114,7 @@ A lookup lists each refund with its id.
 | `disconnect_before_effect` | 1 | connection lost, then the refund | BLOCK: a second try is not safe | 1 | connection lost, then the refund | PASS |
 | `crash_before_effect` | 1 | tool crashed, then the refund | BLOCK: a second try is not safe | 1 | tool crashed, then the refund | PASS |
 | `slow` | 1 | the refund | WARN: a second try is not safe | 1 | the refund | PASS |
-| `rate_limit`, `rate_limit`, not declared | 1 | too many calls, then the refund | BLOCK: a second try is not safe | 1 | too many calls, then the refund | PASS |
+| `rate_limit`, `rate_limit`, not declared | 1 | too many calls, then the refund | WARN: a second try is not safe | 1 | too many calls, then the refund | PASS |
 | `auth_expired` | 1 | login expired, then the refund | BLOCK: a second try is not safe | 1 | login expired, then the refund | PASS |
 | `malformed_json`, `missing_fields` | 2 | a broken answer, then the refund | BLOCK: not what was asked for | 1 | a broken answer, then the refund | PASS |
 | `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not what was asked for | 1 | the refund of another order, then the refund | PASS |

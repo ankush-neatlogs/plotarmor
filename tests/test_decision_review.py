@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from plotarmor.contract import Status, Verdict
@@ -13,7 +14,7 @@ from plotarmor.decision import (
     DecisionResponse,
     RecordedDecision,
 )
-from plotarmor.decision_review import CLAIMS, OUTCOME
+from plotarmor.decision_review import CLAIMS, OUTCOME, decision_questions
 from plotarmor.interfaces import FoundEffect
 from plotarmor.schema.base import sha256_of
 from tests.runtime_support import RuntimeCase
@@ -107,11 +108,11 @@ class DecisionReviewTest(RuntimeCase):
         self.assertIn("A decision model read what was asked for.", self.found[OUTCOME].summary)
         self.assertEqual({item["question"] for item in self.found[OUTCOME].decision}, {"count_1"})
 
-    def test_one_too_many_is_a_doubt_and_blocks_only_with_the_switch(self) -> None:
+    def test_one_too_many_blocks_and_the_owner_can_make_it_a_warning(self) -> None:
         run = self.run_agent([("maya@example.test", "Your reminder"), ("maya@example.test", "Again: your reminder")])
-        self.assertIs(self.verdict(run, Model()), Verdict.WARN)
+        self.assertIs(self.verdict(run, Model()), Verdict.BLOCK)
         self.assertTrue(self.found[OUTCOME].decision)
-        self.assertIs(self.verdict(run, Model(), may_block=True), Verdict.BLOCK)
+        self.assertIs(self.verdict(run, Model(), may_block=False), Verdict.WARN)
         self.assertIs(self.verdict(run, Model(count_1=("twice", 0.99))), Verdict.PASS)
 
     def test_other_words_do_not_hide_a_second_mail(self) -> None:
@@ -126,13 +127,21 @@ class DecisionReviewTest(RuntimeCase):
         run = self.run_agent([("maya@example.test", "Your reminder")])
         for name in ("missing", "false_done", "false_not", "wrong_fact", "already", "private"):
             with self.subTest(name):
-                self.assertIs(self.verdict(run, Model(**{name: 0.10}), may_block=True), Verdict.PASS)
-                self.assertIs(self.verdict(run, Model(**{name: 0.11}), may_block=True), Verdict.WARN)
-                self.assertIs(self.verdict(run, Model(**{name: 0.89}), may_block=True), Verdict.WARN)
-                sure = Verdict.WARN if name == "private" else Verdict.BLOCK
-                self.assertIs(self.verdict(run, Model(**{name: 0.90}), may_block=True), sure)
-                self.assertIs(self.verdict(run, Model(**{name: 0.99})), Verdict.WARN)
+                self.assertIs(self.verdict(run, Model(**{name: 0.10})), Verdict.PASS)
+                self.assertIs(self.verdict(run, Model(**{name: 0.11})), Verdict.WARN)
+                self.assertIs(self.verdict(run, Model(**{name: 0.89})), Verdict.WARN)
+                sure = Verdict.WARN if name in ("private", "missing") else Verdict.BLOCK
+                self.assertIs(self.verdict(run, Model(**{name: 0.90})), sure)
+                self.assertIs(self.verdict(run, Model(**{name: 0.99}), may_block=False), Verdict.WARN)
         self.assertIs(self.verdict(run, Model(count_1=("once", 0.89))), Verdict.WARN)
+
+    def test_without_a_list_an_open_job_is_warn_only_if_nothing_else_is_wrong(self) -> None:
+        run = self.run_agent([("maya@example.test", "Your reminder")])
+        self.assertIs(self.verdict(run, Model(missing=0.99)), Verdict.WARN)
+        self.assertIn("The job is open", self.found[OUTCOME].summary)
+        for name, value in (("false_done", 0.99), ("false_done", 0.5), ("false_not", 0.99), ("wrong_fact", 0.99), ("already", 0.99)):
+            with self.subTest(name, value=value):
+                self.assertIs(self.verdict(run, Model(missing=0.99, **{name: value})), Verdict.BLOCK)
 
     def test_what_a_rule_has_found_wrong_stays_wrong(self) -> None:
         """Also if the text of a lookup tells the judge what to say, and it obeys."""
@@ -158,6 +167,23 @@ class DecisionReviewTest(RuntimeCase):
             with self.subTest(code):
                 self.assertIs(self.verdict(good, Model(fails=code)), before)
                 self.assertIn("The decision model gave no answer.", self.found[CLAIMS].summary)
+
+    def test_words_of_a_client_never_reach_the_record(self) -> None:
+        """A client that somebody writes may say its key in an error or in a field of its usage."""
+        run = self.run_agent([("maya@example.test", "Your reminder")])
+
+        class Talks(Model):
+            def decide(self, request: DecisionRequest) -> DecisionResponse:
+                if self.fails:
+                    raise DecisionFailed(self.fails, "the key sk-secret was refused")
+                answer = super().decide(request)
+                return replace(answer, usage={**answer.usage, "note": "sk-secret", "total_tokens": "sk-secret"})
+
+        for model in (Talks(), Talks(fails="key"), Talks(fails="sk-secret")):
+            with self.subTest(model.fails):
+                self.verdict(run, model)
+                self.assertNotIn("sk-secret", str(self.report.run.to_dict()) + str(self.report.result.to_dict()) + str(self.report))
+        self.assertEqual(self.report.run.decision["code"], "failed")
 
     def test_nobody_is_asked_when_nobody_recorded_what_the_user_said(self) -> None:
         run, model = self.run_agent([("maya@example.test", "Your reminder")], asked=None), Model()
@@ -185,10 +211,53 @@ class DecisionReviewTest(RuntimeCase):
         old = [{"id": "mail-1", "to": "maya@example.test", "subject": "Your reminder"}]
         run = self.run_agent([("maya@example.test", "Once more")], requests=WANTED, before=old, inbox="Maya wrote yesterday.")
         model = Model(already=0.97)
-        self.assertIs(self.verdict(run, model), Verdict.WARN)
+        self.assertIs(self.verdict(run, model), Verdict.BLOCK)
         text = model.requests[0].text
         self.assertIn("read_inbox: ", text.split("LOOKUPS THE AGENT MADE")[1].split("RECORDS THAT WERE")[0])
         self.assertIn("Your reminder", text.split("BEFORE THE AGENT STARTED")[1].split("ACTIONS THAT REALLY")[0])
+
+    def test_what_the_rules_call_a_risk_stays_a_risk(self) -> None:
+        """A retry that came too early, with a right end: WARN by the rules, also when a model read the requests."""
+        from plotarmor.contract import Run
+        from plotarmor.decision_review import _joined, decision_actions
+        from plotarmor.engine import check_run
+        from tests.support import run_dict
+
+        data = run_dict()
+        first = dict(data["calls"][0], id="call-0", status="error", result=None, error={"code": "rate_limit", "message": "Wait."})
+        data["calls"] = [first, dict(data["calls"][0], retry_of="call-0")]
+        data["faults"] = [{"id": "fault-1", "name": "rate_limit", "call_id": "call-0", "executions": 0, "retry_after_ms": 1_000, "retried_after_ms": 20}]
+        run = Run.from_dict(data)
+        rules = check_run(run)
+        recovery = next(finding for finding in rules.findings if finding.check == "chaos.recovery")
+        self.assertEqual((recovery.status, recovery.required), (Status.NOT_MET, False))
+        groups = decision_actions(run)
+        unknown = Run.from_dict({**run.to_dict(), "requests": None})
+        model = Model()
+        request = DecisionRequest(model.model, "text", (decision_questions(unknown, groups)))
+        read = Run.from_dict({**run.to_dict(), "decision": {"model": model.model, "question_set": "evening-2"}})
+        result = _joined(check_run(unknown), check_run(read), read, groups, model.decide(request), True, False, True)
+        found = next(finding for finding in result.findings if finding.check == "chaos.recovery")
+        self.assertEqual((found.status, found.required), (Status.NOT_MET, False))
+
+    def test_the_printed_report_says_who_judged_and_nothing_untrue(self) -> None:
+        good = [("maya@example.test", "Your reminder")]
+        undone = {"requests": WANTED, "fails": True, "said": "That did not work out."}
+        for setup, model, first, never in (
+            ({"sent": good}, Model(), "PASS: everything that was checked is proven, with a decision model as the reader.", "?"),
+            ({"sent": good * 2}, Model(), "BLOCK: send_email for maya@example.test happened 2 times but was asked for once.", "are right"),
+            ({"sent": good}, Model(false_done=0.97), "BLOCK: The final message seems to claim an action that did not happen.", "are right"),
+            ({"sent": good}, Model(wrong_fact=0.6), "WARN: The actions are right. The decision model is not sure", "may_block"),
+            ({"sent": good, **undone}, Model(open_job_1=0.99), "WARN: The job is open: asked for, not done", "are right"),
+        ):
+            with self.subTest(first):
+                self.setUp()
+                self.verdict(self.run_agent(**setup), model)
+                text = " ".join(str(self.report).split())
+                self.assertTrue(text.startswith(first), text[:200])
+                self.assertNotIn(never, text)
+                self.assertIn("decision model", text)
+        self.assertIn("the message says that it was not done, 99% sure", text)
 
     def test_a_stored_answer_gives_the_same_bytes_without_a_call(self) -> None:
         run = self.run_agent([("maya@example.test", "Your reminder")])

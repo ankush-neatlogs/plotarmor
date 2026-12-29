@@ -115,7 +115,7 @@ def final_answer(events):
 def main():
     ERROR_STATUS = "errors"
     file, fault_name, requested_tool, repeats, expect_json = sys.argv[1:]
-    job = OwnJob(file, False, int(repeats), lambda _: None)
+    job = OwnJob(file, None, int(repeats), lambda _: None)
     job._mode = job._armor._context.mode
     expected = json.loads(expect_json)
     writes = [name for name, tool in job.tools.items() if tool.definition.writes]

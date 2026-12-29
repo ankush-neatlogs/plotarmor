@@ -21,11 +21,20 @@ from plotarmor.runtime.assessment import OwnAssessment, being_read, belongs_to, 
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.referee import GapKind, find_gaps
-from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, note_wrapped, why_no_run
+from plotarmor.runtime.runs import (
+    Handoff,
+    OneCall,
+    Run,
+    current_run,
+    new_id,
+    note_wrapped,
+    why_no_run,
+)
 from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
 from plotarmor.runtime.tools import Binder, Declared, advice, check_function, describe
 from plotarmor.schema import (
     AgentVersion,
+    AskBefore,
     Event,
     FaultKind,
     FaultPlan,
@@ -79,10 +88,15 @@ class Armor:
         plane: Plane | str = Plane.PRODUCTION,
         synthetic: bool = False,
         certificate_id: str | None = None,
+        requests_complete: bool = False,
+        tools: Iterable[str] | None = None,
+        max_calls: int | None = None,
+        max_seconds: float | None = None,
+        max_cost_usd: float | None = None,
         store_timeout: float = 2.0,
         reader: Judge | None = None,
         decide: DecisionClient | None = None,
-        requests_complete: bool = False,
+        ask_before: AskBefore | str | None = None,
     ) -> None:
         if isinstance(agent, str):
             if version is None:
@@ -109,9 +123,13 @@ class Armor:
             agent,
             Plane(plane),
             Mode(mode),
-            requests_complete=requests_complete,
             certificate_id=certificate_id,
             synthetic=synthetic,
+            requests_complete=requests_complete,
+            allowed_tools=_tool_names(tools),
+            max_calls=max_calls,
+            max_seconds=max_seconds,
+            max_cost_usd=max_cost_usd,
         )
         self._patience = Patience(store_timeout)
         self._actions: ActionStore | None = None
@@ -123,6 +141,7 @@ class Armor:
         self._consent = being_read()
         self._reader = reader
         self._decide = decide
+        self._ask_before = None if ask_before is None else AskBefore(ask_before)
 
     @classmethod
     def local(
@@ -281,6 +300,10 @@ class Armor:
         handoff: Handoff | None = None,
         read_before: bool | None = None,
         requests_complete: bool | None = None,
+        tools: Iterable[str] | None = None,
+        max_calls: int | None = None,
+        max_seconds: float | None = None,
+        max_cost_usd: float | None = None,
     ) -> Run:
         """One run of the agent, to use as `with armor.run(...) as run:`.
 
@@ -315,7 +338,17 @@ class Armor:
             actions, inherited = actions or parent._actions, parent._tools
         else:
             parent = None
-        context = self._new_context(handoff, task_id, asked, run_id, requests_complete)
+        context = self._new_context(
+            handoff,
+            task_id,
+            asked,
+            run_id,
+            requests_complete=requests_complete,
+            allowed_tools=_tool_names(tools) if tools is not None else None,
+            max_calls=max_calls,
+            max_seconds=max_seconds,
+            max_cost_usd=max_cost_usd,
+        )
         if plan is not None and context.plane is Plane.PRODUCTION:
             raise ValueError('faults are for tests: use Armor.local(...) or Armor(..., plane="build")')
         if context.mode is Mode.GUARD and actions is None:
@@ -323,6 +356,7 @@ class Armor:
         if context.mode is Mode.GUARD:  # it may come from the parent, and nobody said it at wrap time
             for tool in self._tools.values():
                 self._advise(tool)
+        shared_policy = getattr(handoff, "_policy", None) if handoff is not None else None
         return Run(
             self.events,
             self._patience,
@@ -332,7 +366,9 @@ class Armor:
             plan,
             parent,
             read_before=context.plane is Plane.BUILD if read_before is None else read_before,
+            policy=shared_policy,
             decide=self._decide or getattr(parent, "_decide", None),
+            ask_before=self._ask_before,
         )
 
     def check(
@@ -344,7 +380,7 @@ class Armor:
         tool_cost_usd: float | Mapping[str, float] | None = None,
         prices: PriceTable | Iterable[PriceTable] | None = None,
         max_identical_reads: int | None = None,
-        may_block: bool = False,
+        may_block: bool = True,
         worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
         reader: Judge | None = None,
         decide: DecisionClient | None = None,
@@ -471,7 +507,12 @@ class Armor:
         task_id: str | None,
         requests: Iterable[Request] | None,
         run_id: str | None,
+        *,
         requests_complete: bool | None = None,
+        allowed_tools: tuple[str, ...] | None = None,
+        max_calls: int | None = None,
+        max_seconds: float | None = None,
+        max_cost_usd: float | None = None,
     ) -> RunContext:
         base = self._context
         if handoff is not None and run_id not in (None, handoff.run_id):
@@ -492,7 +533,35 @@ class Armor:
                 if requests_complete is None and handoff is None
                 else handoff.requests_complete
                 if requests_complete is None and handoff is not None
-                else requests_complete or False
+                else requests_complete
+            ) or False,
+            allowed_tools=(
+                self._context.allowed_tools
+                if allowed_tools is None and handoff is None
+                else handoff.allowed_tools
+                if allowed_tools is None and handoff is not None
+                else allowed_tools
+            ),
+            max_calls=(
+                self._context.max_calls
+                if max_calls is None and handoff is None
+                else handoff.max_calls
+                if max_calls is None and handoff is not None
+                else max_calls
+            ),
+            max_seconds=(
+                self._context.max_seconds
+                if max_seconds is None and handoff is None
+                else handoff.max_seconds
+                if max_seconds is None and handoff is not None
+                else max_seconds
+            ),
+            max_cost_usd=(
+                self._context.max_cost_usd
+                if max_cost_usd is None and handoff is None
+                else handoff.max_cost_usd
+                if max_cost_usd is None and handoff is not None
+                else max_cost_usd
             ),
             certificate_id=base.certificate_id,
             synthetic=base.synthetic,
@@ -518,12 +587,15 @@ class Armor:
         if parent is not None and self._same_scope(parent.context):
             context = self._new_context(parent._handoff(None), None, None, None)
             actions, tools = self._actions or parent._actions, {**parent._tools, **self._tools}
-            run = Run(self.events, self._patience, context, tools, actions, None, decide=self._decide or getattr(parent, "_decide", None))
+            run = Run(
+                self.events, self._patience, context, tools, actions, None,
+                decide=self._decide or getattr(parent, "_decide", None), ask_before=self._ask_before,
+            )
         else:
             context = self._new_context(None, None, None, None)
             run = Run(
-                self.events, self._patience, context, dict(self._tools), self._actions, None, outside=True,
-                decide=self._decide,
+                self.events, self._patience, context, dict(self._tools), self._actions, None,
+                outside=True, decide=self._decide, ask_before=self._ask_before,
             )
         run._log.start()
         return run
@@ -547,6 +619,15 @@ def _first_calls(faults: Mapping[str, FaultKind | str]) -> tuple[FaultSpec, ...]
         if kind not in {item.value for item in FaultKind}:
             raise ValueError(f"{tool}: there is no fault {kind!r}. Choose one of {kinds}")
     return tuple(FaultSpec(f"fault-{i}", FaultKind(k), tool) for i, (tool, k) in enumerate(faults.items(), 1))
+
+
+def _tool_names(names: Iterable[str] | None) -> tuple[str, ...] | None:
+    if names is None:
+        return None
+    values = tuple(names)
+    if any(not isinstance(name, str) or not name.strip() for name in values):
+        raise ValueError("tools must contain non-empty names")
+    return tuple(dict.fromkeys(values))
 
 
 def _tool_of(function: Any) -> Tool | None:

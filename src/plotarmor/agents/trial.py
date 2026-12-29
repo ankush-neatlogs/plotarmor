@@ -17,7 +17,7 @@ import inspect
 import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -231,12 +231,6 @@ def _recorded(
 ) -> tuple[AgentResult, str, tuple[Event, ...]]:
     """Through `Armor`, as an owner would wrap the tools. Observe has no claims at all."""
     guard = subject is not Subject.OBSERVE
-    if ask_before is not None:
-        setting = AskBefore(ask_before)
-        tools = {
-            name: replace(tool, definition=replace(tool.definition, ask_before=setting))
-            for name, tool in tools.items()
-        }
     events = SqliteEventStore(directory / "events.db")
     actions = SqliteActionStore(directory / "actions.db") if guard else None
     try:
@@ -250,6 +244,7 @@ def _recorded(
             plane=Plane.BUILD,
             synthetic=True,
             decide=decide,
+            ask_before=ask_before,
         )
         wrapped: dict[str, Any] = armor.wrap(dict(tools))
         run = armor.run(task_id=task_id, requests=scenario.requests, run_id=_run_id(), faults=scenario.fault_plan)

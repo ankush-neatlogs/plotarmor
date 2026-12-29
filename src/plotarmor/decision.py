@@ -24,6 +24,8 @@ DECISION_SET_EVENING_1 = "evening-1"
 DECISION_SET_EVENING_2 = "evening-2"
 DECISION_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 DECISION_INPUT_MICROUSD_PER_MILLION = 100_000
+_CODES = ("key", "timeout", "busy", "refused", "budget", "answer", "request", "not_recorded", "key_leak")
+_USAGE = ("total_input_tokens", "total_output_tokens", "total_tokens", "input_tokens", "output_tokens", "cost_microusd")
 
 
 class DecisionFailed(Exception):
@@ -340,6 +342,8 @@ __all__ = [
     "DECISION_SET_BEFORE_1",
     "DECISION_SET_EVENING_1",
     "DECISION_SET_EVENING_2",
+    "_CODES",
+    "_USAGE",
     "DecisionAnswer",
     "DecisionClient",
     "DecisionFailed",

@@ -31,6 +31,7 @@ from plotarmor.schema import (
     ToolDef,
     ToolResult,
 )
+from plotarmor.toolcert import OpenPoint, open_points
 
 _KINDS = {str: "string", bool: "boolean", int: "integer", float: "number", list: "array", dict: "object", type(None): "null"}
 _CLASSES = {"string": "str", "boolean": "bool", "integer": "int", "number": "int, float", "array": "list", "object": "dict",
@@ -52,6 +53,14 @@ def try_again(call, *needs):
         raise problem
     return again"""
 _REASONS = {"auth": "It has no login.", "pagination": "It gives no lists.", "rate_limits": "It has no limit."}
+_UNKNOWN_POINT_IDS = {"not_examined"}
+_KNOWN_POINT_IDS = {
+    "needs_all_items", "needs_answer", "needs_auth", "needs_effect", "needs_effect_count", "needs_example",
+    "needs_failure_example", "needs_hook", "needs_identity_fields", "needs_input_check", "needs_input_schema",
+    "needs_output_answer", "needs_output_schema", "needs_page_storage", "needs_pagination", "needs_pagination_example",
+    "needs_permission_policy", "needs_rate_limit", "needs_read_back", "needs_second_example", "needs_side_effect",
+    "needs_state", "needs_timeout", "needs_timeout_hook", "needs_error_declaration",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +85,7 @@ class Advice:
         self._events = [event for events, _ in runs for event in events]
         self._status = {(c.check.removeprefix("toolcert."), c.subject): c for c in checks if c.check.startswith("toolcert.")}
         self._open_points = {a.check for _, report in runs for a in report.answers if a.status is Status.NOT_ASSESSED}
+        self._points = tuple(point for events in tested for point in open_points(events))
         self._containers, self._wrote, self._gave_up = containers, wrote, gave_up
         # The place and the line, the tools that it is for, and why.
         self._found: dict[tuple[str, str], tuple[list[str], str]] = {}
@@ -89,10 +99,21 @@ class Advice:
         self._try_again()
         self._entries_of("armor.assessment", {"says": said.says, "tool_tests": said.tool_tests}, self._entries)
         self._cost()  # last: it alone never gives a BLOCK
-        return [
+        items = [
             {"line": line, "why": f"{place.replace('{}', _and(tools))}: {why}"}
             for (place, line), (tools, why) in self._found.items()
         ]
+        seen_fallbacks: set[tuple[str, str]] = set()
+        for point in self._points:
+            if point.id not in _UNKNOWN_POINT_IDS and point.id in _KNOWN_POINT_IDS:
+                continue
+            check = self._status.get((point.check, point.tool))
+            sentence = check.summary if check is not None else f"ToolCert left {point.check} open."
+            key = (point.tool, sentence)
+            if key not in seen_fallbacks:
+                items.append({"line": "", "why": f"{point.tool}: {sentence}"})
+                seen_fallbacks.add(key)
+        return items
 
     # --- Where ---------------------------------------------------------------------------------------
 
@@ -101,6 +122,12 @@ class Advice:
         tools = self._found.setdefault((place, line), ([], why))[0]
         if tool and tool not in tools:
             tools.append(tool)
+
+    def _has_point(self, tool: str, check: str, point_id: str) -> bool:
+        return any(point.tool == tool and point.check == check and point.id == point_id for point in self._points)
+
+    def _points_for(self, tool: str, check: str, point_id: str) -> tuple[OpenPoint, ...]:
+        return tuple(point for point in self._points if point.tool == tool and point.check == check and point.id == point_id)
 
     def _put(self, *path: str, code: str, why: str) -> None:
         """An entry for a dict in armor.assessment. They are kept until the end, because a setting can only
@@ -136,7 +163,12 @@ class Advice:
                 self._add(place, f"fresh=lambda: [each.clear() for each in ({', '.join(all_)})],", why)
             else:
                 self._add(place, "fresh=start_again,", f"{why} Write start_again: a function that does it.")
-        blind = [c.subject or "" for c in self._status.values() if c.status is Status.NOT_ASSESSED and "state" in str(c.missing)]
+        blind = [
+            c.subject or ""
+            for c in self._status.values()
+            if c.status is Status.NOT_ASSESSED and self._has_point(c.subject or "", c.check.removeprefix("toolcert."), "needs_state")
+        ]
+
         blind += [name for name, tool in self._tools.items() if tool.side_effect is SideEffectKind.UNKNOWN]
         if blind and said.state is None:
             why = (
@@ -240,9 +272,10 @@ class Advice:
             why = f"your agent did not call {name}, so nobody knows a call that works. Write {call}: its arguments, such as {_form(tool)}."
             self._put("tool_tests", name, "examples", code=f"[{call}]", why=why)
         if tool.side_effect is SideEffectKind.UNKNOWN:
-            seen = self._status.get(("side_effect", name))
-            looked = self._said.state is not None and seen is not None and "not seen to write" in seen.summary
-            only_reads = looked or (bool(self._containers) and not self._wrote.get(name, True))
+            points = self._points_for(name, "side_effect", "needs_side_effect")
+            only_reads = bool(points and points[0].code == "read") or (
+                bool(self._containers) and not self._wrote.get(name, True)
+            )
             line, other = ("read", 'write "write" if it can write') if only_reads else ("write", 'write "read" if it only reads')
             self._add(wrap, f'side_effect="{line}",', f"this says what it does. Or {other}.", name)
         elif tool.writes:
@@ -251,9 +284,10 @@ class Advice:
             self._record_status_advice(name, tool, answers, wrap)
         if "timeout" in open_ and tool.timeout_ms is None and (not tool.writes or tool.identity_fields or tool.read_back):
             self._add(wrap, "timeout_ms=5_000,", "this is the longest time in milliseconds that one call can take.", name)
-        if "output" in open_ and tool.output_schema is None and answers:
-            line = f"output_schema={_literal(_schema(answers))},"
-            self._add(wrap, line, "this says what it returns. It is read from real answers, so check it.", name)
+        for point in self._points_for(name, "output", "needs_output_schema"):
+            if point.code and "..." not in point.code:
+                line = f"output_schema={point.code},"
+                self._add(wrap, line, "this says what it returns. It is read from real answers, so check it.", name)
         if tool.writes and tool.idempotency is Idempotency.UNKNOWN and ("idempotency" in open_ or not tool.key_argument):
             self._add(
                 wrap, 'idempotency="none",',
@@ -261,7 +295,11 @@ class Advice:
                 'key_argument="...".', name,
             )  # fmt: skip
         self._errors(name, tool, open_)
-        if (schema := self._status.get(("schema", name))) and schema.status in (Status.NOT_MET, Status.NOT_ASSESSED) and (" accepted " in schema.summary or " took " in schema.summary):
+        if calls and "examples" not in self._said.tool_tests.get(name, {}) and self._has_point(name, "idempotency", "needs_second_example"):
+            call = _constant(f"OTHER_CALL_OF_{name}")
+            why = f"the test of {name} needs another example. Write {call}: its arguments, such as {_form(tool)}."
+            self._put("tool_tests", name, "examples", code=f"[{_literal(calls[0].arguments.value)}, {call}]", why=why)
+        if (schema := self._status.get(("schema", name))) and schema.status in (Status.NOT_MET, Status.NOT_ASSESSED) and self._has_point(name, "schema", "needs_input_check"):
             lines = [line for argument, rule in _properties(tool).items() for line in _refusal(argument, rule)]
             if lines:
                 why = "a model can send anything, and this refuses a wrong argument before something happens."
@@ -335,14 +373,11 @@ class Advice:
             self._add("In the armor.tool(...) of {}", "\n".join(lines), why, tool.name)
 
     def _errors(self, name: str, tool: ToolDef, open_: set[str]) -> None:
-        check = self._status.get(("errors", name))
-        if check is not None and (check.status is Status.NOT_MET or "is not declared" in check.summary):
-            codes = re.findall(r"failed with (\S+), which the definition does not list", check.summary)
-            codes += re.findall(r"\b([A-Za-z_]\w*) had no effect here and is not declared", check.summary)
-            if codes:
-                why = 'this lists the error. Write "no_effect" if it has surely changed nothing when it fails so. ToolCert then tests that.'
-                new = dict.fromkeys(codes, _Entry('"unknown"', why))
-                self._entries_of("the armor.tool(...) of {}", {"errors": tool.errors}, {"errors": new}, name)
+        codes = [point.code for point in self._points_for(name, "errors", "needs_error_declaration") if point.code]
+        if codes:
+            why = 'this lists the error. Write "no_effect" if it has surely changed nothing when it fails so. ToolCert then tests that.'
+            new = dict.fromkeys(codes, _Entry('"unknown"', why))
+            self._entries_of("the armor.tool(...) of {}", {"errors": tool.errors}, {"errors": new}, name)
         tested = [event for events in self._tested if events[0].body.tools[0].name == name for event in events]  # type: ignore[union-attr]
         if "errors" not in open_ or not tool.writes or not tested:
             return

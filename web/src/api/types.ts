@@ -95,6 +95,27 @@ export type Attempt = {
   readonly read_at_ms: number | null;
 };
 
+export type BeforeWriteAnswer = {
+  readonly question: string;
+  readonly answer: boolean;
+  readonly probability: number;
+};
+
+export type BeforeWriteDecision = {
+  readonly call_id: string;
+  readonly outcome: "not_asked" | "passed" | "marked" | "held" | "failed";
+  readonly enforced: boolean;
+  readonly reason: string;
+  readonly refused_by: string | null;
+  readonly model: string | null;
+  readonly answers: readonly (BeforeWriteAnswer)[];
+  readonly duration_ms: number | null;
+  readonly input_sha256: string | null;
+  readonly usage: Readonly<Record<string, unknown>>;
+  readonly cut: boolean;
+  readonly kind: "before_write_decision";
+};
+
 export type Behavior = {
   readonly name: string;
   readonly measured: number;
@@ -288,7 +309,7 @@ export type Event = {
   readonly run_id: string;
   readonly seq: number;
   readonly at_ms: number | null;
-  readonly body: RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded;
+  readonly body: RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | BeforeWriteDecision | FaultApplied | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded;
   readonly schema_version: "plotarmor.event/v1";
   readonly source_ref: SourceRef | null;
 };
@@ -371,6 +392,7 @@ export type Finding = {
   readonly summary: string;
   readonly evidence: readonly (Evidence)[];
   readonly missing: readonly (string)[];
+  readonly decision: readonly (Readonly<Record<string, unknown>>)[];
 };
 
 export type ForbiddenCall = {
@@ -613,6 +635,7 @@ export type Run = {
   readonly usage: readonly (Usage)[] | null;
   readonly faults: readonly (Fault)[] | null;
   readonly order_unknown: readonly (string)[];
+  readonly decision: Readonly<Record<string, unknown>> | null;
 };
 
 export type RunContext = {
@@ -626,6 +649,11 @@ export type RunContext = {
   readonly parent_run_id: string | null;
   readonly root_run_id: string | null;
   readonly requests: readonly (Request)[] | null;
+  readonly requests_complete: boolean;
+  readonly allowed_tools: readonly (string)[] | null;
+  readonly max_calls: number | null;
+  readonly max_seconds: number | null;
+  readonly max_cost_usd: number | null;
   readonly certificate_id: string | null;
   readonly synthetic: boolean;
 };
@@ -709,7 +737,7 @@ export type Settlement = {
 
 export type ShieldDecision = {
   readonly call_id: string;
-  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "not_needed" | "unprotected" | "shield_failed";
+  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "refuse_limit" | "refuse_not_requested" | "refuse_tool" | "requests_unknown" | "not_needed" | "unprotected" | "shield_failed";
   readonly enforced: boolean;
   readonly reason: string;
   readonly action_key: string | null;
@@ -720,6 +748,7 @@ export type ShieldDecision = {
   readonly ran_in_run: string | null;
   readonly extra_effect_ids: readonly (string)[];
   readonly total: TotalMoved | null;
+  readonly refused_by: string | null;
   readonly kind: "shield_decision";
 };
 
@@ -777,6 +806,7 @@ export type ToolDef = {
   readonly on_shield_failure: "refuse" | "allow";
   readonly pagination: Pagination | null;
   readonly redact: readonly (string)[];
+  readonly ask_before: "off" | "ask" | "must";
   readonly not_applicable: Readonly<Record<string, string>>;
   readonly total: Total | null;
   readonly job: Job | null;

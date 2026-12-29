@@ -180,7 +180,6 @@ def _parser() -> argparse.ArgumentParser:
     task = assess.add_mutually_exclusive_group()
     task.add_argument("--task", choices=("refund", "email"), default="refund", help="a built-in task; default: refund")
     task.add_argument("--scenario", metavar="FILE", help="your own task, as a scenario in JSON; its faults are not used")
-    assess.add_argument("--guard", action="store_true", help="assess the agent with PlotArmor's guard switched on")
     assess.add_argument("--repeats", type=_repeats, default=5, metavar="N", help="default: %(default)s, at least 2")
     assess.add_argument(
         "--key", metavar="FILE", help="sign the certificate with this key; it is made if the file does not exist"
@@ -189,6 +188,9 @@ def _parser() -> argparse.ArgumentParser:
         "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
     )
     assess.add_argument("--json", action="store_true", help="print the report as JSON")
+    mode = assess.add_mutually_exclusive_group()
+    mode.add_argument("--guard", action="store_true", help="assess the agent with the guard switched on")
+    mode.add_argument("--observe", action="store_true", help="assess the agent in observe mode")
     assess.add_argument("--base", metavar="SHA", help="PR review base revision for the result export")
     assess.add_argument("--head", metavar="SHA", help="PR review head revision for the result export")
     assess.add_argument("--serve", action="store_true", help="then show the report as web pages")
@@ -432,24 +434,32 @@ def _assess(args: argparse.Namespace) -> int:
 
     try:
         key = None
+        forced_mode = "guard" if args.guard else "observe" if args.observe else None
         if args.key is not None:
             key = LocalKey.load(args.key) if Path(args.key).expanduser().exists() else LocalKey.create(args.key)
         own = None
         if args.file is not None:
             from plotarmor.cli.own import OwnJob
 
-            own = OwnJob(args.file, args.guard, args.repeats, tell)
+            own = OwnJob(args.file, forced_mode, args.repeats, tell)
+        effective_guard = own.mode.value == "guard" if own is not None else args.guard
+        mode_source = (
+            own.mode_source
+            if own is not None
+            else "--guard" if args.guard else "--observe" if args.observe else "default"
+        )
         done = assess.assess(
             args.dir or tempfile.mkdtemp(prefix="plotarmor-assess-"),
             agent=TASKS[args.task].agent if args.agent is None else target.agent(args.agent),
             scenario=TASKS[args.task].scenario() if args.scenario is None else target.scenario(args.scenario),
             own=own,
-            guard=args.guard,
+            guard=effective_guard,
             repeats=args.repeats,
             key=key,
             tell=tell,
             base=args.base,
             head=args.head,
+            mode_source=mode_source,
         )
         said = assess.to_text(done, args.json)
     except OSError as exc:

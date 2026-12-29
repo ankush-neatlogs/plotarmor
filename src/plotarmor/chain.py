@@ -28,9 +28,10 @@ class Chain:
         shield: Layer | None = None,
         faults: Layer | None = None,
         *,
+        policy: Layer | None = None,
         before: Layer | None = None,
     ) -> None:
-        self._layers = tuple(layer for layer in (recorder, before, shield, faults) if layer is not None)
+        self._layers = tuple(layer for layer in (recorder, policy, before, shield, faults) if layer is not None)
         if recorder is None and shield is not None:
             raise ValueError("the Shield needs a recorder: what it stops must be on record")
         self._has_faults = faults is not None

@@ -400,7 +400,7 @@ class ToolCertTest(EngineTest):
         data["calls"][0]["duration_ms"] = None
         self.toolcert(data, "timeout", "not_assessed", "how long call-1")
 
-    def test_readback_does_not_guess_two_matching_effects(self) -> None:
+    def test_two_records_of_one_call_stay_undecided(self) -> None:
         data = run_dict()
         data["calls"][0]["result"] = dict(REFUND)
         data["effects"].append(effect(2, "call-1"))
@@ -414,6 +414,13 @@ class ToolCertTest(EngineTest):
         data["effects"][0]["fields"]["amount_minor"] = 4900
         result = self.check(data)
         finding = next(item for item in result.findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.INCONCLUSIVE)
+
+    def test_non_update_tool_missing_effect_field_stays_inconclusive(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        del data["effects"][0]["fields"]["currency"]
+        finding = next(item for item in self.check(data).findings if item.check == READBACK)
         self.assertEqual(finding.status, Status.INCONCLUSIVE)
 
     def test_optional_update_fields_do_not_make_a_matching_write_unknown(self) -> None:
@@ -444,6 +451,7 @@ class ToolCertTest(EngineTest):
         self.finding(result, READBACK, "met")
         self.finding(result, OUTCOME, "met")
 
+    def test_idempotency(self) -> None:
         data = run_dict()
         data["calls"][0]["idempotency_key"] = None
         result = self.check(data, "WARN")
@@ -751,8 +759,6 @@ class ReadbackTest(EngineTest):
         cases: list[tuple[dict[str, Any], str]] = [
             ({"effect_id": "refund-9"}, "wrote refund-9, but the target system does not show it"),
             ({"effect_id": ["refund-1"]}, "does not show it"),
-            ({"effect_id": None}, "does not say which record"),
-            (REFUND, "does not say which record"),
             ({"effect_id": "refund-1", "amount_minor": 1}, "amount_minor 1, but refund-1 has 5000"),
         ]
         for value, text in cases:
@@ -763,6 +769,12 @@ class ReadbackTest(EngineTest):
                 self.assertEqual(result.verdict, "BLOCK")
                 self.assertEqual(result.receipts[0].label, "unproven")
                 self.finding(result, CLAIMS, "inconclusive")
+        for value in ({"effect_id": None}, REFUND, {}):
+            with self.subTest(value=value):
+                data = run_dict()
+                data["calls"][0]["result"] = value
+                self.readback(data, "met")
+
 
     def test_result_field_the_target_does_not_record_is_not_a_conflict(self) -> None:
         data = run_dict()
@@ -837,6 +849,18 @@ class ReadbackTest(EngineTest):
         data["usage"].pop()
         self.readback(data, "met", "The recorded write refund-1 matches the call that made it")
         self.readback(data | {"effects": []}, "met", "No write was reported as ok")
+
+    def test_content_readback_is_generic_for_a_tool_with_identity_fields(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        self.readback(data, "met")
+
+    def test_content_readback_requires_one_identity_value_on_both_sides(self) -> None:
+        data = run_dict()
+        data["calls"][0]["arguments"] = {}
+        data["calls"][0]["result"] = {"amount_minor": 5000}
+        data["effects"][0]["fields"] = {"amount_minor": 5000}
+        self.readback(data, "inconclusive")
 
     def test_effect_is_compared_with_the_call_it_names(self) -> None:
         def timed_out(data: dict[str, Any]) -> None:
@@ -1167,12 +1191,24 @@ class RecoveryTest(EngineTest):
             with self.subTest(more):
                 self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
 
+    def test_rate_limit_retry_that_writes_twice_stays_blocked(self) -> None:
+        data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=1000)
+        data["effects"].append(effect(2, "call-2"))
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "not_met")
+
+    def test_rate_limit_after_a_write_stays_required(self) -> None:
+        data = self.fault("rate_limit", executions=1, effect_ids=["refund-1"], retry_after_ms=1000, retried_after_ms=1000)
+        result = self.check(data, "BLOCK")
+        self.finding(result, RECOVERY, "met")
+
     def test_a_rate_limit_before_the_retry_is_a_warning_when_the_result_is_right(self) -> None:
         data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=999)
         result = self.check(data, "WARN")
         finding = self.finding(result, RECOVERY, "not_met", "next call came after")
         self.assertFalse(finding.required)
 
+    def test_an_effect_that_only_the_fault_can_name(self) -> None:
         """The retry reports it, but the tool had told the first call already."""
         data = self.fault("disconnect_after_effect", "timeout", executions=1, effect_ids=["refund-1"])
         data["effects"][0]["call_id"] = "call-2"
@@ -1371,6 +1407,9 @@ STILL_PASS = {
     ("empty", "tools.0.required_fields"),
     # A result may echo the record's fields, but does not have to.
     *(("remove", f"calls.0.result.{name}") for name in REFUND),
+    ("remove", "calls.0.result.effect_id"),
+    ("null", "calls.0.result.effect_id"),
+    ("empty", "calls.0.result"),
     # An effect may leave out its key. Then the key of its call counts.
     ("null", "effects.0.idempotency_key"),
     # "With no claims and a stored message, cite the empty list." The check is met.

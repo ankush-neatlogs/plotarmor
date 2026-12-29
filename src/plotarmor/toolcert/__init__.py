@@ -7,7 +7,7 @@ from typing import Any
 
 from plotarmor.interfaces import Tool
 from plotarmor.runtime.assessment import must_be_allowed
-from plotarmor.toolcert.checks import assess
+from plotarmor.toolcert.checks import OpenPoint, assess, open_points
 from plotarmor.toolcert.discovery import Discovered, from_mcp
 from plotarmor.toolcert.plan import Plan, make_plan
 from plotarmor.toolcert.probes import Probes
@@ -17,6 +17,8 @@ from plotarmor.toolcert.setup import NotATestSystem, Policy, ToolTest
 __all__ = [
     "Discovered",
     "NotATestSystem",
+    "OpenPoint",
+    "open_points",
     "Plan",
     "Policy",
     "ToolCertResult",

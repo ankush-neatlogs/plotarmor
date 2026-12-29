@@ -140,6 +140,10 @@ class ToolTimeout(ToolError, TimeoutError):
         super().__init__("timeout", message)
 
 
+class ReadRefused(ToolError):
+    """The run policy did not let a read through."""
+
+
 class WriteRefused(ToolError):
     """The Shield did not let a write through. `code` is the decision, such as `refuse_conflict`. The
     message is for the agent: it says what is known and what to do instead of trying again."""

@@ -39,6 +39,8 @@ This is the answer for a whole version before its release, and it is stricter th
 
 With `--guard` the result is about the agent **with** PlotArmor, and says so.
 
+The report starts with `Mode: guard (set in file)` or `Mode: observe (--observe)`. The page and `--json` show the same mode and source.
+
 Each line has a mark: `ok`, `FAIL`, `??` when records conflict, and `open` when evidence is missing. The web page shows the same six sentences, because both read them from the assessment.
 
 `DIR` holds everything: `report.txt`, `report.json`, all events and all records. The assessment has the hash of every record and of all events that it rests on, and `plotarmor show` works them out again each time. If one was changed or deleted, a PASS ends. For the price table and the cost it becomes a WARN, because a PASS does not need them.
@@ -85,7 +87,7 @@ armor.assessment(
 - PlotArmor reads your file first, and until it has found `test_system=True` it stops every wrapped tool, also in a thread, a pool or a process that the file starts. If something was stopped, the command says which tool, and ends. Put the lines that start your agent by themselves under `if __name__ == "__main__":`. A function that you call without its wrapper cannot be stopped, because PlotArmor does not see it.
 - What your file and your agent print goes to stderr. On stdout is only the report, so `--json` can be read by a program.
 - If your file imports from its own package (`from .settings import ...`), the command names a second file with one line to make, and you assess that one.
-- `mode=sys.argv[1]` in the file gets `observe` or `guard`, as `--guard` says. The mode of the assessment never depends on it.
+- `mode=sys.argv[1]` in the file gets the value from `--guard` or `--observe`. Without a flag, PlotArmor uses the mode in the file. A file that needs `sys.argv[1]` without a default is loaded again as observe.
 - After a lost answer the guard waits until the write can no longer happen, up to `timeout_ms` of the tool. A small `timeout_ms` on the test system makes it fast.
 - An agent with a real model calls it in every run. That costs money, and its answers differ. All limits are strict here: every run must succeed.
 - The report has a part **What to add**. Each line there can be pasted as it is, at the place that its explanation names first. What only you can know has a name in capitals or the name of a function, such as `asked=ASKED`, and the explanation says what to write under it. New lines may come after you have added the first ones. If you wrap with `declare={"book_place": ...}`, write that entry as `dict(side_effect="write", ...)`, and the lines for a tool fit there too. A point that needs a change in your own code has no line, and the list of problems says what is missing.

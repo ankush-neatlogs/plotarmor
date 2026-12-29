@@ -78,11 +78,21 @@ class OwnFile:
     said: OwnAssessment
     sha256: str
     module: ModuleType
+    mode: Mode
+    mode_source: str
 
 
-def load(file: str, guard: bool) -> OwnFile:
-    """Read the file, as `python FILE observe` would, but without its `__main__` part. None of its tools
-    runs before its `test_system=True` was read."""
+@dataclass(frozen=True, slots=True)
+class _Read:
+    path: Path
+    source: bytes
+    module: ModuleType
+    consent: Consent
+    failed: BaseException | None
+
+
+def load(file: str, mode: Mode | str | bool | None = None) -> OwnFile:
+    """Read an agent file and resolve its mode from a flag or from its Armor declaration."""
     path = Path(file)
     try:
         source = path.read_bytes()
@@ -90,12 +100,27 @@ def load(file: str, guard: bool) -> OwnFile:
         raise TargetError(f"{file}: {exc.strerror or exc}") from exc
     if path.suffix != ".py":
         raise TargetError(f"{file} is no Python file. Give the file that wraps your tools with armor.tool")
+    forced = _mode(mode)
+    read = _read(path, source, forced)
+    source_name = _mode_source(forced)
+    if forced is None and isinstance(read.failed, IndexError):
+        read.consent.given = True
+        read = _read(path, source, Mode.OBSERVE)
+        source_name = "set in file"
+    said = _said(file, read.path, read.source, read.module, read.consent, read.failed)
+    read.consent.given = True
+    armor, assessment = said
+    effective = forced or Mode(armor._context.mode)
+    return OwnFile(armor, assessment, hashlib.sha256(source).hexdigest(), read.module, effective, source_name)
+
+
+def _read(path: Path, source: bytes, forced: Mode | None) -> _Read:
     spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[path.stem] = module  # a dataclass in the file looks for its module there
     sys.path.insert(0, str(path.resolve().parent))
-    before, sys.argv = sys.argv, [file, "guard" if guard else "observe"]
+    before, sys.argv = sys.argv, [str(path)] if forced is None else [str(path), forced.value]
     failed: BaseException | None = None
     with reading(path.name) as consent:
         try:
@@ -106,9 +131,19 @@ def load(file: str, guard: bool) -> OwnFile:
             failed = exc
         finally:
             sys.argv = before
-        said = _said(file, path, source, module, consent, failed)
-        consent.given = True
-    return OwnFile(*said, hashlib.sha256(source).hexdigest(), module)
+    return _Read(path, source, module, consent, failed)
+
+
+def _mode(mode: Mode | str | bool | None) -> Mode | None:
+    if mode is None:
+        return None
+    if isinstance(mode, bool):
+        return Mode.GUARD if mode else Mode.OBSERVE
+    return Mode(mode)
+
+
+def _mode_source(mode: Mode | None) -> str:
+    return f"--{mode.value}" if mode is not None else "set in file"
 
 
 def _said(
@@ -187,9 +222,9 @@ def _relative(file: str, path: Path, source: bytes) -> str:
 class OwnJob:
     seed = 1
 
-    def __init__(self, file: str, guard: bool, repeats: int, tell: Tell) -> None:
+    def __init__(self, file: str, mode: Mode | str | bool | None, repeats: int, tell: Tell) -> None:
         with redirect_stdout(sys.stderr):  # stdout is for the report
-            own = load(file, guard)
+            own = load(file, mode)
         self._armor, self._said, code = own.armor, own.said, own.sha256
         # An empty list or dict of the file that a run fills is a test system in memory.
         holders = {id(held): (name, held) for name, held in vars(own.module).items() if type(held) in (list, dict)}
@@ -198,7 +233,9 @@ class OwnJob:
         self._wrote: dict[str, bool] = {}  # by tool, if its test changed one of them
         self._tested: list[ToolCertResult] = []
         self._gave_up: dict[str, None] = {}  # tools that only read, after whose failure the agent wrote nothing
-        self._mode, self._tell, self._told = Mode.GUARD if guard else Mode.OBSERVE, tell, set[str]()
+        self._mode, self._mode_source, self._tell, self._told = own.mode, own.mode_source, tell, set[str]()
+        self.mode = own.mode
+        self.mode_source = own.mode_source
         self._code, self._file = code, file
         self.tools: Mapping[str, Tool] = self._armor.tools
         check_says({name: tool.definition for name, tool in self.tools.items()}, self._said.says)
