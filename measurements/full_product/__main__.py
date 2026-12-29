@@ -350,7 +350,8 @@ def _run(
     print(f"The user's limit for {args.model} over all runs is ${mine['limit_usd']:,}, set on {mine['limit_set_on']}.", flush=True)
 
     parts = [part for part in earlier["relay"]["parts"] if part["stopped"] != NOT_ENDED] if earlier else []
-    lost = sum(1 for part in earlier["relay"]["parts"] if part["stopped"] == NOT_ENDED) if earlier else 0
+    previous_killed = earlier["relay"].get("parts_that_were_killed", 0) if earlier else 0
+    lost = previous_killed + sum(1 for part in earlier["relay"]["parts"] if part["stopped"] == NOT_ENDED) if earlier else 0
     run: dict[str, Any] = {
         "model": args.model,
         "sent_as": dict(spec),
@@ -397,7 +398,7 @@ def _run(
             stopped = gate.stopped or by_hand
     run["money"] |= _counted(path, before)
     ended = [*parts, {"sent": watch.sent, "failed": watch.failed, "stopped": stopped}]
-    run["relay"] = {"sent": sum(part["sent"] for part in ended), "stopped": stopped, "parts_that_were_killed": lost, "parts": ended}
+    run["relay"] = {"sent": run["money"]["requests"], "stopped": stopped, "parts_that_were_killed": lost, "parts": ended}
     run["bench_exit_code"] = code
     _write(out / "run.json", run)
     if not (out / "bench" / "manifest.json").is_file():

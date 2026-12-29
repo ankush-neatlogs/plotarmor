@@ -490,8 +490,10 @@ class AHardEnd(Case):
     MODELS = {"deepseek-1214": {**STOP, "repeats": 3, "jobs": 1, "cap_usd": 1}}
     WHOLE = 3 * 20  # requests of the scripted agent for three repeats of the two scenarios
 
-    def start(self) -> subprocess.Popen[str]:
+    def start(self, continued: bool = False, after: int = 0) -> subprocess.Popen[str]:
         args = ["rehearse", "--model", "deepseek-1214", "--out", str(self.root / "run"), "--plan", str(self.plan(models=self.MODELS))]
+        if continued:
+            args.append("--continue")
         environment = {**os.environ, "PYTHONPATH": f"{command.ROOT}{os.pathsep}{command.ROOT / 'src'}"}
         process = subprocess.Popen(
             [sys.executable, "-m", "measurements.full_product", *args, "--scenarios", str(self.scenarios)],
@@ -500,11 +502,25 @@ class AHardEnd(Case):
         self.addCleanup(lambda: (process.kill(), process.wait(), process.stdout and process.stdout.close()))
         # Well inside the run: some requests are paid, and most are still to come.
         for _ in range(600):
-            if self.requests() >= 6:
+            if self.requests() >= after + 6:
                 return process
             self.assertIsNone(process.poll(), "the run ended before it could be stopped")
             time.sleep(0.05)
         self.fail("the run sent nothing")
+
+    def wait_until_free(self) -> None:
+        lock = self.root / "run" / "run.lock"
+        for _ in range(240):
+            with lock.open("a") as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    fcntl.flock(file, fcntl.LOCK_UN)
+                    return
+            time.sleep(0.5)
+        self.fail("the killed benchmark still holds the folder lock")
 
     def requests(self) -> int:
         ledger = self.root / "run" / "rehearsal-ledger.jsonl"
@@ -526,6 +542,7 @@ class AHardEnd(Case):
         self.assertEqual({name: (row["trials"], row["measured"]) for name, row in found["subjects"].items()}, dict.fromkeys(SUBJECTS, (6, 6)))
         # Every request of both parts is in the one ledger, and no trial that had ended was paid for twice.
         self.assertEqual(found["requests"]["in_the_ledger"], self.requests())
+        self.assertEqual(found["requests"]["sent_by_the_relay"], self.requests())
         self.assertLess(self.requests(), self.WHOLE + 12)
 
     def test_after_kill_9_the_run_goes_on_from_what_was_written_before_the_first_request(self) -> None:
@@ -552,6 +569,23 @@ class AHardEnd(Case):
         code, text, errors = self.rehearse("deepseek-1214", "run", "--continue", models=self.MODELS)
         self.assertEqual((code, errors), (0, ""))
         self.assert_whole(parts=2, killed=0)
+
+
+    def test_two_killed_parts_keep_their_request_and_part_counts(self) -> None:
+        first = self.start()
+        first.kill()
+        first.wait()
+        self.wait_until_free()
+        after_first = self.requests()
+        second = self.start(continued=True, after=after_first)
+        second.kill()
+        second.wait()
+        self.wait_until_free()
+        code, _, errors = self.rehearse("deepseek-1214", "run", "--continue", models=self.MODELS)
+        self.assertEqual((code, errors), (0, ""))
+        found = command.summarize(self.root / "run")
+        self.assertEqual((found["parts"], found["parts_that_were_killed"]), (3, 2))
+        self.assertEqual(found["requests"]["sent_by_the_relay"], found["requests"]["in_the_ledger"])
 
 
 class TheShieldAlone(unittest.TestCase):
