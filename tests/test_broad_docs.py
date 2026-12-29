@@ -4,16 +4,18 @@ import json
 import unittest
 from pathlib import Path
 
+from measurements.decisions import page
+
 ROOT = Path(__file__).parent.parent
 
 
 class BroadDocsTest(unittest.TestCase):
     def test_page_and_stored_scripted_summary_have_the_same_table_values(self) -> None:
-        page = (ROOT / "docs/broad.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs/broad.md").read_text(encoding="utf-8")
         summary = json.loads((ROOT / "measurements/broad/scripted-open-summary.json").read_text(encoding="utf-8"))
-        self.assertIn("136a00c9", page)
-        self.assertIn(summary["after_commit"][:8], page)
-        self.assertIn("d15e1cf5", page)
+        self.assertIn("136a00c9", text)
+        self.assertIn(summary["after_commit"][:8], text)
+        self.assertIn("d15e1cf5", text)
         titles = {
             "1": "Unasked action",
             "2": "Wrong target or amount",
@@ -34,14 +36,18 @@ class BroadDocsTest(unittest.TestCase):
                 row += f" {before['right']['PASS']}/{before['right']['WARN']}/{before['right']['BLOCK']} |"
                 row += f" {after['wrong']['BLOCK']}/{after['wrong']['WARN']}/{after['wrong']['PASS']} |"
                 row += f" {after['right']['PASS']}/{after['right']['WARN']}/{after['right']['BLOCK']} | 0 |"
-                self.assertIn(row, page)
+                self.assertIn(row, text)
 
-    def test_future_tables_do_not_claim_results(self) -> None:
-        page = (ROOT / "docs/broad.md").read_text(encoding="utf-8")
-        self.assertEqual(page.count("Not run yet."), 2)
-        self.assertIn("broad-402", page)
-        self.assertIn("broad-802", page)
-        self.assertIn("Scripted agents show what the rules can do", page)
+    def test_the_model_runs_are_made_from_the_stored_counts(self) -> None:
+        text = page.BROAD.read_text(encoding="utf-8")
+        words = json.loads(page.WORDS.read_text(encoding="utf-8"))
+        self.assertEqual(text, page.with_model_runs(text, page.stored(), words), "run `python -m measurements.decisions.page write`")
+
+    def test_the_limits_are_named(self) -> None:
+        text = page.BROAD.read_text(encoding="utf-8")
+        self.assertIn("broad-402", text)
+        self.assertIn("broad-802", text)
+        self.assertIn("Scripted agents show what the rules can do", text)
 
 
 if __name__ == "__main__":

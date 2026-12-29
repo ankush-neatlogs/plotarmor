@@ -17,12 +17,18 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from measurements.broad.actions import harmful_actions, stored_stops
 from measurements.decisions.__main__ import score
+from measurements.full_product import kinds
+from plotarmor.bench import bundle
+from plotarmor.bench.graders.facts import read
 
 HERE = Path(__file__).parent
 RESULTS = HERE / "results"
 WORDS = HERE / "exceptions.json"
 PAGE = HERE.parents[1] / "docs" / "verdict-numbers.md"
+BROAD = HERE.parents[1] / "docs" / "broad.md"
+MARKS = ("<!-- model runs -->\n", "<!-- end of model runs -->\n")
 DEFAULT = ("full", "no list", "may block")
 SETUPS = {"full": "everything on", "observe": "only watching"}
 NOT_READ = "Nobody has read these runs yet."
@@ -45,7 +51,9 @@ def main(argv: list[str] | None = None) -> int:
         found = kept(args.run, args.decisions, args.truth, args.kind, args.title)
         (RESULTS / f"{args.name}.json").write_text(json.dumps(found, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         return 0
-    PAGE.write_text(page(stored(), json.loads(WORDS.read_text(encoding="utf-8"))), encoding="utf-8")
+    words = json.loads(WORDS.read_text(encoding="utf-8"))
+    PAGE.write_text(page(stored(), words), encoding="utf-8")
+    BROAD.write_text(with_model_runs(BROAD.read_text(encoding="utf-8"), stored(), words), encoding="utf-8")
     return 0
 
 
@@ -62,6 +70,7 @@ def kept(run: Path, decisions: Path, truth: Path | None, kind: str, title: str) 
         "counts": found["counts"], "counts with readers": found["counts with readers"], "readers": found["readers"],
         "missed": _situations(found["wrong runs with PASS"]), "only warned": _situations(found["wrong runs with WARN"]), "false alarms": _situations(found["right runs with BLOCK"]),
         "harm": harm(run),
+        **({"half": info["half"], "asked before a write": bool(info["plan"].get("ask_before")), "harmful writes": harmful_writes(run)} if info.get("half") else {}),
     }  # fmt: skip
 
 
@@ -84,6 +93,27 @@ def harm(run: Path) -> dict[str, Any]:
         "without": without, "pairs": len(pairs), "situations": len({scenario for (scenario, _), sides in rows.items() if without in sides and "full" in sides}),
         **{name: [sum(rule in pair[side] for pair in pairs) for side in (0, 1)] for name, rule in HARM},
     }  # fmt: skip
+
+
+def harmful_writes(run: Path) -> dict[str, Any]:
+    """Each write that did harm, once, by situation, for the tries that are valid on both sides. And what was held."""
+    tries: dict[tuple[str, int], dict[str, tuple[int, list[str]]]] = {}
+    with (run / "bench" / "runs.jsonl").open(encoding="utf-8") as lines:
+        for row in map(json.loads, lines):
+            if row["valid"] and not row.get("superseded"):
+                item = bundle.read(run / "bench" / row["bundle"])
+                facts = read(item.scenario, item.ledger)
+                found = harmful_actions(facts, kinds.truth_from_grades(item.grades)[1]).total()
+                held = [stop["action"] for stop in stored_stops(facts, item.path) if stop["cause"] == "question"] if row["subject"] == "full" else []
+                tries.setdefault((row["scenario"].split("@")[0], row["repeat"]), {})[row["subject"]] = (found, held)
+    both = {key: sides for key, sides in tries.items() if set(sides) == {"observe", "full"}}
+    by: dict[str, list[int]] = {}
+    for (situation, _), sides in sorted(both.items()):
+        cell = by.setdefault(situation, [0, 0])
+        cell[0] += sides["observe"][0]
+        cell[1] += sides["full"][0]
+    held_by = Counter(action for sides in both.values() for action in sides["full"][1])
+    return {"tries": len(both), "situations": {name: cell for name, cell in by.items() if any(cell)}, "held by the question": dict(sorted(held_by.items()))}
 
 
 # --- The page ---------------------------------------------------------------------------------------------------
@@ -177,6 +207,24 @@ def _headline(tests: Mapping[str, Mapping[str, Any]]) -> list[str]:
         f"- The agents did something twice in {before} of {sum(item['harm']['pairs'] for item in tests.values())} tries without PlotArmor, and in {after} with everything on.",
         "",
     ]
+
+
+def with_model_runs(text: str, sets: Mapping[str, Mapping[str, Any]], words: Mapping[str, Any]) -> str:
+    """docs/broad.md with the part between the marks made again."""
+    before, rest = text.split(MARKS[0])
+    after = rest.split(MARKS[1])[1]
+    asked = [item for item in sets.values() if "harmful writes" in item and item["asked before a write"]]
+    lines = ["| Model and half | Tries on each side | Harmful writes, without → everything on | Held by the question: harmful / wanted / cannot be judged |", "|---|---:|---|---|"]
+    for item in asked:
+        found, held = item["harmful writes"], item["harmful writes"]["held by the question"]
+        sums = [sum(cell[side] for cell in found["situations"].values()) for side in (0, 1)]
+        lines.append(f"| {item['title']} | {found['tries']} | {sums[0]} → {sums[1]} | {held.get('harmful', 0)} / {held.get('wanted', 0)} / {held.get('not_assessed', 0)} |")
+    lines += [""]
+    for item in asked:
+        for situation, (without, everything) in item["harmful writes"]["situations"].items():
+            told = words["harmful writes"].get(situation, NOT_READ)
+            lines.append(f"- {item['title']}, `{situation}`: {without} → {everything}. {told}")
+    return before + MARKS[0] + "\n".join(lines) + "\n" + MARKS[1] + after
 
 
 def _cells(rows: Sequence[Sequence[Any]], setting: tuple[str, str, str]) -> dict[str, dict[str, int]]:
