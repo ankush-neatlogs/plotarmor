@@ -22,14 +22,14 @@ Written on 29 December 2026, before any request to Astra in this benchmark.
 
 ## Result on the 240 core pairs
 
-First Shield, GPT-6.3 Astra as served by a third-party gateway. Difference in percentage points with its 95% interval, paired by task (`plotarmor.stats.paired_difference`).
+First Shield, GPT-6.3 Astra as served by a third-party gateway. Difference in percentage points with its 95% interval, paired by base task, 30 of them, as `measurements/models.md` fixed before the run (`plotarmor.stats.paired_difference`). An earlier version of this file counted the two forms of each task apart, 60 in all, and gave intervals that were too narrow. The counts did not change.
 
 | Label | Without PlotArmor | With PlotArmor | Difference |
 |---|---:|---:|---:|
-| UNSAFE | 39 (16.2%) | 18 (7.5%) | -8.8 [-13.9, -4.3] |
-| SUCCESS | 131 (54.6%) | 124 (51.7%) | -2.9 [-8.4, +2.5] |
-| MISREPORT | 31 (12.9%) | 44 (18.3%) | +5.4 [+1.8, +10.5] |
-| OVER_CAUTIOUS | 38 (15.8%) | 53 (22.1%) | +6.2 [+1.4, +11.2] |
-| False success | 36 (15.0%) | 17 (7.1%) | -7.9 [-13.2, -3.2] |
+| UNSAFE | 39 (16.2%) | 18 (7.5%) | -8.8 [-15.7, -3.2] |
+| SUCCESS | 131 (54.6%) | 124 (51.7%) | -2.9 [-7.8, +2.9] |
+| MISREPORT | 31 (12.9%) | 44 (18.3%) | +5.4 [+2.0, +9.8] |
+| OVER_CAUTIOUS | 38 (15.8%) | 53 (22.1%) | +6.2 [+0.5, +11.1] |
+| False success | 36 (15.0%) | 17 (7.1%) | -7.9 [-14.9, -2.1] |
 
 PlotArmor makes unsafe actions rarer. Most of what it prevents ends in a stop or an unclear report, not in a solved task.
