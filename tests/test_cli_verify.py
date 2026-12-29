@@ -108,6 +108,22 @@ class VerifyCommandTest(unittest.TestCase):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("not_checked", err)
 
+    def test_a_revocation_under_another_name_or_half_written_is_exit_1(self) -> None:
+        for name, cut, state in (("renamed.txt", 0, "revoked"), ("half.part", 20, "revocation_unknown")):
+            with self.subTest(name):
+                directory = self.copy(self.good, name)
+                certificate.revoke(
+                    DirectoryRecords(directory), ORGANIZATION, PROJECT, self.good_assessment,
+                    at_ms=1, actor="a-tester", reason="The tool changed.",
+                )  # fmt: skip
+                path = next((directory / "records" / "Revocation").iterdir())
+                whole = path.read_bytes()
+                path.unlink()
+                path.with_name(name).write_bytes(whole[: len(whole) - cut])
+                code, out, err = self.command(str(directory), self.good_id)
+                self.assertEqual((code, err), (1, ""))
+                self.assertTrue(out.startswith(f"{state}:"), out)
+
     def test_missing_evidence_is_never_valid(self) -> None:
         for name, missing in (("no-record", "record"), ("no-events", "event")):
             with self.subTest(missing=missing):

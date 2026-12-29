@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -16,9 +17,10 @@ from plotarmor import certificate
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli import assess, show
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, Unreadable, write_json
-from plotarmor.contract import Verdict
+from plotarmor.contract import Label, Verdict
 from plotarmor.schema import Assessment, ClaimReport, Revocation, UnverifiedCertificate
 from tests import certificate_support
+from tests.test_passport import receipt
 
 SCOPE = (ORGANIZATION, PROJECT)
 
@@ -53,6 +55,24 @@ def _renamed_and_damaged(file: Path) -> None:
     (file.parent / "other.json").write_text("{}", encoding="utf-8")
 
 
+def _renamed(name: str) -> Callable[[Path], None]:
+    def change(file: Path) -> None:
+        file.rename(file.parent / name)
+
+    return change
+
+
+def _half_written(file: Path) -> None:
+    """Our own writer was stopped before it put the file in its place."""
+    file.with_suffix(".part").write_bytes(file.read_bytes()[:-20])
+    file.unlink()
+
+
+def _in_a_subfolder(file: Path) -> None:
+    (file.parent / "old").mkdir()
+    file.rename(file.parent / "old" / file.name)
+
+
 def _dead_link(file: Path) -> None:
     file.unlink()
     file.symlink_to(file.parent / "not-there")
@@ -84,6 +104,8 @@ DAMAGE: dict[str, Callable[[Path], None]] = {
     "another project": rewritten(project_id="another"),
     "another assessment": rewritten(assessment_id="another"),
     "renamed and damaged": _renamed_and_damaged,
+    "half written": _half_written,
+    "in a subfolder": _in_a_subfolder,
     "a dead link": _dead_link,
     "the folder is a dead link": _dead_folder,
     "the folder is a file": _folder_is_a_file,
@@ -134,9 +156,19 @@ class RevocationTest(SignedCase):
                 self.assertIsNone(certificate.revocations_of(self.records, *SCOPE, self.assessment_id, 1))
 
     def test_a_revocation_counts_under_any_file_name(self) -> None:
-        file = self.revoke()
-        file.rename(file.parent / "other.json")
-        self.assertEqual(self.state(), "revoked")
+        for name in ("other.json", "other.txt", "no-suffix", ".hidden", "ds_store"):
+            with self.subTest(name):
+                self.restore()
+                _renamed(name)(self.revoke())
+                self.assertEqual(self.state(), "revoked")
+
+    def test_only_the_file_that_macos_makes_is_left_out(self) -> None:
+        self.revoke().unlink()
+        folder = self.folder / "records" / "Revocation"
+        (folder / ".DS_Store").write_bytes(b"\x00Bud1")
+        self.assertEqual(self.state(), "valid")
+        (folder / "notes.txt").write_text("why we revoked it", encoding="utf-8")
+        self.assertEqual(self.state(), "revocation_unknown")
 
     def test_the_revocation_of_another_assessment_does_not_matter(self) -> None:
         self.records.put(*SCOPE, Revocation(*SCOPE, "assessment-other", None, 1, "ana", "Old."))
@@ -195,6 +227,20 @@ class ReaderTest(SignedCase):
         assert done is not None
         self.assertIs(done.assessment.verdict, Verdict.BLOCK)
         self.assertIsNone(done.certificate)
+
+    def test_a_run_shows_only_the_receipts_of_its_own_project_and_all_of_them(self) -> None:
+        run_id = self.records.every(*SCOPE, Assessment)[0].run_ids[0]
+        mine = replace(receipt(), org_id=ORGANIZATION, project_id=PROJECT, run_id=run_id, label=Label.UNPROVEN, evidence=())
+        for n in range(201):
+            self.records.put(*SCOPE, replace(mine, receipt_id=f"receipt-{n}"))
+        for n, other in enumerate(((ORGANIZATION, "another"), ("another", PROJECT))):
+            org_id, project_id = other
+            self.records.put(*other, replace(mine, receipt_id=f"foreign-{n}", org_id=org_id, project_id=project_id))
+        found, cursor = [], "0"
+        while cursor is not None:
+            page = show.Shown(self.folder).answer("GET", f"/v1/runs/{run_id}/receipts", {"cursor": cursor, "limit": "200"})
+            found, cursor = [*found, *(item["receipt_id"] for item in page["records"])], page["next_cursor"]
+        self.assertEqual(sorted(found), sorted(f"receipt-{n}" for n in range(201)))
 
     def test_a_list_holds_only_the_project_that_asks(self) -> None:
         for kind in (Assessment, ClaimReport, UnverifiedCertificate):

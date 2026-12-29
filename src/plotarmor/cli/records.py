@@ -66,10 +66,10 @@ class DirectoryRecords:
         return found
 
     def _revocation(self, org_id: str, project_id: str, assessment_id: str) -> schema.Revocation | None:
-        """None means "not revoked", so nothing in the folder may be in doubt: every file must be readable, and
-        one that names this assessment counts under any file name."""
+        """None means "not revoked", so nothing in the folder may be in doubt. Everything in it must be a
+        readable revocation, whatever its name, and one that names this assessment counts."""
         expected, mine = self._path(schema.Revocation, assessment_id), None
-        for path in self._files(schema.Revocation):
+        for path in self._entries(schema.Revocation):
             found = _read(path, schema.Revocation)
             if found is None:
                 raise Unreadable(f"{path} was removed while it was read")
@@ -82,15 +82,17 @@ class DirectoryRecords:
     def has_file(self, kind: Any, id: str) -> bool:
         return os.path.lexists(self._path(kind, id))
 
-    def all(self, kind: Any) -> list[Any]:
-        found = [_read(path, kind) for path in self._files(kind)]
-        return [record for record in found if record is not None]
+    def every(self, org_id: str, project_id: str, kind: Any) -> list[Any]:
+        """All records of this project, newest first."""
+        found = [_read(path, kind) for path in self._entries(kind) if path.suffix == ".json"]
+        mine = [record for record in found if record is not None and _belongs(org_id, project_id, record)]
+        return sorted(mine, key=lambda record: (_made_at(record), id_of(record)), reverse=True)
 
-    def _files(self, kind: Any) -> list[Path]:
+    def _entries(self, kind: Any) -> list[Path]:
         folder = self.directory / "records" / kind.__name__
         try:
             # Not glob(): it says nothing about a folder that it cannot read.
-            return sorted(folder / name for name in os.listdir(folder) if name.endswith(".json"))
+            return sorted(folder / name for name in os.listdir(folder) if name != ".DS_Store")  # macOS makes it
         except OSError as exc:
             if isinstance(exc, FileNotFoundError) and not _leads_nowhere(folder):
                 return []
@@ -100,9 +102,8 @@ class DirectoryRecords:
         self, org_id: str, project_id: str, kind: Any, *, where: Mapping[str, str] | None = None,
         cursor: str | None = None, limit: int = 50,
     ) -> Page:  # fmt: skip
-        mine = [r for r in self.all(kind) if _belongs(org_id, project_id, r)]
+        mine = self.every(org_id, project_id, kind)
         found = [r for r in mine if all(getattr(r, k) == v for k, v in (where or {}).items())]
-        found.sort(key=lambda record: (_made_at(record), id_of(record)), reverse=True)
         start = int(cursor or 0)
         end = start + min(limit, 200)
         return Page(tuple(found[start:end]), str(end) if end < len(found) else None)
