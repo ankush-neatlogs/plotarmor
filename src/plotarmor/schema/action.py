@@ -6,6 +6,7 @@ other arguments never enter it.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -120,7 +121,10 @@ def same_identity_value(expected: Any, answered: Any) -> bool | None:
     """Return true for the same identity value, or None when an answer is unclear."""
     if answered is None:
         return None
-    return _same_identity(normal(expected), normal(answered))
+    try:
+        return _same_identity(normal(expected), normal(answered))
+    except ContractError:
+        return None
 
 
 def _same_identity(expected: Any, answered: Any) -> bool:
@@ -166,11 +170,15 @@ def _same_number_text(expected: Any, answered: Any) -> bool:
         return False
     if not isinstance(answered, (str, int, float, Decimal)) or isinstance(answered, bool):
         return False
+    left_text, right_text = str(expected), str(answered)
+    plain = r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?"
+    if re.fullmatch(plain, left_text) is None or re.fullmatch(plain, right_text) is None:
+        return False
     try:
-        left, right = Decimal(str(expected)), Decimal(str(answered))
+        left, right = Decimal(left_text), Decimal(right_text)
     except (InvalidOperation, ValueError):
         return False
-    return left.is_finite() and right.is_finite() and left == right
+    return left == right
 
 
 

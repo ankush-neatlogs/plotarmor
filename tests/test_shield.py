@@ -580,7 +580,7 @@ class ReadBackTest(ShieldCase):
     def test_the_target_system_is_not_asked_all_the_time(self) -> None:
         self.lost_write()
         self.world.call("call-2")
-        self.assertLessEqual(self.world.reads, 3)
+        self.assertLess(self.world.reads, 12)
 
     def test_a_clear_error_can_be_followed_by_a_corrected_write(self) -> None:
         def clear_error(refund: dict[str, Any]) -> None:

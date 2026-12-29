@@ -162,6 +162,7 @@ def tried_again(record: ActionRecord, attempt: Attempt) -> ActionRecord:
         attempt=attempt,
         finished_at_ms=None,
         job=None,
+        uncertain_reason=None,
     )
 
 

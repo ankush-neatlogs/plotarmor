@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import uuid
 from dataclasses import replace
 from typing import Any
 
@@ -159,6 +160,9 @@ class ActionTest(unittest.TestCase):
         self.assertIs(s.same_identity_value(" order-1 ", "order-1"), True)
         self.assertIs(s.same_identity_value("abc", "ABC"), False)
         self.assertIs(s.same_identity_value(["a", "b"], ["b", "a"]), False)
+        self.assertIs(s.same_identity_value("007", "7"), False)
+        self.assertIsNone(s.same_identity_value(2**60, 2**60))
+        self.assertIsNone(s.same_identity_value(uuid.UUID("550e8400-e29b-41d4-a716-446655440000"), "550e8400-e29b-41d4-a716-446655440000"))
         self.assertIsNone(s.same_identity_value("order-1", None))
 
 

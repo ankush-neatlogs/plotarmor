@@ -131,6 +131,7 @@ class Shield:
         """Guard mode. Each round reads first and claims then, so the claim knows the slot of every
         effect that the read found."""
         pause = FIRST_PAUSE
+        read_pause = 0.5
         first_early_read = True
         answer: _Verdict | None = None  # to a repeat, when nothing is left to be made
         while True:
@@ -187,6 +188,7 @@ class Shield:
                     return _uncertain(claim, found, "the successful answer named another identity")
                 again = self._store.retry(claim.record, attempt, job.now())
                 if again is not None:
+                    self._errors.pop((claim.record.action_key, claim.record.slot), None)
                     reason = f"{_by(claim.record)} had no effect{_as_shown(reading.moved)}."
                     return _Verdict(Decision.RUN, reason, again, found, moved=reading.moved)
             elif reading.meaning is Meaning.UNKNOWN:
@@ -200,8 +202,12 @@ class Shield:
                 if job.now() >= job.gives_up_at:
                     over_in_ms = reading.settled_at_ms - claim.now_ms
                     return _uncertain(claim, found, "it may still happen", again_in_ms=over_in_ms)
-                delay = left / 2000 if first_early_read and job.tool.job is not None else left / 1000
+                if first_early_read and job.tool.job is not None:
+                    delay = left / 2000
+                else:
+                    delay = min(read_pause, left / 1000)
                 yield Sleep(max(0.001, delay))
+                read_pause = min(read_pause * 2, LONGEST_PAUSE)
                 first_early_read = False
                 continue
             elif job.now() >= job.gives_up_at and reading.settled_at_ms > claim.now_ms:
@@ -289,7 +295,8 @@ class Shield:
             return False, None
         slots = [claim.record, *claim.others]
         if not any(
-            self._errors.get((slot.action_key, slot.slot)) not in (None, "timeout")
+            slot.uncertain_reason is None
+            and self._errors.get((slot.action_key, slot.slot)) not in (None, "timeout")
             for slot in slots
             if slot.action_key == claim.record.action_key
         ):
@@ -297,6 +304,8 @@ class Shield:
         freed, wait_until = False, None
         for i, slot in enumerate(slots):
             if slot.action_key != claim.record.action_key or slot.state not in rules.IN_DOUBT:
+                continue
+            if slot.uncertain_reason is not None:
                 continue
             about = replace(claim, record=slot, others=(*slots[:i], *slots[i + 1 :]))
             reading = _meaning(job, about, found, total, read_at)
