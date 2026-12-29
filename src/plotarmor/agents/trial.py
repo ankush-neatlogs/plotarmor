@@ -124,6 +124,9 @@ def run_trial(
     `packs` replaces the fresh sandboxes: for a target system that lives on after the process, as
     when a crashed run is started again. It is used as it is, without a reset. `task_id` names the
     piece of work, and is the id of the scenario unless given.
+
+    A benchmark that starts this in a process of its own sets PLOTARMOR_ASK_BEFORE=full to ask before each write of the
+    subject `full`, and PLOTARMOR_DECISION_MODE to `live` or `rehearsal` (made-up answers, unpaid).
     """
     subject = Subject(subject)
     if decide is None:

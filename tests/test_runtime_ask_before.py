@@ -185,6 +185,28 @@ class AskBeforeTest(RuntimeCase):
         self.assertNotIn("@example.test", "".join(client.texts))
         self.assertIn('refund {"amount": 10, "order_id": "order-1"} (not shown: secret)', client.texts[0])
 
+    def test_a_secret_in_the_words_of_the_user_is_not_sent(self) -> None:
+        client = ScriptedDecision([0.99])
+        armor, refund = self.tools(client, mode="observe")
+        token = "Bearer " + "abcDEF123456" * 3
+        with armor.run() as run:
+            run.message(f"Refund order-1. My header is Authorization: {token}")
+            run.message({"text": "Thank you", "api_key": token})
+            refund("order-1", 10)
+        self.assertNotIn("abcDEF123456", client.texts[0])
+        self.assertIn("Refund order-1.", client.texts[0])
+
+    def test_many_equal_calls_are_one_question_whenever_they_come(self) -> None:
+        for turn in range(5):
+            client = ScriptedDecision([0.99], delay=0.002)
+            armor, refund = self.tools(client, mode="observe")
+            with armor.run() as run:
+                run.message("Refund order-1.")
+                bound = run.bind(refund)
+                with ThreadPoolExecutor(max_workers=10) as pool:
+                    list(pool.map(lambda number: (time.sleep(number / 2000), bound("order-1", 10)), range(40)))
+            self.assertEqual(client.calls, 1, turn)
+
     def test_the_model_reads_every_call_once_and_lookups_as_data(self) -> None:
         client = ScriptedDecision([0.99])
         armor, refund = self.tools(client, mode="observe")

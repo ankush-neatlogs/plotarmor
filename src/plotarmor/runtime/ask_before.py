@@ -104,8 +104,9 @@ class BeforeWriteState:
     def add_message(self, role: Role, content: Any) -> None:
         if role is not Role.USER:
             return
+        text = _text(content)
         with self._lock:
-            self.messages.append(_text(content))
+            self.messages.append(text)
 
     def has_user_message(self) -> bool:
         with self._lock:
@@ -122,17 +123,15 @@ class BeforeWriteState:
             self.pending[signature] = pending
             return "new", pending, True
 
-    def finish(self, signature: str, pending: _Pending, answer: _Answer) -> None:
+    def finish(self, signature: str, pending: _Pending, answer: _Answer, *, again: bool) -> None:
+        """`again` is true if the write did not run, so an equal call later is a new question. All in one step:
+        between two an equal call would find neither the question nor its answer."""
         with self._lock:
             pending.answer = answer
             pending.event.set()
-            if self.pending.get(signature) is pending:
-                self.pending.pop(signature, None)
-
-    def mark_ran(self, signature: str) -> None:
-        with self._lock:
-            # This mark covers an equal retry after a clear decision, even if the Shield or tool fails.
-            self.seen.add(signature)
+            self.pending.pop(signature, None)
+            if not again:
+                self.seen.add(signature)
 
     def add_history(self, history: _History) -> None:
         with self._lock:
@@ -167,8 +166,11 @@ class BeforeWriteLayer:
         """The tool is called at one place and at most once, whatever fails around it."""
         setting = self._default or call.tool.definition.ask_before
         if call.tool.definition.writes and setting is not AskBefore.OFF:
-            answer, signature = yield from self._judged(call, setting)
-            self._settle(call, answer, setting, signature)
+            answer = yield from self._judged(call, setting)
+            guard = call.context.mode is Mode.GUARD
+            self._record(call, answer, enforced=answer.hold and guard)
+            if answer.hold and guard:
+                raise WriteRefused(ASK_BEFORE_CODE, _refusal(call, answer))
         try:
             result = yield Next(call)
         except BaseException as error:
@@ -177,44 +179,36 @@ class BeforeWriteLayer:
         self._remember(call, result=result)
         return result
 
-    def _judged(self, call: Invocation, setting: AskBefore) -> Generator[Any, Any, tuple[_Answer, str | None]]:
+    def _judged(self, call: Invocation, setting: AskBefore) -> Generator[Any, Any, _Answer]:
         """A fault of this layer is a failed question. A cancelled call ends here, before the write."""
         try:
             return (yield from self._decide(call, setting))
         except Exception:  # noqa: BLE001 - only `must` may stop a write because of a fault in here
-            return _Answer(BeforeWriteOutcome.FAILED, "ask-before failed"), None
+            return _without_answer("ask-before failed", setting)
 
-    def _decide(self, call: Invocation, setting: AskBefore) -> Generator[Any, Any, tuple[_Answer, str | None]]:
+    def _decide(self, call: Invocation, setting: AskBefore) -> Generator[Any, Any, _Answer]:
         if call.context.requests_complete:
-            return _Answer(BeforeWriteOutcome.NOT_ASKED, "the owner supplied a complete request list"), None
+            return _Answer(BeforeWriteOutcome.NOT_ASKED, "the owner supplied a complete request list")
         if not self._state.has_user_message():
-            return _no_message(setting), None
+            return _no_message(setting)
         signature = _signature(call)
         status, pending, owner = self._state.begin(signature)
         if status == "seen":
-            return _Answer(BeforeWriteOutcome.NOT_ASKED, "an equal earlier call was asked about already"), None
+            return _Answer(BeforeWriteOutcome.NOT_ASKED, "an equal earlier call was asked about already")
         assert pending is not None
         if not owner:
             yield Wait(pending.event, self._timeout_s)
             answer = pending.answer if pending.event.is_set() else None
-            return answer or _Answer(BeforeWriteOutcome.FAILED, "the decision model did not answer in one second"), signature
-        answer = _Answer(BeforeWriteOutcome.FAILED, "the call that asked was stopped")
+            return answer or _without_answer("the decision model did not answer in one second", setting)
+        answer, again = _without_answer("the call that asked was stopped", setting), True
         try:
             answer = yield from self._ask(call)
+            if answer.outcome is BeforeWriteOutcome.FAILED:
+                answer = _without_answer(answer.reason, setting, answer)
+            again = answer.hold and call.context.mode is Mode.GUARD
         finally:  # also when the call is cancelled, so that no equal call waits for an answer that never comes
-            self._state.finish(signature, pending, answer)
-        return answer, signature
-
-    def _settle(self, call: Invocation, answer: _Answer, setting: AskBefore, signature: str | None) -> None:
-        """Record the answer, and hold the write if that is what it says."""
-        guard = call.context.mode is Mode.GUARD
-        if answer.outcome is BeforeWriteOutcome.FAILED and setting is AskBefore.MUST:
-            answer = replace(answer, outcome=BeforeWriteOutcome.HELD, refused_by="decision")
-        self._record(call, answer, enforced=answer.hold and guard)
-        if answer.hold and guard:
-            raise WriteRefused(ASK_BEFORE_CODE, _refusal(call, answer))
-        if signature is not None:
-            self._state.mark_ran(signature)
+            self._state.finish(signature, pending, answer, again=again)
+        return answer
 
     def _ask(self, call: Invocation) -> Generator[Any, Any, _Answer]:
         client = self._client
@@ -386,6 +380,12 @@ class BeforeWriteLayer:
         self._state.add_history(_History(tool.name, arguments, tool.writes, outcome, shown))
 
 
+def _without_answer(reason: str, setting: AskBefore, answer: _Answer | None = None) -> _Answer:
+    """Nobody answered. `must` holds the write then, and `ask` lets it run."""
+    answer = replace(answer or _Answer(BeforeWriteOutcome.FAILED, reason), reason=reason)
+    return replace(answer, outcome=BeforeWriteOutcome.HELD, refused_by="decision") if setting is AskBefore.MUST else answer
+
+
 def _no_message(setting: AskBefore) -> _Answer:
     reason = "not asked: no message of the user is recorded"
     if setting is AskBefore.MUST:
@@ -445,10 +445,12 @@ def _shown(value: Any, redact: tuple[str, ...]) -> str:
     return f"{text} (not shown: {', '.join(stored.removed)})" if stored.removed else text
 
 
-def _text(value: Any) -> str:
-    if isinstance(value, str):
-        return value
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+def _text(content: Any) -> str:
+    """The words of the user as the record has them, without secrets."""
+    stored = payload(content)
+    if stored.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON):
+        return _UNREADABLE
+    return stored.value if isinstance(stored.value, str) else json.dumps(stored.value, ensure_ascii=False, sort_keys=True)
 
 
 def _elapsed(started: int) -> int:
