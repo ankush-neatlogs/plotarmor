@@ -49,6 +49,7 @@ class CompareSpec:
     head_right_at_least: int | None
     base_right_at_most: int | None
     right_means: str
+    other_means: str
     finding_id: str | None
 
 
@@ -180,6 +181,7 @@ def run(
     scenario: str | os.PathLike[str] | None = None,
     question: str | None = None,
     right_means: str | None = None,
+    other_means: str | None = None,
     finding_id: str | None = None,
     expect: list[str] | None = None,
 ) -> tuple[dict[str, Any], Path]:
@@ -200,6 +202,7 @@ def run(
         base_right_at_most=base_right_at_most,
         question=question,
         right_means=right_means,
+        other_means=other_means,
         finding_id=finding_id,
         expect=expect,
     )
@@ -261,8 +264,8 @@ def run(
     )
     if spec.finding_id is not None:
         record["finding_id"] = spec.finding_id
-    if other_means := given.get("other_means"):
-        record["other_means"] = str(other_means)
+    if spec.other_means and (base_outcome["other"] or head_outcome["other"]):
+        record["other_means"] = spec.other_means
     if wrong := next((answer for answer in head_data["wrong_answers"] if answer), None):
         record["example_wrong_answer"] = json.dumps(wrong, ensure_ascii=False)
     try:
@@ -307,6 +310,7 @@ def _spec(
     base_right_at_most: int | None,
     question: str | None,
     right_means: str | None,
+    other_means: str | None,
     finding_id: str | None,
     expect: list[str] | None,
 ) -> CompareSpec:
@@ -316,6 +320,10 @@ def _spec(
     selected_base = base or _required_text(scenario, "base")
     selected_head = head or _required_text(scenario, "head")
     selected_kind = fault or _optional_text(scenario_fault, "kind") or DEFAULT_FAULT
+    if selected_kind not in FAULT_NAMES:
+        raise CompareError(
+            f"unknown fault kind {selected_kind!r}. Known fault kinds: {', '.join(FAULT_NAMES)}"
+        )
     selected_tool = tool or _optional_text(scenario_fault, "tool") or ""
     selected_direction = direction or str(scenario.get("direction", DEFAULT_DIRECTION))
     if selected_direction not in _DIRECTIONS:
@@ -333,6 +341,7 @@ def _spec(
     _identifier(selected_id)
     selected_question = question if question is not None else str(scenario.get("question", ""))
     selected_right_means = right_means if right_means is not None else str(scenario.get("right_means", ""))
+    selected_other_means = other_means if other_means is not None else str(scenario.get("other_means", ""))
     return CompareSpec(
         selected_id,
         selected_base,
@@ -348,6 +357,7 @@ def _spec(
         _number(head_right_at_least, scenario_rule.get("head_right_at_least")),
         _number(base_right_at_most, scenario_rule.get("base_right_at_most")),
         selected_right_means,
+        selected_other_means,
         finding_id if finding_id is not None else _optional_text(scenario, "finding_id"),
     )
 
