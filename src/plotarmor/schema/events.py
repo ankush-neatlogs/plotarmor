@@ -317,6 +317,7 @@ class ShieldDecision(Record):
 class BeforeWriteOutcome(StrEnum):
     NOT_ASKED = "not_asked"
     PASSED = "passed"
+    MARKED = "marked"
     HELD = "held"
     FAILED = "failed"
 

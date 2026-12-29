@@ -31,7 +31,7 @@ DECISION = BASE | {"schema"}
 MAY_IMPORT: dict[str, set[str]] = {
     "__init__": set(),  # it runs before every other module
     "canonical": set(),
-    "contract": {"canonical"},
+    "contract": {"canonical", "_actions", "_common"},
     "schema": {"canonical", "contract"},
     "interfaces": {"canonical", "contract", "schema"},
     "chain": BASE,

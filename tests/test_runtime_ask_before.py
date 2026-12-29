@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 import unittest
@@ -9,6 +10,7 @@ from typing import Any
 from plotarmor.decision import DecisionAnswer, DecisionResponse
 from plotarmor.interfaces import WriteRefused
 from plotarmor.runtime import Armor
+from plotarmor.runtime.ask_before import ASKED_CRITERIA, ASKED_INSTRUCTIONS, FORBIDDEN_CRITERIA, FORBIDDEN_INSTRUCTIONS
 from plotarmor.schema import BeforeWriteDecision, BeforeWriteOutcome, Mode
 from tests.runtime_support import RuntimeCase
 
@@ -22,6 +24,7 @@ class ScriptedDecision:
         self.delay = delay
         self.calls = 0
         self.texts: list[str] = []
+        self.requests: list[Any] = []
         self._lock = threading.Lock()
 
     def decide(self, request: Any) -> DecisionResponse:
@@ -30,6 +33,7 @@ class ScriptedDecision:
         with self._lock:
             self.calls += 1
             self.texts.append(request.text)
+            self.requests.append(request)
             asked = self.asked[min(self.calls - 1, len(self.asked) - 1)]
         answers = (
             DecisionAnswer("asked", "noul", asked >= 0.5, max(asked, 1 - asked), {"true": asked}),
@@ -72,6 +76,7 @@ class AskBeforeTest(RuntimeCase):
         client = ScriptedDecision([0.01])
         armor, refund = self.tools(client)
         with armor.run() as run:
+            run.message("Refund order-1.")
             with self.assertRaises(WriteRefused):
                 refund("order-1", 10)
         self.assertEqual(self.writes, [])
@@ -82,6 +87,7 @@ class AskBeforeTest(RuntimeCase):
         client = ScriptedDecision([0.01])
         armor, refund = self.tools(client, mode="observe")
         with armor.run() as run:
+            run.message("Refund order-1.")
             refund("order-1", 10)
         self.assertEqual(self.writes, [("order-1", "")])
         decision = next(body for body in self.bodies(run_id=run.id) if isinstance(body, BeforeWriteDecision))
@@ -105,10 +111,46 @@ class AskBeforeTest(RuntimeCase):
     def test_forbidden_rule_holds_the_write(self) -> None:
         client = ScriptedDecision([0.99], forbidden=0.99)
         armor, refund = self.tools(client)
-        with armor.run():
+        with armor.run() as run:
+            run.message("Refund order-1.")
             with self.assertRaises(WriteRefused):
                 refund("order-1", 10)
         self.assertEqual(self.writes, [])
+
+    def test_missing_or_empty_user_message_does_not_ask(self) -> None:
+        client = ScriptedDecision([0.01])
+        for content in (None, ""):
+            with self.subTest(content=content):
+                armor, refund = self.tools(client, mode="observe")
+                with armor.run() as run:
+                    if content is not None:
+                        run.message(content)
+                    refund("order-1", 10)
+                decision = next(body for body in self.bodies(run_id=run.id) if isinstance(body, BeforeWriteDecision))
+                self.assertEqual(decision.outcome, BeforeWriteOutcome.NOT_ASKED)
+                self.assertIn("no message of the user is recorded", decision.reason)
+        self.assertEqual(client.calls, 0)
+
+    def test_must_holds_without_a_user_message_and_names_the_repair(self) -> None:
+        armor, refund = self.tools(None, ask_before="must")
+        with armor.run() as run:
+            with self.assertRaisesRegex(WriteRefused, "record the user's message"):
+                refund("order-1", 10)
+        decision = next(body for body in self.bodies(run_id=run.id) if isinstance(body, BeforeWriteDecision))
+        self.assertEqual(decision.outcome, BeforeWriteOutcome.HELD)
+
+    def test_questions_match_the_frozen_contract_and_between_is_marked(self) -> None:
+        client = ScriptedDecision([0.32], forbidden=0.32)
+        armor, refund = self.tools(client, mode="observe")
+        with armor.run() as run:
+            run.message("Refund order-1.")
+            refund("order-1", 10)
+        decision = next(body for body in self.bodies(run_id=run.id) if isinstance(body, BeforeWriteDecision))
+        self.assertEqual(decision.outcome, BeforeWriteOutcome.MARKED)
+        self.assertEqual(client.requests[0].questions[0].instructions, ASKED_INSTRUCTIONS)
+        self.assertEqual(client.requests[0].questions[0].criteria, ASKED_CRITERIA)
+        self.assertEqual(client.requests[0].questions[1].instructions, FORBIDDEN_INSTRUCTIONS)
+        self.assertEqual(client.requests[0].questions[1].criteria, FORBIDDEN_CRITERIA)
 
     def test_hidden_fields_do_not_reach_the_client(self) -> None:
         client = ScriptedDecision([0.99])
@@ -120,10 +162,48 @@ class AskBeforeTest(RuntimeCase):
         self.assertNotIn("hidden-value", client.texts[0])
         self.assertIn("Refund order-1", client.texts[0])
 
+    def test_async_wait_does_not_block_the_event_loop(self) -> None:
+        client = ScriptedDecision([0.99], delay=0.1)
+        armor = self.make(mode="observe", decide=client)
+
+        @armor.tool(
+            side_effect="irreversible",
+            identity_fields=("order_id",),
+            content_fields=("amount",),
+            timeout_ms=1000,
+            ask_before="ask",
+        )
+        async def refund(order_id: str, amount: int) -> dict[str, Any]:
+            await asyncio.sleep(0)
+            self.writes.append((order_id, ""))
+            return {"order_id": order_id, "amount": amount}
+
+        async def run() -> int:
+            beats = 0
+            finished = asyncio.Event()
+
+            async def heartbeat() -> None:
+                nonlocal beats
+                while not finished.is_set():
+                    beats += 1
+                    await asyncio.sleep(0.01)
+
+            async with armor.run() as run:
+                run.message("Refund order-1.")
+                task = asyncio.create_task(refund("order-1", 10))
+                pulse = asyncio.create_task(heartbeat())
+                await task
+                finished.set()
+                await pulse
+            return beats
+
+        self.assertGreaterEqual(asyncio.run(run()), 5)
+
     def test_equal_calls_at_once_ask_once(self) -> None:
         client = ScriptedDecision([0.99], delay=0.05)
         armor, refund = self.tools(client, mode="observe")
         with armor.run() as run:
+            run.message("Refund order-1.")
             bound = run.bind(refund)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 list(pool.map(lambda _: bound("order-1", 10), (1, 2)))
@@ -133,7 +213,8 @@ class AskBeforeTest(RuntimeCase):
     def test_a_held_write_can_be_tried_again(self) -> None:
         client = ScriptedDecision([0.01, 0.99])
         armor, refund = self.tools(client)
-        with armor.run():
+        with armor.run() as run:
+            run.message("Refund order-1.")
             with self.assertRaises(WriteRefused):
                 refund("order-1", 10)
             refund("order-1", 10)
@@ -153,7 +234,8 @@ class AskBeforeTest(RuntimeCase):
             return {"order_id": order_id, "amount": amount}
 
         wrapped = armor.tool(flaky, name="flaky", side_effect="irreversible", identity_fields=("order_id",), content_fields=("amount",), timeout_ms=1000, ask_before="ask")
-        with armor.run():
+        with armor.run() as run:
+            run.message("Refund order-1.")
             with self.assertRaises(ValueError):
                 wrapped("order-1", 10)
             wrapped("order-1", 10)
@@ -175,7 +257,8 @@ class AskBeforeTest(RuntimeCase):
             for ask_before, expected in (("ask", 1), ("must", 0)):
                 with self.subTest(type=type(client).__name__, ask_before=ask_before):
                     armor, refund = self.tools(client, ask_before=ask_before)
-                    with armor.run():
+                    with armor.run() as run:
+                        run.message("Refund order-1.")
                         if expected:
                             refund("order-1", 10)
                         else:
@@ -229,7 +312,8 @@ class AskBeforeTest(RuntimeCase):
         client = ScriptedDecision([0.01])
         armor, refund = self.tools(client)
         helper = Armor("helper", "1", events=self.store, mode=Mode.GUARD, actions=self.path.with_name("child.db"))
-        with armor.run():
+        with armor.run() as run:
+            run.message("Refund order-1.")
             with helper.run():
                 with self.assertRaises(WriteRefused):
                     refund("order-1", 10)

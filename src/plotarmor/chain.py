@@ -14,7 +14,7 @@ import inspect
 import time
 from typing import Any
 
-from plotarmor.interfaces import Do, Flow, Invocation, Layer, Next, Step
+from plotarmor.interfaces import Do, Flow, Invocation, Layer, Next, Sleep, Step
 from plotarmor.schema import Plane
 
 
@@ -23,13 +23,17 @@ class Chain:
     without PlotArmor, has no recorder."""
 
     def __init__(
-        self, recorder: Layer | None, shield: Layer | None = None, faults: Layer | None = None, *more: Layer | None
+        self,
+        recorder: Layer | None,
+        shield: Layer | None = None,
+        faults: Layer | None = None,
+        *,
+        before: Layer | None = None,
     ) -> None:
-        self._layers = tuple(layer for layer in (recorder, shield, faults, *more) if layer is not None)
+        self._layers = tuple(layer for layer in (recorder, before, shield, faults) if layer is not None)
         if recorder is None and shield is not None:
             raise ValueError("the Shield needs a recorder: what it stops must be on record")
-        actual_faults = more[-1] if more else faults
-        self._has_faults = actual_faults is not None
+        self._has_faults = faults is not None
 
     def call(self, invocation: Invocation) -> Any:
         """Run a sync tool. Returns the tool's own object and raises its own exception."""
@@ -72,8 +76,10 @@ class Chain:
                     if inspect.iscoroutine(value):
                         value.close()
                         raise TypeError("an async function needs an async tool")
-                else:
+                elif isinstance(step, Sleep):
                     time.sleep(step.seconds)
+                else:
+                    step.event.wait(step.seconds)
             except BaseException as exc:  # noqa: BLE001 - the layer decides what to do with it
                 error = exc
 
@@ -97,8 +103,10 @@ class Chain:
                     value = step.function(*step.args)
                     if inspect.isawaitable(value):
                         value = await value
-                else:
+                elif isinstance(step, Sleep):
                     await asyncio.sleep(step.seconds)
+                else:
+                    await asyncio.to_thread(step.event.wait, step.seconds)
             except BaseException as exc:  # noqa: BLE001 - the layer decides what to do with it
                 error = exc
 

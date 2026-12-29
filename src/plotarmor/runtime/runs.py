@@ -181,7 +181,7 @@ class Run:
             shield = guarded or Unprotected(self._log)
         self._faults = None if faults is None else _faults(faults, self._log)
         ask_layer = BeforeWriteLayer(decide, self._before_write_state, self._log)
-        self._chain = Chain(Recorder(self._log), ask_layer, shield, self._faults)
+        self._chain = Chain(Recorder(self._log), shield, self._faults, before=ask_layer)
 
     @property
     def id(self) -> str:

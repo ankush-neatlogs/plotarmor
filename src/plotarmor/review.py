@@ -371,9 +371,11 @@ class _Context:
                 text = f"It refused {call}. {_REFUSED.get(decision.decision, 'PlotArmor could not check it.')}"
             out.append(text)
         for before_decision in self.before_writes:
+            call = self.names.get(before_decision.call_id, "a call")
             if before_decision.enforced and before_decision.outcome.value == "held":
-                call = self.names.get(before_decision.call_id, "a call")
                 out.append(f"Ask-before held {call}. A person must review this write.")
+            elif before_decision.outcome.value == "marked":
+                out.append(f"Ask-before marked {call} for the check afterwards.")
         return tuple(dict.fromkeys(out))
 
     # --- Something is wrong ---

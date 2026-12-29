@@ -234,6 +234,7 @@
           "enum": [
             "not_asked",
             "passed",
+            "marked",
             "held",
             "failed"
           ]
