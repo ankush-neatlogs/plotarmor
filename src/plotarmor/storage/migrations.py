@@ -56,28 +56,29 @@ def migrate(database: Database, *, to: int | None = None, known: tuple[Migration
     if not 0 <= to <= len(known):
         raise StorageError(f"there is no migration {to}: this code has 0 to {len(known)}")
     ran: list[str] = []
-    while True:
-        # One transaction for each step, so a failure leaves the steps before it in place.
-        with database.anyone() as cursor:
-            cursor.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK,))
-            done = _check(cursor, known)
-            if done == to:
-                return ran
-            if done < to:
-                step = known[done]
-                cursor.execute(step.up.encode())
-                cursor.execute(
-                    "INSERT INTO plotarmor.migrations (version, name, sha256) VALUES (%s, %s, %s)",
-                    (step.version, step.name, step.sha256),
-                )
-                ran.append(step.name)
-            else:
-                step = known[done - 1]
-                if step.down is None:
-                    raise StorageError(f"there is no way back from migration {step.name}")
-                cursor.execute(step.down.encode())
-                cursor.execute("DELETE FROM plotarmor.migrations WHERE version = %s", (step.version,))
-                ran.append(f"back from {step.name}")
+    with database.advisory_lock(_LOCK) as connection:
+        while True:
+            # One transaction for each step, so a failure leaves the steps before it in place.
+            with connection.transaction():
+                with connection.cursor() as cursor:
+                    done = _check(cursor, known)
+                    if done == to:
+                        return ran
+                    if done < to:
+                        step = known[done]
+                        cursor.execute(step.up.encode())
+                        cursor.execute(
+                            "INSERT INTO plotarmor.migrations (version, name, sha256) VALUES (%s, %s, %s)",
+                            (step.version, step.name, step.sha256),
+                        )
+                        ran.append(step.name)
+                    else:
+                        step = known[done - 1]
+                        if step.down is None:
+                            raise StorageError(f"there is no way back from migration {step.name}")
+                        cursor.execute(step.down.encode())
+                        cursor.execute("DELETE FROM plotarmor.migrations WHERE version = %s", (step.version,))
+                        ran.append(f"back from {step.name}")
 
 
 def check_migrated(database: Database) -> None:

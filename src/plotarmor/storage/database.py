@@ -113,6 +113,29 @@ class Database:
             )
 
     @contextmanager
+    def advisory_lock(self, key: int) -> Iterator[Any]:
+        """Hold one advisory lock on one pool connection across several transactions."""
+        try:
+            with self._pool.connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_lock(%s)", (key,))
+                connection.commit()
+                try:
+                    yield connection
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT pg_advisory_unlock(%s)", (key,))
+                    connection.commit()
+        except PoolTimeout as exc:
+            raise StorageError(
+                f"no connection to the database within {self._wait_seconds:g} seconds. Check that it runs"
+            ) from exc
+        except psycopg.errors.QueryCanceled as exc:
+            raise StorageError("the database took too long to answer") from exc
+        except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
+            raise StorageError(f"the database failed: {_first_line(exc)}") from exc
+
+    @contextmanager
     def _transaction(self) -> Iterator[Cursor]:
         try:
             with self._pool.connection() as connection, connection.cursor() as cursor:

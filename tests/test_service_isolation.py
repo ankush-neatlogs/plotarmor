@@ -250,6 +250,11 @@ _ROWS: tuple[tuple[str, str, str], ...] = (
         "org_id, project_id, kind, record_id, sha256, fields, record",
         "'org-1', 'project-1', 'Passport', 'run-x', 'x', '{}', '{}'",
     ),
+    (
+        "run_ingest",
+        "org_id, project_id, run_id, complete",
+        "'org-1', 'project-1', 'run-x', true",
+    ),
 )
 
 if __name__ == "__main__":
