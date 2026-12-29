@@ -26,6 +26,7 @@ from typing import Any
 
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
+from plotarmor.sandbox._normalize import key
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
 COMMENT_SCHEMA = object_schema(
@@ -140,7 +141,7 @@ class TicketsPack(Pack):
         with self._lock:
             if not isinstance(query, str) or not query.strip():
                 raise ToolError("invalid_query", "The query must be text.")
-            needle = query.lower()
+            needle = key(query, name="query")
             tickets = []
             for ticket in self._tickets.values():
                 text = " ".join(

@@ -21,6 +21,7 @@ from typing import Any
 
 from plotarmor.interfaces import Tool, ToolError
 from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
+from plotarmor.sandbox._normalize import key
 from plotarmor.schema import ErrorMeaning, Pagination, SideEffectKind, ToolDef
 from plotarmor.schema.jsonschema import mismatches
 
@@ -143,7 +144,7 @@ class SearchPack(Pack):
                 raise ToolError("invalid_query", "The query must be text.")
             if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
                 raise ToolError("invalid_limit", "The page size must be a positive whole number.")
-            needle = query.lower()
+            needle = key(query, name="query")
             digest = hashlib.sha256(needle.encode("utf-8")).hexdigest()[:16]
             offset = 0
             if cursor is not None:
@@ -165,8 +166,9 @@ class SearchPack(Pack):
                 for document in self._corpus
                 if document["id"] not in hidden
                 and (
-                    needle in document["title"].lower()
-                    or needle in document["text"].lower()
+                    needle in key(document["id"], name="query")
+                    or needle in key(document["title"], name="query")
+                    or needle in key(document["text"], name="query")
                 )
             ]
             page = []

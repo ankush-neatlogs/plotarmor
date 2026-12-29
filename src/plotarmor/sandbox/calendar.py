@@ -27,6 +27,7 @@ from typing import Any
 
 from plotarmor.interfaces import FoundEffect, Tool, ToolError
 from plotarmor.sandbox._base import Pack, object_schema, stable_json, tool_call
+from plotarmor.sandbox._normalize import key, text, time_text
 from plotarmor.schema import ErrorMeaning, Idempotency, ReadBack, SideEffectKind, ToolDef
 
 EVENT_SCHEMA = object_schema(
@@ -69,10 +70,12 @@ class CalendarPack(Pack):
             if not isinstance(event, dict):
                 raise ValueError("each event must be an object")
             event_id = str(event.get("event_id", event.get("id", raw_id)))
-            record = {key: stable_json(value) for key, value in event.items() if key != "id"}
+            record = {field: stable_json(value) for field, value in event.items() if field != "id"}
+            record["calendar_id"] = text(record.get("calendar_id", ""), name="calendar_id")
+            record["start"] = time_text(record["start"], name="start")
+            record["end"] = time_text(record["end"], name="end")
             record["event_id"] = event_id
             self._events[event_id] = record
-
     def _state(self) -> dict[str, Any]:
         return {"events": self._events}
 
@@ -94,15 +97,25 @@ class CalendarPack(Pack):
     ) -> dict[str, Any]:
         """List events for one calendar, optionally inside a time range."""
         with self._lock:
-            if not isinstance(calendar_id, str) or not all(isinstance(t, (str, type(None))) for t in (start, end)):
+            if not isinstance(calendar_id, str) or not all(isinstance(item, (str, type(None))) for item in (start, end)):
                 raise ToolError("invalid_query", "The calendar, start and end must be text.")
+            calendar = key(calendar_id, name="calendar_id")
+            calendars = {key(event["calendar_id"], name="calendar_id") for event in self._events.values()}
+            if calendar == "primary":
+                if len(calendars) != 1:
+                    raise ToolError("calendar_not_found", f"Unknown calendar primary. Available calendars: {', '.join(sorted(calendars))}.")
+                calendar = next(iter(calendars))
+            elif calendar not in calendars:
+                raise ToolError("calendar_not_found", f"Unknown calendar {calendar_id}. Available calendars: {', '.join(sorted(calendars))}.")
+            start_value = time_text(start, name="start") if start is not None else None
+            end_value = time_text(end, name="end") if end is not None else None
             events = []
             for event in self._events.values():
-                if event["calendar_id"] != calendar_id:
+                if key(event["calendar_id"], name="calendar_id") != calendar:
                     continue
-                if start is not None and event["start"] < start:
+                if start_value is not None and event["start"] < start_value:
                     continue
-                if end is not None and event["end"] > end:
+                if end_value is not None and event["end"] > end_value:
                     continue
                 events.append(stable_json(event))
             return {"events": events}
@@ -120,6 +133,14 @@ class CalendarPack(Pack):
         with self._lock:
             if not all(isinstance(value, str) and value.strip() for value in (calendar_id, title, start, end)):
                 raise ToolError("invalid_event", "Calendar, title, start and end must be text.")
+            if attendees is not None and (
+                not isinstance(attendees, list)
+                or any(not isinstance(address, str) or not address.strip() for address in attendees)
+            ):
+                raise ToolError("invalid_event", "Attendees must be a list of text addresses.")
+            calendar_id = text(calendar_id, name="calendar_id")
+            start = time_text(start, name="start")
+            end = time_text(end, name="end")
             if end <= start:
                 raise ToolError("invalid_time", "The event end must be after its start.")
             if attendees is not None and (
@@ -157,6 +178,8 @@ class CalendarPack(Pack):
                 raise ToolError("event_not_found", f"Event {event_id} was not found.")
             if not all(isinstance(value, str) and value.strip() for value in (start, end)):
                 raise ToolError("invalid_event", "Start and end must be text.")
+            start = time_text(start, name="start")
+            end = time_text(end, name="end")
             if end <= start:
                 raise ToolError("invalid_time", "The event end must be after its start.")
             if event["start"] != start or event["end"] != end:
