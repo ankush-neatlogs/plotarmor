@@ -10,11 +10,11 @@ import socket
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from plotarmor.agents.command import MAX_LINE_BYTES, _decode, _parse_error, _parse_final
+from plotarmor.agents.private import private_values
 from plotarmor.agents.stopping import Runs, Stop, ended
 from plotarmor.agents.tool_server import ToolServer
 from plotarmor.interfaces import AgentTool
@@ -23,8 +23,6 @@ from plotarmor.schema import AgentResult, AgentVersion, ErrorInfo, ExitStatus
 MAX_ANSWER_BYTES = MAX_LINE_BYTES
 CONNECT_SECONDS = 5.0  # the endpoint is on this computer
 CLOSE_SECONDS = 1.0  # for an endpoint that keeps the connection open, although it was asked to close it
-_REDACTED = "[redacted]"
-_PRIVATE = re.compile("auth|cookie|credential|key|pass|secret|session|token", re.IGNORECASE)
 
 
 class HttpAgent:
@@ -39,6 +37,8 @@ class HttpAgent:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError("url must be a full address, such as http://127.0.0.1:8000/run.")
+        if "@" in parts.netloc:
+            raise ValueError("url has a login in it. Give it as a header instead.")
         self._version, self._headers = version, dict(headers or {})
         for name, value in self._headers.items():
             # Said here and without the value: later it would end up in the record of a run.
@@ -47,7 +47,7 @@ class HttpAgent:
             if not re.fullmatch(r"[\x21-\x7e]([\x20-\x7e\t]*[\x21-\x7e])?", value):
                 raise ValueError(f"The header {name} has a value that HTTP does not allow, such as with a line break.")
         self._parts, self._port = parts, parts.port
-        self._private = _private(self._headers)
+        self._login = private_values(self._headers) | private_values(dict(parse_qsl(parts.query)))
         self._runs = Runs()
 
     def version(self) -> AgentVersion:
@@ -61,10 +61,12 @@ class HttpAgent:
         with self._runs.one() as stopped:
             if deadline_ms <= 0:
                 return self._ended(ExitStatus.TIMED_OUT)
-            with ToolServer(tools, ends_at) as server:
+            if stopped.is_set():
+                return self._ended(ExitStatus.STOPPED)
+            with ToolServer(tools, ends_at, self._login) as server:
                 stopped.then(server.end_calls)
                 result = self._ask(message, server, ends_at, stopped)
-                return ended(result, server.finish(), stopped.is_set())
+                return server.private.result(ended(result, server.finish(), stopped.is_set()))
 
     def _ask(self, message: str, server: ToolServer, ends_at: float, stopped: Stop) -> AgentResult:
         request = {
@@ -92,8 +94,8 @@ class HttpAgent:
                 outcome.append(self._failed("no_answer", f"The endpoint gave no answer: {type(error).__name__}."))
 
         worker = threading.Thread(target=work, name="plotarmor-http-agent", daemon=True)
+        stopped.then(exchange.hang_up)  # first, so that a run which is stopped by now sends nothing
         worker.start()
-        stopped.then(exchange.hang_up)
         worker.join(max(0.0, ends_at - time.monotonic()))
         late = worker.is_alive() or time.monotonic() >= ends_at
         exchange.hang_up()
@@ -121,31 +123,13 @@ class HttpAgent:
         final: Any = "The endpoint sent an error without a code and a message." if "error" in answer else _parse_final(answer)
         if isinstance(final, str):
             return self._failed("malformed_result", final)
-        message, usage = final
-        if usage is not None:
-            usage = tuple(replace(turn, model=self._clean(turn.model)) for turn in usage)
-        return AgentResult(ExitStatus.COMPLETED, self._version, self._clean(message), usage)
-
-    def _clean(self, text: str) -> str:
-        for value in self._private:
-            text = text.replace(value, _REDACTED)
-        return text
+        return AgentResult(ExitStatus.COMPLETED, self._version, *final)
 
     def _ended(self, status: ExitStatus) -> AgentResult:
         return AgentResult(status, self._version, None, None)
 
     def _failed(self, code: str, message: str) -> AgentResult:
-        error = ErrorInfo(self._clean(code), self._clean(message))
-        return AgentResult(ExitStatus.FAILED, self._version, None, None, error)
-
-
-def _private(headers: Mapping[str, str]) -> list[str]:
-    """What must not come back in a result: the values of a login, whole and without `Bearer`."""
-    found = set()
-    for name, value in headers.items():
-        if _PRIVATE.search(name):
-            found |= {value, value.partition(" ")[2].strip()}
-    return sorted(found - {""}, key=len, reverse=True)
+        return AgentResult(ExitStatus.FAILED, self._version, None, None, ErrorInfo(code, message))
 
 
 # --- One request and its answer -------------------------------------------------------------------------

@@ -86,7 +86,9 @@ The endpoint answers with status 200 and `{"message": "...", "usage": [...]}`. `
 
 The answer counts only if it is complete and alone. One that is shorter than its `Content-Length`, that lacks its last chunk, or that has anything after it is a failed run. The adapter asks the endpoint to close the connection, and waits at most one second for that.
 
-`HttpAgent(version, url, headers={...})` sends your own headers along, such as a login of the endpoint. The value of a header whose name holds a word such as `auth`, `key` or `token` is never part of a result: if the endpoint repeats it, the result has `[redacted]` there.
+`HttpAgent(version, url, headers={...})` sends your own headers along, such as a login of the endpoint.
+
+**A login stays out of the records.** That is the token of the run, and the value of each header and each part of the query whose name holds a word such as `auth`, `key` or `token`. Whatever comes from the agent passes one place that writes `[redacted]` for it: the arguments of its tool calls, its message, its usage and its error. A value of 3 characters or fewer is not found, nor one that the agent has written in another way, such as backwards. A login in front of an `@` in the address is refused.
 
 ## Run a command with MCP
 
@@ -109,7 +111,7 @@ The command reads one `run` line on stdin and prints one `final` or `error` line
 - **Status:** `completed`, `failed`, `timed_out` or `stopped`, as for [`CommandAgent`](command-agent.md#outcome-and-limits). `HttpAgent` adds the error codes `no_answer` and `http_status`.
 - **After the run** no call reaches a tool any more, and all connections are closed. `McpAgent` ends the command. `HttpAgent` hangs up, but cannot end what the endpoint does besides.
 - **A call that is still running when the agent gives its answer** is waited for until the deadline, and counts. If it does not end, the run is `timed_out`, and a trial of the benchmark has no result: Python cannot stop a tool safely, so it can still write.
-- **`stop()`** ends every run of the adapter that goes on, also one that is just starting.
+- **`stop()`** ends every run of the adapter that goes on. If there is none, it ends the next one: who calls it from another thread cannot know whether the run has begun. The run after that starts fresh.
 - **What the command can know:** nothing that it is given says whether PlotArmor guards it. [command-agent.md](command-agent.md#what-the-command-can-know) says how, and where this ends: it runs as the same user and could search the disk. The same is true for an endpoint on this computer.
 - **The endpoint must run on this computer.** The address for the tools is open to this computer only.
 - The adapters never repeat a request, and follow no redirect.

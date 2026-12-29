@@ -19,11 +19,12 @@ import secrets
 import socket
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Self
 
+from plotarmor.agents.private import Private
 from plotarmor.contract import ContractError, loads
 from plotarmor.interfaces import AgentTool
 
@@ -51,8 +52,9 @@ class ToolServer:
     """Use it with `with`. Start it where the tools belong: a call sees the context variables of that
     place, so a tool that Armor has wrapped is recorded in the active run."""
 
-    def __init__(self, tools: Sequence[AgentTool], ends_at: float) -> None:
-        """`ends_at` is the deadline by `time.monotonic()`."""
+    def __init__(self, tools: Sequence[AgentTool], ends_at: float, login: Iterable[str] = ()) -> None:
+        """`ends_at` is the deadline by `time.monotonic()`. `login` holds what else the agent was given and
+        must not leave in the records, besides the token."""
         self._tools = {tool.name: tool for tool in tools}
         self._ends_at = ends_at
         self._calls = threading.Condition()  # guards the three below
@@ -60,6 +62,7 @@ class ToolServer:
         self._open = 0
         self._context = contextvars.copy_context()
         self.token = secrets.token_urlsafe(24)
+        self.private = Private([f"Bearer {self.token}", self.token, *login])
         self._http = _Http(("127.0.0.1", 0), _Handler)
         self._http.tools = self
         self._thread = threading.Thread(target=self._http.serve_forever, args=(0.05,), daemon=True)
@@ -111,7 +114,9 @@ class ToolServer:
                 return _failed("RunEnded", "The run is over. The tool was not called.")
             self._open += 1
         try:
-            result = self._context.copy().run(lambda: tool.call(**arguments))
+            # What the agent sends is recorded, and with it a login that it has put in.
+            cleaned = self.private.clean(arguments)
+            result = self._context.copy().run(lambda: tool.call(**cleaned))
             json.dumps(result, allow_nan=False)
         except Exception as error:  # noqa: BLE001 - the agent gets it, as it would in one process
             return _failed(type(error).__name__, str(error))

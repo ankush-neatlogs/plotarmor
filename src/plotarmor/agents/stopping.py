@@ -38,11 +38,17 @@ class Stop:
 
 
 class Runs:
-    """The runs of one adapter that go on now."""
+    """The runs of one adapter that go on now.
+
+    Who calls `run()` in one thread and `stop()` in another cannot know which came first. So the order
+    does not matter: a stop that finds no run ends the next one, and only that one. A stop that finds runs
+    ends those, and the next one starts fresh.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._active: set[Stop] = set()
+        self._early = False  # a stop came while there was no run
 
     @contextmanager
     def one(self) -> Iterator[Stop]:
@@ -50,6 +56,9 @@ class Runs:
         stop = Stop()
         with self._lock:
             self._active.add(stop)
+            early, self._early = self._early, False
+        if early:
+            stop.set()
         try:
             yield stop
         finally:
@@ -60,8 +69,10 @@ class Runs:
         """All of them: nobody says which one is meant."""
         with self._lock:
             active = list(self._active)
+            self._early = not active
         for stop in active:
             stop.set()
+
 
 def ended(result: AgentResult, finished: bool, stopped: bool) -> AgentResult:
     """An answer counts only if no call of the run is left that can still write."""

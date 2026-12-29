@@ -51,4 +51,4 @@ class McpAgent:
             left_ms = int((ends_at - time.monotonic()) * 1000)
             agent = CommandAgent(self._version, [part.replace(CONFIG, str(file)) for part in self._command])
             result = agent.run_in(folder, message, (), left_ms, stopped)
-            return ended(result, server.finish(), stopped.is_set())
+            return server.private.result(ended(result, server.finish(), stopped.is_set()))

@@ -504,9 +504,12 @@ sys.exit(7)
             ),
         )
 
-    def test_the_next_run_after_stop_starts_fresh(self) -> None:
+    def test_a_stop_before_the_run_ends_that_run_and_only_that_one(self) -> None:
+        """Who stops from another thread cannot know whether the run has begun."""
         adapter = CommandAgent(VERSION, fixture(send({"type": "final", "message": "again"})))
         adapter.stop()
+        adapter.stop()
+        self.assertIs(adapter.run("go", [], 60_000).status, ExitStatus.STOPPED)
         result = adapter.run("go", [], 60_000)
         self.assertIs(result.status, ExitStatus.COMPLETED)
         self.assertEqual(result.final_message, "again")

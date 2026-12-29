@@ -46,7 +46,7 @@ result = agent.run("Please refund order-1.", tools, 30_000)
 
 `command` is a sequence of arguments. A single string is refused with `TypeError`. The command never
 runs through a shell. Each `run()` starts a new process. `stop()` ends every run of the adapter that
-goes on, also one that is just starting.
+goes on. If there is none, it ends the next one, and the run after that starts fresh.
 
 `version()` returns the `AgentVersion` from the constructor. Each result has the same version.
 

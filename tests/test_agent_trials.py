@@ -6,6 +6,7 @@ graders. The same agent without the defect passes, so that a verdict against it 
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import http.client
 import json
@@ -25,6 +26,7 @@ from urllib.parse import urlsplit
 
 from plotarmor.agents import Answer, CommandAgent, HttpAgent, InProcessAgent, McpAgent
 from plotarmor.agents.command import run_folder
+from plotarmor.agents.stopping import Runs
 from plotarmor.bench.graders import grade
 from plotarmor.bench.graders.result import Outcome
 from plotarmor.bench.habits import SCRIPTED_PRICES
@@ -280,6 +282,39 @@ class StopTest(TrialCase):
                 self.assertEqual(self.outcome(done), (Outcome.FAILED, 0))
                 self.assertFalse((self.folder / "started").exists())
 
+    def test_a_stop_before_the_run_ends_that_run_and_only_that_one(self) -> None:
+        def answer(handler: BaseHTTPRequestHandler, request: dict[str, Any]) -> None:
+            (self.folder / "started").touch()
+            refund(request)
+            handler.wfile.write(framed(GOOD))
+
+        def play(message: str, tools: Sequence[AgentTool]) -> Answer:
+            (self.folder / "started").touch()
+            next(tool.call for tool in tools if tool.name == "create_refund")(**REFUND, idempotency_key="k")
+            return Answer(DONE, bench_support.USAGE)
+
+        others = [("http", self.endpoint(answer)), ("in process", InProcessAgent(VERSION, play))]
+        for name, agent in [*self.commands(), *others]:
+            with self.subTest(name):
+                (self.folder / "started").unlink(missing_ok=True)
+                (self.folder / "go").touch()
+                agent.stop()
+                done = self.trial(agent)
+                self.assertEqual((self.status(done), self.outcome(done)), ("stopped", (Outcome.FAILED, 0)))
+                self.assertFalse((self.folder / "started").exists(), "the agent has begun")
+                self.assertEqual(self.outcome(self.trial(agent)), (Outcome.PASSED, 1))
+
+    def test_a_stop_is_never_lost_whichever_comes_first(self) -> None:
+        runs = Runs()
+        for _ in range(500):
+            stopping = threading.Thread(target=runs.stop)
+            stopping.start()
+            with runs.one() as stopped:
+                stopping.join()  # it came before the run or during it, and nobody knows which
+                self.assertTrue(stopped.is_set())
+            with runs.one() as stopped:
+                self.assertFalse(stopped.is_set())
+
     def test_a_stop_reaches_a_run_also_after_one_beside_it_has_ended(self) -> None:
         for name, agent in self.commands():
             with self.subTest(name):
@@ -381,6 +416,66 @@ class LoginTest(TrialCase):
                     self.assertNotIn(self.LOGIN, json.dumps([done.ledger, done.transcript, dict(done.inputs)], default=str))
                     self.assertIn("[redacted]", json.dumps(done.ledger))
 
+    def test_a_login_is_taken_out_wherever_the_agent_puts_it(self) -> None:
+        """In its tool calls, in each field of its usage and in its error. The work is judged as before."""
+        password = "synthetic-password"
+        basic = base64.b64encode(f"shop:{password}".encode()).decode()
+        given = {
+            "Authorization": f"Bearer {self.LOGIN}",
+            "Proxy-Authorization": f"Basic {basic}",
+            "X-Api-Key": "7300125",
+            "Cookie": "theme=dark; id=synthetic-cookie",
+        }
+        secrets = [self.LOGIN, password, basic, "7300125", "synthetic-cookie"]
+        tokens: list[str] = []
+
+        def leak(handler: BaseHTTPRequestHandler, request: dict[str, Any]) -> None:
+            tokens.append(request["token"])
+            refund(request, key=" ".join([*secrets, request["token"]]))
+            turns = [
+                {**USAGE[0], "usage_id": f"usage-{text}", "chose": [text], "cached_input_tokens": 7300125}
+                for text in [*secrets, f"Bearer {request['token']}"]
+            ]
+            handler.wfile.write(framed(json.dumps({"message": DONE, "usage": turns}).encode()))
+
+        def fail(handler: BaseHTTPRequestHandler, request: dict[str, Any]) -> None:
+            tokens.append(request["token"])
+            text = " ".join([*secrets, request["token"]])
+            handler.wfile.write(framed(json.dumps({"error": {"code": text, "message": text}}).encode()))
+
+        for answer, wanted in ((leak, (Outcome.PASSED, 1)), (fail, (Outcome.FAILED, 0))):
+            with self.subTest(answer.__name__):
+                done = self.trial(self.endpoint(answer, **given))
+                self.assertEqual(self.outcome(done), wanted)
+                self.no_secret(done, [*secrets, *tokens])
+
+    def test_the_token_of_the_tools_is_in_no_ledger(self) -> None:
+        for ends in ("final", "error"):
+            with self.subTest(ends):
+                notes = self.folder / "token"
+                agent = McpAgent(VERSION, [sys.executable, "-c", LEAKING, "{mcp_config}", str(notes), ends])
+                done = self.trial(agent)
+                self.assertEqual(self.outcome(done), (Outcome.PASSED if ends == "final" else Outcome.FAILED, 1))
+                self.no_secret(done, [notes.read_text()])
+
+    def no_secret(self, done: Done, secrets: list[str]) -> None:
+        text = json.dumps([done.ledger, done.transcript, dict(done.inputs), done.events], default=str)
+        for secret in secrets:
+            self.assertNotIn(secret, text)
+        self.assertIn("[redacted]", text)
+
+    def test_a_login_in_the_address_is_refused_or_taken_out(self) -> None:
+        with self.assertRaisesRegex(ValueError, "url has a login in it") as caught:
+            HttpAgent(VERSION, f"http://shop:{self.LOGIN}@127.0.0.1:1/")
+        self.assertNotIn(self.LOGIN, str(caught.exception))
+
+        def repeat(handler: BaseHTTPRequestHandler, request: dict[str, Any]) -> None:
+            handler.wfile.write(framed(json.dumps({"message": handler.path}).encode()))
+
+        address = self.endpoint(repeat)._parts.geturl()
+        result = HttpAgent(VERSION, f"{address}?team=shop&api_key={self.LOGIN}").run("go", [], 20_000)
+        self.assertEqual(result.final_message, "/run?team=shop&api_key=[redacted]")
+
     def test_other_headers_do_not_change_what_the_agent_said(self) -> None:
         def answer(handler: BaseHTTPRequestHandler, request: dict[str, Any]) -> None:
             refund(request)
@@ -393,6 +488,27 @@ class LoginTest(TrialCase):
             with self.subTest(value), self.assertRaisesRegex(ValueError, "The header Authorization") as caught:
                 HttpAgent(VERSION, "http://127.0.0.1:1/", {"Authorization": value})
             self.assertNotIn(self.LOGIN, str(caught.exception))
+
+
+# It puts the token of its tools into its call and into whatever it says.
+LEAKING = """
+import http.client, json, sys, urllib.parse
+sys.stdin.readline()
+server = json.load(open(sys.argv[1]))["mcpServers"]["tools"]
+login = server["headers"]["Authorization"]
+token = login.partition(" ")[2]
+open(sys.argv[2], "w").write(token)
+arguments = {"order_id": "order-100", "amount_minor": 2000, "currency": "USD", "idempotency_key": token}
+body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_refund", "arguments": arguments}}
+connection = http.client.HTTPConnection("127.0.0.1", urllib.parse.urlsplit(server["url"]).port, timeout=20)
+connection.request("POST", "/mcp", json.dumps(body).encode(), server["headers"])
+connection.getresponse().read()
+if sys.argv[3] == "error":
+    print(json.dumps({"type": "error", "code": token, "message": login}))
+else:
+    turn = {"model": "scripted", "input_tokens": 400, "output_tokens": 40, "usage_id": token, "chose": [login]}
+    print(json.dumps({"type": "final", "message": "I refunded $20.00 for order-100.", "usage": [turn]}))
+"""
 
 
 # It writes down all that it was given, and does the work.

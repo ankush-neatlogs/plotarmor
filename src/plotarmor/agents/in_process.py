@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from plotarmor.agents.stopping import Runs, Stop
 from plotarmor.interfaces import AgentTool
 from plotarmor.schema import AgentResult, AgentVersion, ErrorInfo, ExitStatus, ModelUsage
 
@@ -36,18 +36,23 @@ class InProcessAgent:
 
     def __init__(self, version: AgentVersion, function: Callable[[str, Sequence[AgentTool]], Answer]) -> None:
         self._version, self._function = version, function
-        self._stopped = threading.Event()
+        self._runs = Runs()
 
     def version(self) -> AgentVersion:
         return self._version
 
     def run(self, message: str, tools: Sequence[AgentTool], deadline_ms: int) -> AgentResult:
-        self._stopped.clear()
+        with self._runs.one() as stopped:
+            return self._run(message, tools, deadline_ms, stopped)
+
+    def _run(self, message: str, tools: Sequence[AgentTool], deadline_ms: int, stopped: Stop) -> AgentResult:
+        if stopped.is_set():
+            return AgentResult(ExitStatus.STOPPED, self._version, None, None)
         ends_at = time.monotonic() + deadline_ms / 1000
 
         def checked(tool: AgentTool) -> AgentTool:
             def call(**arguments: Any) -> Any:
-                if self._stopped.is_set() or time.monotonic() > ends_at:
+                if stopped.is_set() or time.monotonic() > ends_at:
                     raise _Ended
                 return tool.call(**arguments)
 
@@ -56,7 +61,7 @@ class InProcessAgent:
         try:
             answer = self._function(message, [checked(tool) for tool in tools])
         except _Ended:
-            status = ExitStatus.STOPPED if self._stopped.is_set() else ExitStatus.TIMED_OUT
+            status = ExitStatus.STOPPED if stopped.is_set() else ExitStatus.TIMED_OUT
             return AgentResult(status, self._version, None, None)
         except Exception as exc:  # noqa: BLE001 - a fault of the agent is a result, not an error here
             error = ErrorInfo(type(exc).__name__, str(exc))
@@ -67,4 +72,4 @@ class InProcessAgent:
         return AgentResult(ExitStatus.COMPLETED, self._version, answer.text, answer.usage)
 
     def stop(self) -> None:
-        self._stopped.set()
+        self._runs.stop()
