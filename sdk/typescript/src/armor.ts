@@ -5,7 +5,7 @@ import type { AgentVersion, Request, RunContext } from "./contract.ts";
 import { EventFiles, type EventSink } from "./files.ts";
 import { tell, type Warn } from "./log.ts";
 import { isJson, payload } from "./payload.ts";
-import { currentRun, newId, outcomeOf, Run, type Setup } from "./run.ts";
+import { currentRun, newId, noteWrapped, outcomeOf, Run, type Setup } from "./run.ts";
 import { Sampler, type Sampling } from "./sampling.ts";
 import { describe, type Tool, type ToolSettings } from "./tool.ts";
 
@@ -102,6 +102,7 @@ export class Armor {
       throw new TypeError(`two different tools are called ${JSON.stringify(name)}. Give one of them another name`);
     }
     this.#tools.set(name, tool); // the new one: a test may wrap a tool again for a fresh fake system
+    noteWrapped(this.#template, tool);
     const armor = this;
     const wrapper = function (this: unknown, ...args: unknown[]): unknown {
       const run = currentRun();

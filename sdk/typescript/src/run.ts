@@ -2,6 +2,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
+import { canonical } from "./canonical.ts";
 import { actionOf, idText, type Made, readBacks, readBefore, readEffects, Work } from "./effects.ts";
 import type { EffectsRead, ModelUsage, RunContext, RunEnded } from "./contract.ts";
 import type { EventSink } from "./files.ts";
@@ -232,7 +233,7 @@ export class Run {
       this.#work.calls.push(made);
       if (readBacks(others).size === 1 && readBacks([...others, made]).size === 2) {
         tell(this.#setup.warn, `${definition.name} was wrapped again during run ${this.id}, and both were called with a ` +
-          "read_back of their own. Nobody can tell what each of them did, so it is not read back. Wrap it once for each run");
+          "read_back of their own. Nobody can tell what each of them did, so it is not read back. Wrap it once for each run, or give both the same read_back function");
       }
       this.#log.record({
         kind: "tool_call", call_id: id, tool: definition.name, tool_version: definition.version, arguments: stored,
@@ -342,6 +343,16 @@ function isUnfinished(value: unknown): boolean {
   }
 }
 
+// The redacted fields of each tool that this program has wrapped, by organization, project and name. A run
+// can be asked for something that only a sub-agent has a tool for, and that agent has its own Armor.
+const redacted = new Map<string, Set<string>>();
+const nameOf = (scope: RunContext, tool: string) => canonical([scope.org_id, scope.project_id, tool]);
+
+export function noteWrapped(scope: RunContext, { definition }: Tool): void {
+  const name = nameOf(scope, definition.name);
+  redacted.set(name, new Set([...(redacted.get(name) ?? []), ...definition.redact]));
+}
+
 /**
  * For storage. A request repeats the arguments of its tool, so the same fields are taken out. If the
  * tool is not wrapped yet, nobody knows which, and the request is stored without any field.
@@ -349,7 +360,8 @@ function isUnfinished(value: unknown): boolean {
 function withoutSecrets(context: RunContext, { tools, warn }: Setup): RunContext {
   const unknown = new Set<string>();
   const requests = context.requests?.map((request) => {
-    const redact = tools.get(request.tool)?.definition.redact;
+    const elsewhere = redacted.get(nameOf(context, request.tool));
+    const redact = tools.get(request.tool)?.definition.redact ?? (elsewhere && [...elsewhere]);
     if (!redact) unknown.add(request.tool);
     return { ...request, fields: (redact ? payload(request.fields, redact).value ?? {} : {}) as Record<string, unknown> };
   });
