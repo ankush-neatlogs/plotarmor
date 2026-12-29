@@ -32,6 +32,7 @@ class DelegationTest(RuntimeCase):
     def test_a_sub_agent_carries_on_the_work(self) -> None:
         mail = type(self.armor)("mail-agent", "2", events=self.store)
         send = mail.tool(lambda to: "sent", name="send")
+        self.armor.tool(lambda order_id: "refunded", name="create_refund")
 
         @self.armor.tool
         async def ask_mail_agent(text: str) -> str:
@@ -52,7 +53,7 @@ class DelegationTest(RuntimeCase):
         self.assertEqual((child.mode, child.plane), (run.context.mode, run.context.plane))
         self.assertEqual((child.work_id, child.requests), (run.context.work_id, (REQUEST,)))
         self.assertEqual(child.agent, AgentVersion("mail-agent", "2"))
-        self.assertEqual({tool.name for tool in started.tools}, {"ask_mail_agent", "send"})
+        self.assertEqual({tool.name for tool in started.tools}, {"ask_mail_agent", "create_refund", "send"})
         self.assertEqual(self.kinds(child.run_id), ["run_started", "tool_call", "tool_result", "run_ended"])
         self.assertIsNone(self.bodies("tool_call", child.run_id)[0].model_call_id)
 

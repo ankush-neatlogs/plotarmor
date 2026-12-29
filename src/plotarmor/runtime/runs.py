@@ -534,13 +534,36 @@ class OneCall:
             self._run._log.end(outcome, f"one call outside a run {code}".strip())
 
 
+# The redacted fields of each tool name that this process has wrapped. A run can be asked for something
+# that only a sub-agent has a tool for, and that agent has its own Armor.
+_redacted: dict[str, set[str]] = {}
+
+
+def note_wrapped(tool: ToolDef) -> None:
+    _redacted.setdefault(tool.name, set()).update(tool.redact)
+
+
 def _without_secrets(context: RunContext, tools: tuple[ToolDef, ...]) -> RunContext:
-    """For storage. A request repeats the arguments of its tool, so the same fields are taken out."""
+    """For storage. A request repeats the arguments of its tool, so the same fields are taken out. If
+    nobody has wrapped the tool yet, nobody knows which: then the request is stored without any field, and
+    what it asked for is `not_assessed`."""
     if context.requests is None:
         return context
-    redact = {tool.name: tool.redact for tool in tools}
+    redact = {**_redacted, **{tool.name: tool.redact for tool in tools}}
+    unknown = sorted({request.tool for request in context.requests if request.tool not in redact})
+    if unknown:
+        logger.warning(
+            "The requests for %s are recorded without their fields, because no tool of that name is wrapped yet. "
+            "Wrap the tools before the run starts.",
+            ", ".join(unknown),
+        )
     requests = tuple(
-        replace(request, fields=payload(request.fields, redact.get(request.tool, ())).value or {})
+        replace(
+            request,
+            fields={}
+            if request.tool in unknown
+            else payload(request.fields, tuple(redact[request.tool])).value or {},
+        )
         for request in context.requests
     )
     return replace(context, requests=requests)

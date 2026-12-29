@@ -18,7 +18,7 @@ from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.referee import GapKind, find_gaps
-from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, why_no_run
+from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, note_wrapped, why_no_run
 from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
 from plotarmor.runtime.tools import Binder, Declared, advice, check_function, describe
 from plotarmor.schema import (
@@ -202,6 +202,7 @@ class Armor:
         if known is not None and known.definition != tool.definition:
             raise ValueError(f"two different tools are called {name!r}. Give one of them another name")
         self._tools[name] = tool
+        note_wrapped(tool.definition)
         if self._context.mode is Mode.GUARD:
             self._advise(tool)
 
