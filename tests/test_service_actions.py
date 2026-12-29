@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import unittest
 from collections.abc import Sequence
 from dataclasses import replace
@@ -11,7 +12,8 @@ import psycopg
 
 from plotarmor.client import Client, HttpActionStore
 from plotarmor.contract import ContractError
-from plotarmor.interfaces import ActionStore
+from plotarmor.interfaces import ActionStore, WriteRefused
+from plotarmor.runtime import Armor
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
@@ -22,8 +24,10 @@ from plotarmor.schema import (
     Payload,
     Settlement,
 )
+from plotarmor.schema.action import NEVER_MS
 from plotarmor.shield import CannotSettle, settle
 from tests.action_store import NOW, ActionStoreConformance, action, attempt
+from tests.runtime_support import MemoryEvents
 from tests.service_support import ServiceCase
 
 
@@ -237,6 +241,51 @@ class CallerTest(ScopedCase):
         with self.assertRaisesRegex(ValueError, "may still be running"):
             self.person.finish(self.forged(running), ActionState.FAILED, NOW, settlement=self.SAID)
         self.assertEqual(self.agent.find("org-1", "project-1", running.action_key), (running,))
+
+    def test_a_write_that_nothing_can_settle_stays_in_doubt_until_a_person_decides(self) -> None:
+        """The tool answered about another order. The mark is in the settle time, so it goes through the
+        service and the database like any other, and only a person ends it."""
+        never = NOW + 10 + NEVER_MS
+        self.assertTrue(self.agent.finish(self.first, ActionState.UNCERTAIN, NOW, settles_at_ms=never))
+        doubt = self.stored()
+        self.assertTrue(doubt.attempt.never_settles)
+        # Another process, that sends an earlier time and a record without the mark.
+        other = self.scoped("org-1", "project-1", "ingest")
+        self.assertTrue(other.finish(self.forged(doubt), ActionState.UNCERTAIN, NOW, settles_at_ms=NOW))
+        self.assertEqual(self.stored().attempt, doubt.attempt)
+        claim = other.claim(action(), attempt("call-2"), NOW)
+        self.assertEqual((claim.outcome, claim.record), ("resolve", self.stored()))
+        time.sleep(0.02)  # past the time at which nobody works on it any more
+        self.assertTrue(self.person.finish(self.stored(), ActionState.FAILED, NOW, settlement=self.SAID))
+        self.assertFalse(self.stored().attempt.never_settles)
+        self.assertEqual(self.stored().settlements, (self.SAID,))
+        self.assertEqual(self.agent.claim(action(), attempt("call-3"), NOW).outcome, "run")
+
+    def test_a_refund_for_another_order_is_never_made_again(self) -> None:
+        """The whole way: two agents with a Shield each, and the service as their memory."""
+        refunds: list[str] = []
+
+        def refund(store: HttpActionStore) -> Any:
+            armor = Armor(
+                "refund-agent", "1", mode="guard", organization="org-1", project="project-1",
+                events=MemoryEvents(), actions=store, store_timeout=10,
+            )  # fmt: skip
+
+            def create_refund(order_id: str) -> dict[str, Any]:
+                refunds.append(order_id)
+                return {"refund_id": f"refund-{len(refunds)}", "order_id": "another-order"}
+
+            tool = armor.tool(
+                create_refund, side_effect="irreversible", identity_fields="order_id",
+                effect_id_field="refund_id", timeout_ms=1, read_back=lambda who: [],
+            )  # fmt: skip
+            with armor.run(task_id="ticket-9"):
+                return tool(order_id="order-9")
+
+        refund(self.agent)
+        with self.assertRaises(WriteRefused) as refused:
+            refund(self.scoped("org-1", "project-1", "ingest"))
+        self.assertEqual((refused.exception.code, refunds), ("refuse_uncertain", ["order-9"]))
 
     def test_the_store_checks_a_person_without_the_service_too(self) -> None:
         from plotarmor.storage import PostgresActionStore
