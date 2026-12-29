@@ -21,13 +21,15 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from plotarmor.interfaces import Next
+from plotarmor.interfaces import JobState, Next
 from plotarmor.schema import ActionRecord, ActionState, Attempt, Claim, ClaimOutcome, ExternalAction
 from plotarmor.shield import SqliteActionStore, layer, rules, sqlite
 from tests.action_store import MemoryActionStore
 from tests.shield_model import SETTLE_MS, Kind, Scenario
 
 COMMITTED = 5_000  # scenarios in each run of the tests
+JOBS = Kind(job=True, works=3, allowed=2)
+TOTALS = Kind(total=True, works=2, orders=2, mixed=True)  # several tickets and two tools that move one number
 
 
 class ModelTest(unittest.TestCase):
@@ -44,12 +46,30 @@ class ModelTest(unittest.TestCase):
                     f"seed {seed}: {problems}\n{scenario.world.kind}\n" + "\n".join(scenario.world.trace)
                 )
 
+    def test_the_same_when_only_a_total_can_be_read(self) -> None:
+        for seed in range(1_000):
+            for kind in (
+                Kind(total=True, behind=True, coarse=seed % 2 == 0),
+                replace(
+                    TOTALS, allowed=1 + seed % 3 // 2, behind=seed % 2 == 0, coarse=seed % 5 < 2,
+                    odd_numbers=seed % 7 == 0, slow_reads=seed % 3 == 0, partial_writes=seed % 11 == 0,
+                    total_of=(7.5, 2e12)[seed % 2], settle_ms=(0, 200)[seed % 5 % 2], back_settle_ms=(0, 2_500)[seed // 2 % 2],
+                ),
+            ):  # fmt: skip
+                self.assertEqual(Scenario(seed, kind).run(), [], f"seed {seed}: {kind}")
+
+    def test_the_same_when_the_tool_only_starts_a_job(self) -> None:
+        for seed in range(500):
+            for kind in (Kind(job=True), JOBS, replace(JOBS, crashes=False, named=False)):
+                self.assertEqual(Scenario(seed, kind).run(), [], f"seed {seed}: {kind}")
+
     def test_the_same_with_the_sqlite_store(self) -> None:
         self.assertEqual(run_with_sqlite(range(30)), [])
 
-    def found(self, kind: Kind, **scenario: Any) -> str:
-        """The problems of the first scenario of this kind that has any."""
-        for seed in range(3_000):
+    def found(self, kind: Kind, first: int = 0, **scenario: Any) -> str:
+        """The problems of the first scenario of this kind that has any. `first` is for a rare one: the seed
+        from which to look."""
+        for seed in range(first, first + 3_000):
             problems = Scenario(seed, kind, **scenario).run()
             if problems:
                 return "\n".join(problems)
@@ -124,6 +144,103 @@ class ModelTest(unittest.TestCase):
         more. The Shield finds the first, and must go on to the second before it answers."""
         with mock.patch.object(layer, "_in_doubt", lambda *_: False):
             self.assertIn("and got an old one", self.found(Kind(allowed=2)))
+
+    def test_notices_a_step_of_another_write_taken_for_ours(self) -> None:
+        """The rule was: the total moved by our step, so our write happened."""
+        meaning = rules.total_meaning
+        alone = mock.patch.object(rules, "total_meaning", lambda t, c, now: meaning(t, replace(c, others=()), now))
+        with alone:
+            self.assertIn("as done", self.found(TOTALS))
+
+    def test_notices_a_finished_write_that_a_copy_does_not_show_yet(self) -> None:
+        """The rule was: another write is over when its answer is there."""
+        shown_at = rules._shown_at
+        at_once = mock.patch.object(
+            rules, "_shown_at", lambda slot, first: slot.finished_at_ms or shown_at(slot, first)
+        )
+        with at_once:
+            self.assertNotEqual(self.found(replace(TOTALS, behind=True)), "")
+
+    def test_notices_another_write_in_the_same_millisecond(self) -> None:
+        shown_at = rules._shown_at
+        with mock.patch.object(rules, "_shown_at", lambda slot, first: shown_at(slot, first) - 1):
+            self.assertIn("as done", self.found(Kind(total=True, allowed=2, coarse=True, settle_ms=0)))
+
+    def test_notices_a_first_reading_that_misses_an_earlier_write(self) -> None:
+        """The rule was: another write is over when its own tool says so."""
+        shown_at = rules._shown_at
+        kind = replace(TOTALS, behind=True, coarse=True, back_settle_ms=0)
+        with mock.patch.object(rules, "_shown_at", lambda slot, first: shown_at(slot, replace(first, settle_ms=0))):
+            self.assertIn("2 effects of 1", self.found(kind, first=2_000))
+
+    def test_notices_a_second_reading_that_is_older_than_the_first(self) -> None:
+        meaning = rules.total_meaning
+
+        def in_any_order(tool: Any, claim: Claim, now: Any) -> rules.Reading:
+            record = claim.record
+            if record.finished_at_ms is not None:
+                record = replace(record, finished_at_ms=0)
+            return meaning(tool, replace(claim, record=record), now)
+
+        with mock.patch.object(rules, "total_meaning", in_any_order):
+            self.assertIn("as done", self.found(replace(TOTALS, slow_reads=True, back_settle_ms=0), first=2_400))
+
+    def test_notices_a_step_that_is_only_nearly_ours(self) -> None:
+        """The rule was: equal but for the rounding of binary fractions, which grow with the number."""
+        meaning = rules.total_meaning
+
+        def nearly(tool: Any, claim: Claim, now: Any) -> rules.Reading:
+            first = claim.record.attempt.total
+            if first and first.value and now and now.value:
+                ours = first.value + (first.step or 0)
+                now = replace(now, value=ours) if abs(now.value - ours) <= 1e-9 * now.value else now
+            return meaning(tool, claim, now)
+
+        with mock.patch.object(rules, "total_meaning", nearly):
+            self.assertIn("as done", self.found(Kind(total=True, partial_writes=True, total_of=2e12)))
+
+    def test_notices_a_total_that_was_read_too_early(self) -> None:
+        """The rule was: the total did not move, so our write did not happen."""
+        meaning = rules.total_meaning
+        later = mock.patch.object(
+            rules, "total_meaning", lambda t, c, now: meaning(t, c, now and replace(now, at_ms=now.at_ms + 5_000))
+        )
+        with later:
+            self.assertIn("1 allowed, and there are", self.found(Kind(total=True)))
+
+    def test_notices_an_accepted_job_taken_for_done(self) -> None:
+        def accepted(tool: Any, result: Any) -> rules.Ending:
+            return rules.Ending(ActionState.DONE, result=rules.to_store(tool, result))
+
+        with mock.patch.object(rules, "after_answer", accepted):
+            self.assertIn("as done", self.found(Kind(job=True)))
+
+    def test_notices_a_job_that_is_not_found_taken_for_failed(self) -> None:
+        status = layer._job_status
+
+        def not_found(*args: Any) -> Any:
+            said = yield from status(*args)
+            return replace(said, state=JobState.FAILED) if said.state is JobState.UNKNOWN else said
+
+        with mock.patch.object(layer, "_job_status", not_found):
+            self.assertIn("1 allowed, and there are", self.found(Kind(job=True, status_forgets=True)))
+
+    def test_notices_a_job_that_is_taken_for_lost_too_early(self) -> None:
+        """The rule was: the write is over when the call is."""
+        with mock.patch.object(rules, "_after_call_ms", rules._settle_ms):
+            self.assertIn("1 allowed, and there are", self.found(Kind(job=True)))
+
+    def test_notices_the_answer_of_a_job_while_another_write_is_in_doubt(self) -> None:
+        after_asking = rules.after_asking
+
+        def first(action: ExternalAction, claim: Claim, asked: Any) -> Claim:
+            slot = asked.get(claim.record.slot, claim.record)
+            if slot.state is ActionState.ACCEPTED:
+                return replace(claim, outcome=ClaimOutcome.REPLAY, record=slot)
+            return after_asking(action, claim, asked)
+
+        with mock.patch.object(rules, "after_asking", first):
+            self.assertIn("and got an old one", self.found(Kind(job=True, allowed=2, crashes=False)))
 
     def test_notices_a_retry_with_an_amount_that_nobody_asked_for(self) -> None:
         class Store(MemoryActionStore):

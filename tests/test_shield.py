@@ -111,6 +111,11 @@ class World:
         self.behavior: Callable[[dict[str, Any]], Any] = lambda refund: refund
         self.unreadable = False
 
+    def use_sqlite(self, case: unittest.TestCase) -> None:
+        folder = case.enterContext(tempfile.TemporaryDirectory())
+        case.enterContext(mock.patch("plotarmor.shield.sqlite._steady_ms", lambda: int(self.now * 1000)))
+        self.store = case.enterContext(closing(SqliteActionStore(Path(folder, "claims.db"))))
+
     def sleep(self, seconds: float) -> None:
         until = self.now + seconds
         for at, do in sorted(self.later, key=lambda item: item[0]):

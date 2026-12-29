@@ -6,15 +6,19 @@ for the layer.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from enum import StrEnum
+from fractions import Fraction
 from itertools import chain, combinations, islice
 from typing import Any
 
+from plotarmor.canonical import MAX_INT
 from plotarmor.contract import ContractError
-from plotarmor.interfaces import FoundEffect, error_code
+from plotarmor.interfaces import FoundEffect, FoundTotal, JobState, JobStatus, error_code
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -27,13 +31,19 @@ from plotarmor.schema import (
     PayloadState,
     Settlement,
     ToolDef,
+    TotalMoved,
+    TotalRead,
     sha256_of,
 )
 from plotarmor.schema.action import normal
 from plotarmor.schema.base import copy_json
 from plotarmor.schema.jsonschema import mismatches, unsupported
 
-OPEN = (ActionState.CLAIMED, ActionState.UNCERTAIN)
+IN_DOUBT = (ActionState.CLAIMED, ActionState.UNCERTAIN)  # a person can be asked about these
+OPEN = (*IN_DOUBT, ActionState.ACCEPTED)
+# What the system itself says about its write. Anything else had to guess between equal ones.
+SAID = (ConfirmedBy.RESPONSE, ConfirmedBy.JOB)
+TOTAL_SCHEMA = "plotarmor.total/v1"
 
 # --- For a store: what a call may do -----------------------------------------------------------
 
@@ -44,9 +54,13 @@ def moved(time_ms: int, caller_now_ms: int, store_now_ms: int) -> int:
 
 
 def on_store_clock(attempt: Attempt, caller_now_ms: int, store_now_ms: int) -> Attempt:
+    start = attempt.read_at_ms
+    if start is None:
+        start = moved(attempt.at_ms, caller_now_ms, store_now_ms)
     return replace(
         attempt,
-        at_ms=moved(attempt.at_ms, caller_now_ms, store_now_ms),
+        at_ms=start,
+        read_at_ms=None,
         settles_at_ms=moved(attempt.settles_at_ms, caller_now_ms, store_now_ms),
     )
 
@@ -64,7 +78,7 @@ def decide(action: ExternalAction, attempt: Attempt, slots: Sequence[ActionRecor
                 return Claim(ClaimOutcome.RUN, replace(again, settlements=slot.settlements), now_ms)
         return Claim(ClaimOutcome.RUN, _claimed(action, attempt, len(slots) + 1, 1), now_ms)
     for slot in same:
-        if slot.state is ActionState.UNCERTAIN or (
+        if slot.state in (ActionState.UNCERTAIN, ActionState.ACCEPTED) or (
             slot.state is ActionState.CLAIMED and slot.attempt.settles_at_ms <= now_ms
         ):
             return Claim(ClaimOutcome.RESOLVE, slot, now_ms)
@@ -77,6 +91,28 @@ def decide(action: ExternalAction, attempt: Attempt, slots: Sequence[ActionRecor
         last = max(same, key=lambda s: (s.confirmed_by is by_read_back, s.finished_at_ms or 0, s.slot))
         return Claim(ClaimOutcome.REPLAY, last, now_ms)
     return Claim(ClaimOutcome.CONFLICT, live[-1], now_ms)
+
+
+def after_asking(action: ExternalAction, claim: Claim, asked: Mapping[int, ActionRecord]) -> Claim:
+    """`claim` with the slots of this action as the system describes their jobs, so `accepted` now means at
+    work this moment. Nothing is to be found out about such a slot, and its answer can be given again, as if
+    it were done. So look on: another slot may be in doubt, and this call may be for that one."""
+    slots = []
+    for slot in (claim.record, *claim.others):
+        ours = slot.action_key == claim.record.action_key
+        slots.append(asked.get(slot.slot, slot) if ours else slot)
+    ours_now = sorted((s for s in slots if s.action_key == claim.record.action_key), key=lambda s: s.slot)
+    as_if = [
+        replace(slot, state=ActionState.DONE, confirmed_by=ConfirmedBy.JOB)
+        if slot.state is ActionState.ACCEPTED
+        else slot
+        for slot in ours_now
+    ]
+    # As many slots are live as before, so this never permits a new write.
+    picked = decide(action, claim.record.attempt, as_if, claim.now_ms)
+    record = next(slot for slot in ours_now if slot.slot == picked.record.slot)
+    others = tuple(slot for slot in slots if slot is not record)
+    return replace(claim, outcome=picked.outcome, record=record, others=others)
 
 
 def _claimed(action: ExternalAction, attempt: Attempt, slot: int, attempt_number: int) -> ActionRecord:
@@ -110,7 +146,11 @@ def add_settlement(ended: ActionRecord, settlement: Settlement, now_ms: int) -> 
 
 
 def has_moved_on(stored: ActionRecord | None, record: ActionRecord) -> bool:
-    return stored is None or (stored.state, stored.attempt_number) != (record.state, record.attempt_number)
+    return stored is None or (stored.state, stored.attempt_number, stored.job) != (
+        record.state,
+        record.attempt_number,
+        record.job,
+    )
 
 
 def tried_again(record: ActionRecord, attempt: Attempt) -> ActionRecord:
@@ -120,6 +160,7 @@ def tried_again(record: ActionRecord, attempt: Attempt) -> ActionRecord:
         state=ActionState.CLAIMED,
         attempt=attempt,
         finished_at_ms=None,
+        job=None,
     )
 
 
@@ -130,7 +171,7 @@ def give_effect(ended: ActionRecord, others: Iterable[ActionRecord]) -> tuple[Ac
     holder = next((o for o in others if has_one and o.effect_id == ended.effect_id), None)
     if holder is None:
         return (ended,)
-    if ended.confirmed_by is not ConfirmedBy.RESPONSE:
+    if ended.confirmed_by not in SAID:
         return ()
     guessed_since = (holder.finished_at_ms or 0) >= ended.attempt.at_ms
     if holder.confirmed_by is not ConfirmedBy.READ_BACK or not guessed_since:
@@ -158,13 +199,19 @@ PAUSE_MS = 1_000
 
 
 def _settle_ms(tool: ToolDef) -> int:
-    return tool.read_back.settle_ms if tool.read_back else 0
+    shown_by = tool.read_back or tool.total
+    return shown_by.settle_ms if shown_by else 0
 
 
 def _writing_ms(tool: ToolDef) -> int:
     if tool.timeout_ms is None:
         raise ValueError(f"{tool.name} has no timeout_ms")
-    return PAUSE_MS + tool.timeout_ms + _settle_ms(tool)
+    return PAUSE_MS + tool.timeout_ms + _after_call_ms(tool)
+
+
+def _after_call_ms(tool: ToolDef) -> int:
+    """How long after the end of a call its effect can still be missing: a job may only have started."""
+    return (tool.job.timeout_ms if tool.job else 0) + _settle_ms(tool)
 
 
 def settles_at(tool: ToolDef, now_ms: int, start_ms: int) -> int:
@@ -181,7 +228,7 @@ def settles_after_end(tool: ToolDef, now_ms: int) -> int:
     """For a call that ended now without a clear answer. The target system may go on working until the
     timeout of the tool, also when the agent gave up long before, so the store never moves the settle
     time of the claim to earlier."""
-    return now_ms + _settle_ms(tool)
+    return now_ms + _after_call_ms(tool)
 
 
 # --- Reading back ------------------------------------------------------------------------------
@@ -248,12 +295,15 @@ class Meaning(StrEnum):
 @dataclass(frozen=True, slots=True)
 class Reading:
     """`effect` is the one to give to the slot, and `extra_effect_ids` are those that no slot explains.
-    `settled_at_ms` is when a read can say more, by the clock of the store."""
+    `settled_at_ms` is when a read can say more, by the clock of the store. `moved` is what a total says,
+    and `why` is why it says nothing."""
 
     meaning: Meaning
     effect: FoundEffect | None = None
     extra_effect_ids: tuple[str, ...] = ()
     settled_at_ms: int = 0
+    moved: TotalMoved | None = None
+    why: str | None = None
 
 
 def meaning(
@@ -277,7 +327,7 @@ def meaning(
     for other in claim.others:
         # Which of several equal effects went to this slot was a guess, made with a newer read than this
         # one. The effect that it left for us may not be in this read, so read again.
-        looked_up = other.confirmed_by is not ConfirmedBy.RESPONSE and other.effect_id in ids
+        looked_up = other.confirmed_by not in SAID and other.effect_id in ids
         if looked_up and (other.finished_at_ms or 0) >= read_at_ms:
             return Reading(Meaning.TOO_EARLY, settled_at_ms=other.finished_at_ms or 0)
     for other in claim.others:
@@ -291,8 +341,15 @@ def meaning(
     if left and known is None:
         return Reading(Meaning.UNKNOWN)
 
-    # The slots that may have made one of these, and do not say which.
-    unnamed = [o for o in claim.others if o.state is not ActionState.FAILED and o.effect_id is None]
+    # The slots that may have made one of these, and do not say which. What one made that was over before
+    # our attempt is in `known`.
+    unnamed = [
+        other
+        for other in claim.others
+        if other.state is not ActionState.FAILED
+        and other.effect_id is None
+        and other.attempt.settles_at_ms >= mine.attempt.at_ms
+    ]
     same = [effect for effect in left if _is_the_write(action, tool, effect, mine.content_sha256)]
     strange = _without_their_own(action, [effect for effect in left if effect not in same], unnamed)
 
@@ -321,13 +378,18 @@ def meaning(
             return early
         if strange or len(still_open) < len(rivals):
             return Reading(Meaning.UNKNOWN)
-        # A claimed one can still get its answer, very late. If the answer names its effect, it takes it
-        # back from us. If the tool never names one, we would both keep the same effect.
-        late = any(other.state is ActionState.CLAIMED for other in still_open)
-        if late and tool.effect_id_field is None:
+        # Some can still hear from the system, very late. If that names their effect, they take it back from
+        # us. If it does not, we would both keep the same effect. A job need not name any.
+        named = tool.effect_id_field is not None and tool.job is None
+        if not named and any(_may_be_told(slot) for slot in (mine, *still_open)):
             return Reading(Meaning.UNKNOWN)
     extra = [*same[1 + len(rivals) :], *strange]
     return Reading(Meaning.HAPPENED, same[0], tuple(effect.effect_id for effect in extra))
+
+
+def _may_be_told(slot: ActionRecord) -> bool:
+    """It can still hear from the system itself what became of it, long after we took it for lost."""
+    return slot.state is ActionState.CLAIMED or slot.job is not None
 
 
 def _without_their_own(
@@ -345,6 +407,95 @@ def _without_their_own(
     return out
 
 
+# --- Reading a total ---------------------------------------------------------------------------
+
+
+def total_read(action: ExternalAction, tool: ToolDef, answer: FoundTotal | None, at_ms: int) -> TotalRead | None:
+    """What an attempt remembers of the total before it. `answer` is None if it could not be read. `at_ms`
+    is the time of the store just before the reading started."""
+    if tool.total is None:
+        return None
+    given = _exact({**action.identity, **action.content}.get(tool.total.step_field or "", 1))
+    factor = _exact(tool.total.step)
+    step = None if given is None or factor is None else factor * given
+    settle_ms = tool.total.settle_ms
+    if answer is None:
+        return TotalRead("", None, _kept(step), at_ms, settle_ms)
+    value = _exact(answer.value)
+    if value is None:
+        raise TypeError("read_total must return a FoundTotal with a number that JSON can hold exactly")
+    which = [TOTAL_SCHEMA, action.org_id, action.project_id, tool.total.field, normal(answer.of)]
+    return TotalRead(sha256_of(which), _kept(value), _kept(step), at_ms, settle_ms)
+
+
+def _exact(value: Any) -> Fraction | None:
+    """The number that is written there: 0.1 is a tenth, and not the binary fraction next to it. None if it is
+    no number, or if a record cannot keep it as it is."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    if not -MAX_INT <= value <= MAX_INT:  # also NaN and Infinity
+        return None
+    number = value if isinstance(value, Decimal) else Decimal(repr(value))
+    # Arithmetic on Decimal would round both products and differences in the caller's context.
+    digits = repr(float(number))
+    return Fraction(digits) if Decimal(digits) == number else None
+
+
+def _kept(number: Fraction | None) -> float | None:
+    if number is None or abs(number) > MAX_INT:
+        return None
+    value = float(number)
+    return value if Fraction(repr(value)) == number else None
+
+
+OVERLAPS = Reading(Meaning.UNKNOWN, why="another write moved it at the same time, or may have")
+
+
+def total_meaning(tool: ToolDef, claim: Claim, now: TotalRead | None) -> Reading:
+    """What the total says about the attempt in `claim.record`. `now` was read before the claim was made.
+
+    It says something only if ours was the one write that can have moved it between the two readings. Then
+    both show what all others did, and the difference is what ours did. So any other write that the first
+    reading may have missed, or that came before the second one had ended, makes it say nothing, whatever the
+    numbers are: a step does not say whose it is, and two can cancel each other.
+    """
+    mine, first = claim.record, claim.record.attempt.total
+    if tool.total is None or first is None or first.value is None or not first.step:
+        return Reading(Meaning.UNKNOWN)
+    if now is None or now.value is None or now.key != first.key:
+        return Reading(Meaning.UNKNOWN)
+    if any(o.state is not ActionState.FAILED and _shown_at(o, first) >= first.at_ms for o in claim.others):
+        return OVERLAPS
+    ended_ms = mine.attempt.settles_at_ms if mine.finished_at_ms is None else mine.finished_at_ms
+    if now.at_ms <= ended_ms:  # this reading can be older than the first one, or than our write
+        return Reading(Meaning.TOO_EARLY, settled_at_ms=ended_ms + 1)
+    # The original deadline includes the first reader's delay. A slower copy can predate even
+    # the first reading, so neither a change nor its absence proves anything yet.
+    extra_ms = now.settle_ms - first.settle_ms
+    if extra_ms > 0 and now.at_ms <= mine.attempt.settles_at_ms + extra_ms:
+        return Reading(Meaning.UNKNOWN, why="this copy may still be behind")
+    change = Fraction(repr(now.value)) - Fraction(repr(first.value))
+    moved = TotalMoved(tool.total.field, first.value, now.value, first.step)
+    if change == Fraction(repr(first.step)):
+        return Reading(Meaning.HAPPENED, moved=moved)
+    if change != 0:
+        return Reading(Meaning.UNKNOWN, why="it moved by something else")
+    if now.at_ms <= mine.attempt.settles_at_ms:
+        return Reading(Meaning.TOO_EARLY, settled_at_ms=mine.attempt.settles_at_ms + 1)
+    return Reading(Meaning.DID_NOT_HAPPEN, moved=moved)
+
+
+def _shown_at(slot: ActionRecord, first: TotalRead) -> int:
+    """From then on, a reading like `first` shows what this write did, if it did anything. It can be as far
+    behind as its own tool says, or that of the write."""
+    total, over_ms = slot.attempt.total, slot.attempt.settles_at_ms
+    if total is None:  # nobody knows how long that one takes to show
+        return over_ms + first.settle_ms
+    if slot.state is ActionState.DONE and slot.finished_at_ms is not None:
+        over_ms = min(over_ms, slot.finished_at_ms)
+    return over_ms + max(first.settle_ms, total.settle_ms)
+
+
 # --- How a write ends --------------------------------------------------------------------------
 
 
@@ -353,10 +504,17 @@ class Ending:
     state: ActionState
     effect_id: str | None = None
     result: Payload | None = None
+    job: AcceptedJob | None = None
 
 
 def after_answer(tool: ToolDef, result: Any) -> Ending:
-    """Only an answer that looks like the tool's own proves the write."""
+    """Only an answer that looks like the tool's own proves the write. One of a tool with a job proves no
+    more than that the job has started."""
+    if tool.job is not None:
+        job_id = _effect_id(result, tool.job.id_field)
+        if job_id is None or not _fits(tool, result):
+            return Ending(ActionState.UNCERTAIN)
+        return Ending(ActionState.ACCEPTED, job=AcceptedJob(job_id, to_store(tool, result)))
     effect_id = None if tool.effect_id_field is None else _effect_id(result, tool.effect_id_field)
     if not _fits(tool, result) or (tool.effect_id_field is not None and effect_id is None):
         return Ending(ActionState.UNCERTAIN)
@@ -366,6 +524,17 @@ def after_answer(tool: ToolDef, result: Any) -> Ending:
 def after_error(tool: ToolDef, error: BaseException) -> Ending:
     no_effect = tool.errors.get(error_code(error)) is ErrorMeaning.NO_EFFECT
     return Ending(ActionState.FAILED if no_effect else ActionState.UNCERTAIN)
+
+
+def check_status(tool: ToolDef, answer: Any) -> JobStatus:
+    """What `job_status` returned, with a successful result checked against the tool contract."""
+    status = answer if isinstance(answer, JobStatus) else JobStatus(answer)
+    state = JobState(status.state)
+    if status.effect_id is not None and not (isinstance(status.effect_id, str) and status.effect_id.strip()):
+        raise TypeError("the effect_id of a JobStatus must be text")
+    if state is JobState.SUCCEEDED and status.result is not None and not _fits(tool, status.result):
+        raise ValueError("the result of a succeeded job does not match output_schema")
+    return JobStatus(state, status.effect_id, status.result)
 
 
 def _fits(tool: ToolDef, result: Any) -> bool:

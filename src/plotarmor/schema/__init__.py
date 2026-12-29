@@ -5,6 +5,7 @@
 
 from plotarmor.contract import ContractError, Request
 from plotarmor.schema.action import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -14,6 +15,7 @@ from plotarmor.schema.action import (
     ExternalAction,
     NoIdentity,
     Settlement,
+    TotalRead,
 )
 from plotarmor.schema.base import Record, sha256_of
 from plotarmor.schema.events import (
@@ -39,6 +41,7 @@ from plotarmor.schema.events import (
     ToolAdded,
     ToolCall,
     ToolResult,
+    TotalMoved,
 )
 from plotarmor.schema.evidence import (
     Check,
@@ -103,15 +106,19 @@ from plotarmor.schema.run import AgentVersion, Mode, Plane, RunContext
 from plotarmor.schema.tool import (
     ErrorMeaning,
     Idempotency,
+    Job,
     OnFailure,
+    OtherWriters,
     Pagination,
     ReadBack,
     SideEffectKind,
     ToolDef,
+    Total,
 )
 
 __all__ = [
     "FAULT_ERRORS",
+    "AcceptedJob",
     "ActionReceipt",
     "ActionRecord",
     "ActionState",
@@ -154,6 +161,7 @@ __all__ = [
     "ForbiddenCall",
     "Grader",
     "Idempotency",
+    "Job",
     "JudgeCost",
     "JudgeInput",
     "JudgeOutput",
@@ -163,6 +171,7 @@ __all__ = [
     "ModelUsage",
     "NoIdentity",
     "OnFailure",
+    "OtherWriters",
     "OpenText",
     "OutcomeEconomics",
     "Pagination",
@@ -204,6 +213,9 @@ __all__ = [
     "ToolDef",
     "ToolPin",
     "ToolResult",
+    "Total",
+    "TotalMoved",
+    "TotalRead",
     "TypeCount",
     "UnverifiedCertificate",
     "Verification",

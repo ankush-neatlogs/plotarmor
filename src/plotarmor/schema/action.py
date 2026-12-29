@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from plotarmor.contract import ContractError, added
-from plotarmor.schema.base import Positive, Record, Sha256, ToolName, copy_json, sha256_of
+from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName, copy_json, sha256_of
 from plotarmor.schema.events import Payload
 from plotarmor.schema.run import RunContext
 from plotarmor.schema.tool import ToolDef
@@ -118,6 +118,7 @@ def normal(value: Any) -> Any:
 class ActionState(StrEnum):
     CLAIMED = "claimed"  # stored before the write. After `settles_at_ms` nobody is working on it any more
     UNCERTAIN = "uncertain"  # the call ended without saying whether the write happened
+    ACCEPTED = "accepted"  # the tool has started a job, and nobody knows yet how that ended
     DONE = "done"
     FAILED = "failed"  # known to have had no effect, so it may run again
 
@@ -126,6 +127,29 @@ class ConfirmedBy(StrEnum):
     RESPONSE = "response"
     READ_BACK = "read_back"
     PERSON = "person"  # `ActionRecord.settlements` says who
+    JOB = "job"  # the status of the job that the tool has started
+    TOTAL = "total"  # a number moved by exactly one write. Weaker than a record: it does not say whose
+
+
+@dataclass(frozen=True, slots=True)
+class TotalRead(Record):
+    """The number that `ToolDef.total` names, read before an attempt, and how far the write moves it.
+
+    `key` is the hash of which number it is. It is blank, and `value` is None, if it could not be read:
+    then nobody knows which number this write moves. `at_ms` is the time of the store just before the
+    reading started: the caller takes it from `ActionStore.now_ms`, so no store moves it to another clock.
+    `settle_ms` is that of the tool: this reading can be so far behind, and the write takes so long to show.
+    """
+
+    key: FreeText
+    value: float | None
+    step: float | None
+    at_ms: int
+    settle_ms: int
+
+    def validate(self) -> None:
+        if (self.value is None) != (self.key == ""):
+            raise ContractError("value", "goes together with key")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +157,10 @@ class Attempt(Record):
     """One try to make the write.
 
     `known_effect_ids` holds the effects with this identity that were there before it, or None if
-    they could not be read. Without them, an old effect could be taken for this one. `at_ms` is not later
-    than the start of that read-back, if the write was started. `settles_at_ms`: from then on, an effect
+    they could not be read. Without them, an old effect could be taken for this one. For a read-back
+    the caller supplies `read_at_ms` on the store clock. The store uses it for `at_ms` instead of shifting
+    the caller's time: a claim can arrive late and the caller can die before starting the write.
+    `settles_at_ms`: from then on, an effect
     that cannot be found did not happen. The write must start early enough for that to be true.
 
     In a record both times are by the clock of the store. They are for comparing, not for showing.
@@ -145,6 +171,8 @@ class Attempt(Record):
     at_ms: int
     settles_at_ms: int
     known_effect_ids: tuple[str, ...] | None = None
+    total: TotalRead | None = added(None)
+    read_at_ms: int | None = added(None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +184,17 @@ class Settlement(Record):
     reason: str
     happened: bool
     at_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedJob(Record):
+    """`answer` is what the tool said when it accepted the job. A repeat gets it again while the job runs.
+    The store sets `shared` if another slot of this tool in this project has the same id. Then the status
+    cannot identify either job, even after the other slot starts a new attempt."""
+
+    job_id: str
+    answer: Payload
+    shared: bool = added(False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,8 +222,11 @@ class ActionRecord(Record):
     finished_at_ms: int | None = None
     extra_effect_ids: tuple[str, ...] = added(())
     settlements: tuple[Settlement, ...] = added(())
+    job: AcceptedJob | None = added(None)
 
     def validate(self) -> None:
+        if self.state is ActionState.ACCEPTED and self.job is None:
+            raise ContractError("job", "is needed for an accepted action")
         if (self.state is ActionState.DONE) != (self.confirmed_by is not None):
             raise ContractError("confirmed_by", "is for a done action, and only for it")
         if (self.state is ActionState.CLAIMED) != (self.finished_at_ms is None):
@@ -208,7 +250,10 @@ class Claim(Record):
     """`record` is the slot that the outcome is about, and `now_ms` the time of the store.
 
     `others` is empty for RUN, and else every other slot with the same `target_key`, also those of other
-    pieces of work. A read-back finds the effects of all of them, and needs to know whose it found.
+    pieces of work. A read-back finds the effects of all of them, and needs to know whose it found. If the
+    attempt of `record` has a total, `others` also has every slot that can have moved it since: those with
+    the same `total.key` or a blank one, and those of the same tool without a total, if their settle time
+    is `total.at_ms - total.settle_ms` or later.
     """
 
     outcome: ClaimOutcome

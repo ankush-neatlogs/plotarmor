@@ -485,6 +485,37 @@
         "tool"
       ]
     },
+    "Job": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id_field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "wait_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id_field",
+        "timeout_ms"
+      ]
+    },
     "Message": {
       "type": "object",
       "additionalProperties": false,
@@ -975,6 +1006,16 @@
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TotalMoved"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "enum": [
             "shield_decision"
@@ -1267,6 +1308,26 @@
             "type": "string",
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Total"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Job"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1340,12 +1401,80 @@
           "enum": [
             "tool_result"
           ]
+        },
+        "effect_hidden": {
+          "type": "boolean"
         }
       },
       "required": [
         "call_id",
         "status",
         "duration_ms"
+      ]
+    },
+    "Total": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "settle_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "other_writers": {
+          "enum": [
+            "none",
+            "accepted"
+          ]
+        },
+        "step": {
+          "type": "number"
+        },
+        "step_field": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "field",
+        "settle_ms",
+        "other_writers"
+      ]
+    },
+    "TotalMoved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "before": {
+          "type": "number"
+        },
+        "after": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "field",
+        "before",
+        "after",
+        "step"
       ]
     }
   }
