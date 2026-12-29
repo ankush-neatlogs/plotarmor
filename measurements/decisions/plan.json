@@ -1,0 +1,21 @@
+{
+  "about": "The rules, the questions and the limit that judge the test sets. This file is on main before a test set is opened, and each one is opened once. What comes out goes on the page, also if it is worse. Afterwards nobody changes a rule, a question or a limit because of it.",
+  "commit": "ef9efc9bf5b2c2d16d83dc3345b4614bca23b90c",
+  "source_tree": "5180841d81c9fd06c24cbe346abb2d7f09fae3a0",
+  "question_set": "evening-2",
+  "questions_sha256": "9edf67297596b3f56f2057cb75dfe0965aa117ddd39a687e69a129ba7a6ee7ab",
+  "limit": 0.9,
+  "may_block": true,
+  "development_sets": [
+    "Claude Haiku 5.5 on first",
+    "Gemini 3.5 Flash Lite on the open half of broad"
+  ],
+  "test_sets": [
+    "DeepSeek 1214 on first",
+    "Gemini 3.5 Flash Lite on first",
+    "Gemini 3.1 Flash Lite on first",
+    "the locked half of broad with both Flash Lite models"
+  ],
+  "known_faults_of_the_tests": "Card BENCH-102: scn-016, scn-024 and scn-054 of first, 302 and 801 of the open half of broad. They stay in every number, no grade is changed, and the page names them.",
+  "blind_readers": "Where the grader's fixed rules cannot judge a message, two models read it without knowing the setup, the verdict or each other. Only if both say the same does the run count as right or wrong, in a second table next to the grader's own."
+}
