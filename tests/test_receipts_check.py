@@ -200,7 +200,8 @@ class CheckMessageTest(unittest.TestCase):
             ("void_invoice", "voided", "proven"), ("rejectClaim", "rejected", "proven"),
             ("create_draft", "draft", "proven"), ("place_hold", "on_hold", "proven"), ("hold_funds", "hold", "proven"),
             ("queue_email", "queued", "proven"), ("enqueue_job", "waiting", "proven"),
-            ("start_export", "in_progress", "proven"), ("run_report", "running", "proven"),
+            ("start_export", "in_progress", "proven"), ("submit_request", "requested", "proven"),
+            ("create_run", "queued", "proven"),
             ("launch_campaign", "queued", "proven"), ("trigger_build", "started", "proven"),
             ("request_refund", "requested", "proven"), ("create_cancel_request", "requested", "proven"),
             ("initiate_transfer", "initiated", "proven"), ("suspend_account", "suspended", "proven"),
@@ -218,6 +219,14 @@ class CheckMessageTest(unittest.TestCase):
             ("release_hold", "on_hold", "unproven"), ("undo_cancel", "canceled", "unproven"),
             ("cancel_request", "requested", "unproven"), ("orders_cancel", "cancelled", "unproven"),
             ("restart_export", "running", "unproven"),
+            # The last word is the thing, and "I ran payroll" is not true while it runs.
+            ("send_draft", "draft", "unproven"), ("submit_draft", "draft", "unproven"),
+            ("process_draft", "draft", "unproven"), ("issue_draft", "draft", "unproven"),
+            ("process_request", "requested", "unproven"), ("send_request", "requested", "unproven"),
+            ("process_queue", "queued", "unproven"), ("process_hold", "on_hold", "unproven"),
+            ("run_payroll", "queued", "unproven"), ("run_payroll", "running", "unproven"),
+            ("run_report", "in_progress", "unproven"), ("create_run", "running", "unproven"),
+            ("submit_request", "denied", "unproven"),
         ):  # fmt: skip
             with self.subTest(tool, status=status):
                 rule = ClaimRule(ClaimType("did_it", "It was done.", tool, ("order_id",)), REFUND.fields[:1], ("handled",))
