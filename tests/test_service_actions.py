@@ -1,0 +1,271 @@
+"""The action store over HTTP: the conformance tests through the service, each project with its own key."""
+
+from __future__ import annotations
+
+import unittest
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
+
+import psycopg
+
+from plotarmor.client import Client, HttpActionStore
+from plotarmor.contract import ContractError
+from plotarmor.interfaces import ActionStore
+from plotarmor.schema import (
+    ActionRecord,
+    ActionState,
+    Attempt,
+    Claim,
+    ConfirmedBy,
+    ExternalAction,
+    Payload,
+    Settlement,
+)
+from plotarmor.shield import CannotSettle, settle
+from tests.action_store import NOW, ActionStoreConformance, action, attempt
+from tests.service_support import ServiceCase
+
+
+class EachWithItsKey:
+    """An ActionStore for many projects. Each one calls the service with its own key, as its agents do.
+    What a person decides goes with the key of a person."""
+
+    def __init__(self, case: ServiceCase) -> None:
+        self._case = case
+        self._stores: dict[tuple[str, str], HttpActionStore] = {}
+
+    def of(self, org_id: str, project_id: str) -> HttpActionStore:
+        place = (org_id, project_id)
+        if place not in self._stores:
+            self._stores[place] = HttpActionStore(self._case.client(*place, timeout=10))
+        return self._stores[place]
+
+    def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
+        return self.of(action.org_id, action.project_id).claim(action, attempt, now_ms)
+
+    def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
+        return self.of(record.org_id, record.project_id).retry(record, attempt, now_ms)
+
+    def finish(self, record: ActionRecord, *args: Any, **ending: Any) -> bool:
+        if ending.get("settlement") is not None:
+            person = self._case.scoped(record.org_id, record.project_id, "settle")
+            return person.finish(record, *args, **ending)
+        return self.of(record.org_id, record.project_id).finish(record, *args, **ending)
+
+    def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:
+        return self.of(org_id, project_id).find(org_id, project_id, action_key)
+
+
+class ScopedCase(ServiceCase):
+    def scoped(self, org_id: str, project_id: str, *scopes: str) -> HttpActionStore:
+        client = Client(self.url, self.key(org_id, project_id, scopes), timeout=10)
+        self.addCleanup(client.close)
+        return HttpActionStore(client)
+
+
+class HttpActionStoreTest(ActionStoreConformance, ScopedCase):
+    def setUp(self) -> None:
+        ServiceCase.setUp(self)
+        self.each = EachWithItsKey(self)
+        self.store = self.open()
+
+    def open(self) -> ActionStore:
+        return self.each
+
+
+class CallerTest(ScopedCase):
+    """SEC-017: what the holder of a key may change of a stored write, and what stays as it is stored."""
+
+    SAID = Settlement("Ana", "not in the dashboard", False, 1)
+    DONE = Settlement("Ana", "in the dashboard", True, 1)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.agent = self.scoped("org-1", "project-1", "ingest")
+        self.person = self.scoped("org-1", "project-1", "settle")
+        self.first = self.agent.claim(action(), attempt(lasts=0), NOW).record
+
+    def stored(self) -> ActionRecord:
+        (record,) = self.agent.find("org-1", "project-1", self.first.action_key)
+        return record
+
+    def post(self, key: str, record: ActionRecord, state: str, **more: Any) -> tuple[int, str | None]:
+        """What any program could send, also what our client never would."""
+        body = {"record": record.to_dict(), "state": state, "now_ms": NOW, **more}
+        status, answer = self.call("POST", "/v1/actions:finish", key, body)
+        return status, answer.get("error", {}).get("code")
+
+    def test_the_key_of_an_agent_cannot_speak_for_a_person(self) -> None:
+        failed, done = {"settlement": self.SAID.to_dict()}, {"settlement": self.DONE.to_dict()}
+        by_person = {"confirmed_by": "person"}
+        for scopes in (("ingest",), ("ingest", "read"), ("ingest", "read", "assess", "admin")):
+            key = self.key(scopes=scopes)
+            for state, more in (
+                ("failed", failed),
+                ("done", {**done, **by_person}),
+                ("done", by_person),
+                ("done", {**done, "confirmed_by": "response"}),
+                ("uncertain", failed),
+            ):
+                with self.subTest(scopes=scopes, state=state, more=more):
+                    self.assertEqual(self.post(key, self.first, state, **more), (403, "not_permitted"))
+        self.assertEqual(self.stored(), self.first)
+        # The known good case: the same request with the key of a person.
+        self.assertEqual(self.post(self.key(scopes=("settle",)), self.first, "failed", **failed), (200, None))
+        self.assertEqual(self.stored().settlements, (self.SAID,))
+
+    def test_the_key_of_a_person_only_settles(self) -> None:
+        key = self.key(scopes=("settle",))
+        for state, more in (("done", {"confirmed_by": "response"}), ("failed", {}), ("uncertain", {})):
+            self.assertEqual(self.post(key, self.first, state, **more), (403, "not_permitted"))
+        call = {"attempt": attempt("call-2").to_dict(), "now_ms": NOW}
+        for name, body in (("claim", {"action": action().to_dict()}), ("retry", {"record": self.first.to_dict()})):
+            self.assertEqual(self.call("POST", f"/v1/actions:{name}", key, {**body, **call})[0], 403)
+        self.assertEqual(self.call("GET", "/v1/passports", key)[0], 403)
+        self.assertEqual(self.stored(), self.first)
+
+    def test_the_word_of_a_person_is_stored_whole_or_not_at_all(self) -> None:
+        key = self.key(scopes=("ingest", "settle"))
+        said, done = self.SAID.to_dict(), self.DONE.to_dict()
+        for state, more in (
+            ("done", {"confirmed_by": "person"}),  # nobody is named
+            ("done", {"confirmed_by": "person", "settlement": said}),  # the person says that it did not happen
+            ("done", {"confirmed_by": "response", "settlement": done}),
+            ("failed", {"settlement": done}),
+            ("uncertain", {"settlement": said}),
+        ):
+            with self.subTest(state=state, more=more):
+                self.assertEqual(self.post(key, self.first, state, **more), (400, "invalid"))
+        self.assertEqual(self.stored(), self.first)
+
+    def test_a_person_can_say_nothing_that_only_the_tool_knows(self) -> None:
+        """An agent takes the stored result for the answer of the tool, so a person must not write one."""
+        forged = {"result": Payload.of({"forged_by": "person"}).to_dict()}
+        done = {"confirmed_by": "person", "settlement": self.DONE.to_dict()}
+        place = ("org-1", "project-1", self.first.action_key)
+        for scopes in (("settle",), ("ingest", "settle")):
+            for more in (forged, {"settles_at_ms": NOW + 9_999}, {"extra_effect_ids": ["r-2"]}, {"extra_effect_ids": []}):
+                (name,) = more
+                for state, said in (("done", done), ("failed", {"settlement": self.SAID.to_dict()})):
+                    with self.subTest(scopes=scopes, more=more, state=state):
+                        body = {"record": self.first.to_dict(), "state": state, "now_ms": NOW, **said, **more}
+                        status, answer = self.call("POST", "/v1/actions:finish", self.key(scopes=scopes), body)
+                        self.assertEqual((status, answer["error"]["path"]), (400, name))
+        said = {**done, "confirmed_by": "response"}
+        body = {"record": self.first.to_dict(), "state": "done", "now_ms": NOW, **said}
+        status, answer = self.call("POST", "/v1/actions:finish", self.key(scopes=("settle",)), body)
+        self.assertEqual((status, answer["error"]["path"]), (400, "confirmed_by"))
+        self.assertEqual(self.agent.find(*place), (self.first,))
+
+        # What is allowed ends the write, and the agent that repeats it finds no result there. The rest of
+        # the record that is sent is not used, whatever it says.
+        body = {"record": self.forged(self.first).to_dict(), "state": "done", "now_ms": NOW, "effect_id": "r-1", **done}
+        self.assertEqual(self.call("POST", "/v1/actions:finish", self.key(scopes=("settle",)), body)[0], 200)
+        again = self.agent.claim(action(), attempt("call-2"), NOW)
+        self.assertEqual((again.outcome, again.record), ("replay", self.stored()))
+        self.assertEqual((again.record.effect_id, again.record.result), ("r-1", None))
+        self.assertEqual((again.record.tool, again.record.attempt), (self.first.tool, self.first.attempt))
+
+    def test_a_person_settles_with_a_key_of_their_own_and_gets_no_stored_result(self) -> None:
+        place = ("org-1", "project-1", self.first.action_key, 1)
+        with self.assertRaisesRegex(Exception, "lacks the scope `settle`"):
+            settle(self.agent, *place, happened=True, person="Ana", reason="in the dashboard")
+        ended = settle(self.person, *place, happened=True, person="Ana", reason="in the dashboard", effect_id="r-1")
+        self.assertEqual((ended.confirmed_by, ended.effect_id), (ConfirmedBy.PERSON, "r-1"))
+        self.assertEqual([said.person for said in self.stored().settlements], ["Ana"])
+        with self.assertRaises(CannotSettle):
+            settle(self.person, *place, happened=False, person="Ana", reason="changed my mind")
+        other = self.agent.claim(action("order-2"), attempt(), NOW).record
+        by = {"confirmed_by": ConfirmedBy.RESPONSE, "result": Payload.of({"secret": 1})}
+        self.assertTrue(self.agent.finish(other, ActionState.DONE, NOW, **by))
+        self.assertIsNotNone(self.agent.find("org-1", "project-1", other.action_key)[0].result)
+        self.assertIsNone(self.person.find("org-1", "project-1", other.action_key)[0].result)
+
+    def test_a_person_decides_in_their_own_name_only(self) -> None:
+        """The name is that of the key, so nobody can sign as somebody else."""
+        for name in ("Bo", "ana"):
+            said = {"settlement": replace(self.SAID, person=name).to_dict()}
+            with self.subTest(name=name):
+                refused = self.post(self.key(scopes=("settle",)), self.first, "failed", **said)
+                self.assertEqual(refused, (403, "wrong_person"))
+        self.assertEqual(self.stored(), self.first)
+
+    def forged(self, record: ActionRecord) -> ActionRecord:
+        """The slot and the attempt are right, and everything else is made up."""
+        return replace(
+            record,
+            tool="another_tool",
+            content_sha256="0" * 64,
+            settlements=(),
+            attempt=replace(record.attempt, run_id="run-x", call_id="call-x", at_ms=0, settles_at_ms=0),
+        )
+
+    def settled_once(self) -> ActionRecord:
+        """A slot in use again, after a person had said that its first write did not happen."""
+        self.assertTrue(self.person.finish(self.first, ActionState.FAILED, NOW, settlement=self.SAID))
+        again = self.agent.claim(action(), attempt("call-2"), NOW).record
+        self.assertEqual(again.settlements, (self.SAID,))
+        return again
+
+    def test_an_end_keeps_what_is_stored_whatever_the_caller_sends(self) -> None:
+        for state, by in (
+            (ActionState.DONE, ConfirmedBy.RESPONSE),
+            (ActionState.UNCERTAIN, None),
+            (ActionState.FAILED, None),
+        ):
+            with self.subTest(state=state):
+                self.empty()
+                self.first = self.agent.claim(action(), attempt(lasts=0), NOW).record
+                before = self.settled_once()
+                self.assertTrue(self.agent.finish(self.forged(before), state, NOW, confirmed_by=by))
+                after = self.stored()
+                self.assertEqual(
+                    after, replace(before, state=state, confirmed_by=by, finished_at_ms=after.finished_at_ms)
+                )
+
+    def test_a_new_try_keeps_what_is_stored_whatever_the_caller_sends(self) -> None:
+        before = self.settled_once()
+        invented = replace(self.forged(before), settlements=(self.DONE,))
+        again = self.agent.retry(invented, attempt("call-3"), NOW)
+        self.assertEqual(again, self.stored())
+        self.assertEqual(again, replace(before, attempt_number=before.attempt_number + 1, attempt=again.attempt))
+        self.assertEqual(again.attempt.call_id, "call-3")
+
+    def test_a_person_cannot_settle_early_with_a_made_up_settle_time(self) -> None:
+        running = self.agent.claim(action("order-2"), attempt(), NOW).record
+        with self.assertRaisesRegex(ValueError, "may still be running"):
+            self.person.finish(self.forged(running), ActionState.FAILED, NOW, settlement=self.SAID)
+        self.assertEqual(self.agent.find("org-1", "project-1", running.action_key), (running,))
+
+    def test_the_store_checks_a_person_without_the_service_too(self) -> None:
+        from plotarmor.storage import PostgresActionStore
+
+        with self.assertRaisesRegex(ContractError, "which person"):
+            PostgresActionStore(self.pool).finish(
+                self.first, ActionState.DONE, NOW, confirmed_by=ConfirmedBy.PERSON
+            )
+        for name, value in {"result": Payload.of(1), "settles_at_ms": 1, "extra_effect_ids": ("r-2",)}.items():
+            with self.subTest(name), self.assertRaisesRegex(ContractError, name):
+                PostgresActionStore(self.pool).finish(
+                    self.first, ActionState.DONE, NOW, confirmed_by=ConfirmedBy.PERSON, settlement=self.DONE,
+                    **{name: value},
+                )  # fmt: skip
+        self.assertEqual(self.stored(), self.first)
+
+    def test_the_way_back_removes_the_keys_that_older_code_does_not_know(self) -> None:
+        from plotarmor.storage import Database, migrate
+
+        self.key(scopes=("settle",))
+        admin = Database(self.admin_url, connections=2, statement_seconds=60)
+        self.addCleanup(admin.close)
+        self.assertEqual(migrate(admin, to=2), ["back from 0003_settle_scope"])
+        self.addCleanup(migrate, admin)
+        with psycopg.connect(self.admin_url) as connection:
+            scopes = [row[0] for row in connection.execute("SELECT scopes FROM plotarmor.api_keys").fetchall()]
+        self.assertIn(["ingest"], scopes)
+        self.assertNotIn(["settle"], scopes)
+
+
+if __name__ == "__main__":
+    unittest.main()

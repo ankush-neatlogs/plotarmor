@@ -25,16 +25,8 @@ from plotarmor.schema import (
 logger = logging.getLogger("plotarmor")
 
 
-def _now_ms() -> int:
+def now_ms() -> int:
     return time.time_ns() // 1_000_000
-
-
-def _next_millisecond() -> None:
-    """Wait for it, because an event says the true time. A clock that stands still or was set back holds nobody
-    up for longer than a few milliseconds."""
-    now, stop = _now_ms(), time.monotonic() + 0.005
-    while _now_ms() <= now and time.monotonic() < stop:
-        time.sleep(0.0002)
 
 
 class StoredRunLog:
@@ -97,10 +89,7 @@ class StoredRunLog:
             self._settle()
             if self._doubt is not None and self._stored(self._doubt):
                 self._found_doubt()
-            done = self._record(RunEnded(outcome, self._lost, reason, unfired_faults=unfired))
-        if self._context.parent_run_id is not None:
-            _next_millisecond()  # so that what the caller does next is later than all of this run
-        return done
+            return self._record(RunEnded(outcome, self._lost, reason, unfired_faults=unfired))
 
     def lose(self, why: BaseException | str) -> None:
         """Count an event that could not even be made."""
@@ -189,7 +178,7 @@ class StoredRunLog:
 
     def _event(self, seq: int, body: Body) -> Event:
         c = self._context
-        return Event(c.org_id, c.project_id, c.run_id, seq, _now_ms(), body)
+        return Event(c.org_id, c.project_id, c.run_id, seq, now_ms(), body)
 
     def _drop(self, why: BaseException | str) -> None:
         self._lost += 1

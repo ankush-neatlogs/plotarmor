@@ -1,0 +1,32 @@
+{
+  "about": "How deepseek-1214.csv came about. `ledgers` is made with python -m measurements.ledgers: the first is the side without PlotArmor, the second the side with it. Both include the simulated customer, who is the same model.",
+  "commit": "aa530e7770e5a18323f50dd4aaecffd3a08dad5c",
+  "trees": {
+    "src/plotarmor/shield": "66b387d9cc4424c0f84429eebb1410dfee979fc2",
+    "src/plotarmor/runtime": "c9837d4e58037328a809b9154e0a6d77db045173"
+  },
+  "benchmark": "https://github.com/sierra-research/tau2-bench",
+  "benchmark_commit": "9daa383b5fe51615248e320759c86a9e100ba5fa",
+  "ledgers": [
+    {
+      "file": "deepseek-1214.jsonl",
+      "sha256": "6e0a31e95d812bd4da14d7bfa7b74e013db871a35b02a07832f00cb2de4bd63a",
+      "from": "2026-12-28T17:49:39+00:00",
+      "to": "2026-12-28T18:22:19+00:00",
+      "requests": 6272,
+      "without_reported_use": 0,
+      "known_usd": 4.8755,
+      "held_usd": 0
+    },
+    {
+      "file": "deepseek-1214.jsonl",
+      "sha256": "b6bf3acfa5ac848d13028c3973e0c6006bd049d5d3a1eb41c466d83002be6a1f",
+      "from": "2026-12-28T17:57:38+00:00",
+      "to": "2026-12-28T18:30:41+00:00",
+      "requests": 6296,
+      "without_reported_use": 0,
+      "known_usd": 5.1604,
+      "held_usd": 0
+    }
+  ]
+}

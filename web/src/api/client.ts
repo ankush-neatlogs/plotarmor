@@ -3,6 +3,7 @@ import type {
   ActionReceipt, Assessment, Certificate, ClaimReceipt, DriftReport, Event, Passport, RunResult,
   UnverifiedCertificate, Verification,
 } from "./types.ts";
+import type { Demo } from "../lib/demo.ts";
 import type { Report } from "../lib/report.ts";
 
 export const EVENTS_PER_PAGE = 200; // the most that the service gives at once
@@ -99,6 +100,8 @@ export type RunFilter = {
 };
 
 export const api = {
+  /** Only `plotarmor show` and `plotarmor demo --serve` have it, for a directory that a demo filled. */
+  demo: (signal?: AbortSignal) => send<Demo>("GET", "/demo", {}, signal),
   passports: (filter: RunFilter, cursor: string | undefined, limit: number, signal?: AbortSignal) =>
     send<Page<Passport>>("GET", "/passports", {
       "agent.name": filter.agent, "agent.version": filter.version, plane: filter.plane,

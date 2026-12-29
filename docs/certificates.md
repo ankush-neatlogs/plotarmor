@@ -56,10 +56,14 @@ The signature is Ed25519 over the UTF-8 bytes of `payload`. `tests/contracts/sig
 - Readers need `c.KeyList((key.public,))`. A key id is made from the public key.
 - If a key leaks: `keys.withdraw(key_id, now, reason)`, publish the list, and sign the stored assessments again with a new key. This does not make them last longer.
 - `c.revoke(records, org_id, project_id, assessment_id, ...)` takes back one assessment.
+- In the directory of `plotarmor assess`, `revocations.json` lists every revocation. If it is missing or does not agree with the files in `records/Revocation`, or one of them cannot be read, the state is `revocation_unknown`. A directory from before this list has none: assess the version again. Copy a directory as a whole.
+- **What this local check cannot see:** somebody who can write to the directory can change the files and the list together, or put back an older copy of the whole directory. Keep it where only you can write. For others, publish your revocations and let them pass these to `c.verify`.
 
 ## The evidence bundle
 
 `certificate.bundle.build(signed, evidence, key)` collects the certificate, a report, all events of the runs and every cited record, with a signed list of hashes. `write_zip` or `write_directory` stores it. `check(read(path), keys, now, revocations)` needs only your public keys and finds a change of any byte. The bundle holds what the tools sent and received: treat it like the data of your agent.
+
+Whoever checks certificates or bundles upgrades PlotArmor before those who make them: a reader refuses a field that it does not know, such as `seen` of an `effects_read` event since 29 December 2026.
 
 It shows that the evidence is whole and that the verdict follows from the checks. It does not run the checks again, and it cannot show that the events are true: whoever controls the agent's process can record false ones.
 
@@ -70,6 +74,8 @@ It shows that the evidence is whole and that the verdict follows from the checks
 ## Production
 
 `c.resolve` finds the certificate of the running version, `drift.compare` compares, and `c.assess_production` gives the result of a window. No certificate, or one that expired, was revoked or is for another agent, means BLOCK.
+
+On one machine, `plotarmor drift DIR EVENTS` does the comparison: `DIR` is what `plotarmor assess --key FILE --dir DIR` filled, and `EVENTS` the file of `Armor(..., events=EVENTS)`. `assess` certifies for the organization `local` and the project `trials`, so record production runs with `Armor(..., project="trials")`. The command changes nothing, also while the agent runs: it reads a private copy of `EVENTS`, which needs as much free space in the temporary folder. It says how many runs of the agent it left out, because they are of another project or time. It cannot see a run of which no event is left.
 
 | Drift check | Compares |
 |---|---|

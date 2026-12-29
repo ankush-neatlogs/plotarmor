@@ -1,0 +1,83 @@
+"""The Postgres action store: the conformance tests, and many processes at once."""
+
+from __future__ import annotations
+
+import multiprocessing
+import unittest
+from collections import Counter
+from typing import Any
+
+import psycopg
+
+from plotarmor.interfaces import ActionStore
+from plotarmor.schema import ActionState, ClaimOutcome, ConfirmedBy
+from plotarmor.storage import Database, PostgresActionStore, StorageError
+from tests.action_store import NOW, ActionStoreConformance, action, attempt
+from tests.postgres_support import PostgresCase
+
+ORDERS, PROCESSES = 12, 6
+
+
+class PostgresActionStoreTest(ActionStoreConformance, PostgresCase):
+    def setUp(self) -> None:
+        with psycopg.connect(self.admin_url) as connection:
+            connection.execute("TRUNCATE plotarmor.action_slots")
+        self.pool = self.database()
+        super().setUp()
+
+    def open(self) -> ActionStore:
+        return PostgresActionStore(self.pool)
+
+    def test_many_processes_get_as_many_slots_as_allowed_and_one_effect(self) -> None:
+        """Each process claims every order and says that its write made the same effect."""
+        spawn = multiprocessing.get_context("spawn")
+        with spawn.Pool(PROCESSES) as pool:
+            answers = pool.starmap(_work, [(self.service_url, number) for number in range(PROCESSES)])
+        for order in range(ORDERS):
+            outcomes = Counter(answer[order][0] for answer in answers)
+            self.assertEqual(outcomes[ClaimOutcome.RUN.value], 2, outcomes)
+            self.assertEqual(sum(outcomes.values()) - outcomes[ClaimOutcome.RUN.value], outcomes["wait"])
+            self.assertEqual(sorted(answer[order][1] for answer in answers), [False] * 5 + [True])
+            slots = self.slots(_order(order))
+            self.assertEqual([slot.slot for slot in slots], [1, 2])
+            self.assertEqual(Counter(slot.state for slot in slots), {ActionState.DONE: 1, ActionState.CLAIMED: 1})
+
+    def test_a_record_that_cannot_be_read_stops_the_store(self) -> None:
+        self.claim(action())
+        with psycopg.connect(self.admin_url) as connection:
+            connection.execute("UPDATE plotarmor.action_slots SET record = '{}'")
+        with self.assertRaisesRegex(StorageError, "damaged: a record cannot be read"):
+            self.claim(action(), attempt("call-2"))
+
+    def test_a_database_that_is_gone_raises_and_says_so(self) -> None:
+        with self.assertLogs("psycopg.pool"):  # the pool says each time that it cannot connect
+            gone = Database("postgresql://plotarmor_service@127.0.0.1:9/nothing", wait_seconds=0.3)
+            self.addCleanup(gone.close)
+            with self.assertRaisesRegex(StorageError, "no connection to the database within 0.3 seconds"):
+                PostgresActionStore(gone).claim(action(), attempt(), NOW)
+
+
+def _order(number: int) -> Any:
+    return action(f"order-{number}", allowed=2, allowed_same=2)
+
+
+def _work(url: str, number: int) -> list[tuple[str, bool]]:
+    database = Database(url, connections=2)
+    try:
+        store = PostgresActionStore(database)
+        out = []
+        for order in range(ORDERS):
+            claim = store.claim(_order(order), attempt(f"call-{number}-{order}"), NOW)
+            # Every process tries to end a slot with the one effect, also a slot that another one claimed.
+            read = {"effect_id": f"refund-{order}", "confirmed_by": ConfirmedBy.READ_BACK}
+            got = claim.record.state is ActionState.CLAIMED and store.finish(
+                claim.record, ActionState.DONE, NOW, **read
+            )
+            out.append((claim.outcome.value, bool(got)))
+        return out
+    finally:
+        database.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

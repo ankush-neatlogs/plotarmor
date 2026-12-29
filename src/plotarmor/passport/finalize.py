@@ -135,6 +135,7 @@ class _Work:
             raise ContractError("events", f"do not have the start of {run_id}")
         self.runs = {name: [found[seq] for seq in sorted(found)] for name, found in runs.items()}
         self.order = Order(event for found in self.runs.values() for event in found)
+        self.tied: set[str] = set()  # tools whose reading fell only because a call has the same millisecond
         self.run_id = run_id
         self.mine = self.runs[run_id]
         first = self.mine[0]
@@ -300,7 +301,10 @@ def _actions(work: _Work, receipts: Receipts) -> _Section:
     effect_ids: set[str] = set()
     for tool in sorted(writes | readings.keys()):
         if tool not in readings:
-            out.missing.append(f"the effects of {tool}, read back from the target system")
+            if tool in work.tied:
+                out.missing.append(f"the order of the last call to {tool} and its reading, which have the same millisecond")
+            else:
+                out.missing.append(f"the effects of {tool}, read back from the target system")
             continue
         event, body = readings[tool]
         found = [effect for effect in body.effects if effect.tool == tool]
@@ -342,6 +346,8 @@ def _readings(work: _Work) -> dict[str, tuple[Event, EffectsRead]]:
                         out[tool] = (event, event.body)
     for event, call in work.calls:
         if call.tool in out and not work.order.before(event, out[call.tool][0]):
+            if work.order.is_tie(event, out[call.tool][0]):
+                work.tied.add(call.tool)
             del out[call.tool]
     return out
 

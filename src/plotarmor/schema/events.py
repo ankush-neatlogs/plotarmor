@@ -429,6 +429,8 @@ class Event(Record):
         untimed = isinstance(self.body, ToolResult) and self.body.duration_ms is None
         if self.source_ref is None and (self.at_ms is None or untimed):
             raise ContractError("source_ref", "is needed when a time is unknown: only imports have that")
+        if isinstance(self.body, EffectsRead) and self.body.seen and self.body.seen.get(self.run_id, 0) >= self.seq:
+            raise ContractError("body.seen", "names an event of this run that is not before the reading")
         if (self.seq == 1) != isinstance(self.body, RunStarted):
             raise ContractError("body", "run_started is the first event of a run, and only the first")
         if isinstance(self.body, RunStarted):

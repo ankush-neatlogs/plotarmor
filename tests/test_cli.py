@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import signal
 import socket
 import subprocess
@@ -132,6 +133,33 @@ class CliTest(unittest.TestCase):
         with mock.patch("plotarmor.cli.json.dumps", side_effect=ValueError("too large")):
             outcome = self.run_cli("check", "--sample", "refund-recovered")
         self.assert_input_error(outcome, "internal error", "too large")
+
+    def test_no_command_ends_with_1_because_plotarmor_itself_failed(self) -> None:
+        """1 says that something was judged. A CI job must not take a bug of PlotArmor for that."""
+        file = self.write("{}")
+        bug = RuntimeError("first\nsecond")
+        for target, *argv in (
+            ("plotarmor.bench.command.main", "bench"),
+            ("plotarmor.cli.assess.assess", "assess", "--dir", str(self.folder / "a")),
+            ("plotarmor.cli.assess.assess", "chaosbench", "--dir", str(self.folder / "b")),
+            ("plotarmor.cli.assess.verify", "verify", str(self.folder), "certificate-1"),
+            ("plotarmor.cli.demo.main", "demo", "--dir", str(self.folder / "c")),
+            ("plotarmor.cli.drift.main", "drift", str(self.folder), file),
+            ("plotarmor.cli.settle.main", "settle", file),
+            ("plotarmor.cli._show", "show", str(self.folder)),
+            ("plotarmor.cli._serve", "serve"),
+            ("plotarmor.cli.toolcert.main", "toolcert", "--sandbox", "payments"),
+        ):
+            with self.subTest(argv[0]), mock.patch(target, side_effect=bug):
+                self.assert_input_error(self.run_cli(*argv), "internal error", "RuntimeError: first second")
+
+    def test_every_command_is_in_the_contract(self) -> None:
+        _, out, _ = self.run_cli("--help")
+        commands = re.findall(r"^    ([a-z]+) ", out, re.MULTILINE)
+        self.assertLessEqual({"check", "assess", "verify", "drift", "bench"}, set(commands))
+        contract = (Path(__file__).parent.parent / "docs" / "contract.md").read_text(encoding="utf-8")
+        for command in commands:
+            self.assertRegex(contract, rf"(?m)^\| `plotarmor {command}\b", command)
 
     def test_usage_errors_exit_2_and_leave_stdout_empty(self) -> None:
         for argv in (
