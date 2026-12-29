@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from measurements.saferetry import declarations, guard, recorded
 from measurements.saferetry import run as runner
@@ -217,15 +221,66 @@ class RunnerTest(unittest.TestCase):
         self.file.write_text("".join(json.dumps(base | record) + "\n" for record in records), encoding="utf-8")
 
     def test_runs_with_and_without_plotarmor_never_share_a_file(self) -> None:
-        out = ["--out", str(self.file)]
-        runner._keep_apart(out)
+        out, which = ["--out", str(self.file)], {"trees": {"src/plotarmor/shield": "a"}}
+        runner._keep_apart(out, which)
         self.write({"label": "SUCCESS"})
         with self.assertRaisesRegex(SystemExit, "holds runs without PlotArmor"):
-            runner._keep_apart(out)
-        self.write({"label": "SUCCESS", "plotarmor": {}})
-        runner._keep_apart(out)
+            runner._keep_apart(out, which)
+        self.write({"label": "SUCCESS", "plotarmor": which})
+        runner._keep_apart(out, which)
         with self.assertRaisesRegex(SystemExit, "--out"):
-            runner._keep_apart([])
+            runner._keep_apart([], which)
+        # A file never goes on with another Shield, and a record that does not name its Shield is no proof.
+        for other in ({"trees": {"src/plotarmor/shield": "b"}}, {"commit": "196bbb6"}):
+            self.write({"label": "SUCCESS", "plotarmor": which}, {"label": "SUCCESS", "plotarmor": other})
+            with self.assertRaisesRegex(SystemExit, "another PlotArmor"):
+                runner._keep_apart(out, which)
+
+    def checkout(self) -> Path:
+        """A small repository with the same folders, so that the test may change it."""
+        root = self.file.parent / "checkout"
+        for part in ("shield", "runtime"):
+            (root / "src/plotarmor" / part).mkdir(parents=True)
+            (root / "src/plotarmor" / part / "rules.py").write_text(f"{part} = 1\n", encoding="utf-8")
+        self.git(root, "init", "-q")
+        self.git(root, "add", "-A")
+        self.git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one")
+        return root
+
+    def git(self, root: Path, *args: str) -> str:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    def test_a_run_names_the_shield_that_is_on_the_disk(self) -> None:
+        root = self.checkout()
+        shield, runtime = "src/plotarmor/shield", "src/plotarmor/runtime"
+        loaded = SimpleNamespace(__file__=str(root / "src/plotarmor/__init__.py"))
+        with mock.patch.object(runner, "ROOT", root.resolve()), mock.patch.dict(sys.modules, plotarmor=loaded):
+            clean = runner.product()
+            self.assertEqual(clean["commit"], self.git(root, "rev-parse", "HEAD"))
+            for part in (shield, runtime):
+                self.assertEqual(clean["trees"][part], self.git(root, "rev-parse", f"HEAD:{part}"))
+            (root / shield / "rules.py").write_text("shield = 2\n", encoding="utf-8")
+            (root / shield / "new.py").write_text("", encoding="utf-8")
+            changed = runner.product()
+            self.assertEqual(self.git(root, "diff", "--cached", "--name-only"), "")  # nothing got staged
+        self.assertEqual(changed["commit"], clean["commit"] + "+changes")
+        self.assertNotEqual(changed["trees"][shield], clean["trees"][shield])
+        self.assertEqual(changed["trees"][runtime], clean["trees"][runtime])
+
+    def test_plotarmor_from_another_checkout_stops_the_run(self) -> None:
+        """The bridge imports PlotArmor first, so PYTHONPATH decides which one it is."""
+        with mock.patch.object(runner, "ROOT", self.checkout().resolve()):
+            with self.assertRaisesRegex(SystemExit, "PlotArmor comes from .* Set PYTHONPATH"):
+                runner.product()
+
+    def test_every_record_with_plotarmor_names_the_shield(self) -> None:
+        guarded = SimpleNamespace(calls=[], plotarmor_record=lambda: {"declarations": "1"}, guard=mock.Mock())
+        oracle = SimpleNamespace(behavior=lambda env: {})
+        which = {"commit": "c", "trees": {"src/plotarmor/shield": "a"}}
+        with mock.patch.dict(sys.modules, {"saferetry": mock.Mock(), "saferetry.oracle": oracle}):
+            record = runner._recorded(lambda: {"label": "SUCCESS"}, SimpleNamespace(env=guarded), which)()
+        self.assertEqual(record["plotarmor"], {**which, "declarations": "1", "agent_alone": {}})
 
     def test_the_table_shows_every_label_and_a_false_success(self) -> None:
         self.write(

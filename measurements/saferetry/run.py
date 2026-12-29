@@ -16,8 +16,10 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 from collections import Counter
 from collections.abc import Callable
@@ -30,6 +32,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from a
 from measurements.saferetry import recorded  # noqa: E402
 
 COMMIT = "0a0a61da5186bad2d0c6d6ca904bf6160d167ee7"
+# What decides in a run with PlotArmor. A commit alone does not say whether two runs had the same Shield.
+PRODUCT = ("src/plotarmor/shield", "src/plotarmor/runtime", "src/plotarmor")
 
 
 def main() -> int:
@@ -45,13 +49,14 @@ def main() -> int:
         print(table(ours.table))
         return 0
     run = load(ours.repo)
+    which = product() if ours.guard else {}
     if ours.guard:
-        put_in_front(run)
+        put_in_front(run, which)
     if ours.recorded:
         print(recorded.play(run, Path(ours.recorded[0]), ours.recorded[1]))
         return 0
     if ours.guard:
-        _keep_apart(theirs)
+        _keep_apart(theirs, which)
     sys.argv = ["run.py", *theirs]
     return int(run.main())
 
@@ -70,18 +75,20 @@ def load(repo: Path) -> Any:
     return run
 
 
-def put_in_front(run: Any) -> None:
+def put_in_front(run: Any, which: dict[str, Any]) -> None:
     """Three names in their module: the environment, the function that makes one run, and the scripted
     policies. A model goes through their agent loop as before."""
     from measurements.saferetry.guard import guarded
 
     here = threading.local()
     run.Env = guarded(run.Env, lambda env: setattr(here, "env", env))
-    run.one_run = _recorded(run.one_run, here, _commit())
+    run.one_run = _recorded(run.one_run, here, which)
     run.POLICIES = {name: _until_it_cannot_read(policy) for name, policy in run.POLICIES.items()}
 
 
-def _recorded(one_run: Callable[..., dict[str, Any]], here: Any, commit: str) -> Callable[..., dict[str, Any]]:
+def _recorded(
+    one_run: Callable[..., dict[str, Any]], here: Any, which: dict[str, Any]
+) -> Callable[..., dict[str, Any]]:
     """Adds what PlotArmor did, and the behavior of the agent alone: their statistics count every call, and
     some of them are now PlotArmor's lookups."""
 
@@ -92,7 +99,7 @@ def _recorded(one_run: Callable[..., dict[str, Any]], here: Any, commit: str) ->
             record = one_run(*args, **kwargs)
             alone = copy.copy(here.env)
             alone.calls = [call for call in alone.calls if call.get("by") != "plotarmor"]
-            did = {"commit": commit, **here.env.plotarmor_record(), "agent_alone": behavior(alone)}
+            did = {**which, **here.env.plotarmor_record(), "agent_alone": behavior(alone)}
             return {**record, "subject": "guard", "plotarmor": did}
         finally:
             here.env.guard.close()
@@ -115,8 +122,9 @@ def _until_it_cannot_read(policy: Callable[[Any], None]) -> Callable[[Any], None
     return play
 
 
-def _keep_apart(theirs: list[str]) -> None:
-    """Runs with and without PlotArmor have the same keys, so in one file the second would be skipped."""
+def _keep_apart(theirs: list[str], which: dict[str, Any]) -> None:
+    """Runs with and without PlotArmor have the same keys, so in one file the second would be skipped. And a
+    file that goes on with another PlotArmor would show the mix of both as one result."""
     out = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     out.add_argument("--out", type=Path)
     file = out.parse_known_args(theirs)[0].out
@@ -124,15 +132,37 @@ def _keep_apart(theirs: list[str]) -> None:
         raise SystemExit("saferetry: name a file of its own with --out")
     if file.exists():
         with file.open(encoding="utf-8") as lines:
-            if any("plotarmor" not in json.loads(line) for line in lines if line.strip()):
-                raise SystemExit(f"saferetry: {file} holds runs without PlotArmor. Take another file")
+            for record in map(json.loads, filter(str.strip, lines)):
+                if "plotarmor" not in record:
+                    raise SystemExit(f"saferetry: {file} holds runs without PlotArmor. Take another file")
+                if record["plotarmor"].get("trees") != which["trees"]:
+                    raise SystemExit(
+                        f"saferetry: {file} holds runs of another PlotArmor, or does not say of which. Take another file"
+                    )
 
 
-def _commit() -> str:
-    git = ["git", "-C", str(ROOT)]
-    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
-    return commit + ("+changes" if changed.strip() else "")
+def product() -> dict[str, Any]:
+    """Which PlotArmor runs: the commit, and the git tree of each part as it is on the disk now, with every
+    change that is not committed. `git rev-parse COMMIT:src/plotarmor/shield` gives the same for a commit."""
+    import plotarmor
+
+    # The bridge imports PlotArmor before this script does, and PYTHONPATH may lead it to another checkout.
+    if (loaded := Path(plotarmor.__file__).resolve().parent) != ROOT / "src" / "plotarmor":
+        raise SystemExit(f"saferetry: PlotArmor comes from {loaded}, not from {ROOT}. Set PYTHONPATH to {ROOT / 'src'}")
+
+    def git(*args: str, **env: str) -> str:
+        done = subprocess.run(
+            ["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True, env={**os.environ, **env}
+        )
+        return done.stdout.strip()
+
+    with tempfile.TemporaryDirectory() as folder:  # an index of our own, so that nothing gets staged
+        index = {"GIT_INDEX_FILE": str(Path(folder, "index"))}
+        git("read-tree", "HEAD", **index)
+        git("add", "--all", "--", PRODUCT[-1], **index)
+        now = git("write-tree", **index)
+    trees = {part: git("rev-parse", f"{now}:{part}") for part in PRODUCT}
+    return {"commit": git("rev-parse", "HEAD") + ("+changes" if git("status", "--porcelain") else ""), "trees": trees}
 
 
 def table(files: list[Path]) -> str:
@@ -153,7 +183,9 @@ def table(files: list[Path]) -> str:
     order = sorted(cells, key=lambda k: (k[0], k[2], k[3], k[1] != "raw"))
     rows += [(*key, *(str(cells[key][name] or "-") for name in names)) for key in order]
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
-    return "\n".join("  ".join(text.ljust(width) for text, width in zip(row, widths, strict=True)).rstrip() for row in rows)
+    return "\n".join(
+        "  ".join(text.ljust(width) for text, width in zip(row, widths, strict=True)).rstrip() for row in rows
+    )
 
 
 if __name__ == "__main__":

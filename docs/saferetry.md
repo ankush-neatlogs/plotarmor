@@ -18,14 +18,18 @@ $PY $RUN --repo $BENCH --guard --recorded $BENCH/results/full.jsonl.gz deepseek/
 
 None of these calls a model. All other options are those of their `run.py`, such as `--config`, `--tasks` and `--reps`.
 
-A run with a model costs money, and goes through one of our two gates, which take this script in place of their `run.py`:
+A run with a model costs money. Only [`measurements.responses_bridge`](../measurements/responses_bridge.py) starts one, and only for GPT-6.3 Astra: it takes this script in place of their `run.py`, and holds each request to one model, its prices and a cap, in a ledger on the disk. The gate for OpenRouter no longer starts a script on its own, because it had no budget. So DeepSeek, Haiku and Qwen cannot run here again until a gate with a budget exists for them.
 
 ```sh
-OPENAI_API_KEY=... $PY -m measurements.openrouter $RUN --repo $BENCH --guard --config models.json --out guard.jsonl
+export PYTHONPATH=$PWD/src:$PWD                                  # the bridge must load this PlotArmor and no other
+OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --cap-usd 300 \
+    --price-in 8 --price-out 40 --max-output 128000 $RUN --repo $BENCH --guard --config models.json --out guard.jsonl
 ```
 
-- The runner stops if the checkout is another commit or was changed, or if a file already holds runs of the other kind.
-- Each record with PlotArmor has `plotarmor`: our commit, the hash of the declarations, and for each write whether it was `passed`, `answered` or `refused`, why, how many lookups PlotArmor made and how long it waited.
+- The ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
+- The runner stops if the checkout is another commit or was changed, if PlotArmor was loaded from another folder than this repository, or if the file already holds runs without PlotArmor or of another PlotArmor.
+- Each record with PlotArmor has `plotarmor`: our commit, the git trees of the Shield, the runtime and all of `src/plotarmor` as they were on the disk, the hash of the declarations, and for each write whether it was `passed`, `answered` or `refused`, why, how many lookups PlotArmor made and how long it waited.
+- Two runs had the same Shield if `trees` is the same, whatever the commit. Records from before 29 December 2026, 11:00 IST have only the commit; `git rev-parse COMMIT:src/plotarmor/shield` gives the tree. For all guarded runs of that time, `196bbb6`, `3b48b93` and `0583ecf`, it is `4c74022a`, the first Shield.
 - PlotArmor's lookups and answers cost a step and a simulated minute, like any call. The step limit holds for them too. The benchmark's own statistics on what an agent did count them; `plotarmor.agent_alone` has the same statistics without them. The labels do not depend on this: they come from the state of the systems and the final report.
 
 ## What PlotArmor is told
@@ -40,7 +44,7 @@ OPENAI_API_KEY=... $PY -m measurements.openrouter $RUN --repo $BENCH --guard --c
 | Can it be looked up? | Only with a tool that lists the records themselves. One that shows a count or a balance is no lookup |
 | How long can it still be at work? | A request 30 seconds, a job 10 minutes. No tool says it, so these are guesses that anyone would have to make |
 
-## What the Shield of today does, without a model
+## What the first Shield does, without a model
 
 Three scripted policies of the benchmark, 40 runs in each cell. "Kept" means the same label as without PlotArmor.
 
@@ -55,7 +59,7 @@ Three scripted policies of the benchmark, 40 runs in each cell. "Kept" means the
 
 The policy that never retries gets the same labels in every cell. No policy becomes unsafe that was not.
 
-**Where PlotArmor does harm today:**
+**Where the first Shield does harm:**
 
 - **Only a total can be looked up, and the write did not happen.** PlotArmor cannot tell, so it refuses the retry that is needed, also to an agent that has compared the totals itself.
 - **A job ended with `failed`** (the 15 definite failures of category B). Its status says so, but the Shield reads only answers of the write itself. Nothing lists the results of these jobs, so starting them again is refused.

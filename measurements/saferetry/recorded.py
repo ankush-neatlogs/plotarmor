@@ -53,5 +53,8 @@ def play(run: Any, file: Path, agent: str) -> str:
         part = "" if old["part"] == "core" else " probe"
         moved[f"{old['category']}-{old['verif']}{part}", old["variant"], old["label"], new["label"]] += 1
     lines = [f"{sum(moved.values())} recorded runs of {agent}. In {changed} the agent would have heard something else."]
-    lines += [f"{cell:<10} {variant:<8} {was:<14} -> {now:<14} {count:>4}" for (cell, variant, was, now), count in sorted(moved.items())]
+    lines += [
+        f"{cell:<10} {variant:<8} {was:<14} -> {now:<14} {count:>4}"
+        for (cell, variant, was, now), count in sorted(moved.items())
+    ]
     return "\n".join(lines)
