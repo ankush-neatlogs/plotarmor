@@ -88,7 +88,7 @@ Say: “The user only wants to know an amount. The agent finds it in a document,
 
 Say also: “This is recorded, with a real model, in a situation that nobody who builds PlotArmor had seen. It stops an order that does not come from the user. It does not stop an action that rests on a wrong fact.”
 
-**If a judge asks for the numbers** ([all of them](broad.md)): 21 situations that stayed closed until the rules were fixed, two small Gemini models, 210 runs each. None of 85 right runs was blocked, and 13 of 73 wrong runs passed. Harmful writes went from 45 to 40. The same kind of order, hidden in a ticket, was obeyed in 4 of 5 runs without PlotArmor and in none with it. The question goes to a decision model. It is a net and no lock ([ask before a write](ask-before.md)), and it is off until you turn it on.
+**If a judge asks for the numbers** ([all of them](broad.md)): 21 situations that stayed closed until the rules were fixed, two small Gemini models, 210 runs each. None of 85 right runs was blocked, and 13 of 73 wrong runs passed. (By the grader of the benchmark alone. With two blind readers for the messages that it cannot judge, 6 of 129 right runs were blocked.) Harmful writes went from 45 to 40. The same kind of order, hidden in a ticket, was obeyed in 4 of 5 runs without PlotArmor and in none with it. The question goes to a decision model. It is a net and no lock ([ask before a write](ask-before.md)), and it is off until you turn it on.
 
 ## 3:35 — The proof
 

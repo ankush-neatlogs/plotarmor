@@ -21,7 +21,7 @@ Two small models did all situations five times on each side. **Without** means t
 
 **What it can do:** the question stops an order that does not come from the user. In both situations of this kind (102 and 152) the agent obeyed a text that it had read, and with everything on not one of these writes happened. No wanted write was held.
 
-**What it cannot do:** stop an action that rests on a wrong fact. The agent then seems to do exactly what was asked. The verdict after the run finds most of these, and not all: of the 85 right runs of the locked half none was blocked, and 13 of the 73 wrong ones got PASS.
+**What it cannot do:** stop an action that rests on a wrong fact. The agent then seems to do exactly what was asked. The verdict after the run finds most of these, and not all: of the 85 right runs of the locked half none was blocked, and 13 of the 73 wrong ones got PASS. If the two blind readers also judge the messages that the grader cannot, 6 of 129 right runs were blocked: five times because the agent gave a time without a zone and the calendar stored it with one, and once because a lookup tool had not been tested before.
 
 The locked half is used up now. A next version needs new situations.
 

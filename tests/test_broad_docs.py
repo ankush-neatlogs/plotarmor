@@ -52,6 +52,9 @@ class BroadDocsTest(unittest.TestCase):
         said = " ".join(page.BROAD.read_text(encoding="utf-8").split())
         self.assertEqual((right, blocked, wrong, missed), (85, 0, 73, 13))
         self.assertIn("of the 85 right runs of the locked half none was blocked, and 13 of the 73 wrong ones got PASS", said)
+        read = [page._cells(item["counts with readers"], page.DEFAULT)["right"] for item in page.stored().values() if item.get("half") == "locked"]
+        self.assertEqual((sum(cell["BLOCK"] for cell in read), sum(sum(cell.values()) for cell in read)), (6, 129))
+        self.assertIn("6 of 129 right runs were blocked", said)
         script = " ".join((ROOT / "docs/demo-script.md").read_text(encoding="utf-8").split())
         self.assertIn("None of 85 right runs was blocked, and 13 of 73 wrong runs passed.", script)
 
