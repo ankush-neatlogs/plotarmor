@@ -57,14 +57,31 @@ class DirectoryRecords:
             return None
         return found
 
-    def get_strict(self, org_id: str, project_id: str, kind: Any, id: str) -> Any:
-        """Only an absent file can mean there is no revocation."""
-        found = _read(self._path(kind, id), kind, strict=True)
-        if found is not None:
-            check_scope(org_id, project_id, found)
-            if id_of(found) != id:
-                raise ContractError("record", "the stored record has a different identity")
-        return found
+    def revocation(self, org_id: str, project_id: str, assessment_id: str, certificate_id: str) -> Any:
+        """The revocation of an assessment or its certificate, or None if this directory has none.
+
+        `get` says None also for a file that it cannot read, and a caller would take that for "not revoked".
+        So every file in the folder must be readable, whatever its name, and one that names this assessment
+        must belong to it. Raises ContractError if that does not hold."""
+        expected = self._path(schema.Revocation, assessment_id)
+        folder = expected.parent
+        if not os.path.lexists(folder):
+            return None
+        try:
+            # Not glob(): it says nothing about a folder that it cannot read.
+            paths = sorted(folder / name for name in os.listdir(folder) if name.endswith(".json"))
+            found = {path: schema.Revocation.from_dict(loads(path.read_bytes())) for path in paths}
+        except FileNotFoundError as exc:  # a link to a place that is not there
+            raise ContractError("revocation", f"{exc.filename} leads nowhere") from exc
+        mine = None
+        for path, record in found.items():
+            names_it = record.assessment_id == assessment_id or record.certificate_id == certificate_id
+            if not names_it and path != expected:
+                continue
+            if (record.org_id, record.project_id, record.assessment_id) != (org_id, project_id, assessment_id):
+                raise ContractError("revocation", "the stored record is about something else")
+            mine = record
+        return mine
 
     def has_file(self, kind: Any, id: str) -> bool:
         return self._path(kind, id).exists()
@@ -119,14 +136,10 @@ class DirectoryEvents:
         return self.directory / "events" / f"{hashlib.sha256(run_id.encode()).hexdigest()[:40]}.jsonl"
 
 
-def _read(path: Path, kind: Any, *, strict: bool = False) -> Any:
+def _read(path: Path, kind: Any) -> Any:
     try:
         return kind.from_dict(loads(path.read_bytes()))
-    except FileNotFoundError:
-        return None
-    except ContractError:
-        if strict:
-            raise
+    except (FileNotFoundError, ContractError):
         return None
 
 

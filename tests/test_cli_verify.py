@@ -17,6 +17,7 @@ from plotarmor import certificate, cli
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, write_json
 from plotarmor.contract import Verdict
+from plotarmor.schema import Revocation
 from tests import certificate_support
 from tests.test_assess import NOT_INSTALLED, without_signatures
 
@@ -125,14 +126,14 @@ class VerifyCommandTest(unittest.TestCase):
         self.assertEqual((code, err), (1, ""))
         self.assertEqual(
             out,
-            "revocation_unknown: The revocation record cannot be read, so nobody can say whether it was revoked.\n",
+            "revocation_unknown: A revocation record cannot be read, so nobody can say whether it was revoked.\n",
         )
         with without_signatures():
             code, out, err = self.command(str(directory), self.good_id)
         self.assertEqual((code, err), (1, ""))
         self.assertEqual(
             out,
-            "revocation_unknown: The revocation record cannot be read, so nobody can say whether it was revoked.\n",
+            "revocation_unknown: A revocation record cannot be read, so nobody can say whether it was revoked.\n",
         )
 
     def test_a_misplaced_revocation_never_counts_as_no_revocation(self) -> None:
@@ -155,6 +156,52 @@ class VerifyCommandTest(unittest.TestCase):
                 self.assertEqual((code, err), (1, ""))
                 self.assertTrue(out.startswith("revocation_unknown:"), out)
                 self.assertNotIn("other project detail", out)
+
+    def test_a_revocation_under_another_name_or_behind_a_dead_link_is_never_valid(self) -> None:
+        def renamed(folder: Path, file: Path) -> None:
+            file.rename(folder / "renamed.json")
+
+        def renamed_and_unreadable(folder: Path, file: Path) -> None:
+            file.unlink()
+            (folder / "renamed.json").write_text("{}", encoding="utf-8")
+
+        def dead_file(folder: Path, file: Path) -> None:
+            file.unlink()
+            file.symlink_to(folder / "not-there.json")
+
+        def dead_folder(folder: Path, file: Path) -> None:
+            shutil.rmtree(folder)
+            folder.symlink_to(folder.parent / "not-there")
+
+        for change, state in (
+            (renamed, "revoked"), (renamed_and_unreadable, "revocation_unknown"),
+            (dead_file, "revocation_unknown"), (dead_folder, "revocation_unknown"),
+        ):  # fmt: skip
+            with self.subTest(change=change.__name__):
+                directory = self.copy(self.good, change.__name__)
+                certificate.revoke(
+                    DirectoryRecords(directory), ORGANIZATION, PROJECT, self.good_assessment,
+                    at_ms=1, actor="a-tester", reason="The tool changed.",
+                )  # fmt: skip
+                folder = directory / "records" / "Revocation"
+                change(folder, next(folder.glob("*.json")))
+                code, out, err = self.command(str(directory), self.good_id)
+                self.assertEqual((code, err), (1, ""))
+                self.assertTrue(out.startswith(f"{state}:"), out)
+
+    def test_a_revocation_folder_that_cannot_be_read_is_exit_2(self) -> None:
+        directory = self.copy(self.good, "no-folder")
+        (directory / "records" / "Revocation").write_text("not a folder", encoding="utf-8")
+        code, out, err = self.command(str(directory), self.good_id)
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(err.startswith("plotarmor: verify: "), err)
+
+    def test_the_revocation_of_another_certificate_does_not_matter(self) -> None:
+        directory = self.copy(self.good, "other-revoked")
+        other = Revocation(ORGANIZATION, PROJECT, "assessment-other", "certificate-other", 1, "a-tester", "Old.")
+        DirectoryRecords(directory).put(ORGANIZATION, PROJECT, other)
+        code, out, err = self.command(str(directory), self.good_id)
+        self.assertEqual((code, out, err), (0, "valid: The certificate is valid.\n", ""))
 
     def test_missing_evidence_is_never_valid(self) -> None:
         for name, missing in (("no-record", "record"), ("no-events", "event")):

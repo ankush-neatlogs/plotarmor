@@ -41,7 +41,6 @@ from plotarmor.schema import (
     Passport,
     PriceTable,
     RecordType,
-    Revocation,
     Scenario,
     Subject,
     ToolCall,
@@ -493,11 +492,11 @@ def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verificati
         keys = certificate.KeyList(())
     about = signed.read_unverified().assessment
     try:
-        revocation = records.get_strict(*SCOPE, Revocation, about.assessment_id)
+        revocation = records.revocation(*SCOPE, about.assessment_id, certificate_id)
     except ContractError:
         return Verification(
             VerificationState.REVOCATION_UNKNOWN,
-            "The revocation record cannot be read, so nobody can say whether it was revoked.",
+            "A revocation record cannot be read, so nobody can say whether it was revoked.",
             now,
         )
     revocations = certificate.Revocations(*SCOPE, now, () if revocation is None else (revocation,))
