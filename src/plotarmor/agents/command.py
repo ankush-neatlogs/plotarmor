@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import math
 import os
 import queue
 import re
@@ -41,8 +42,8 @@ class CommandAgent:
 
     The command is an argument sequence and never runs through a shell. Only a small allowlist of
     environment variables is passed to it. stdin and stdout speak JSON Lines, one object on each
-    line. The command writes `tool_call` and `final` events. The adapter returns its actual exit
-    status, final answer and reported usage, and gives unknown usage and costs as None.
+    line. The command writes `tool_call`, `final` and `error` events. The adapter returns its actual
+    exit status, final answer and reported usage, and gives unknown usage and costs as None.
     """
 
     def __init__(self, version: AgentVersion, command: Sequence[str]) -> None:
@@ -99,7 +100,7 @@ class CommandAgent:
                 env=_environment(),
                 start_new_session=os.name == "posix",
             )
-        except OSError as error:
+        except (OSError, ValueError) as error:
             return self._failed("start_failed", f"The command could not start: {error}.")
         with self._lock:
             self._process = process
@@ -136,19 +137,48 @@ class CommandAgent:
         final_usage: tuple[ModelUsage, ...] | None = None
         stdout_done = False
         stdin_open = True
+        exit_code: int | None = None
+        delivery_error: str | None = None
 
         def unfinished(status: ExitStatus) -> AgentResult:
             usage = final_usage if final_seen else _queued_usage(out)
             return self._result(status, usage)
 
+        def exit_failure() -> AgentResult:
+            return AgentResult(
+                ExitStatus.FAILED,
+                self._version,
+                None,
+                final_usage,
+                ErrorInfo("exit_status", f"The command exited with status {exit_code}."),
+            )
+
+        def deadline_result() -> AgentResult:
+            nonlocal exit_code
+            if self._stopped.is_set():
+                return unfinished(ExitStatus.STOPPED)
+            if exit_code is None:
+                exit_code = process.poll()
+            if exit_code is not None and exit_code != 0:
+                return exit_failure()
+            return unfinished(ExitStatus.TIMED_OUT)
+
+        def observe_exit() -> bool:
+            nonlocal exit_code
+            if exit_code is None:
+                code = process.poll()
+                if code is not None:
+                    exit_code = code
+                    _terminate(process)
+            return exit_code is not None
+
         written = _write_before(process, request, ends_at, self._stopped, writers)
         if self._stopped.is_set():
             return unfinished(ExitStatus.STOPPED)
-        exit_code = process.poll()
-        if exit_code is not None:
-            _terminate(process)
-        elif written is None or time.monotonic() >= ends_at:
-            return unfinished(ExitStatus.TIMED_OUT)
+        if written is not True:
+            delivery_error = "The command did not accept the run input."
+        if not observe_exit() and (written is None or time.monotonic() >= ends_at):
+            return deadline_result()
         while True:
             if self._stopped.is_set():
                 return unfinished(ExitStatus.STOPPED)
@@ -157,7 +187,7 @@ class CommandAgent:
             else:
                 remaining = ends_at - time.monotonic()
                 if remaining <= 0:
-                    return unfinished(ExitStatus.TIMED_OUT)
+                    return deadline_result()
                 block = min(POLL_SECONDS, remaining)
             try:
                 kind, payload = out.get(timeout=block)
@@ -190,60 +220,64 @@ class CommandAgent:
                         _close_stdin(process)
                         stdin_open = False
                     continue
+                if event_type == "error":
+                    parsed_error = _parse_error(event)
+                    if isinstance(parsed_error, str):
+                        return self._malformed(parsed_error)
+                    return AgentResult(ExitStatus.FAILED, self._version, None, None, parsed_error)
                 if event_type == "tool_call":
                     parsed_call = _parse_tool_call(event)
                     if isinstance(parsed_call, str):
                         return self._malformed(parsed_call)
-                    if exit_code is not None:
-                        continue
                     call_id, name, arguments = parsed_call
                     if self._stopped.is_set():
                         return unfinished(ExitStatus.STOPPED)
                     if time.monotonic() >= ends_at:
-                        return unfinished(ExitStatus.TIMED_OUT)
+                        return deadline_result()
                     response = _call_tool_before(
                         by_name, call_id, name, arguments, ends_at, self._stopped
                     )
                     if self._stopped.is_set():
                         return unfinished(ExitStatus.STOPPED)
-                    code = process.poll()
-                    if code is not None:
-                        exit_code = code
-                        _terminate(process)
-                        continue
                     if response is None or time.monotonic() >= ends_at:
-                        return unfinished(ExitStatus.TIMED_OUT)
+                        return deadline_result()
+                    if exit_code is not None:
+                        delivery_error = (
+                            delivery_error or "The command exited before it accepted a tool result."
+                        )
+                        continue
                     written = _write_before(
                         process, _encode(response), ends_at, self._stopped, writers
                     )
                     if self._stopped.is_set():
                         return unfinished(ExitStatus.STOPPED)
-                    code = process.poll()
-                    if code is not None:
-                        exit_code = code
-                        _terminate(process)
-                        continue
-                    if written is None or time.monotonic() >= ends_at:
-                        return unfinished(ExitStatus.TIMED_OUT)
+                    if written is False:
+                        delivery_error = delivery_error or "The command did not accept a tool result."
+                    elif written is None:
+                        if observe_exit():
+                            delivery_error = (
+                                delivery_error
+                                or "The command exited before it accepted a tool result."
+                            )
+                        elif time.monotonic() >= ends_at:
+                            return deadline_result()
+                    else:
+                        observe_exit()
+                    if time.monotonic() >= ends_at:
+                        return deadline_result()
                     continue
-                return self._malformed("The command wrote an event that is not tool_call or final.")
+                return self._malformed(
+                    "The command wrote an event that is not tool_call, final or error."
+                )
             if exit_code is None:
-                code = process.poll()
-                if code is not None:
-                    exit_code = code
-                    _terminate(process)
-                    continue
+                observe_exit()
             if exit_code is not None and stdout_done and kind == "":
                 if self._stopped.is_set():
                     return unfinished(ExitStatus.STOPPED)
                 if exit_code != 0:
-                    return AgentResult(
-                        ExitStatus.FAILED,
-                        self._version,
-                        None,
-                        final_usage,
-                        ErrorInfo("exit_status", f"The command exited with status {exit_code}."),
-                    )
+                    return exit_failure()
+                if delivery_error is not None:
+                    return self._malformed(delivery_error)
                 if final_seen:
                     return AgentResult(
                         ExitStatus.COMPLETED, self._version, final_message, final_usage
@@ -398,7 +432,27 @@ def _decode(line: str) -> dict[str, Any]:
         raise ValueError("The command wrote a result that is not JSON.") from error
     if not isinstance(value, dict):
         raise ValueError("The command wrote a result that is not a JSON object.")
+    _validate_json(value)
     return cast(dict[str, Any], value)
+
+
+def _validate_json(value: Any) -> None:
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError("The command wrote text that is not valid Unicode.") from error
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("The command wrote a number that is not finite.")
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
 
 
 def _queued_usage(
@@ -445,6 +499,16 @@ def _parse_final(event: Mapping[str, Any]) -> tuple[str, tuple[ModelUsage, ...] 
     except ValueError as error:
         return f"The final result has invalid usage: {error}."
     return message, usage
+
+
+def _parse_error(event: Mapping[str, Any]) -> ErrorInfo | str:
+    code = event.get("code")
+    message = event.get("message")
+    if not isinstance(code, str) or not re.search(NOT_BLANK, code):
+        return "An error event needs a non-empty string code."
+    if not isinstance(message, str) or not re.search(NOT_BLANK, message):
+        return "An error event needs a non-empty string message."
+    return ErrorInfo(code, message)
 
 
 def _parse_usage(value: Any) -> tuple[ModelUsage, ...] | None:

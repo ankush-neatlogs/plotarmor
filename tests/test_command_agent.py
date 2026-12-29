@@ -181,6 +181,9 @@ sys.exit(7)
                 {"type": "final", "message": "ok", "usage": [{"model": "m", "input_tokens": True}]}
             ),
             "unknown_event": send({"type": "other"}),
+            "missing_error_code": send({"type": "error", "message": "failed"}),
+            "blank_error_code": send({"type": "error", "code": "  ", "message": "failed"}),
+            "blank_error_message": send({"type": "error", "code": "RuntimeError", "message": "  "}),
             "bad_tool_call": send(
                 {"type": "tool_call", "id": "c1", "name": "record_note", "arguments": []}
             ),
@@ -624,6 +627,143 @@ sys.exit(7)
                 "sys.exit(7)\n"
             )
             result = CommandAgent(VERSION, command(code)).run("x" * (256 * 1024), [], 2_000)
+            child_pid = int(child_pid_file.read_text(encoding="utf-8"))
+            try:
+                self.assertIs(result.status, ExitStatus.FAILED)
+                self.assertIsNone(result.final_message)
+                assert result.error is not None
+                self.assertEqual(result.error.code, "exit_status")
+                self.assertIn("7", result.error.message)
+                _assert_dead(child_pid)
+            finally:
+                _kill_if_alive(child_pid)
+
+    def test_queued_tool_calls_run_and_undelivered_results_fail(self) -> None:
+        body = (
+            'print(json.dumps({"type": "tool_call", "id": "c1", "name": "record_note", "arguments": {"step": 1}}), flush=True)\n'
+            'print(json.dumps({"type": "tool_call", "id": "c2", "name": "record_note", "arguments": {"step": 2}}), flush=True)\n'
+            'print(json.dumps({"type": "final", "message": "done"}), flush=True)\n'
+        )
+        calls: list[int] = []
+
+        def record_note(step: int) -> dict[str, int]:
+            calls.append(step)
+            if step == 1:
+                time.sleep(0.25)
+            return {"step": step}
+
+        tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+        result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 60_000)
+        self.assertIs(result.status, ExitStatus.FAILED)
+        self.assertIsNone(result.final_message)
+        self.assertEqual(calls, [1, 2])
+        assert result.error is not None
+        self.assertEqual(result.error.code, "malformed_result")
+
+    def test_a_failed_tool_result_write_is_not_reported_as_completed(self) -> None:
+        body = (
+            "import os\n"
+            "os.close(0)\n"
+            'print(json.dumps({"type": "tool_call", "id": "c1", "name": "record_note", "arguments": {"step": 1}}), flush=True)\n'
+            "time.sleep(0.5)\n"
+            'print(json.dumps({"type": "final", "message": "done"}), flush=True)\n'
+        )
+        calls: list[dict[str, Any]] = []
+
+        def record_note(**arguments: Any) -> dict[str, Any]:
+            calls.append(arguments)
+            return {}
+
+        tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+        result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 60_000)
+        self.assertIs(result.status, ExitStatus.FAILED)
+        self.assertIsNone(result.final_message)
+        self.assertEqual(calls, [{"step": 1}])
+        assert result.error is not None
+        self.assertEqual(result.error.code, "malformed_result")
+
+    def test_invalid_tool_argument_values_do_not_reach_a_tool(self) -> None:
+        lines = {
+            "infinite_number": '{"type":"tool_call","id":"c1","name":"record_note","arguments":{"x":1e400}}',
+            "lone_surrogate": '{"type":"tool_call","id":"c1","name":"record_note","arguments":{"x":"\\ud800"}}',
+        }
+        for name, line in lines.items():
+            with self.subTest(name):
+                calls: list[dict[str, Any]] = []
+
+                def record_note(**arguments: Any) -> dict[str, Any]:
+                    calls.append(arguments)
+                    return {}
+
+                tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+                body = f"print({line!r}, flush=True)"
+                result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 60_000)
+                self.assertIs(result.status, ExitStatus.FAILED)
+                self.assertIsNone(result.final_message)
+                assert result.error is not None
+                self.assertEqual(result.error.code, "malformed_result")
+                self.assertEqual(calls, [])
+
+    def test_an_invalid_executable_path_is_a_failed_start(self) -> None:
+        adapter = CommandAgent(VERSION, ["bad\x00path"])
+        result = adapter.run("go", [], 60_000)
+        self.assertIs(result.status, ExitStatus.FAILED)
+        self.assertIsNone(result.final_message)
+        assert result.error is not None
+        self.assertEqual(result.error.code, "start_failed")
+
+    def test_an_error_event_reports_the_agent_fault_without_stderr(self) -> None:
+        body = (
+            'print("synthetic-secret-value", file=sys.stderr, flush=True)\n'
+            + send({"type": "error", "code": "RuntimeError", "message": "scripted failure"})
+        )
+        result = CommandAgent(VERSION, fixture(body)).run("go", [], 60_000)
+        self.assertIs(result.status, ExitStatus.FAILED)
+        self.assertIsNone(result.final_message)
+        self.assertIsNone(result.usage)
+        assert result.error is not None
+        self.assertEqual(result.error.code, "RuntimeError")
+        self.assertEqual(result.error.message, "scripted failure")
+        self.assertNotIn("synthetic-secret-value", result.error.message)
+
+    def test_stderr_is_not_exposed_when_the_command_fails(self) -> None:
+        body = (
+            'print("synthetic-secret-value", file=sys.stderr, flush=True)\n'
+            "sys.exit(3)\n"
+        )
+        result = CommandAgent(VERSION, fixture(body)).run("go", [], 60_000)
+        self.assertIs(result.status, ExitStatus.FAILED)
+        assert result.error is not None
+        self.assertEqual(result.error.code, "exit_status")
+        self.assertIn("3", result.error.message)
+        self.assertNotIn("synthetic-secret-value", result.error.message)
+
+    def test_nonzero_exit_is_preserved_when_descendant_cleanup_exceeds_deadline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid_file = Path(directory) / "child-pid"
+            ready_file = Path(directory) / "ready"
+            descendant = (
+                "import signal, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                f"open({str(ready_file)!r}, 'w').write('ready')\n"
+                "time.sleep(60)\n"
+            )
+            body = (
+                "import os, subprocess\n"
+                "child = subprocess.Popen(\n"
+                f"    [sys.executable, '-c', {descendant!r}],\n"
+                "    stdin=subprocess.DEVNULL,\n"
+                "    stdout=sys.stdout,\n"
+                "    stderr=subprocess.DEVNULL,\n"
+                ")\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
+                "deadline = time.monotonic() + 5\n"
+                f"while not os.path.exists({str(ready_file)!r}) and time.monotonic() < deadline:\n"
+                "    time.sleep(0.01)\n"
+                + send({"type": "final", "message": "too late"})
+                + "\nsys.exit(7)\n"
+            )
+            result = CommandAgent(VERSION, fixture(body)).run("go", [], 300)
             child_pid = int(child_pid_file.read_text(encoding="utf-8"))
             try:
                 self.assertIs(result.status, ExitStatus.FAILED)
