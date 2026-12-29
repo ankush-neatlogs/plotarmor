@@ -8,12 +8,15 @@ export type ReadBack = (identity: Readonly<Fields>) => readonly object[] | Promi
 
 type Names = string | readonly string[];
 
+/** The Shield settles a write by a total or by the status of its job, and this client has no Shield. */
+type Known = Omit<ToolDef, "total" | "job">;
+
 /**
  * `input_schema` is a JSON Schema: JavaScript keeps no types, so nothing can be read from the function.
  * What you leave out is unknown, never a guess, and docs/wrapping-tools.md explains each field.
  */
 export type ToolSettings =
-  & Partial<Omit<ToolDef, "input_schema" | "read_back" | "identity_fields" | "content_fields" | "redact" | "permissions">>
+  & Partial<Omit<Known, "input_schema" | "read_back" | "identity_fields" | "content_fields" | "redact" | "permissions">>
   & {
     readonly input_schema: Readonly<Fields>;
     readonly identity_fields?: Names;
@@ -26,7 +29,7 @@ export type ToolSettings =
     readonly settle_ms?: number;
   };
 
-export type Definition = Required<ToolDef>;
+export type Definition = Required<Known>;
 
 export type Tool = { readonly definition: Definition; readonly readBack: ReadBack | null };
 
