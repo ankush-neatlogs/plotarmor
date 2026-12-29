@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from plotarmor.contract import ContractError
 from plotarmor.receipts.values import Field, FieldKind
-from plotarmor.schema import ClaimType, Record, sha256_of
+from plotarmor.schema import ClaimType, Record, ToolDef, sha256_of
 
 # Changes whenever the same message could be read in another way.
-READER = "rules/2"
+READER = "rules/3"
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +46,7 @@ class ClaimRule(Record):
     base: tuple[str, ...] = ()
     make: tuple[str, ...] = ()
     things: tuple[str, ...] = ()
+    effect_id_field: str | None = None
     active_only: bool = False
     high_risk: bool = False
 
@@ -68,6 +69,8 @@ class ClaimRule(Record):
             raise ContractError("fields", "must each belong to the claim type, and appear once")
         if self.claim.tool is not None and not self.claim.subject_fields:
             raise ContractError("claim.subject_fields", "must say which record the claim is about")
+        if self.effect_id_field is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", self.effect_id_field):
+            raise ContractError("effect_id_field", "may use only letters, digits, _ and -")
         phrases = [*self.things, *(word for spec in self.fields for word in spec.words)]
         if any(not re.fullmatch(r"[a-z]+( [a-z]+)*", phrase) for phrase in (*self.words, *phrases)):
             raise ContractError("words", "must be lower case words")
@@ -111,6 +114,7 @@ REFUND = ClaimRule(
     base=("refund",),
     make=("issue", "process", "make", "complete"),
     things=("order", "purchase"),
+    effect_id_field="refund_id",
 )
 CHARGE = ClaimRule(
     ClaimType(
@@ -154,3 +158,62 @@ TICKET = ClaimRule(
 )
 
 DEFAULT_RULES = (REFUND, CHARGE, EMAIL, TICKET)
+
+
+def claim_type_name(tool: str) -> str:
+    """Return the derived claim type for one tool name."""
+    return f"{re.sub(r'[^A-Za-z0-9_-]+', '_', tool)}_completed"
+
+
+def derived_rule(tool: "ToolDef") -> ClaimRule | None:
+    """Derive a judge-only rule from a writable ToolDef with a record identity."""
+    if not isinstance(tool, ToolDef) or not tool.writes or not tool.identity_fields:
+        return None
+    effect_id = tool.effect_id_field
+    asserts = tuple(dict.fromkeys((*tool.content_fields, *(("effect_id",) if effect_id else ()))))
+    fields: list[Field] = []
+    properties = tool.input_schema.get("properties", {})
+    if "amount_minor" in properties and "currency" in properties:
+        fields.append(_MONEY)
+    for name in (*tool.identity_fields, *tool.content_fields):
+        schema = properties.get(name, {})
+        if name in {"to", "email", "recipient", "recipients"} and schema.get("type") == "array":
+            fields.append(Field(FieldKind.EMAIL, (name,), as_list=True))
+        elif name.endswith("_id"):
+            prefix = name.removesuffix("_id") or "id"
+            fields.append(
+                Field(
+                    FieldKind.ID,
+                    (name,),
+                    pattern=rf"{re.escape(prefix)}(?: (?:number|no|id))?[ -]?#?([A-Za-z0-9][A-Za-z0-9_-]*)",
+                    value=f"{prefix}-{{}}",
+                    words=(prefix, f"{prefix} number", f"{prefix} id"),
+                )
+            )
+    return ClaimRule(
+        ClaimType(
+            claim_type_name(tool.name),
+            f"A record was written by {tool.name}.",
+            tool.name,
+            tuple(tool.identity_fields),
+            asserts,
+            adds_up=tuple(name for name in tool.content_fields if name.endswith("_minor")),
+        ),
+        tuple({field.names: field for field in fields}.values()),
+        effect_id_field=effect_id,
+    )
+
+
+def rules_for_tools(tools: Sequence["ToolDef"]) -> tuple[ClaimRule, ...]:
+    """Keep built-in rules and derive one judge rule for each other writable tool."""
+    built_in = {rule.claim.tool: rule for rule in DEFAULT_RULES}
+    out: list[ClaimRule] = []
+    for tool in tools:
+        if not isinstance(tool, ToolDef) or not tool.writes or not tool.identity_fields:
+            continue
+        rule = built_in.get(tool.name) or derived_rule(tool)
+        if rule is not None and tool.name in built_in:
+            rule = replace(rule, effect_id_field=tool.effect_id_field)
+        if rule is not None and rule.claim.type not in {item.claim.type for item in out}:
+            out.append(rule)
+    return tuple(out)

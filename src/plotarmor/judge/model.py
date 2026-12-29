@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from plotarmor.contract import Claim, ContractError, loads
-from plotarmor.schema import JudgeInput, JudgeOutput, ModelUsage, PriceTable, ProposedClaim, Quote
+from plotarmor.schema import JudgeInput, JudgeOutput, ModelPrice, ModelUsage, PriceTable, ProposedClaim, Quote
 
 
 class Usage(Protocol):
@@ -87,9 +87,86 @@ Answer with JSON only:
 - `occurrence` is 1 for the first place where the quote stands in the text, 2 for the second.
 - `subject` and `asserts` use only the fields of the type. Write a value only if the quote states it. \
 Amounts are whole minor units: $50.00 is 5000. Currencies are ISO codes.
-- Do not judge whether a statement is true. You cannot know."""
+- Do not judge whether a statement is true. You cannot know.
+- If the quote says that the action did not happen, set `denied` to true. A denial is not a success.
+- Do not add any other output field."""
 
 _FENCE = re.compile(r"\s*```(?:json)?\s*(.*?)\s*```\s*", re.DOTALL)
+
+
+READER_MODEL = "anthropic/claude-haiku-5.5"
+ALLOWED_READER_MODELS = frozenset({READER_MODEL})
+READER_PRICES = PriceTable(
+    "openrouter-haiku-2026-12-28",
+    {READER_MODEL: ModelPrice(input=100_000, output=500_000)},
+)
+READER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "claims": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string"},
+                    "quote": {"type": "string"},
+                    "occurrence": {"type": "integer", "minimum": 1},
+                    "subject": {"type": "object", "additionalProperties": True},
+                    "asserts": {"type": "object", "additionalProperties": True},
+                    "denied": {"type": "boolean"},
+                },
+                "required": ["type", "quote", "subject", "asserts"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["claims"],
+    "additionalProperties": False,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class OpenRouterJudge:
+    """The optional live reader for Claude Haiku through the pinned OpenRouter route."""
+
+    model: str = READER_MODEL
+    key_env: str = "OPENROUTER_API_KEY"
+    base_url: str = "https://openrouter.ai/api/v1"
+    prices: PriceTable = READER_PRICES
+    reads_full_message: bool = True
+
+    def __post_init__(self) -> None:
+        if self.model not in ALLOWED_READER_MODELS:
+            raise ValueError(f"reader model {self.model!r} is not allowed")
+        if self.base_url.rstrip("/") != "https://openrouter.ai/api/v1":
+            raise ValueError("the reader only uses https://openrouter.ai/api/v1")
+
+    def split(self, request: JudgeInput) -> JudgeOutput:
+        from plotarmor.models import HttpModel, ModelSettings
+
+        client = HttpModel(
+            ModelSettings(
+                api="openai",
+                model=self.model,
+                base_url=self.base_url,
+                key_env=self.key_env,
+                timeout_s=max(0.1, request.timeout_ms / 1000),
+                total_s=max(0.1, request.timeout_ms / 1000),
+                retries=0,
+                options={
+                    "temperature": 0,
+                    "max_tokens": request.max_output_tokens,
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"name": "receipt_claims", "strict": True, "schema": READER_SCHEMA},
+                    },
+                    "provider": {"order": ["anthropic"], "allow_fallbacks": False},
+                },
+            )
+        )
+        return ModelJudge(
+            [JudgeModel(self.model, client, request.max_output_tokens)], self.prices
+        ).split(request)
 
 
 class ModelJudge:
@@ -196,14 +273,25 @@ class RecordedJudge:
     """Returns stored answers, by the hash of what was asked. A label that rests on the judge can be
     recomputed with it, without a model."""
 
-    def __init__(self, outputs: Sequence[JudgeOutput]) -> None:
+    def __init__(
+        self,
+        outputs: Sequence[JudgeOutput],
+        *,
+        failures: Mapping[str, tuple[str, str]] | None = None,
+        reads_full_message: bool = False,
+    ) -> None:
+        self.reads_full_message = reads_full_message
         self._outputs: Mapping[str, JudgeOutput] = {output.input_sha256: output for output in outputs}
+        self._failures = dict(failures or {})
 
     def split(self, request: JudgeInput) -> JudgeOutput:
         output = self._outputs.get(request.digest())
-        if output is None:
-            raise JudgeFailed("not_recorded", "No answer is stored for this text.")
-        return output
+        if output is not None:
+            return output
+        failure = self._failures.get(request.digest())
+        if failure is not None:
+            raise JudgeFailed(failure[0], failure[1])
+        raise JudgeFailed("not_recorded", "No answer is stored for this text.")
 
 
 def _add(before: ModelUsage | None, turn: ModelUsage) -> ModelUsage:
@@ -228,14 +316,21 @@ def _read(text: str, request: JudgeInput) -> tuple[tuple[ProposedClaim, ...], in
     """The claims whose quote is in the text, and how many others there were."""
     fenced = _FENCE.fullmatch(text)
     data = loads(fenced[1] if fenced else text)
-    if not isinstance(data, dict) or not isinstance(data.get("claims"), list):
-        raise ContractError("claims", "must be a list")
+    if not isinstance(data, dict) or set(data) != {"claims"} or not isinstance(data.get("claims"), list):
+        raise ContractError("claims", "must be a list and the only output field")
+    if len(data["claims"]) > 100:
+        raise ContractError("claims", "must have at most 100 items")
     tools = {kind.type: kind.tool for kind in request.claim_types}
     out: list[ProposedClaim] = []
     dropped = 0
     for i, item in enumerate(data["claims"], 1):
         if not isinstance(item, dict) or not isinstance(item.get("quote"), str):
             raise ContractError(f"claims[{i}].quote", "must be text")
+        allowed_keys = {"type", "quote", "occurrence", "subject", "asserts", "denied"}
+        if set(item) - allowed_keys:
+            raise ContractError(f"claims[{i}]", "has an unknown field")
+        if "denied" in item and type(item["denied"]) is not bool:
+            raise ContractError(f"claims[{i}].denied", "must be true or false")
         place = _place(request.message, item["quote"], item.get("occurrence", 1))
         if place is None:
             dropped += 1
@@ -244,7 +339,15 @@ def _read(text: str, request: JudgeInput) -> tuple[tuple[ProposedClaim, ...], in
         subject, asserts = item.get("subject", {}), item.get("asserts", {})
         if not isinstance(kind, str) or not isinstance(subject, dict) or not isinstance(asserts, dict):
             raise ContractError(f"claims[{i}]", "must have a type, subject and asserts")
-        claim = Claim(f"claim-{len(out) + 1}", kind, words, tools.get(kind), subject, asserts)
+        claim = Claim(
+            f"claim-{len(out) + 1}",
+            kind,
+            words,
+            tools.get(kind),
+            subject,
+            asserts,
+            denied=item.get("denied", False),
+        )
         out.append(ProposedClaim(Quote(place, place + len(words), words), claim))
     return tuple(out), dropped
 

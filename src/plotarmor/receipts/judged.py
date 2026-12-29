@@ -6,11 +6,13 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from typing import Any
 
 from plotarmor.contract import Claim, ContractError
 from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget, JudgeFailed
 from plotarmor.receipts.reading import (
+    DENIED,
     Part,
     PartKind,
     Reading,
@@ -72,8 +74,9 @@ def ask_judge(
     allowed = {rule.claim.type: rule for rule in rules if not rule.high_risk}
     if judge is None or not allowed:
         return reading, JudgeRecord(JudgeState.OFF, "" if judge is None else "Every claim type is high risk.")
+    full_message = bool(getattr(judge, "reads_full_message", False))
     request = JudgeInput(
-        "\n".join(part.quote.text for part in open_parts),
+        reading.message if full_message else "\n".join(part.quote.text for part in open_parts),
         tuple(rule.claim for rule in allowed.values()),
         budget.max_output_tokens,
         budget.max_microusd,
@@ -99,15 +102,25 @@ def ask_judge(
     # The judge saw the open parts one below the other. Bring its quotes back to their place.
     accepted: dict[int, dict[tuple[int, int], list[Claim]]] = {}
     refused: dict[int, str] = {}
-    for i, start, inner in _places(open_parts, output):
+    for i, start, inner in _places(open_parts, output, full_message):
         part = open_parts[i]
         for (a, b), claims in inner.items():
             text = part.quote.text[a:b]
-            problem = _problem(part.quote.text, a, b, claims, allowed)
+            checked_claims = [
+                replace(c, asserts=_normalise_asserts(allowed[c.type], c.asserts)) if c.type in allowed else c
+                for c in claims
+            ]
+            problem = _problem(part.quote.text, a, b, checked_claims, allowed)
             if any(start + a < y and x < start + b for x, y in accepted.get(i, {})):
                 problem = "It overlaps another quote."
             if problem is None:
-                kept = [to_claim(allowed[c.type], {**c.subject, **c.asserts}, complete=True) for c in claims]
+                kept = [to_claim(allowed[c.type], {**c.subject, **c.asserts}, complete=False) for c in checked_claims]
+                kept = [
+                    replace(item, type=f"{claim.type}{DENIED}", denied=True)
+                    if claim.denied
+                    else item
+                    for item, claim in zip(kept, claims, strict=True)
+                ]
                 accepted.setdefault(i, {})[start + a, start + b] = kept
             else:
                 refused.setdefault(i, f'The judge\'s reading of "{text[:60]}" was refused: {problem}')
@@ -138,25 +151,37 @@ def _failed(reading: Reading, rules: Sequence[ClaimRule], why: str) -> Reading:
 
 
 def _places(
-    parts: Sequence[Part], output: JudgeOutput
+    parts: Sequence[Part], output: JudgeOutput, full_message: bool = False
 ) -> Iterator[tuple[int, int, dict[tuple[int, int], list[Claim]]]]:
-    """For each part: its number, its start in the message, and the claims by their place in it. A
-    quote that runs over the end of a part, or is not at its place, is left out."""
+    """For each part, return claims whose exact quote lies inside that part.
+
+    A live reader sees the whole final message and therefore returns absolute positions. The older
+    scripted reader sees only open parts, whose positions are joined with one newline.
+    """
     at = 0
     for i, part in enumerate(parts):
         text = part.quote.text
         inner: dict[tuple[int, int], list[Claim]] = {}
         for proposed in output.claims:
-            a, b = proposed.quote.start - at, proposed.quote.end - at
+            if full_message:
+                a, b = proposed.quote.start - part.quote.start, proposed.quote.end - part.quote.start
+            else:
+                a, b = proposed.quote.start - at, proposed.quote.end - at
             if 0 <= a and b <= len(text) and text[a:b] == proposed.quote.text == proposed.claim.text:
                 inner.setdefault((a, b), []).append(proposed.claim)
         yield i, part.quote.start, dict(sorted(inner.items()))
         at += len(text) + 1
 
 
+def _normalise_asserts(rule: ClaimRule, asserts: dict[str, Any]) -> dict[str, Any]:
+    if rule.effect_id_field is None or rule.effect_id_field not in asserts:
+        return asserts
+    return {**{name: value for name, value in asserts.items() if name != rule.effect_id_field}, "effect_id": asserts[rule.effect_id_field]}
 def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str, ClaimRule]) -> str | None:
-    """Why the claims on text[a:b] cannot be taken over, or None. The judge may point out a claim in
-    words that no rule knows. It may not decide what the values are, or explain a "not" away."""
+    """Why the claims on text[a:b] cannot be taken over, or None.
+
+    The judge may point out a claim in words that no rule knows, but it may not decide values.
+    """
     words = text[a:b]
     if text[a - 1 : a].isalnum() or text[b : b + 1].isalnum() or words != words.strip():
         return "It starts or ends inside a word."
@@ -168,13 +193,20 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
         rule = rules.get(claim.type)
         if rule is None or claim.tool != rule.claim.tool:
             return "It is not of a declared type."
-        if claim.denied or claim.count is not None or claim.total:
+        if claim.denied:
+            if not re.search(r"\b(?:not|never|unable|cannot|could not|failed|refused|declined|rejected)\b", words, re.I):
+                return "A denial must contain a denial word."
+        if claim.count is not None or claim.total:
             return "Only a rule may read a denial, a number of times or a total."
+        allowed_names = set(rule.names) | {"effect_id"} | ({rule.effect_id_field} if rule.effect_id_field else set())
         if not set(claim.subject) <= set(rule.claim.subject_fields):
             return "Its subject has a field that the type does not have."
-        if not set(claim.asserts) <= set(rule.names):
+        if not set(claim.asserts) <= allowed_names:
             return "It has a field that the type does not have."
         inside = [item for item in find(text, rule.fields) if item.start < b and item.end > a]
+        bare = _bare_amounts(text, a, b, claim, rule)
+        if bare:
+            inside += bare
         if any(item.start < a or item.end > b for item in inside):
             return "It cuts a value in two."
         if len({item.field for item in inside}) < len(inside):
@@ -183,7 +215,12 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
         by_rule = {name for spec in rule.fields for name in spec.names}
         rest = _without(words, [(item.start - a, item.end - a) for item in inside])
         for name, value in [*claim.subject.items(), *claim.asserts.items()]:
-            if name in by_rule:
+            if name in {"effect_id", rule.effect_id_field}:
+                known = rule.effect_id_field is not None and isinstance(value, str) and _stands_in(value, words)
+                rest = rest.replace(str(value), " ")
+            elif name == "amount_minor" and "currency" not in claim.asserts and bare:
+                known = any(item.values.get("amount_minor") == value for item in bare)
+            elif name in by_rule:
                 known = name in readable and sha256_of(readable[name]) == sha256_of(value)
             else:
                 known = isinstance(value, str) and _stands_in(value, words)
@@ -197,6 +234,36 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
             return "It holds a number that no rule reads."
     return None
 
+
+def _bare_amounts(text: str, start: int, end: int, claim: Claim, rule: ClaimRule) -> list[Any]:
+    """Read a bare decimal amount only when the judge marks amount and omits currency.
+
+    A hyphenated id, date, range, percent or abbreviated amount is not a bare amount. Plain numbers
+    use USD major units because the message does not name another currency.
+    """
+    if "amount_minor" not in claim.asserts or "currency" in claim.asserts:
+        return []
+    if not any(spec.names == ("amount_minor", "currency") for spec in rule.fields):
+        return []
+    found = []
+    pattern = re.compile(r"(?<![\w.,$€£¥₹+~<>=/%-])([0-9](?:[0-9,]*[0-9])?(?:\.[0-9]{1,2})?)(?![\w%$€£¥₹+/]|[.,][0-9]|[-–])")
+    for match in pattern.finditer(text, start, end):
+        digits = match.group(1).replace(",", "")
+        whole, _, minor = digits.partition(".")
+        value = int(whole) * 100 + int((minor + "00")[:2])
+        found.append(_BareFound(match.start(), match.end(), {"amount_minor": value}))
+    return [item for item in found if item.values["amount_minor"] == claim.asserts["amount_minor"]]
+
+
+@dataclass(frozen=True, slots=True)
+class _BareFound:
+    start: int
+    end: int
+    values: dict[str, Any]
+
+    @property
+    def field(self) -> int:
+        return -1
 
 def _stands_in(value: str, words: str) -> bool:
     return bool(value.strip()) and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", words) is not None
