@@ -9,9 +9,20 @@ from typing import Any
 
 from plotarmor.interfaces import ToolError
 from plotarmor.runtime.tools import describe
-from plotarmor.schema import ContractError, Event, Message, Payload, ReadBack, RunEnded, RunOutcome, ToolCall
-from plotarmor.toolcert import ToolCertResult, assess, certify
-from tests.toolcert_support import NOT_HERE, REFUND_DEF, Shop, schema
+from plotarmor.schema import (
+    ContractError,
+    Event,
+    Message,
+    Payload,
+    ReadBack,
+    RunEnded,
+    RunOutcome,
+    SideEffectKind,
+    ToolCall,
+    sha256_of,
+)
+from plotarmor.toolcert import Policy, ToolCertResult, assess, certify
+from tests.toolcert_support import NOT_HERE, REFUND_DEF, Shop, certify_list, schema
 
 
 class RepeatTest(unittest.TestCase):
@@ -227,6 +238,16 @@ class EvidenceTest(unittest.TestCase):
         with self.assertRaises(ContractError):
             replace(result, events=events).verify()
 
+    def test_read_back_alone_cannot_rule_out_a_deletion(self) -> None:
+        result = Shop().certify(
+            state=None,
+            define={"side_effect": SideEffectKind.WRITE},
+            policy=Policy((SideEffectKind.WRITE,), ("refunds:write",)),
+        )
+        self.assertEqual(result.check("read_back").status, "met", result.text())
+        self.assertEqual(result.check("side_effect").status, "not_assessed", result.text())
+        self.assertFalse(result.certified)
+
     def test_the_final_look_fails_before_it_can_report_state(self) -> None:
         shop = Shop()
 
@@ -272,9 +293,11 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn("other content", result.check("idempotency").summary)
 
     def renumber(self, events: tuple[Event, ...]) -> tuple[Event, ...]:
-        summary = with_note(events[-2], events_before=len(events) - 2)
-        kept = (*events[:-2], summary, events[-1])
-        return tuple(replace(event, seq=i) for i, event in enumerate(kept, 1))
+        """Repair the outer record so a missing or substituted request must fail on its own."""
+        events = tuple(replace(event, seq=i) for i, event in enumerate(events, 1))
+        evidence = sha256_of([event.to_dict() for event in events[:-2]])
+        summary = with_note(events[-2], events_before=len(events) - 2, evidence_sha256=evidence)
+        return (*events[:-2], summary, events[-1])
 
     def test_a_missing_probe_is_still_missing_after_events_get_new_sequence_numbers(self) -> None:
         result = Shop().certify(key_lasts_ms=100)
@@ -302,7 +325,10 @@ class EvidenceTest(unittest.TestCase):
     def test_one_invalid_call_cannot_stand_in_for_another_for_the_same_field(self) -> None:
         result = Shop().certify()
         events = result.events
-        wrong = [i for i, event in enumerate(events) if note(event).get("field") == "amount" and note(event).get("probe") == "invalid"]
+        wrong = [
+            i for i, event in enumerate(events)
+            if note(event).get("field") == "amount" and note(event).get("probe") == "invalid"
+        ]
         first, second, end = wrong[1:4]
         copied = events[:second] + events[first:second] + events[end:]
         self.assertEqual(len(copied), len(events))
@@ -311,9 +337,9 @@ class EvidenceTest(unittest.TestCase):
         index = next(i for i in range(second, end) if isinstance(events[i].body, ToolCall))
         duplicate = replace(events[index], body=replace(source, call_id=events[index].body.call_id))
         copied = (*events[:index], duplicate, *events[index + 1 :])
-        self.assert_incomplete(result, copied)
+        self.assert_incomplete(result, self.renumber(copied))
         substitution = with_note(events[second], **note(events[first]))
-        self.assert_incomplete(result, (*copied[:second], substitution, *copied[second + 1 :]))
+        self.assert_incomplete(result, self.renumber((*copied[:second], substitution, *copied[second + 1 :])))
 
     def test_a_relabelled_probe_cannot_agree_with_a_changed_plan(self) -> None:
         result = Shop().certify()
@@ -323,7 +349,8 @@ class EvidenceTest(unittest.TestCase):
         probes = ["invalid" if name == "rate_limited" else name for name in planned["probes"]]
         opening = with_note(events[1], planned={**planned, "probes": probes})
         renamed = with_note(events[index], probe="invalid", field="amount")
-        self.assert_incomplete(result, (events[0], opening, *events[2:index], renamed, *events[index + 1 :]))
+        changed = (events[0], opening, *events[2:index], renamed, *events[index + 1 :])
+        self.assert_incomplete(result, self.renumber(changed))
 
     def test_a_probe_needs_its_original_request_and_identity(self) -> None:
         result = Shop().certify()
@@ -332,12 +359,59 @@ class EvidenceTest(unittest.TestCase):
         for change in ({"identity": {"order_id": "other"}}, {"identity_number": 1}, {"about": "another call"}):
             with self.subTest(change=change):
                 altered = with_note(events[index], **change)
-                self.assert_incomplete(result, (*events[:index], altered, *events[index + 1 :]))
+                self.assert_incomplete(result, self.renumber((*events[:index], altered, *events[index + 1 :])))
         planned = note(events[1])["planned"]
         for field in ("calls", "effects", "max_effects"):
             with self.subTest(field=field):
                 opening = with_note(events[1], planned={**planned, field: planned[field] + 1})
-                self.assert_incomplete(result, (events[0], opening, *events[2:]))
+                self.assert_incomplete(result, self.renumber((events[0], opening, *events[2:])))
+
+    def test_the_final_look_is_once_per_identity(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        first, second, *_ = [i for i, event in enumerate(events) if note(event).get("probe") == "late"]
+        extra = events[:second] + events[first:second] + events[second:]
+        self.assert_incomplete(result, self.renumber(extra))
+        changed = with_note(events[second], identity=note(events[first])["identity"])
+        self.assert_incomplete(result, self.renumber((*events[:second], changed, *events[second + 1 :])))
+
+    def test_a_page_needs_the_cursor_from_the_previous_answer(self) -> None:
+        result = certify_list()
+        self.assertTrue(result.certified, result.text())
+        events = result.events
+        start = next(i for i, event in enumerate(events) if note(event).get("probe") == "pages")
+        calls = [i for i in range(start, len(events)) if isinstance(events[i].body, ToolCall)]
+        index = calls[1]
+        body = events[index].body
+        changed = replace(events[index], body=replace(body, arguments=events[calls[0]].body.arguments))
+        self.assert_incomplete(result, self.renumber((*events[:index], changed, *events[index + 1 :])))
+
+    def test_one_call_cannot_supply_another_calls_observation(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        index = next(i for i, event in enumerate(events) if "observed" in note(event))
+        observed = note(events[index])["observed"]
+        answer = observed["answers"][0]
+        for answers in ([answer, answer], [dict(answer, call_id="call-2")], [dict(answer, unfinished=True)]):
+            with self.subTest(answers=answers):
+                changed = with_note(events[index], observed={**observed, "answers": answers})
+                self.assert_incomplete(result, self.renumber((*events[:index], changed, *events[index + 1 :])))
+
+    def test_an_extra_or_duplicate_result_cannot_replace_the_original(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        for kind in ("tool_result", "effects_before", "effects_read"):
+            with self.subTest(kind=kind):
+                index = next(i for i, event in enumerate(events) if event.body.kind == kind)
+                self.assert_incomplete(result, self.renumber((*events[:index], events[index], *events[index:])))
+
+    def test_even_an_uncited_observation_must_belong_to_this_run(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        index = next(i for i, event in enumerate(events) if "observed" in note(event))
+        changed = {**note(events[index])["observed"], "ran": not note(events[index])["observed"]["ran"]}
+        replacement = with_note(events[index], observed=changed)
+        self.assert_incomplete(result, (*events[:index], replacement, *events[index + 1 :]))
 
     def test_a_probe_needs_its_call_answer_and_observations(self) -> None:
         result = Shop().certify()
@@ -376,6 +450,27 @@ class EvidenceTest(unittest.TestCase):
         self.assertTrue(any("edge" in note(e).get("left_out", []) for e in result.events))
         self.assertFalse(result.certified, result.text())
         self.assertEqual(result.check("schema").status, "not_assessed", result.text())
+
+    def test_an_old_plan_with_only_probe_names_is_not_proof(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        self.assertEqual(note(events[1])["format"], "plotarmor.toolcert-events/v2")
+        planned = {name: value for name, value in note(events[1])["planned"].items() if name != "requests_sha256"}
+        opening = with_note(events[1], planned=planned)
+        self.assert_incomplete(result, self.renumber((events[0], opening, *events[2:])))
+        unknown = with_note(events[1], format="plotarmor.toolcert-events/unknown")
+        with self.assertRaises(ContractError):
+            ToolCertResult.of((events[0], unknown, *events[2:]))
+
+    def test_a_missing_answer_field_is_not_an_observation(self) -> None:
+        result = Shop().certify()
+        events = result.events
+        index = next(i for i, event in enumerate(events) if "observed" in note(event))
+        observed = note(events[index])["observed"]
+        for answers in (None, [None], [dict(observed["answers"][0], problems=None)]):
+            with self.subTest(answers=answers):
+                replacement = with_note(events[index], observed={**observed, "answers": answers})
+                self.assert_incomplete(result, self.renumber((*events[:index], replacement, *events[index + 1 :])))
 
     def test_an_old_reader_must_not_accept_the_new_probes(self) -> None:
         shop = Shop()

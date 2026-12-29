@@ -811,6 +811,8 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
             step, record = deleted[0]
             text = f'It is declared as "write", but {step.about} deleted {record}. Declare `side_effect="destructive"`.'
             yield Part(NOT_MET, text, declared + facts.call(step.calls[0]) + facts.seen(step))
+        elif tool.side_effect is SideEffectKind.WRITE and any(step.changed is None for step in steps):
+            yield Part(OPEN, "Without state, read_back cannot rule out a deletion.", declared, _STATE)
         elif not changed:
             yield Part(OPEN, "No call was seen to write.", declared, "an example whose effect can be seen")
         else:
