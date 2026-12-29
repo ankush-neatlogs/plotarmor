@@ -90,6 +90,8 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument("--first", type=int, metavar="N", help="only the first N scenarios of the suite, for a small first step")
     one.add_argument("--scenarios", metavar="DIR", default=str(ROOT), help="default: the scenarios of this checkout")
     one.add_argument("--json", action="store_true", help="print report.json instead of the table")
+    one.add_argument("--base", metavar="SHA", help="PR review base revision for the result export")
+    one.add_argument("--head", metavar="SHA", help="PR review head revision for the result export")
     live = one.add_argument_group("a real model in place of the scripted agents (costs money)")
     live.add_argument("--model", help="the model to run the support agent on")
     live.add_argument("--model-api", choices=("anthropic", "openai", "responses"), help="the API that the model speaks")
@@ -144,6 +146,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace) -> int:
+    if (args.base is None) != (args.head is None):
+        raise Refused("--base and --head must be given together")
     registry = Registry(args.scenarios)
     entries = registry.suite(args.suite)
     if not entries:
@@ -258,6 +262,7 @@ def _run(args: argparse.Namespace) -> int:
         "freeze": frozen,
         "cap": None if budget is None else budget.to_dict(),
         "stopped": stopped[0] if stopped else None,
+        "review": {"base": args.base, "head": args.head} if args.base is not None or args.head is not None else None,
         "duration_ms": round((time.perf_counter() - started) * 1000),
     }
     environment = {"product": f"plotarmor {__version__}", "python": platform.python_version(), "hardware_class": hardware_class(), "platform": platform.platform()}
@@ -269,6 +274,9 @@ def _run(args: argparse.Namespace) -> int:
 
 def _show(out: Path, as_json: bool) -> int:
     built = report.build(out)
+    from plotarmor.result_export import benchmark_results
+
+    benchmark_results(out)
     if as_json:
         print(json.dumps(built, indent=2, sort_keys=True))
     else:
