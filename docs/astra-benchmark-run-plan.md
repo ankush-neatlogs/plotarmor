@@ -1,4 +1,4 @@
-# Offline Astra benchmark run plan
+# Offline Astra ACID and tau2 run plan
 
 Status: plan only. No benchmark or provider call runs in this change.
 
@@ -15,10 +15,10 @@ Remaining from the `$200` limit: `$182.38837010`.
 | `acid-bench/runs/deepseek-1214.ledger.jsonl` | `$5.79639000` |
 | `tau2/runs/live/ledgers/deepseek-1214.jsonl` | `$4.87549560` |
 | `tau2/runs/live/ledgers-guard/deepseek-1214.jsonl` | `$5.16042465` |
-| SafeRetry raw tokens: 6,921,715 input and 653,133 output | `$1.43013705` |
-| SafeRetry guard tokens: 1,655,160 input and 168,181 output | `$0.34918260` |
+| SafeRetry saved raw and guard tokens | `$1.77931965` |
 
-SafeRetry prices are `$0.15` input and `$0.60` output per million tokens.
+SafeRetry remains outside this run plan.
+Its saved cost remains in the DeepSeek cap audit.
 Old ledgers have no reservation IDs. Never reuse them for requests.
 
 Use only this new root:
@@ -32,11 +32,16 @@ $HOME/.t3/scratch/plotarmor-external/astra-plan-fa5827e/
 | `ledgers/smoke-acid-astra.jsonl` | `$50` |
 | `ledgers/smoke-tau2-astra/astra.jsonl` | `$50` |
 | `ledgers/smoke-tau2-astra/deepseek-1214.jsonl` | `$10` |
-| `ledgers/full-tau2-astra/astra.jsonl` | `$2,400` |
+| `ledgers/full-acid-astra.jsonl` | `$600` |
+| `ledgers/full-tau2-astra/astra.jsonl` | `$1,800` |
 | `ledgers/full-tau2-astra/deepseek-1214.jsonl` | `$172.38837010` |
 
 New DeepSeek caps sum to `$182.38837010`.
 New Astra caps sum to `$2,500`.
+The full ACID and tau2 estimate is `$900` to `$1,300` at list price.
+Each in-flight Astra request holds about `$5.12` before its answer.
+Sixteen concurrent holds use about `$82`.
+An answer releases its hold.
 
 ## Pinned models and revisions
 
@@ -46,14 +51,13 @@ The tau2 customer requests `openrouter/deepseek/deepseek-v4.1-flash-1214`.
 
 - ACID-Bench: `c8ed9f76862cf4d48382441e0630c621bcfe0415`, declarations `1`.
 - tau2-bench: `9daa383b5fe51615248e320759c86a9e100ba5fa`, declarations `2`.
-- SafeRetry-Bench: `0a0a61da5186bad2d0c6d6ca904bf6160d167ee7`, declarations `1`.
 
 Astra prices are `$8` input and `$40` output per million tokens.
 These prices come from the reviewed tau2 model policy.
 
 ## Small trial
 
-Create new output folders:
+Create these new output folders:
 
 ```text
 $HOME/.t3/scratch/plotarmor-external/astra-plan-fa5827e/smoke/acid/
@@ -83,24 +87,35 @@ Tau2 smoke uses these options:
 --chosen 0.01 --num-trials 1 --max-concurrency 1
 ```
 
-Use save names `smoke-retail-raw`, `smoke-retail-guard-v2`, `smoke-airline-raw`, and `smoke-airline-guard-v2`.
+Use separate raw and guard save names.
+Run raw before guard for each domain.
 
-## Full tau2 run
+## Full ACID and tau2 runs
 
-Use new output and ledger folders:
+Use these new output folders:
 
 ```text
+$HOME/.t3/scratch/plotarmor-external/astra-plan-fa5827e/full/acid/
 $HOME/.t3/scratch/plotarmor-external/astra-plan-fa5827e/full/tau2/
-$HOME/.t3/scratch/plotarmor-external/astra-plan-fa5827e/ledgers/full-tau2-astra/
 ```
 
-Use this command form for each domain and side:
+Full ACID uses this command:
+
+```sh
+OPENAI_API_KEY="$GATEWAY_KEY" \
+$PY -m measurements.acid_bench run \
+  --bench "$RUNS/full/acid" --model astra --repeats 3 --workers 4 --both \
+  --cap-usd 600 --ledger "$RUNS/ledgers/full-acid-astra.jsonl" \
+  --prices 8 40 --base-url http://127.0.0.1:18765/v1
+```
+
+Full tau2 uses this command form for each domain and side:
 
 ```sh
 OPENAI_API_KEY="$GATEWAY_KEY" OPENROUTER_API_KEY="$OPENROUTER_KEY" \
 $TAU2_PY "$PA/measurements/tau2/gate.py" \
   --ledgers "$RUNS/ledgers/full-tau2-astra" \
-  --cap astra=2400 --cap deepseek-1214=172.38837010 \
+  --cap astra=1800 --cap deepseek-1214=172.38837010 \
   --responses-url http://127.0.0.1:18765/v1 -- \
   $TAU2_PY "$PA/measurements/tau2/run.py" \
   --repo "$TAU2_BENCH" --out "$RUNS/full/tau2" \
@@ -132,7 +147,6 @@ Missing or conflicting evidence is not a pass.
 Tau2 `--compare` has a fixed DeepSeek plan.
 It cannot certify Astra until its plan accepts the Astra model pair.
 ACID needs its own recorded Astra plan in `report`.
-SafeRetry has no `--compare`; use its fixed matrix and `--table` checks.
 
 ## Stop rules
 
