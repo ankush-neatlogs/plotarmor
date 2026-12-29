@@ -2,6 +2,7 @@
 
 Version 2 came after the results of the first Shield and of version 1 were known.
 This file uses only tool names, descriptions, parameters, answers and errors.
+It assumes that a charge raises `balance_due` at once and a PTO request reduces `available_hours` when submitted.
 """
 
 from __future__ import annotations
