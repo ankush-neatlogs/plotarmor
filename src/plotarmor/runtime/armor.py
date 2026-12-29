@@ -340,7 +340,7 @@ class Armor:
         tool_cost_usd: float | Mapping[str, float] | None = None,
         prices: PriceTable | Iterable[PriceTable] | None = None,
         max_identical_reads: int | None = None,
-        may_block: bool = False,
+        may_block: bool = True,
         worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
         reader: Judge | None = None,
         decide: DecisionClient | None = None,

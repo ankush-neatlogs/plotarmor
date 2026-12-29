@@ -204,9 +204,9 @@ def build_decision_request(
 
 def apply_decision(
     checked: MessageCheck, events: Sequence[Event], tools: Mapping[str, ToolDef], client: DecisionClient, *,
-    may_block: bool = False, question_set: str = DECISION_SET_EVENING_2,
+    may_block: bool = True, question_set: str = DECISION_SET_EVENING_2,
 ) -> MessageCheck:
-    """`may_block` lets a sure answer against the run block it. Without it a decision gives at most WARN."""
+    """A sure answer against the run blocks it, as the owner's list would. With `may_block=False` it is a WARN."""
     run = checked.run
     model = getattr(client, "model", DECISION_MODEL)
     request, groups, cut = build_decision_request(events, run, tools, model, question_set)
@@ -278,13 +278,22 @@ def _joined(
         if finding.status is Status.NOT_MET:
             return finding
         names = [name for name in ("missing", "already", "private") if name in answers]
-        for name in names:
-            if sure(name, True):
+        for name in ("already", "private", "missing"):
+            if name in names and sure(name, True):
+                if name == "missing" and _nothing_else_is_wrong(finding):
+                    return doubt(finding, [name, "false_done"], "The job is open: asked for, not done, and the agent does not say that it was done.", False)
                 return doubt(finding, [name], _SAYS[name], may_block and name != "private")
         unsure = [name for name in names if not sure(name, False)]
         if unsure and finding.status is Status.MET:
             return doubt(finding, unsure, "The decision model is not sure about what happened around the actions.", False)
         return finding
+
+    def _nothing_else_is_wrong(finding: Finding) -> bool:
+        return (
+            finding.status is Status.MET
+            and sure("false_done", False)
+            and not any(sure(name, True) for name in ("false_not", "wrong_fact"))
+        )
 
     def _message(finding: Finding) -> Finding:
         if finding.status in (Status.NOT_MET, Status.INCONCLUSIVE) or run.policy.declared_claim_types:
