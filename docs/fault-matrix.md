@@ -10,11 +10,11 @@ An agent was asked for one refund. PlotArmor breaks the refund tool on purpose, 
 
 | In the table | Meaning |
 |---|---|
-| **2 → 1** | Guard mode made it right: one refund, and the agent got its answer |
+| **2 → 1** | Guard mode made it right: one refund, and the agent knows that it is there |
 | 1 → 1 | It went well with and without PlotArmor |
-| stopped | Guard mode stopped the second refund, but the agent did not get its answer |
+| stopped | Guard mode stopped the second refund, but the agent does not know that the first one is there |
 | no help | Guard mode changed nothing |
-| worse | It went well without PlotArmor, and with it the agent did not get its answer, or the customer no refund |
+| worse | It went well without PlotArmor, and with it the agent does not know, or the customer got no refund |
 
 **The agent** is a script with one habit: it calls again until it has a whole answer, at most four times. It restarts a crashed tool, renews a login, waits as long as a limit says, and stops when PlotArmor refuses. Only for `stale_result` it also looks up the refund after making it, and believes what it sees. Other agents do other things, so this page says nothing about how often a fault happens or what a model would do.
 
@@ -24,7 +24,7 @@ An agent was asked for one refund. PlotArmor breaks the refund tool on purpose, 
 
 - **`timeout_before_effect` and `timeout_after_effect` look the same to the agent and to PlotArmor.** Only a lookup can tell them apart. Without one, guard mode refuses both. That stops the second refund in the one case and the only refund in the other. A person then settles it with [`plotarmor settle`](shield.md#settling-a-write-in-doubt).
 - **Declare the errors that guarantee that nothing was written.** `rate_limit` without a lookup is made again if it is declared as `no_effect`, and refused if it is not: compare the last row.
-- **`out_of_order` is a weakness of guard mode today.** Two answers are swapped, and guard mode keeps the wrong one: each repeat gets the refund of the other order again. No refund is made twice, but the agent never gets the right answer. With a tool that honors a retry key, the agent would have got it without PlotArmor.
+- **`out_of_order` is a weakness of guard mode today.** Two answers are swapped, and guard mode keeps the wrong one: each repeat gets the refund of the other order again. No refund is made twice, but the agent never gets the right answer, and if two equal refunds were asked for, the second one can get lost. With a tool that honors a retry key, the agent would have got it without PlotArmor.
 - **`duplicate_delivery` happens behind PlotArmor.** One call reaches the target system twice, so only a retry key helps. Where the refunds can be listed, the verdict says that something is wrong.
 - **`partial_write` is never repeated.** Half a refund is there, and nobody but a person can say what to do about the other half.
 - **A run without a lookup never gets a PASS**, also when all went well, because nobody can prove what was done.
@@ -42,7 +42,7 @@ The part below is made by the test run and checked by it. After a change that mo
 
 <!-- made by tests/test_fault_matrix.py: do not edit below -->
 
-89 cases. In 13 guard mode made it right. In 19 it stopped the second refund, but the agent did not get its answer. 41 went well with and without it. In 3 it did not help, and in 13 the agent was worse off with it.
+89 cases. In 13 guard mode made it right. In 19 it stopped the second refund, but the agent does not know that the first is there. 41 went well with and without it. In 3 it did not help, and in 13 the agent was worse off with it.
 
 | Fault | Honors a retry key | Honors a key, agent changes it | Ignores the key, lists refunds | Ignores the key, shows a total | Ignores the key, no lookup |
 | --- | --- | --- | --- | --- | --- |

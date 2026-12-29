@@ -429,7 +429,7 @@ def page() -> str:
         BEGIN,
         "",
         f"{len(cells)} cases. In {count['fixed']} guard mode made it right. In {count['stopped']} it stopped the second "
-        f"refund, but the agent did not get its answer. {count['same']} went well with and without it. In "
+        f"refund, but the agent does not know that the first is there. {count['same']} went well with and without it. In "
         f"{count['no help']} it did not help, and in {count['worse']} the agent was worse off with it.",
         "",
         *_table(
