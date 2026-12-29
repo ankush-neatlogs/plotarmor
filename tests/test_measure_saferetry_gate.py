@@ -76,8 +76,8 @@ class GateTest(unittest.TestCase):
                 statuses.append(self.post(options["--base-url"], request))
             return 0
 
-        ledger = more.get("ledger")
-        return gate.run(model, cap, ledger, ["--out", str(more.get("out", self.out))], benchmark), statuses
+        ledger, out = more.get("ledger"), more.get("out", self.out)
+        return gate.run(model, cap, ledger, out, ["--out", str(out)], benchmark), statuses
 
     def post(self, url: str, request: dict[str, Any]) -> int:
         headers = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
@@ -172,7 +172,7 @@ class GateTest(unittest.TestCase):
             self.run_with({}, ledger=self.out.parent / "ledger.jsonl")
         with self.assertRaisesRegex(SystemExit, "--config, --base-url comes from the pinned"):
             options = ["--out", str(self.out), "--config=mine.json", "--base-url", "https://openrouter.ai/api/v1"]
-            gate.run("deepseek-1214", 1.0, None, options, self.fail)
+            gate.run("deepseek-1214", 1.0, None, self.out, options, self.fail)
         with mock.patch.dict(os.environ):
             del os.environ[gate.KEY]
             with self.assertRaisesRegex(SystemExit, f"set {gate.KEY}"):
@@ -184,7 +184,7 @@ class CommandTest(unittest.TestCase):
     def main(self, *options: str, benchmark: Callable[[], int] = lambda: 0) -> int:
         with (
             mock.patch.object(runner, "load", return_value=SimpleNamespace(main=benchmark)),
-            mock.patch.object(sys, "argv", ["run.py", "--repo", ".", *options]),
+            mock.patch.object(sys, "argv", ["run.py", "--repo", "their-checkout", *options]),
             mock.patch("sys.stderr"),
         ):
             return runner.main()
@@ -193,7 +193,8 @@ class CommandTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(gate, "run", return_value=3) as through:
             out = str(Path(folder, "raw.jsonl"))
             self.assertEqual(self.main("--model", "deepseek-1214", "--cap-usd", "20", "--out", out, "--reps", "2"), 3)
-            self.assertEqual(through.call_args.args[:4], ("deepseek-1214", 20.0, None, ["--out", out, "--reps", "2"]))
+            theirs = ["--out", out, "--reps", "2"]
+            self.assertEqual(through.call_args.args[:5], ("deepseek-1214", 20.0, None, Path(out), theirs))
 
     def test_a_model_without_a_cap_does_not_start(self) -> None:
         for options in (["--model", "deepseek-1214"], ["--cap-usd", "5"], ["--ledger", "l"]):

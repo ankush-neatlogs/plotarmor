@@ -29,15 +29,15 @@ RPM = 150  # only the pace, as in the runs of 28 December 2026
 OURS = ("--config", "--models", "--base-url")
 
 
-def run(name: str, cap_usd: float, ledger_file: Path | None, theirs: list[str], benchmark: Callable[[], int]) -> int:
-    """Start `benchmark` with `theirs` as its options and one model that it can reach. 3 if it was stopped."""
+def run(
+    name: str, cap_usd: float, ledger_file: Path | None, out: Path, theirs: list[str], benchmark: Callable[[], int]
+) -> int:
+    """Start `benchmark` with `theirs` as its options, among them `--out`, and one model that it can reach. The
+    result is 3 if it was stopped."""
     options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    options.add_argument("--out", type=Path)
     for option in OURS:
         options.add_argument(option)
     given = options.parse_known_args(theirs)[0]
-    if given.out is None:
-        raise SystemExit("saferetry: name a file of its own with --out")
     if taken := [option for option in OURS if getattr(given, option[2:].replace("-", "_")) is not None]:
         raise SystemExit(f"saferetry: with --model, {', '.join(taken)} comes from the pinned settings. Leave it out")
 
@@ -54,7 +54,7 @@ def run(name: str, cap_usd: float, ledger_file: Path | None, theirs: list[str], 
     if not key:
         raise SystemExit(f"saferetry: set {KEY}")
 
-    folder = given.out.resolve().parent
+    folder = out.resolve().parent
     file = (ledger_file or folder.with_name(f"{folder.name}.ledger.jsonl")).resolve()
     if file.is_relative_to(folder):
         raise SystemExit(f"saferetry: keep the ledger outside {folder}, which holds the runs that it pays for")

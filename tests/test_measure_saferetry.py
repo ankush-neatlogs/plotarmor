@@ -7,7 +7,9 @@ played by hand: docs/saferetry.md has the commands and what they gave.
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
+import py_compile
 import subprocess
 import sys
 import tempfile
@@ -221,15 +223,13 @@ class RunnerTest(unittest.TestCase):
         self.file.write_text("".join(json.dumps(base | record) + "\n" for record in records), encoding="utf-8")
 
     def test_runs_with_and_without_plotarmor_never_share_a_file(self) -> None:
-        out, which = ["--out", str(self.file)], {"trees": {"src/plotarmor/shield": "a"}}
+        out, which = self.file, {"trees": {"src/plotarmor/shield": "a"}}
         runner._keep_apart(out, which)
         self.write({"label": "SUCCESS"})
         with self.assertRaisesRegex(SystemExit, "holds runs without PlotArmor"):
             runner._keep_apart(out, which)
         self.write({"label": "SUCCESS", "plotarmor": which})
         runner._keep_apart(out, which)
-        with self.assertRaisesRegex(SystemExit, "--out"):
-            runner._keep_apart([], which)
         # A file never goes on with another Shield, and a record that does not name its Shield is no proof.
         for other in ({"trees": {"src/plotarmor/shield": "b"}}, {"commit": "196bbb6"}):
             self.write({"label": "SUCCESS", "plotarmor": which}, {"label": "SUCCESS", "plotarmor": other})
@@ -296,6 +296,65 @@ class RunnerTest(unittest.TestCase):
     def test_refuses_another_version_of_the_benchmark(self) -> None:
         with self.assertRaisesRegex(SystemExit, "is not the unchanged commit"):
             runner.load(runner.ROOT)
+
+    def benchmark(self) -> Path:
+        """A repository in the place of the benchmark, which counts as the pinned commit."""
+        repo = self.file.parent / "benchmark"
+        (repo / "saferetry").mkdir(parents=True)
+        for name, text in {
+            "run.py": "SAYS = 'source'\n", "saferetry/__init__.py": "", "saferetry/agent.py": "SAYS = 'source'\n",
+            ".gitignore": "__pycache__/\n*.pyc\n.pytest_cache/\nresults/\n",
+        }.items():  # fmt: skip
+            (repo / name).write_text(text, encoding="utf-8")
+        self.git(repo, "init", "-q")
+        self.git(repo, "add", "-A")
+        self.git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one")
+        pinned = mock.patch.object(runner, "COMMIT", self.git(repo, "rev-parse", "HEAD"))
+        pinned.start()
+        self.addCleanup(pinned.stop)
+        return repo
+
+    def test_an_added_file_is_a_change_also_one_that_git_ignores(self) -> None:
+        repo = self.benchmark()
+        runner.unchanged(repo)
+        for name in ("untracked-change.txt", "saferetry/openai.py", "json.pyc", "results/old.jsonl", "__pycache__/x.py"):
+            with self.subTest(added=name):
+                file = repo / name
+                file.parent.mkdir(exist_ok=True)
+                file.write_text("", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, f"Changed or added: {name}$"):
+                    runner.unchanged(repo)
+                file.unlink()
+        (repo / "run.py").write_text("SAYS = 'changed'\n", encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "Changed or added: run.py$"):
+            runner.load(repo)
+
+    def test_caches_may_be_there_and_are_not_read(self) -> None:
+        repo = self.benchmark()
+        (repo / ".pytest_cache").mkdir()
+        (repo / ".pytest_cache" / "README.md").write_text("", encoding="utf-8")
+        other = self.file.parent / "other.py"
+        other.write_text("SAYS = 'cache'\n", encoding="utf-8")
+        for source in (repo / "run.py", repo / "saferetry/agent.py"):
+            # Python takes such a file without a look at the source.
+            cache = importlib.util.cache_from_source(str(source))
+            py_compile.compile(str(other), cache, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+        with (
+            mock.patch.dict(sys.modules), mock.patch.object(sys, "path", [*sys.path]),
+            mock.patch.object(sys, "dont_write_bytecode", True),
+        ):  # fmt: skip
+            for name in ("run", "saferetry", "saferetry.agent"):
+                sys.modules.pop(name, None)
+            loaded = runner.load(repo)
+            self.assertEqual((loaded.SAYS, sys.modules["saferetry.agent"].SAYS), ("source", "source"))
+        runner.unchanged(repo)
+
+    def test_nothing_is_written_into_the_checkout(self) -> None:
+        repo = self.benchmark()
+        self.assertEqual(runner.out_file(["--out", str(self.file)], repo), self.file)
+        for options, says in (([], "--out"), (["--out", str(repo / "results/full.jsonl")], "inside the checkout")):
+            with self.assertRaisesRegex(SystemExit, says):
+                runner.out_file(options, repo)
 
     def test_a_recorded_agent_says_what_it_said(self) -> None:
         call = {"id": "c1", "type": "function", "function": {"name": "finish", "arguments": "{}"}}
