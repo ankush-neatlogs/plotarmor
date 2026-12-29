@@ -22,7 +22,7 @@ export function RunsPage() {
   const filtered = Object.values(filter).some(Boolean);
   return (
     <>
-      <header className="page-head"><h1>Runs</h1><p className="lead">Each run has a passport: the list of what is on record about it. Newest first.</p></header>
+      <header className="page-head"><h1>Runs</h1><p className="lead">One line for each time that an agent did a task. Newest first.</p></header>
       <Filters key={JSON.stringify(filter)} filter={filter} filtered={filtered} />
       <Async query={query} what="the runs">
         {({ records, next_cursor }) => records.length === 0

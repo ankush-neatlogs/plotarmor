@@ -674,7 +674,8 @@ def _reasons(row: Judged) -> list[str]:
     failed.sort(key=lambda finding: finding.check != DUPLICATES)  # the duplicate first, if it is there
     for finding in failed[:1]:
         lines.append(in_words(finding.check, finding.status, finding.subject))
-        lines.append(with_names(finding.summary, names))
+        amount = re.compile(r"amount_minor (\d+), currency USD")  # what the tool gets, and nobody says
+        lines.append(amount.sub(lambda found: _money(int(found[1])), with_names(finding.summary, names)))
         if finding.check == DUPLICATES:
             made = [f"{e.id} by {names.get(e.call_id or '', 'an unknown call')}" for e in row.run.effects or ()]
             lines.append(f"Evidence, read back from the payment system: {', '.join(made)}.")

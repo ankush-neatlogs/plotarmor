@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { examples } from "../../mock/api.ts";
 import type { Event } from "../../src/api/types.ts";
-import { fieldsOf, headline, inThisRun, readRun, type ActionItem } from "../../src/lib/run.ts";
+import { fieldsOf, headline, inThisRun, readRun, surplusBehind, type ActionItem } from "../../src/lib/run.ts";
 
 const load = (id: string) => ({
   events: examples.events[id]!,
@@ -278,7 +278,7 @@ describe("the sentence at the top", () => {
     ["run-welcome-77", /^Nobody can tell/, /refused 2 repeats/],
     ["run-renewal-318", /part of this run is missing/, /3 events were lost/],
     ["run-ticket-2119", /not finished/, /so far/],
-    ["run-build-1.5.0-amount", /other content was refused/, /A check is open: call-2 retried call-1/],
+    ["run-build-1.5.0-amount", /other content was refused/, /A check is open: Call 2 retried call 1/],
     ["run-ticket-2080", /happened once, as asked/, /^$/],
     ["run-trip-5530", /^Send email was asked for, and this run did not do it/, /another agent/],
   ])("%s", (id, text, more) => {
@@ -299,6 +299,18 @@ describe("the sentence at the top", () => {
 
   it("does not call a run good when it has no result", () => {
     expect(headline(view("run-ticket-2080"), { final: true, lost_events: 0 }, null).text).toBe("This run has no result.");
+  });
+});
+
+describe("a true statement about a write that happened too often", () => {
+  const about = (order_id: string) => ({ tool: "create_refund", subject: { order_id } });
+
+  it("is found by the write that it names, and by no other", () => {
+    const twice = view("run-build-1.5.0-lost-reply");
+    expect(surplusBehind(about("order-3077"), twice)?.happened).toBe(2);
+    expect(surplusBehind(about("order-1042"), twice)).toBeNull();
+    expect(surplusBehind({ tool: "create_refund", subject: {} }, twice)).toBeNull();
+    expect(surplusBehind(about("order-1042"), view("run-build-1.4.0-lost-reply"))).toBeNull(); // it happened once
   });
 });
 

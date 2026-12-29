@@ -2,7 +2,7 @@
 
 > Version 3, accepted on 2026-12-28 with all its proposals. Proposal 15 is in force: it replaces the default in Proposal 9 that every final claim is required.
 
-PlotArmor certifies AI agents before release (Build Plane) and proves their behavior after deployment (Production Plane). Nothing is built yet. This note fixes what the product promises, what it does not, and what counts as proof.
+PlotArmor certifies AI agents before release (Build Plane) and proves their behavior after deployment (Production Plane). On 29 December 2026 the Build Plane, the guard and the check of single runs work on one machine, on synthetic data. The [README](../README.md) shows them. A hosted service, staging and production do not exist yet, so nothing about them is proven. This note fixes what the product promises, what it does not, and what counts as proof.
 
 Text marked **Proposal N** goes beyond the input, and the parent can accept or reject it by number. Unmarked text comes from the input, or from the task brief where it says so. Proposals 1 to 14 keep their version 1 numbers; 15 to 19 are new.
 
