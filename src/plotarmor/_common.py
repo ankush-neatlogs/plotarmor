@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import reduce
 from itertools import islice
@@ -94,6 +94,37 @@ class Facts:
     def writes(self, tool: str) -> bool:
         """Whether anything recorded says the tool writes, even if its contract says it reads."""
         return tool in self._written
+
+    def status_state(self, tool: str, fields: Mapping[str, Any]) -> str | None:
+        """Classify a record only when the tool declares its status values."""
+        declared = self.tools.get(tool)
+        status = None if declared is None else declared.status
+        if status is None:
+            return None
+        value = fields.get(status["field"])
+        if any(same(value, item) for item in status["done"]):
+            return "done"
+        if any(same(value, item) for item in status["failed"]):
+            return "failed"
+        return "unknown"
+
+    def legacy_failed(self, tool: str, fields: Mapping[str, Any]) -> str | None:
+        """Find the old open point without changing the RCPT-005 claim rule."""
+        declared = self.tools.get(tool)
+        if declared is not None and declared.status is not None:
+            return None
+        for name in ("status", "state"):
+            value = fields.get(name)
+            if isinstance(value, str) and "failed" in value.casefold().replace("_", " ").replace("-", " ").split():
+                return name
+        return None
+
+    def status_detail(self, tool: str) -> tuple[str, tuple[Any, ...], tuple[Any, ...]] | None:
+        declared = self.tools.get(tool)
+        if declared is None or declared.status is None:
+            return None
+        status = declared.status
+        return status["field"], tuple(status["done"]), tuple(status["failed"])
 
     def key_of(self, effect: Effect) -> str | None:
         """The key the effect was written under: its own, or else that of the call it names."""

@@ -52,7 +52,7 @@ class DiscoveryTest(unittest.TestCase):
         for counts, status in ((False, Status.MET), (True, Status.NOT_MET)):
             with self.subTest(counts=counts):
                 result = certify(
-                    found.tool(server(counts), timeout_ms=100),
+                    found.tool(server(counts), timeout_ms=5_000),
                     environment="test",
                     examples=[{"name": "ada"}],
                     state=lambda: {"users": [{"id": name, "seen": n} for name, n in users.items()]},

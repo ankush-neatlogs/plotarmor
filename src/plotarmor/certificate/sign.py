@@ -46,13 +46,20 @@ def sign(certificate: Certificate, signer: Signer, evidence: EvidenceSource) -> 
 
 @dataclass(frozen=True, slots=True)
 class Revocations(Record):
-    """All revocations of one project, or those of one assessment, as they were at `at_ms`. An empty
-    list says that there are none. If nobody could be asked, use None instead of this."""
+    """The answer about one assessment's revocations, as it was at `at_ms`. An empty list says that
+    this assessment has none. `project_wide=True` explicitly covers the whole project instead.
+    Without either scope, the answer cannot establish that a certificate is valid."""
 
     org_id: str
     project_id: str
     at_ms: int
     items: tuple[Revocation, ...] = ()
+    assessment_id: str | None = None
+    project_wide: bool = False
+
+    def validate(self) -> None:
+        if self.project_wide and self.assessment_id is not None:
+            raise ContractError("assessment_id", "must be absent for a project-wide revocation answer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +147,8 @@ def open_certificate(
     scope = (certificate.assessment.org_id, certificate.assessment.project_id)
     if revocations is not None and (revocations.org_id, revocations.project_id) != scope:
         revocations = None  # an answer about another project says nothing about this one
+    if revocations is not None and revocations.assessment_id not in (None, certificate.assessment.assessment_id):
+        revocations = None  # an answer about another assessment says nothing about this one
     state, reason, revocation = _judge(certificate, now_ms, revocations, expected)
     answer = Verification(
         state,
@@ -169,6 +178,11 @@ def _not_checked(
         certificate = UnverifiedCertificate.from_dict(envelope).read_unverified()
     except ContractError as exc:
         return Verification(State.INVALID, f"It cannot be read as a certificate: {exc}", now_ms, key_id)
+    if revocations is not None and (
+        (revocations.org_id, revocations.project_id) != (certificate.assessment.org_id, certificate.assessment.project_id)
+        or revocations.assessment_id not in (None, certificate.assessment.assessment_id)
+    ):
+        revocations = None
     state, reason, revocation = _judge(certificate, now_ms, revocations, None)
     if state is State.REVOKED:
         return Verification(state, reason, now_ms, key_id, revocation=revocation)
@@ -194,6 +208,13 @@ def _judge(
         return State.EXPIRED, "It has expired. Assess the version again.", None
     if revocations is None:
         return State.REVOCATION_UNKNOWN, "Nobody could say whether it was revoked.", None
+    if revocations.assessment_id is None and not revocations.project_wide:
+        return (
+            State.REVOCATION_UNKNOWN,
+            "The answer about revocations has no scope. Ask again with revocations_of(records, org_id, "
+            "project_id, assessment_id, now_ms), or supply an explicit project-wide list.",
+            None,
+        )
     if not -CLOCK_SKEW_MS <= now_ms - revocations.at_ms <= REVOCATIONS_LAST_MS:
         return State.REVOCATION_UNKNOWN, "The answer about revocations is not from the last day.", None
     if certificate.kind == "baseline":
@@ -272,4 +293,4 @@ def revocations_of(
         found = records.get(org_id, project_id, Revocation, assessment_id)
     except Exception:  # noqa: BLE001 - whatever is wrong with the store, there is no answer
         return None
-    return Revocations(org_id, project_id, now_ms, () if found is None else (found,))
+    return Revocations(org_id, project_id, now_ms, () if found is None else (found,), assessment_id=assessment_id)

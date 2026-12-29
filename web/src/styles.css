@@ -161,6 +161,11 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 /* --- Result --------------------------------------------------------------------------------------- */
 
 .verdict { display: grid; gap: 0.6rem; }
+.drift-head { display: grid; gap: 0.6rem; }
+.drift-head h1 { max-width: 28ch; }
+.drift-head .lead { max-width: 70ch; }
+.drift-head + .section { margin-top: 2rem; }
+.earlier-reports { max-width: 70ch; }
 .verdict h1 { font-size: clamp(2.25rem, 1.5rem + 3.6vw, 3.75rem); letter-spacing: -0.03em; }
 .verdict h1 .mark[data-tone="missing"] { font-size: 0.7em; padding: 0.1em 0.3em; }
 .validity { margin-top: 1.75rem; }
@@ -401,10 +406,26 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
   .write[data-attempts="1"] .attempt[data-path="stopped"] .stage:nth-child(4)::before { left: 0; right: auto; width: var(--track); top: 0; height: var(--node); translate: 0; border: 0; border-top: 2px solid var(--ink); border-right: 2px solid var(--ink); border-radius: 0 6px 0 0; }
 }
 
-.family { display: grid; gap: 0.25rem; border-left: 2px solid var(--ink); padding-left: 1rem; }
-.family .child { padding-left: 1.5rem; }
-.family [aria-current] { font-weight: 650; }
-.family .quiet { font-weight: 400; }
+.delegation-tree { display: grid; gap: 0.8rem; border-left: 2px solid var(--ink); padding-left: 1rem; }
+.delegation-tree > li { display: grid; gap: 0.8rem; }
+.delegation-children { display: grid; gap: 0.8rem; margin-left: 1rem; }
+.delegation-card { display: grid; gap: 0.8rem; min-width: 0; padding: 1rem clamp(0.9rem, 2.5vw, 1.4rem); background: var(--sheet); border-radius: var(--radius); border: 1px solid var(--line); }
+.delegation-card[aria-current="page"] { border-color: var(--ink); }
+.delegation-card[data-missing="true"] { background: var(--hatch); }
+.delegation-card header { display: grid; gap: 0.1rem; }
+.delegation-card h3 { font-size: 1.1rem; }
+.delegation-card .version { color: var(--quiet); }
+.delegation-facts { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; }
+.delegation-facts div { display: flex; gap: 0.45rem; }
+.delegation-facts dt { color: var(--quiet); }
+.delegation-facts dd { font-weight: 650; }
+.delegation-asked { display: grid; gap: 0.3rem; }
+.delegation-asked h4 { color: var(--quiet); font-size: 0.92rem; font-weight: 400; }
+.delegation-asked ul { display: grid; gap: 0.25rem; }
+.delegation-asked li { overflow-wrap: anywhere; }
+.delegation-duplicates { display: grid; gap: 0.5rem; margin-top: 1rem; padding: 1rem clamp(0.9rem, 2.5vw, 1.4rem); background: var(--bad-wash); border: 1px solid var(--bad); border-radius: var(--radius); }
+.delegation-duplicates h3 { color: var(--bad); }
+.delegation-duplicates li { overflow-wrap: anywhere; }
 
 .events li { border-top: 1px solid var(--line); }
 .events summary { display: flex; gap: 0.75rem; align-items: baseline; width: 100%; color: var(--ink); padding: 0.35rem 0; }

@@ -135,7 +135,7 @@ export const api = {
   verify: (certificate: string, signal?: AbortSignal) =>
     send<Verification>("POST", `/certificates/${id(certificate)}:verify`, {}, signal),
   drift: (certificate: string, signal?: AbortSignal) =>
-    send<Page<DriftReport>>("GET", "/drift-reports", { certificate_id: certificate, limit: 1 }, signal),
+    send<Page<DriftReport>>("GET", "/drift-reports", { certificate_id: certificate, limit: MOST }, signal),
 };
 
 /** What the payload says, which anyone can write. A page may call it certified only after `verify`. */

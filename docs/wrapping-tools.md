@@ -43,6 +43,8 @@ A wrapped tool keeps its name, signature, docstring and async nature, and return
 Without more, the side effect of a tool is `unknown`. Then it is recorded, but guard mode cannot protect it and says so, and its checks are `not_assessed`. Declare it:
 
 ```python
+from plotarmor.schema import RecordStatus
+
 refunds = []
 
 def find_refunds(identity):
@@ -54,11 +56,12 @@ def find_refunds(identity):
     content_fields="amount",         # what must stay the same in a repeat
     timeout_ms=30_000,               # the longest time that a call can still be working
     effect_id_field="refund_id",     # where the result names the new record
+    status=RecordStatus("status", done=("paid", "open"), failed=("failed", "canceled")),
     read_back=find_refunds,          # lists the records in the target system itself
     redact="note",                   # never stored in events
 )
 def create_refund(order_id: str, amount: int, note: str = "") -> dict:
-    refunds.append({"refund_id": f"refund-{len(refunds) + 1}", "order_id": order_id, "amount": amount})
+    refunds.append({"refund_id": f"refund-{len(refunds) + 1}", "order_id": order_id, "amount": amount, "status": "paid"})
     return refunds[-1]
 ```
 
@@ -80,17 +83,21 @@ def send_letter(to: str) -> str:
 
 **No list of records?** If your system shows only a balance or a count, declare `total` and `read_total` in place of `read_back`. If your tool only starts a job, declare `job` and `job_status`. [The Shield guide](shield.md#what-you-need) has a small example of each. `armor.check` still needs a `read_back` to say what was done: without one, those checks are `not_assessed`.
 
-**Which records to return.** For PlotArmor each returned record is a write that happened: guard mode does not make it again, and it counts as done for what was asked.
+**Record status.** If a returned record has a status field, the owner can declare which values settle the write:
+`status=RecordStatus("status", done=("paid", "open"), failed=("failed", "canceled"))`. A declared failed value is no effect. A value in neither list is inconclusive. The outcome and duplicate checks use this declaration, and an action receipt is failed or uncertain instead of done. A declared done value overrides the generic word rule, so an honest draft invoice can be proven when `draft` is declared done.
+
+Without this declaration, the Shield keeps its current behavior. In guard mode it may answer a retry with a failed refund, because the Shield tree is frozen. Claims keep the RCPT-005 word rule. A failed record remains a record beside a good record, so outcome and duplicate checks can be `not_met`; the outcome report names the missing status declaration when a record says `failed`, so missing evidence cannot pass.
+
 
 | The record in the target system | Return it? |
 |---|---|
 | Done | Yes |
 | Still going on, such as a refund that is `processing` | Yes, with its `status`. If you leave it out, guard mode takes the write for lost and makes a second one. If it can still fail, declare a `job`, and return the record only when it has succeeded |
-| Failed, declined or cancelled, so that nothing was done | No. If you return it, guard mode does not let the agent try again, and the run looks as if the refund had been made |
+| Failed, declined or cancelled, so that nothing was done | Return it when `status` declares its value as failed. Otherwise leave it out, because the outcome report needs the status declaration |
 
-If the tool itself answers with a record that says `failed`, guard mode takes that answer as the end of the write, and does not let the agent try again, also if `read_back` leaves the record out. Raise an error instead, and declare it as `no_effect` in `errors` if nothing was written.
+If the tool itself answers with a record that says `failed`, guard mode takes that answer as the end of the write, and does not let the agent try again, also if `read_back` leaves the record out. This Shield behavior is frozen. Raise an error instead, and declare it as `no_effect` in `errors` if nothing was written.
 
-If a record has a `status` or `state` that says it is not done, such as `processing` or `refund_failed`, the agent's "I refunded it" is not proven, and the verdict is BLOCK. The reason names the value. [contract.md](contract.md#receipts-receiptsfinal_claims) has the words. Any other word, also one of your own system, counts as done. Only text in these two fields is read: `failed: true`, `success: false` or a `refund_status` is not seen, so leave such a record out.
+If a record has a declared status value that is neither done nor failed, the outcome and duplicate checks are inconclusive. Claims still use the RCPT-005 word rule. Without a declaration, a record with `status=failed` or `state=failed` leaves the outcome open and names the missing declaration. Only a declared status field controls the outcome and duplicate checks; `failed: true`, `success: false` and `refund_status` are not read.
 
 Every record needs an id of its own. If a target system uses an id again, for example a fake one in memory that was restarted, guard mode takes the new record for the old one. `Armor.local` forgets with it.
 

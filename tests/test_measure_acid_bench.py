@@ -214,6 +214,23 @@ class Provider(BaseHTTPRequestHandler):
         ).encode()
         if form := getattr(self.server, "sends_back", None):
             data = data.replace(b"sk-***ret", form.encode())
+        if getattr(self.server, "sends_back_parts", False):
+            data = json.dumps(
+                {
+                    "model": model,
+                    "choices": [
+                        {
+                            "message": {
+                                "content": [
+                                    {"type": "text", "text": "sk-sec"},
+                                    {"type": "text", "text": "ret"},
+                                ]
+                            }
+                        }
+                    ],
+                    "usage": usage,
+                }
+            ).encode()
         if getattr(self.server, "ambiguous", False):
             data = data.replace(b'"completion_tokens": 100', b'"completion_tokens": 99999, "completion_tokens": 0')
         self.send_response(self.status)
@@ -306,6 +323,14 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(answers[-1], 402)
         self.assertLess(self.ledger.spent, 1.0)
         self.assertEqual(len(self.seen), answers.count(200))
+
+    def test_a_key_split_across_content_parts_is_not_passed_on(self) -> None:
+        self.provider.sends_back_parts = True
+        relay = self.relay()
+        answers = [self.ask(relay) for _ in range(2)]
+        self.assertEqual(([status for status, _ in answers], len(self.seen)), ([402, 402], 1))
+        self.assertIn("sent our API key back in an answer", relay.stopped or "")
+        self.assertNotIn("sk-secret", self.ledger._path.read_text() + str(answers) + str(relay.stopped))
 
     def test_an_error_of_the_provider_is_passed_on_without_the_key(self) -> None:
         self.addCleanup(setattr, Provider, "status", 200)

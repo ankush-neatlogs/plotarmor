@@ -39,6 +39,18 @@
         "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
+    "created_at_ms": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "schema_version": {
       "enum": [
         "plotarmor.drift/v1"

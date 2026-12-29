@@ -49,8 +49,9 @@ function Said({ message, seq, receipts, view }: { message: Message; seq: number;
   const who = message.final ? "The agent’s final message" : { user: "The user asked", system: "The agent was told", agent: "The agent said" }[message.role] ?? readable(message.role);
   const { value } = message.content;
   const mine = (receipts ?? []).filter((receipt) => receipt.message_id === message.message_id);
+  const label = message.final ? who : `${who} (record ${seq})`;
   return (
-    <section className="said" data-final={message.final || undefined} aria-label={who}>
+    <section className="said" data-final={message.final || undefined} aria-label={label}>
       <h3>{who} <a className="seq" href={`#event-${seq}`}>record {seq}</a></h3>
       {typeof value === "string"
         ? <blockquote>{mine.length ? <Marked text={value} receipts={mine} /> : <Text>{value}</Text>}</blockquote>

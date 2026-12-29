@@ -707,6 +707,7 @@ class DriftReport(Record):
     window: Window
     checks: tuple[Check, ...] = field(default_factory=tuple)
     run_ids: tuple[str, ...] = added(())
+    created_at_ms: int | None = added(None)
     schema_version: Literal["plotarmor.drift/v1"] = "plotarmor.drift/v1"
 
     def validate(self) -> None:

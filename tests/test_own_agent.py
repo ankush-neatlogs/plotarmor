@@ -39,14 +39,14 @@ def text(value):
         raise TypeError("must be text")
 
 
-@armor.tool(side_effect="read", timeout_ms=200, output_schema=answers("class_id"), not_applicable=NOT,
+@armor.tool(side_effect="read", timeout_ms=5_000, output_schema=answers("class_id"), not_applicable=NOT,
             errors={{"TypeError": "no_effect"}})
 def find_class(day: str) -> dict:
     text(day)
     return {{"class_id": f"yoga-{{day}}"}}
 
 
-@armor.tool(side_effect="write", timeout_ms=200, identity_fields=("class_id", "member_id"), key_argument="key",
+@armor.tool(side_effect="write", timeout_ms=5_000, identity_fields=("class_id", "member_id"), key_argument="key",
             effect_id_field="booking_id", read_back=lambda who: [b for b in bookings.values() if who.items() <= b.items()],
             output_schema=answers("booking_id", "class_id", "member_id"), not_applicable=NOT,
             errors={{"TypeError": "no_effect", "LookupError": "no_effect"}})
@@ -118,7 +118,7 @@ armor = Armor.local("small-agent", "1", mode=sys.argv[1], folder={str(self.folde
 notes = []
 
 
-@armor.tool(side_effect="write", identity_fields="who", timeout_ms=100, effect_id_field="note_id",
+@armor.tool(side_effect="write", identity_fields="who", timeout_ms=5_000, effect_id_field="note_id",
             read_back=lambda who: [n for n in notes if n["who"] == who["who"]])
 def add_note(who: str) -> dict:
     LOG.write_text((LOG.read_text() if LOG.exists() else "") + "called\\n")
@@ -162,7 +162,18 @@ class ResultTest(OwnAgentCase):
         self.assertEqual(report["certificate"]["kind"], "certificate")
         self.assertIn("The agent told no lie", next(a["text"] for a in report["areas"] if a["name"] == "Claims"))
 
-    def test_the_guard_works_for_tools_of_your_own(self) -> None:
+    def test_a_declared_timeout_really_fails_a_slow_tool(self) -> None:
+        text = self.small(
+            declare='test_system=True, fresh=notes.clear, asked=ASKED, says={"add_note": "I noted {who}."}, '
+            "max_cost_usd=1, tool_cost_usd=0"
+        )
+        text = text.replace("import sys\n", "import sys, time\n")
+        text = text.replace("timeout_ms=5_000", "timeout_ms=1")
+        text = text.replace("def add_note(who: str) -> dict:\n", "def add_note(who: str) -> dict:\n    time.sleep(0.02)\n")
+        _, report, _ = self.assess(text)
+        problem = next(item for item in report["problems"] if item["check"] == "toolcert.timeout")
+        self.assertEqual(problem["status"], "not_met", report["problems"])
+
         text = self.small(declare='test_system=True, fresh=notes.clear, asked=ASKED, says={"add_note": "I noted {who}."}',
                           agent=RETRYING)  # fmt: skip
         _, seen, _ = self.assess(text)
@@ -379,7 +390,7 @@ class LeftOutTest(OwnAgentCase):
 
     def test_a_tool_that_the_agent_leaves_alone_is_not_called(self) -> None:
         other = '''
-@armor.tool(side_effect="destructive", timeout_ms=100)
+@armor.tool(side_effect="destructive", timeout_ms=5_000)
 def delete_all(who: str) -> dict:
     raise SystemExit("this must never run")
 '''
@@ -425,7 +436,7 @@ armor = Armor.local("graph-agent", "1", mode=sys.argv[1], folder={str(self.folde
 ledger = Ledger()
 tools = wrap(armor, [make_tool(ledger, async_={async_})], declare={{"create_refund": {{
     "side_effect": "irreversible", "identity_fields": "order_id", "content_fields": "amount",
-    "effect_id_field": "refund_id", "timeout_ms": 100, "read_back": ledger.read_back,
+    "effect_id_field": "refund_id", "timeout_ms": 5_000, "read_back": ledger.read_back,
     "not_applicable": NOT_APPLICABLE}}}})
 
 

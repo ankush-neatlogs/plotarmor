@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import inspect
+import threading
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from functools import cached_property
 from typing import Any
+from weakref import WeakValueDictionary
 
 from plotarmor.contract import Effect
 from plotarmor.interfaces import Do, Flow, FoundEffect, Sleep, Tool
@@ -35,6 +37,63 @@ from plotarmor.schema import (
     ToolDef,
     ToolResult,
 )
+
+
+class EffectNames:
+    """Keep hidden effect IDs in memory. All helpers of one work use the same names."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._names: dict[tuple[str, str], str] = {}
+        self._originals: dict[tuple[str, str], str] = {}
+        self._values: dict[str, set[str]] = {}
+
+    def remember(self, tool: ToolDef, value: Any) -> None:
+        if not _hidden_id(tool) or not isinstance(value, (str, int)) or isinstance(value, bool):
+            return
+        with self._lock:
+            self._values.setdefault(tool.name, set()).add(str(value))
+
+    def known(self, tool: ToolDef) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(self._values.get(tool.name, ()))
+
+    def stored_id(self, tool: ToolDef, effect_id: str) -> str:
+        if not _hidden_id(tool):
+            return effect_id
+        with self._lock:
+            key = tool.name, effect_id
+            if key not in self._names:
+                name = f"hidden-{len(self._names) + 1}"
+                self._names[key] = name
+                self._originals[tool.name, name] = effect_id
+            return self._names[key]
+
+    def restore_before(self, calls: Calls, tool: ToolDef) -> bool:
+        if not _hidden_id(tool) or tool.name not in calls.before:
+            return True
+        with self._lock:
+            ids = calls.before[tool.name]
+            if any((tool.name, name) not in self._originals for name in ids):
+                return False
+            calls.before[tool.name] = frozenset(self._originals[tool.name, name] for name in ids)
+        return True
+
+
+def _hidden_id(tool: ToolDef) -> bool:
+    field = tool.effect_id_field
+    return field is not None and (field in tool.redact or is_secret(field))
+
+
+_effect_names: WeakValueDictionary[tuple[str, str, str], EffectNames] = WeakValueDictionary()
+_effect_names_lock = threading.Lock()
+
+
+def effect_names(context: RunContext) -> EffectNames:
+    """The process-local names disappear when the last run of this work is released."""
+    key = context.org_id, context.project_id, context.root_run_id or context.run_id
+    with _effect_names_lock:
+        return _effect_names.setdefault(key, EffectNames())
 
 
 class Calls:
@@ -210,6 +269,22 @@ class Calls:
         result = self.result(call_id)
         return () if result is None or result.effect_id is None else (result.effect_id,)
 
+    def hidden_effect_id(self, call_id: str) -> str | None:
+        """The stored name of a hidden ID, only when one current effect is attributed to its maker."""
+        result = self.result(call_id)
+        if result is None or not result.effect_hidden:
+            return None
+        tool = self.made[call_id].tool
+        for event in reversed(self.root):
+            body = event.body
+            if not isinstance(body, EffectsRead) or tool not in body.tools:
+                continue
+            if not self.order.valid_reading(event) or self.called_after(tool, event):
+                return None
+            ids = {e.id for e in body.effects if e.tool == tool and e.call_id == self.maker(call_id)}
+            return next(iter(ids)) if len(ids) == 1 else None
+        return None
+
     def may_have_written(self, call_id: str) -> bool:
         """It reached the tool, or may have, and nothing says what it wrote."""
         result, decision = self.result(call_id), self.decisions.get(call_id)
@@ -314,14 +389,14 @@ def requested(context: RunContext, tools: Mapping[str, Tool]) -> dict[str, list[
     return {name: identities for name, identities in out.items() if identities}
 
 
-def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
+def reading_before(tool: Tool, identities: list[dict[str, Any]], names: EffectNames) -> Flow:
     """What the target system holds now. An effect that is not in it and shows up later is new."""
     assert tool.read_back is not None
     found: dict[str, Effect] = {}
     for identity in identities:
         for effect in (yield Do(tool.read_back, (identity,))):
             known = _effect(tool.definition, effect)
-            found[effect.effect_id] = _stored(tool.definition, known, strict=False)  # its id is enough
+            found[effect.effect_id] = _stored(tool.definition, known, names, strict=False)  # its id is enough
     return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
@@ -333,7 +408,9 @@ def seen_in(events: Iterable[Event]) -> dict[str, int]:
     return last
 
 
-def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable[str] = ()) -> Flow:
+def reading(
+    events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable[str] = (), *, names: EffectNames
+) -> Flow:
     """Read back every write tool that the run called, and return an EffectsRead.
 
     A tool is left out when it cannot be read, or when an effect may be older than this work: that
@@ -344,11 +421,13 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable
     calls = Calls(events)
     for name in unseen:
         calls.before.pop(name, None)
-    names: list[str] = []
+    read_tools: list[str] = []
     effects: list[Effect] = []
     for name in dict.fromkeys(call.tool for call in calls.made.values()):
         tool = tools.get(name)
         if tool is None or tool.read_back is None or name not in calls.tools:
+            continue
+        if not names.restore_before(calls, tool.definition):
             continue
         identities = _identities(calls, tool.definition)
         if identities is None:
@@ -363,13 +442,13 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable
             continue
         try:
             known = _attribute(calls, name, found.values(), None)
-            stored = None if known is None else [_stored(tool.definition, effect) for effect in known]
+            stored = None if known is None else [_stored(tool.definition, effect, names) for effect in known]
         except ContractError:  # a value that has to be compared cannot be stored
             continue
         if stored is not None:
-            names.append(name)
+            read_tools.append(name)
             effects += stored
-    return EffectsRead(tuple(names), tuple(effects), seen=seen_in(calls.events))
+    return EffectsRead(tuple(read_tools), tuple(effects), seen=seen_in(calls.events))
 
 
 def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> bool:
@@ -381,17 +460,18 @@ def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> b
 
 
 def attributed(
-    events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect], seen: Mapping[str, int] | None
+    events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect], seen: Mapping[str, int] | None,
+    *, names: EffectNames,
 ) -> EffectsRead:
     """The same for effects that all happened during this run, such as those of a sandbox. `seen` is what was on
     record before somebody read them, and None if nobody noted it."""
-    calls, names, out = Calls(events), tuple(tools), []
+    calls, read_tools, out = Calls(events), tuple(tools), []
     given = list(effects)
-    for name in names:
+    for name in read_tools:
         known = _attribute(calls, name, [e for e in given if e.tool == name], frozenset()) or []
         tool = calls.tools.get(name)
-        out += known if tool is None else [_stored(tool, effect) for effect in known]
-    return EffectsRead(names, tuple(out), seen=None if seen is None else dict(seen))
+        out += known if tool is None else [_stored(tool, effect, names) for effect in known]
+    return EffectsRead(read_tools, tuple(out), seen=None if seen is None else dict(seen))
 
 
 def drive(flow: Flow) -> Any:
@@ -476,7 +556,7 @@ def _effect(tool: ToolDef, found: FoundEffect) -> Effect:
     )
 
 
-def _stored(tool: ToolDef, effect: Effect, strict: bool = True) -> Effect:
+def _stored(tool: ToolDef, effect: Effect, names: EffectNames, strict: bool = True) -> Effect:
     """For storage. Raises ContractError if an argument of the tool would go missing by accident: the
     referee compares it, and would take the gap for a field that the target system does not have."""
     fields = payload(effect.fields, tool.redact)
@@ -487,7 +567,7 @@ def _stored(tool: ToolDef, effect: Effect, strict: bool = True) -> Effect:
             if not fields.has(name):
                 raise ContractError(f"{effect.id}.{name}", "cannot be stored exactly")
     key = None if tool.key_argument in tool.redact else effect.idempotency_key
-    return replace(effect, fields=fields.value or {}, idempotency_key=key)
+    return replace(effect, id=names.stored_id(tool, effect.id), fields=fields.value or {}, idempotency_key=key)
 
 
 def _attribute(

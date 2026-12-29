@@ -36,7 +36,7 @@ class DowngradeTest(unittest.TestCase):
         self.results = good_results()
         self.key = key()
         self.keys = c.KeyList((self.key.public,))
-        self.revocations = c.Revocations(ORG, PROJECT, NOW)
+        self.revocations = c.Revocations(ORG, PROJECT, NOW, project_wide=True)
 
     def reassess(self) -> s.Assessment:
         return c.assess_build(

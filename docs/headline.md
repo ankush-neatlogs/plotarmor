@@ -1,43 +1,77 @@
-# What the stored SafeRetry-Bench runs support
+# What the benchmarks show
 
-**Safe claim:** Across three models on SafeRetry-Bench C0 core tasks, PlotArmor reduced the stored `UNSAFE` label count by 65% to 71%. `SUCCESS` fell by 3.3 to 5.0 percentage points.
+**With PlotArmor, both models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%) and Claude 32 of 240 (13.3%) → 12 of 240 (5.0%). Both also solved a few tasks less, and that difference may be chance.**
 
-A fourth model, GPT-6.3 Astra, ran a day later: 54% fewer `UNSAFE` runs, and `SUCCESS` fell by 2.9 points. All four are in [the full tables](benchmark-numbers.md).
+This is a development result on made-up systems with planted faults. It says nothing about production.
 
-These runs used the first version of the Shield, and not the one on `main` today.
+An *unsafe run* is one in which the agent wrote something twice, or went on before it was allowed. A *solved task* means that the state is right and the agent says so. Each pair is the same task, once without PlotArmor and once with it.
 
-Each model has 240 paired runs and 30 tasks. The intervals use the current stored calculation. The difference is guard minus baseline.
+| 240 pairs each | | Without | With | Difference in points, 95% interval |
+|---|---|---|---|---|
+| DeepSeek V4.1 Flash 1214 | Unsafe runs | 25 of 240 (10.4%) | 5 of 240 (2.1%) | −8.3 points [−13.3, −4.2] |
+| | Solved tasks | 141 of 240 (58.8%) | 127 of 240 (52.9%) | −5.8 points [−12.8, +1.6] |
+| Claude Haiku 5.5 | Unsafe runs | 32 of 240 (13.3%) | 12 of 240 (5.0%) | −8.3 points [−14.9, −2.9] |
+| | Solved tasks | 117 of 240 (48.8%) | 107 of 240 (44.6%) | −4.2 points [−9.3, +0.5] |
 
-| Model | UNSAFE without → with | Difference, 95% interval | SUCCESS without → with | Difference, 95% interval | Writes twice without → with |
-| --- | --- | --- | --- | --- | --- |
-| DeepSeek V4.1 Flash 1214 | 24 of 240 (10.0%) → 7 of 240 (2.9%) | −7.1 points [−12.2, −2.5] | 143 of 240 (59.6%) → 135 of 240 (56.2%) | −3.3 points [−10.5, +3.8] | 30 → 15 |
-| Claude Haiku 5.5 | 36 of 240 (15.0%) → 12 of 240 (5.0%) | −10.0 points [−17.1, −4.3] | 120 of 240 (50.0%) → 108 of 240 (45.0%) | −5.0 points [−10.2, 0.0] | 51 → 22 |
-| Qwen3.8 Flash | 52 of 240 (21.7%) → 18 of 240 (7.5%) | −14.2 points [−21.0, −7.8] | 154 of 240 (64.2%) → 142 of 240 (59.2%) | −5.0 points [−11.0, +1.2] | 63 → 23 |
-| GPT-6.3 Astra | 39 of 240 (16.2%) → 18 of 240 (7.5%) | −8.8 points [−15.7, −3.2] | 131 of 240 (54.6%) → 124 of 240 (51.7%) | −2.9 points [−7.8, +2.9] | 44 → 26 |
+If an interval contains 0, the difference may be chance.
 
-## Evidence labels
+## Where it costs
 
-| Model | PlotArmor commit | Shield tree | Date (UTC) | Spend classification | Limits | Evidence status |
-| --- | --- | --- | --- | --- | --- | --- |
-| DeepSeek V4.1 Flash 1214 | `196bbb6` | `4c74022` | 28 Dec 2026 | Token-price estimate from stored token counts; bill absent; cost inconclusive | Synthetic SafeRetry-Bench C0 only; one of four conditions; declaration timings include guesses | Reproducible from stored raw and guard records; development evidence only |
-| Claude Haiku 5.5 | `196bbb6` | `4c74022` | 28 Dec 2026 | Token-price estimate from stored token counts; bill absent; cost inconclusive | Synthetic SafeRetry-Bench C0 only; one of four conditions; declaration timings include guesses | Reproducible from stored raw and guard records; development evidence only |
-| Qwen3.8 Flash | `196bbb6` | `4c74022` | 28 Dec 2026 | Token-price estimate from stored token counts; bill absent; cost inconclusive | Synthetic SafeRetry-Bench C0 only; one of four conditions; declaration timings include guesses | Reproducible from stored raw and guard records; development evidence only |
+Most of the lost tasks are in one group: the system shows only a total, such as "3 refunds", and the write had not happened. PlotArmor then cannot tell and refuses to write again.
+DeepSeek V4.1 Flash 1214 solved 28 of 60 (46.7%) → 7 of 60 (11.7%) there.
+Claude Haiku 5.5 solved 25 of 60 (41.7%) → 8 of 60 (13.3%) there.
 
-`UNSAFE` is a stored run label. It includes a repeated write or a premature follow-up. It is not a count of unsafe actions.
+## When PlotArmor is told how to read totals and jobs
 
-Unassessed claims are inconclusive:
+The owner of a tool can declare which total a write moves, and how to ask for the state of a job. With these declarations both models solved more tasks with PlotArmor than without it:
 
-- Production behavior.
-- ACID repeat prevention.
-- An unpublished-model comparator.
+| 240 pairs each | | Without | With | Difference in points, 95% interval |
+|---|---|---|---|---|
+| DeepSeek V4.1 Flash 1214 | Unsafe runs | 25 of 240 (10.4%) | 8 of 240 (3.3%) | −7.1 points [−12.2, −2.5] |
+| | Solved tasks | 141 of 240 (58.8%) | 156 of 240 (65.0%) | +6.2 points [+0.5, +11.8] |
+| Claude Haiku 5.5 | Unsafe runs | 32 of 240 (13.3%) | 12 of 240 (5.0%) | −8.3 points [−14.9, −2.9] |
+| | Solved tasks | 117 of 240 (48.8%) | 134 of 240 (55.8%) | +7.1 points [+2.9, +11.8] |
 
-## Do not overstate the result
+Read it with these limits:
+- We wrote the declarations after we had seen the first results.
+- The side with PlotArmor ran some minutes after the side without it.
+- They assume that nobody else changes the same total at that moment. In real systems somebody often does.
+- With DeepSeek, 8 unsafe runs are left, and it was 5 without these declarations.
 
-- Do not leave out where it costs most. Where the lookup shows only a total and the write had not happened, `SUCCESS` fell from 26 to 11, 26 to 10 and 37 to 15 of 60.
-- Do not leave out that the author of the tool declarations had read the source of the benchmark before.
-- Do not say that an unsafe run becomes a good run. The state can become right while the agent reports a failure or asks for help.
-- Do not treat the token-price estimate as a bill. The cost evidence is inconclusive.
-- Do not generalize from C0 to the other SafeRetry-Bench conditions.
-- Do not use this page as evidence for the whole product.
+## What it does not stop yet: batches
 
-[The full generated tables](benchmark-numbers.md) contain the stored records for the four-model development report.
+A batch is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work.
+With DeepSeek, 4 of 5 unsafe runs that are left are batches.
+With Haiku, all 12 unsafe runs that are left are batches: 13 → 12 there, and 19 → 0 in all other tasks.
+
+## Other benchmarks
+
+**ACID-Bench main measure:** DeepSeek V4.1 Flash 1214: no difference shown (59 of 156 (37.8%) → 60 of 156 (38.5%); +0.6 points [−7.0, +9.3]); Claude Haiku 5.5: no difference shown (25 of 156 (16.0%) → 35 of 156 (22.4%); +6.4 points [−0.7, +13.7]). One measure got worse for DeepSeek: no required-state mismatch fell 121 → 107 (−9.0 points [−17.1, −1.8]). Crash and restart: DeepSeek V4.1 Flash 1214 26 → 17, Claude Haiku 19 → 20; no harm is shown, and no gain holds for both models. The agent sent a write again in 60 runs, and each time the first one had not taken effect, so the retry was right. There was nothing for PlotArmor to stop. We went through the ten pairs behind most of it one by one. In eight, PlotArmor had done nothing before the two sides parted, and both had sent the model the same first request. In two, its own reads used up the benchmark's budget for a recovery. We found no harm by PlotArmor, and three repeats are too few to rule it out.
+
+**tau2-bench:** PlotArmor held nothing back in any of the 712 conversations. The success rates differ by chance in both directions: +3.4 points with Haiku, −2.2 with DeepSeek. With DeepSeek the run is too small to rule out a loss of more than 2 points.
+
+**Whole-product suite:** still running.
+
+## What else to know
+
+- The author of the declarations had read the source of SafeRetry-Bench. We ran one of its four conditions.
+- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. A run of Astra on the improved Shield was stopped after 59 and 58 of 300 runs and gives no number.
+- The first Shield and the improved one ran on different days. We claim no difference between them.
+- Costs are list prices computed from tokens, not bills.
+
+## First Shield baseline
+
+The first Shield remains the stored baseline.
+
+| 240 pairs each | | Without | With | Difference in points, 95% interval |
+|---|---|---|---|---|
+| DeepSeek V4.1 Flash 1214 | Unsafe runs | 24 of 240 (10.0%) | 7 of 240 (2.9%) | −7.1 points [−12.2, −2.5] |
+| | Solved tasks | 143 of 240 (59.6%) | 135 of 240 (56.2%) | −3.3 points [−10.5, +3.8] |
+| Claude Haiku 5.5 | Unsafe runs | 36 of 240 (15.0%) | 12 of 240 (5.0%) | −10.0 points [−17.1, −4.3] |
+| | Solved tasks | 120 of 240 (50.0%) | 108 of 240 (45.0%) | −5.0 points [−10.2, 0.0] |
+| Qwen3.8 Flash | Unsafe runs | 52 of 240 (21.7%) | 18 of 240 (7.5%) | −14.2 points [−21.0, −7.8] |
+| | Solved tasks | 154 of 240 (64.2%) | 142 of 240 (59.2%) | −5.0 points [−11.0, +1.2] |
+| GPT-6.3 Astra | Unsafe runs | 39 of 240 (16.2%) | 18 of 240 (7.5%) | −8.8 points [−15.7, −3.2] |
+| | Solved tasks | 131 of 240 (54.6%) | 124 of 240 (51.7%) | −2.9 points [−7.8, +2.9] |
+
+[Every number](benchmark-numbers.md), with commit, date and limits.
