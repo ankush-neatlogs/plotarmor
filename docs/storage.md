@@ -34,6 +34,8 @@ The service connects as `plotarmor_service`, which owns nothing and cannot bypas
 |---|---|
 | The events of a run in order, and one event by its number | The primary key of `events` |
 | The slots of an action, and all slots on the same thing with their effects | The primary key of `action_slots`, and `action_slots_by_target` |
+| The slots of a tool with the same job id | `action_slots_by_job` |
+| The writes that can have moved a total since it was read | `action_slots_by_total` |
 | Writes in doubt, and stored results that are due to be forgotten | `action_slots_by_state` |
 | A list of one kind of record, newest first | `records_newest` |
 | The records of a run: its passport, result and receipts | `records_by_run` |
@@ -49,10 +51,11 @@ A list is filtered with `fields @> ...` on the rows that `records_newest` gives.
 | Event | `run_id` and `seq` are equal | Stored once. The same event again changes nothing. Another event under the number is a conflict, and nothing of its batch is stored |
 | Write | The action key is equal: project, tool, piece of work and identity fields, as [architecture.md](architecture.md#4-the-shield-idem-001-002-009-010) says | `PostgresActionStore.claim` decides with `plotarmor.shield.rules`, under a lock for the thing that is acted on, on the clock of the database |
 | Effect | `target_key` and `effect_id` are equal | One effect belongs to one slot. `finish` checks it under the same lock |
+| Job | Tool and job id are equal, in one project | All slots with the id are marked as shared, and the status of the job then proves nothing. The caller cannot set or remove the mark |
 | Record | `kind` and `record_id` are equal | The same record again changes nothing. Another one is a conflict, but for an open passport, which its final form replaces once |
 | Key | Its SHA-256 | A key cannot be made twice: it is 32 random bytes |
 
-The lock is `pg_advisory_xact_lock` on a number that is made of the project and the `target_key`. Two things with the same number only wait for each other. Every method of the action store is one transaction, and one that returns has been flushed to the disk of the server (`synchronous_commit=on`).
+The lock is `pg_advisory_xact_lock` on a number that is made of the project and the `target_key`. Two things with the same number only wait for each other. A `finish` that brings a job id first takes a lock for the id, and then those of all targets that have it, in one order, so two of them cannot block each other. Every method of the action store is one transaction, and one that returns has been flushed to the disk of the server (`synchronous_commit=on`).
 
 ### Final passports (PASS-012, API-009, API-010)
 
@@ -111,4 +114,4 @@ When PERF-009 misses its limits, `events` is partitioned by month of the run's f
 
 Plain SQL files in [`sql/`](../src/plotarmor/storage/sql/), numbered without a gap. Each runs in one transaction with the row that says it ran. One session migrates at a time, so two services that start together are safe. The service does not start on a database whose migration files were changed after they ran, or that a newer version has migrated.
 
-Every migration has a `.down.sql`. `migrate --to N` goes back, and **going back drops what the later migrations made, with the data in it**: back from `0001_first` drops all four base tables, and back from `0002_run_ingest` drops the ingest boundary table. Back from `0003_settle_scope` deletes the keys with the scope `settle`, which the older code does not know. [tests/test_storage_migrations.py](../tests/test_storage_migrations.py) goes back and forward again, and plants a migration that fails half way.
+Every migration has a `.down.sql`. `migrate --to N` goes back, and **going back drops what the later migrations made, with the data in it**: back from `0001_first` drops all four base tables, and back from `0002_run_ingest` drops the ingest boundary table. Back from `0003_settle_scope` deletes the keys with the scope `settle`, which the older code does not know. Back from `0004_jobs_and_totals` is refused while a slot has a job or a total: the older code cannot read it, and its write could be made again. [tests/test_storage_migrations.py](../tests/test_storage_migrations.py) goes back and forward again, and plants a migration that fails half way.

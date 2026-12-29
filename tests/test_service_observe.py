@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import logging
+import os
 import re
 import signal
 import socket
@@ -26,7 +27,7 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportM
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -42,6 +43,12 @@ from tests.service_support import ROOT, ServiceCase, ServiceProcess
 
 SECRET = "sk-synthetic-4242"
 CALLER = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
+
+def setUpModule() -> None:
+    """The shell of whoever runs the tests may set telemetry up or switch it off. Each test sets what it needs."""
+    rest = {name: value for name, value in os.environ.items() if not name.startswith("OTEL_")}
+    unittest.enterModuleContext(mock.patch.dict(os.environ, rest, clear=True))
 
 
 class ObservedCase(ServiceCase):
@@ -64,6 +71,17 @@ class ObservedCase(ServiceCase):
         self.addCleanup(setattr, logger, "propagate", before[1])
         self.addCleanup(logger.setLevel, before[0])
         self.addCleanup(logger.removeHandler, handler)
+
+    def requests(self, count: int, trace_id: int | None = None) -> list[ReadableSpan]:
+        """The spans of this many requests, all or those of one trace. A span ends after its answer was sent, so
+        the test can be there first."""
+        until = time.monotonic() + 10
+        while True:
+            found = [span for span in self.spans.get_finished_spans() if span.kind is trace.SpanKind.SERVER]
+            found = [span for span in found if trace_id is None or span.context.trace_id == trace_id]
+            if len(found) >= count or time.monotonic() > until:
+                return found
+            time.sleep(0.01)
 
     def lines(self, message: str | None = None) -> list[dict[str, Any]]:
         found = [json.loads(line) for line in self.stream.getvalue().splitlines()]
@@ -229,15 +247,13 @@ class SpanTest(ObservedCase):
             lambda order_id: {"refund_id": "refund-1"}, name="create_refund", side_effect="write",
             identity_fields="order_id", effect_id_field="refund_id", timeout_ms=1_000,
         )  # fmt: skip
-        self.spans.clear()
         with TracerProvider().get_tracer("agent").start_as_current_span("the agent") as outer:
             with armor.run():
                 refund(order_id="order-1")
-        spans = [step for step in self.spans.get_finished_spans() if step.kind is trace.SpanKind.SERVER]
+        spans = self.requests(2, outer.get_span_context().trace_id)
         self.assertEqual([step.name for step in spans], ["POST /v1/actions:claim", "POST /v1/actions:finish"])
         for step in spans:
             assert step.parent is not None
-            self.assertEqual(step.parent.trace_id, outer.get_span_context().trace_id)
             self.assertEqual(step.parent.span_id, outer.get_span_context().span_id)
 
     def test_requests_on_one_connection_have_nothing_of_each_other(self) -> None:
@@ -258,7 +274,7 @@ class SpanTest(ObservedCase):
         ask("POST", f"/v1/runs/{events[0]['run_id']}/events", "org-1", body, traceparent=CALLER)
         for org in ("org-2", "nobody", "org-3", "org-2"):
             ask("GET", "/v1/passports", org)
-        requests = [step for step in self.spans.get_finished_spans() if step.kind is trace.SpanKind.SERVER]
+        requests = self.requests(5)
         self.assertEqual(len(requests), 5)
         self.assertEqual(len({step.context.trace_id for step in requests}), 5)
         self.assertEqual([step.parent for step in requests[1:]], [None] * 4)
@@ -270,7 +286,7 @@ class SpanTest(ObservedCase):
         for key in (None, "wrong", self.key()):
             self.spans.clear()
             self.call("GET", "/v1/key", key, traceparent=CALLER)
-            request = self.spans.get_finished_spans()[-1]
+            request = self.requests(1)[0]
             joined = f"{request.context.trace_id:032x}" == CALLER.split("-")[1]
             self.assertEqual(joined, key == self.key())
 

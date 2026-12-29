@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import threading
 import unittest
 from collections import Counter
 from typing import Any
@@ -10,9 +11,9 @@ from typing import Any
 import psycopg
 
 from plotarmor.interfaces import ActionStore
-from plotarmor.schema import ActionState, ClaimOutcome, ConfirmedBy
+from plotarmor.schema import AcceptedJob, ActionState, ClaimOutcome, ConfirmedBy, Payload
 from plotarmor.storage import Database, PostgresActionStore, StorageError
-from tests.action_store import NOW, ActionStoreConformance, action, attempt
+from tests.action_store import NOW, ActionStoreConformance, action, attempt, run_threads
 from tests.postgres_support import PostgresCase
 
 ORDERS, PROCESSES = 12, 6
@@ -41,6 +42,29 @@ class PostgresActionStoreTest(ActionStoreConformance, PostgresCase):
             slots = self.slots(_order(order))
             self.assertEqual([slot.slot for slot in slots], [1, 2])
             self.assertEqual(Counter(slot.state for slot in slots), {ActionState.DONE: 1, ActionState.CLAIMED: 1})
+
+    def test_two_tries_that_get_one_job_id_at_once_are_both_marked(self) -> None:
+        """They are about different orders, so they do not wait for each other's target. And both kinds of
+        call at once: ends with the job, and other ends of the same slots."""
+        for round_ in range(8):
+            job = AcceptedJob(f"job-{round_}", Payload.of(None))
+            records = [self.claim(action(f"order-{round_}-{i}")).record for i in range(6)]
+            ended, gate = [], threading.Barrier(len(records))
+
+            def end(i: int, records: Any = records, job: Any = job, ended: Any = ended, gate: Any = gate) -> None:
+                gate.wait()
+                ended.append(self.store.finish(records[i], ActionState.ACCEPTED, NOW, job=job))
+                self.store.claim(action(f"order-{round_}-{i}"), attempt("call-2"), NOW)
+
+            run_threads(end, len(records))
+            self.assertEqual(ended, [True] * len(records))
+            slots = [self.slots(action(f"order-{round_}-{i}"))[0] for i in range(len(records))]
+            self.assertEqual([slot.job.shared for slot in slots], [True] * len(records))
+
+    def test_the_caller_has_no_say_in_whether_a_job_is_shared(self) -> None:
+        told = AcceptedJob("job-1", Payload.of(None), shared=True)
+        self.assertTrue(self.store.finish(self.claim(action()).record, ActionState.ACCEPTED, NOW, job=told))
+        self.assertFalse(self.slots(action())[0].job.shared)
 
     def test_a_record_that_cannot_be_read_stops_the_store(self) -> None:
         self.claim(action())

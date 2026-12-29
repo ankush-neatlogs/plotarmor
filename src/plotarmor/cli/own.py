@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import inspect
 import sys
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import redirect_stdout
 from copy import copy
@@ -123,7 +124,7 @@ def _said(
     if isinstance(failed, ImportError) and "relative import" in str(failed) and _level(source):
         raise TargetError(_relative(file, path, source)) from failed
     if failed is not None:
-        raise TargetError(f"{file} cannot be read: {type(failed).__name__}: {failed}") from failed
+        raise TargetError(f"{file} cannot be read{_line(path, failed)}: {type(failed).__name__}: {failed}") from failed
     armors = {id(v): v for v in vars(module).values() if isinstance(v, Armor)}
     found = [(armor, armor._assessment) for armor in armors.values() if armor._assessment is not None]
     if not found:
@@ -155,6 +156,13 @@ def _check_asked(file: str, tools: Mapping[str, Tool], asked: Sequence[Request])
             raise TargetError(
                 f"{file}: asked names {_and(wrong)}, which {request.tool} does not take. It takes {_and(list(arguments))}"
             )
+
+
+def _line(path: Path, failed: BaseException) -> str:
+    """The last line of the file itself that was at work."""
+    frames = traceback.extract_tb(failed.__traceback__)
+    lines = [frame.lineno for frame in frames if Path(frame.filename).resolve() == path.resolve()]
+    return f", line {lines[-1]}" if lines else ""
 
 
 def _level(source: bytes) -> int:

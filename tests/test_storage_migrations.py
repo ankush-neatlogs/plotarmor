@@ -9,8 +9,11 @@ from typing import Any
 
 import psycopg
 
-from plotarmor.storage import Database, StorageError, check_migrated, migrate
+from plotarmor.canonical import canonical_json
+from plotarmor.schema import ActionRecord, ActionState, ConfirmedBy, Payload, TotalRead
+from plotarmor.storage import Database, PostgresActionStore, StorageError, check_migrated, migrate
 from plotarmor.storage.migrations import Migration, migrations
+from tests.action_store import NOW, action, attempt
 from tests.postgres_support import PostgresCase
 
 TABLES = ["action_slots", "api_keys", "events", "migrations", "records", "run_ingest"]
@@ -94,6 +97,51 @@ class MigrationTest(PostgresCase):
             check_migrated(self.admin)
         self.assertEqual(migrate(self.admin), names)
         self.assertEqual(self.tables(), TABLES)
+
+    def test_writes_from_before_jobs_and_totals_stay_and_the_way_back_forgets_none(self) -> None:
+        """The rows are as the older code stored them. A lost one would let its write be made again."""
+        migrate(self.admin, to=3)
+        old = {}
+        states = (("claimed", None, None), ("uncertain", None, 5), ("done", "response", 5), ("failed", None, 5))
+        with psycopg.connect(self.admin_url) as connection:
+            for state, by, finished in states:
+                order = action(state)
+                # A NUL character and what looks like one: Postgres cannot read the first from JSON.
+                result = Payload.of(["a\0b", "\\", "\\u0000", "\\\0\"", '{"tool": 1}']) if state == "done" else None
+                record = ActionRecord(
+                    order.org_id, order.project_id, order.key, 1, 1, ActionState(state), order.tool,
+                    order.content_sha256, attempt(), None, result, ConfirmedBy(by) if by else None, finished,
+                )  # fmt: skip
+                old[state] = record
+                connection.execute(
+                    "INSERT INTO plotarmor.action_slots (org_id, project_id, action_key, slot, target_key, state, "
+                    "record) VALUES (%s, %s, %s, 1, %s, %s, %s)",
+                    (order.org_id, order.project_id, order.key, order.target_key, state, canonical_json(record.to_dict())),
+                )
+        self.assertEqual(migrate(self.admin), ["0004_jobs_and_totals"])
+        self.migrate()
+        store = PostgresActionStore(self.database())
+        for state, record in old.items():
+            order = action(state)
+            self.assertEqual(store.find(order.org_id, order.project_id, order.key), (record,))
+        # Nobody knows which number they moved, so each stands beside a new total.
+        total = TotalRead("balance", 10.0, 1.0, NOW, 0)
+        first = store.claim(action("new"), attempt(total=total), NOW)
+        self.assertEqual(first.outcome, "run")
+        others = store.claim(action("new"), attempt("call-2", total=total), NOW).others
+        self.assertEqual({other.action_key for other in others}, {record.action_key for record in old.values()})
+
+        with self.assertRaisesRegex(psycopg.errors.RaiseException, "going back would forget it"):
+            migrate(self.admin, to=3)
+        check_migrated(self.admin)
+        self.assertEqual(len(store.find(first.record.org_id, first.record.project_id, first.record.action_key)), 1)
+        with psycopg.connect(self.admin_url) as connection:
+            connection.execute("DELETE FROM plotarmor.action_slots WHERE action_key = %s", (first.record.action_key,))
+        self.assertEqual(migrate(self.admin, to=3), ["back from 0004_jobs_and_totals"])
+        with psycopg.connect(self.admin_url) as connection:
+            rows = connection.execute("SELECT state, record FROM plotarmor.action_slots").fetchall()
+        self.assertEqual(dict(rows), {state: canonical_json(record.to_dict()) for state, record in old.items()})
+        self.assertEqual(migrate(self.admin), ["0004_jobs_and_totals"])
 
     def test_the_service_can_check_the_version_and_cannot_migrate(self) -> None:
         self.migrate()

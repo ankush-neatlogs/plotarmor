@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 import sys
 from collections import Counter
@@ -45,6 +46,12 @@ SAFERETRY = (
     ("astra", "GPT-6.3 Astra", "[S] [P]", "astra-ledgers.json"),
 )
 FREE = "$0, no model"
+BILLING_EVIDENCE = (
+    ("reservation identity", "reservation_identity"),
+    ("matched usage", "matched_usage"),
+    ("invoice limits", "invoice_limits"),
+    ("served-model identity", "served_model_identity"),
+)
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
@@ -115,17 +122,17 @@ class Pairs:
         commits = sorted({run["plotarmor"]["commit"] for run in guard[1]})
         self.product = " ".join(f"`{commit[:7]}`" for commit in commits) + f", Shield `{guard[0]['shield_tree'][:7]}`"
         self.date = days(run["started_at"] for pair in self.runs for run in pair)
-        self.spend = (
-            spent(json.loads((folder / ledgers).read_text(encoding="utf-8"))["ledgers"])
-            if ledgers
-            else self.at_list_prices(root)
-        )
+        if ledgers:
+            ledger_data = json.loads((folder / ledgers).read_text(encoding="utf-8"))
+            self.spend = spent(ledger_data["ledgers"], ledger_data.get("billing_evidence"))
+        else:
+            self.spend = self.at_list_prices(root)
 
     def at_list_prices(self, root: Path) -> str:
         models = json.loads((root / "measurements/tau2/models.json").read_text(encoding="utf-8"))
         price = next(m for m in models.values() if isinstance(m, dict) and m["model"] == self.runs[0][0]["model"])
         tokens = [sum(run["tokens"][i] for pair in self.runs for run in pair) for i in (0, 1)]
-        return f"${(tokens[0] * price['price_in'] + tokens[1] * price['price_out']) / 1e6:.2f} from tokens"
+        return list_price_only(f"${(tokens[0] * price['price_in'] + tokens[1] * price['price_out']) / 1e6:.2f} from recorded tokens")
 
     def part(self, **fields: str) -> list[tuple[Record, Record]]:
         return [pair for pair in self.runs if all(pair[0][name] == value for name, value in fields.items())]
@@ -159,10 +166,114 @@ def load(path: Path) -> tuple[Record, list[Record]]:
     return head, runs
 
 
-def spent(ledgers: list[Record]) -> str:
+def list_price_only(value: str) -> str:
+    return f"list-price only: {value}; not a provider invoice"
+
+
+def missing_billing_evidence(evidence: Record | None) -> tuple[str, ...]:
+    if evidence is None:
+        return tuple(label for label, _ in BILLING_EVIDENCE)
+    if not isinstance(evidence, dict):
+        return ("billing evidence",)
+    return tuple(label for label, field in BILLING_EVIDENCE if evidence.get(field) is not True)
+
+
+def _ids(value: Any) -> tuple[str, ...] | None:
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item and item == item.strip() for item in value
+    ):
+        return None
+    found = tuple(value)
+    return found if len(found) == len(set(found)) else None
+
+
+def _billing_problems(ledgers: Sequence[Record], evidence: Record | None) -> tuple[str, ...]:
+    if evidence is None:
+        return tuple(label for label, _ in BILLING_EVIDENCE)
+    if not isinstance(evidence, dict):
+        return ("billing evidence",)
+    problems = list(missing_billing_evidence(evidence))
+    statuses = [evidence[field] for field in ("ledger_status", "evidence_status", "status") if field in evidence]
+    status = statuses[0] if statuses else None
+    if not statuses or any(value != "reconciled" for value in statuses) or any(value != status for value in statuses):
+        if any(isinstance(value, str) and value in {"stale", "stale_rows"} for value in statuses) or evidence.get("stale_ledger_rows"):
+            problems.append("stale ledger rows")
+        elif any(isinstance(value, str) and value in {"conflict", "conflicting"} for value in statuses) or evidence.get("conflicting_ledger_rows"):
+            problems.append("conflicting ledger rows")
+        else:
+            problems.append("billing evidence status is not reconciled")
+    if status == "reconciled" and evidence.get("stale_ledger_rows"):
+        problems.append("stale ledger rows")
+    if status == "reconciled" and evidence.get("conflicting_ledger_rows"):
+        problems.append("conflicting ledger rows")
+
+    digests: dict[str, Record] = {}
+    if not ledgers:
+        problems.append("ledger rows are missing")
+    for ledger in ledgers:
+        if not isinstance(ledger, dict):
+            problems.append("invalid ledger rows")
+            continue
+        if ledger.get("stale") is True or ledger.get("status") in {"stale", "stale_rows"}:
+            problems.append("stale ledger rows")
+        if ledger.get("conflict") is True or ledger.get("status") in {"conflict", "conflicting"}:
+            problems.append("conflicting ledger rows")
+        if not all(
+            type(ledger.get(field)) is int and ledger[field] >= 0
+            for field in ("without_reported_use", "requests")
+        ) or not (
+            type(ledger.get("known_usd")) in (int, float)
+            and type(ledger.get("known_usd")) is not bool
+        ):
+            problems.append("invalid ledger rows")
+        elif (
+            not math.isfinite(float(ledger["known_usd"]))
+            or ledger["known_usd"] < 0
+            or ledger["without_reported_use"] > ledger["requests"]
+        ):
+            problems.append("invalid ledger rows")
+        digest = ledger.get("sha256")
+        if isinstance(digest, str) and digest:
+            if digest in digests:
+                if digests[digest] == ledger:
+                    problems.append("duplicate ledger rows")
+                else:
+                    problems.append("conflicting ledger rows")
+            else:
+                digests[digest] = ledger
+
+    successes = evidence.get("successes")
+    successful = _ids(evidence.get("successful_run_ids", evidence.get("success_run_ids")))
+    reconciled = _ids(evidence.get("reconciled_run_ids"))
+    if type(successes) is not int or successes <= 0 or successful is None or reconciled is None:
+        problems.append("success denominator is not exact positive reconciled evidence")
+    elif len(successful) != successes or not set(successful).issubset(reconciled):
+        problems.append("success denominator is not exact positive reconciled evidence")
+    if any(isinstance(ledger, dict) and ledger.get("without_reported_use", 0) for ledger in ledgers):
+        problems.append("matched usage is incomplete")
+    return tuple(dict.fromkeys(problems))
+
+
+def _not_assessed(problems: Sequence[str]) -> str:
+    return "not assessed: final billing evidence is missing " + ", ".join(problems)
+
+
+def spent(ledgers: Sequence[Record], evidence: Record | None = None) -> str:
+    problems = _billing_problems(ledgers, evidence)
+    if problems:
+        return _not_assessed(problems)
     text = f"${sum(ledger['known_usd'] for ledger in ledgers):.2f} by ledger"
     unknown = sum(ledger["without_reported_use"] for ledger in ledgers)
     return text + (f", {unknown} of {sum(x['requests'] for x in ledgers)} requests failed" if unknown else "")
+
+
+def cost_per_success(ledgers: Sequence[Record], evidence: Record | None = None) -> str:
+    problems = _billing_problems(ledgers, evidence)
+    if problems:
+        return _not_assessed(problems)
+    total = sum(ledger["known_usd"] for ledger in ledgers)
+    assert evidence is not None
+    return f"${total / evidence['successes']:.2f} per success"
 
 
 def labeled(label: str) -> Callable[[Record], float]:
@@ -208,7 +319,8 @@ def published(root: Path, suite: str, title: str) -> Callable[..., list[str]]:
         counts = [share(sum(m.value for m in side), len(rows)) for side in (before, after)]
         return [
             f"{title}, DeepSeek V4.1 Flash 1214", measure, " → ".join(counts), difference(before, after),
-            f"{len(rows)} pairs, {len(trials)} tasks", product, date, spent(about["ledgers"]), limits,
+            f"{len(rows)} pairs, {len(trials)} tasks", product, date,
+            spent(about["ledgers"], about.get("billing_evidence")), limits,
         ]  # fmt: skip
 
     return row

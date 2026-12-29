@@ -95,6 +95,7 @@ Each provider usage record has these exact fields:
 
 The file has no cost field. The tool computes the list-price cost from the provider token counts and the reserve budget prices.
 A missing or invalid ID gives an explicit `missing_provider_id` or `missing_reservation_id` unknown.
+A missing or unresolved served-model identity gives an explicit `unresolved_provider_identity` unknown.
 A missing or invalid ledger reservation ID gives an explicit `missing_ledger_id` unknown.
 
 ## Comparison rules

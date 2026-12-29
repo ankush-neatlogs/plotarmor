@@ -523,6 +523,7 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
     by_reservation: dict[str, list[Usage]] = {}
 
     for number, line in enumerate(usage_lines, 1):
+        record: dict[str, Any] = {}
         try:
             if not line.strip():
                 raise _Invalid("blank record")
@@ -534,7 +535,20 @@ def reconcile(ledger_path: Path, usage_path: Path) -> dict[str, Any]:
             input_tokens = _count(record.get("input_tokens"), "input_tokens")
             output_tokens = _count(record.get("output_tokens"), "output_tokens")
         except (_Invalid, json.JSONDecodeError) as exc:
-            fail("invalid_provider_record", str(exc), source="usage", line=number)
+            if record and (
+                "model" not in record
+                or record.get("model") is None
+                or (isinstance(record.get("model"), str) and not record["model"].strip())
+            ):
+                fail(
+                    "unresolved_provider_identity",
+                    "provider record has no served-model identity",
+                    source="usage",
+                    line=number,
+                    unknown={"kind": "unresolved_provider_identity", "line": number, "field": "model"},
+                )
+            else:
+                fail("invalid_provider_record", str(exc), source="usage", line=number)
             continue
 
         raw_id = record.get("id")

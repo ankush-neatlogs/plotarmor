@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import io
 import json
 import re
@@ -51,6 +52,7 @@ class CliTest(unittest.TestCase):
         return str(path)
 
     def run_cli(self, *argv: str, stdin: bytes = b"") -> tuple[int, str, str]:
+        gc.collect()  # what earlier tests left open would complain on the stderr of this one
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin))),

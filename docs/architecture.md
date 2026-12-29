@@ -7,6 +7,7 @@ PlotArmor sits between an agent and its tools. It records what happens as events
 | Part | State |
 |---|---|
 | Wrapping tools, recording, observe and guard mode, on one machine | Works. [wrapping-tools.md](wrapping-tools.md), [shield.md](shield.md) |
+| Guard mode for a system that shows only a number, and for a tool that only starts a job | Works, with the limits in [shield.md](shield.md#when-only-a-number-can-be-read). Not through the MCP proxy |
 | Faults, ToolCert, ChaosBench, Stability, Receipts, Economics | Works. [faults.md](faults.md), [toolcert.md](toolcert.md), [chaosbench.md](chaosbench.md), [receipts.md](receipts.md), [economics.md](economics.md) |
 | `plotarmor assess`: all of these in one verdict, with a signed certificate and web pages | Works, for tasks in the fake systems. [assess.md](assess.md) |
 | `plotarmor verify` and `plotarmor drift`: a certificate, and production runs held against it | Works, for a directory and an event file on this machine. [certificates.md](certificates.md) |
@@ -210,7 +211,7 @@ A tool with `idempotency: natural` has no second effect when it is repeated with
 | Slots of this action | Outcome | What the Shield does in guard mode |
 |---|---|---|
 | A new write is permitted | RUN | Makes the write, in a `failed` slot if there is one, or else in a new one |
-| One has the same content and is `uncertain`, or `claimed` and past its settle time | RESOLVE | Reads back first (below) |
+| One has the same content and is `uncertain` or `accepted`, or `claimed` and past its settle time | RESOLVE | Asks about its job, if it has one, and then reads back (below) |
 | One has the same content and is `claimed` | WAIT | Asks again until that write ends or its settle time passes. Then it is one of the other rows |
 | One has the same content and is `done` | REPLAY | Returns the stored result, and rather one that a read-back found, because the agent may not have seen it yet. If that is no longer stored or was not JSON, it refuses and says that the action was done |
 | None of these | CONFLICT | Refuses: the same action with other content. If the earlier write is in doubt, it looks for it in the effects that it has just read, without waiting, so that the agent can be told |
@@ -231,7 +232,7 @@ The Shield calls `read_back` before it claims. This one read serves two purposes
 
 The target system does not say which call made an effect, so all slots that write to the same thing count: with the same tool and identity, also those of other tickets. `Claim.others` holds them. An effect is **ours** if it has all identity and content fields, the same content, and a result that fits the output schema. A content field that the call left out may have any value.
 
-Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt and those that another slot holds in `effect_id`. Another slot with other content, which does not say what it made, explains one effect with that content: remove that one too. A **rival** is another slot with our content that may have made one of the rest and does not say which: it is claimed, uncertain, or done without an `effect_id`. The first row that applies wins.
+Take the effects that were found. Remove those in `known_effect_ids` of the uncertain attempt and those that another slot holds in `effect_id`. Another slot with other content, which does not say what it made, explains one effect with that content: remove that one too. A **rival** is another slot with our content that may have made one of the rest and does not say which: it is claimed, uncertain, accepted, or done without an `effect_id`. One that was over before our attempt is not a rival, because `known_effect_ids` has what it made. The first row that applies wins.
 
 | What is left | Meaning | Next |
 |---|---|---|
@@ -245,7 +246,7 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 | Ours, no rival is `done`, and nothing else is left | One of these equal writes happened, and it does not matter which | As if this one happened. The others are then resolved without that effect, and made again if nothing is left for them. One whose tool answered about something else cannot be made again: if there are not more effects than such rivals, this is unknown. In its own action it is resolved first |
 | Anything else | Unknown | Refuse as uncertain |
 
-- If the tool has no `read_back`, it raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
+- If the tool has neither a `read_back` nor a total (below), the read-back raises, or `known_effect_ids` is None and something is left, the outcome stays unknown: refuse as uncertain. The Shield never repeats such a write.
 - The same holds for a read-back that contradicts itself: it returns an effect of another identity, lists one `effect_id` twice, or gives an effect a `result` that names another id in `effect_id_field`. Then none of its effects count, and neither does an effect that is missing from it.
 - The result that a read-back has just returned goes to the agent also if the store may not keep it, because of `redact` or its size. It is true and complete at that moment. The next repeat is refused as done.
 - When a write is found and another equal one of this action is still in doubt, the Shield goes on to that one before it answers. If it was lost, this call makes it.
@@ -254,19 +255,68 @@ Take the effects that were found. Remove those in `known_effect_ids` of the unce
 - **A system may start its ids again**, such as a fake one in memory after a restart. If an effect was not there at our first read, but another slot has its id and had ended before that read, the effect is a new one with an old id, and may be ours: refuse as uncertain. Real payment systems do not do this. In one rare case it refuses for no reason: the claim took over 1 second to reach the store, the process died right then, and an equal write of another ticket ended in that second.
 - If effects are left that no slot explains, for example because a proxy below the Shield delivered one call twice, the Shield cannot undo them. The slot is finished with `extra_effect_ids`, and the decision says so.
 
+### Reading a total (IDEM-019)
+
+If the system lists no records, `ToolDef.total` names a number that the write moves, and the Shield reads it where it would call `read_back`. The claim keeps the number, whose it is (`of`), how far this write moves it, and the time of the store just before the reading started.
+
+Two readings are compared: the one before the attempt, and the one of the call that has to decide. The second counts only if it began after the attempt had ended: after its answer or its error, or after its settle time if nothing came. A reading that was slow can be older than the write that it is held against, and then the Shield reads again.
+
+**A total decides only if no other write can be in one of the two numbers and not in the other.** Another slot can, unless it is `failed`, or all that it did was in the first number: from its answer, or else its settle time, until the first reading began, more than `settle_ms` had passed. That is the longer one of both tools, because the reading can be so far behind, or the write takes so long to show. The same millisecond counts as not passed. The first row that applies wins:
+
+| The case | Meaning |
+|---|---|
+| One of the two readings failed, was no number that JSON can hold exactly, or was of another `of`; or the write moves the number by nothing | Unknown: refuse as uncertain. Another reading never stands in for it |
+| Another write can be in only one of the numbers | Unknown, and the text says so. It does not matter what the numbers are: a step does not say whose it is, and two can cancel each other |
+| The second reading began before our attempt had ended | Too early to say |
+| It moved by exactly our step | It happened: `finish(DONE, total)`. There is no result, so a repeat is refused as done |
+| It moved in another way | Unknown |
+| It did not move, and the tool had answered about something else | Unknown, however late |
+| It did not move, and was read after our settle time | It did not happen: `retry`, then make the write |
+| It did not move, and was read earlier | Too early to say |
+
+Why this is right, if the owner's declaration is: both numbers hold all that others did before, and nothing that they did since. So the difference is what our write did. That is why our step counts as soon as a second reading shows it, and its absence only after our settle time.
+
+- The owner's declaration is that nobody whom the store does not know moves the number from `settle_ms` before the first reading until the matter is decided, that `settle_ms` is long enough, and that `of` is right.
+- Numbers are compared exactly, as the decimals that are written there. A system that adds in binary fractions gives 0.30000000000000004 for 0.1 and 0.2, and that is no step of 0.2.
+- `Claim.others` has every slot of the project that was not over `settle_ms` before the first reading, with the same number, with a number that could not be read, or of the same tool without a total. A slot from a file of version 1 counts with every number.
+- `Claim.others` is about the attempt of `Claim.record`. So a conflict says nothing about an earlier slot than that one.
+- With many parallel writes on one number, most doubts stay doubts. That is the price of a rule that can be shown to be right.
+- **It proves less than a record.** `confirmed_by: total` says so, the decision holds the number before and after, and an action receipt stays `uncertain`. Somebody whom PlotArmor does not know can move the number too: [shield.md](shield.md#when-only-a-number-can-be-read) says what that can cause.
+
+### Asking about a job (IDEM-020)
+
+With `ToolDef.job`, an answer that names a job proves only that the job has started. The slot is `accepted` and keeps the id and the answer. Its settle time has the `timeout_ms` of the job in it, also if the answer got lost.
+
+After a `claim` that is not RUN, the Shield asks `job_status` about the jobs of this action, whatever their content. After a terminal status it reads again before the next claim. A job can finish during the status call.
+
+| The status | The slot | Next |
+|---|---|---|
+| `failed` | `failed` | Claim again. The slot is free, also for other content |
+| `succeeded` | `done`, confirmed by `job`, with the effect that the status names, or without one. Nobody guesses it | Claim again, and answer the repeat with the result of the status, or else with the answer that accepted the job |
+| `running` | stays `accepted` | Nothing is to be found out about it, so look on as if it were `done`: another equal write may be in doubt, and this call may be for that one. If there is none, give the answer that accepted the job |
+| `unknown`, or it fails | `uncertain`, so that `plotarmor settle` lists it. It is asked about again next time | The read-back or the total decides |
+
+- One job is one write. The store marks a job id as shared across slots of the same tool in a project, even for different orders. A shared id proves nothing. The store rejects a status if the id became shared during the lookup.
+- **A job need not name its effect.** So if either slot has a job or is still `claimed`, and there are not more effects of ours than rivals, the outcome is unknown: it could hear later that it succeeded, and then both would have the same effect.
+- If the slot in doubt is not the one that `claim` named, a total says nothing about it: the job that is at work overlaps with it.
+- If the store cannot keep what the system said, nothing runs, and the call is refused as `shield_failed`.
+- `Job.wait_ms` limits the wait for status calls and pauses. A zero limit starts no pause but still allows one bounded status call for one second. The Shield ignores late answers. A synchronous lookup can continue on a worker thread. The limit does not interrupt the action store or the initial read.
+- An action receipt is made from the record of the run, which has no status of the job. So it stays `uncertain`, unless the effects of the run were read.
+
 ### How a write ends
 
 | The tool | State | Note |
 |---|---|---|
 | Returns a value that matches its output schema and has its `effect_id_field`, as far as it declares them | `done`, by response | The result is stored for a replay, without the fields in `redact`. A result with such a field is refused as done, not returned in part |
 | Returns an object with an identity field that is not clearly that of the call | `uncertain` | Something was done, and nobody knows what. `settles_at_ms` gets `NEVER_MS` added: the time from which "not found" means "did not happen" never comes. It goes away when a person settles the write. [shield.md](shield.md#an-answer-about-something-else) says what is clearly the same |
+| Has a `job`, and returns an answer with its id that matches the output schema | `accepted`, with the id and the answer | Without an id nobody knows whether a job was started: `uncertain` |
 | Returns something else, such as an error text | `uncertain` | A strange answer is no proof of a write. A schema with a keyword that PlotArmor cannot check proves nothing either |
 | Raises a code that `errors` marks `no_effect` | `failed` | A later call may run it |
 | Raises anything else, times out or is cancelled | `uncertain` | The agent gets the error as it is. `settles_at_ms` becomes now + `settle_ms`, but never earlier than the claim said: the target system does not know that the agent gave up, and may go on until `timeout_ms` |
 
 Which writes need this: every tool that is not a `read`, also one whose side effect is `unknown`. Destructive and irreversible tools follow the same rules; the kinds differ in reports and in what an owner should choose for `on_shield_failure`.
 
-At the claim, `settles_at_ms` is now + `timeout_ms` + `settle_ms` + 2 seconds. **`timeout_ms` must be the longest time that the tool can still be writing.** If a tool writes later than that, a repeat is possible. ToolCert tests it.
+At the claim, `settles_at_ms` is now + `timeout_ms` + `settle_ms` + 2 seconds, and + the `timeout_ms` of a job. **`timeout_ms` must be the longest time that the tool can still be writing.** If a tool writes later than that, a repeat is possible. ToolCert tests it.
 
 The 2 seconds are for the time from the claim to the start of the write. If the store or the log was so slow that less than 1 second of them is left, the Shield claims again before it writes.
 
@@ -278,8 +328,9 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 | Between the claim and the write | `claimed` | RESOLVE after the settle time: read-back finds nothing, so it runs once |
 | During the write, or before `finish` | `claimed` | RESOLVE: read-back finds it and returns it, or finds nothing and runs it once |
 | After `finish`, before the agent gets the answer | `done` | REPLAY |
+| Any time after a job was accepted | `accepted` | RESOLVE: the system says what became of the job |
 | While resolving | `uncertain` or `claimed` | RESOLVE again. Two at once cannot both run: `retry` succeeds for one |
-| In any of these, without a read-back | `claimed` | Refused as uncertain. A person decides |
+| In any of these, with no read-back, total or job that can tell | `claimed` or `uncertain` | Refused as uncertain. A person decides |
 
 **A person decides** with `settle(...)` or `plotarmor settle`, after looking in the target system. The slot becomes `done`, confirmed by `person`, or `failed`, and then the next call makes the write. Only a slot that is `uncertain`, or `claimed` and past its settle time, can be settled. `ActionRecord.settlements` keeps who said so, why and when, also when the slot is used again. [shield.md](shield.md#settling-a-write-in-doubt) shows how.
 
@@ -304,7 +355,7 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 |---|---|---|
 | The stored result of a `done` slot | 30 days, set per project | A repeat is refused as done, not run again |
 | The slot itself: hashes, state, effect id | 400 days, and never less than the work can be started again | A repeat is new work |
-| A `claimed` or `uncertain` slot | Until someone resolves it | It never expires by itself |
+| A `claimed`, `uncertain` or `accepted` slot | Until someone resolves it | It never expires by itself |
 
 ### When PlotArmor fails
 
@@ -322,7 +373,7 @@ In observe mode no failure of PlotArmor reaches the agent. A refusal is a `Write
 
 ### What the Shield does not do
 
-- An equal effect that a person or another system made after the read before a write is taken for ours when that write is resolved. The customer then has one refund, which is the safe side. The same holds for a write by another tool, and for one that the Shield let through without a slot.
+- An equal effect that a person or another system made after the read before a write, or up to `settle_ms` before it, is taken for ours when that write is resolved. The customer then has one refund, which is the safe side. The same holds for a write by another tool, and for one that the Shield let through without a slot.
 - The number of requests comes from the owner, not from the agent. If it is another one after a restart, the new one counts.
 - A write without a full identity is not stopped. Guard mode stops repeats, and this one cannot be recognized as one. It is recorded as `unprotected`.
 - `read_back` gets the identity in its normal form: text without spaces around it, 50 for 50.0. If the target system keeps `"order-1 "` as another order than `"order-1"`, the read-back must look for both.
@@ -464,6 +515,7 @@ Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash o
 | `/runs/{id}/passport`, `/passports` | GET, list | Yes | Yes |
 | `/runs/{id}/result`, `/runs/{id}/receipts` | GET the `RunResult` and the claim receipts | Yes. It judges a run without the owner's prices and claim types, so never PASS | Yes |
 | `/actions:claim`, `:retry`, `:finish`, `:find` | POST, one for each method of `ActionStore` | Yes | No |
+| `/actions:now` | GET the clock of the store | Yes | No |
 | `/action-receipts` | GET, list | Yes | Yes |
 | `/key` | GET what the key may do | Yes | No |
 | `/assessments`, `/certificates` | GET, list. POST is planned | Planned | Yes |

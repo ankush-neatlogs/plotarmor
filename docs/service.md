@@ -158,7 +158,7 @@ An upgrade runs the new migrations at `docker compose up`. `python -m plotarmor.
 ## What it does not do yet
 
 - **No worker.** A passport becomes final when someone asks for the run, or lists the runs, and the run is over. Nothing is deleted after its retention time ([storage.md](storage.md) has the times).
-- **Only a part of the API.** The service has `/v1/actions:claim`, `:retry`, `:finish` and `:find`, `/v1/runs/{id}/events`, `/passport`, `/result` and `/receipts`, `/v1/passports`, `/v1/action-receipts`, `/v1/key` and `/healthz`. Tools, price tables, scenarios, assessments, certificates, drift, economics and erasure are missing, so those pages of the web app show "not found".
+- **Only a part of the API.** The service has `/v1/actions:claim`, `:retry`, `:finish`, `:find` and `:now`, `/v1/runs/{id}/events`, `/passport`, `/result` and `/receipts`, `/v1/passports`, `/v1/action-receipts`, `/v1/key` and `/healthz`. Tools, price tables, scenarios, assessments, certificates, drift, economics and erasure are missing, so those pages of the web app show "not found".
 - **A run is judged without the owner's prices and claim types.** Cost and the statements of the final message are `not_assessed`, so the verdict of a run is not a PASS.
 - **Keys are made on the command line only**, and there is no command to revoke one. To stop a key now: `UPDATE plotarmor.api_keys SET revoked_at = now() WHERE key_id = '...'` as the owner of the database.
 - **No command settles a write in doubt here.** `plotarmor settle` works on a local file. With a key that has the scope `settle`, it takes a few lines of Python. The action key and the slot are in the `shield_decision` event of the run:

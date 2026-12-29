@@ -10,6 +10,8 @@ from typing import Any
 from plotarmor import passport as p
 from plotarmor import schema as s
 from plotarmor.contract import Effect, Label, Status, Verdict
+from plotarmor.engine import check_run
+from plotarmor.runtime import to_run
 from plotarmor.schema import SectionName as N
 from plotarmor.schema import SectionState as S
 from tests.certificate_support import (
@@ -232,6 +234,29 @@ class FinalizeTest(unittest.TestCase):
         open_one = replace(done, state=s.ActionState.UNCERTAIN, confirmed_by=None, effect_id=None)
         self.assertIn("whether the write of action-receipt-1 happened", missing(with_receipt(open_one), N.ACTIONS))
 
+    def test_an_accepted_job_is_no_receipt_of_a_write(self) -> None:
+        action = s.ExternalAction.of(context(), REFUND, {"order_id": "order-1", "amount_minor": 5000})
+        run_it = s.ShieldDecision("call-1", s.Decision.RUN, True, "New.", action.key, 1, 1, "call-1", ())
+        job = s.ToolAdded(replace(REFUND, job=s.Job("refund_id", 60_000)))
+        for read, state in (((), s.ActionState.UNCERTAIN), ((READ,), s.ActionState.DONE)):
+            run = events(context(), job, USAGE, call(), run_it, answer(), final(), *read, ended())
+            [receipt] = p.action_receipts(run)
+            self.assertIs(receipt.state, state)
+
+    def test_an_answer_without_the_id_that_the_tool_promises_is_no_receipt_of_a_write(self) -> None:
+        action = s.ExternalAction.of(context(), REFUND, {"order_id": "order-1", "amount_minor": 5000})
+        run_it = s.ShieldDecision("call-1", s.Decision.RUN, True, "New.", action.key, 1, 1, "call-1", ())
+        names = s.ToolAdded(replace(REFUND, effect_id_field="refund_id"))
+        hidden = s.Payload.of({"refund_id": "refund-1"}, ("refund_id",))
+        for said, state in (
+            (answer(), s.ActionState.DONE),
+            (replace(answer(), effect_id=None), s.ActionState.UNCERTAIN),
+            (replace(answer(), effect_id=None, result=hidden), s.ActionState.UNCERTAIN),
+            (replace(answer(), effect_id=None, result=hidden, effect_hidden=True), s.ActionState.DONE),
+        ):
+            [receipt] = p.action_receipts(events(context(), names, USAGE, call(), run_it, said, final(), ended()))
+            self.assertIs(receipt.state, state)
+
 
 class DelegationTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -335,6 +360,25 @@ class SettleTest(unittest.TestCase):
 
 def _never(_: Any) -> Any:
     raise AssertionError("must not be asked")
+
+
+class ActionReceiptTest(unittest.TestCase):
+    def test_non_object_arguments_leave_receipts_and_results_safe(self) -> None:
+        ctx = context()
+        action = s.ExternalAction.of(ctx, REFUND, {"order_id": "order-1", "amount_minor": 5000})
+        run = events(
+            ctx,
+            s.ToolCall("call-1", "create_refund", "1", s.Payload.of(["not", "an", "object"])),
+            s.ShieldDecision("call-1", s.Decision.RUN, True, "run", action.key, 1, 1),
+            s.ToolResult("call-1", s.ResultStatus.OK, 10, s.Payload.of({"refund_id": "refund-1"})),
+            final("done"),
+            ended(),
+        )
+        self.assertEqual(p.action_receipts(run), ())
+        result = check_run(to_run(run))
+        self.assertNotEqual(result.verdict, Verdict.PASS)
+        findings = {finding.check: finding.status for finding in result.findings}
+        self.assertIn(findings["toolcert.schema"], (Status.NOT_ASSESSED, Status.INCONCLUSIVE))
 
 
 class ReportTest(unittest.TestCase):

@@ -17,7 +17,7 @@ from unittest import mock
 from plotarmor import passport as passports
 from plotarmor.contract import RunResult
 from plotarmor.runtime import to_run
-from plotarmor.schema import ActionReceipt, Event, Passport, RunEnded, sha256_of
+from plotarmor.schema import ActionReceipt, Event, Passport, Payload, RunEnded, ToolCall, sha256_of
 from plotarmor.service.runs import judge
 from tests.passport_cases import ORG, PROJECT, recorded
 from tests.service_support import ServiceCase, ServiceProcess
@@ -98,6 +98,25 @@ class ProductionPassportTest(ServiceCase):
         self.assertEqual(checks["idempotency.no_duplicate_actions"], "not_met")
         self.assertEqual(checks["outcome.requested_effects"], "not_met")
         self.assertEqual((found.verdict, receipts), ("BLOCK", []))
+
+    def test_non_object_arguments_do_not_break_passport_generation(self) -> None:
+        given = recorded("guarded")
+        bad = [
+            replace(event, body=replace(event.body, arguments=Payload.of(["not", "an", "object"])))
+            if isinstance(event.body, ToolCall) else event
+            for event in given
+        ]
+        self.send(bad)
+        run_id = bad[0].run_id
+        status, found = self.call("GET", f"/v1/runs/{run_id}/passport", self.reader)
+        self.assertEqual(status, 200, found)
+        status, result = self.call("GET", f"/v1/runs/{run_id}/result", self.reader)
+        self.assertEqual(status, 200, result)
+        checks = self.statuses(RunResult.from_dict(result))
+        self.assertEqual(checks["receipts.final_claims"], "not_assessed")
+        self.assertNotEqual(found["verdict"], "PASS")
+        status, receipts = self.call("GET", f"/v1/action-receipts?run_id={run_id}", self.reader)
+        self.assertEqual((status, receipts["records"]), (200, []))
 
     def test_a_run_that_arrives_twice_and_from_the_start_again_has_the_same_passport(self) -> None:
         first = self.checked("guarded")

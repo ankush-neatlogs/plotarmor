@@ -78,12 +78,14 @@ def send_letter(to: str) -> str:
 
 `read_back` can run in another thread than the tool. A database connection that only works in the thread that made it, as in SQLite, has to be opened anew in each `read_back`.
 
+**No list of records?** If your system shows only a balance or a count, declare `total` and `read_total` in place of `read_back`. If your tool only starts a job, declare `job` and `job_status`. [The Shield guide](shield.md#what-you-need) has a small example of each. `armor.check` still needs a `read_back` to say what was done: without one, those checks are `not_assessed`.
+
 **Which records to return.** For PlotArmor each returned record is a write that happened: guard mode does not make it again, and it counts as done for what was asked.
 
 | The record in the target system | Return it? |
 |---|---|
 | Done | Yes |
-| Still going on, such as a refund that is `processing` | Yes, with its `status`. If you leave it out, guard mode takes the write for lost and makes a second one |
+| Still going on, such as a refund that is `processing` | Yes, with its `status`. If you leave it out, guard mode takes the write for lost and makes a second one. If it can still fail, declare a `job`, and return the record only when it has succeeded |
 | Failed, declined or cancelled, so that nothing was done | No. If you return it, guard mode does not let the agent try again, and the run looks as if the refund had been made |
 
 If the tool itself answers with a record that says `failed`, guard mode takes that answer as the end of the write, and does not let the agent try again, also if `read_back` leaves the record out. Raise an error instead, and declare it as `no_effect` in `errors` if nothing was written.
