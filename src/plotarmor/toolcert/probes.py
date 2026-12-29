@@ -40,6 +40,7 @@ from plotarmor.schema import (
     RunEnded,
     RunOutcome,
     RunStarted,
+    sha256_of,
 )
 from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import mismatches
@@ -66,6 +67,11 @@ class _Look:
     listed: list[FoundEffect] | None
     problem: str | None  # why read_back gave no list
     records: Records | None
+
+
+def probe_request(probe: str, about: str, facts: dict[str, Any], calls: Sequence[Payload]) -> dict[str, Any]:
+    """The planned part of a request. Further page cursors come from the tool, not the plan."""
+    return {"probe": probe, "about": about, **facts, "calls": [call.to_dict() for call in calls]}
 
 
 class Probes:
@@ -112,7 +118,12 @@ class Probes:
         except _Stop as stop:
             outcome, reason = RunOutcome.FAILED, str(stop)
             self._note({"left_out": sorted({step.probe for step in todo}), "why": reason})
-        self._note({"left_behind": self._left_behind(start), "effects": self._made, "events_before": len(self._log.events)})
+        self._note({
+            "left_behind": self._left_behind(start),
+            "effects": self._made,
+            "events_before": len(self._log.events),
+            "evidence_sha256": sha256_of([event.to_dict() for event in self._log.events]),
+        })
         self._log.record(RunEnded(outcome, self._log.lost, reason))
         self._log.close()
         self._caller.close()
@@ -120,6 +131,10 @@ class Probes:
 
     def _opening(self) -> dict[str, Any]:
         test, plan = self._test, self._plan
+        requests = [
+            probe_request(step.probe, step.about, step.facts, [payload(args, self._def.redact) for args in step.calls])
+            for step in plan.steps if step.probe is not Probe.LATE
+        ]
         return {
             "format": NOTE,
             "environment": test.environment,
@@ -128,6 +143,7 @@ class Probes:
                 "effects": plan.effects,
                 "max_effects": plan.max_effects,
                 "probes": [step.probe for step in plan.steps],
+                "requests_sha256": sha256_of(requests),
                 "key_lasts_ms": test.key_lasts_ms,
             },
             "example_given": not plan.generated,

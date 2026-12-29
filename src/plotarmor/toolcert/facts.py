@@ -26,9 +26,10 @@ from plotarmor.schema import (
     ToolCall,
     ToolDef,
     ToolResult,
+    sha256_of,
 )
 from plotarmor.toolcert.plan import Probe
-from plotarmor.toolcert.probes import NOTE, new
+from plotarmor.toolcert.probes import NOTE, new, probe_request
 
 Evidence = tuple[EvidenceRef, ...]
 
@@ -111,23 +112,38 @@ class Step:
         listing = all(effect.id in old and newer(old[effect.id], effect.fields) for effect in self.new or ())
         return not (listing and all(newer(i.get("before"), i.get("after")) for i in self.changed or ()))
 
+    def request(self) -> dict[str, Any]:
+        dynamic = {"probe", "about", "identity", "identity_number", "changed_before", "read_back_problem"}
+        if self.probe == Probe.PAGES:
+            dynamic.update(("expected", "expected_problem"))
+        facts = {name: value for name, value in self.facts.items() if name not in dynamic}
+        calls = self.calls[:1] if self.probe == Probe.PAGES else self.calls
+        return probe_request(self.probe, self.about, facts, [call.made.arguments for call in calls])
+
     def complete(self, tool: ToolDef) -> bool:
-        if not {"identity_number", "changed_before", "read_back_problem"} <= self.facts.keys():
+        if not {"identity", "identity_number", "changed_before", "read_back_problem"} <= self.facts.keys():
             return False
         has_identity = self.facts["identity_number"] is not None or self.probe == Probe.OTHER_IDENTITY
         lookup = tool.read_back is not None and has_identity
         if lookup and self.before is None and not self.facts["read_back_problem"]:
             return False
+        for event in (self.before, self.after):
+            if event and isinstance(event.body, (EffectsBefore, EffectsRead)) and event.body.tools != (tool.name,):
+                return False
         if self.probe in (Probe.OTHER_IDENTITY, Probe.LATE):
-            return not self.calls
+            return not self.calls and self.after is None and self.seen_note is None
         if not {"answers", "changed", "ran", "found", "read_back_problem"} <= self.seen.keys():
             return False
         if lookup and self.after is None and not self.seen["read_back_problem"]:
             return False
         answers = {answer["call_id"]: answer for answer in self.seen["answers"]}
-        if not self.calls or len(self.calls) != len(answers) or (self.probe == Probe.PARALLEL and len(self.calls) != 2):
+        if len(answers) != len(self.seen["answers"]) or not self.calls or len(self.calls) != len(answers):
+            return False
+        if self.probe == Probe.PARALLEL and len(self.calls) != 2:
             return False
         for call in self.calls:
+            if (call.made.tool, call.made.tool_version) != (tool.name, tool.version):
+                return False
             answer = answers.get(call.made.call_id)
             if not answer or (call.ended is None and not answer.get("unfinished") and not call.hung):
                 return False
@@ -183,6 +199,7 @@ class Facts:
         self.left_behind: list[str] | None = None
         self.effects = 0
         self.events_before: int | None = None
+        self.evidence_sha256: str | None = None
         self.stopped: Event | None = None
         self._cache: dict[int, dict[str, Any]] = {}
         calls: dict[str, Call] = {}
@@ -218,12 +235,18 @@ class Facts:
             return "The record lacks events or the end of the test."
         if end.lost_events or any(event.seq != i for i, event in enumerate(self.events, 1)):
             return "The record lacks events."
+        if self.evidence_sha256 != sha256_of([event.to_dict() for event in self.events[:-2]]):
+            return "The record lacks the original probe evidence. Run ToolCert again."
+        planned = self.opening.get("planned")
+        if not isinstance(planned, dict) or "key_lasts_ms" not in planned:
+            return "The record lacks the probe plan."
         if self.stopped or self.left_out:
             return ""  # The checks report what stopped the test and any defects they already saw.
-        planned = self.opening.get("planned", {})
-        probes = [s.probe for s in self.steps if s.probe not in (Probe.ODD_KEY, Probe.LATE)]
-        if [*probes, Probe.LATE] != planned.get("probes"):
+        probes = [s for s in self.steps if s.probe not in (Probe.ODD_KEY, Probe.LATE)]
+        if [*(step.probe for step in probes), Probe.LATE] != planned.get("probes"):
             return "The recorded probes do not match the plan."
+        if sha256_of([step.request() for step in probes]) != planned.get("requests_sha256"):
+            return "The recorded calls do not match the planned requests."
         if self.tool.idempotency is Idempotency.KEY:
             waits = [s.facts.get("wait_ms") for s in self.of(Probe.AGAIN_LATER)]
             expected = [None, planned["key_lasts_ms"]] if planned.get("key_lasts_ms") else [None]
@@ -260,6 +283,7 @@ class Facts:
         elif "left_behind" in note:
             self.left_behind, self.effects = note["left_behind"], note["effects"]
             self.events_before = note.get("events_before")
+            self.evidence_sha256 = note.get("evidence_sha256")
 
     def of(self, *probes: Probe) -> list[Step]:
         return [step for step in self.steps if step.probe in probes]
