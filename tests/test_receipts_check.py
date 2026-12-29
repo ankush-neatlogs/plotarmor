@@ -150,6 +150,12 @@ class CheckMessageTest(unittest.TestCase):
             "cancelled", "voided", "expired", "processing", "pending", "incomplete", "draft", "unsent", "not sent",
             "not_sent", "NOT-REFUNDED", "notSent", "refund_failed", "Refund declined", "payment_failed",
             "email_bounced", "refundFailed", "REFUND_FAILED", " Failed ", "pending-review",
+            "fail", "errored", "aborted", "unsuccessful", "timeout", "timed_out", "TimedOut", "queued", "waiting",
+            "awaiting_capture", "in_progress", "IN PROGRESS", "inProgress", "in_review", "IN_REVIEW", "on-hold", "On Hold",
+            "requires_action", "unpaid", "reversed", "blocked", "undelivered", "undeliverable", "deferred", "dropped",
+            "soft bounce", "suppressed", "unconfirmed", "tentative", "waitlisted", "unfulfilled", "exception", "running",
+            "killed", "crashed", "cancelling", "canceling", "requested", "refund.requested", "initiated",
+            "partially_refunded", "no_error_yet_pending", "required_not_met", "error",
         ):  # fmt: skip
             for name in ("status", "state"):
                 with self.subTest(value, name=name):
@@ -162,12 +168,16 @@ class CheckMessageTest(unittest.TestCase):
         # Every system has words of its own. One that nobody here knows is no reason to doubt the record.
         for value in (
             "approved", "captured", "posted", "open", "active", "solved", "fulfilled", "succeeded", "Completed",
-            "refunded", "created", "issued", "settled", "CA", "unfailing", "knot", "", "17", 200, True, False, None,
+            "refunded", "created", "issued", "settled", "CA", "unfailing", "knot", "holding", "no_error", "No error",
+            "error-free", "errorFree", "not_required", "NOT_REQUIRED", "", "17", 200, True, False, None,
             ["failed"],
         ):  # fmt: skip
             with self.subTest(value):
                 self.assertEqual(check(text, [paid(status=value)]).check.status, Status.MET)
-        self.assertEqual(check(text, [paid(outcome="failed")]).check.status, Status.MET)  # only these two fields
+        # Only text in these two fields is read, as docs/contract.md says.
+        for other in ({"outcome": "failed"}, {"refund_status": "failed"}, {"failed": True}, {"success": False}):
+            with self.subTest(other):
+                self.assertEqual(check(text, [paid(**other)]).check.status, Status.MET)
         # A record that is done proves it, whatever else is there. A wrong amount stays wrong.
         self.assertEqual(labels(check(text, [paid(status="failed"), paid(status="captured")])), ["proven"])
         self.assertEqual(labels(check(text, [paid(4000, status="failed")])), ["contradicted"])
@@ -187,11 +197,27 @@ class CheckMessageTest(unittest.TestCase):
     def test_what_the_tool_itself_does_is_no_failure(self) -> None:
         for tool, status, label in (
             ("cancel_order", "canceled", "proven"), ("cancel_order", "Cancelled", "proven"),
-            ("orders_cancel", "cancelled", "proven"), ("void_invoice", "voided", "proven"),
-            ("rejectClaim", "rejected", "proven"), ("create_draft", "draft", "proven"),
+            ("void_invoice", "voided", "proven"), ("rejectClaim", "rejected", "proven"),
+            ("create_draft", "draft", "proven"), ("place_hold", "on_hold", "proven"), ("hold_funds", "hold", "proven"),
+            ("queue_email", "queued", "proven"), ("enqueue_job", "waiting", "proven"),
+            ("start_export", "in_progress", "proven"), ("run_report", "running", "proven"),
+            ("launch_campaign", "queued", "proven"), ("trigger_build", "started", "proven"),
+            ("request_refund", "requested", "proven"), ("create_cancel_request", "requested", "proven"),
+            ("initiate_transfer", "initiated", "proven"), ("suspend_account", "suspended", "proven"),
+            ("block_card", "blocked", "proven"), ("reverse_charge", "reversed", "proven"),
+            ("abort_job", "aborted", "proven"), ("kill_process", "killed", "proven"),
+            ("delete_subscription", "canceled", "proven"), ("terminate_contract", "cancelled", "proven"),
+            ("process_cancellation", "cancelled", "proven"), ("terminate_contract", "terminated", "proven"),
             ("cancel_order", "cancel_failed", "unproven"), ("cancel_order", "pending", "unproven"),
-            ("cancel_order", "not canceled", "unproven"), ("cancel_order", "voided", "unproven"),
-            ("create_cancel_request", "cancelled", "unproven"), ("create_order", "canceled", "unproven"),
+            ("cancel_order", "cancelling", "unproven"), ("cancel_order", "not canceled", "unproven"),
+            ("cancel_order", "voided", "unproven"), ("create_cancel_request", "cancelled", "unproven"),
+            ("create_order", "canceled", "unproven"), ("start_export", "failed", "unproven"),
+            ("start_export", "start_failed", "unproven"), ("queue_email", "bounced", "unproven"),
+            ("request_refund", "denied", "unproven"), ("initiate_transfer", "failed", "unproven"),
+            # The opposite, or not clear: the safe side.
+            ("release_hold", "on_hold", "unproven"), ("undo_cancel", "canceled", "unproven"),
+            ("cancel_request", "requested", "unproven"), ("orders_cancel", "cancelled", "unproven"),
+            ("restart_export", "running", "unproven"),
         ):  # fmt: skip
             with self.subTest(tool, status=status):
                 rule = ClaimRule(ClaimType("did_it", "It was done.", tool, ("order_id",)), REFUND.fields[:1], ("handled",))
