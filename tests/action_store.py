@@ -255,7 +255,7 @@ class ActionStoreConformance:
         self.assertTrue(self.store.finish(record, UNCERTAIN, NOW, uncertain_reason=UncertainReason.ANSWER_IDENTITY))
         self.assertEqual(self.slots(action())[0].uncertain_reason, UncertainReason.ANSWER_IDENTITY)
 
-
+    def test_a_failed_slot_runs_again_even_with_other_content(self: Any) -> None:
         first = self.claim(action()).record
         self.assertTrue(self.store.finish(first, FAILED, NOW))
         again = self.claim(action(amount=1), attempt("call-2"))
