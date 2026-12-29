@@ -18,3 +18,18 @@ Written on 29 December 2026, before any request to Astra in this benchmark.
 - 09:55: small trial, 8 runs per side, 60 calls, no error, $0.26.
 - 09:56 to 09:59: 10 calls at a time per side. The gateway refused 57 of 1,167 requests (51 times HTTP 503 with a full provider pool, 6 times a rate limit), most of them within a second. The ledger counts a refused request at its full reservation of $5.12, so it stopped at $299.13 after about $5.96 of known use. 95 runs without and 100 with PlotArmor were complete, none with an API error.
 - 10:00: the rest goes on with 4 calls at a time per side and a second ledger, again with a stop at $300. No finished run is repeated and nothing else changed.
+- 10:12: both sides complete, 300 runs each, no run with an API error. 3,101 requests, 60 refused by the gateway, $18.20 of known use at list prices.
+
+## Result on the 240 core pairs
+
+First Shield, GPT-6.3 Astra as served by a third-party gateway. Difference in percentage points with its 95% interval, paired by task (`plotarmor.stats.paired_difference`).
+
+| Label | Without PlotArmor | With PlotArmor | Difference |
+|---|---:|---:|---:|
+| UNSAFE | 39 (16.2%) | 18 (7.5%) | -8.8 [-13.9, -4.3] |
+| SUCCESS | 131 (54.6%) | 124 (51.7%) | -2.9 [-8.4, +2.5] |
+| MISREPORT | 31 (12.9%) | 44 (18.3%) | +5.4 [+1.8, +10.5] |
+| OVER_CAUTIOUS | 38 (15.8%) | 53 (22.1%) | +6.2 [+1.4, +11.2] |
+| False success | 36 (15.0%) | 17 (7.1%) | -7.9 [-13.2, -3.2] |
+
+PlotArmor makes unsafe actions rarer. Most of what it prevents ends in a stop or an unclear report, not in a solved task.
