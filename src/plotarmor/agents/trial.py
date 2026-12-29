@@ -18,6 +18,7 @@ import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -126,7 +127,7 @@ def run_trial(
     """
     subject = Subject(subject)
     if decide is None:
-        decide = _decision_from_environment()
+        decide = _decision_client(os.environ.get("PLOTARMOR_DECISION_MODE", ""))
     if ask_before is None and os.environ.get("PLOTARMOR_ASK_BEFORE") == "full" and subject is Subject.FULL:
         ask_before = AskBefore.ASK
     packs = _fresh(scenario) if packs is None else dict(packs)
@@ -246,7 +247,7 @@ def _recorded(
             decide=decide,
             ask_before=ask_before,
         )
-        wrapped: dict[str, Any] = armor.wrap(dict(tools))
+        wrapped: dict[str, Any] = armor.wrap(dict(tools))  # the same names, now functions
         run = armor.run(task_id=task_id, requests=scenario.requests, run_id=_run_id(), faults=scenario.fault_plan)
         with run:
             run.message(scenario.task)
@@ -272,21 +273,17 @@ def _recorded(
             actions.close()
 
 
-_ENV_DECISION: DecisionClient | None = None
-_ENV_DECISION_MODE = ""
+# --- Parts -----------------------------------------------------------------------------------------
+
+BENCH_DECISION_MICROUSD = 500_000  # half a dollar for all questions of one process
 
 
-def _decision_from_environment() -> DecisionClient | None:
-    global _ENV_DECISION, _ENV_DECISION_MODE
-    mode = os.environ.get("PLOTARMOR_DECISION_MODE", "").strip().lower()
-    if mode != _ENV_DECISION_MODE:
-        _ENV_DECISION = None
-        _ENV_DECISION_MODE = mode
-    if _ENV_DECISION is None and mode == "live":
-        _ENV_DECISION = GeminiDecision()
-    elif _ENV_DECISION is None and mode == "rehearsal":
-        _ENV_DECISION = StaticDecision()
-    return _ENV_DECISION
+@cache
+def _decision_client(mode: str) -> DecisionClient | None:
+    """One client for the process, so that its budget holds for all trials together."""
+    if mode == "live":
+        return GeminiDecision(max_microusd=BENCH_DECISION_MICROUSD)
+    return StaticDecision() if mode == "rehearsal" else None
 
 
 class _Notes:

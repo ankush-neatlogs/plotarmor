@@ -428,7 +428,7 @@ def _run_locked(
         watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"], mine["pause_s"], refused_before)
         with relay.Relay(watch) as gate, (out / "bench.txt").open("a", encoding="utf-8") as shown:
             child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
-            if "GEMINI_API_KEY" in os.environ:
+            if not rehearsal:  # for the questions before a write. The agent itself only gets the relay
                 child["GEMINI_API_KEY"] = os.environ["GEMINI_API_KEY"]
             child |= {
                 WORD: gate.word,

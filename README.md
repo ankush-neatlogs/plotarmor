@@ -154,9 +154,11 @@ Each command ends with exit code 0 for PASS and WARN, 1 for BLOCK, and 2 when it
 | [Frameworks](docs/frameworks.md) | How do I wrap tools in LangGraph, OpenAI Agents or Anthropic? |
 | [Assess](docs/assess.md) | May I release this version of my agent? |
 | [The Shield](docs/shield.md) | How does guard mode recognize a repeat, and what if it refuses? |
+| [Ask before a write](docs/ask-before.md) | What stops an action that nobody asked for? |
 | [ToolCert](docs/toolcert.md) | Does my tool do what it declares? |
 | [Faults](docs/faults.md) | How can I break a tool on purpose? |
 | [Receipts](docs/receipts.md) | How is the final message of an agent checked? |
+| [Decision model](docs/decide.md) | Who judges what no rule can? |
 | [Contract](docs/contract.md) | When exactly is each check met? |
 | [Certificates](docs/certificates.md) | How do I sign a result and check a signature? |
 | [Architecture](docs/architecture.md) | How is it built? |

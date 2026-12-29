@@ -1,40 +1,49 @@
 # Ask before a write
 
-`ask_before` is off by default. Set `ask_before="ask"` or `ask_before="must"` on a write tool.
+The Shield stops a repeat. It cannot know that nobody asked for an action the first time. For that, PlotArmor can ask a decision model before a write. It is off until you turn it on.
 
-PlotArmor asks two general questions before the Shield claims a new write:
+```python
+from plotarmor.decision import GeminiDecision
+from plotarmor.runtime import Armor
 
-1. Does the user request this action, target, and amount or content?
-2. Does the user request, or a rule in the request, forbid this action?
+armor = Armor.local("refund-agent", "1", mode="guard", decide=GeminiDecision(), ask_before="ask")
 
-A clear no to the first question, or a clear yes to the second question, holds the write. The
-Shield still decides repeats without this model. A complete owner request list also skips this model.
+with armor.run() as run:
+    run.message("Please refund order-1.")   # without the words of the user nobody is asked
+    ...
+```
 
-Observe mode records the decision and runs the tool. Guard mode holds a write when the rule says so.
-A held write does not create a Shield claim. The agent receives one true sentence. A person sees the
-held write in the report. The owner can let a user-requested write through after review.
+`ask_before` can also be set for one tool, with `armor.tool(..., ask_before="must")`.
 
-## Data and cost
+| Setting | A clear no | Not sure | No answer: no key, an error, or later than one second |
+|---|---|---|---|
+| `"off"`, the default | nobody is asked | | |
+| `"ask"` | the write is held | it runs and is marked | it runs, and the record says that nobody answered |
+| `"must"` | the write is held | it runs and is marked | the write is held |
 
-The request sends these synthetic run values to `gemini-decision-2` at Google:
+In observe mode nothing is held. The record shows what would have been.
 
-- User messages.
-- Lookup calls and their results, marked as data.
-- Earlier writes and their outcome.
-- The planned tool name, description, and arguments.
+## What is asked
 
-Redacted tool fields never enter the request. Old lookup lines are removed first when the input is
-too long. User messages and the planned call stay in the input.
+1. Does the request of the user call for this next call, with this target and these values?
+2. Does the request forbid it, or say that it must be left alone or be asked first?
 
-A request takes about 0.25 seconds in the experiment. Each question costs far under one cent in the
-same setup. The owner must set the model key. PlotArmor waits at most one second.
+A clear no is at least 95% sure, the same for every tool. The questions are the same for every agent and have no words of a special case in them.
 
-No key, an error, or a late answer lets the write through for `ask_before="ask"`. `ask_before="must"`
-holds the write in those cases. The record says that the model did not answer.
+Nobody is asked about a lookup, about a write that you listed yourself ([`requests_complete`](shield.md)), or a second time about the same call.
 
-## Limits
+## What happens to a held write
 
-This model is a net, not a lock. It can miss a forbidden action when text contains irrelevant lines.
-The arXiv paper [2610.12292](https://arxiv.org/abs/2610.12292) describes this class of failure.
-Use owner request lists and the Shield for stronger rules. Treat a model pass as evidence for review,
-not as permission that overrides a fixed rule.
+The tool is not called, and the Shield makes no claim, so the same write can be tried again. The agent gets the error `refuse_decision` with one sentence that says why. The report names the call. To let such a write through, put it in the list of requests.
+
+## What is sent to Google
+
+The messages of the user, the results of lookups (marked as data, never as an order), the earlier writes, and the planned call with the description of the tool. Fields in `redact` and secrets are taken out, and the model is told that they are missing. If the text is too long, the oldest lookups go first, and then a missing request alone never holds a write.
+
+In our tests an answer took about a quarter of a second and cost about a hundredth of a cent.
+
+## What it cannot do
+
+- It is a net and no lock. A model of this kind can be talked into something: a study made seven of them allow forbidden actions with a few irrelevant lines ([arXiv 2610.12292](https://arxiv.org/abs/2610.12292)).
+- It never allows what a rule refuses. The Shield, your list of tools and your limits decide as before.
+- It is no replacement for a list of requests where a mistake is expensive.
