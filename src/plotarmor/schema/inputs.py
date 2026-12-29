@@ -9,7 +9,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from plotarmor.contract import Claim, ContractError, Label, Match, Request, added, check_claim
-from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName
+from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName, sha256_of
 from plotarmor.schema.events import ErrorInfo, ModelUsage
 from plotarmor.schema.evidence import Quote
 from plotarmor.schema.faults import FaultPlan
@@ -232,6 +232,32 @@ class JudgeInput(Record):
     max_microusd: Positive
     timeout_ms: Positive
     schema_version: Literal["plotarmor.judge-input/v1"] = "plotarmor.judge-input/v1"
+
+    def digest(self) -> str:
+        """Hash only the message and claim types, not the execution budget."""
+        return sha256_of({
+            "message": self.message,
+            "claim_types": [kind.to_dict() for kind in self.claim_types],
+            "schema_version": self.schema_version,
+        })
+
+    def budgeted_digest(
+        self,
+        max_output_tokens: int | None = None,
+        max_microusd: int | None = None,
+        timeout_ms: int | None = None,
+    ) -> str:
+        """Hash the old full request shape for replay of pre-stable recordings."""
+        if max_output_tokens is None and max_microusd is None and timeout_ms is None:
+            return Record.digest(self)
+        return sha256_of({
+            "message": self.message,
+            "claim_types": [kind.to_dict() for kind in self.claim_types],
+            "max_output_tokens": self.max_output_tokens if max_output_tokens is None else max_output_tokens,
+            "max_microusd": self.max_microusd if max_microusd is None else max_microusd,
+            "timeout_ms": self.timeout_ms if timeout_ms is None else timeout_ms,
+            "schema_version": self.schema_version,
+        })
 
 
 @dataclass(frozen=True, slots=True)

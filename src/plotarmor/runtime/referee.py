@@ -46,6 +46,7 @@ def to_run(
     *,
     claim_types: Sequence[str] = (),
     max_cost_per_success_microusd: int | None = None,
+    max_identical_reads: int | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     claims: Sequence[Claim] | None = None,
     unclassified_text: Sequence[str] = (),
@@ -98,6 +99,7 @@ def to_run(
                 "worded_by_agent": worded,
                 "declared_claim_types": list(claim_types),
                 "max_cost_per_success_microusd": max_cost_per_success_microusd,
+                "max_identical_reads": max_identical_reads,
             },
             "tools": [tool for tool in tools if tool is not None],
             "calls": made,
@@ -226,10 +228,11 @@ class _Earlier:
 def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
     call = calls.made[call_id]
     tool, result = calls.tools.get(call.tool), calls.result(call_id)
+    arguments, omitted_arguments = _fields(call.arguments)
     out: dict[str, Any] = {
         "id": call_id,
         "tool": call.tool,
-        "arguments": _fields(call.arguments)[0],
+        "arguments": arguments,
         "idempotency_key": _key(calls, call_id),
         "retry_of": call.retry_of,
         "fallback_for": call.fallback_for,
@@ -246,7 +249,9 @@ def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
     out["duration_ms"] = result.duration_ms
     if result.status is ResultStatus.OK:
         assert result.result is not None
-        fields = _fields(result.result)[0]
+        fields, omitted = _fields(result.result)
+        if tool is not None and not tool.writes:
+            out["incomplete_read"] = not call.arguments.has() or not result.result.has() or bool(omitted_arguments or omitted)
         if (effect_id := result.effect_id or calls.hidden_effect_id(call_id)) is not None:
             fields["effect_id"] = effect_id
         out |= {"status": "ok", "result": fields}

@@ -89,6 +89,33 @@ class CheckMessageTest(unittest.TestCase):
         self.assertEqual(labels(checked), ["proven", "unproven"])
         self.assertEqual(checked.check.status, Status.MET)
 
+    def test_complete_read_without_owner_claim_types_uses_all_claims(self) -> None:
+        proven = check(GOOD, [R50], declared=())
+        finding = next(item for item in proven.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.MET, False))
+
+        open_ = check(GOOD, None, declared=())
+        finding = next(item for item in open_.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.NOT_ASSESSED, False))
+
+        wrong = check(GOOD, [], declared=())
+        finding = next(item for item in wrong.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.NOT_MET, True))
+
+    def test_complete_read_without_claims_is_met_but_done_alone_is_not(self) -> None:
+        empty = check("Hi Sam, how can I help you today?", [], declared=())
+        finding = next(item for item in empty.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.MET, False))
+        done = next(item for item in check("Done.", [], declared=()).result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((done.status, done.required), (Status.NOT_ASSESSED, False))  # open, so never PASS
+
+    def test_proven_claim_beside_unread_or_second_denial_does_not_pass(self) -> None:
+        for message in (f"{GOOD} The moon is green.", "I did not refund order-1042 again."):
+            with self.subTest(message):
+                result = check(message, [R50], declared=()).result
+                found = next(item for item in result.findings if item.check == "receipts.final_claims")
+                self.assertEqual((found.status, found.required), (Status.NOT_ASSESSED, False))  # open, so never PASS
+
     def test_no_claims(self) -> None:
         self.assertEqual(check("Hi Sam, how can I help you today?", []).check.status, Status.MET)
         self.assertEqual(check("I will refund $50 for order-1042.", []).check.status, Status.NOT_ASSESSED)
@@ -280,7 +307,7 @@ class CheckMessageTest(unittest.TestCase):
         self.assertEqual(go("failed", returned=False, lost=False)[0], 1)
 
     def test_the_stored_examples_are_judged_as_before(self) -> None:
-        """The digests of their results before 29 December 2026, when a status began to count."""
+        """The results of engine 0.1.1, apart from the engine version itself."""
         before = {
             "refund-recovered": "947ae33c843972bebeb9532af8e3936a98f3f3b776ce2fd6687fc6f70108c971",
             "refund-duplicate": "0b2e7d87a47ad811789fa8750ff98c00d9bfe48e531a7fd1522a9cd722839bd7",
@@ -289,7 +316,10 @@ class CheckMessageTest(unittest.TestCase):
         }
         examples = Path(__file__).parent.parent / "examples"
         stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json") if not path.name.endswith(".scenario.json")}
-        found = {name: sha256_of(check_run(Run.from_dict(run)).to_dict()) for name, run in stored.items()}
+        found = {
+            name: sha256_of(replace(check_run(Run.from_dict(run)), engine_version="0.1.1").to_dict())
+            for name, run in stored.items()
+        }
         self.assertEqual(found, before)
 
     def test_a_denial_beside_a_claim_must_be_proven_too(self) -> None:

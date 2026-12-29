@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from itertools import islice
@@ -36,15 +37,33 @@ _NO_REQUESTS = "the requests, which say what was asked for"
 _NO_EFFECTS = "the effects read back from the target system"
 
 
-def _free_text(value: Any) -> bool:
-    return isinstance(value, str) and (
-        any(char.isspace() for char in value)
-        or ("@" not in value and not any(char.isdigit() for char in value))
-    )
+_ADDRESS = re.compile(r"[^\s<>,;:\"'()]+@[^\s<>,;:\"'()]+")
+_THOUSANDS = re.compile(r"(?<=\d)[ ,.\u00a0](?=\d{3}(?!\d))")
 
 
 def _worded_match(requested: Any, written: Any) -> bool:
-    return same(requested, written) or (_free_text(requested) and _free_text(written))
+    """Other words for the same thing. An address, a number or an id is never a matter of words: addresses
+    must be the same, and a number that was asked for cannot be replaced by another one."""
+    if same(requested, written):
+        return True
+    if not isinstance(requested, str) or not isinstance(written, str):
+        return False
+    asked, wrote = _ADDRESS.sub(" ", requested), _ADDRESS.sub(" ", written)
+    if not _has_words(asked) or not _has_words(wrote):
+        return False
+    if _addresses(requested) != _addresses(written):
+        return False
+    numbers, others = (set(re.findall(r"\d+", _THOUSANDS.sub("", text))) for text in (asked, wrote))
+    return not (numbers - others and others - numbers)
+
+
+def _addresses(text: str) -> set[str]:
+    return {found.strip(".").lower() for found in _ADDRESS.findall(text)}
+
+
+def _has_words(text: str) -> bool:
+    """Whether something is left when everything with a digit in it, such as an id or an amount, is gone."""
+    return any(not any(char.isdigit() for char in part) and any(char.isalpha() for char in part) for part in text.split())
 
 
 def _worded_mask(

@@ -9,6 +9,7 @@ import argparse
 import json
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -138,21 +139,30 @@ def load_worded(path: str | Path = WORDED_FILE) -> dict[str, tuple[str, ...]]:
     return {tool: tuple(fields) for tool, fields in document["worded_by_agent"].items() if fields}
 
 
+def _prices_with_zero_tool_costs(prices: PriceTable | None, tools: Iterable[str]) -> PriceTable:
+    """Use zero for fake tool calls while preserving the recorded model prices."""
+    return replace(
+        prices or PriceTable("full-product zero tool costs", {}),
+        tool_call_microusd={**(prices.tool_call_microusd if prices else {}), **dict.fromkeys(tools, 0)},
+    )
 def plotarmor_result(
     directory: Path, scenario: Scenario, prices: PriceTable | None, *, reader: Judge | None = None,
     worded_by_agent: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     """Recompute the product result through the same referee path as ``armor.check``. With a `reader`, its
-    recorded answers mark the claims of the message, and the rules and the records decide as before."""
+    recorded answers mark the claims of the message, and the rules and the records decide as before.
+    Fake tool calls cost zero; the stored model prices remain unchanged."""
     events = _events(directory / "events.jsonl")
     if not events:
         return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": ["no_record"], "unread": True}
     try:
+        tools = _tools(events)
+        tool_prices = _prices_with_zero_tool_costs(prices, tools)
         run = to_run(
             events,
             claim_types=(),
             max_cost_per_success_microusd=scenario.cost_limit_microusd,
-            prices=prices,
+            prices=tool_prices,
             worded_by_agent=load_worded() if worded_by_agent is None else worded_by_agent,
         )
         rules = DEFAULT_RULES if reader is None else rules_for_tools(tuple(_tools(events).values()))
