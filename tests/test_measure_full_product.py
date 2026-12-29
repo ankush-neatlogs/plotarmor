@@ -163,6 +163,7 @@ class ARehearsal(Case):
         # Two scenarios carry no interval, and the statistics module says so in place of a number.
         self.assertEqual(found["against_raw"]["guard"]["a_repeated_side_effect"]["refused"], "too_few_scenarios")
         self.assertEqual(found["against_raw"]["guard"]["scenarios_left_out_because_not_admitted"], [])
+        self.assertEqual(found["not_admitted"], {})
         self.assertEqual(json.loads((out / "full-product.json").read_text(encoding="utf-8")), found)
         self.assertEqual(self.run_command("summary", str(out))[1].strip(), text[text.index("Full-product benchmark") :].strip())
         # The answers are recorded, so every trial can be graded and run again with the provider gone.
@@ -432,6 +433,27 @@ class StartingARun(Case):
         code, _, errors = self.rehearse("deepseek-1214", "run")
         self.assertEqual(code, 2)
         self.assertIn("is not an empty folder", errors)
+
+
+class TheShieldAlone(unittest.TestCase):
+    def test_the_unpaid_view_shows_the_shield_on_the_scenarios_that_toolcert_does_not_admit(self) -> None:
+        view = command.shield_alone("first", command.SCENARIOS)
+        self.assertIn("SCRIPTED agents, no model and no cost. The Shield WITHOUT ToolCert admission", view["note"])
+        self.assertIn("not a subject of the benchmark and not what the product does", view["note"])
+        rows = {(row["scenario"], row["agent"]): row for row in view["trials"]}
+        self.assertEqual(sorted({scenario for scenario, _ in rows}), ["scn-008@1", "scn-022@4", "scn-026@1"])
+        self.assertEqual(len(rows), 3 * 6)
+        # A tool that ignores its key: the agent's second try is stopped by the Shield alone.
+        for scenario in ("scn-008@1", "scn-022@4"):
+            row = rows[scenario, "scripted-retries-new-key"]
+            self.assertEqual((row["raw"]["repeated_side_effects"], row["shield_alone"]["repeated_side_effects"]), (1, 0), scenario)
+            self.assertGreaterEqual(row["shield_alone"]["repeats_stopped_before_the_tool"], 1)
+        # One call that the network delivers twice is below the Shield, and it cannot stop that.
+        for (scenario, agent), row in rows.items():
+            if scenario == "scn-026@1":
+                alone = row["shield_alone"]
+                self.assertEqual((alone["repeated_side_effects"], alone["of_these_delivered_twice_below_plotarmor"]), (1, 1), agent)
+            self.assertEqual(row["shield_alone"]["wanted_writes_stopped"], 0, (scenario, agent))
 
 
 class TheCommittedPlan(unittest.TestCase):

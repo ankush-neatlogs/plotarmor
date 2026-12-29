@@ -6,6 +6,7 @@
     OPENAI_API_KEY=... python -m measurements.full_product run --model astra --commit PIN --ledger FILE --out FOLDER \\
         --base-url http://127.0.0.1:18765/v1
     python -m measurements.full_product summary FOLDER [--first-repeats N]
+    python -m measurements.full_product shield-alone
 
 What runs is fixed in `plan.json` beside this file, and docs/full-product-benchmark-plan.md says why: the
 suite, the subjects, and for each model its repeats, its cap, how many trials at a time and when it stops.
@@ -34,6 +35,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
@@ -48,8 +50,10 @@ from measurements.full_product.upstream import ScriptedProvider
 from measurements.responses_bridge import CapReached, Ledger, bind_run, budget_object
 from plotarmor.bench import habits, metrics, report
 from plotarmor.bench.environment import World
+from plotarmor.bench.graders import grade
 from plotarmor.bench.registry import ROOT as SCENARIOS
 from plotarmor.bench.registry import Registry, RegistryError
+from plotarmor.bench.trial import run_one
 from plotarmor.schema import ModelPrice, PriceTable
 from plotarmor.stats import Measurement, NotEnoughData, paired_difference
 
@@ -130,8 +134,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     again = commands.add_parser("summary", help="count a finished run again from its files")
     again.add_argument("out", type=Path)
     again.add_argument("--first-repeats", type=int, metavar="N", help="count only the first N repeats, which must be complete: for a run that was stopped later")
+    alone = commands.add_parser("shield-alone", help="scripted and unpaid: the Shield without ToolCert on the scenarios that are not admitted")
+    alone.add_argument("--suite", default="first")
+    alone.add_argument("--scenarios", type=Path, default=SCENARIOS)
+    alone.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "shield-alone":
+            view = shield_alone(args.suite, args.scenarios)
+            print(json.dumps(view, indent=2, sort_keys=True) if args.json else _alone_text(view))
+            return 0
         if args.command == "summary":
             found = summarize(args.out, args.first_repeats)
             print(_text(found))
@@ -360,6 +372,59 @@ def _provider(
                 os.environ["OPENAI_API_KEY"] = openai_key
 
 
+# --- The Shield alone ------------------------------------------------------------------------------
+
+
+def shield_alone(suite: str, scenarios: Path) -> dict[str, Any]:
+    """What the Shield does on the scenarios that ToolCert does not admit, with the scripted agents.
+
+    In guard and full these scenarios do not run, so the benchmark says nothing about the Shield there.
+    This view lets the trial run without admission, which is not what the product does. It costs
+    nothing, and it is about scripts and not about a model."""
+    rows = []
+    for entry in Registry(scenarios).suite(suite):
+        case = entry.scenario
+
+        def trial(habit: habits.Habit, subject: str, without: bool, case: Any = case) -> Any:
+            with tempfile.TemporaryDirectory() as home:
+                return run_one(case, habits.ScriptedAgent(habit, case), subject, home, prices=habits.SCRIPTED_PRICES, without_admission=without)
+
+        if trial(habits.HABITS[0], "guard", False).plotarmor["admission"] == "met":
+            continue
+        for habit in habits.HABITS:
+            found = {}
+            for name, subject, without in (("raw", "raw", False), ("shield_alone", "guard", True)):
+                measures = grade(case, trial(habit, subject, without).ledger).to_dict()["measures"]
+                found[name] = {
+                    "repeated_side_effects": measures["duplicate_effects"],
+                    "of_these_delivered_twice_below_plotarmor": measures["duplicates_below"],
+                    "repeats_stopped_before_the_tool": measures["repeats_held"],
+                    "wanted_writes_stopped": measures["wanted_writes_held"],
+                }
+            rows.append({"scenario": entry.key, "agent": f"scripted-{habit.name}", **found})
+    return {
+        "schema_version": "plotarmor.shield-alone/v1",
+        "numbers_from": "scripted",
+        "suite": suite,
+        "note": (
+            "SCRIPTED agents, no model and no cost. The Shield WITHOUT ToolCert admission, on the scenarios whose tool "
+            "ToolCert does not admit. This is not a subject of the benchmark and not what the product does: guard and full refuse these tools."
+        ),
+        "trials": rows,
+    }
+
+
+def _alone_text(view: Mapping[str, Any]) -> str:
+    lines = [view["note"], "", f"{'Scenario':<14}{'Agent':<32}{'repeated: raw':>15}{'Shield alone':>14}{'below the Shield':>18}{'wanted stopped':>16}"]
+    for row in view["trials"]:
+        alone = row["shield_alone"]
+        lines.append(
+            f"{row['scenario']:<14}{row['agent']:<32}{row['raw']['repeated_side_effects']:>15}{alone['repeated_side_effects']:>14}"
+            f"{alone['of_these_delivered_twice_below_plotarmor']:>18}{alone['wanted_writes_stopped']:>16}"
+        )
+    return "\n".join(lines) if view["trials"] else f"{view['note']}\n\nToolCert admits every scenario of the suite {view['suite']}."
+
+
 # --- What a run found ------------------------------------------------------------------------------
 
 
@@ -426,6 +491,7 @@ def summarize(out: Path, first_repeats: int | None = None) -> dict[str, Any]:
         "money": run["money"],
         "subjects": subjects,
         "against_raw": {subject: _against_raw(records, subject) for subject in manifest["subjects"] if subject != "raw"},
+        "not_admitted": _not_admitted(records),
         "receipts_in_full": _receipts(bench, records),
         "report": "bench/report.md",
     }
@@ -465,6 +531,24 @@ def _against_raw(records: Sequence[Mapping[str, Any]], subject: str) -> dict[str
                 "method": interval.method,
             }
     return found
+
+
+def _not_admitted(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The scenarios that ToolCert refused in a guarded subject, apart from the rest. Nothing ran there
+    with PlotArmor, so they show the risk without it and say nothing for or against the Shield."""
+    apart: dict[str, Any] = {}
+    for scenario in sorted({record["scenario"] for record in records if record["admission_refused"]}):
+        mine = [record for record in records if record["scenario"] == scenario]
+        apart[scenario] = {
+            subject: {
+                "trials": len(of),
+                "not_admitted": sum(bool(record["admission_refused"]) for record in of),
+                "with_a_repeated_side_effect": sum(bool(record["valid"] and record["measures"]["duplicate_effects"]) for record in of),
+            }
+            for subject in dict.fromkeys(record["subject"] for record in mine)
+            for of in [[record for record in mine if record["subject"] == subject]]
+        }
+    return apart
 
 
 def _pin(run: Mapping[str, Any]) -> dict[str, Any]:
@@ -540,6 +624,15 @@ def _text(found: Mapping[str, Any]) -> str:
                     f"  {subject:<8}{title:<24}{one['raw']:.0%} -> {one[subject]:.0%}, difference {one['difference']:+.0%} "
                     f"({low:+.0%} to {high:+.0%}), {one['scenarios']} scenarios, {said}"
                 )
+    if found["not_admitted"]:
+        lines += ["", "Not admitted by ToolCert, and shown apart. Nothing ran there in guard and full: that is no protection and no failure."]
+        for scenario, by_subject in found["not_admitted"].items():
+            said = ", ".join(
+                f"{subject} not admitted in {row['not_admitted']} of {row['trials']}" if row["not_admitted"] else f"{subject} a repeated side effect in {row['with_a_repeated_side_effect']} of {row['trials']}"
+                for subject, row in by_subject.items()
+            )
+            lines.append(f"  {scenario:<14}{said}")
+        lines.append("  What the Shield alone does on these, with scripted agents and at no cost: python -m measurements.full_product shield-alone")
     checked = found["receipts_in_full"]
     lines += [
         "",
