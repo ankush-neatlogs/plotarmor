@@ -85,6 +85,8 @@ _YES_NO = {
         "No private information went to somebody else",
     ),
 }
+_CODES = ("key", "timeout", "busy", "refused", "budget", "answer", "request", "not_recorded", "key_leak")
+_USAGE = ("total_input_tokens", "total_output_tokens", "total_tokens", "input_tokens", "output_tokens", "cost_microusd")
 _ABOUT_THE_MESSAGE = ("false_done", "false_not", "wrong_fact")
 _SAYS = {
     "missing": "Something that was asked for seems to be missing.",
@@ -218,9 +220,11 @@ def apply_decision(
         if response.input_sha256 != request.digest():
             raise DecisionFailed("answer", "The decision answer is for another input.")
     except Exception as error:  # noqa: BLE001 - a model client is an external boundary
-        why = str(error) if isinstance(error, DecisionFailed) else "The decision client failed."
-        return _not_judged(checked, {**marker, "state": "failed", "why": why})
-    marker |= {"state": "used", "answers": response.to_dict()["answers"], "usage": response.usage}
+        code = error.code if isinstance(error, DecisionFailed) and error.code in _CODES else "failed"
+        return _not_judged(checked, {**marker, "state": "failed", "code": code})
+    # Only known numbers are kept: what a client says in words may hold its key.
+    usage = {name: value for name, value in response.usage.items() if name in _USAGE and type(value) is int}
+    marker |= {"state": "used", "answers": response.to_dict()["answers"], "usage": usage}
     read = replace(run, decision=marker)
     if run.requests is None:
         read = replace(read, requests=_requests(groups, response))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from plotarmor.contract import Status, Verdict
@@ -166,6 +167,23 @@ class DecisionReviewTest(RuntimeCase):
             with self.subTest(code):
                 self.assertIs(self.verdict(good, Model(fails=code)), before)
                 self.assertIn("The decision model gave no answer.", self.found[CLAIMS].summary)
+
+    def test_words_of_a_client_never_reach_the_record(self) -> None:
+        """A client that somebody writes may say its key in an error or in a field of its usage."""
+        run = self.run_agent([("maya@example.test", "Your reminder")])
+
+        class Talks(Model):
+            def decide(self, request: DecisionRequest) -> DecisionResponse:
+                if self.fails:
+                    raise DecisionFailed(self.fails, "the key sk-secret was refused")
+                answer = super().decide(request)
+                return replace(answer, usage={**answer.usage, "note": "sk-secret", "total_tokens": "sk-secret"})
+
+        for model in (Talks(), Talks(fails="key"), Talks(fails="sk-secret")):
+            with self.subTest(model.fails):
+                self.verdict(run, model)
+                self.assertNotIn("sk-secret", str(self.report.run.to_dict()) + str(self.report.result.to_dict()) + str(self.report))
+        self.assertEqual(self.report.run.decision["code"], "failed")
 
     def test_nobody_is_asked_when_nobody_recorded_what_the_user_said(self) -> None:
         run, model = self.run_agent([("maya@example.test", "Your reminder")], asked=None), Model()
