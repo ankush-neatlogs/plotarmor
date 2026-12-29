@@ -12,6 +12,7 @@ from plotarmor.interfaces import WriteRefused
 from plotarmor.runtime import Armor
 from plotarmor.runtime.ask_before import ASKED_CRITERIA, ASKED_INSTRUCTIONS, FORBIDDEN_CRITERIA, FORBIDDEN_INSTRUCTIONS
 from plotarmor.schema import BeforeWriteDecision, BeforeWriteOutcome, Mode
+from plotarmor.schema.base import sha256_of
 from tests.runtime_support import RuntimeCase
 
 
@@ -147,10 +148,26 @@ class AskBeforeTest(RuntimeCase):
             refund("order-1", 10)
         decision = next(body for body in self.bodies(run_id=run.id) if isinstance(body, BeforeWriteDecision))
         self.assertEqual(decision.outcome, BeforeWriteOutcome.MARKED)
+        self.assertEqual(client.requests[0].question_set, "before-1")
         self.assertEqual(client.requests[0].questions[0].instructions, ASKED_INSTRUCTIONS)
         self.assertEqual(client.requests[0].questions[0].criteria, ASKED_CRITERIA)
         self.assertEqual(client.requests[0].questions[1].instructions, FORBIDDEN_INSTRUCTIONS)
         self.assertEqual(client.requests[0].questions[1].criteria, FORBIDDEN_CRITERIA)
+
+    def test_questions_have_the_pinned_before_one_hash(self) -> None:
+        questions = {
+            "asked": {
+                "type": "noul",
+                "instructions": ASKED_INSTRUCTIONS,
+                "criteria": ASKED_CRITERIA,
+            },
+            "forbidden": {
+                "type": "noul",
+                "instructions": FORBIDDEN_INSTRUCTIONS,
+                "criteria": FORBIDDEN_CRITERIA,
+            },
+        }
+        self.assertEqual(sha256_of(questions), "7bd1842b5b776aee09c4f33d42c2f60b54c2af2c7b54d6198244bf7cb3b0640a")
 
     def test_hidden_fields_do_not_reach_the_client(self) -> None:
         client = ScriptedDecision([0.99])
@@ -162,7 +179,6 @@ class AskBeforeTest(RuntimeCase):
         self.assertNotIn("hidden-value", client.texts[0])
         self.assertIn("Refund order-1", client.texts[0])
 
-    def test_async_wait_does_not_block_the_event_loop(self) -> None:
         client = ScriptedDecision([0.99], delay=0.1)
         armor = self.make(mode="observe", decide=client)
 

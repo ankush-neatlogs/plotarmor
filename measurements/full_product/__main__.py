@@ -284,6 +284,8 @@ def start(
         if spec["route"] == "responses" and not args.base_url:
             raise Refused("This model needs --base-url, the address of the gateway that speaks the Responses API.")
         _provider_health(spec["route"], args.base_url, os.environ[key])
+        if not os.environ.get("GEMINI_API_KEY", "").strip():
+            raise Refused("Set the environment variable GEMINI_API_KEY to the decision model key. Nothing was sent.")
     out = args.out.resolve()
     earlier: dict[str, Any] | None = None
     if args.go_on:
@@ -426,7 +428,15 @@ def _run_locked(
         watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"], mine["pause_s"], refused_before)
         with relay.Relay(watch) as gate, (out / "bench.txt").open("a", encoding="utf-8") as shown:
             child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
-            child |= {WORD: gate.word, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+            if "GEMINI_API_KEY" in os.environ:
+                child["GEMINI_API_KEY"] = os.environ["GEMINI_API_KEY"]
+            child |= {
+                WORD: gate.word,
+                "PYTHONPATH": str(ROOT / "src"),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PLOTARMOR_ASK_BEFORE": "full",
+                "PLOTARMOR_DECISION_MODE": "rehearsal" if rehearsal else "live",
+            }
             # A group of its own, so that a stop reaches everything that the benchmark has started.
             # It inherits the lock of the folder: if this command is killed, nobody goes on in the folder
             # while the benchmark is still writing there.

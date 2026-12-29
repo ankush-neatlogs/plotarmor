@@ -9,7 +9,14 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Generator
 
-from plotarmor.decision import DecisionAnswer, DecisionClient, DecisionQuestion, DecisionRequest, DecisionResponse
+from plotarmor.decision import (
+    DECISION_SET_BEFORE_1,
+    DecisionAnswer,
+    DecisionClient,
+    DecisionQuestion,
+    DecisionRequest,
+    DecisionResponse,
+)
 from plotarmor.interfaces import Flow, Invocation, Next, Wait, WriteRefused, error_code
 from plotarmor.runtime.payloads import payload
 from plotarmor.schema import (
@@ -207,7 +214,7 @@ class BeforeWriteLayer:
             DecisionQuestion("asked", "noul", ASKED_INSTRUCTIONS, criteria=ASKED_CRITERIA),
             DecisionQuestion("forbidden", "noul", FORBIDDEN_INSTRUCTIONS, criteria=FORBIDDEN_CRITERIA),
         )
-        request = DecisionRequest(getattr(client, "model", "gemini-decision-2"), text, questions)
+        request = DecisionRequest(getattr(client, "model", "gemini-decision-2"), text, questions, DECISION_SET_BEFORE_1)
         if client is None:
             return _Answer(
                 BeforeWriteOutcome.FAILED,

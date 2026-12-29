@@ -17,12 +17,13 @@ import inspect
 import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
+from plotarmor.decision import DecisionClient, GeminiDecision, StaticDecision
 from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import AgentAdapter, AgentTool, Invocation, Tool, ToolPack
 from plotarmor.runtime import DEFAULT_PROJECT, Armor, SqliteEventStore
@@ -30,6 +31,7 @@ from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
     AgentResult,
     AgentVersion,
+    AskBefore,
     Body,
     Event,
     ExitStatus,
@@ -109,6 +111,8 @@ def run_trial(
     packs: Mapping[str, ToolPack] | None = None,
     task_id: str | None = None,
     deadline_ms: int = 60_000,
+    decide: DecisionClient | None = None,
+    ask_before: AskBefore | str | None = None,
 ) -> Trial:
     """Run `agent` once on `scenario`.
 
@@ -121,6 +125,10 @@ def run_trial(
     piece of work, and is the id of the scenario unless given.
     """
     subject = Subject(subject)
+    if decide is None:
+        decide = _decision_from_environment()
+    if ask_before is None and os.environ.get("PLOTARMOR_ASK_BEFORE") == "full" and subject is Subject.FULL:
+        ask_before = AskBefore.ASK
     packs = _fresh(scenario) if packs is None else dict(packs)
     tools = _tools(scenario, packs)
     version = agent.version()
@@ -134,7 +142,7 @@ def run_trial(
         result, faults = _raw(agent, version, scenario, tools, task_id, deadline_ms)
     else:
         result, run_id, events = _recorded(
-            agent, version, scenario, subject, tools, task_id, deadline_ms, Path(directory)
+            agent, version, scenario, subject, tools, task_id, deadline_ms, Path(directory), decide=decide, ask_before=ask_before
         )
         faults = tuple(event.body for event in events if isinstance(event.body, FaultApplied))
     fired = {fault.fault_id for fault in faults}
@@ -217,9 +225,18 @@ def _recorded(
     task_id: str,
     deadline_ms: int,
     directory: Path,
+    *,
+    decide: DecisionClient | None = None,
+    ask_before: AskBefore | str | None = None,
 ) -> tuple[AgentResult, str, tuple[Event, ...]]:
     """Through `Armor`, as an owner would wrap the tools. Observe has no claims at all."""
     guard = subject is not Subject.OBSERVE
+    if ask_before is not None:
+        setting = AskBefore(ask_before)
+        tools = {
+            name: replace(tool, definition=replace(tool.definition, ask_before=setting))
+            for name, tool in tools.items()
+        }
     events = SqliteEventStore(directory / "events.db")
     actions = SqliteActionStore(directory / "actions.db") if guard else None
     try:
@@ -232,8 +249,9 @@ def _recorded(
             mode=Mode.GUARD if guard else Mode.OBSERVE,
             plane=Plane.BUILD,
             synthetic=True,
+            decide=decide,
         )
-        wrapped: dict[str, Any] = armor.wrap(dict(tools))  # the same names, now functions
+        wrapped: dict[str, Any] = armor.wrap(dict(tools))
         run = armor.run(task_id=task_id, requests=scenario.requests, run_id=_run_id(), faults=scenario.fault_plan)
         with run:
             run.message(scenario.task)
@@ -259,7 +277,21 @@ def _recorded(
             actions.close()
 
 
-# --- Parts -----------------------------------------------------------------------------------------
+_ENV_DECISION: DecisionClient | None = None
+_ENV_DECISION_MODE = ""
+
+
+def _decision_from_environment() -> DecisionClient | None:
+    global _ENV_DECISION, _ENV_DECISION_MODE
+    mode = os.environ.get("PLOTARMOR_DECISION_MODE", "").strip().lower()
+    if mode != _ENV_DECISION_MODE:
+        _ENV_DECISION = None
+        _ENV_DECISION_MODE = mode
+    if _ENV_DECISION is None and mode == "live":
+        _ENV_DECISION = GeminiDecision()
+    elif _ENV_DECISION is None and mode == "rehearsal":
+        _ENV_DECISION = StaticDecision()
+    return _ENV_DECISION
 
 
 class _Notes:

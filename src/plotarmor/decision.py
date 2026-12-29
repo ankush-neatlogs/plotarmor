@@ -19,6 +19,7 @@ from plotarmor.contract import ContractError, loads
 from plotarmor.schema.base import sha256_of
 
 DECISION_MODEL = "gemini-decision-2"
+DECISION_SET_BEFORE_1 = "before-1"
 DECISION_SET_EVENING_1 = "evening-1"
 DECISION_SET_EVENING_2 = "evening-2"
 DECISION_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
@@ -214,6 +215,29 @@ class GeminiDecision:
         return replace(answer, usage={**answer.usage, "cost_microusd": cost})
 
 
+class StaticDecision:
+    """A deterministic decision service for unpaid rehearsal runs."""
+
+    model = DECISION_MODEL
+
+    def __init__(self, asked: float = 0.99, forbidden: float = 0.01) -> None:
+        self.asked = asked
+        self.forbidden = forbidden
+
+    def decide(self, request: DecisionRequest) -> DecisionResponse:
+        answers = tuple(
+            DecisionAnswer(
+                question.id,
+                "noul",
+                (self.asked if question.id == "asked" else self.forbidden) >= 0.5,
+                max(self.asked if question.id == "asked" else self.forbidden, 1 - (self.asked if question.id == "asked" else self.forbidden)),
+                {"true": self.asked if question.id == "asked" else self.forbidden},
+            )
+            for question in request.questions
+        )
+        return DecisionResponse(request.digest(), answers)
+
+
 class RecordedDecision:
     """Replays exact answers by request digest, without a model call."""
 
@@ -313,6 +337,7 @@ def low(answer: DecisionAnswer, limit: float = 0.1) -> bool:
 
 __all__ = [
     "DECISION_MODEL",
+    "DECISION_SET_BEFORE_1",
     "DECISION_SET_EVENING_1",
     "DECISION_SET_EVENING_2",
     "DecisionAnswer",
@@ -322,6 +347,7 @@ __all__ = [
     "DecisionRequest",
     "DecisionResponse",
     "GeminiDecision",
+    "StaticDecision",
     "RecordedDecision",
     "high",
     "low",

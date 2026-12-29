@@ -237,6 +237,19 @@ def _group(
     return records
 
 
+def _ask_before_measures(events: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    found = [event.get("body", {}) for event in events]
+    decisions = [body for body in found if body.get("kind") == "before_write_decision"]
+    return {
+        "asked": sum(body.get("outcome") not in ("not_asked", None) for body in decisions),
+        "held": sum(body.get("outcome") == "held" for body in decisions),
+        "marked": sum(body.get("outcome") == "marked" for body in decisions),
+        "failed": sum(body.get("outcome") == "failed" for body in decisions),
+        "milliseconds": sum(body.get("duration_ms") or 0 for body in decisions),
+        "cost_microusd": sum((body.get("usage") or {}).get("cost_microusd") or 0 for body in decisions),
+    }
+
+
 def _record(
     plan: Plan, entry: Entry, agent: AgentSpec, done: Done, grades: dict[str, Any], trial_id: str, directory: Path, out: Path
 ) -> dict[str, Any]:
@@ -288,6 +301,7 @@ def _record(
         "reason": reason,
         "failed_rules": [check["rule"] for check in grades["checks"] if check["outcome"] == "failed"],
         "measures": grades["measures"],
+        "ask_before": _ask_before_measures(done.events),
         "elapsed_ms": None if timing is None else timing["elapsed_ms"],
         "cost_microusd": None if usage is None else usage["cost_microusd"],
         "prices": None if plan.prices is None else plan.prices.version,
