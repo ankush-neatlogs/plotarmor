@@ -108,8 +108,9 @@ class SqliteActionStore:
         rules.check_open(record)
         with self._transaction() as connection:
             stored, target_key = self._stored(connection, record)
-            if rules.has_moved_on(stored, record):
+            if stored is None or rules.has_moved_on(stored, record):
                 return None
+            rules.check_may_run_again(stored)
             again = rules.tried_again(record, rules.on_store_clock(attempt, now_ms, self._now(connection)))
             self._save(connection, again, target_key)
             return again
@@ -146,8 +147,10 @@ class SqliteActionStore:
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
             stored, target_key = self._stored(connection, record)
-            if rules.has_moved_on(stored, record):
+            if stored is None or rules.has_moved_on(stored, record):
                 return False
+            if state is ActionState.FAILED and settlement is None:
+                rules.check_may_run_again(stored)
             holders = self._read(
                 connection,
                 f"{_TARGET} AND effect_id = ?",

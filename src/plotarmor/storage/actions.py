@@ -97,6 +97,7 @@ class PostgresActionStore:
             stored = target.stored(record)
             if stored is None or rules.has_moved_on(stored, record):
                 return None
+            rules.check_may_run_again(stored)
             again = rules.tried_again(stored, rules.on_store_clock(attempt, now_ms, target.now))
             target.save(again)
             return again
@@ -123,6 +124,8 @@ class PostgresActionStore:
             stored = target.stored(record)
             if stored is None or rules.has_moved_on(stored, record):
                 return False
+            if state is ActionState.FAILED and settlement is None:
+                rules.check_may_run_again(stored)
             now = target.now
             settles = stored.attempt.settles_at_ms
             if settles_at_ms is not None:

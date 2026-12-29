@@ -255,6 +255,14 @@ class CallerTest(ScopedCase):
         self.assertEqual(self.stored().attempt, doubt.attempt)
         claim = other.claim(action(), attempt("call-2"), NOW)
         self.assertEqual((claim.outcome, claim.record), ("resolve", self.stored()))
+        # The way past the Shield: a program that speaks to the API by itself, with the key of an agent.
+        again = {"record": doubt.to_dict(), "attempt": attempt("call-2").to_dict(), "now_ms": NOW}
+        failed = {"record": self.forged(doubt).to_dict(), "state": "failed", "now_ms": NOW}
+        for name, body in (("retry", again), ("finish", failed)):
+            status, answer = self.call("POST", f"/v1/actions:{name}", self.key(scopes=("ingest",)), body)
+            self.assertEqual((status, answer["error"]["code"]), (409, "ended"))
+            self.assertIn("a key with the scope `settle`", answer["error"]["message"])
+        self.assertEqual(self.stored().attempt, doubt.attempt)
         time.sleep(0.02)  # past the time at which nobody works on it any more
         self.assertTrue(self.person.finish(self.stored(), ActionState.FAILED, NOW, settlement=self.SAID))
         self.assertFalse(self.stored().attempt.never_settles)
