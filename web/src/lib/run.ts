@@ -351,7 +351,7 @@ export function headline(view: RunView, passport: Pick<Passport, "final" | "lost
   const short = writes.find((item) => item.happened !== null && item.asked !== null && item.happened < item.asked);
   if (short) return { text: `${nameOf(short)} was asked for ${times(short.asked!)} and happened ${times(short.happened!)}.`, more: null };
 
-  const left = !view.missing && (view.start?.body.context.requests ?? []).find((request) => !writes.some((item) => item.tool === request.tool));
+  const left = (view.start?.body.context.requests ?? []).find((request) => !view.items.some((item) => item.kind === "action" && item.tool === request.tool));
   if (left) return { text: `${readable(left.tool)} was asked for, and this run did not do it.`, more: handedOver };
 
   const finding = result && mainFinding(result);

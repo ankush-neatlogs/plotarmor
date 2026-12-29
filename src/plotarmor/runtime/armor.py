@@ -336,6 +336,7 @@ class Armor:
         max_cost_usd: float | None = None,
         tool_cost_usd: float | Mapping[str, float] | None = None,
         prices: PriceTable | Iterable[PriceTable] | None = None,
+        max_identical_reads: int | None = None,
         worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
         reader: Judge | None = None,
     ) -> Report:
@@ -349,6 +350,7 @@ class Armor:
 
         `tool_cost_usd` is the price of one call, for all tools or by name, and `prices` holds those of
         the models. What nobody gives is unknown, never zero.
+        `max_identical_reads` sets how many identical consecutive lookups to allow before a warning (default 8).
         """
         from plotarmor.review import review
 
@@ -388,6 +390,7 @@ class Armor:
             max_cost_usd=max_cost_usd,
             tool_cost_usd=tool_cost_usd,
             prices=prices,
+            max_identical_reads=max_identical_reads,
             worded_by_agent=worded_by_agent,
             reader=self._reader if reader is None else reader,
         )

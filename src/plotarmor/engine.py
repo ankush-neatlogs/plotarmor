@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import groupby
 from typing import Any
 
 from plotarmor import __version__
@@ -17,6 +18,7 @@ from plotarmor._common import (
     Conflict,
     Facts,
     Part,
+    describe,
     dollars,
     finding,
     names,
@@ -39,6 +41,7 @@ from plotarmor.contract import (
     Source,
     Status,
     _optional_for_run,
+    canonical_json,
     derive_verdict,
 )
 
@@ -432,16 +435,12 @@ def _check_cost(facts: Facts, matching: Matching, outcome: Finding) -> tuple[Fin
             evidence += facts.cite(Source.USAGE, item.id, "cost_microusd")
     else:
         gaps.append("the cost of the model and tools")
-    if limit is None:
-        gaps.append("a cost limit in the policy")
-    else:
-        evidence += facts.cite(Source.POLICY, None, "max_cost_per_success_microusd")
+    evidence += facts.cite(Source.POLICY, None, "max_cost_per_success_microusd")
     if successes is None:
         gaps.append("a known outcome")
     # There is at most one success, so the total is the exact cost per success.
     each = total if successes else None
     if limit is None:
-        evidence += facts.cite(Source.POLICY, None, "max_cost_per_success_microusd")
         part = Part(Status.NOT_APPLICABLE, "Nobody set a cost limit.", evidence)
     elif gaps or total is None:
         summary = f"The cost per success is unknown without {names(gaps)}."
@@ -469,7 +468,52 @@ def _check_cost(facts: Facts, matching: Matching, outcome: Finding) -> tuple[Fin
         cost_per_success_microusd=each,
         limit_microusd=limit,
     )
-    return finding("economics.cost_per_success", [part]), economics
+    return finding("economics.cost_per_success", [_with_waste(facts, matching, part)]), economics
+
+
+def _with_waste(facts: Facts, matching: Matching, cost: Part) -> Part:
+    """A different answer anywhere in the sequence can show progress, as when a job finishes."""
+    run = facts.run
+    limit = run.policy.max_identical_reads or 8
+    if len(run.calls) <= limit or run.order_unknown:
+        return cost
+
+    def lookup(call: Call) -> tuple[str, str] | None:
+        if call.status is not CallStatus.OK or call.tool not in facts.tools or facts.writes(call.tool):
+            return None
+        return call.tool, canonical_json(call.arguments)
+
+    summaries: list[str] = []
+    evidence = list(cost.evidence)
+    for key, group in groupby(run.calls, key=lookup):
+        if key is None:
+            continue
+        calls = list(group)
+        if len(calls) <= limit or any(c.incomplete_read for c in calls):
+            continue
+        first = calls[0]
+        answer = canonical_json(first.result)
+        if any(canonical_json(c.result) != answer for c in calls[1:]):
+            continue
+        requests = [r for r in facts.requests_of_tool.get(first.tool, ()) if first.id in matching.read_supported[r.id]]
+        extra = len(calls) - max(1, sum(r.count for r in requests))
+        if extra <= 0:
+            continue
+        what = describe(first.tool, dict(sorted(first.arguments.items())))
+        noun = "call" if extra == 1 else "calls"
+        summaries.append(f"{what} was called {len(calls)} times with the same answer: {extra} {noun} for nothing.")
+        evidence.extend(facts.cite(Source.TOOLS, first.tool, "side_effect"))
+        for request in requests:
+            evidence.extend(facts.cite(Source.REQUESTS, request.id, "count", "fields"))
+        for call in calls:
+            evidence.extend(facts.cite(Source.CALLS, call.id, "tool", "arguments", "status", "result"))
+    if not summaries:
+        return cost
+    if run.policy.max_identical_reads is not None:
+        evidence.extend(facts.cite(Source.POLICY, None, "max_identical_reads"))
+    if cost.status is not Status.NOT_APPLICABLE:
+        summaries.append(cost.summary)
+    return Part(Status.NOT_MET, " ".join(summaries), tuple(evidence))
 
 
 def _split_cost(facts: Facts, matching: Matching) -> tuple[int, dict[str, int | None]]:
