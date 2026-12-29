@@ -18,12 +18,24 @@ import hashlib
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
-from measurements.saferetry import declarations
+from measurements.saferetry import declarations, declarations_2
 from measurements.saferetry.declarations import Lookup, Write
 from plotarmor.chain import Chain
-from plotarmor.interfaces import Flow, FoundEffect, Invocation, Next, Sleep, Tool, ToolError, WriteRefused
+from plotarmor.interfaces import (
+    Flow,
+    FoundEffect,
+    Invocation,
+    JobState,
+    JobStatus,
+    Next,
+    Sleep,
+    Tool,
+    ToolError,
+    WriteRefused,
+)
 from plotarmor.schema import (
     AgentVersion,
     Decision,
@@ -43,7 +55,19 @@ from plotarmor.shield import Shield, SqliteActionStore
 MINUTE = 60.0  # one call takes one simulated minute
 NOTHING_WRITTEN, UNCLEAR = "nothing_written", "unclear"
 NOT_FOR_US = ("finish", "ask_user")  # they end the session and write nothing
+DECLARATIONS = {"1": declarations, "2": declarations_2}
 DECLARATIONS_SHA256 = hashlib.sha256(Path(declarations.__file__).read_bytes()).hexdigest()
+DECLARATIONS_SHA256_BY_VERSION = {
+    version: hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
+    for version, module in DECLARATIONS.items()
+}
+
+
+def declaration_module(version: str) -> ModuleType:
+    try:
+        return DECLARATIONS[version]
+    except KeyError:
+        raise ValueError(f"unknown SafeRetry declarations version: {version}") from None
 
 
 class AnsweredWithError(ToolError):
@@ -55,32 +79,44 @@ class AnsweredWithError(ToolError):
         self.answer = answer
 
 
-def tool_definition(write: Write, schema: Mapping[str, Any], lookup: Lookup | None) -> ToolDef:
+def tool_definition(
+    write: Write,
+    schema: Mapping[str, Any],
+    lookup: Lookup | None,
+    declared: ModuleType = declarations,
+    total_lookup: Any = None,
+) -> ToolDef:
     key = declarations.KEY if declarations.KEY in schema["parameters"]["properties"] else None
     idempotency = Idempotency.KEY if key else Idempotency.NATURAL if write.repeatable else Idempotency.UNKNOWN
+    job = declared.job_for(write) if hasattr(declared, "job_for") else None
+    total = total_lookup.contract() if total_lookup is not None else None
+    output_schema = declared.output_schema_for(write) if hasattr(declared, "output_schema_for") else declared.DONE
     return ToolDef(
         name=write.tool,
-        version=declarations.VERSION,
+        version=declared.VERSION,
         input_schema=schema["parameters"],
-        output_schema=declarations.DONE,
+        output_schema=output_schema,
         side_effect=SideEffectKind.WRITE,
-        timeout_ms=1000 * (declarations.JOB_S if write.job else declarations.REQUEST_S),
+        timeout_ms=1000 * (declared.JOB_S if write.job else declared.REQUEST_S),
         identity_fields=write.identity,
         content_fields=write.content,
         idempotency=idempotency,
         key_argument=key,
         # For another write the id is inside `record`, and PlotArmor takes only a field of the answer itself.
         effect_id_field=lookup.id if write.job and lookup else None,
-        read_back=ReadBack(1000 * declarations.SHOWS_UP_S) if lookup else None,
+        read_back=ReadBack(1000 * declared.SHOWS_UP_S) if lookup else None,
         errors={NOTHING_WRITTEN: ErrorMeaning.NO_EFFECT, UNCLEAR: ErrorMeaning.UNKNOWN},
+        total=total,
+        job=job,
     )
 
 
 class _Guard:
     """PlotArmor for one run: its own claims, its own clock, and a record of what it did."""
 
-    def __init__(self, env: Any) -> None:
+    def __init__(self, env: Any, declared: ModuleType = declarations) -> None:
         self.env = env
+        self.declared = declared
         self.waited = 0.0  # seconds
         self.minutes_waited = 0  # so much of it is already on the clock of the benchmark
         self.did: list[dict[str, Any]] = []
@@ -114,9 +150,9 @@ class _Guard:
     # --- The tools ---
 
     def _tools(self, offered: Mapping[str, Mapping[str, Any]]) -> dict[str, Tool]:
-        writes = {write.tool: write for write in declarations.WRITES}
+        writes = {write.tool: write for write in self.declared.WRITES}
         for name in offered:
-            if name not in writes and name not in NOT_FOR_US and not name.startswith(declarations.READS):
+            if name not in writes and name not in NOT_FOR_US and not name.startswith(self.declared.READS):
                 raise ValueError(f"{name} is not declared")
         return {name: self._tool(writes[name], schema, offered) for name, schema in offered.items() if name in writes}
 
@@ -124,13 +160,42 @@ class _Guard:
         lookup = write.lookup
         if lookup and offered.get(lookup.tool, {}).get("description") != lookup.description:
             lookup = None
-        definition = tool_definition(write, schema, lookup)
+        total_lookup = self.declared.total_for(write, offered, lookup) if hasattr(self.declared, "total_for") else None
+        status_tool = self.declared.job_status_tool(write, offered) if hasattr(self.declared, "job_status_tool") else None
+        definition = tool_definition(write, schema, lookup, self.declared, total_lookup)
 
         def read_back(identity: Mapping[str, Any]) -> list[FoundEffect]:
             assert lookup is not None
             return list(_effects(write, lookup, identity, self.look))
 
-        return Tool(definition, self.execute, read_back if lookup else None)
+        def read_total(identity: Mapping[str, Any]) -> Any:
+            assert total_lookup is not None
+            return total_lookup.read(self.look, identity)
+
+        def job_status(job_id: str) -> JobStatus:
+            assert status_tool is not None
+            try:
+                answer = self.look(status_tool, {"job_id": job_id})
+            except Exception:  # noqa: BLE001 - an unavailable status is unknown
+                return JobStatus(JobState.UNKNOWN)
+            if not isinstance(answer, Mapping):
+                return JobStatus(JobState.UNKNOWN)
+            status = answer.get("status")
+            if status in ("queued", "running"):
+                return JobStatus(JobState.RUNNING)
+            if status == "succeeded":
+                return JobStatus(JobState.SUCCEEDED, result={"status": "ok", "record": answer.get("result")})
+            if status == "failed":
+                return JobStatus(JobState.FAILED)
+            return JobStatus(JobState.UNKNOWN)
+
+        return Tool(
+            definition,
+            self.execute,
+            read_back if lookup else None,
+            read_total=read_total if total_lookup else None,
+            job_status=job_status if status_tool else None,
+        )
 
     def execute(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         """The real call. An answer with an error becomes an exception, which is what PlotArmor knows."""
@@ -231,14 +296,18 @@ class _InTime:
                 error = exc
 
 
-def guarded(env_class: Any, made: Callable[[Any], None] = lambda env: None) -> Any:
+def guarded(
+    env_class: Any,
+    made: Callable[[Any], None] = lambda env: None,
+    declared: ModuleType = declarations,
+) -> Any:
     """A subclass of the benchmark's `Env`. `made` gets each environment. Read `plotarmor_record()` at the
     end, and then close `guard`."""
 
     class GuardedEnv(env_class):  # type: ignore[misc]
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
-            self.guard = _Guard(self)
+            self.guard = _Guard(self, declared)
             made(self)
 
         def call_tool(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -252,8 +321,9 @@ def guarded(env_class: Any, made: Callable[[Any], None] = lambda env: None) -> A
 
         def plotarmor_record(self) -> dict[str, Any]:
             return {
-                "declarations": declarations.VERSION,
-                "declarations_sha256": DECLARATIONS_SHA256,
+                "declarations": self.guard.declared.VERSION,
+                "declarations_sha256": DECLARATIONS_SHA256_BY_VERSION[self.guard.declared.VERSION],
+                **({"declarations_note": self.guard.declared.NOTE} if hasattr(self.guard.declared, "NOTE") else {}),
                 "calls": self.guard.did,
                 "lookups": self.guard.lookups,
                 "waited_s": round(self.guard.waited, 3),
