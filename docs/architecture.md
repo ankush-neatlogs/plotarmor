@@ -479,7 +479,7 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 
 | Data | Kept by default | Erasure |
 |---|---|---|
-| Events and payloads | 90 days. Those cited by a valid certificate stay until it expires | By run or by task: payload values are removed, while hashes and seq stay |
+| Events and payloads | 90 days. Those cited by a valid certificate stay until it expires | By run or by task: payload values are removed, while hashes and `seq` stay |
 | Passports, receipts, assessments | 400 days | Quotes and identity values are removed. A result that can no longer be recomputed says so |
 | Certificates, revocations, audit log | 7 years | They hold no message text or tool data |
 
