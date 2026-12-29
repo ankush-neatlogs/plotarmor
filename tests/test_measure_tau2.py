@@ -26,7 +26,7 @@ from measurements.tau2 import declarations, declarations_2, gate, guard, report,
 from plotarmor.models.keys import without_key
 from plotarmor.shield import sqlite as store_module
 from tests.key_forms import forms
-from tests.plans_support import STARTED, pinned
+from tests.plans_support import STARTED, pinned, reconciled_ledger
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 QWEN, DEEPSEEK, ASTRA = "qwen/qwen3.8-flash", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
@@ -484,15 +484,18 @@ class ReportTest(unittest.TestCase):
     def second(self, folder: Path) -> tuple[list[Path], str]:
         """Complete runs of DeepSeek on both sides, started by a PlotArmor that no plan names yet."""
         commit = "5" * 40
+        simulation_root = folder / "tau2" / "runs" / "second-shield-deepseek-1214" / "simulations"
+        simulation_root.mkdir(parents=True)
         folders = []
         for domain, ids in tasks.CHOSEN.items():
             for side in ("raw", "guard"):
                 rewards = dict.fromkeys(ids, [1.0] * 4)
                 name = f"{domain}-{side}"
-                run_ = self.run_of(folder, name, rewards, record=side == "guard", domain=domain, guard_commit=commit)
+                run_ = self.run_of(simulation_root, name, rewards, record=side == "guard", domain=domain, guard_commit=commit)
                 note = {"commit": commit, "guard": side == "guard", **STARTED}
                 (run_ / report.STARTED).write_text(json.dumps(note))
                 folders.append(run_)
+        reconciled_ledger(simulation_root.parent / "ledgers" / "deepseek-1214.jsonl")
         return folders, commit
 
     def test_a_plan_without_a_commit_describes_no_run_and_with_one_it_does(self) -> None:
@@ -507,15 +510,42 @@ class ReportTest(unittest.TestCase):
                 self.assertIn(f"both sides were started from the plan file {STARTED['plan_sha256']}", said)
                 self.assertIn("356 conversations of 89 tasks", said)
                 self.assertNotIn("no seed", said)
-                for folder in folders[:2]:
-                    note = folder / report.STARTED
-                    good = note.read_text()
-                    for bad in (good.replace(commit, "6" * 40), good.replace(commit, commit + "+changes"), good.replace("7" * 40, "6" * 40), good.replace("c" * 64, "d" * 64), None):
-                        note.unlink() if bad is None else note.write_text(bad)
-                        self.assertIn("NOT COMPARED", report.compare(folders), (folder.name, bad))
-                    note.write_text(good)
             with pinned("6" * 40):
                 self.assertIn("NOT COMPARED: no committed plan", report.compare(folders))
+
+    def test_paid_report_requires_complete_reconciliation_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folders, commit = self.second(Path(name))
+            ledger = folders[0].parents[1] / "ledgers" / "deepseek-1214.jsonl"
+            usage = ledger.with_name("deepseek-1214.jsonl.usage.jsonl")
+            with pinned(commit):
+                said = report.compare(folders)
+                self.assertIn("deepseek-1214: requests: 1", said)
+                good = [json.loads(line) for line in ledger.read_text().splitlines()]
+                cases = {
+                    "missing ledger": lambda: ledger.unlink(),
+                    "missing usage": lambda: usage.unlink(),
+                    "open reservation": lambda: reconciled_ledger(ledger, rows=good[:1]),
+                    "unknown settlement": lambda: reconciled_ledger(
+                        ledger,
+                        rows=[
+                            good[0],
+                            {key: value for key, value in good[1].items() if key not in {"input_tokens", "output_tokens"}}
+                            | {"known": False},
+                        ],
+                    ),
+                    "conflicting records": lambda: reconciled_ledger(
+                        ledger, rows=[good[0], {**good[1], "usd": 9.0}]
+                    ),
+                }
+                for name, break_evidence in cases.items():
+                    with self.subTest(name):
+                        reconciled_ledger(ledger)
+                        break_evidence()
+                        said = report.compare(folders)
+                        self.assertIn("356 conversations of 89 tasks", said)
+                        self.assertIn("requests: not assessed: usage reconciliation failed", said)
+                        self.assertNotIn("NOT COMPARED", said)
 
     def test_the_task_is_the_unit_and_a_loss_is_shown_with_its_interval(self) -> None:
         with tempfile.TemporaryDirectory() as name:

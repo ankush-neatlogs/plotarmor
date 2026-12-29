@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import shlex
@@ -153,6 +152,10 @@ def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None, p
     """Both sides to their end, or to `stop_at`. If one side ends with anything but 0, the other one is ended
     too: half a comparison is no result, and costs money. 0 only if every command of both ended with 0."""
 
+    if plan_sha256 and (not plans.HASH.fullmatch(plan_sha256) or plan_sha256 == "0" * 64):
+        print("STOPPED: invalid plan hash. Nothing was started.", flush=True)
+        return STOPPED
+
     def over() -> bool:
         return stop_at is not None and datetime.now(timezone.utc) >= stop_at
 
@@ -265,13 +268,6 @@ def _interrupt(*_: object) -> None:
     raise KeyboardInterrupt
 
 
-def _without_pin(content: bytes) -> Any:
-    data = json.loads(content)
-    for name in ("commit", "shield_tree"):
-        data["shields"]["second"].pop(name)
-    return data
-
-
 def _why_not(plan: Plan, product: Mapping[str, Any], same: bool) -> str | None:
     commit, shield = product["commit"], product["trees"]["src/plotarmor/shield"]
     if not plan.commits:
@@ -303,7 +299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ours = [
             p for p in plans.read(content) if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
         ]
-        same = _without_pin(content) == _without_pin(plans.FILE.read_bytes())
+        same = plans.immutable_content(content) == plans.immutable_content(plans.FILE.read_bytes())
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"cannot read the plan in {args.plans}: {error}")
     if not ours:
@@ -316,7 +312,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.write_text(json.dumps({"models": [plan.own.get("config")]}), encoding="utf-8")
         work = sides(plan, args.ext.resolve(), config, args.trial)
         about = f"{plan.benchmark}, {plan.title}, PlotArmor {product['commit']}{', trial' if args.trial else ''}"
-        sha256 = hashlib.sha256(content).hexdigest()
+        sha256 = plans.content_sha256(content)
         if args.show:
             print(f"SHOW ONLY, nothing is started. {about}")
             if refused:

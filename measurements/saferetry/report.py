@@ -14,8 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from measurements import plans
-from measurements.ledgers import requests
+from measurements import ledgers, plans
 from measurements.plans import Plan
 from plotarmor.stats import Comparison, Measurement, paired_difference
 
@@ -41,11 +40,16 @@ def compare(raw: Path, guard: Path) -> str:
         plan, file_sha256, pairs = _pairs(raw, guard)
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         return f"NOT COMPARED: {error}. Check {raw} and {guard}."
+    billing_error = (
+        ledgers.reconciliation_error([raw.resolve().parent.with_name(f"{raw.resolve().parent.name}.ledger.jsonl")])
+        if file_sha256
+        else None
+    )
     lines = [f"plan: {plan.title}. PlotArmor {', '.join(plan.commits)}"]
     if file_sha256:
         lines.append(f"both sides were started from the plan file {file_sha256}")
         folder = raw.resolve().parent
-        lines.append(requests([folder.with_name(f"{folder.name}.ledger.jsonl")]))
+        lines.append(ledgers.requests_report([folder.with_name(f"{folder.name}.ledger.jsonl")], billing_error))
     if plan.model == "astra":
         lines.append("GPT-6.3 Astra as served by a third-party gateway, at its defaults and without an output limit")
     lines.append("The agent got no seed: this benchmark sends none to any model")
