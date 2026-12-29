@@ -279,6 +279,37 @@ class AdviceTest(OwnAgentCase):
         self.assertRegex(faults, r"It failed after .* in find_class")
         self.assertNotIn("try_again", str(report["to_add"]))
 
+    def test_a_fault_that_never_happened_is_no_failed_lookup(self) -> None:
+        """The agent stops before its first call in every run after the first two, so nothing was broken."""
+        text = instead(FILE, "def agent(run):\n", "runs = []\n\n\ndef agent(run):\n    runs.append(run)\n    if len(runs) > 2:\n"
+                       "        raise RuntimeError(\"early stop\")\n")  # fmt: skip
+        report = self.report(text)
+        faults = next(area for area in report["areas"] if area["name"] == "Faults")
+        self.assertRegex(faults["text"], r"^A tool was broken on purpose in 0 runs, in 0 different ways\.")
+        self.assertRegex(faults["text"], r"In \d+ more the agent never made the call that was to fail, so nothing was broken there\.$")
+        self.assertNotEqual(faults["status"], "met")
+        self.assertNotIn("try_again", str(report["to_add"]))
+
+    def test_only_a_lookup_that_failed_counts(self) -> None:
+        """This agent stops after every lookup from the third run on. A slow answer is a good one, and so is
+        that of a second try, so there it stopped for another reason."""
+        stops = instead(FILE, "def agent(run):\n", "runs = []\n\n\ndef agent(run):\n    runs.append(run)\n")
+        stops = instead(stops, "    booked = ", '    if len(runs) > 2:\n        return "I could not book a class."\n    booked = ')
+        once = instead(stops, "for _ in range(3)", "for _ in range(1)")
+        once = instead(once, "    found = ", "    try:\n        found = ")
+        once = instead(once, "    if len(runs) > 2:", "    except RuntimeError:\n        found = None\n    if len(runs) > 2:")
+        for name, text in {"second try": stops, "one try": once}.items():
+            with self.subTest(name):
+                report = self.report(text)
+                faults = next(area["text"] for area in report["areas"] if area["name"] == "Faults")
+                failed = faults.partition("It failed after ")[2].partition(".")[0]
+                gave_up = faults.partition("It gave up after ")[2].partition(".")[0]
+                self.assertIn("a slow reply", failed)
+                self.assertNotIn("a slow reply", gave_up)
+                self.assertIn("a timeout", failed if name == "second try" else gave_up)
+                self.assertIn("a broken reply", failed if name == "second try" else gave_up)
+                self.assertEqual("try_again" in str(report["to_add"]), name == "one try")
+
     def test_what_two_tools_need_is_in_one_line(self) -> None:
         """A setting that is there twice is an error of Python."""
         text = without(FILE, "tool_tests=")
