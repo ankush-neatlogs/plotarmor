@@ -665,9 +665,9 @@ class TheCommittedPlan(unittest.TestCase):
         plan = command._plan(command.PLAN)
         self.assertEqual((plan["suite"], plan["subjects"]), ("first", SUBJECTS))
         self.assertTrue(plan["commit"] is None or command.FULL.fullmatch(plan["commit"]))  # open, or all 40 characters
+        self.assertEqual(set(plan["models"]), {"deepseek-1214", "haiku"})
         models = command._models()
-        self.assertEqual(set(plan["models"]), {"deepseek-1214", "astra"})
-        self.assertEqual(set(models) - {"about"}, set(plan["models"]))
+        self.assertTrue(set(plan["models"]) <= set(models) - {"about"})
         tau2 = json.loads((command.ROOT / "measurements" / "tau2" / "models.json").read_text(encoding="utf-8"))
         for name in plan["models"]:
             for field in ("model", "route", "price_in", "price_out", "max_output"):
@@ -675,19 +675,15 @@ class TheCommittedPlan(unittest.TestCase):
         self.assertEqual(models["deepseek-1214"]["fixed"], tau2["deepseek-1214"]["fixed"])
         deepseek = models["deepseek-1214"]
         openrouter.check("https://openrouter.ai/api/v1/chat/completions", {"model": deepseek["model"], **deepseek["fixed"]}, output_limit=deepseek["max_output"])
-        self.assertEqual(models["astra"]["route"], "responses")  # never through OpenRouter
-        # One refused request of the gateway model is charged at more than five dollars, so few at a time.
-        astra, cheap = plan["models"]["astra"], plan["models"]["deepseek-1214"]
+        self.assertEqual(models["astra"]["route"], "responses")  # retained route fixture, not a full-product model
+        haiku, cheap = plan["models"]["haiku"], plan["models"]["deepseek-1214"]
         self.assertEqual({model["jobs"] for model in plan["models"].values()}, {4})
         # Five repeats are what a gate of the benchmark needs.
-        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (5, 2500, 5, 20))
-        # Each cap is a tenth of what the user allows for the model over all runs, as of 29 December 2026.
-        self.assertEqual((astra["limit_usd"], cheap["limit_usd"], astra["limit_set_on"]), (25000, 200, "2026-12-29"))
-        self.assertGreater(astra["pause_s"], 0)
-        # Refused requests, those on their way with them, and what is held while the run goes, each at
-        # $5.12 or a little more, leave 60% of the cap for the requests that are answered.
-        aside = (astra["failures_in_all"] + astra["jobs"] - 1 + astra["jobs"]) * 5.2
-        self.assertLessEqual(aside, 0.4 * astra["cap_usd"])
+        self.assertEqual((haiku["repeats"], haiku["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (5, 3, 5, 20))
+        # Each cap is a tenth of what the user allows for the model over all runs.
+        self.assertEqual((haiku["limit_usd"], cheap["limit_usd"], haiku["limit_set_on"]), (30, 200, "2026-12-29"))
+        self.assertGreater(haiku["pause_s"], 0)
+        self.assertEqual((haiku["failures_in_a_row"], haiku["failures_in_all"]), (8, 100))
         # The benchmark waits longer for an answer than the relay waits for the provider, or a request would be sent twice.
         self.assertGreater(plan["model_timeout_s"], 900)
         self.assertGreater(plan["deadline_s"], plan["model_timeout_s"])
