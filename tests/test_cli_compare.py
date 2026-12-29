@@ -105,6 +105,7 @@ class CompareCliTest(unittest.TestCase):
         self.assertEqual((code, error), (1, ""))
         self.assertIn("Fault injected:", output)
         self.assertIn("Tool contracts:", output)
+        self.assertNotIn("missing", record["base_outcome"])
         run.assert_called_once()
 
     def test_inconclusive_returns_two(self) -> None:
@@ -144,6 +145,18 @@ class CompareCliTest(unittest.TestCase):
     def test_threshold_must_fit_the_run_count(self) -> None:
         with self.assertRaises(compare.CompareError):
             compare._validate_thresholds({"head_wrong_at_least": 8}, 5)
+
+    def test_unknown_fault_lists_known_faults(self) -> None:
+        with self.assertRaisesRegex(compare.CompareError, "Known fault kinds"):
+            compare._spec(
+                file="agent.py", scenario={}, base="a" * 40, head="b" * 40, fault="unknown",
+                tool="create_refund", repeats=10, identifier=None, direction=None,
+                head_wrong_at_least=None, head_right_at_least=None, base_right_at_most=None,
+                question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+            )
+
+    def test_contract_difference_is_plain(self) -> None:
+        self.assertIn("Tool contracts differ", compare._contract_note({"create_refund": {"x": 1}}, {"create_refund": {"x": 2}}))
 
 
 class CompareWriterTest(unittest.TestCase):
