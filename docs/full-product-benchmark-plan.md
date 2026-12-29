@@ -138,7 +138,7 @@ A run leaves `run.json` (what was run and what the ledger says), `full-product.j
 
 ## Tried
 
-On 094110e, with the scripted habit `retries-new-key` in place of the model, on this plan. Both rehearsals ended with exit code 0, in about a minute each.
+On 0ad3e47, with the scripted habit `retries-new-key` in place of the model, on this plan. Both rehearsals ended with exit code 0, in about a minute each.
 
 | | `deepseek-1214` route | `astra` route |
 |---|---|---|
@@ -150,7 +150,7 @@ On 094110e, with the scripted habit `retries-new-key` in place of the model, on 
 | Done, and done but for the limits, on raw | 32 and 32 | 28 and 32: at Astra's prices four trials pass the cost limit of their scenario |
 | Receipts in full | met 52, not_assessed 28 | the same |
 
-1,024 is what this habit sends: 256 for one repeat on four subjects, as the scripted agent in the same process does. `plotarmor bench replay --rerun` on the first rehearsal graded and ran all 352 trials again from the recordings with the same result. Every file of a rehearsal says REHEARSAL, and its numbers say nothing about a model.
+1,024 is what this habit sends: 256 for one repeat on four subjects, as the scripted agent in the same process does. `plotarmor bench replay --rerun` on a DeepSeek rehearsal (at 094110e, before the stop thresholds changed) graded and ran all 352 trials again from the recordings with the same result. Every file of a rehearsal says REHEARSAL, and its numbers say nothing about a model.
 
 The tests in [`tests/test_measure_full_product.py`](../tests/test_measure_full_product.py) do the same on two scenarios, for both routes, and rehearse an outage: after three refusals in a row the relay sends nothing more, and each refused request stays in the ledger at all that was set aside for it.
 
