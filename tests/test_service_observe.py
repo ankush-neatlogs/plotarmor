@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import logging
+import os
 import re
 import signal
 import socket
@@ -93,6 +94,27 @@ class ObservedCase(ServiceCase):
         path = f"/v1/runs/{events[0].run_id}/events"
         self.assertEqual(self.call("POST", path, self.key(ORG, PROJECT), body)[0], 200)
         return events[0].run_id
+
+
+class TelemetryTest(unittest.TestCase):
+    def test_explicit_sdk_providers_work_when_the_parent_disables_the_sdk(self) -> None:
+        with mock.patch.dict(os.environ, {"OTEL_SDK_DISABLED": "true"}):
+            spans, reader = InMemorySpanExporter(), InMemoryMetricReader()
+            tracers = TracerProvider()
+            tracers.add_span_processor(SimpleSpanProcessor(spans))
+            telemetry = Telemetry(tracers, MeterProvider(metric_readers=[reader]))
+            try:
+                with telemetry.tracer.start_as_current_span("request"):
+                    telemetry.count("plotarmor.claims", 1, outcome="run")
+                self.assertEqual([span.name for span in spans.get_finished_spans()], ["request"])
+                data = reader.get_metrics_data()
+                assert data is not None
+                self.assertEqual(
+                    [metric.name for scope in data.resource_metrics[0].scope_metrics for metric in scope.metrics],
+                    ["plotarmor.claims"],
+                )
+            finally:
+                telemetry.close()
 
 
 class LogTest(ObservedCase):
@@ -230,9 +252,10 @@ class SpanTest(ObservedCase):
             identity_fields="order_id", effect_id_field="refund_id", timeout_ms=1_000,
         )  # fmt: skip
         self.spans.clear()
-        with TracerProvider().get_tracer("agent").start_as_current_span("the agent") as outer:
-            with armor.run():
-                refund(order_id="order-1")
+        with mock.patch.dict(os.environ, {"OTEL_SDK_DISABLED": "false"}):
+            with TracerProvider().get_tracer("agent").start_as_current_span("the agent") as outer:
+                with armor.run():
+                    refund(order_id="order-1")
         spans = [step for step in self.spans.get_finished_spans() if step.kind is trace.SpanKind.SERVER]
         self.assertEqual([step.name for step in spans], ["POST /v1/actions:claim", "POST /v1/actions:finish"])
         for step in spans:

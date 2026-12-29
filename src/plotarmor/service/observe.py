@@ -53,6 +53,10 @@ class Telemetry:
         self, tracers: trace.TracerProvider | None = None, meters: metrics.MeterProvider | None = None
     ) -> None:
         self._providers = (tracers, meters)
+        for provider in self._providers:
+            # OpenTelemetry 1.46 disables SDK providers at construction when the parent sets this flag.
+            if provider is not None and getattr(provider, "_disabled", False):
+                setattr(provider, "_disabled", False)
         self.tracer = trace.get_tracer(NAME, tracer_provider=tracers)
         self._meter = metrics.get_meter(NAME, meter_provider=meters)
         self.duration = self._meter.create_histogram(
