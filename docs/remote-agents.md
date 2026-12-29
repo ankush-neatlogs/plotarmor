@@ -84,7 +84,9 @@ One POST with JSON is one run:
 
 The endpoint answers with status 200 and `{"message": "...", "usage": [...]}`. `usage` has the form of the [command protocol](command-agent.md#protocol), and is unknown if you leave it out. If the agent failed, it answers `{"error": {"code": "...", "message": "..."}}`.
 
-`HttpAgent(version, url, headers={...})` sends your own headers along, such as a login of the endpoint.
+The answer counts only if it is complete and alone. One that is shorter than its `Content-Length`, that lacks its last chunk, or that has anything after it is a failed run. The adapter asks the endpoint to close the connection, and waits at most one second for that.
+
+`HttpAgent(version, url, headers={...})` sends your own headers along, such as a login of the endpoint. The value of a header whose name holds a word such as `auth`, `key` or `token` is never part of a result: if the endpoint repeats it, the result has `[redacted]` there.
 
 ## Run a command with MCP
 
@@ -105,7 +107,10 @@ The command reads one `run` line on stdin and prints one `final` or `error` line
 ## Outcome and limits
 
 - **Status:** `completed`, `failed`, `timed_out` or `stopped`, as for [`CommandAgent`](command-agent.md#outcome-and-limits). `HttpAgent` adds the error codes `no_answer` and `http_status`.
-- **After the deadline or `stop()`** no call reaches a tool any more. One that has started goes on, because Python cannot stop it safely. `McpAgent` ends the command. `HttpAgent` hangs up, but cannot end what the endpoint does besides.
+- **After the run** no call reaches a tool any more, and all connections are closed. `McpAgent` ends the command. `HttpAgent` hangs up, but cannot end what the endpoint does besides.
+- **A call that is still running when the agent gives its answer** is waited for until the deadline, and counts. If it does not end, the run is `timed_out`, and a trial of the benchmark has no result: Python cannot stop a tool safely, so it can still write.
+- **`stop()`** ends every run of the adapter that goes on, also one that is just starting.
+- **What the command can know:** nothing that it is given says whether PlotArmor guards it. [command-agent.md](command-agent.md#what-the-command-can-know) says how, and where this ends: it runs as the same user and could search the disk. The same is true for an endpoint on this computer.
 - **The endpoint must run on this computer.** The address for the tools is open to this computer only.
 - The adapters never repeat a request, and follow no redirect.
 - An answer of the endpoint can have 1,000,000 bytes, and a tool call 10,000,000.
@@ -113,7 +118,7 @@ The command reads one `run` line on stdin and prints one `final` or `error` line
 ## Check it
 
 ```sh
-.venv/bin/python -m unittest tests.test_remote_agents     # about 5 seconds, ends with OK
+.venv/bin/python -m unittest tests.test_remote_agents tests.test_agent_trials     # about 10 seconds, ends with OK
 ```
 
 The test with the official MCP SDK is skipped if it is not installed. The extra `openai-agents` brings it.

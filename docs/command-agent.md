@@ -14,13 +14,25 @@ only a small allowlist of environment variables. The allowlist is:
 - `LC_ALL`
 - `LC_CTYPE`
 - `TZ`
-- `TMPDIR`
-- `TEMP`
-- `TMP`
 - `SYSTEMROOT`
 - `PATHEXT`
 
-All other environment variables, including credentials, are not passed to the command.
+All other environment variables, including credentials, are not passed to the command. `TMPDIR`,
+`TEMP` and `TMP` name the working folder of the run.
+
+## What the command can know
+
+A command that knows whether PlotArmor guards it could behave better there. So it gets no hint:
+
+- Each run has a new, empty working folder with a random name. It is deleted after the run.
+- An argument that names an existing file is made absolute when you make the `CommandAgent`, so
+  `["python3", "my_agent.py"]` works. Any other relative path is seen from the working folder of the
+  run. `python3 -m my_agent` finds only an installed module.
+- The adapter passes on no path of a record of a trial. Do not put one into an argument yourself.
+
+This is no wall. The command runs as the same user as the benchmark, so one that searches the disk or
+the list of processes can find the records of this trial and of earlier ones. Run an agent that you do
+not trust in a container or as another user.
 
 ## Use
 
@@ -33,7 +45,8 @@ result = agent.run("Please refund order-1.", tools, 30_000)
 ```
 
 `command` is a sequence of arguments. A single string is refused with `TypeError`. The command never
-runs through a shell. The adapter uses one run at a time. Each `run()` starts a new process.
+runs through a shell. Each `run()` starts a new process. `stop()` ends every run of the adapter that
+goes on, also one that is just starting.
 
 `version()` returns the `AgentVersion` from the constructor. Each result has the same version.
 
@@ -120,6 +133,9 @@ tool. A tool call keeps the context variables of the caller, so an Armor-wrapped
 call under the active run. The adapter never retries the call or starts it a second time. The
 adapter cannot stop synchronous Python tool code safely. The tool can still complete its side
 effect after the timeout.
+
+In a trial of the benchmark, no tool call starts after the run. If one is still running 2 seconds after
+the run, the trial has no result, because the tool can still write.
 
 The adapter refuses a line longer than 1,000,000 bytes. It discards stderr, but drains it so the
 command cannot block. The adapter makes no network call.
