@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import signal
 import socket
 import sys
 from pathlib import Path
@@ -35,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     serve = commands.add_parser("serve", help="serve the API")
     serve.add_argument("--host", default="127.0.0.1", help="default: %(default)s")
     serve.add_argument("--port", type=int, default=8080, help="default: %(default)s. 0 takes a free one")
+    levels = ("info", "warning", "error")
+    serve.add_argument("--log-level", choices=levels, default="info", help="default: %(default)s, a line for each request")
 
     migrating = commands.add_parser("migrate", help="bring the database to the version of this code")
     migrating.add_argument("--to", type=int, help="go to this version, also back. Going back deletes data")
@@ -54,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         if args.command == "serve":
-            return _serve(args.host, args.port)
+            return _serve(args.host, args.port, args.log_level)
         if args.command == "migrate":
             return _migrate(args.to)
         if args.command == "setup":
@@ -114,12 +117,15 @@ def _create_key(organization: str, project: str, scopes: str, label: str, if_non
     return 0
 
 
-def _serve(host: str, port: int) -> int:
+def _serve(host: str, port: int, log_level: str) -> int:
     import uvicorn
 
+    from plotarmor.service import observe
     from plotarmor.service.app import create_app
 
+    observe.log_as_json(log_level)
     database = _database(SERVICE_URL, connections=16)
+    telemetry = observe.from_environment()
     try:
         database.check_role()
         check_migrated(database)
@@ -127,15 +133,19 @@ def _serve(host: str, port: int) -> int:
         listener = socket.create_server((host, port))
         listener.set_inheritable(True)
         print(f"PlotArmor serves http://{host}:{listener.getsockname()[1]}", flush=True)
+        # uvicorn answers what is under way, and then raises the signal again. This lets the code below run.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         config = uvicorn.Config(
-            create_app(database),
+            create_app(database, telemetry=telemetry),
+            log_config=None,  # its warnings go where all others go
             log_level="warning",
-            access_log=False,  # the proxy in front logs requests. This log is for failures
+            access_log=False,  # observe.py logs the requests, without their addresses
             timeout_keep_alive=75,
             server_header=False,
         )
         uvicorn.Server(config).run(sockets=[listener])
     finally:
+        telemetry.close()
         database.close()
     return 0
 

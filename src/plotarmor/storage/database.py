@@ -7,8 +7,8 @@ must be held to that: `check_role` refuses a superuser and a role with BYPASSRLS
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Any
 
 import psycopg
@@ -46,6 +46,8 @@ class Database:
             "-c synchronous_commit=on -c default_transaction_isolation=read\\ committed"
         )
         self._wait_seconds = wait_seconds
+        # What to do around each transaction, the wait for a connection included: the service times it.
+        self.around: Callable[[], AbstractContextManager[None]] = nullcontext
         self._pool = ConnectionPool(
             url,
             kwargs={"options": options, "connect_timeout": max(1, round(wait_seconds))},
@@ -60,6 +62,12 @@ class Database:
 
     def close(self) -> None:
         self._pool.close()
+
+    def connections(self) -> dict[str, int]:
+        """How many are idle and used, and how many calls wait for one."""
+        now = self._pool.get_stats()
+        idle = now.get("pool_available", 0)
+        return {"idle": idle, "used": now.get("pool_size", 0) - idle, "waiting": now.get("requests_waiting", 0)}
 
     def wait(self, seconds: float = 30.0) -> None:
         """Wait until the database answers, as at the start of the service."""
@@ -138,7 +146,7 @@ class Database:
     @contextmanager
     def _transaction(self) -> Iterator[Cursor]:
         try:
-            with self._pool.connection() as connection, connection.cursor() as cursor:
+            with self.around(), self._pool.connection() as connection, connection.cursor() as cursor:
                 yield cursor
         except PoolTimeout as exc:
             raise StorageError(

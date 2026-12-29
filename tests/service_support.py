@@ -133,15 +133,20 @@ class ServiceProcess:
     """`python -m plotarmor.service serve` as a process of its own. `kill` ends it as a crash does, and
     `start` brings it back on the same port."""
 
-    def __init__(self, database_url: str) -> None:
-        self._environment = {**os.environ, "PLOTARMOR_DATABASE_URL": database_url}
+    def __init__(self, database_url: str, log: Path | None = None, **environment: str) -> None:
+        self._environment = {**os.environ, "PLOTARMOR_DATABASE_URL": database_url, **environment}
+        self._log = log
         self._process: subprocess.Popen[str] | None = None
         self.port = 0
         self.url = ""
 
     def start(self) -> str:
         command = [sys.executable, "-m", "plotarmor.service", "serve", "--port", str(self.port)]
-        self._process = subprocess.Popen(command, cwd=ROOT, env=self._environment, stdout=subprocess.PIPE, text=True)
+        with open(self._log or os.devnull, "a", encoding="utf-8") as log:
+            self._process = subprocess.Popen(
+                command, cwd=ROOT, env=self._environment, stdout=subprocess.PIPE, text=True,
+                stderr=log if self._log else None,
+            )  # fmt: skip
         assert self._process.stdout is not None
         line = self._process.stdout.readline()
         if not line.startswith("PlotArmor serves http://127.0.0.1:"):
@@ -151,10 +156,10 @@ class ServiceProcess:
         self.port = int(self.url.rsplit(":", 1)[1])
         return self.url
 
-    def kill(self) -> None:
+    def kill(self, how: signal.Signals = signal.SIGKILL) -> None:
         if self._process is not None:
             if self._process.poll() is None:
-                self._process.send_signal(signal.SIGKILL)
+                self._process.send_signal(how)
             self._process.wait(10)
             if self._process.stdout is not None:
                 self._process.stdout.close()

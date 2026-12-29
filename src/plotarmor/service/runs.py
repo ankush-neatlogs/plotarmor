@@ -18,6 +18,7 @@ from plotarmor.engine import check_run
 from plotarmor.interfaces import Conflict, check_scope
 from plotarmor.runtime import read_earlier, to_run
 from plotarmor.schema import ActionReceipt, Delegation, Event, Passport, Record, RunEnded, sha256_of
+from plotarmor.service import observe
 from plotarmor.storage import Database, PostgresEventStore, PostgresRecordStore
 
 logger = logging.getLogger("plotarmor.service")
@@ -58,7 +59,8 @@ def settle(
 
     evidence: list[Record | RunResult] = []
     if due:
-        result, actions = judge(branch, earlier, run_id)
+        with observe.span("judge run"):
+            result, actions = judge(branch, earlier, run_id)
         found = passport.finalize(work, run_id, result=result, receipts=passport.Receipts(actions))
         if result is not None:
             evidence.append(result)
@@ -75,6 +77,9 @@ def settle(
         if winner is None or not winner.final or winner == found:
             raise
         return winner
+    if found.final:
+        verdict = "not_judged" if found.verdict is None else str(found.verdict).lower()
+        observe.count("plotarmor.runs.closed", verdict=verdict)
     return found
 
 
@@ -122,7 +127,9 @@ def settle_open(
                 settle(database, events, records, org_id, project_id, found.run_id)
             except ContractError as exc:
                 # One run with a record that cannot be read must not hide the list of all the others.
-                logger.warning("the passport of a run cannot be made final: %s", exc.path)
+                logger.warning(
+                    "the passport of a run cannot be made final: %s", exc.path, extra=observe.named(found.run_id)
+                )
         cursor = page.next_cursor
         if cursor is None:
             return
@@ -155,11 +162,11 @@ def judge(
     try:
         result = check_run(to_run(work, earlier=earlier))
     except (ContractError, LookupError) as exc:
-        logger.warning("a run cannot be judged: %s", getattr(exc, "path", type(exc).__name__))
+        logger.warning("a run cannot be judged: %s", getattr(exc, "path", type(exc).__name__), extra=observe.named(run_id))
     try:
         actions = passport.action_receipts(event for event in work if event.run_id == run_id)
     except ContractError as exc:
-        logger.warning("the writes of a run cannot be listed: %s", exc.path)
+        logger.warning("the writes of a run cannot be listed: %s", exc.path, extra=observe.named(run_id))
     return result, actions
 
 
