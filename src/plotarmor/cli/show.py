@@ -130,6 +130,12 @@ def _at(record: Any, path: str) -> str | None:
     return None if record is None else record if isinstance(record, str) else json.dumps(record)
 
 
+class _Server(ThreadingHTTPServer):
+    # A page asks for up to 20 results at once. With the usual 5 places, a busy laptop turns some away, and
+    # the page then says that the service cannot be reached.
+    request_queue_size = 128
+
+
 def create_server(directory: str | os.PathLike[str], port: int = 0, web: Path = WEB) -> ThreadingHTTPServer:
     """Bind to this machine only. The caller runs serve_forever() and server_close()."""
     shown = Shown(directory)
@@ -194,7 +200,7 @@ def create_server(directory: str | os.PathLike[str], port: int = 0, web: Path = 
         def log_message(self, *_: Any) -> None:
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return _Server(("127.0.0.1", port), Handler)
 
 
 def _error(message: str) -> bytes:
