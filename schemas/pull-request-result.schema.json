@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PullRequestResult",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": {"const": "plotarmor.pull-request-result/v1"},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "scenario": {"type": "string", "minLength": 1},
+    "base": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "runs_per_side": {"type": "integer", "minimum": 1},
+    "criterion": {"type": "object", "additionalProperties": true},
+    "base_outcome": {"$ref": "#/$defs/Outcome"},
+    "head_outcome": {"$ref": "#/$defs/Outcome"},
+    "outcome": {"enum": ["confirmed", "not_reproduced", "inconclusive", "not_assessed"]},
+    "manual": {"type": "string"},
+    "direction": {"enum": ["regression", "improvement", "no_change"]},
+    "source": {"type": "string"},
+    "faults": {"type": "array", "items": {"$ref": "#/$defs/Fault"}}
+  },
+  "required": [
+    "id", "scenario", "base", "head", "runs_per_side", "criterion", "base_outcome",
+    "head_outcome", "outcome", "manual", "direction"
+  ],
+  "$defs": {
+    "Outcome": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "wrong": {"type": "integer", "minimum": 0},
+        "right": {"type": "integer", "minimum": 0},
+        "errors": {"type": "integer", "minimum": 0},
+        "missing": {"type": "integer", "minimum": 0}
+      },
+      "required": ["wrong", "right", "errors"]
+    },
+    "Fault": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "fault": {"type": "string", "minLength": 1},
+        "tool": {"type": "string", "minLength": 1},
+        "on_call": {"type": "integer", "minimum": 1},
+        "times": {"type": "integer", "minimum": 1}
+      },
+      "required": ["fault", "tool"]
+    }
+  }
+}

@@ -53,6 +53,8 @@ def _run(given: Sequence[str]) -> int:
             return _init(args.file)
         if args.command == "assess":
             return _assess(args)
+        if args.command == "compare":
+            return _compare(args)
         if args.command in ("chaosbench", "stability", "receipts"):
             return _claim(args)
         if args.command == "verify":
@@ -71,6 +73,9 @@ def _run(given: Sequence[str]) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
+    from plotarmor.cli.compare import DEFAULT_BASE_WRONG, DEFAULT_FAULT, DEFAULT_HEAD_WRONG, DEFAULT_RUNS
+    from plotarmor.contract import FAULT_NAMES
+
     parser = argparse.ArgumentParser(
         prog="plotarmor", description="Check a recorded AI agent run and show the evidence."
     )
@@ -187,6 +192,31 @@ def _parser() -> argparse.ArgumentParser:
     assess.add_argument("--serve", action="store_true", help="then show the report as web pages")
     assess.add_argument("--port", type=_port, default=0, help="for --serve; default: a free one")
 
+    compare = commands.add_parser(
+        "compare",
+        help="compare one agent at two commits with the same injected fault",
+        description="Run the same agent and one injected fault in temporary worktrees for two full commits. "
+        "The fake system decides right and wrong; agent words do not decide the result.",
+        epilog="Exit codes: 0 when no regression is confirmed, 1 for a confirmed regression, 2 when it could not be decided.",
+    )
+    compare.add_argument("file", metavar="FILE", help="the agent file that `plotarmor assess FILE` takes")
+    compare.add_argument("--base", required=True, metavar="COMMIT", help="the full base commit")
+    compare.add_argument("--head", required=True, metavar="COMMIT", help="the full head commit")
+    compare.add_argument("--fault", choices=FAULT_NAMES, default=DEFAULT_FAULT, help=f"default: {DEFAULT_FAULT}")
+    compare.add_argument("--tool", help="the write tool to fault; infer it when there is one write tool")
+    compare.add_argument("--guard", action="store_true", help="run both sides with PlotArmor's guard switched on")
+    compare.add_argument("--repeats", type=_runs, default=DEFAULT_RUNS, metavar="N", help="runs per side; default: 10")
+    compare.add_argument("--id", help="result id; default: the agent file stem")
+    compare.add_argument("--output-dir", "--dir", dest="output_dir", metavar="DIR", help="directory for <id>.run_result.json")
+    compare.add_argument(
+        "--head-wrong-at-least", type=_share, default=DEFAULT_HEAD_WRONG, metavar="SHARE",
+        help="regression head wrong share; default: 0.8",
+    )
+    compare.add_argument(
+        "--base-wrong-at-most", type=_share, default=DEFAULT_BASE_WRONG, metavar="SHARE",
+        help="regression base wrong share; default: 0.2",
+    )
+
     for name, help_text in (
         ("chaosbench", "break the built-in agent's tools and show the fault report"),
         ("stability", "repeat the built-in task and show the stability report"),
@@ -254,6 +284,22 @@ def _repeats(text: str) -> int:
     if not (text.isascii() and text.isdigit() and 2 <= int(text) <= 1000):
         raise argparse.ArgumentTypeError("must be a whole number from 2 to 1000")
     return int(text)
+
+
+def _runs(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 1000):
+        raise argparse.ArgumentTypeError("must be a whole number from 1 to 1000")
+    return int(text)
+
+
+def _share(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a share from 0 to 1") from exc
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError("must be a share from 0 to 1")
+    return value
 
 
 def _days(text: str) -> int:
@@ -408,6 +454,31 @@ def _assess(args: argparse.Namespace) -> int:
         # With --json, stdout holds the report and nothing else.
         _show(str(done.directory), args.port, sys.stderr, f"results/{done.assessment.assessment_id}")
     return assess.exit_code(done)
+
+
+def _compare(args: argparse.Namespace) -> int:
+    from plotarmor.cli import compare, compare_result
+
+    try:
+        record, path = compare.run(
+            args.file,
+            base=args.base,
+            head=args.head,
+            fault=args.fault,
+            tool=args.tool,
+            repeats=args.repeats,
+            identifier=args.id,
+            output_dir=args.output_dir,
+            guard=args.guard,
+            head_wrong_at_least=args.head_wrong_at_least,
+            base_wrong_at_most=args.base_wrong_at_most,
+        )
+    except KeyboardInterrupt:
+        raise _InputError("compare: stopped. Temporary worktrees were removed; no result was written") from None
+    except (compare.CompareError, OSError, ValueError, TypeError) as exc:
+        raise _InputError(f"compare: {exc}") from exc
+    print(compare_result.text(record, path), flush=True)
+    return 1 if record["outcome"] == "confirmed" and record["direction"] == "regression" else 0
 
 
 def _claim(args: argparse.Namespace) -> int:
