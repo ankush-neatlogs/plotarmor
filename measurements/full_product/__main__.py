@@ -124,6 +124,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     real = commands.add_parser("run", help="a run that costs money")
     real.add_argument("--model", required=True, choices=names)
     real.add_argument("--commit", required=True, metavar="PIN", help="the pinned commit, all 40 characters. The checkout must be at it")
+    real.add_argument(
+        "--plan", type=Path, default=PLAN,
+        help="the plan.json of main, which pins this commit. Apart from the pin it must be the plan of this checkout",
+    )
     real.add_argument("--ledger", type=Path, required=True, help="what was spent. Every run of this model on it shares the cap")
     real.add_argument("--out", type=Path, required=True, help="a new or empty folder")
     real.add_argument("--ext", type=Path, help=argparse.SUPPRESS)
@@ -268,7 +272,7 @@ class Refused(Exception):
 
 def start(args: argparse.Namespace) -> int:
     rehearsal = args.command == "rehearse"
-    plan = _plan(args.plan if rehearsal else PLAN)
+    plan = _plan(args.plan)
     spec, mine = _models()[args.model], plan["models"].get(args.model)
     if mine is None:
         raise Refused(f"The plan has no cap for {args.model}. Nothing was sent.")
@@ -285,9 +289,14 @@ def start(args: argparse.Namespace) -> int:
         if not FULL.fullmatch(args.commit):
             raise Refused("Give --commit with all 40 characters of the pinned commit. Nothing was sent.")
         if plan["commit"] is None:
-            raise Refused("The plan does not pin a commit. A paid run cannot become NOT A RESULT HERE. Nothing was sent.")
+            raise Refused(
+                "The plan does not pin a commit. A commit cannot name itself, so its own plan is open: "
+                "give the plan.json of main with --plan. Nothing was sent."
+            )
+        if _without_the_pin(plan) != _without_the_pin(_plan(PLAN)):
+            raise Refused(f"{args.plan} differs from the plan of this checkout in more than the pin. Nothing was sent.")
         if plan["commit"] != args.commit:
-            raise Refused(f"The plan of this checkout pins {plan['commit']}, not {args.commit}. Nothing was sent.")
+            raise Refused(f"The plan pins {plan['commit']}, not {args.commit}. Nothing was sent.")
         if plan["shield_tree"] is None:
             raise Refused("The plan does not pin the Shield tree. Nothing was sent.")
         if plan["shield_tree"] != _shield_tree():
@@ -451,7 +460,7 @@ def _run_locked(
         "sent_as": dict(spec),
         "rehearsal": {"habit": args.habit} if rehearsal else None,
         "plan": plan,
-        "plan_is_the_committed_one": (args.plan if rehearsal else PLAN).read_bytes() == _committed_plan(),
+        "plan_is_the_committed_one": _is_committed(args.plan if rehearsal else PLAN),
         "commit": commit,
         "shield_tree": _shield_tree(),
         "trials_planned": trials,
@@ -888,8 +897,13 @@ def _commit() -> str:
     return commit + ("+changes" if changed.strip() else "")
 
 
-def _committed_plan() -> bytes:
-    return subprocess.run(["git", "-C", str(ROOT), "show", "HEAD:measurements/full_product/plan.json"], capture_output=True).stdout
+def _without_the_pin(plan: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: value for name, value in plan.items() if name not in ("commit", "shield_tree")}
+
+
+def _is_committed(plan: Path) -> bool:
+    committed = subprocess.run(["git", "-C", str(ROOT), "show", "HEAD:measurements/full_product/plan.json"], capture_output=True)
+    return plan.read_bytes() == committed.stdout
 
 
 if __name__ == "__main__":
