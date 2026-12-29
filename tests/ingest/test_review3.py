@@ -1,9 +1,25 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
+from plotarmor.contract import Status
+from plotarmor.engine import check_run
 from plotarmor.ingest import read
-from plotarmor.schema import Delegation, EffectsRead, ToolCall, ToolResult
+from plotarmor.runtime import to_run
+from plotarmor.schema import (
+    Delegation,
+    EffectsRead,
+    Event,
+    ReadBack,
+    RunEnded,
+    RunOutcome,
+    RunStarted,
+    SideEffectKind,
+    ToolCall,
+    ToolDef,
+    ToolResult,
+)
 from tests.ingest.support import context
 from tests.ingest.test_damage import attr, log_line, otel, span, tool_span
 
@@ -13,6 +29,117 @@ def codes(result) -> list[str]:
 
 
 class Review3Test(unittest.TestCase):
+    def test_equal_time_reading_uses_source_order_before_a_later_write(self) -> None:
+        source = "\n".join(
+            [
+                log_line(
+                    ts=100,
+                    kind="requests",
+                    requests=[
+                        {
+                            "id": "request-1",
+                            "source": "test",
+                            "tool": "refund",
+                            "fields": {"order": "o1", "amount": 10},
+                            "count": 1,
+                        }
+                    ],
+                ),
+                log_line(
+                    ts=100,
+                    kind="tool_call",
+                    call_id="call-1",
+                    tool="refund",
+                    arguments={"order": "o1", "amount": 10},
+                    idempotency_key="key-1",
+                ),
+                log_line(
+                    ts=100,
+                    kind="tool_result",
+                    call_id="call-1",
+                    status="ok",
+                    result={"refund_id": "refund-1", "order": "o1", "amount": 10},
+                    duration_ms=0,
+                ),
+                log_line(
+                    ts=100,
+                    kind="effects_read",
+                    tools=["refund"],
+                    effects=[
+                        {
+                            "id": "refund-1",
+                            "tool": "refund",
+                            "call_id": "call-1",
+                            "idempotency_key": "key-1",
+                            "fields": {"order": "o1", "amount": 10},
+                        }
+                    ],
+                ),
+                log_line(
+                    ts=100,
+                    kind="tool_call",
+                    call_id="call-2",
+                    tool="refund",
+                    arguments={"order": "o1", "amount": 10},
+                    idempotency_key="key-2",
+                ),
+                log_line(
+                    ts=100,
+                    kind="tool_result",
+                    call_id="call-2",
+                    status="ok",
+                    result={"refund_id": "refund-2", "order": "o1", "amount": 10},
+                    duration_ms=0,
+                ),
+            ]
+        )
+        imported = read(source, context("same-time-double-write.jsonl"))
+        self.assertEqual(
+            [event.body.kind for event in imported.events[1:]],
+            [
+                "tool_call",
+                "tool_result",
+                "effects_read",
+                "tool_call",
+                "tool_result",
+            ],
+        )
+
+        tool = ToolDef(
+            "refund",
+            "1",
+            {
+                "type": "object",
+                "properties": {"order": {"type": "string"}, "amount": {"type": "integer"}},
+                "required": ["order", "amount"],
+            },
+            SideEffectKind.WRITE,
+            timeout_ms=1000,
+            identity_fields=("order", "amount"),
+            read_back=ReadBack(0),
+        )
+        events = [
+            replace(event, body=replace(event.body, tools=(tool,)))
+            if isinstance(event.body, RunStarted)
+            else event
+            for event in imported.events
+        ]
+        events.append(
+            Event(
+                "org-demo",
+                "project-demo",
+                "run-1",
+                len(events) + 1,
+                100,
+                RunEnded(RunOutcome.COMPLETED),
+                source_ref=events[-1].source_ref,
+            )
+        )
+        result = check_run(to_run(events))
+        statuses = {finding.check: finding.status for finding in result.findings}
+        self.assertIs(statuses["outcome.requested_effects"], Status.NOT_ASSESSED)
+        self.assertIs(statuses["idempotency.no_duplicate_actions"], Status.NOT_ASSESSED)
+
     def test_conflicting_delegations_with_one_child_run_id(self) -> None:
         root = span(
             "root",

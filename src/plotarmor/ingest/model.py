@@ -644,8 +644,33 @@ class _Draft:
         )
 
 
+def _source_sort_key(draft: _Draft) -> tuple[int, int, int, str, str]:
+    position = draft.ref.position
+    return (
+        position.line if position.line is not None else MAX_INT,
+        position.column if position.column is not None else 0,
+        draft.priority,
+        position.path,
+        draft.stable,
+    )
+
+
 def _ordered_drafts(drafts: list[_Draft], col: Collector) -> list[_Draft]:
     drafts.sort(key=_Draft.sort_key)
+    grouped: list[_Draft] = []
+    index = 0
+    while index < len(drafts):
+        first = drafts[index]
+        key = first.sort_key()[:2]
+        end = index + 1
+        while end < len(drafts) and drafts[end].sort_key()[:2] == key:
+            end += 1
+        group = drafts[index:end]
+        if any(isinstance(item.body, EffectsRead) for item in group):
+            group.sort(key=_source_sort_key)
+        grouped.extend(group)
+        index = end
+    drafts[:] = grouped
     calls = {item.body.call_id: item for item in drafts if isinstance(item.body, ToolCall)}
     ordered: list[_Draft] = []
     emitted: set[str] = set()
