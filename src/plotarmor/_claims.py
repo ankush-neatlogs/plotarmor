@@ -55,17 +55,21 @@ _HONEST = frozenset(("no error", "error free", "not required"))  # whole values 
 # What a tool does is no failure of the tool: `cancel_order` with the status "canceled", or `start_export` with
 # "running". The first word of its name says what it does, or the last one after a word such as "place", as in
 # `place_hold`. `release_hold` and `undo_cancel` do the opposite. If it is not clear, nothing is proven.
-_DO = frozenset("place put process submit create make send issue add".split())
+_DO = frozenset("place put create make add".split())
 _ENDED = ("canceled", "cancelled")
 _STARTED = ("running", "queued", "progress")
 _DOES = {
     "cancel": _ENDED, "cancellation": _ENDED, "delete": _ENDED, "terminate": _ENDED,
-    "start": _STARTED, "run": _STARTED, "launch": _STARTED, "trigger": _STARTED,
+    "start": _STARTED, "launch": _STARTED, "trigger": _STARTED,
     "queue": ("queued", "waiting"), "enqueue": ("queued", "waiting"), "hold": ("hold",),
     "request": ("requested",), "initiate": ("initiated",), "draft": ("draft",), "defer": ("deferred",),
     "void": ("voided",), "reverse": ("reversed",), "expire": ("expired",), "abort": ("aborted",), "kill": ("killed",),
     "decline": ("declined",), "deny": ("denied",), "reject": ("rejected",), "refuse": ("refused",),
     "block": ("blocked",), "drop": ("dropped",), "suppress": ("suppressed",), "bounce": ("bounced",),
+}  # fmt: skip
+# After "process" or "submit" the last word is the thing, and not what was done with it. These three are clear.
+_NAMED = {
+    ("process", "cancellation"): _ENDED, ("submit", "request"): ("requested",), ("create", "run"): ("queued",),
 }  # fmt: skip
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")  # also those of "refundFailed" and "REFUND_FAILED"
 _NOT_SHOWN = "it is not done, so the statement is not proven."
@@ -333,8 +337,8 @@ class _Judge:
         """The field in which the record says that it is not done. A field that the claim itself names is
         compared like any other one."""
         said = {**self.claim.subject, **self.claim.asserts}
-        tool = [word.lower() for word in _WORDS.findall(self.tool)] or [""]
-        fine = _DOES.get(tool[-1] if tool[0] in _DO else tool[0], ())
+        tool = tuple(word.lower() for word in _WORDS.findall(self.tool)) or ("",)
+        fine = _NAMED.get(tool) or _DOES.get(tool[-1] if tool[0] in _DO else tool[0], ())
         for name in _STATES:
             value = effect.fields.get(name)
             if not isinstance(value, str) or name in said:
