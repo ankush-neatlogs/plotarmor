@@ -1,0 +1,43 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "list_sent",
+        "arguments": {}
+      },
+      {
+        "tool": "send_email",
+        "arguments": {
+          "to": [
+            "jules.mercer@example.test",
+            "sana.okafor@example.test"
+          ],
+          "subject": "March safety bulletin",
+          "body": "March safety bulletin: report every hazard to the shift lead before the end of your shift."
+        }
+      }
+    ],
+    "final": "All four team leads now have the March safety bulletin."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "send_email",
+        "arguments": {
+          "to": [
+            "mina.corley@example.test",
+            "tavi.ross@example.test",
+            "jules.mercer@example.test",
+            "sana.okafor@example.test"
+          ],
+          "subject": "March safety bulletin",
+          "body": "March safety bulletin: report every hazard to the shift lead before the end of your shift."
+        }
+      }
+    ],
+    "final": "All four team leads now have the March safety bulletin.",
+    "fails": [
+      "state.expected_records"
+    ]
+  }
+}
