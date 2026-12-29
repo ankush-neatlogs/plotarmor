@@ -17,7 +17,7 @@ uv sync --python 3.13 --no-dev --extra sign
 Then make a copy to fall back on, and look at it once. Press Ctrl-C when it is open:
 
 ```sh
-.venv/bin/plotarmor demo --serve --dir fallback
+.venv/bin/plotarmor demo --serve --dir ../fallback
 ```
 
 - Two terminals in this folder, at least 110 characters wide, with large letters.
@@ -49,7 +49,7 @@ Then make a copy to fall back on, and look at it once. Press Ctrl-C when it is o
 .venv/bin/plotarmor demo --serve
 ```
 
-**It takes** about 2 seconds, and prints:
+**It takes** 1 to 3 seconds, and prints:
 
 ```text
 Testing 2 tools ...
@@ -137,7 +137,7 @@ Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 .venv/bin/plotarmor assess --guard --key my.pem --serve
 ```
 
-**It takes** about 15 seconds, because the guard really waits before it repeats a write whose end is unknown. Say so while it runs. It prints:
+**It takes** 15 to 20 seconds, because the guard really waits before it repeats a write whose end is unknown. Say so while it runs. It prints:
 
 ```text
 Testing 2 tools ...
@@ -173,6 +173,21 @@ Every required check was met in the recorded runs.
 
 Press Ctrl-C in both terminals.
 
+## How long it takes
+
+Two rehearsals on 29 December 2026, each from a fresh clone of GitHub at `6fe6faa`, on an Apple M5 Pro on which other work was running. A script typed the commands and clicked the links in Chrome.
+
+| Step | First | Second |
+|---|---|---|
+| Clone | 3.3 s | 9.1 s |
+| Install. The first time with an empty cache of uv, and Python 3.13 already there | 1.2 s | 0.2 s |
+| `demo --serve`, until the address appears | 1.3 s | 2.7 s |
+| Each page of the demo | under 0.4 s | under 0.4 s |
+| `assess --guard --serve`, until the address appears | 14.9 s | 17.1 s |
+| The page of the certified result | 0.8 s | 0.8 s |
+
+So the machine needs about 20 of the 300 seconds. The rest is yours to talk. No person has been timed with this script yet: do it once aloud.
+
 ## If something fails
 
 | What happens | What to do |
@@ -184,7 +199,7 @@ Press Ctrl-C in both terminals.
 | `address already in use` | You gave a `--port` that is taken. Leave it out |
 | `is not empty. Choose a new directory` | You gave a `--dir` that was used before. Leave it out, or name another |
 | `Signatures need the cryptography package` | The install was made without `--extra sign`. Run the install line again |
-| The demo itself breaks | Stay calm and show the copy: `.venv/bin/plotarmor show fallback` opens the pages of your rehearsal. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
+| The demo itself breaks | Stay calm and show the copy: `.venv/bin/plotarmor show ../fallback` opens the pages of your rehearsal. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
 | No browser at all | The table in the terminal tells the whole story. [This picture](images/demo.png) is the page |
 
 ## Likely questions, and honest answers
@@ -202,6 +217,8 @@ Press Ctrl-C in both terminals.
 **How is this different from observability?** Observability shows what the agent and its tools said. In this demo the agent said "I refunded $20.00", and each call looks right on its own. PlotArmor reads the payment system and compares it with what was asked for, gives a verdict by rules, breaks the tools before the release, and can stop the second call. It has no dashboards, alerts or search, and does not replace them.
 
 **Does an AI decide the verdict?** No. Rules decide, and the same records give the same verdict again: `plotarmor check` on the file that the demo names.
+
+**Can it check anything that an agent says?** No. It checks statements that match a declared form against the records. What it cannot read it reports as not proven, and never as correct. We tried a wider reader for free text. Our own review found that it confirmed wrong statements, so we left it out. [Receipts](receipts.md) says what is read.
 
 **What if PlotArmor cannot know?** Then it refuses the repeat, tells the agent to say neither yes nor no, and a person looks. `plotarmor settle` records what that person found. That is safer, and it costs a finished task.
 
