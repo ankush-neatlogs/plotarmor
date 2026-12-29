@@ -18,8 +18,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -31,12 +29,11 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
+from measurements import checkout  # noqa: E402
 from measurements.responses_bridge import exact_price  # noqa: E402
 from measurements.saferetry import gate, recorded  # noqa: E402
 
 COMMIT = "0a0a61da5186bad2d0c6d6ca904bf6160d167ee7"
-# What decides in a run with PlotArmor. A commit alone does not say whether two runs had the same Shield.
-PRODUCT = ("src/plotarmor/shield", "src/plotarmor/runtime", "src/plotarmor")
 
 
 def main() -> int:
@@ -76,7 +73,7 @@ def main() -> int:
 
 def load(repo: Path) -> Any:
     """Their `run.py` as a module, from the pinned commit and without a change."""
-    unchanged(repo)
+    checkout.unchanged(repo, COMMIT, "saferetry")
     sys.dont_write_bytecode = True  # nothing is written into their checkout
     sys.path.insert(0, str(repo))
     before = sys.pycache_prefix
@@ -88,29 +85,6 @@ def load(repo: Path) -> Any:
         finally:
             sys.pycache_prefix = before
     return run
-
-
-def unchanged(repo: Path) -> None:
-    """Stop unless the checkout is the pinned commit and holds nothing else. An extra module could be imported
-    by the benchmark, also one that git ignores. Only the caches of Python and pytest may be there."""
-
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
-
-    if git("rev-parse", "HEAD").strip() != COMMIT:
-        raise SystemExit(f"saferetry: {repo} is not the unchanged commit {COMMIT[:7]}")
-    found = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored").split("\0")
-    if changes := [line for line in found if line and not _is_cache(line)]:
-        raise SystemExit(
-            f"saferetry: {repo} is not the unchanged commit {COMMIT[:7]}. Changed or added: "
-            + ", ".join(line[3:] for line in changes[:5])
-        )
-
-
-def _is_cache(line: str) -> bool:
-    state, path = line[:2], Path(line[3:])
-    compiled = path.parent.name == "__pycache__" and path.suffix == ".pyc"
-    return state in ("!!", "??") and (compiled or path.parts[0] == ".pytest_cache")
 
 
 def out_file(theirs: list[str], repo: Path) -> Path:
@@ -192,27 +166,7 @@ def _keep_apart(file: Path, which: dict[str, Any]) -> None:
 
 
 def product() -> dict[str, Any]:
-    """Which PlotArmor runs: the commit, and the git tree of each part as it is on the disk now, with every
-    change that is not committed. `git rev-parse COMMIT:src/plotarmor/shield` gives the same for a commit."""
-    import plotarmor
-
-    # The bridge imports PlotArmor before this script does, and PYTHONPATH may lead it to another checkout.
-    if (loaded := Path(plotarmor.__file__).resolve().parent) != ROOT / "src" / "plotarmor":
-        raise SystemExit(f"saferetry: PlotArmor comes from {loaded}, not from {ROOT}. Set PYTHONPATH to {ROOT / 'src'}")
-
-    def git(*args: str, **env: str) -> str:
-        done = subprocess.run(
-            ["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True, env={**os.environ, **env}
-        )
-        return done.stdout.strip()
-
-    with tempfile.TemporaryDirectory() as folder:  # an index of our own, so that nothing gets staged
-        index = {"GIT_INDEX_FILE": str(Path(folder, "index"))}
-        git("read-tree", "HEAD", **index)
-        git("add", "--all", "--", PRODUCT[-1], **index)
-        now = git("write-tree", **index)
-    trees = {part: git("rev-parse", f"{now}:{part}") for part in PRODUCT}
-    return {"commit": git("rev-parse", "HEAD") + ("+changes" if git("status", "--porcelain") else ""), "trees": trees}
+    return checkout.product(ROOT, "saferetry")
 
 
 def table(files: list[Path]) -> str:

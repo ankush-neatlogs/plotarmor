@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from measurements import checkout
 from measurements.saferetry import declarations, guard, recorded
 from measurements.saferetry import run as runner
 
@@ -316,14 +317,14 @@ class RunnerTest(unittest.TestCase):
 
     def test_an_added_file_is_a_change_also_one_that_git_ignores(self) -> None:
         repo = self.benchmark()
-        runner.unchanged(repo)
+        checkout.unchanged(repo, runner.COMMIT, "saferetry")
         for name in ("untracked-change.txt", "saferetry/openai.py", "json.pyc", "results/old.jsonl", "__pycache__/x.py"):
             with self.subTest(added=name):
                 file = repo / name
                 file.parent.mkdir(exist_ok=True)
                 file.write_text("", encoding="utf-8")
                 with self.assertRaisesRegex(SystemExit, f"Changed or added: {name}$"):
-                    runner.unchanged(repo)
+                    checkout.unchanged(repo, runner.COMMIT, "saferetry")
                 file.unlink()
         (repo / "run.py").write_text("SAYS = 'changed'\n", encoding="utf-8")
         with self.assertRaisesRegex(SystemExit, "Changed or added: run.py$"):
@@ -347,7 +348,7 @@ class RunnerTest(unittest.TestCase):
                 sys.modules.pop(name, None)
             loaded = runner.load(repo)
             self.assertEqual((loaded.SAYS, sys.modules["saferetry.agent"].SAYS), ("source", "source"))
-        runner.unchanged(repo)
+        checkout.unchanged(repo, runner.COMMIT, "saferetry")
 
     def test_nothing_is_written_into_the_checkout(self) -> None:
         repo = self.benchmark()
