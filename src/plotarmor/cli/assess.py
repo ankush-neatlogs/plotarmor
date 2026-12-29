@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from plotarmor import certificate, chaosbench, passport, receipts, stability
 from plotarmor.agents import Trial, run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.certificate.report import assessment_areas, assessment_problems
 from plotarmor.cli.demo import ReferenceAgent, command, refund_scenario
 from plotarmor.cli.records import DirectoryEvents, DirectoryEvidence, DirectoryRecords, Unreadable, write_json
 from plotarmor.cli.sandbox_tools import sandbox_tests
@@ -359,34 +360,33 @@ ACTIONS = "chaos.duplicate_writes"
 
 
 def areas(assessment: Assessment) -> tuple[Area, ...]:
-    claims = {claim.claim: claim for claim in assessment.claims}
-    out = []
-    for name, claim_name in NAMES:
-        if claim_name is None:
-            checks = [c for c in claims[ClaimName.CHAOSBENCH].checks if c.check == ACTIONS]
-            check = checks[0] if checks else None
-            status = check.status if check else Status.NOT_ASSESSED
-            said = check.summary if check else "Nobody counted the writes."
-            out.append(Area(name, ClaimName.CHAOSBENCH, status, said))
-        else:
-            claim = claims[claim_name]
-            out.append(Area(name, claim_name, claim.status, claim.headline or claim.checks[0].summary))
-    return tuple(out)
+    return tuple(Area(name, claim, status, text) for name, claim, status, text in assessment_areas(assessment))
 
 
 _MARKS = {Status.MET: "ok", Status.NOT_MET: "FAIL", Status.INCONCLUSIVE: "??", Status.NOT_ASSESSED: "open"}
 
 
 def problems(assessment: Assessment) -> list[tuple[ClaimName, Check]]:
-    """Everything that keeps it from a pass: failures first, and a write that happened twice before all."""
-    order = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED)
-    found = [(claim.claim, check) for claim in assessment.claims for check in claim.checks if check.status in order]
-    return sorted(found, key=lambda item: (order.index(item[1].status), item[1].check != ACTIONS))
+    """Everything that keeps it from a pass."""
+    return list(assessment_problems(assessment))
+
+
+def _withdrawn(done: Done) -> Revocation | None:
+    verification = done.verification
+    if verification is None or verification.state is not VerificationState.REVOKED:
+        return None
+    return verification.revocation
+
+
+def report_verdict(done: Done) -> Verdict:
+    return Verdict.BLOCK if _withdrawn(done) is not None else done.assessment.verdict
 
 
 def title(done: Done) -> str:
     agent = done.assessment.agent
     who = f"{agent.name}, version {agent.version}"
+    if _withdrawn(done) is not None:
+        return f"{who} was withdrawn."
     who += " with PlotArmor's guard," if done.guarded else ","
     ending = {
         Verdict.PASS: "may be released.",
@@ -397,6 +397,8 @@ def title(done: Done) -> str:
 
 
 def reason(done: Done) -> str:
+    if (revocation := _withdrawn(done)) is not None:
+        return f"The certificate was withdrawn at {revocation.at_ms}: {revocation.reason}"
     if done.assessment.verdict is Verdict.PASS:
         return "Every required check was met in the recorded runs."
     if done.assessment.verdict is Verdict.WARN:
@@ -414,7 +416,7 @@ def next_step(done: Done) -> str | None:
             f"One call to {tools} was delivered twice on its way. Only the tool can stop that: let it take an "
             "idempotency key."
         )
-    if done.assessment.verdict is Verdict.PASS and done.signed:
+    if report_verdict(done) is Verdict.PASS and done.signed:
         return (
             f'In production, record with Armor(..., project="{PROJECT}", events="events.db"). Then '
             f"`{command()} drift {done.directory} events.db` says if what runs is what was tested."
@@ -425,7 +427,7 @@ def next_step(done: Done) -> str | None:
 def text(done: Done) -> str:
     """For the terminal. The web page shows the same title, reason, areas and next step, word for word."""
     assessment = done.assessment
-    lines = [f"{assessment.verdict}: {title(done)}", reason(done), ""]
+    lines = [f"{report_verdict(done)}: {title(done)}", reason(done), ""]
     open_ = problems(assessment)
     for area in areas(assessment):
         lines += _wrapped(f"  {_MARKS[area.status]:<5}{area.name:<9}", area.text)
@@ -461,6 +463,8 @@ def text(done: Done) -> str:
 
 
 def given(done: Done) -> str:
+    if (revocation := _withdrawn(done)) is not None:
+        return f"The certificate was withdrawn at {revocation.at_ms}: {revocation.reason}"
     if done.certificate is None:
         return "No certificate. This is a report only."
     what = "Certificate" if done.certificate.kind == "certificate" else "Baseline (not a certificate)"
@@ -495,7 +499,7 @@ def as_json(done: Done) -> dict[str, Any]:
     given = done.certificate
     return {
         "schema_version": SCHEMA,
-        "verdict": done.assessment.verdict.value,
+        "verdict": report_verdict(done).value,
         "title": title(done),
         "reason": reason(done),
         "next": next_step(done),
@@ -602,7 +606,7 @@ def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verificati
 
 
 def exit_code(done: Done) -> int:
-    return 1 if done.assessment.verdict is Verdict.BLOCK else 0
+    return 1 if report_verdict(done) is Verdict.BLOCK else 0
 
 
 def to_text(done: Done, as_data: bool) -> str:

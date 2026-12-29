@@ -114,7 +114,7 @@ Anyone = Annotated[Principal, Depends(key_of)]
 Ingest = Annotated[Principal, Depends(may("ingest"))]
 Read = Annotated[Principal, Depends(may("read"))]
 IngestOrSettle = Annotated[Principal, Depends(may("ingest", "settle"))]
-Assess = Annotated[Principal, Depends(may("assess", "admin"))]
+Assess = Annotated[Principal, Depends(may("assess"))]
 Admin = Annotated[Principal, Depends(may("admin"))]
 Json = Annotated[dict[str, Any], Body()]
 
@@ -146,6 +146,12 @@ def read(body: dict[str, Any], names: Mapping[str, type]) -> list[Any]:
         out.append(value)
     return out
 
+
+def _reason(body: Mapping[str, Any], default: str | None = None) -> str:
+    reason = body.get("reason", default)
+    if not isinstance(reason, str) or not reason.strip():
+        raise ContractError("reason", "is required")
+    return reason
 
 def own(who: Principal, record: Any) -> None:
     if (record.org_id, record.project_id) != (who.org_id, who.project_id):
@@ -320,11 +326,21 @@ def create_app(
     @app.post("/v1/assessments")
     def store_assessment(body: Json, who: Assess) -> dict[str, Any]:
         assessment, stored, keys = certificate_service.assessment_bundle(body, who.org_id, who.project_id)
+        if keys is not None:
+            need(who, "admin")
         records.put_all(who.org_id, who.project_id, stored)
         if keys is not None:
             from plotarmor.storage import store_keys
 
-            store_keys(database, who.org_id, who.project_id, keys)
+            store_keys(
+                database,
+                who.org_id,
+                who.project_id,
+                keys,
+                actor_key_id=who.key_id,
+                actor_label=who.label,
+                reason=_reason(body, "stored"),
+            )
         return assessment.to_dict()
 
     @app.get("/v1/assessments")
@@ -365,6 +381,8 @@ def create_app(
         about = signed.read_unverified().assessment
         if (about.org_id, about.project_id) != (who.org_id, who.project_id):
             raise Refused(403, "wrong_project", "This certificate belongs to another organization or project.")
+        if body.get("keys") is not None:
+            need(who, "admin")
         records.put_all_audited(
             who.org_id,
             who.project_id,
@@ -372,14 +390,22 @@ def create_app(
             actor_key_id=who.key_id,
             actor_label=who.label,
             action="certificate.issued",
-            reason=str(body.get("reason", "stored")),
+            reason=_reason(body, "stored"),
             subject_kind="certificate",
             subject_id=signed.certificate_id,
         )
         if body.get("keys") is not None:
             from plotarmor.storage import store_keys
 
-            store_keys(database, who.org_id, who.project_id, certificate_service.certificate.KeyList.from_dict(body["keys"]))
+            store_keys(
+                database,
+                who.org_id,
+                who.project_id,
+                certificate_service.certificate.KeyList.from_dict(body["keys"]),
+                actor_key_id=who.key_id,
+                actor_label=who.label,
+                reason=_reason(body, "stored"),
+            )
         return signed.to_dict()
 
     @app.get("/v1/certificates")
@@ -469,6 +495,10 @@ def create_app(
     @app.post("/v1/key:revoke")
     def revoke_api_key(body: Json, who: Admin) -> dict[str, Any]:
         key_id, reason = read(body, {"key_id": str, "reason": str})
+        if not reason.strip():
+            raise ContractError("reason", "is required")
+        if key_id == who.key_id:
+            raise Refused(409, "self_revocation", "Use another admin key to revoke this key.")
         return {"revoked": revoke_key(
             database,
             who.org_id,
@@ -482,6 +512,10 @@ def create_app(
     @app.post("/v1/keys/{key_id}:revoke")
     def revoke_api_key_at(key_id: str, body: Json, who: Admin) -> dict[str, Any]:
         reason, = read(body, {"reason": str})
+        if not reason.strip():
+            raise ContractError("reason", "is required")
+        if key_id == who.key_id:
+            raise Refused(409, "self_revocation", "Use another admin key to revoke this key.")
         return {"revoked": revoke_key(
             database,
             who.org_id,

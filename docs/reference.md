@@ -498,4 +498,111 @@ The body field types refer to the records in [plotarmor.schema](../src/plotarmor
 - Answer: `200 {"status": "ok"}` when the service and its database answer.
 - Errors: `503 store_failed` when the database does not answer. A successful health check writes no log line.
 
+### GET /v1/assessments
+
+- Scope: `read`.
+- Query: `limit`, `cursor`.
+- Body: none.
+- Answer: `200` with assessment records and `next_cursor`.
+
+### POST /v1/assessments
+
+- Scope: `assess`. Scope `admin` is also needed when the body changes trusted certificate keys.
+- Body: `assessment`, `records`, `keys`, `reason`.
+- Answer: `200` with the stored `Assessment`.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `403 wrong_project`, `409 conflict`, `503 store_failed`.
+
+### GET /v1/assessments/{assessment_id}
+
+- Scope: `read`.
+- Query: none.
+- Body: none.
+- Answer: `200` with one `Assessment`.
+- Errors: `401 no_key`, `403 not_permitted`, `404 not_found`.
+
+### GET /v1/assessments/{assessment_id}/report
+
+- Scope: `read`.
+- Query: none.
+- Body: none.
+- Answer: `200` with the assessment report and its stored parts.
+- Errors: `401 no_key`, `403 not_permitted`, `404 not_found`, `503 store_failed`.
+
+### GET /v1/assessments/{assessment_id}/{part}
+
+- Scope: `read`.
+- Query: none.
+- Body: none.
+- Answer: `200` with one stored part: `toolcert`, `chaosbench`, `stability`, `receipts` or `economics`.
+- Errors: `401 no_key`, `403 not_permitted`, `404 not_found`, `503 store_failed`.
+
+### GET /v1/certificates
+
+- Scope: `read`.
+- Query: `limit`, `cursor`.
+- Body: none.
+- Answer: `200` with signed certificates and `next_cursor`.
+
+### POST /v1/certificates
+
+- Scope: `assess`. Scope `admin` is also needed when the body changes trusted certificate keys.
+- Body: `certificate`, `keys`, `reason`.
+- Answer: `200` with the stored signed certificate.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `403 wrong_project`, `409 conflict`, `503 store_failed`.
+
+### GET /v1/certificates/{certificate_id}
+
+- Scope: `read`.
+- Query: none.
+- Body: none.
+- Answer: `200` with one signed certificate.
+- Errors: `401 no_key`, `403 not_permitted`, `404 not_found`.
+
+### POST /v1/certificates/{certificate_id}:verify
+
+- Scope: `read`.
+- Query: none.
+- Body: none.
+- Answer: `200` with a `Verification`. Only `valid` means certified.
+- Errors: `401 no_key`, `403 not_permitted`, `404 not_found`, `503 store_failed`.
+
+### POST /v1/certificates/{certificate_id}:revoke
+
+- Scope: `admin`.
+- Query: none.
+- Body: `reason`.
+- Answer: `200` with the `Revocation`. A concurrent second revocation can return `409 conflict`.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `404 not_found`, `409 conflict`, `503 store_failed`.
+
+### GET /v1/drift-reports
+
+- Scope: `read`.
+- Query: `limit`, `cursor`, `certificate_id`.
+- Body: none.
+- Answer: `200` with drift reports and `next_cursor`.
+
+### POST /v1/drift-reports
+
+- Scope: `assess`.
+- Query: none.
+- Body: `certificate_id`, `window`, `run_ids`, `running`.
+- Answer: `200` with a stored drift report. The service compares stored production runs.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `404 not_found`, `503 store_failed`.
+
+### POST /v1/key:revoke
+
+- Scope: `admin`.
+- Query: none.
+- Body: `key_id`, `reason`.
+- Answer: `200 {"revoked": true|false}`.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `409 self_revocation`, `503 store_failed`.
+
+### POST /v1/keys/{key_id}:revoke
+
+- Scope: `admin`.
+- Query: none.
+- Body: `reason`.
+- Answer: `200 {"revoked": true|false}`.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `409 self_revocation`, `503 store_failed`.
+
 Owner: the CLI lane owns the commands, and the Service lane owns the HTTP addresses. This page follows their code.

@@ -107,6 +107,10 @@ def revoke_key(
     reason: str = "revoked",
 ) -> bool:
     """Revoke one key and append the audit event in the same transaction."""
+    if actor_key_id == key_id:
+        raise ValueError("Use another admin key to revoke this key.")
+    if not reason.strip():
+        raise ValueError("a revocation needs a reason")
     with database.project(org_id, project_id) as cursor:
         cursor.execute(
             "SELECT scopes, label, revoked_at, expires_at FROM plotarmor.api_keys "

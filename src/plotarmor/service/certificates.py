@@ -8,7 +8,8 @@ from dataclasses import replace
 from typing import Any
 
 from plotarmor import certificate, passport
-from plotarmor.contract import ContractError, RunResult, Status, Verdict
+from plotarmor.certificate.report import assessment_areas, assessment_problems
+from plotarmor.contract import ContractError, RunResult, Verdict
 from plotarmor.drift.behavior import ObservedRun
 from plotarmor.drift.compare import compare
 from plotarmor.schema import (
@@ -33,8 +34,10 @@ from plotarmor.schema import (
     Verification,
     VerificationState,
     Window,
+    decide,
     sha256_of,
 )
+from plotarmor.service import observe
 from plotarmor.storage import Database, PostgresEventStore, PostgresRecordStore, read_keys
 
 SCHEMA = "plotarmor.assess/v1"
@@ -64,6 +67,8 @@ for _kind in _RECORDS.values():
     _field = getattr(_kind, "__dataclass_fields__", {}).get("schema_version")
     if _field is not None and isinstance(_field.default, str):
         _RECORDS_BY_SCHEMA[_field.default] = _kind
+_RECORDS_BY_SCHEMA["plotarmor.result/v1"] = RunResult
+_SCHEMALESS: tuple[type[Any], ...] = (ToolDef, PriceTable, Scenario)
 
 
 def now_ms() -> int:
@@ -78,6 +83,11 @@ def parse_record(data: Any) -> Record | RunResult:
     else:
         version = data.get("schema_version")
         if not isinstance(version, str):
+            for schema_less in _SCHEMALESS:
+                try:
+                    return schema_less.from_dict(data)
+                except ContractError:
+                    pass
             raise ContractError("schema_version", "is required")
         found_kind = _RECORDS_BY_SCHEMA.get(version)
         if found_kind is None:
@@ -170,7 +180,26 @@ def verify_certificate(
                 state=VerificationState.INVALID,
                 reason=f"The evidence behind it is not whole: {gaps[0]}",
             )
+    if not answer.usable:
+        observe.count("plotarmor.certificates.failed", reason=answer.state.value)
     return answer
+
+
+def supported_assessment(
+    events: PostgresEventStore,
+    records: PostgresRecordStore,
+    assessment: Assessment,
+) -> Assessment:
+    evidence = certificate.StoredEvidence(events, records, assessment.org_id, assessment.project_id)
+    claims = certificate.supported(assessment, evidence)
+    return replace(assessment, claims=claims, verdict=decide(claims))
+
+
+def _withdrawal_text(verification: Verification | None) -> str | None:
+    if verification is None or verification.state is not VerificationState.REVOKED or verification.revocation is None:
+        return None
+    revocation = verification.revocation
+    return f"The certificate was withdrawn at {revocation.at_ms}: {revocation.reason}"
 
 
 def report_of(
@@ -179,52 +208,65 @@ def report_of(
     records: PostgresRecordStore,
     assessment: Assessment,
 ) -> dict[str, Any]:
+    held = supported_assessment(events, records, assessment)
     parts = parts_of(records, assessment)
     certificate_id = certificate.certificate_id_of(assessment)
     signed = None if certificate_id is None else records.get(assessment.org_id, assessment.project_id, UnverifiedCertificate, certificate_id)
     verification = None if signed is None else verify_certificate(database, events, records, signed, assessment.org_id, assessment.project_id)
-    claims = {item.claim.value: item for item in assessment.claims}
-    areas = []
-    for name, claim_name in (
-        ("Tools", "toolcert"),
-        ("Faults", "chaosbench"),
-        ("Repeats", "stability"),
-        ("Claims", "receipts"),
-        ("Cost", "economics"),
-    ):
-        claim = claims[claim_name]
-        areas.append({"name": name, "claim": claim_name, "status": claim.status.value, "text": claim.headline or claim.checks[0].summary})
-    if assessment.verdict is Verdict.PASS:
+    withdrawn = _withdrawal_text(verification)
+    report_verdict = held.verdict
+    if report_verdict is Verdict.PASS and (verification is None or not verification.usable):
+        report_verdict = Verdict.BLOCK
+    areas = [
+        {"name": name, "claim": claim.value, "status": status.value, "text": text}
+        for name, claim, status, text in assessment_areas(held)
+    ]
+    problems = [
+        {"claim": claim.value, **check.to_dict()}
+        for claim, check in assessment_problems(held)
+    ]
+    if withdrawn is not None:
+        reason = withdrawn
+        title = f"{held.agent.name}, version {held.agent.version} was withdrawn."
+    elif report_verdict is Verdict.PASS:
         reason = "Every required check was met in the recorded runs."
+        title = f"{held.agent.name}, version {held.agent.version} may be released."
+    elif report_verdict is Verdict.WARN:
+        reason = problems[0]["summary"] if problems else "Only its cost is over the limit or unknown."
+        title = f"{held.agent.name}, version {held.agent.version} is not certified."
     else:
-        open_checks = [check for claim in assessment.claims for check in claim.checks if check.status not in (Status.MET, Status.NOT_APPLICABLE)]
-        reason = open_checks[0].summary if open_checks else "No result is available."
+        reason = problems[0]["summary"] if problems else "The assessment is not proven."
+        title = f"{held.agent.name}, version {held.agent.version} should not be released."
     chaos = parts["chaosbench"]
     details = chaos.get("details", {}) if isinstance(chaos, dict) else {}
-    limits = assessment.limits.get("limits", assessment.limits)
-    return {
-        "schema_version": SCHEMA,
-        "verdict": assessment.verdict.value,
-        "title": f"{assessment.agent.name}, version {assessment.agent.version} "
-        + ("may be released." if assessment.verdict is Verdict.PASS else "should not be released."),
-        "reason": reason,
-        "next": None,
-        "guard": isinstance(limits, dict) and limits.get("shield") == "guard",
-        "areas": areas,
-        "to_add": details.get("to_add", []),
-        "not_tried": details.get("not_tried", []),
-        "certificate": None
-        if signed is None
-        else {
+    limits = held.limits.get("limits", held.limits)
+    certificate_data = None
+    if signed is not None:
+        certificate_data = {
             "id": signed.certificate_id,
             "kind": signed.read_unverified().kind,
             "signed": verification is not None and verification.usable,
             "state": None if verification is None else verification.state.value,
             "reason": None if verification is None else verification.reason,
             "expires_at_ms": signed.read_unverified().expires_at_ms,
-        },
+        }
+        if verification is not None and verification.revocation is not None:
+            certificate_data["withdrawn_at_ms"] = verification.revocation.at_ms
+            certificate_data["withdrawn_reason"] = verification.revocation.reason
+    return {
+        "schema_version": SCHEMA,
+        "verdict": report_verdict.value,
+        "title": title,
+        "reason": reason,
+        "next": None,
+        "guard": isinstance(limits, dict) and limits.get("shield") == "guard",
+        "areas": areas,
+        "problems": problems,
+        "to_add": details.get("to_add", []),
+        "not_tried": details.get("not_tried", []),
+        "certificate": certificate_data,
         "directory": "",
-        "assessment": assessment.to_dict(),
+        "assessment": held.to_dict(),
         "parts": parts,
     }
 
@@ -243,20 +285,6 @@ def revoke_certificate(
     if signed is None:
         return None
     assessment = signed.read_unverified().assessment
-    found = records.get(org_id, project_id, Revocation, assessment.assessment_id)
-    if found is not None:
-        records.audit_only(
-            org_id,
-            project_id,
-            actor_key_id=actor_key_id,
-            actor_label=actor_label,
-            action="certificate.revoked",
-            subject_kind="certificate",
-            subject_id=certificate_id,
-            reason=reason,
-            after_sha256=sha256_of(found.to_dict()),
-        )
-        return found
     made = Revocation(
         org_id,
         project_id,
@@ -277,6 +305,7 @@ def revoke_certificate(
         subject_kind="certificate",
         subject_id=certificate_id,
         before_sha256=sha256_of(signed.to_dict()),
+        conflict_on_existing=True,
     )
     return made
 
@@ -334,5 +363,7 @@ def compare_stored(
         raise ContractError("certificate", f"cannot compare with {answer.state}: {answer.reason}")
     baseline = signed.read_unverified()
     report = compare(baseline, running, observed_runs(events, records, org_id, project_id, run_ids), window)
+    for check in report.checks:
+        observe.count("plotarmor.drift.results", result=check.status.value)
     records.put(org_id, project_id, report)
     return report

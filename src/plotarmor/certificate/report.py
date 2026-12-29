@@ -7,10 +7,61 @@ from datetime import UTC, datetime
 from typing import Any
 
 from plotarmor.contract import Status, Verdict, canonical_json
-from plotarmor.schema import Assessment, Certificate, Check, Plane, Verification, VerificationState, sha256_of
+from plotarmor.schema import (
+    Assessment,
+    Certificate,
+    Check,
+    ClaimName,
+    Plane,
+    Verification,
+    VerificationState,
+    sha256_of,
+)
 from plotarmor.schema.results import NOT_REQUIRED
 
 MAX_CELL = 300
+ACTIONS_CHECK = "chaos.duplicate_writes"
+_AREA_NAMES = (
+    ("Tools", ClaimName.TOOLCERT),
+    ("Faults", ClaimName.CHAOSBENCH),
+    ("Actions", None),
+    ("Claims", ClaimName.RECEIPTS),
+    ("Repeats", ClaimName.STABILITY),
+    ("Cost", ClaimName.ECONOMICS),
+)
+
+
+def assessment_areas(assessment: Assessment) -> tuple[tuple[str, ClaimName, Status, str], ...]:
+    claims = {claim.claim: claim for claim in assessment.claims}
+    result = []
+    for name, claim_name in _AREA_NAMES:
+        if claim_name is None:
+            chaos = claims.get(ClaimName.CHAOSBENCH)
+            if chaos is None:
+                continue
+            checks = [check for check in chaos.checks if check.check == ACTIONS_CHECK]
+            check = checks[0] if checks else None
+            status = check.status if check else Status.NOT_ASSESSED
+            text = check.summary if check else "Nobody counted the writes."
+            result.append((name, ClaimName.CHAOSBENCH, status, text))
+        else:
+            claim = claims.get(claim_name)
+            if claim is None:
+                continue
+            result.append((name, claim_name, claim.status, claim.headline or claim.checks[0].summary))
+    return tuple(result)
+
+
+def assessment_problems(assessment: Assessment) -> tuple[tuple[ClaimName, Check], ...]:
+    order = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED)
+    found = [
+        (claim.claim, check)
+        for claim in assessment.claims
+        for check in claim.checks
+        if check.status in order
+    ]
+    return tuple(sorted(found, key=lambda item: (order.index(item[1].status), item[1].check != ACTIONS_CHECK)))
+
 
 
 def component_digests(certificate: Certificate) -> dict[str, str]:

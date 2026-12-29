@@ -90,7 +90,8 @@ A key belongs to one organization and one project. The service takes the project
 | `ingest` | Agents | Claim and finish writes, send events, find the slots of an action. It receives the stored result of a write for the agent that repeats it. Keep it as secret as the results of the tools |
 | `read` | People and the web app | Read runs, events, passports, results, receipts and action receipts. It never gets the stored result of a write |
 | `settle` | A person who decides about a write in doubt | Find the slots of an action without the stored result, and end a write with a settlement. It cannot store a result. It can do nothing else |
-| `assess`, `admin` | | Nothing yet |
+| `assess` | Assessment owners | Store assessments, certificates and stored evidence. It cannot change trusted signing keys |
+| `admin` | Project administrators | Change trusted signing keys, revoke certificates and revoke API keys |
 
 The first key has `ingest` and `read`. Give each agent a key with `ingest` only. Never give an agent a key with `settle`. With a `settle` key, the word of the agent counts as the word of a person. A key with `settle` needs a label. The label is the name of the person who decides with it.
 
@@ -108,7 +109,10 @@ docker compose run --rm setup create-key --organization acme --project support -
 
 `create-key` prints three lines: `A key for the project PROJECT of ORGANIZATION, with SCOPES.`, `It is shown once, here. Keep it like a password:`, and the key. Add `--if-none` to make no key when the project already has a usable key. Without Docker, run `python -m plotarmor.service create-key` with `PLOTARMOR_DATABASE_URL` set to the service role. The command needs the `PLOTARMOR_DATABASE_URL` setting, and not the administrator URL.
 
-There is no command that revokes a key. See [When a key leaks](#when-a-key-leaks).
+`assess` keys store assessments and certificates. An `admin` key is also needed when a request changes trusted certificate keys. The service reads the `RunResult` files that `plotarmor assess` writes.
+
+There is no command that creates a certificate in the service. Run `plotarmor assess --key KEY_FILE --dir DIR` on the laptop, then send its assessment, records, certificate and `keys.json` to `POST /v1/assessments` and `POST /v1/certificates`. The service reads stored evidence and does not run the agent.
+
 
 ## Back up and restore
 
@@ -153,12 +157,13 @@ The service checks the database at startup and refuses to start when the databas
 
 Upgrade the service before its clients. Readers refuse unknown fields, and older readers refuse records of a newer contract ([architecture.md](architecture.md#10-service-storage-and-deployment)).
 
-**Warning: the way back deletes data.** The command `python -m plotarmor.service migrate --to N` goes back to version N. It runs the `.down.sql` file of each later migration, and it deletes the row of that migration. Each step drops or deletes what the later migration made, with the data in it.
+**Warning: the way back deletes data. Make a backup first.** The command `python -m plotarmor.service migrate --to N` goes back to version N. It runs the `.down.sql` file of each later migration, and it deletes the row of that migration. Each step drops or deletes what the later migration made, with the data in it.
 
 - Back from `0001_first` drops the base tables and their data.
 - Back from `0002_run_ingest` drops the ingest boundary table.
 - Back from `0003_settle_scope` deletes the keys with the scope `settle`. The older code does not know that scope.
 - Back from `0004_jobs_and_totals` is refused while a slot has a job or a total. The older code cannot read such a slot, and its write could be made again. The migration raises `a stored write needs migration 0004, and going back would forget it`.
+- Back from `0005_audit_and_certificate_keys` drops audit events and trusted certificate keys.
 
 To go back with Compose, stop the API first, run the command in the setup service, and then run the older code:
 
@@ -281,28 +286,21 @@ A leaked key can do what its scopes allow until the service refuses it. The serv
 
 1. Make a new key for the same project and the same use. Put it in the agent or in the place that holds the old key. Do not reuse the old key.
 2. Find the `key_id` of the old key in the log request lines, or in the `api_keys` table of the database as its owner.
-3. Revoke the old key. There is no command for this yet. Run this SQL as the owner of the database:
-
-   ```sh
-   docker compose exec -T db psql --username=postgres --dbname=plotarmor \
-     -c "UPDATE plotarmor.api_keys SET revoked_at = now() WHERE key_id = 'key-...'"
-   ```
+3. Revoke the old key with `python -m plotarmor.service revoke-key --organization acme --project support --key-id key-... --reason "leaked"`. Use `PLOTARMOR_DATABASE_URL` for the service role.
 
 4. Check the runs and events of the project for calls that the old key did not make.
 5. If the old key had the scope `settle`, check the settlements that name its label. The key label is the person's name, and a settlement cannot be told apart from that person's own decision.
 
 A revoked key gets the same `401 no_key` answer as an unknown key. Keys are stored by their hash. Do not put a key in a command argument, a commit, a card or a log. The first key in `docker compose logs setup` is visible to whoever reads the log. Make a new key for real use, and revoke the first one.
 
-No audit event records who made or revoked a key. The `api_keys` table holds the creation time and the revocation time, and no reason.
+The service writes an append-only audit event for key creation, key revocation, certificate changes and settlements. It stores the actor, reason, subject and before and after hashes.
 
 ## What this service does not do yet
 
 - No worker. A passport becomes final when someone asks for the run or lists the runs. Nothing deletes data after its retention time.
-- No command revokes a key. Use the SQL above.
 - No command settles a write in doubt. Use the Python call above with a key that has the scope `settle`.
 - No TLS, no rate limits and one database. Put TLS in a proxy.
-- Assessments, certificates, drift, economics, tools, price tables, scenarios and erasure have no addresses in the service yet.
 - The service judges a run without the owner's prices and claim types. Those checks are `not_assessed`, so the verdict of a run is not a PASS.
-- Events that were not sent before an agent process died stay in its local file. Send them with `EventSender.send_run` from a new sender with the same file.
+- Events that were not sent before an agent process died stay in the local file. Send them with `EventSender.send_run` from a new sender with the same file.
 
 Owner: the Service lane owns this page and the service. The person who operates the service owns its keys, backups, restores and settlements.

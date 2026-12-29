@@ -500,6 +500,12 @@ class PlainInstallTest(ServedCase):
         assert answer is not None
         self.assertEqual((answer.state, answer.usable), ("revoked", False))
         self.assertIn("The tool changed.", answer.reason)
+        again = assess.load(done.directory, done.assessment.assessment_id)
+        assert again is not None
+        self.assertIn("was withdrawn", assess.title(again))
+        self.assertNotIn("may be released", assess.title(again))
+        self.assertIn("at 1", assess.reason(again))
+        self.assertEqual(assess.as_json(again)["verdict"], "BLOCK")
 
     def test_any_other_error_is_an_answer_with_a_sentence(self) -> None:
         done = self.assess()

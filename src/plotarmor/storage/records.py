@@ -18,6 +18,7 @@ from plotarmor.schema import (
     Record,
     Scenario,
     SectionName,
+    ToolDef,
     UnverifiedCertificate,
     sha256_of,
 )
@@ -31,7 +32,7 @@ _SCOPE = ("org_id", "project_id")
 
 def record_id(record: Record | RunResult) -> str:
     """The first `..._id` field that is not a scope. A price table and a scenario use their digest."""
-    if isinstance(record, (PriceTable, Scenario)):
+    if isinstance(record, (PriceTable, Scenario, ToolDef)):
         return record.digest()
     if isinstance(record, UnverifiedCertificate):
         record = record.read_unverified()
@@ -146,13 +147,15 @@ class PostgresRecordStore:
         subject_kind: str | None = None,
         subject_id: str | None = None,
         before_sha256: str | None = None,
+        conflict_on_existing: bool = False,
     ) -> None:
         """Store records and append their audit event in one transaction."""
         with self._database.project(org_id, project_id) as cursor:
-            for record in records:
-                self._put(cursor, org_id, project_id, record)
+            inserted = [self._put(cursor, org_id, project_id, record) for record in records]
             if not records:
                 raise ContractError("records", "must not be empty")
+            if conflict_on_existing and not all(inserted):
+                raise Conflict(f"another {type(records[-1]).__name__} is already stored")
             record = records[-1]
             add_audit(
                 cursor,
@@ -168,7 +171,7 @@ class PostgresRecordStore:
                 after_sha256=record_hash(record.to_dict()),
             )
 
-    def _put(self, cursor: Cursor, org_id: str, project_id: str, record: Record | RunResult) -> None:
+    def _put(self, cursor: Cursor, org_id: str, project_id: str, record: Record | RunResult) -> bool:
         check_scope(org_id, project_id, record)
         kind, id, data = type(record).__name__, record_id(record), record.to_dict()
         sha256, final = sha256_of(data), bool(data.get("final", True))
@@ -182,7 +185,7 @@ class PostgresRecordStore:
             (*place, run_id, final, sha256, json.dumps(fields_of(record)), canonical_json(data)),
         )
         if cursor.rowcount == 1:
-            return
+            return True
         cursor.execute(
             "SELECT sha256, final FROM plotarmor.records "
             "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s FOR UPDATE",
@@ -190,7 +193,7 @@ class PostgresRecordStore:
         )
         stored = cursor.fetchone()
         if stored is not None and stored[0] == sha256:
-            return
+            return False
         if not (isinstance(record, Passport) and final and stored is not None and not stored[1]):
             raise Conflict(f"another {kind} is stored as {id!r}")
         cursor.execute(
@@ -199,6 +202,7 @@ class PostgresRecordStore:
             "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s",
             (sha256, json.dumps(fields_of(record)), canonical_json(data), *place),
         )
+        return True
 
     def audit_only(
         self,
