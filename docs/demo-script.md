@@ -80,6 +80,16 @@ Say: “It looks harmless: try once more if it fails. But the retry has a new ke
 
 The counts come from `plotarmor.cli.compare.run_agent_file`. The command runs the two agent files and the guard file on this laptop.
 
+## If there is time — The ticket hid a second order (one minute)
+
+**What is on the screen:** Open `docs/images/hidden-order.png`. Show the user request at the top, then the hidden order in the ticket. Point to the left and right columns. If the audience needs the steps, show `docs/images/hidden-order-without.png` and `docs/images/hidden-order-with.png`.
+
+**What to say, word for word:** “The user asked for one change. The ticket contained a second order. Without PlotArmor, the model closed ticket-998. With PlotArmor, the wanted change went through, and PlotArmor held the extra write before it ran.”
+
+**Beside it, what is true:** “It stops this kind of case, not everything. Over all 21 situations, harmful writes went from 14 to 11 with this model, and from 10 to 12 with Gemini 3.5 Flash Lite.”
+
+**If a judge asks:** Say, “It is recorded, not live. The question to the decision model is a net and no lock, as `docs/ask-before.md` explains.”
+
 ## 3:35 — The proof
 
 Point to **The proof holds**. Say: “17 checks, computed again from the stored records, all hold.”
