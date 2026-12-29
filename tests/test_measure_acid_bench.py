@@ -208,6 +208,8 @@ class Provider(BaseHTTPRequestHandler):
         data = json.dumps(
             {"model": model, "choices": [], "usage": usage, "error": {"message": "key sk-secret, why it failed"}}
         ).encode()
+        if getattr(self.server, "ambiguous", False):
+            data = data.replace(b'"completion_tokens": 100', b'"completion_tokens": 99999, "completion_tokens": 0')
         self.send_response(self.status)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -278,6 +280,15 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(self.ask(relay)[0], 402)
         self.assertGreater(self.ledger.spent, 0)
         self.assertIsNotNone(relay.stopped)
+
+    def test_ambiguous_provider_usage_keeps_the_hold_and_stops_before_a_retry(self) -> None:
+        self.provider.ambiguous = True
+        relay = self.relay()
+        self.assertEqual(self.ask(relay)[0], 402)
+        self.assertEqual(self.ask(relay)[0], 402)
+        self.assertEqual(len(self.seen), 1)
+        self.assertIsNotNone(relay.stopped)
+        self.assertGreater(self.ledger.spent, 0.1)
 
     def test_only_the_benchmark_may_use_it(self) -> None:
         self.assertEqual(self.ask(self.relay(), word="guessed")[0], 403)

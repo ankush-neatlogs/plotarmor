@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from measurements.responses_bridge import CapReached, Ledger
+from plotarmor.contract import ContractError, loads
 
 ALLOWED = frozenset(
     {
@@ -60,12 +61,17 @@ def reserve(ledger: Ledger, body: dict[str, Any]) -> tuple[bytes, float]:
     return data, ledger.hold(len(data))
 
 
-def confirm(ledger: Ledger, held: float, answer: Any) -> None:
+def read_answer(ledger: Ledger, held: float, raw: bytes) -> dict[str, Any]:
+    """Ambiguous usage is not evidence that a provider charged less than the hold."""
     try:
-        ledger.check_model(answer.get("model") if isinstance(answer, dict) else None)
-    except CapReached:
-        ledger.settle(held, None, "wrong or missing response model")
-        raise
+        answer = loads(raw)
+        if not isinstance(answer, dict):
+            raise CapReached("missing response object")
+        ledger.check_model(answer.get("model"))
+        return answer
+    except (ContractError, CapReached):
+        ledger.settle(held, None, "invalid response or wrong model")
+        raise CapReached("the response does not establish one model and unambiguous usage") from None
 
 
 if __name__ == "__main__":

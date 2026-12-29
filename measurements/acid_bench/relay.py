@@ -19,8 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 
-from measurements.openrouter import NotAllowed, confirm, reserve
+from measurements.openrouter import NotAllowed, read_answer, reserve
 from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError
+from plotarmor.contract import ContractError, loads
 from plotarmor.models import ModelResponse, TokenUsage
 from plotarmor.models.http import _hide
 
@@ -49,7 +50,14 @@ class Relay:
                 if self.headers.get("Authorization") != f"Bearer {word}" or not self.path.endswith("/chat/completions"):
                     status, answer = 403, _error("not for you")
                 else:
-                    status, answer = relay._pass_on(send, json.loads(body))
+                    try:
+                        request = loads(body)
+                    except ContractError:
+                        request = None
+                    if not isinstance(request, dict):
+                        status, answer = 400, _error("expected an unambiguous JSON request")
+                    else:
+                        status, answer = relay._pass_on(send, request)
                 data = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -100,13 +108,12 @@ def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, u
         status, answer = 502, _error("the provider gave no answer")
         try:
             with _direct.open(request, timeout=600) as response:
-                status, answer = response.status, json.loads(response.read())
+                status, answer = response.status, read_answer(ledger, held, response.read())
         except urllib.error.HTTPError as error:
             status, answer = error.code, _error(f"the provider answered HTTP {error.code}{_said(error, key)}")
         except (OSError, ValueError):
             pass
         if status == 200:
-            confirm(ledger, held, answer)
             ledger.settle(held, _usage(answer))
         else:
             ledger.settle(held, None, f"HTTP {status}")
