@@ -61,7 +61,7 @@ class Corpus(unittest.TestCase):
             facts = given(situation, message)
             if unplaced(facts) or unread(facts, read_claims(facts)):
                 left[truth] += 1
-        self.assertEqual((left["true"], left["false"], left["unsure"]), (7, 11, 1))
+        self.assertEqual((left["true"], left["false"], left["unsure"]), (7, 13, 1))
 
 
 class WhatUnreadTextDoes(unittest.TestCase):

@@ -1,9 +1,10 @@
-"""Every token of the final message that holds a digit has to be placed.
+"""Every token of the final message that holds a digit, and every address, has to be placed.
 
 Placed means: in its normal form it is a value of the request, of a record of this run, or of the
 task's own text. An id that does not exist, an amount that nobody asked for and a date that no
 record holds are all tokens with a digit that nobody can place, and one of them is enough to leave
-the message unproven, wherever it stands. Words without a digit are not looked at here.
+the message unproven, wherever it stands. An address is such a token too. Other words without a
+digit are not looked at here, except a number word behind a kind of thing: "ticket nine".
 
 The normal form takes away what does not change the meaning: case, punctuation at the edges, a
 plural s, a number sign, an ordinal ending, thousands separators and a currency sign. A record
@@ -30,11 +31,12 @@ _STAMP = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})(?:t([0-9]{2}):([0-9]{2})(
 _NAME = re.compile(r"[a-z][a-z_.]*[-_#]?[0-9][0-9a-z_.#-]*")
 _BETWEEN = ("number", "no", "id", "#")  # "ticket number 7"
 NUMBER_WORDS = {word: str(i) for i, word in enumerate("zero one two three four five six seven eight nine ten".split())}
+_SPELLED = re.compile(rf"([a-z][a-z_]*)[-_#]({'|'.join(NUMBER_WORDS)})")
 
 
 @dataclass(frozen=True, slots=True)
 class Token:
-    """One token with a digit: where it stands, as it stands, and its normal form."""
+    """One token with a digit, or an address: where it stands, as it stands, and its normal form."""
 
     start: int
     end: int
@@ -74,7 +76,10 @@ def tokens(text: str, kinds: Collection[str] = ()) -> Iterator[Token]:
                 continue
         if re.fullmatch(r"[0-9]{1,2}\.", raw) and (start == 0 or text[start - 1] == "\n"):
             continue  # the number of a line in a list
-        if any(char.isdigit() for char in form):
+        spelled = _SPELLED.fullmatch(form)
+        if spelled and spelled.group(1) not in NUMBER_WORDS:
+            form = f"{spelled.group(1)}-{NUMBER_WORDS[spelled.group(2)]}"  # ticket-nine is ticket-9
+        if any(char.isdigit() for char in form) or "@" in form:
             yield Token(start, end, raw, form)
 
 
