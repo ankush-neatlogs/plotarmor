@@ -81,9 +81,11 @@ def main(directory: str, events: str, *, days: int, as_json: bool, now_ms: int) 
             made.append(one)
             continue
         report = named(replace(one.report, created_at_ms=now_ms), "report_id", "drift")
-        stored = replace(one, report=report)
-        DirectoryRecords(directory).put(*project_scope, report)
-        made.append(stored)
+        try:
+            DirectoryRecords(directory).put(*project_scope, report)
+        except OSError as exc:  # the comparison stands, also where the certificate is kept read-only
+            _note(f"the report was not stored in {directory}: {exc.strerror or type(exc).__name__}")
+        made.append(replace(one, report=report))
     compared = made
     passed = not found.unknown and all(one.verdict is Verdict.PASS for one in compared)
     verdict = Verdict.PASS if passed else Verdict.BLOCK
