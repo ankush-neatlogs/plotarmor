@@ -83,6 +83,7 @@ def final_answer(events):
 def main():
     file, fault_name, requested_tool, repeats, expect_json = sys.argv[1:]
     job = OwnJob(file, False, int(repeats), lambda _: None)
+    job._mode = job._armor._context.mode
     expected = json.loads(expect_json)
     writes = [name for name, tool in job.tools.items() if tool.definition.writes]
     tool = requested_tool or (writes[0] if len(writes) == 1 else "")
@@ -314,8 +315,8 @@ def _spec(
     selected_agent = str(file) if file is not None else _required_text(scenario, "agent")
     selected_base = base or _required_text(scenario, "base")
     selected_head = head or _required_text(scenario, "head")
-    selected_kind = fault or _required_text(scenario_fault, "kind", "fault")
-    selected_tool = tool or _required_text(scenario_fault, "tool", "fault")
+    selected_kind = fault or _optional_text(scenario_fault, "kind") or DEFAULT_FAULT
+    selected_tool = tool or _optional_text(scenario_fault, "tool") or ""
     selected_direction = direction or str(scenario.get("direction", DEFAULT_DIRECTION))
     if selected_direction not in _DIRECTIONS:
         raise CompareError(f"direction must be one of {', '.join(_DIRECTIONS)}")
