@@ -305,6 +305,7 @@ class Run:
     usage: Annotated[tuple[Usage, ...], MaxItems(MAX_RECORDS)] | None
     faults: Annotated[tuple[Fault, ...], MaxItems(MAX_RECORDS)] | None
     order_unknown: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)] = added(())
+    decision: dict[str, Any] | None = added(None)
 
     @classmethod
     def from_dict(cls, data: Any) -> Run:
@@ -348,6 +349,7 @@ class Finding:
     summary: str
     evidence: tuple[Evidence, ...]
     missing: tuple[str, ...]
+    decision: tuple[dict[str, Any], ...] = added(())
 
 
 @dataclass(frozen=True, slots=True)
@@ -931,6 +933,7 @@ def _parse_run(data: Any) -> Run:
         many("usage", _parse_usage),
         many("faults", _parse_fault),
         _list(d["order_unknown"], "run.order_unknown", _name),
+        _opt(_json, d["decision"], "run.decision"),
     )
     _unique(run.tools, "run.tools", "name")
     for name in ("requests", "effects", "claims", "usage", "faults"):
@@ -981,6 +984,7 @@ def _parse_finding(value: Any, where: str) -> Finding:
         _text(d["summary"], f"{where}.summary"),
         _list(d["evidence"], f"{where}.evidence", _parse_evidence),
         _list(d["missing"], f"{where}.missing", _text),
+        _list(d["decision"], f"{where}.decision", _json),
     )
     expected = CHECKS[check]
     optional_form = not finding.required and (

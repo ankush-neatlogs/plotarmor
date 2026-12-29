@@ -26,6 +26,7 @@ REFEREE = {
     "server",
 }
 ENGINE = BASE | {"engine"}
+DECISION = BASE | {"schema"}
 
 MAY_IMPORT: dict[str, set[str]] = {
     "__init__": set(),  # it runs before every other module
@@ -42,11 +43,13 @@ MAY_IMPORT: dict[str, set[str]] = {
     "shield.rules": BASE,  # the decision table, which every store uses
     "faults": BASE,
     # `armor.check` hands the stored events to `review`, and loads it only then.
-    "runtime": BASE | {"chain", "shield", "faults", "review", "runtime.payloads"},
+    "runtime": BASE | {"chain", "shield", "faults", "review", "runtime.payloads", "decision"},
     "runtime.payloads": BASE,  # what is never stored. An import keeps to the same rule
     # What a person reads about a run: the words for the checks, and the verdict with its reasons.
     "words": BASE,
-    "review": ENGINE | {"runtime", "receipts", "words"},
+    "decision": DECISION,
+    "decision_review": ENGINE | {"decision", "receipts"},
+    "review": ENGINE | {"runtime", "receipts", "words", "decision", "decision_review"},
     # Agents and fake systems. They must not know that PlotArmor exists.
     "sandbox": BASE,
     "models": BASE,

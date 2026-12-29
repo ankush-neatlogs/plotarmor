@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, TypeVar, Unpack, overload
 
+from plotarmor.decision import DecisionClient
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Judge, Tool
 from plotarmor.runtime.assessment import OwnAssessment, being_read, belongs_to, must_be_allowed
 from plotarmor.runtime.layers import Execution
@@ -80,6 +81,7 @@ class Armor:
         certificate_id: str | None = None,
         store_timeout: float = 2.0,
         reader: Judge | None = None,
+        decide: DecisionClient | None = None,
     ) -> None:
         if isinstance(agent, str):
             if version is None:
@@ -118,6 +120,7 @@ class Armor:
         self._assessment: OwnAssessment | None = None
         self._consent = being_read()
         self._reader = reader
+        self._decide = decide
 
     @classmethod
     def local(
@@ -339,6 +342,7 @@ class Armor:
         max_identical_reads: int | None = None,
         worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
         reader: Judge | None = None,
+        decide: DecisionClient | None = None,
     ) -> Report:
         """The verdict on a run that has ended, with its reasons and what to do. Print it.
 
@@ -393,6 +397,7 @@ class Armor:
             max_identical_reads=max_identical_reads,
             worded_by_agent=worded_by_agent,
             reader=self._reader if reader is None else reader,
+            decide=self._decide if decide is None else decide,
         )
 
     def assessment(
