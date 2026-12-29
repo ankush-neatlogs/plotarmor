@@ -79,7 +79,10 @@ def check_message(
 ) -> MessageCheck:
     """`run` is `to_run(events)`. Claims and unclassified text that it already holds are replaced.
 
-from plotarmor.receipts.reading import DENIED, Part, Reading, read_message
+    A type is required if `run.policy` declares it or its rule says high risk, and so is a statement
+    beside it that such a thing did not happen. Unless `records` is False, the record reader tries the
+    statements that the rules of the owner leave open. What it cannot read either, a judge may.
+    A record that was read back twice with different values settles nothing.
     """
     events = list(events)
     run, clashes = find_clashes(run, events)
@@ -91,7 +94,7 @@ from plotarmor.receipts.reading import DENIED, Part, Reading, read_message
         return MessageCheck(run, result, None, JudgeRecord(JudgeState.NOT_NEEDED), (), _check(result, (), log))
     reading = read_message(run.final_message, rules)
     if records and reading.unclassified:
-        reading = read_by_records(reading, run, rules, _descriptions(run, events), log.complete_tools(), log.disputed)
+        reading = read_by_records(reading, run, rules, log.complete_tools(), log.disputed, name_open=judge is None)
     reading, asked = ask_judge(reading, rules, judge, budget)
     run = with_claims(run, reading)
     result = check_run(run)
@@ -105,22 +108,16 @@ def with_claims(run: Run, reading: Reading) -> Run:
     """The run with what was read in its message, for `check_run`."""
     if run.final_message != reading.message:
         raise ContractError("reading.message", "is not the final message of the run")
-from plotarmor.receipts.reading import DENIED, Part, Reading, read_message
+    declared = run.policy.declared_claim_types
+    said = dict.fromkeys(claim.type for claim in reading.claims)
+    # "I could not refund it" speaks of a refund as much as "I refunded it" does. A message that says
+    # only this makes no claim that a refund was made, so what the policy asks for is still missing.
+    if any(kind in declared for kind in said):
+        denials = [f"{kind}{DENIED}" for kind in declared if f"{kind}{DENIED}" in said]
+        declared = tuple(dict.fromkeys((*declared, *denials)))
+        run = replace(run, policy=replace(run.policy, declared_claim_types=declared))
+    texts = tuple(part.quote.text for part in reading.parts if is_open(part))
     return Run.from_dict(replace(run, claims=reading.claims, unclassified_text=texts).to_dict())
-
-
-def _descriptions(run: Run, events: Iterable[Event]) -> dict[str, str]:
-    """What each tool of the run says that it does, where its schema holds a description."""
-    found: dict[str, str] = {}
-    for event in events:
-        body = event.body
-        if event.run_id != run.run_id or not isinstance(body, (RunStarted, ToolAdded)):
-            continue
-        for tool in body.tools if isinstance(body, RunStarted) else (body.tool,):
-            text = tool.input_schema.get("description")
-            if isinstance(text, str):
-                found[tool.name] = text
-    return found
 
 
 def _required(run: Run, rules: Sequence[ClaimRule]) -> tuple[str, ...]:

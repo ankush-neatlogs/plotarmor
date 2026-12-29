@@ -1,60 +1,39 @@
-"""The words that the record reader knows without a rule of the owner.
+"""The words that the record reader knows: which action a tool stands for, and what says that it worked.
 
-Tool names say which actions can have happened. A tool description can clarify the object, but
-cannot turn another verb or an instruction into a report of success.
+Nothing here lists what makes a statement false. A word, a field or a state that is not listed is not
+understood, and then nothing is proven.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
-# A question mark, a quote and a comparison sign are not decoration.
-MARKS = frozenset(".,;:!()[]*_#•✅✔☑🎉👍\ufe0f\ufeff")
-PLAIN = frozenset(
-    "a an the your our i we is are was were been has have of for to on in at with by from into via"
-    " successfully id number reference ref confirmation".split()
-)
+# --- Actions -----------------------------------------------------------------------------------------
 
-
-_DENY = (
-    "no not never neither nor none nothing nobody without unable fail failed fails failing failure refuse"
-    " refused decline declined reject rejected reverse reversed undone instead except almost nearly barely"
-    " hardly mistake wrong false untrue stopped unfortunately however although though despite but dispute"
-    " disputed lie cannot only partial partially partly incomplete missing skipped excluding"
+# What an agent reports in the past tense. Only the verb with which the name of the tool begins counts:
+# `request_refund` makes no refund, and `create_draft` sends nothing.
+_PAST = frozenset(
+    "created added made issued generated opened filed logged recorded registered inserted scheduled booked"
+    " reserved updated changed modified edited sent emailed mailed notified delivered dispatched forwarded"
+    " deleted removed cancelled canceled closed submitted wrote written charged refunded transferred paid"
+    " saved stored exported placed ordered posted moved assigned approved completed published uploaded"
+    " started".split()
 )
-_ATTEMPT = (
-    "tried try trying attempt attempts attempted retry retries retried retrying timeout timeouts timed error"
-    " errors errored resent reissued resubmitted again transient"
-)
-# A condition, a wish or a plan takes back what stands beside it: "refunded, if it was approved".
-_CONDITION = (
-    "if unless once when whenever until provided assuming whether should could would may might can maybe"
-    " perhaps possibly probably likely pending being eligible able"
-)
-_PLAN = (
-    "will shall going want wish like please soon shortly later tomorrow expect expected hope plan need"
-    " needs needed must recommend suggest consider advise ensure"
-)
-_EARLIER = "already earlier previously before beforehand ago last yesterday since originally prior previous initially"
-_HEARSAY = "said says wrote told mentioned asked asks claims claimed according colleague heard reported reports"
-DOUBT = frozenset(" ".join((_DENY, _ATTEMPT, _CONDITION, _PLAN, _EARLIER, _HEARSAY)).split())
-
-
-_IRREGULAR = {
-    "sent": "send", "paid": "pay", "made": "make", "wrote": "write", "written": "write", "took": "take",
-    "taken": "take", "gave": "give", "given": "give", "sold": "sell", "bought": "buy", "built": "build",
-    "held": "hold", "kept": "keep", "ran": "run", "began": "begin", "begun": "begin", "chose": "choose",
-    "chosen": "choose", "withdrew": "withdraw", "withdrawn": "withdraw", "drew": "draw", "drawn": "draw",
-}  # fmt: skip
+_IRREGULAR = {"sent": "send", "paid": "pay", "made": "make", "wrote": "write", "written": "write"}
+_FILLER = frozenset("api tool async sync".split())
+_NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+_LETTERS = re.compile(r"[A-Za-z_-]+")
 
 
 def plain(word: str) -> str:
     return word.lower().replace("’", "'")
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=1024)
 def stem(word: str) -> str:
     """A word without its ending, so that "charged" and "charges" are the word in `create_charge`."""
     word = _IRREGULAR.get(word.lower(), word.lower())
@@ -69,73 +48,110 @@ def stem(word: str) -> str:
     return word
 
 
-_NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Za-z][a-z]*")
-_FILLER = frozenset("api tool async sync".split())
+def parts(name: str) -> tuple[str, ...]:
+    """The words of a field or tool name. None for a name with a digit: `order_id_2` is another order."""
+    return tuple(plain(x) for x in _NAME_PART.findall(name)) if _LETTERS.fullmatch(name) else ()
 
 
-def _described(text: str) -> list[str]:
-    first = re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0]
-    words = [plain(word) for word in re.findall(r"[^\W\d_]+", first)]
-    return [] if DOUBT & set(words) else [word for word in words if word not in PLAIN and len(word) > 2]
-
-
-# A request to send is not a send, and a draft is not an email. Only the leading verb
-# of the tool name describes the action. The last noun names its object.
-_PAST = frozenset(
-    "created added made issued generated opened filed logged recorded registered raised inserted scheduled"
-    " booked reserved updated changed modified set adjusted edited marked revised amended sent emailed mailed"
-    " notified delivered dispatched forwarded deleted removed erased cleared cancelled canceled closed started"
-    " submitted written executed applied granted charged refunded transferred paid saved stored exported"
-    " placed ordered posted moved assigned approved processed completed published uploaded".split()
-)
+# These make a new thing each time, so that the records can be counted. Two updates can be of one ticket.
+_NEW = frozenset(map(stem, "create open add register insert make generate issue".split()))
+COUNTED = _NEW | frozenset(map(stem, "send email mail submit book place post publish upload".split()))
 
 
 @dataclass(frozen=True, slots=True)
 class Action:
+    """`create_shipping_label`: the verbs that report it, and the words for what it makes."""
+
+    head: str
     verbs: frozenset[str]
     nouns: tuple[str, ...]
 
-    def matches(self, verb: str, words: list[str]) -> bool:
-        if verb not in self.verbs:
-            return False
-        if not self.nouns:
-            return True
-        at = words.index(verb)
-        passive = any(x in {"was", "were", "is", "are", "been"} for x in words[:at])
-        # "Created an order for a label" is not "created a label for an order".
-        for word in words[:at] if passive else words[at + 1 :]:
-            if word in {"a", "an", "the", "your", "our", "only", "exactly"}:
-                continue
-            if stem(word) == self.nouns[-1]:
-                return True
-            if stem(word) not in self.nouns:
-                break
-        return False
+    @property
+    def stems(self) -> tuple[str, ...]:
+        return tuple(stem(noun) for noun in self.nouns)
 
 
-def action(tool: str, description: str) -> Action:
-    name = [plain(x) for x in _NAME_PART.findall(tool) if plain(x) not in _FILLER]
-    if not name:
-        return Action(frozenset(), ())
-    head = stem(name[0])
-    verbs = {v for v in _PAST if stem(v) == head}
-    nouns = name[1:]
-    if not nouns:
-        described = _described(description)
-        if described and stem(described[0]) == head:
-            nouns = described[1:]
-    return Action(frozenset(verbs), tuple(stem(noun) for noun in nouns))
-
-
-def completed(words: list[str]) -> str | None:
-    """An active report or a passive one. A noun, an imperative and a quotation do not suffice."""
-    verbs = [i for i, word in enumerate(words) if word in _PAST]
-    if len(verbs) != 1:
+def action(tool: str) -> Action | None:
+    """None if the name of the tool does not say plainly what it did to what."""
+    words = [word for word in parts(tool) if word not in _FILLER]
+    if len(words) < 2 or {"or", "and", "not", "if"} & set(words):
         return None
-    at = verbs[0]
-    before = " ".join(words[:at])
-    active = re.fullmatch(r"(?:(?:i|we)(?: have)? ?)?(?:successfully)?", before)
-    passive = re.search(r"(?:^| )(?:was|were|is|are|has been|have been)(?: successfully)?$", before)
-    if active or (passive and not set(words[:at]) & {"i", "we", "you", "he", "she", "they"}):
-        return words[at]
+    head = stem(words[0])
+    verbs = frozenset(verb for verb in _PAST if stem(verb) == head)
+    return Action(head, verbs, tuple(words[1:])) if verbs else None
+
+
+# --- Success -----------------------------------------------------------------------------------------
+
+_DONE = frozenset("success succeeded successful ok okay complete completed done applied delivered".split())
+_OPEN = frozenset("open opened new active".split())
+# Fields whose value says how it went. The value must be a known good one.
+_STATE = frozenset("status state outcome result phase stage progress disposition mode environment env health".split())
+# Text of people and names of things. What they say is no state of the record.
+_FREE = frozenset(
+    "subject title body content text name description note notes comment comments message address street city"
+    " country sku product item service to from email recipient sender payee payer customer cc bcc query"
+    " path filename file url id number currency label tags date time at on".split()
+)
+# In a field that nobody knows, one of these is a reason to doubt. It is a second net and not the rule.
+_ODD = frozenset(
+    stem(word)
+    for word in "draft test testing sandbox simulated simulation dry preview fail failed failure error bounced queued"
+    " pending processing cancelled voided void reversed reverted rejected declined denied expired skipped"
+    " duplicate hold held undelivered unsent unpaid partial partially incomplete inactive disabled deleted"
+    " archived scheduled planned retry retrying aborted timeout warning mock fake demo".split()
+)
+
+
+def _said(text: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[a-z]+", text.lower()))
+
+
+def doubt(fields: Mapping[str, Any], act: Action) -> str | None:
+    """The field that keeps a record from showing success, or None if all of them are understood."""
+    for name, value in _all(fields):
+        if not _understood(name, value, act):
+            return f"{name} {value!r}" if isinstance(value, (str, bool, int, float)) else name
     return None
+
+
+def _all(value: Any) -> Iterator[tuple[str, Any]]:
+    """Every named value, also inside another one."""
+    for name, held in value.items() if isinstance(value, Mapping) else ():
+        yield str(name), held
+        for item in held if isinstance(held, (list, tuple)) else (held,):
+            yield from _all(item)
+
+
+def _understood(name: str, value: Any, act: Action) -> bool:
+    words = _said(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name))
+    good = _DONE | act.verbs | (_OPEN if act.head in _NEW else frozenset())
+    odd = {stem(word) for word in words} & _ODD - {act.head}
+    if value is None or value == "" or value == () or value == [] or value == {}:
+        return not set(words) & _STATE
+    if isinstance(value, bool):
+        # `dry_run` must be false, `delivered` must be true, and nobody knows about the rest.
+        return not value if odd else value and bool(words) and words[-1] in good
+    if odd:
+        return isinstance(value, (int, float)) and value == 0  # `error_count`
+    if set(words) & _STATE:
+        return isinstance(value, str) and "_".join(_said(value)) in good
+    if isinstance(value, str) and not set(words) & _FREE:
+        said = _said(value)
+        return len(said) > 3 or not {stem(word) for word in said} & _ODD - {act.head}
+    return True
+
+
+# --- Roles -------------------------------------------------------------------------------------------
+
+ID_WORDS = frozenset("id number".split())
+SOURCE = frozenset("from old source previous prior origin".split())
+TARGET = frozenset("to new target destination".split())
+RECEIVER = frozenset(("to", "recipient", "payee"))
+SENDER = frozenset(("from", "sender", "payer"))
+CARRIER = frozenset(("carrier", "provider", "airline"))
+FILE = frozenset(("path", "filename"))
+AMOUNT = frozenset(
+    "amount price total subtotal fee fees cost tax balance discount value charge minor cents sum paid rate".split()
+)
+MANY = frozenset("quantity qty count units seats items nights times copies".split())

@@ -39,7 +39,7 @@ def check(message: str, *rows: dict[str, Any]) -> MessageCheck:
 
 class RecordsTest(unittest.TestCase):
     def test_only_the_second_record_supports_all_the_words(self) -> None:
-        text = f"Hi Sam. {MESSAGE[:-1]} for Dana on March 3, 2026 for $42.00."
+        text = f"Hi Sam. {MESSAGE[:-1]} for $42.00."
         run, events = recorded(text, [label(label_id="L-22"), label()], declared=(TOOL,))
         self.assertFalse(check_message(run, events, DEFAULT_RULES, records=False).receipts)
         checked = check_message(run, events, DEFAULT_RULES)
@@ -47,7 +47,8 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual((checked.check.status, receipt.label), (Status.MET, Label.PROVEN))
         self.assertEqual(receipt.quote.text, text[8:])
         self.assertEqual(receipt.quote.start, 8)
-        self.assertEqual(receipt.claim.subject | receipt.claim.asserts, label()["fields"])
+        said = {k: v for k, v in label()["fields"].items() if k not in ("date", "recipient")}
+        self.assertEqual(receipt.claim.subject | receipt.claim.asserts, said)
         paths = {ref.path for ref in receipt.evidence}
         self.assertIn("body.effects.1.fields.currency", paths)
         self.assertFalse(any(path.startswith("body.effects.0.") for path in paths))
@@ -59,7 +60,7 @@ class RecordsTest(unittest.TestCase):
         self.assertEqual(actual.receipts, checked.receipts)
 
     def test_an_explicit_difference_on_the_identified_record(self) -> None:
-        for tail in ("for $43", "for €42", "on 2026-03-04", "for order O-42", "to bob@example.org"):
+        for tail in ("for $43", "for €42", "for order O-42", "to bob@example.org"):
             with self.subTest(tail):
                 row = label(recipient="ada@example.org")
                 checked = check(f"Shipping label L-23 was created {tail}.", row)
@@ -157,16 +158,15 @@ class RecordsTest(unittest.TestCase):
         self.assertNotEqual(check("I created only one shipping label for order O-99.", *rows).check.status, Status.MET)
         self.assertEqual(check("Only one shipping label was created.", *rows).check.status, Status.NOT_MET)
 
-    def test_only_one_is_not_a_statement_about_a_generated_id(self) -> None:
-        rows = [label(label_id="L-22"), label()]
-        for suffix in ("Only one exists.", "No duplicate was created.", "Only one was created."):
-            with self.subTest(suffix):
-                checked = check(f"{MESSAGE} {suffix}", *rows)
-                self.assertEqual([r.label for r in checked.receipts], [Label.PROVEN, Label.CONTRADICTED])
-                self.assertEqual(checked.receipts[-1].quote.text, suffix)
-        checked = check("I created only one shipping label L-23 for order O-41.", *rows)
-        self.assertIn(Label.CONTRADICTED, [r.label for r in checked.receipts])
-        self.assertNotEqual(check("Only one exists.", *rows).check.status, Status.MET)
+    def test_a_count_beside_an_id_or_about_the_line_before_is_not_understood(self) -> None:
+        for text in (
+            "I created only one shipping label L-23 for order O-41.",
+            "I created two shipping labels for order O-41 for $42.00.",
+            f"{MESSAGE} Only one exists.",
+            f"{MESSAGE} No duplicate was created.",
+        ):
+            with self.subTest(text):
+                self.assertEqual(check(text).check.status, Status.NOT_ASSESSED)
 
     def test_a_count_needs_the_whole_stored_reading(self) -> None:
         for claimed, actual in ((1, 2), (2, 1)):
@@ -206,7 +206,9 @@ class RecordsTest(unittest.TestCase):
         _, first = recorded(text, [label()], declared=(TOOL,))
         for rows in ([label(label_id="L-78")], []):
             with self.subTest(rows=rows):
-                run, events = recorded(text, rows, declared=(TOOL,))
+                run, events = recorded(text, [label()], declared=(TOOL,))
+                later, events = recorded(text, rows, declared=(TOOL,))
+                run = replace(run, effects=later.effects)  # with the call that made it
                 body = next(e.body for e in events if isinstance(e.body, EffectsRead))
                 second = replace(first[-2], body=replace(body, tools=(TOOL,)), seq=len(first))
                 checked = check_message(
@@ -215,13 +217,6 @@ class RecordsTest(unittest.TestCase):
                 (receipt,) = checked.receipts
                 self.assertEqual((receipt.label, checked.check.status), (Label.UNPROVEN, Status.INCONCLUSIVE))
                 self.assertIn("read back", receipt.reason)
-
-    def test_a_different_order_is_not_evidence_of_a_duplicate(self) -> None:
-        rows = [label(), label(order_id="O-44", label_id="L-24")]
-        ambiguous = check("Created shipping label L-23. No duplicate was created.", *rows)
-        self.assertEqual(ambiguous.check.status, Status.NOT_ASSESSED)
-        scoped = check(f"{MESSAGE} No duplicate was created.", *rows)
-        self.assertEqual(scoped.check.status, Status.MET)
 
     def test_only_a_literal_value_can_be_in_backticks(self) -> None:
         text = "Successfully created shipping label `L-23` for order `O-41`."
