@@ -131,6 +131,10 @@ curl --header "Authorization: Bearer $PLOTARMOR_KEY" http://127.0.0.1:8080/v1/pa
 
 A guarded write takes 8 to 12 ms with the service (p95 10 to 21 ms), where the budget is 40 ms at p95. These are two runs of 500 writes on an Apple M5 Pro that other work shared, with the service and Postgres on the same machine and Postgres in Docker, by `python -m tests.measure_service_overhead`. The tool returns at once, so the time is that of PlotArmor: one call to the service before the write and one after it. Add two round trips on your network. Docker on macOS does not flush each commit to the drive as a server does, so expect some milliseconds more there.
 
+## Watch it
+
+`docker compose logs api` shows one JSON line for each request, with its organization, project, key id, route, status and time. The answer to the client has the same `request_id` in the header `X-Request-Id`. [observability.md](observability.md) has the fields, and how to send trace spans and metrics to a collector of OpenTelemetry.
+
 ## Back it up
 
 The database is the memory of every write. **If it is lost, a repeated write is a new write.** Never remove the volume `plotarmor_data`.

@@ -118,6 +118,18 @@ class ErrorTest(ServiceCase):
                 self.assertLessEqual({"code", "message"}, set(body["error"]))
                 self.assertIsInstance(body["error"]["message"], str)
 
+    def test_a_nul_character_is_the_mistake_of_the_client(self) -> None:
+        key = self.key()
+        for method, path, body in (
+            ("GET", "/v1/runs/a%00b/passport", None),
+            ("GET", "/v1/runs/a%00b/events", None),
+            ("GET", "/v1/passports?agent_name=a%00b", None),
+            ("POST", "/v1/actions:find", {"action_key": "a\0b"}),
+        ):
+            with self.subTest(path=path):
+                status, answer = self.call(method, path, key, body)
+                self.assertEqual((status, answer["error"]["code"]), (400, "invalid"))
+
     def test_an_invalid_record_says_where_and_is_not_stored(self) -> None:
         bad = {**action().to_dict(), "identity": {}}
         body = {"action": bad, "attempt": attempt().to_dict(), "now_ms": NOW}
