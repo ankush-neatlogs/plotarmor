@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from enum import StrEnum
 from typing import Annotated, Any, TypeVar
 
@@ -81,10 +82,15 @@ def key_of(request: Request, authorization: Annotated[str | None, Header()] = No
     return who
 
 
-def may(scope: str) -> Callable[[Principal], Principal]:
+def need(who: Principal, *scopes: str) -> None:
+    """Refuse a key that has none of these scopes."""
+    if not who.scopes.intersection(scopes):
+        raise Refused(403, "not_permitted", f"This key lacks the scope `{'` or `'.join(scopes)}`.")
+
+
+def may(*scopes: str) -> Callable[[Principal], Principal]:
     def check(who: Annotated[Principal, Depends(key_of)]) -> Principal:
-        if scope not in who.scopes:
-            raise Refused(403, "not_permitted", f"This key lacks the scope `{scope}`.")
+        need(who, *scopes)
         return who
 
     return check
@@ -93,6 +99,7 @@ def may(scope: str) -> Callable[[Principal], Principal]:
 Anyone = Annotated[Principal, Depends(key_of)]
 Ingest = Annotated[Principal, Depends(may("ingest"))]
 Read = Annotated[Principal, Depends(may("read"))]
+IngestOrSettle = Annotated[Principal, Depends(may("ingest", "settle"))]
 Json = Annotated[dict[str, Any], Body()]
 
 
@@ -274,7 +281,7 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         return {"record": None if again is None else again.to_dict()}
 
     @app.post("/v1/actions:finish")
-    def finish(body: Json, who: Ingest) -> dict[str, Any]:
+    def finish(body: Json, who: IngestOrSettle) -> dict[str, Any]:
         record, state, now_ms, settles_at_ms, effect_id, extra, result, by, settlement = read(
             body,
             {
@@ -289,6 +296,9 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
                 "settlement?": Settlement,
             },
         )
+        # The key of an agent ends its own writes. It does not speak for a person, and the key of a person
+        # does not speak for a tool.
+        need(who, "settle" if settlement is not None or by is ConfirmedBy.PERSON else "ingest")
         own(who, record)
         try:
             finished = actions.finish(
@@ -309,9 +319,11 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         return {"finished": finished}
 
     @app.post("/v1/actions:find")
-    def find(body: Json, who: Ingest) -> dict[str, Any]:
+    def find(body: Json, who: IngestOrSettle) -> dict[str, Any]:
         (action_key,) = read(body, {"action_key": str})
         found = actions.find(who.org_id, who.project_id, action_key)
+        if "ingest" not in who.scopes:  # the stored result is for the agent that repeats the write
+            found = [replace(record, result=None) for record in found]
         return {"records": [record.to_dict() for record in found]}
 
     # --- Runs ---

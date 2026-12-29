@@ -74,6 +74,8 @@ The store checks the project, record identity and digest on each read. A final p
 | One statement, and the wait for a lock | 5 seconds | The request fails with 503, and the Shield follows `on_shield_failure` |
 | A connection from the pool | 2 seconds | The same |
 
+The caller of `retry` and `finish` sends a record, and only its place, its state and its attempt number are used, to say which attempt is meant. What is saved is made from the stored record. So a caller cannot remove a settlement, or change the tool, the hash of the content or the times of a slot. A person's decision is stored whole or not at all: `confirmed_by: person` needs a settlement, and its `happened` must fit the state.
+
 The stored result of a write is given to a key with the scope `ingest` only, through the methods of the action store. No address for reading returns it, and an action receipt does not hold it.
 
 ## Retention (DATA-005)
@@ -100,11 +102,11 @@ When PERF-009 misses its limits, `events` is partitioned by month of the run's f
 
 - **Input:** `Authorization: Bearer <key>`. **Output:** the organization, the project and the scopes of the key, and nothing else of the request decides those.
 - A key is `pa_` and 32 random bytes. It is shown once, by `python -m plotarmor.service create-key`, and stored as its SHA-256. A plain hash is enough for a random key of this length, and it lets the service find the row with one lookup.
-- **Invalid states:** no key, an unknown one, a revoked one and an expired one get the same 401. A key without the scope of an address gets 403. A record that names another project than the key gets 403, and a record of another project is not found: 404, the same as for one that does not exist.
-- **Verify:** `python -m unittest tests.test_service_api tests.test_service_isolation`.
+- **Invalid states:** no key, an unknown one, a revoked one and an expired one get the same 401. A key without the scope of an address gets 403. `/v1/actions:finish` needs `settle` for what a person decides, and `ingest` for everything else. A record that names another project than the key gets 403, and a record of another project is not found: 404, the same as for one that does not exist.
+- **Verify:** `python -m unittest tests.test_service_api tests.test_service_actions tests.test_service_isolation`.
 
 ## Migrations (DATA-004, DATA-012)
 
 Plain SQL files in [`sql/`](../src/plotarmor/storage/sql/), numbered without a gap. Each runs in one transaction with the row that says it ran. One session migrates at a time, so two services that start together are safe. The service does not start on a database whose migration files were changed after they ran, or that a newer version has migrated.
 
-Every migration has a `.down.sql`. `migrate --to N` goes back, and **going back drops what the later migrations made, with the data in it**: back from `0001_first` drops all four base tables, and back from `0002_run_ingest` drops the ingest boundary table. [tests/test_storage_migrations.py](../tests/test_storage_migrations.py) goes back and forward again, and plants a migration that fails half way.
+Every migration has a `.down.sql`. `migrate --to N` goes back, and **going back drops what the later migrations made, with the data in it**: back from `0001_first` drops all four base tables, and back from `0002_run_ingest` drops the ingest boundary table. Back from `0003_settle_scope` deletes the keys with the scope `settle`, which the older code does not know. [tests/test_storage_migrations.py](../tests/test_storage_migrations.py) goes back and forward again, and plants a migration that fails half way.

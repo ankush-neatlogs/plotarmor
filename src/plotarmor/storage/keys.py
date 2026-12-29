@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from plotarmor.storage.database import Database
 
-SCOPES = ("ingest", "read", "assess", "admin")
+SCOPES = ("ingest", "read", "settle", "assess", "admin")
 PREFIX = "pa_"
 
 

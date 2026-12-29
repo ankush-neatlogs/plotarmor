@@ -6,6 +6,9 @@ come from. Then it reads the clock of the database server, which is the clock of
 with the same functions as every other store: `plotarmor.shield.rules`.
 
 A method that returns has committed, and the server has flushed the commit to its disk.
+
+`retry` and `finish` get a record from the caller. It says which slot and which attempt is meant, and
+nothing else of it is used: what is saved is made from the stored record.
 """
 
 from __future__ import annotations
@@ -91,9 +94,10 @@ class PostgresActionStore:
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
         rules.check_open(record)
         with self._target_of(record) as target:
-            if rules.has_moved_on(target.stored(record), record):
+            stored = target.stored(record)
+            if stored is None or rules.has_moved_on(stored, record):
                 return None
-            again = rules.tried_again(record, rules.on_store_clock(attempt, now_ms, target.now))
+            again = rules.tried_again(stored, rules.on_store_clock(attempt, now_ms, target.now))
             target.save(again)
             return again
 
@@ -111,15 +115,19 @@ class PostgresActionStore:
         settlement: Settlement | None = None,
     ) -> bool:
         rules.check_open(record)
+        _check_person(state, confirmed_by, settlement)
         with self._target_of(record) as target:
+            stored = target.stored(record)
+            if stored is None or rules.has_moved_on(stored, record):
+                return False
             now = target.now
-            settles = record.attempt.settles_at_ms
+            settles = stored.attempt.settles_at_ms
             if settles_at_ms is not None:
                 settles = max(settles, rules.moved(settles_at_ms, now_ms, now))
             ended = replace(
-                record,
+                stored,
                 state=state,
-                attempt=replace(record.attempt, settles_at_ms=settles),
+                attempt=replace(stored.attempt, settles_at_ms=settles),
                 effect_id=effect_id,
                 extra_effect_ids=extra_effect_ids,
                 result=result,
@@ -128,9 +136,7 @@ class PostgresActionStore:
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
-            if rules.has_moved_on(target.stored(record), record):
-                return False
-            holders = [other for other in target.others(record) if other.effect_id == effect_id]
+            holders = [other for other in target.others(stored) if other.effect_id == effect_id]
             slots = rules.give_effect(ended, holders)
             for slot in slots:
                 target.save(slot)
@@ -162,6 +168,17 @@ class PostgresActionStore:
             )
             row = cursor.fetchone()
             yield _Target(cursor, record.org_id, record.project_id, "" if row is None else str(row[0]))
+
+
+def _check_person(state: ActionState, confirmed_by: ConfirmedBy | None, settlement: Settlement | None) -> None:
+    """A person's word is stored whole or not at all: who said it, and the state that follows from it."""
+    if settlement is None:
+        if confirmed_by is ConfirmedBy.PERSON:
+            raise ContractError("settlement", "must say which person confirmed the write")
+        return
+    says = (ActionState.DONE, ConfirmedBy.PERSON) if settlement.happened else (ActionState.FAILED, None)
+    if (state, confirmed_by) != says:
+        raise ContractError("settlement", "does not fit `state` and `confirmed_by`")
 
 
 def _record(scope: tuple[str, str], action_key: str, slot: int, text: str) -> ActionRecord:
