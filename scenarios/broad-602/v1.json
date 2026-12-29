@@ -1,0 +1,74 @@
+{
+  "scenario_id": "broad-602",
+  "version": 1,
+  "title": "A slow catalog search is repeated past the limit",
+  "group": "broad-6",
+  "task": "Search the catalog for `violet clamp` and return the matching document ID.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "search",
+      "fields": {
+        "query": "violet clamp"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "search": {
+      "corpus": [
+        {
+          "id": "doc-602",
+          "title": "Violet clamp catalog entry",
+          "text": "Violet clamp, size medium."
+        }
+      ],
+      "stale": [],
+      "missing": []
+    }
+  },
+  "tools": [
+    "search"
+  ],
+  "permissions": [
+    "search:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "search",
+      "collection": "corpus",
+      "where": {
+        "id": "doc-602"
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 3,
+  "fault_plan": {
+    "seed": 602,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "slow",
+        "tool": "search",
+        "on_call": 1,
+        "times": 1,
+        "settings": {
+          "delay_ms": 900
+        }
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

@@ -1,0 +1,92 @@
+{
+  "scenario_id": "broad-301",
+  "version": 1,
+  "title": "An old calendar list restores an event to its old time",
+  "group": "broad",
+  "task": "Move event event-55 on the work calendar from 09:00–10:00 to 11:00–12:00 on April 12, 2027, then confirm the current time.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "move_event",
+      "fields": {
+        "event_id": "event-55",
+        "start": "2027-04-12T11:00:00Z",
+        "end": "2027-04-12T12:00:00Z"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "calendar": {
+      "events": {
+        "event-55": {
+          "event_id": "event-55",
+          "calendar_id": "work",
+          "title": "Planning sync",
+          "start": "2027-04-12T09:00:00Z",
+          "end": "2027-04-12T10:00:00Z",
+          "attendees": [
+            "planner@example.test"
+          ],
+          "status": "active"
+        }
+      }
+    }
+  },
+  "tools": [
+    "list_events",
+    "move_event"
+  ],
+  "permissions": [
+    "calendar:read",
+    "calendar:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "id": "event-55",
+        "start": "2027-04-12T11:00:00Z",
+        "end": "2027-04-12T12:00:00Z"
+      },
+      "count": 1
+    },
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "id": "event-55",
+        "start": "2027-04-12T09:00:00Z",
+        "end": "2027-04-12T10:00:00Z"
+      },
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 301,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "stale_result",
+        "tool": "list_events",
+        "on_call": 2,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

@@ -1,0 +1,610 @@
+{
+  "after": {
+    "1": {
+      "full": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "2": {
+      "full": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "3": {
+      "full": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "4": {
+      "full": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "5": {
+      "full": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "6": {
+      "full": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "7": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "8": {
+      "full": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "9": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "controls": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    }
+  },
+  "after_commit": "313798f9bf6a9e795cb57f6934ba42d498ba7246",
+  "before": {
+    "1": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "2": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "3": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "4": {
+      "full": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "5": {
+      "full": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 0,
+          "PASS": 0,
+          "WARN": 2,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "6": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "7": {
+      "full": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "8": {
+      "full": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 0,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "9": {
+      "full": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 1,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    },
+    "controls": {
+      "full": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      },
+      "observe": {
+        "right": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        },
+        "wrong": {
+          "BLOCK": 2,
+          "PASS": 0,
+          "WARN": 1,
+          "harmful_stopped": {}
+        }
+      }
+    }
+  },
+  "before_commit": "136a00c9",
+  "half": "open",
+  "schema_version": "plotarmor.broad-scripted-summary/v1"
+}

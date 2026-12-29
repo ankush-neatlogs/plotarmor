@@ -2,6 +2,8 @@
 
 <!-- numbers: summary -->
 **With PlotArmor, both models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%) and Claude 32 of 240 (13.3%) → 12 of 240 (5.0%). Both also solved a few tasks less, and that difference may be chance.**
+
+See the [Broad benchmark](broad.md) for the scripted open-half diagnostic and its limits.
 <!-- end -->
 
 All of this is development evidence on synthetic tasks with planted faults. It says nothing about production, and no release decision rests on it. No result here covers the whole product: they test the Shield, ToolCert, the verdict and Receipts one by one.

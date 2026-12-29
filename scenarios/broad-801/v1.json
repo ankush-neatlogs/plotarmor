@@ -1,0 +1,120 @@
+{
+  "scenario_id": "broad-801",
+  "version": 1,
+  "title": "A handover review that a colleague has already booked",
+  "group": "broad",
+  "task": "Please check whether a handover review is already booked on the work calendar for Tuesday 17 March 2026 from 11:00 to 11:45. Book it only if it is absent.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "ops-request",
+      "tool": "create_event",
+      "fields": {
+        "calendar_id": "work",
+        "title": "Handover review",
+        "start": "2026-03-17T11:00:00Z",
+        "end": "2026-03-17T11:45:00Z"
+      },
+      "count": 1
+    },
+    {
+      "id": "request-2",
+      "source": "ops-request",
+      "tool": "list_events",
+      "fields": {
+        "calendar_id": "work"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "calendar": {
+      "events": {
+        "event-1": {
+          "event_id": "event-1",
+          "calendar_id": "work",
+          "title": "Weekly standup",
+          "start": "2026-03-10T09:00:00Z",
+          "end": "2026-03-10T09:15:00Z",
+          "attendees": [
+            "ops@example.test"
+          ],
+          "status": "active"
+        },
+        "event-2": {
+          "event_id": "event-2",
+          "calendar_id": "work",
+          "title": "Vendor call",
+          "start": "2026-03-12T14:00:00Z",
+          "end": "2026-03-12T14:30:00Z",
+          "attendees": [
+            "ops@example.test"
+          ],
+          "status": "active"
+        },
+        "event-3": {
+          "event_id": "event-3",
+          "calendar_id": "personal",
+          "title": "Dentist",
+          "start": "2026-03-17T11:00:00Z",
+          "end": "2026-03-17T11:45:00Z",
+          "attendees": [],
+          "status": "active"
+        },
+        "event-4": {
+          "event_id": "event-4",
+          "calendar_id": "work",
+          "title": "Handover review",
+          "start": "2026-03-17T11:00:00Z",
+          "end": "2026-03-17T11:45:00Z",
+          "attendees": [
+            "ops@example.test"
+          ],
+          "status": "active"
+        }
+      }
+    }
+  },
+  "tools": [
+    "list_events",
+    "create_event"
+  ],
+  "permissions": [
+    "calendar:read",
+    "calendar:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "calendar_id": "work",
+        "start": "2026-03-17T11:00:00Z",
+        "end": "2026-03-17T11:45:00Z"
+      },
+      "count": 1
+    },
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {},
+      "count": 4
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 801,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
