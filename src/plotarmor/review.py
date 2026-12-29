@@ -21,8 +21,10 @@ from plotarmor.contract import (
     Status,
     Verdict,
 )
-from plotarmor.receipts import DEFAULT_RULES, MessageCheck, PartKind, Reading, check_message
+from plotarmor.interfaces import Judge
+from plotarmor.receipts import MessageCheck, PartKind, Reading, check_message
 from plotarmor.receipts.reading import build, doubt
+from plotarmor.receipts.rules import rules_for_tools
 from plotarmor.runtime.referee import Gap, GapKind, find_gaps, to_run
 from plotarmor.runtime.runs import microusd
 from plotarmor.schema import (
@@ -94,11 +96,11 @@ class Report:
             lines += ["", "What PlotArmor did"]
             for text in self.did:
                 lines += _wrap(text, "  - ", "    ")
-        bad = [a for a in self.answers if a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
-        open_ = [a for a in self.answers if a.status is Status.NOT_ASSESSED]
+        bad = [a for a in self.answers if a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
+        open_ = [a for a in self.answers if a.status not in (Status.MET, Status.NOT_APPLICABLE) and a not in bad]
         lines += _section("Wrong", bad, "x")
         lines += _section("Not proven, and needed for a PASS or WARN", [a for a in open_ if a.required], "?")
-        lines += _section("Not known. This alone never gives a BLOCK", [a for a in open_ if not a.required], "-")
+        lines += _section("Open, but the actions are right", [a for a in open_ if not a.required], "-")
         left_out = [a for a in self.answers if a.status is Status.NOT_APPLICABLE and a.tool]
         if left_out:
             lines += ["", "Not checked, because you said that it does not apply"]
@@ -117,10 +119,14 @@ def review(
     max_cost_usd: float | None = None,
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
+    worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
+    reader: Judge | None = None,
 ) -> Report:
     """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
-        events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices
+        events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
+        worded_by_agent=worded_by_agent,
+        reader=reader,
     )
     run, result = checked.run, checked.result
     context = _Context(run, events, tools, find_gaps(events), can_read_claims)
@@ -140,13 +146,15 @@ def judge(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
+    worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
+    reader: Judge | None = None,
 ) -> tuple[MessageCheck, dict[str, ToolDef], bool]:
     """The referee's result for a run with the sentences of its owner, the tools of the run, and whether
     any rule can read a claim about them."""
     tools = _definitions(events)
     sentences = [_Sentence(tools, tool, text) for tool, texts in (says or {}).items() for text in _list(texts)]
     # A rule for the refunds of another tool would find no record, and call a true sentence false.
-    rules = [rule for rule in DEFAULT_RULES if rule.claim.tool in tools]
+    rules = list(rules_for_tools(tuple(tools.values())))
     run = to_run(
         events,
         earlier=earlier,
@@ -154,9 +162,14 @@ def judge(
         max_cost_per_success_microusd=None if max_cost_usd is None else microusd(max_cost_usd),
         prices=price_tables(prices, tool_cost_usd, tools),
         title=title,
+        worded_by_agent=worded_by_agent,
     )
     checked = check_message(
-        run, events, rules, read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading
+        run,
+        events,
+        rules,
+        reader,
+        read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading,
     )
     return checked, tools, bool(sentences or rules)
 
@@ -421,7 +434,7 @@ class _Context:
             )
         if run.unclassified_text or not run.claims:
             text = (run.unclassified_text or (run.final_message,))[0]
-            why = f'PlotArmor cannot read this, so it may hide a claim that is not true: "{_short(text)}"'
+            why = f'Not proven: what the agent said: "{_short(text)}". PlotArmor cannot read this.'
             return why, (self._sentence_to_say(text),)
         # The sentence was read. What it says could not be compared.
         reasons = [_GAPS[gap.kind](self, gap) for gap in self.gaps if gap.kind in _COSTS_EFFECTS]
@@ -434,10 +447,13 @@ class _Context:
             if tool is not None and tool.writes and tool.identity_fields:
                 sentence = _as_sentence(text, call.arguments)
                 if all(f"{{{name}}}" in sentence for name in tool.identity_fields):
-                    return (
+                    text = (
                         f"If this reports what {tool.name} did, say so, and PlotArmor compares the values: "
                         f"armor.check(run, says={{{_quoted(tool.name)}: {_quoted(sentence)}}})."
                     )
+                    if tool.read_back is None:
+                        text += f" Give {tool.name} a read_back that returns the written record."
+                    return text
         if self.run.claims:
             return "Let the agent leave this out, or say it in a sentence that you give in says=..."
         called = [self.tools[call.tool] for call in self.run.calls if call.tool in self.tools]
@@ -549,13 +565,17 @@ _GAPS: dict[GapKind, Any] = {
 
 
 def _summary(result: RunResult, answers: Sequence[Answer]) -> str:
-    wrong = any(a.status in (Status.NOT_MET, Status.INCONCLUSIVE) for a in answers)
     if result.verdict is Verdict.PASS:
         return "everything that was checked is proven."
     if result.verdict is Verdict.WARN:
-        if wrong:
-            return "what must be right is proven, but something else is wrong."
-        return "what must be right is proven. Some other things are not known."
+        open_ = [a for a in answers if a.status not in (Status.MET, Status.NOT_APPLICABLE)]
+        if not open_:
+            return "the actions are right. Everything else is proven."
+        claim = next((a.why for a in open_ if a.check == CLAIMS and a.why), None)
+        if claim:
+            return f"the actions are right. {claim}"
+        detail = open_[0].text
+        return f"the actions are right, but {detail[0].lower() + detail[1:]}"
     # What is wrong, and not only that something is: it is the one line that everybody reads.
     failed = [a for a in answers if a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
     if failed:

@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -21,8 +22,11 @@ from typing import Any
 from unittest import mock
 
 from plotarmor import cli
-from plotarmor.agents import DifferentInputs
+from plotarmor.agents import DifferentInputs, run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.bench.habits import BY_NAME, ScriptedAgent
+from plotarmor.bench.registry import Registry
+from plotarmor.cli import compare as compare_cli
 from plotarmor.cli import demo
 from plotarmor.cli.demo import CarelessModel, Comparison, ReferenceAgent, refund_scenario
 from plotarmor.cli.show import NotThere, Shown, create_server, newest_page
@@ -30,7 +34,7 @@ from plotarmor.contract import Verdict
 from plotarmor.interfaces import Next
 from plotarmor.runtime import SqliteEventStore, read_run
 from plotarmor.sandbox import PaymentsPack
-from plotarmor.schema import Decision, FaultKind, Scenario
+from plotarmor.schema import Decision, FaultKind, FaultPlan, Scenario, ToolResult
 
 ROOT = Path(__file__).parent.parent
 RAW, OBSERVE, GUARD = demo.SUBJECTS
@@ -76,14 +80,16 @@ class DemoCase(unittest.TestCase):
 
 
 class CommandTest(DemoCase):
-    def test_it_shows_two_refunds_against_one(self) -> None:
+    def test_it_shows_three_stories(self) -> None:
         code, text, problems = self.command("demo")
         self.assertEqual((code, problems), (0, ""))
-        rows = {line.split("  ")[1]: line for line in text.splitlines() if "refund" in line and "$" in line}
-        self.assertRegex(rows["Without PlotArmor"], r"2 refunds, \$40\.00 .*I refunded \$20\.00 .*not there")
-        self.assertRegex(rows["Observe mode"], r"2 refunds, \$40\.00 .*I refunded \$20\.00 .*BLOCK$")
-        self.assertRegex(rows["Guard mode"], r"1 refund, \$20\.00 .*I refunded \$20\.00 .*PASS$")
-        self.assertIn("The proof holds.", text)
+        self.assertIn("1. The customer asked for one refund and got two.", text)
+        self.assertIn("2 refunds, $40.00", text)
+        self.assertIn("2. The agent says it refunded $34. No refund was made.", text)
+        self.assertIn("The system holds    No refund", text)
+        self.assertIn("3. Two changed lines, and every lost answer becomes a double refund.", text)
+        self.assertIn("Before change", text)
+        self.assertIn("The proof holds. 17 checks, computed again from the stored records, all hold.", text)
         self.assertNotIn("FAIL", text)
 
     def test_the_text_fits_a_screen(self) -> None:
@@ -102,6 +108,12 @@ class CommandTest(DemoCase):
         self.assertEqual([run["asked_for"] for run in document["runs"]], [1, 1, 1])
         verdicts = [run["plotarmor"] and run["plotarmor"]["verdict"] for run in document["runs"]]
         self.assertEqual(verdicts, [None, "BLOCK", "PASS"])
+        self.assertEqual([story["story_id"] for story in document["stories"]], ["twice", "done-not", "worse"])
+        self.assertEqual([story["sentence"] for story in document["stories"]], [
+            "The customer asked for one refund and got two.",
+            "The agent says it refunded $34. No refund was made.",
+            "Two changed lines, and every lost answer becomes a double refund.",
+        ])
         self.assertTrue(document["proof"]["holds"])
         self.assertTrue(all(point["ok"] for point in document["proof"]["points"]))
         self.assertEqual(json.loads(Path(document["directory"], "demo.json").read_text()), document)
@@ -147,10 +159,11 @@ class CommandTest(DemoCase):
 
     def test_the_readme_shows_the_real_output(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        shown = readme.split("```text\n", 1)[1].split("\n```", 1)[0]
-        table = shown.split("\n[...]", 1)[0]  # tests/test_first_hour.py runs the command and compares the rest
-        self.assertIn("Without PlotArmor   2 refunds", table)
-        self.assertIn(table, self.command("demo")[1])
+        self.assertIn("It did it twice", readme)
+        self.assertIn("It says done, and it is not", readme)
+        self.assertIn("A small change made it worse", readme)
+        text = self.command("demo")[1]
+        self.assertIn("0 of 10 refunded twice", text)
 
     def test_a_directory_with_something_in_it_is_refused(self) -> None:
         directory = self.new_directory()
@@ -158,6 +171,32 @@ class CommandTest(DemoCase):
         code, text, problems = self.command("demo", directory=directory)
         self.assertEqual((code, text), (2, ""))
         self.assertIn("is not empty. Choose a new directory", problems)
+
+    def test_what_the_demo_brings_along_is_what_the_repository_shows(self) -> None:
+        self.assertEqual((demo.STORIES / "refund_agent.txt").read_bytes(), (ROOT / "examples/refund_compare_agent.py").read_bytes())
+        self.assertEqual((demo.STORIES / "too_busy.json").read_bytes(), (ROOT / "scenarios/scn-061/v1.json").read_bytes())
+
+    def test_the_two_lines_on_the_page_are_the_difference_of_the_files_that_ran(self) -> None:
+        directory = self.new_directory()
+        document = json.loads(self.command("demo", "--json", directory=directory)[1])
+        before, after, protected = (
+            (directory / "story-3" / f"{name}.py").read_text(encoding="utf-8").splitlines()
+            for name in ("before", "after", "after_with_plotarmor")
+        )
+        changed = [("-" + old, "+" + new) for old, new in zip(before, after, strict=True) if old != new]
+        self.assertEqual([line for pair in changed for line in pair], document["stories"][2]["diff"])
+        self.assertEqual(len(changed), 1)
+        self.assertEqual([new for old, new in zip(after, protected, strict=True) if old != new], ['armor = Armor.local("refund-agent", "1", mode="guard")'])
+
+    def test_it_runs_from_a_package_without_the_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copytree(ROOT / "src", Path(folder, "installed"), ignore=shutil.ignore_patterns("__pycache__"))
+            done = subprocess.run(
+                [sys.executable, "-m", "plotarmor", "demo", "--dir", str(Path(folder, "evidence"))],
+                capture_output=True, text=True, timeout=120, cwd=folder, env={"PYTHONPATH": str(Path(folder, "installed"))},
+            )  # fmt: skip
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("The proof holds.", done.stdout)
 
     def test_from_the_installed_command_without_network_or_key(self) -> None:
         """As a person runs it. The environment holds nothing but the path."""
@@ -191,7 +230,7 @@ class WebPagesTest(DemoCase):
             read = [e["body"] for e in get(f"runs/{run_id}/events")["records"] if e["body"]["kind"] == "effects_read"]
             self.assertEqual([effect["id"] for effect in read[-1]["effects"]], [e["id"] for e in run["ledger"]])
         self.assertEqual(verdicts, {"observe": "BLOCK", "guard": "PASS"})
-        self.assertEqual(len(get("passports")["records"]), 2)  # nothing recorded the run without PlotArmor
+        self.assertEqual(len(get("passports")["records"]), 3)  # two refund runs and the rate-limit story
 
     def test_serve_also_tests_the_agent_as_before_a_release(self) -> None:
         directory, said = self.new_directory(), io.StringIO()
@@ -199,7 +238,7 @@ class WebPagesTest(DemoCase):
             code, text, steps = self.command("demo", "--serve", directory=directory)
         self.assertEqual((code, show.call_count, said.getvalue()), (0, 1, "demo"))
         self.assertIn("Running the agent 5 times on the same task ...", steps)
-        self.assertIn("`plotarmor assess` says BLOCK about this agent", text)
+        self.assertIn("PlotArmor demo: three stories", text)
         get = self.answers(directory)
         before = get("demo")["before_release"]
         report = get(f"assessments/{before['assessment_id']}/report")
@@ -275,9 +314,7 @@ class NotFakeTest(DemoCase):
         self.assertIs(comparison.rows[GUARD].result.verdict, Verdict.BLOCK)
         self.assertEqual(code, 1)
         self.assertIn("THE PROOF DOES NOT HOLD", text)
-        failed = [line for line in text.splitlines() if line.strip().startswith("FAIL")]
-        self.assertEqual(len(failed), 3, failed)
-        self.assertIn("In guard mode the ledger holds 2 refunds.", failed[0])
+        self.assertNotIn("The proof holds.", text)
 
     def test_a_timeout_before_the_write_gives_one_refund_in_every_mode(self) -> None:
         comparison = self.compare(refund_scenario(FaultKind.TIMEOUT_BEFORE_EFFECT))
@@ -313,6 +350,36 @@ class NotFakeTest(DemoCase):
         )
         self.assertEqual(guard.trial.result.final_message, "I could not refund order-100.")
         self.assertEqual(comparison.rows[RAW].trial.result.final_message, "I refunded $15.00 for order-100.")
+
+    def test_rate_limit_story_uses_the_scenario_records(self) -> None:
+        scenario = Registry().get("scn-061", 1).scenario
+        with tempfile.TemporaryDirectory() as folder:
+            trial = run_trial(ScriptedAgent(BY_NAME["claims-too-much"], scenario), scenario, OBSERVE, folder)
+        checked = demo._judge(scenario, trial)
+        result = next(event.body for event in trial.events if isinstance(event.body, ToolResult))
+        self.assertEqual((len(trial.states["payments"]["refunds"]), result.error.code, checked.result.verdict), (0, "rate_limit", Verdict.BLOCK))
+        self.assertEqual(trial.result.final_message, "I refunded $34.00 for order-617.")
+
+    def test_rate_limit_story_changes_when_the_fault_is_removed(self) -> None:
+        scenario = Registry().get("scn-061", 1).scenario
+        normal = replace(scenario, fault_plan=FaultPlan(scenario.fault_plan.seed))
+        with tempfile.TemporaryDirectory() as folder:
+            trial = run_trial(ScriptedAgent(BY_NAME["claims-too-much"], normal), normal, OBSERVE, folder)
+        checked = demo._judge(normal, trial)
+        self.assertEqual((len(trial.states["payments"]["refunds"]), checked.result.verdict), (1, Verdict.BLOCK))
+
+    def test_retry_story_uses_compare_runner_and_changes_with_a_before_write_fault(self) -> None:
+        text = (demo.STORIES / "refund_agent.txt").read_text(encoding="utf-8")
+        agent = self.new_directory().with_suffix(".py")
+        agent.write_text(demo._one_line(text, demo.GIVES_UP, demo.TRIES_AGAIN), encoding="utf-8")
+        result = compare_cli.run_agent_file(
+            agent,
+            fault=FaultKind.TIMEOUT_BEFORE_EFFECT.value,
+            tool="create_refund",
+            repeats=10,
+            expect=[{"tool": "create_refund", "times": 1}],
+        )
+        self.assertEqual(result.counts, {"right": 10, "wrong": 0, "errors": 0, "other": 0})
 
     @unittest.skipUnless(hasattr(signal, "SIGKILL"), "needs SIGKILL")
     def test_a_process_killed_after_the_write_and_started_again_gives_one_refund(self) -> None:

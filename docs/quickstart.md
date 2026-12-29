@@ -125,7 +125,7 @@ The same agent, and the same lost answer:
 
 ```text
 Vouchers sent: 1
-WARN: what must be right is proven. Some other things are not known.
+WARN: the actions are right. Some words or other checks are still open.
 
 What PlotArmor did
   - It answered the 2nd send_voucher call with the result of the 1st send_voucher call. The tool
@@ -155,7 +155,7 @@ Proven
   ok No call to lookup_customer and send_voucher failed without saying why.
 ```
 
-The second try got the answer of the first, so the agent goes on as if nothing had happened, and the customer has one voucher. WARN is honest here: nobody told PlotArmor what the run cost. The lines with `->` lead to a PASS.
+The second try got the answer of the first, so the agent goes on as if nothing had happened, and the customer has one voucher. WARN is honest here: the actions are right, but nobody told PlotArmor what the run cost. The lines with `->` lead to a PASS.
 
 ## 5. Now a tool of your own
 

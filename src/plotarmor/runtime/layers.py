@@ -11,8 +11,9 @@ from collections.abc import Callable
 from typing import Any
 
 from plotarmor.interfaces import Flow, Invocation, Layer, Next, WriteRefused
+from plotarmor.runtime.effects import effect_names
 from plotarmor.runtime.log import StoredRunLog
-from plotarmor.runtime.payloads import error_info, field_of, payload
+from plotarmor.runtime.payloads import error_info, field_of, is_secret, payload
 from plotarmor.schema import (
     Body,
     Decision,
@@ -83,6 +84,9 @@ def _ms_since(started: int) -> int:
 
 def _call(call: Invocation) -> ToolCall:
     tool, about = call.tool.definition, call.execute
+    effect_field = tool.effect_id_field
+    if effect_field is not None and (effect_id := call.arguments.get(effect_field)) is not None:
+        effect_names(call.context).remember(tool, effect_id)
     key = call.arguments.get(tool.key_argument) if tool.key_argument else None
     if tool.key_argument in tool.redact or isinstance(key, bool) or not isinstance(key, (str, int)):
         key = None
@@ -101,8 +105,12 @@ def _call(call: Invocation) -> ToolCall:
 def _success(call: Invocation, result: Any, ms: int) -> ToolResult:
     tool = call.tool.definition
     found = None if tool.effect_id_field is None else field_of(result, tool.effect_id_field)
+    if found is not None:
+        effect_names(call.context).remember(tool, found)
     named = isinstance(found, (str, int)) and not isinstance(found, bool) and bool(str(found).strip())
-    hidden = tool.effect_id_field in tool.redact
+    hidden = tool.effect_id_field in tool.redact or (
+        tool.effect_id_field is not None and is_secret(tool.effect_id_field, found)
+    )
     return ToolResult(
         call.call_id,
         ResultStatus.OK,
@@ -114,7 +122,8 @@ def _success(call: Invocation, result: Any, ms: int) -> ToolResult:
 
 
 def _failure(call: Invocation, error: BaseException, ms: int) -> ToolResult:
-    info = error_info(error, call.arguments, call.tool.definition)
+    tool = call.tool.definition
+    info = error_info(error, call.arguments, tool, known_values=effect_names(call.context).known(tool))
     if isinstance(error, WriteRefused) and not getattr(call.execute, "ran", False):
         status = ResultStatus.REFUSED
     elif not isinstance(error, Exception):  # a cancelled task, Ctrl-C, the end of the program

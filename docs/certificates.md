@@ -46,7 +46,7 @@ answer.certified, answer.state, answer.reason
 | `expired`, `not_yet_valid` | Outside its time: 90 days from the assessment, at most 365 |
 | `revocation_unknown` | Nobody could say whether it was revoked, or the answer is over a day old. Ask again |
 
-Everything but revocation works offline. Pass `None` for `revocations` if you could not ask. An empty `Revocations` says that you asked and there were none. An `UnverifiedCertificate` is only a file: never show it as a result.
+Everything but revocation works offline. Pass `None` for `revocations` if you cannot ask. Use `c.revocations_of(records, org_id, project_id, assessment_id, now)` for one assessment. An empty answer proves no revocation only when it names that assessment. A complete project list uses `c.Revocations(org_id, project_id, now, items, project_wide=True)`. An older answer without either scope gives `revocation_unknown`. An `UnverifiedCertificate` is only a file: never show it as a result.
 
 The signature is Ed25519 over the UTF-8 bytes of `payload`. `tests/contracts/signing.json` has cases with their answers for other languages.
 
@@ -75,7 +75,7 @@ It shows that the evidence is whole and that the verdict follows from the checks
 
 `c.resolve` finds the certificate of the running version, `drift.compare` compares, and `c.assess_production` gives the result of a window. No certificate, or one that expired, was revoked or is for another agent, means BLOCK.
 
-On one machine, `plotarmor drift DIR EVENTS` does the comparison: `DIR` is what `plotarmor assess --key FILE --dir DIR` filled, and `EVENTS` the file of `Armor(..., events=EVENTS)`. `assess` certifies for the organization `local` and the project `default`, so record production runs with the default `Armor(..., events=EVENTS)` project. Directories made before this change with project `trials` remain readable. The command changes nothing, also while the agent runs: it reads a private copy of `EVENTS`, which needs as much free space in the temporary folder. It says how many runs of the agent it left out, because they are of another project or time. It cannot see a run of which no event is left.
+On one machine, `plotarmor drift DIR EVENTS` does the comparison: `DIR` is what `plotarmor assess --key FILE --dir DIR` filled, and `EVENTS` the file of `Armor(..., events=EVENTS)`. `assess` certifies for the organization `local` and the project `default`, so record production runs with the default `Armor(..., events=EVENTS)` project. Directories made before this change with project `trials` remain readable. The command changes nothing on the side of production, also while the agent runs: it reads a private copy of `EVENTS`, which needs as much free space in the temporary folder. It stores its report in `DIR`, where `plotarmor show` finds it, and changes nothing else there. If `DIR` cannot be written, it says so and gives the same answer. It says how many runs of the agent it left out, because they are of another project or time. It cannot see a run of which no event is left.
 
 | Drift check | Compares |
 |---|---|

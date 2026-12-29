@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from .client import Message, ModelError, ModelResponse, TokenUsage, ToolCall, ToolSchema
 from .fields import arguments, count, text
-from .keys import without_key
+from .keys import contains_key_in_answer, without_key
 from .responses import MAX_ANSWER, StreamFailed, from_responses, read_stream, to_responses
 
 _DEFAULTS = {
@@ -178,14 +178,15 @@ class HttpModel:
         try:
             # A server that leaves out the id of a call gets one that no other turn has.
             spare = f"call_{len(messages)}"
-            return replace(_hide_in_response(key, understand(data, spare)), failed_attempts=failed)
+            response, found = _hide_in_response(key, understand(data, spare))
+            self.key_came_back = self.key_came_back or found
+            return replace(response, failed_attempts=failed)
         except (KeyError, IndexError, TypeError, AttributeError, ValueError):
             pass
         raise ModelError("bad_response", f"The answer of the provider does not have the form of the {self.settings.api} API.")
 
     def _look_for(self, key: str, answer: Any) -> None:
-        if without_key(key, answer)[1]:
-            self.key_came_back = True
+        self.key_came_back = self.key_came_back or contains_key_in_answer(key, answer)
 
     def _key(self) -> str:
         if not self._key_env:
@@ -290,17 +291,26 @@ def _hide(key: str, value: Any) -> Any:
     return without_key(key, value)[0]
 
 
-def _hide_in_response(key: str, response: ModelResponse) -> ModelResponse:
-    return replace(
-        response,
-        text=_hide(key, response.text),
-        tool_calls=tuple(
-            ToolCall(_hide(key, c.id), _hide(key, c.name), _hide(key, c.arguments)) for c in response.tool_calls
+def _hide_in_response(key: str, response: ModelResponse) -> tuple[ModelResponse, bool]:
+    found = False
+
+    def hide(value: Any) -> Any:
+        nonlocal found
+        value, seen = without_key(key, value)
+        found = found or seen
+        return value
+
+    return (
+        replace(
+            response,
+            text=hide(response.text),
+            tool_calls=tuple(ToolCall(hide(c.id), hide(c.name), hide(c.arguments)) for c in response.tool_calls),
+            model_id=hide(response.model_id),
+            finish_reason=hide(response.finish_reason),
+            state=hide(response.state),
+            provider=hide(response.provider),
         ),
-        model_id=_hide(key, response.model_id),
-        finish_reason=_hide(key, response.finish_reason),
-        state=_hide(key, response.state),
-        provider=_hide(key, response.provider),
+        found,
     )
 
 

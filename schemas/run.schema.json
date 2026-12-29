@@ -630,6 +630,27 @@
               "type": "null"
             }
           ]
+        },
+        "worded_by_agent": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+              },
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[A-Za-z0-9_-]+)$"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -760,6 +781,21 @@
             "type": "string",
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+              },
+              "additionalProperties": {}
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

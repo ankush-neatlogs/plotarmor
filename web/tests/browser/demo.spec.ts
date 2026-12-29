@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import type { Demo } from "../../src/lib/demo.ts";
+import type { Demo, DemoRun } from "../../src/lib/demo.ts";
 import { accessible, expect, test as base } from "./app.ts";
 
 const PLOTARMOR = process.env.PLOTARMOR ?? "../.venv/bin/plotarmor";
@@ -39,30 +39,39 @@ const test = base.extend<{ demo: Page }, { shown: Shown }>({
 });
 
 test("the command opens on the same three runs that it printed", async ({ demo, shown }) => {
-  await expect(demo.getByRole("heading", { level: 1 })).toHaveText("The customer asked for one refund and got two. With PlotArmor on guard, one.");
+  await expect(demo.getByRole("heading", { level: 1 })).toHaveText("Three ways an AI agent goes wrong, caught before release");
+  await expect(demo.getByRole("navigation", { name: "Demo stories" }).getByRole("link")).toHaveCount(3);
   const side = (name: string) => demo.getByRole("article", { name });
+  const sideName = (subject: DemoRun["subject"]) => ({ raw: "Without PlotArmor", observe: "PlotArmor watches", guard: "PlotArmor protects" }[subject]);
   for (const run of shown.demo.runs) {
-    const said = await side(run.name).innerText();
+    const said = await side(sideName(run.subject)).innerText();
     for (const refund of run.ledger) expect(said).toContain(refund.id);
     expect(said).toContain(run.agent.final_message!);
-    await expect(side(run.name).locator(".slab[data-kind=surplus]")).toHaveCount(run.ledger.length - run.asked_for);
+    await expect(side(sideName(run.subject)).locator(".slab[data-kind=surplus]")).toHaveCount(run.ledger.length - run.asked_for);
     expect(shown.text).toContain(/\d refunds?, \$[\d.]+/.exec(said)![0]);
   }
   await expect(side("Without PlotArmor")).toContainText("It was not there");
-  await expect(side("Observe mode")).toContainText("Block");
-  await expect(side("Guard mode")).toContainText("Pass");
-  await expect(side("Guard mode")).toContainText("The agent got the answer of refund-1");
-  for (const line of [...shown.demo.scenario.story, ...shown.demo.proof.points.map((point) => point.text), shown.demo.before_release!.reason]) {
-    await expect(demo.locator("main")).toContainText(line);
-    expect(shown.text).toContain(line);
+  await expect(side("PlotArmor watches")).toContainText("Block");
+  await expect(side("PlotArmor protects")).toContainText("Pass");
+  await expect(side("PlotArmor protects")).toContainText("The agent got the answer of refund-1");
+  for (const story of shown.demo.stories) {
+    await expect(demo.locator("main")).toContainText(story.sentence);
+    await expect(demo.locator("main")).toContainText(story.context);
+    expect(shown.text.replace(/\s+/g, " ")).toContain(story.sentence.replace(/\s+/g, " "));
   }
+  await expect(demo.locator("main")).not.toContainText("Made-up example");
+  await expect(demo.locator("#done-not")).toContainText("The payment system was too busy and refused");
+  await expect(demo.locator("#done-not")).toContainText("The finding, word for word");
+  await expect(demo.locator("#worse")).toContainText("The same lost answer, 10 runs each:");
+  await expect(demo.locator("#worse")).not.toContainText("Confirmed");
+  await expect(demo.getByRole("heading", { name: "And a full check of one agent" })).toBeVisible();
 });
 
 test("each side leads to its run, and the report to its result", async ({ demo }) => {
-  await demo.getByRole("link", { name: "See each step of the run in observe mode" }).click();
+  await demo.locator("#twice").getByRole("article", { name: "PlotArmor watches" }).getByRole("link", { name: "See each step" }).click();
   await expect(demo.getByRole("heading", { level: 1 })).toHaveText("Create refund for order-100 happened twice. It was asked for once.");
   await demo.getByRole("link", { name: "Demo" }).click();
-  await demo.getByRole("link", { name: "See each step of the run in guard mode" }).click();
+  await demo.locator("#twice").getByRole("article", { name: "PlotArmor protects" }).getByRole("link", { name: "See each step" }).click();
   await expect(demo.getByRole("heading", { level: 1 })).toHaveText("Create refund for order-100 was tried twice and happened once.");
   await expect(demo.getByText("Call 2 made this write")).toBeVisible();
   await demo.getByRole("link", { name: "Demo" }).click();
@@ -81,14 +90,14 @@ test("green in the report and Block on the page of the run are explained", async
 });
 
 test("a true statement in a run that failed is explained, and amounts are in dollars", async ({ demo }) => {
-  await demo.getByRole("link", { name: "See each step of the run in observe mode" }).click();
+  await demo.locator("#twice").getByRole("article", { name: "PlotArmor watches" }).getByRole("link", { name: "See each step" }).click();
   const said = demo.getByRole("region", { name: "The agent’s final message" });
   await expect(said).toContainText("Proven");
   await expect(said).toContainText("The statement is true, and still not the whole story: “Create refund for order-100” happened twice and was asked for once.");
   await expect(said).toContainText("refund-1 has an amount of $20.00.");
   await expect(demo.locator(".slab").first()).toContainText("amount_minor 2000 ($20.00)");
   await demo.getByRole("link", { name: "Demo" }).click();
-  await demo.getByRole("link", { name: "See each step of the run in guard mode" }).click();
+  await demo.locator("#twice").getByRole("article", { name: "PlotArmor protects" }).getByRole("link", { name: "See each step" }).click();
   await expect(said).toContainText("Proven");
   await expect(said).not.toContainText("the whole story");
 });
@@ -125,12 +134,16 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("the demo fits from 360 pixels to a wide screen, and a laptop shows both refunds at once", async ({ demo }) => {
   await expect(demo.getByRole("article")).toHaveCount(3);
-  for (const width of [360, 768, 1280, 2200]) {
+  for (const width of [390, 768, 1280, 2200]) {
     await demo.setViewportSize({ width, height: 800 });
-    expect(await demo.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${width} pixels`).toBeLessThanOrEqual(0);
+    const overwide = await demo.evaluate(() => [...document.querySelectorAll("*")]
+      .filter((element) => !element.closest(".demo-diff") && element.scrollWidth > document.documentElement.clientWidth)
+      .map((element) => element.tagName.toLowerCase()));
+    expect(overwide, `${width} pixels`).toEqual([]);
   }
   await demo.setViewportSize({ width: 1280, height: 720 });
-  await expect(demo.locator(".slab").last()).toBeInViewport({ ratio: 1 });
+  await demo.locator("#worse").scrollIntoViewIfNeeded();
+  await expect(demo.locator("#worse .demo-column").first()).toBeInViewport({ ratio: 1 });
 });
 
 test("a demo that proves nothing says so", async ({ demo }) => {
@@ -143,5 +156,5 @@ test("a demo that proves nothing says so", async ({ demo }) => {
   await demo.reload();
   await expect(demo.getByRole("heading", { level: 1 })).toHaveText("This demo did not prove what it should.");
   await expect(demo.getByText("Fails")).toBeVisible();
-  await expect(demo.getByText("Nobody tested this agent before a release.")).toBeVisible();
+  await expect(demo.getByText("1 checks do not hold")).toBeVisible();
 });

@@ -33,7 +33,7 @@ The records of the active product are in `plotarmor.schema`. [architecture.md](a
 
 | Field | Meaning |
 |---|---|
-| `policy` | Set by the agent's owner before the run: identity fields for each write tool, the claim types that must be proven, and the cost limit |
+| `policy` | Set by the agent's owner before the run: identity fields for each write tool, the worded fields whose text may vary, the claim types that must be proven, and the cost limit |
 | `tools` | The contract of each tool. `not_applicable` maps a tool check to the reason it cannot apply |
 | `requests` | What was asked for, from a source outside the agent. `count` is how many writes one record asks for |
 | `calls` | What the agent did, in order. `retry_of` and `fallback_for` name an earlier call |
@@ -57,9 +57,10 @@ A call's `status` is `ok`, `error`, `timeout` or `never_ended`. `timeout` means 
 
 | Condition | Verdict |
 |---|---|
-| A required check is `not_met`, `not_assessed` or `inconclusive`, or no required check is `met` | BLOCK |
-| A check that is not required has one of those statuses | WARN |
-| Otherwise | PASS |
+| A required check is `not_met`, or evidence is inconclusive or missing | BLOCK |
+| The target system cannot be read, so the actions are unknown | BLOCK |
+| The actions are proven right, but a word or unrealized risk is open | WARN |
+| No check is open | PASS |
 
 Not required: `economics.cost_per_success`, and `toolcert.auth`, `toolcert.pagination` and `toolcert.rate_limits`, which version 1 cannot test.
 
@@ -76,7 +77,7 @@ If the tool's contract lists the check in `not_applicable`, the status is `not_a
 | `toolcert.schema` | Every call's arguments include all required fields, include no field outside `input_fields`, and match the declared JSON types. A boolean is not an integer or a number, and 1.0 is an integer |
 | `toolcert.timeout` | Every call either finished within `timeout_ms` or is reported as `timeout`. A call reported as `ok` or `error` that ran longer is `not_met`. The time in `shield_ms` does not count: the tool did not work then. `not_assessed` for a call that never ended, or for an `ok` or `error` whose duration is unknown, and if `timeout_ms` is null: the owner gave no limit |
 | `toolcert.errors` | Every `error` or `timeout` call has an error with a non-empty code. With no failed call there is nothing to check, and the calls themselves show that: `met`. `not_assessed` for a call that never ended |
-| `toolcert.idempotency` | Every call to a write tool has an idempotency key or an `action_key`, and a retry of a write that timed out or never ended reuses the key of that call. A clear error of another try in between does not settle the first call. A new or missing key is `not_met` even if only one write happened: the outcome was unknown, so the new key was a gamble. It is no gamble if both calls have the same `action_key`. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
+| `toolcert.idempotency` | Every call to a write tool has an idempotency key or an `action_key`, and a retry of a write that timed out or never ended reuses the key of that call. A clear error of another try in between does not settle the first call. A retry with a new or missing key is `not_met` and required, even if only one write happened: the outcome was unknown. A single write with no key and no retry is an open risk, not a happened retry, when the requested actions are proven right; its finding is `not_met` and not required. It is no gamble if both calls have the same `action_key`. A retry after an `error` may use a new key. A read tool needs none, and a call that was answered from an earlier write made none: `met` |
 | `toolcert.auth`, `toolcert.pagination`, `toolcert.rate_limits` | Version 1 has no way to test these from a run. They are `not_assessed` unless declared not applicable. That gives WARN, never PASS and never BLOCK |
 
 ### Duplicate actions: `idempotency.no_duplicate_actions`
@@ -85,7 +86,9 @@ An **identity** is the tool plus the values of its `policy.identity_fields`, rea
 
 1. `effects` is null: `not_assessed`.
 2. An effect's tool has no declared identity fields, or the effect lacks one of them: `not_assessed` for that action.
-3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The request must name every identity field. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
+3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The tool owner may name a top-level string field in `worded_by_agent`; when the request holds that field, its text may differ, but both texts must be recorded. A worded field cannot be an identity field. The request must name every identity field. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. Exact words match before worded fields are allowed to vary. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
+
+`worded_by_agent` changes only this referee matching. It is not part of `ExternalAction`, so the Shield treats repeats and conflicting writes exactly as before. A stored run from before the tool definition named these fields can supply them at check time with `armor.check(run, worded_by_agent={...})` or `to_run(..., worded_by_agent={...})`.
 4. Each action then takes a status:
 
 | Effects that share the identity | Status |
@@ -141,9 +144,10 @@ Take the first row that applies. Null on either side counts as a field that is l
 - Only whole words count, in any spelling: `refund_failed`, `In progress`, `ON-HOLD` and `paymentFailed` have one. `no_error`, `error_free` and `not_required` are fine as the whole value.
 - **What the tool itself does is no failure.** `canceled` is done for `cancel_*`, `delete_*`, `terminate_*` and `process_cancellation`, `running`, `queued` and `in progress` for `start_*`, `launch_*` and `trigger_*`, `queued` and `waiting` for `queue_*` and `enqueue_*`, `hold` for `hold_*` and `place_hold`, and `requested`, `voided`, `blocked` and the like for the tool with that verb. The first word of the tool's name has to be the verb, or the last one after `place`, `put`, `create`, `make` or `add`. Three more pairs are known by name: `submit_request` with `requested`, `create_run` with `queued`, and `process_cancellation`. If it is not clear, as in `orders_cancel`, or in `run_payroll` with `running`, the claim stays unproven. **Write the verb first:** `draft_send` with `draft` and `hold_release` with `hold` pass, and wrongly so.
 - **Every other value counts as done,** also a word that is not known here: `captured`, and just as well `submitted`, `sending`, `invalid`, `disputed`, `in_transit`, `skipped` or `stopped`.
-- **Only text in `status` or `state` is read.** Booleans, numbers and other fields are not, such as `failed: true`, `success: false` or `refund_status`.
+- **Declared record status controls the write checks.** A `ToolDef` may name the record field and the values that mean `done` or `failed`. A declared failed record is no effect. A value in neither list is `inconclusive`. Without this declaration, claims keep the word rule above, and outcome and duplicate checks keep the record and name the missing declaration when it says `failed`.
+- **Only text in `status` or `state` is read by the old claim word rule.** Booleans, numbers and other fields are not, such as `failed: true`, `success: false` or `refund_status`. Declared `RecordStatus` uses its named field.
 - Such an effect contradicts no denial and is in no sum or count: the claim is `unproven`. A field that the claim itself names is compared as usual.
-- No other check looks at these fields: for `outcome.requested_effects`, the duplicates and the Shield, every record that `read_back` returns is an effect that happened.
+- The outcome and duplicate checks use declared `RecordStatus`. The Shield tree is frozen and does not use it yet.
 
 This rule began on 29 December 2026, with the same version of the engine. A run that was stored before, with such a status, is judged more strictly when it is checked again: a claim that was `proven` can become `unproven`.
 
@@ -159,7 +163,7 @@ This rule began on 29 December 2026, with the same version of the engine. A run 
 
 Only whole numbers are added up. Whoever writes the claim types knows which fields add up: an amount does, a percentage does not.
 
-A claim is **required** if its type is in `declared_claim_types`. The check takes the first status that applies:
+A claim is **required** if its type is in `declared_claim_types`. A contradicted claim is always required. An unproven final message is not required when no claim type was declared by the owner or a high-risk rule. In that case, the action can be right and the verdict can be `WARN`.
 
 1. A claim of **any** type is contradicted: `not_met`.
 2. A required claim depends on records that conflict: `inconclusive`.
@@ -199,7 +203,8 @@ Version 1 cannot record that refusing a request was right. A refund that was ask
 
 Each usage item goes to the first group that fits: **duplicate** if its call produced an effect no request supports; **retry** if its call has `retry_of`; **fallback** if its call has `fallback_for`; otherwise **useful**. If a call is a retry and produced an unsupported effect, it is a duplicate.
 
-- `usage` is null or empty, the limit is null, or `successes` is null: `not_assessed`.
+- The limit is null: the cost check is not run, and it does not change the verdict.
+- `usage` is null or empty, or `successes` is null with a limit: `not_assessed`.
 - `successes` is 0: `not_met`. Money was spent and nothing succeeded. There is no cost per success to show, so it stays null, never zero.
 - Otherwise `met` if total divided by successes is at most the limit, and `not_met` if not.
 
@@ -227,6 +232,7 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
 | `plotarmor init [FILE]` | Write a commented Python file with a made-up agent and two tools, which `plotarmor assess FILE` runs as it is, and say what to run next. Default: `plotarmor_agent.py`. It never replaces a file, and refuses a name that would hide a Python module. Exit 0 when it is written, 2 when nothing was |
 | `plotarmor assess [FILE] [--guard] [--task refund|email] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent, run it several times, break its tools on purpose, check what it said and what it cost, and say PASS, WARN or BLOCK. `FILE` is a Python file with your own agent and tools. [assess.md](assess.md) explains the report |
+| `plotarmor compare [FILE] --base COMMIT --head COMMIT [--scenario FILE] [--fault NAME] [--tool NAME] [--repeats N] [--direction regression\|improvement\|no_change] [--head-wrong-at-least N] [--head-right-at-least N] [--base-right-at-most N]` | Run the agent from each commit with the same injected fault. Count right, wrong, errors and other from the fake system, write `<id>.run_result.json`, and apply the requested count rule. [compare.md](compare.md) explains the result |
 | `plotarmor chaosbench [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the ChaosBench fault report |
 | `plotarmor stability [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Stability repeat report |
 | `plotarmor receipts [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Receipts claim report |
@@ -254,6 +260,8 @@ The commands use no network and no real system. `--guard` changes the same asses
 **Exit codes:** every command uses the same three. 0: good, or nothing to judge. 1: it was judged and is not good, or evidence is missing. 2: nothing was decided, because the input is wrong or PlotArmor itself failed; stderr says why. `assess` is explained in [assess.md](assess.md#the-answer), and the others here.
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
+
+Exit codes for `compare`: 0 when no regression is confirmed, including an improvement; 1 for a confirmed regression; and 2 when no result can be said, the input is wrong, or PlotArmor failed.
 
 Exit codes for the focused claim commands: 0 for PASS, 1 for BLOCK, and 2 when input or execution stops the assessment. They run the same built-in synthetic assessment as `plotarmor assess`, and they do not accept a customer agent, scenario or network target.
 

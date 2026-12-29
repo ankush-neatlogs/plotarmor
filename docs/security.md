@@ -10,9 +10,8 @@ Owner: the Security lane. Each table names who owns the code behind it.
 
 | Gap | What can happen | Card |
 |---|---|---|
-| A redacted effect id | If `effect_id_field` is also in `redact`, the id is still stored in `shield_decision` and `effects_read`. If it has the name of a secret, `tool_result.effect_id` still holds it | SEC-019 |
+| A redacted effect id in a Shield decision | `shield_decision` still stores a hidden ID in its effect lists and reason. That tree stays frozen during benchmark runs | SEC-019 |
 | The log of the Shield | It holds the text of an exception that the action store raised. The stores of PlotArmor put no values in theirs, but a store of your own may | SEC-019 |
-| An answer about the wrong assessment | `Revocations` does not say which assessment it is about. If a program asks about another one and passes the empty answer to `verify`, a revoked certificate is `valid`. The callers inside PlotArmor ask about the right one | SEC-020 |
 | Nothing is deleted | Every retention time below is a plan. Nothing enforces one, neither in a local file nor in the service | DATA-005, PASS-014, SEC-010 |
 | No audit log | Several changes leave no record of who made them | SEC-021 |
 | No command to revoke | A certificate and an API key can be revoked from Python only | SEC-022 |
@@ -49,7 +48,7 @@ A test that reproduces a gap is marked `known_gap` in [tests/test_security_polic
 |---|---|
 | Nobody could be asked about revocations, or the answer is over a day old | `revocation_unknown`. So a reader who works offline can trust a revoked certificate for up to one day, and not longer |
 | The answer is about another project | `revocation_unknown` |
-| The answer is about another assessment | Not found out: SEC-020 |
+| The answer is about another assessment, or names no scope | `revocation_unknown`. Ask with `revocations_of` for that assessment, or supply an explicit `project_wide=True` list |
 | The stored revocation is damaged, or gone from an assessment directory | `revocation_unknown`: `RevokedTest.test_a_revocation_that_cannot_be_read_does_not_make_it_valid`, `test_cli_records` |
 | Another project revokes it | Ignored |
 | The signing key leaked | `key_withdrawn`, for everything that it signed |
@@ -122,6 +121,8 @@ Raw evidence is the events: what the tools got and returned, after redaction, an
 
 The agent and the tool always get the whole value. Only the record goes without it.
 
+Hidden effect IDs become `hidden-1`, `hidden-2`, and so on, in first-appearance order within one work. Helpers in the same process share these names. Call attribution uses the real IDs before this change. The map stays in memory only. If that map is gone, a later read cannot use a hidden pre-run ID to prove which effects are old. That tool stays `not_assessed`.
+
 | What | How it is recognized | Proof |
 |---|---|---|
 | A field that the owner names in `redact` | By name, at any depth, also inside JSON text | `test_runtime_recording.RedactionTest` |
@@ -139,7 +140,7 @@ The agent and the tool always get the whole value. Only the record goes without 
 - a secret under a name such as `pin`, `cvv`, `card_number`, `otp` or `dsn`, unless its text is one of the forms above;
 - a password in a sentence or after a name in free text, such as `password=...` or `?token=...`, and `user:password@host` without `scheme://`;
 - a bearer token of fewer than 20 letters without a digit, outside a header, and a key such as `sk-...` that stands alone in a text;
-- a secret that a tool returns under another name or in its own words;
+- a secret that a tool returns under another name or in its own words, such as `card_ref abc-123 exists already` when PlotArmor has never seen `abc-123`;
 - a redacted field of a request, if another tool of the same project has the same name, was wrapped before, and does not hide that field. Give each tool a name of its own.
 
 Where values can still be, on purpose:
@@ -190,6 +191,27 @@ Rules for the owner of an agent:
 | A slot in doubt is old | It stays until a person settles it |
 | Evidence that a valid certificate cites is due | It stays until the certificate has ended |
 | Evidence was deleted | A check that needs it is `not_assessed`. It never becomes a pass |
+
+## Deletion and erasure on request (SEC-010)
+
+Today, no service address, CLI command, worker, or storage method accepts an erasure request. A service key has no delete scope. A database owner can delete rows outside the service, but the service does not record that change and the remaining evidence can become damaged. A local owner can remove files by hand, but the claims file must stay while an agent can repeat work.
+
+| Data | Stored where today | What deletion can do today |
+|---|---|---|
+| Events, action slots, passports, results and receipts | Local files or the Postgres tables in `storage/sql/` | No service operation or PlotArmor command deletes them. Manual deletion can make a check `not_assessed` or make the store damaged |
+| Signed certificates | The local assessment directory | `certificate.revoke` adds a revocation record. It does not delete the signed certificate. The service has no certificate store |
+| Audit events | No audit store exists on main | Nothing can delete an audit event today. An append-only audit store is planned |
+
+A future erasure worker is planned. It must delete only data past its retention rule, preserve a slot that is `claimed` or `uncertain`, preserve evidence cited by a valid certificate, and preserve signed certificates and append-only audit events. The owner of the service will run that worker. No service key may request it until an audited erasure address exists.
+
+Invalid states include a deleted slot that can be repeated, a deleted certificate reference, a missing cited event, and a change without an audit event. Today the code reports some missing evidence as `not_assessed` or raises `StorageError`; it does not repair these states.
+
+Verify the current boundary with:
+
+```sh
+.venv/bin/python -m unittest tests.test_security_policy tests.test_service_isolation
+rg -n '@app\.(delete|erase)|DELETE FROM|def (remove|delete|erase)' src/plotarmor/service src/plotarmor/storage
+```
 
 ## Audit events (SEC-009)
 

@@ -233,6 +233,7 @@ export type DriftReport = {
   readonly window: Window;
   readonly checks: readonly (Check)[];
   readonly run_ids: readonly (string)[];
+  readonly created_at_ms: number | null;
   readonly schema_version: "plotarmor.drift/v1";
 };
 
@@ -502,6 +503,7 @@ export type Policy = {
   readonly identity_fields: Readonly<Record<string, readonly (string)[]>>;
   readonly declared_claim_types: readonly (string)[];
   readonly max_cost_per_success_microusd: number | null;
+  readonly worded_by_agent: Readonly<Record<string, readonly (string)[]>> | null;
 };
 
 export type PriceTable = {
@@ -559,6 +561,12 @@ export type RecordRef = {
   readonly record_type: "event" | "run_result" | "action_receipt" | "claim_receipt" | "economics" | "price_table" | "tool_definition" | "scenario" | "passport" | "claim_report" | "receipt_report" | "drift";
   readonly record_id: string;
   readonly sha256: string;
+};
+
+export type RecordStatus = {
+  readonly field: string;
+  readonly done: readonly (string)[];
+  readonly failed: readonly (string)[];
 };
 
 export type Request = {
@@ -727,6 +735,7 @@ export type Tool = {
   readonly input_fields: Readonly<Record<string, "string" | "integer" | "number" | "boolean" | "object" | "array" | "null">>;
   readonly required_fields: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;
+  readonly status: Readonly<Record<string, unknown>> | null;
 };
 
 export type ToolAdded = {
@@ -756,9 +765,11 @@ export type ToolDef = {
   readonly permissions: readonly (string)[];
   readonly identity_fields: readonly (string)[];
   readonly content_fields: readonly (string)[];
+  readonly worded_by_agent: readonly (string)[];
   readonly idempotency: "none" | "key" | "natural" | "unknown";
   readonly key_argument: string | null;
   readonly effect_id_field: string | null;
+  readonly status: RecordStatus | null;
   readonly read_back: ReadBack | null;
   readonly errors: Readonly<Record<string, "no_effect" | "unknown">>;
   readonly on_shield_failure: "refuse" | "allow";

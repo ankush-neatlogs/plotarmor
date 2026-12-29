@@ -722,6 +722,33 @@
         "settle_ms"
       ]
     },
+    "RecordStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "done": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "field",
+        "done",
+        "failed"
+      ]
+    },
     "Request": {
       "type": "object",
       "additionalProperties": false,
@@ -1241,6 +1268,13 @@
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
+        "worded_by_agent": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
         "idempotency": {
           "enum": [
             "none",
@@ -1265,6 +1299,16 @@
             {
               "type": "string",
               "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordStatus"
             },
             {
               "type": "null"
