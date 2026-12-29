@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import inspect
 import json
 import os
 import re
@@ -42,6 +43,7 @@ from measurements.acid_bench import relay
 from measurements.full_product.upstream import ScriptedProvider
 from measurements.responses_bridge import CapReached, Ledger, bind_run, budget_object
 from plotarmor.bench import habits, metrics, report
+from plotarmor.bench.environment import World
 from plotarmor.bench.registry import ROOT as SCENARIOS
 from plotarmor.bench.registry import Registry, RegistryError
 from plotarmor.schema import ModelPrice, PriceTable
@@ -136,6 +138,11 @@ def start(args: argparse.Namespace) -> int:
     entries = Registry(scenarios).suite(plan["suite"])
     if not entries:
         raise Refused(f"The suite {plan['suite']} has no scenario.")
+    if bare := _without_a_text(entries):
+        raise Refused(
+            f"A model would see {len(bare)} tools with their name as their only description, such as {bare[0]}, "
+            "and would have to guess what they do. Nothing was sent."
+        )
     if spec["route"] == "openrouter":
         try:
             address, asked = relay.OPENROUTER, {"model": spec["model"], **spec["fixed"]}
@@ -167,7 +174,8 @@ def start(args: argparse.Namespace) -> int:
     (out / "prices.json").write_text(json.dumps(prices.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     command = [sys.executable, "-m", "plotarmor", "bench", "run", "--suite", plan["suite"], "--scenarios", str(scenarios)]
     command += ["--subjects", ",".join(plan["subjects"]), "--repeats", str(mine["repeats"]), "--jobs", str(mine["jobs"])]
-    command += ["--deadline-s", str(plan["deadline_s"]), "--model-timeout-s", str(plan["model_timeout_s"])]
+    wait = str(plan["model_timeout_s"])
+    command += ["--deadline-s", str(plan["deadline_s"]), "--timeout-s", wait, "--total-timeout-s", wait, "--retries", "1"]
     command += ["--model", spec["model"], "--model-api", "openai", "--key-env", WORD, "--prices", str(out / "prices.json")]
     command += ["--max-output-tokens", str(spec["max_output"]), "--cap-usd", f"{room:.6f}", "--out", str(out / "bench")]
     command += ["--rehearsal"] if rehearsal else []
@@ -423,6 +431,18 @@ def _text(found: Mapping[str, Any]) -> str:
 
 
 # --- Parts -----------------------------------------------------------------------------------------
+
+
+def _without_a_text(entries: Sequence[Any]) -> list[str]:
+    """The tools that an agent would get without a text of their own, as the benchmark hands them out."""
+    bare = []
+    for entry in entries:
+        tools = World(entry.scenario).tools()
+        for name in entry.scenario.tools:
+            text = inspect.getdoc(tools[name][1].function)
+            if not text or text.strip() == name:
+                bare.append(f"{name} in {entry.key}")
+    return bare
 
 
 def _models() -> dict[str, Any]:

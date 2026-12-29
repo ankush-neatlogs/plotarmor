@@ -37,7 +37,7 @@ class StoryTest(unittest.TestCase):
         self.assertEqual((run.stopped, run.text), ("answered", "Done. I refunded order-100 in full."))
         # The model saw an ordinary error, and nothing told it that the money was gone.
         failed = [m for m in run.messages if m.get("is_error")]
-        self.assertEqual([m["content"] for m in failed], ["Error: TimeoutError: the payment system did not answer in time"])
+        self.assertEqual([m["content"] for m in failed], ["Error: the payment system did not answer in time."])
 
     def test_without_a_fault_there_is_one_refund(self) -> None:
         shop = Shop()
@@ -94,7 +94,7 @@ class LoopTest(unittest.TestCase):
         run = self.run_agent(act, calls(ToolCall("a", "act", {"n": 1}), ToolCall("b", "act", {"n": 2})), ModelResponse("ok"))
         self.assertEqual(
             [(m["tool_call_id"], m["content"]) for m in run.messages if m["role"] == "tool"],
-            [("a", "Error: RuntimeError: one failed"), ("b", "2 for caller")],
+            [("a", "Error: one failed."), ("b", "2 for caller")],
         )
 
     def test_the_step_limit_ends_the_run_without_an_answer(self) -> None:
@@ -111,7 +111,7 @@ class LoopTest(unittest.TestCase):
     def test_calls_that_cannot_work_go_back_to_the_model(self) -> None:
         cases = [
             (ToolCall("a", "act", '{"n": '), "Error: the arguments are not a JSON object."),
-            (ToolCall("a", "act", {"m": 1}), "Error: TypeError: .*unexpected keyword argument 'm'"),
+            (ToolCall("a", "act", {"m": 1}), "Error: .*unexpected keyword argument 'm'\\."),
             (ToolCall("a", "other", {}), "Error: there is no tool 'other'. Tools: act."),
         ]
         for call, expected in cases:

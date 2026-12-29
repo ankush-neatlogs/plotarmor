@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,6 +23,7 @@ from plotarmor.bench import report
 from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, ScriptedAgent
 from plotarmor.bench.registry import Registry
 from plotarmor.bench.trial import run_one
+from tests.test_bench_fairness import HINT
 from tests.test_bench_run import bench, small_registry
 
 SUBJECTS = ["raw", "observe", "guard", "full"]
@@ -128,6 +130,14 @@ class ARehearsal(Case):
         self.assertFalse([text for text in sent if str(self.root) in text or "support-agent/r1" in text or "trials/" in text])
         first = [text for (_, body), text in zip(self.bodies, sent) if len(body["messages"]) == 2]
         self.assertEqual((len(first), len(set(first))), (8, 1))
+        # In every request each tool has a text of its own, which hints at no fault and not at PlotArmor.
+        for _, body in self.bodies:
+            self.assertEqual([tool["function"]["name"] for tool in body["tools"]], ["get_order", "list_refunds", "create_refund"])
+            for tool in body["tools"]:
+                name, told = tool["function"]["name"], tool["function"]["description"]
+                self.assertGreater(len(told), len(name) + 10, (name, told))
+                self.assertIsNone(HINT.search(told), (name, told))
+            self.assertIsNone(HINT.search(body["messages"][0]["content"]), "the prompt")
         # Over the provider the trials end as they do with the scripted agent in this process.
         records = {(record["scenario"], record["subject"]): record for record in report.read_records(out / "bench")}
         self.assertEqual(set(records), set(expected))
@@ -233,6 +243,13 @@ class StartingARun(Case):
             patch.object(command, "SCENARIOS", self.scenarios),
             patch.dict(os.environ, {"OPENAI_API_KEY": key}),
         ):
+            # Not before the scenarios, the prompt, the tools and the graders are fixed.
+            code, _, errors = self.real("astra", "--base-url", gateway.url)
+            self.assertEqual((code, gateway.requests), (2, 0))
+            self.assertIn("Nothing is fixed for the suite small. Run: plotarmor bench freeze --suite small Nothing was sent.", errors)
+            shutil.rmtree(self.root / "run")
+            (self.root / "ledger.jsonl").unlink()
+            self.assertEqual(bench("freeze", "--suite", "small", "--scenarios", str(self.scenarios))[0], 0)
             code, text, errors = self.real("astra", "--base-url", gateway.url)
             self.assertEqual(os.environ["OPENAI_API_KEY"], key)
         self.assertEqual((code, errors), (0, ""))
@@ -257,6 +274,21 @@ class StartingARun(Case):
         for file in [self.root / "ledger.jsonl", *(path for path in (self.root / "run").rglob("*") if path.is_file())]:
             self.assertNotIn(key.encode(), file.read_bytes(), file)
         self.assertNotIn(key, text)
+
+    def test_no_run_starts_if_a_tool_has_only_its_name_as_its_description(self) -> None:
+        # As it was before BENCH-035: the wrap that keeps a tool off the network dropped its text.
+        def bare(self: Any, function: Any) -> Any:
+            return lambda *given, **named: function(*given, **named)
+
+        with patch("plotarmor.bench.environment._Sealed._seal", bare):
+            code, _, errors = self.rehearse("deepseek-1214", "run")
+            with patch.object(command, "_commit", return_value=PIN), patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}):
+                paid = self.real("deepseek-1214")
+        for found, said in ((code, errors), (paid[0], paid[2])):
+            self.assertEqual(found, 2)
+            self.assertIn("with their name as their only description, such as get_order in", said)
+            self.assertIn("Nothing was sent.", said)
+        self.assertFalse(self.providers or (self.root / "run").exists())
 
     def test_a_model_that_is_not_on_the_openrouter_list_does_not_start(self) -> None:
         models = command._models()

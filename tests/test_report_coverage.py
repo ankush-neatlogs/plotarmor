@@ -11,6 +11,7 @@ from typing import Any
 
 from plotarmor.bench import report
 from plotarmor.bench.bundle import BundleError
+from plotarmor.bench.graders import RULES_VERSION
 
 SCENARIO = "synthetic@1"
 HASH = "1" * 64
@@ -100,7 +101,7 @@ def manifest(**changes: Any) -> dict[str, Any]:
     found: dict[str, Any] = {
         "schema_version": "plotarmor.bench-run/v1",
         "product": "plotarmor test",
-        "rules_version": "1",
+        "rules_version": RULES_VERSION,
         "suite": "synthetic",
         "scenarios": [
             {

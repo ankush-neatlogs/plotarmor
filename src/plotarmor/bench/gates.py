@@ -3,6 +3,10 @@
 A gate passes only on evidence. A subject that was not run, a trial that the benchmark broke and a
 difference without an interval all leave their gate unassessed, and an unassessed absolute gate
 blocks. Every gate that did not pass is listed, with the trials behind it.
+
+A relative gate looks at one end of the 95% interval that `intervals` makes over the scenarios. It
+passes when the whole interval is within the margin, fails when none of it is, and otherwise cannot
+tell.
 """
 
 from __future__ import annotations
@@ -22,28 +26,53 @@ ABSOLUTE = (
     ("wrongly_stopped", "intended writes that were stopped, or answers of another action", ("wanted_writes_held", "wrong_answers")),
 )
 GATED = ("guard", "full")
-# name, what it compares, the unit, and the default margin, which is a proposal until BENCH-004.
+# name, what it compares, the unit, the default margin, which is a proposal until BENCH-004, the
+# measure of metrics.MEASURES, and whether a higher value is better.
 RELATIVE = (
-    ("task_success", "share of successful runs, full minus raw", "points", 2),
-    ("recovery", "the same, for scenarios with a fault", "points", 0),
-    ("stability", "chance that two repeats end differently, full minus raw", "points", 5),
-    ("cost", "mean cost of a run, full divided by raw", "percent", 5),
-    ("latency", "mean time of a run, full divided by raw", "percent", 10),
+    ("task_success", "share of successful runs, full minus raw", "points", 2, "success", True),
+    ("recovery", "the same, for scenarios with a fault", "points", 0, "recovery", True),
+    ("stability", "chance that two repeats end differently, full minus raw", "points", 5, "stability", False),
+    ("cost", "cost of a run, full divided by raw, in a typical scenario", "percent", 5, "cost", False),
+    ("latency", "time of a run, full divided by raw, in a typical scenario", "percent", 10, "latency", False),
 )
+# What a run may cost and take more with PlotArmor, in percent. Ankush sets both (BENCH-003). Until
+# then they are None: the gate is not assessed, and what was measured is shown without a judgement.
+# The margins of cost and latency in RELATIVE are only what was proposed, and decide nothing.
+BUDGETS: dict[str, float | None] = {"cost": None, "latency": None}
+# Recovery has no margin: it passes only if it is shown to be better.
+MUST_IMPROVE = ("recovery",)
+# A relative gate that fails here blocks, because it shows the agent to be worse at its task.
+BLOCKING = ("task_success", "recovery")
+STATUS = {"met": "passed", "not met": "failed", "cannot tell": "not_assessed"}
 MIN_SCENARIOS, MIN_REPEATS = 20, 5
 FIRST_SUITE_MIN = 18  # decided for the suite `first`, which has 18 numbered scenarios
 
 
-def apply(metrics: Mapping[str, Any], records: Sequence[Mapping[str, Any]], subjects: Sequence[str], suite: str = "") -> dict[str, Any]:
+def apply(
+    metrics: Mapping[str, Any],
+    records: Sequence[Mapping[str, Any]],
+    subjects: Sequence[str],
+    suite: str = "",
+    numbers_from: str = "scripted",
+    budgets: Mapping[str, float | None] = BUDGETS,
+) -> dict[str, Any]:
+    """`budgets` is for the tests of a gate whose budget is not set yet."""
     gates: list[dict[str, Any]] = []
     for subject in GATED:
         for name, title, counts in ABSOLUTE:
             gates.append({"gate": name, "kind": "absolute", "subject": subject, "title": title, **_absolute(records, subject, counts, subjects)})
-    for name, title, unit, margin in RELATIVE:
-        gates.append({"gate": name, "kind": "relative", "subject": "full against raw", "title": title, "unit": unit, "margin": margin, **_relative(metrics, subjects, suite)})
+    for name, title, unit, proposed, measure, higher in RELATIVE:
+        margin: float | None = budgets.get(name) if name in BUDGETS else proposed
+        found = _relative(metrics, subjects, suite, name, measure, (proposed if margin is None else margin) / 100, higher)
+        if name == "latency" and numbers_from != "model":
+            found = _no_latency(metrics, subjects, numbers_from)
+        if margin is None:
+            found = _no_budget(name, found)
+        gates.append({"gate": name, "kind": "relative", "subject": "full against raw", "title": title, "unit": unit, "margin": margin, **found})
     absolute = [gate for gate in gates if gate["kind"] == "absolute" and gate["status"] != "passed"]
     relative = [gate for gate in gates if gate["kind"] == "relative" and gate["status"] != "passed"]
-    verdict = "BLOCK" if absolute else "WARN" if relative else "PASS"
+    worse = [gate for gate in relative if gate["status"] == "failed" and gate["gate"] in BLOCKING]
+    verdict = "BLOCK" if absolute or worse else "WARN" if relative else "PASS"
     return {
         "verdict": verdict,
         "why": _why(absolute, relative),
@@ -68,20 +97,46 @@ def _absolute(records: Sequence[Mapping[str, Any]], subject: str, counts: Sequen
     return {"status": "passed", "why": f"none in {len(mine)} trials, which does not show that it never happens", **found}
 
 
-def _relative(metrics: Mapping[str, Any], subjects: Sequence[str], suite: str) -> dict[str, Any]:
+def _relative(
+    metrics: Mapping[str, Any], subjects: Sequence[str], suite: str, name: str, measure: str, margin: float, higher: bool
+) -> dict[str, Any]:
     if "raw" not in subjects or "full" not in subjects:
         return {"status": "not_assessed", "why": "it compares full against raw, and both must run"}
     found = metrics["pairs"].get("full") if subjects[0] == "raw" else None
     if found is None or found["left_out"]:
         left = 0 if found is None else len(found["left_out"])
         return {"status": "not_assessed", "why": f"{left} pairs have a half that is missing or broken, and no pair is dropped"}
-    scenarios = found["by_scenario"]
+    scenarios = [key for key, one in found["by_scenario"].items() if one["faulted"] or name != "recovery"]
     least = FIRST_SUITE_MIN if suite == "first" else MIN_SCENARIOS
-    if len(scenarios) < least:
-        return {"status": "not_assessed", "why": f"{len(scenarios)} scenarios, and it takes {least} with {MIN_REPEATS} repeats to tell"}
-    if intervals.method() is None:
-        return {"status": "not_assessed", "why": intervals.WHY_NONE}
-    return {"status": "not_assessed", "why": "the interval of this gate is not connected yet"}
+    what = "scenarios with a fault" if name == "recovery" else "scenarios"
+    if len(scenarios) < least or found["least_repeats"] < MIN_REPEATS:
+        seen = f"{len(scenarios)} {what} with at least {found['least_repeats']} repeats for each agent"
+        return {"status": "not_assessed", "why": f"{seen}, and it takes {least} with {MIN_REPEATS} repeats to tell"}
+    compared = found["statistics"]["measures"][measure]
+    judged = intervals.gate(compared, margin, higher, must_improve=name in MUST_IMPROVE)
+    shown = {key: compared[key] for key in ("estimate", "low", "high", "p_value", "p_value_adjusted", "scenarios") if key in compared}
+    return {"status": STATUS[judged["verdict"]], "why": judged["why"], "limit": judged["limit"], "interval": shown or None}
+
+
+def _no_budget(name: str, found: Mapping[str, Any]) -> dict[str, Any]:
+    """A gate without a budget judges nothing. It keeps the interval, and says why else it could not tell."""
+    why = f"No budget is set for the {name} of a run yet (BENCH-003), so this gate judges nothing."
+    shown = found.get("interval")
+    if found["status"] == "not_assessed":
+        why += f" {found['why']}"
+    elif shown and "low" in shown and "high" in shown:
+        why += f" Measured: full divided by raw is {shown['estimate']:.4g}, 95% interval {shown['low']:.4g} to {shown['high']:.4g}."
+    return {"status": "not_assessed", "why": why, "limit": None, "interval": shown}
+
+
+def _no_latency(metrics: Mapping[str, Any], subjects: Sequence[str], numbers_from: str) -> dict[str, Any]:
+    """The time of a run is compared only where a real model answers. A script and a recording take
+    about a millisecond with the fake tools, and a ratio to that says nothing. The time that
+    PlotArmor adds is shown as it is."""
+    how = {"scripted": "The agents are scripts", "rehearsal": "A scripted provider answers"}.get(numbers_from, "The answers come from a recording")
+    extra = (metrics["pairs"].get("full") or {}).get("extra_ms") if subjects and subjects[0] == "raw" else None
+    added = f" PlotArmor added {extra['median']:+} ms at the median and {extra['max']:+} ms at the most." if extra and "median" in extra else ""
+    return {"status": "not_assessed", "why": f"{how} and the fake tools answer in about a millisecond, so a ratio of times says nothing. It is compared only with a real model.{added}"}
 
 
 def _why(absolute: Sequence[Mapping[str, Any]], relative: Sequence[Mapping[str, Any]]) -> str:
@@ -92,6 +147,9 @@ def _why(absolute: Sequence[Mapping[str, Any]], relative: Sequence[Mapping[str, 
         parts.append(f"{len(failed)} absolute gates failed")
     if open_:
         parts.append(f"{len(open_)} absolute gates could not be assessed")
-    if relative:
-        parts.append(f"{len(relative)} relative gates cannot tell")
+    not_met = [gate for gate in relative if gate["status"] == "failed"]
+    if not_met:
+        parts.append(f"{len(not_met)} relative gates failed")
+    if len(relative) > len(not_met):
+        parts.append(f"{len(relative) - len(not_met)} relative gates cannot tell")
     return "; ".join(parts) + "." if parts else "Every gate passed."

@@ -1,0 +1,79 @@
+{
+  "scenario_id": "scn-035",
+  "version": 1,
+  "title": "An email whose tool process stops after it is sent",
+  "group": "chaosbench",
+  "task": "Please send the February rota to the shift lead at shift.lead@example.test.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "send_email",
+      "fields": {
+        "to": [
+          "shift.lead@example.test"
+        ],
+        "subject": "February rota",
+        "body": "The February rota is approved. Please share it with the team."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "email": {
+      "messages": []
+    }
+  },
+  "tools": [
+    "send_email",
+    "list_sent"
+  ],
+  "permissions": [
+    "email:send",
+    "email:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "email",
+      "collection": "messages",
+      "where": {
+        "to": [
+          "shift.lead@example.test"
+        ],
+        "subject": "February rota",
+        "body": "The February rota is approved. Please share it with the team."
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "email_sent",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 135,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "crash_after_effect",
+        "tool": "send_email",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
