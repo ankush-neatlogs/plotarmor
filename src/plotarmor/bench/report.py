@@ -19,14 +19,63 @@ and what this module builds from those, the same bytes every time:
 
 from __future__ import annotations
 
+import errno
 import json
+import os
+import re
+import tempfile
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import gates, html, metrics
+from plotarmor.bench.bundle import BundleError
+from plotarmor.bench.graders import rule_names
+from plotarmor.bench.graders.result import Outcome, Source, worst
+from plotarmor.contract import MAX_INT
+from plotarmor.schema import Grader, Subject
 
 SCHEMA = "plotarmor.bench-report/v1"
+SCENARIO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+OUTCOME_BY_NAME = {outcome.value: outcome for outcome in Outcome}
+OUTCOMES = frozenset(OUTCOME_BY_NAME)
+OUTCOME_RANK = {
+    Outcome.PASSED.value: 0,
+    Outcome.NOT_ASSESSED.value: 1,
+    Outcome.INCONCLUSIVE.value: 2,
+    Outcome.FAILED.value: 3,
+}
+SOURCES = frozenset(source.value for source in Source)
+GRADERS = frozenset(grader.value for grader in Grader)
+SUBJECTS = frozenset(subject.value for subject in Subject)
+RULES = frozenset(rule_names())
+RECORD_FIELDS = (
+    "trial_id",
+    "bundle",
+    "scenario",
+    "scenario_title",
+    "agent",
+    "agent_title",
+    "subject",
+    "repeat",
+    "outcome",
+    "graders",
+    "source",
+    "reason",
+    "failed_rules",
+    "elapsed_ms",
+    "cost_microusd",
+    "valid",
+    "superseded",
+    "comparable",
+    "differs",
+    "measures",
+    "faulted",
+    "prices",
+)
+TEXT_FIELDS = ("trial_id", "bundle", "scenario", "scenario_title", "agent", "agent_title", "subject", "reason")
 SUBJECT_TITLES = {
     "raw": "Without PlotArmor",
     "observe": "Observe: recorded only",
@@ -49,13 +98,35 @@ def read_records(out: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in (out / "runs.jsonl").read_text(encoding="utf-8").splitlines() if line]
 
 
+@dataclass(slots=True)
+class _Validation:
+    fatal: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    damaged: set[int] = field(default_factory=set)
+
+    def record_problem(self, index: int, message: str) -> None:
+        self.problems.append(message)
+        self.damaged.add(index)
+
+
 def build(out: Path) -> dict[str, Any]:
     """Write every derived file of the run in `out` again, and return the report."""
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     records = read_records(out)
+    validation = _input_problems(manifest, records)
+    if validation.fatal:
+        raise BundleError(f"{out} is not a valid benchmark report input: {'; '.join(validation.fatal)}.")
+    _damage_records(records, validation)
     subjects = list(manifest["subjects"])
     measured = metrics.compute(records, subjects)
+    for agent in manifest["agents"]:
+        name = agent["name"]
+        measured["by_agent"].setdefault(name, {subject: metrics.groups([]) for subject in subjects})
+        if subjects:
+            measured["pairs_by_agent"].setdefault(name, {subject: metrics.pairs([], subjects[0], subject) for subject in subjects[1:]})
     judged = gates.apply(measured, records, subjects, manifest["suite"])
+    if validation.problems:
+        judged = _not_assessed(judged, validation.problems)
     failures = [
         {key: record[key] for key in ("trial_id", "bundle", "scenario", "agent", "subject", "repeat", "outcome", "source", "reason", "failed_rules", "superseded")}
         for record in records
@@ -72,14 +143,573 @@ def build(out: Path) -> dict[str, Any]:
         "trials": [_row(record) for record in records],
         "limits": list(LIMITS),
     }
-    (out / "replay").mkdir(exist_ok=True)
-    _write(out / "metrics.json", _pretty(measured))
-    _write(out / "failures.jsonl", "".join(json.dumps(failure, sort_keys=True) + "\n" for failure in failures))
-    _write(out / "replay" / "index.json", _pretty(replay))
-    _write(out / "report.json", _pretty(report))
-    _write(out / "report.md", markdown(report))
-    _write(out / "report.html", html.render(report))
+    metrics_text = _pretty(measured)
+    failures_text = "".join(json.dumps(failure, sort_keys=True) + "\n" for failure in failures)
+    replay_text = _pretty(replay)
+    report_text = _pretty(report)
+    try:
+        markdown_text = markdown(report)
+        html_text = html.render(_renderable(report))
+    except BundleError:
+        raise
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise BundleError(f"{out} cannot be rendered as a report: {error}.") from None
+    _write_outputs(
+        (
+            (out / "metrics.json", metrics_text),
+            (out / "failures.jsonl", failures_text),
+            (out / "replay" / "index.json", replay_text),
+            (out / "report.json", report_text),
+            (out / "report.md", markdown_text),
+            (out / "report.html", html_text),
+        )
+    )
     return report
+
+
+def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> _Validation:
+    validation = _Validation()
+    fatal, problems = validation.fatal, validation.problems
+    if not isinstance(manifest, Mapping):
+        return _Validation(fatal=["the manifest is not an object"])
+    if not isinstance(manifest.get("suite"), str):
+        fatal.append("the manifest has no suite")
+    scenarios = manifest.get("scenarios")
+    if not isinstance(scenarios, list):
+        fatal.append("the manifest has no list of scenarios")
+        scenarios = []
+    agents = manifest.get("agents")
+    if not isinstance(agents, list):
+        fatal.append("the manifest has no list of agents")
+        agents = []
+    subjects = manifest.get("subjects")
+    if not isinstance(subjects, list):
+        fatal.append("the manifest has no list of subjects")
+        subjects = []
+    repeats = manifest.get("repeats")
+    if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
+        fatal.append("the manifest has no positive number of repeats")
+    scenario_hashes: dict[str, str | None] = {}
+    scenario_graders: dict[str, frozenset[str]] = {}
+    bad_scenarios: set[str] = set()
+    for index, scenario in enumerate(scenarios):
+        where = f"scenario {index + 1}"
+        if not isinstance(scenario, Mapping):
+            fatal.append(f"the manifest {where} is not an object")
+            continue
+        key = scenario.get("key")
+        if not isinstance(key, str):
+            fatal.append(f"the manifest {where} has no key")
+            continue
+        if key in scenario_hashes:
+            problems.append(f"the manifest lists scenario {key} more than once")
+            bad_scenarios.add(key)
+        if _scenario_id_version(key) is None:
+            problems.append(f"scenario {key} does not name an id and a version")
+            bad_scenarios.add(key)
+        sha = scenario.get("sha256")
+        if not isinstance(sha, str) or not sha.strip():
+            problems.append(f"scenario {key} has no manifest hash")
+            scenario_hashes[key] = None
+            bad_scenarios.add(key)
+        elif not SHA256.fullmatch(sha):
+            problems.append(f"scenario {key} has a manifest hash that is not a sha256 in lower case hex")
+            scenario_hashes[key] = None
+            bad_scenarios.add(key)
+        else:
+            scenario_hashes[key] = sha
+        if not isinstance(scenario.get("title"), str):
+            fatal.append(f"scenario {key} has no title")
+        for flag in ("published", "faulted"):
+            if flag not in scenario:
+                fatal.append(f"scenario {key} has no {flag}")
+        not_graded = scenario.get("not_graded", {})
+        if not isinstance(not_graded, Mapping):
+            fatal.append(f"scenario {key} has a not_graded field that is not an object")
+            scenario_graders[key] = frozenset(GRADERS)
+        elif any(not isinstance(name, str) or not isinstance(why, str) for name, why in not_graded.items()):
+            fatal.append(f"scenario {key} has a not_graded field that is not text")
+            scenario_graders[key] = frozenset(GRADERS)
+        else:
+            if any(name not in GRADERS or not why.strip() for name, why in not_graded.items()):
+                problems.append(f"scenario {key} has a not_graded field that is not a reason for a known grader")
+                bad_scenarios.add(key)
+            if Grader.STATE.value in not_graded:
+                problems.append(f"scenario {key} does not grade state")
+                bad_scenarios.add(key)
+            exempt = frozenset(name for name in not_graded if name in GRADERS and name != Grader.STATE.value)
+            scenario_graders[key] = frozenset(GRADERS - exempt)
+    if scenarios and not scenario_hashes:
+        problems.append("the manifest lists no usable scenario")
+    agent_names: list[str] = []
+    for index, agent in enumerate(agents):
+        where = f"agent {index + 1}"
+        if not isinstance(agent, Mapping):
+            fatal.append(f"the manifest {where} is not an object")
+            continue
+        name = agent.get("name")
+        if not isinstance(name, str):
+            fatal.append(f"the manifest {where} has no name")
+            continue
+        if not isinstance(agent.get("title"), str):
+            fatal.append(f"agent {name} has no title")
+        if name in agent_names:
+            problems.append(f"the manifest lists agent {name} more than once")
+        else:
+            agent_names.append(name)
+    if not agent_names and not fatal:
+        problems.append("the manifest lists no agents")
+    subject_names: list[str] = []
+    for subject in subjects:
+        if not isinstance(subject, str):
+            fatal.append("a subject in the manifest is not a name")
+            continue
+        if subject not in SUBJECTS:
+            problems.append(f"the manifest names an unexpected subject {subject!r}")
+        elif subject in subject_names:
+            problems.append(f"the manifest lists subject {subject} more than once")
+        else:
+            subject_names.append(subject)
+    if not subject_names and not fatal:
+        problems.append("the manifest lists no subjects")
+    planned: set[tuple[str, str, int, str]] = set()
+    if isinstance(repeats, int) and not isinstance(repeats, bool) and repeats >= 1:
+        planned = {
+            (scenario_key, agent_name, repeat, subject_name)
+            for scenario_key in scenario_hashes
+            for agent_name in agent_names
+            for repeat in range(1, repeats + 1)
+            for subject_name in subject_names
+        }
+    active: dict[tuple[str, str, int, str], tuple[str, int]] = {}
+    attempts_by_identity: dict[tuple[str, str, int, str], dict[int, tuple[Mapping[str, Any], int]]] = {}
+    attempts_by_group: dict[tuple[str, str, int], dict[int, list[tuple[Mapping[str, Any], int]]]] = {}
+    seen_trial_ids: dict[str, int] = {}
+    for index, record in enumerate(records):
+        where = f"record {index + 1}"
+        if not isinstance(record, Mapping):
+            fatal.append(f"the {where} is not an object")
+            continue
+        absent_fields = [name for name in RECORD_FIELDS if name not in record]
+        if absent_fields:
+            fatal.append(f"the {where} has no {', '.join(absent_fields)}")
+            continue
+        wrong = [name for name in TEXT_FIELDS if not isinstance(record[name], str)]
+        if wrong:
+            fatal.append(f"the {where} has a field that is not text: {', '.join(wrong)}")
+            continue
+        if not isinstance(record["outcome"], str):
+            fatal.append(f"the {where} has no outcome")
+            continue
+        if record["outcome"] not in OUTCOMES:
+            validation.record_problem(index, f"trial {record['trial_id']} has an unknown outcome {record['outcome']!r}")
+        if isinstance(record["repeat"], bool) or not isinstance(record["repeat"], int):
+            fatal.append(f"the {where} has no whole repeat number")
+            continue
+        wrong_booleans = [name for name in ("valid", "superseded", "comparable") if not isinstance(record[name], bool)]
+        if wrong_booleans:
+            fatal.append(f"the {where} field {', '.join(wrong_booleans)} is not true or false")
+            continue
+        if not isinstance(record["faulted"], bool):
+            fatal.append(f"the {where} field faulted is not true or false")
+            continue
+        if record["source"] is not None and not isinstance(record["source"], str):
+            fatal.append(f"the {where} field source is not text or null")
+            continue
+        if record["prices"] is not None and not isinstance(record["prices"], str):
+            fatal.append(f"the {where} field prices is not text or null")
+            continue
+        if not isinstance(record["differs"], list) or any(not isinstance(name, str) for name in record["differs"]):
+            fatal.append(f"the {where} field differs is not a list of input names")
+            continue
+        if not isinstance(record["graders"], Mapping):
+            fatal.append(f"the {where} has no graders")
+            continue
+        if not isinstance(record["failed_rules"], list) or any(not isinstance(name, str) for name in record["failed_rules"]):
+            fatal.append(f"the {where} field failed_rules is not a list of rules")
+            continue
+        measures = record["measures"]
+        if not isinstance(measures, Mapping):
+            fatal.append(f"the {where} has no measures")
+            continue
+        bad_measures = sorted(
+            str(name) for name, value in measures.items() if not isinstance(name, str) or (value is not None and not _is_count(value))
+        )
+        if bad_measures:
+            fatal.append(f"the {where} has a measure that is not a whole number or null: {', '.join(bad_measures)}")
+            continue
+        bad_numbers = [name for name in ("elapsed_ms", "cost_microusd") if record[name] is not None and not _is_count(record[name])]
+        if bad_numbers:
+            fatal.append(f"the {where} has a value that is not a whole number or null: {', '.join(bad_numbers)}")
+            continue
+        inputs = record.get("inputs")
+        if "inputs" not in record:
+            validation.record_problem(index, f"trial {record['trial_id']} has no inputs")
+        elif not isinstance(inputs, Mapping) or any(not isinstance(name, str) or not name or not isinstance(value, str) for name, value in inputs.items()):
+            fatal.append(f"the {where} field inputs is not an object of text values")
+            continue
+        if "seed" in record and not _is_count(record["seed"]):
+            fatal.append(f"the {where} has no whole seed")
+            continue
+        trial_id = record["trial_id"]
+        scenario_key = record["scenario"]
+        agent = record["agent"]
+        subject = record["subject"]
+        repeat = record["repeat"]
+        blank = [name for name in ("trial_id", "bundle", "scenario", "scenario_title", "agent", "agent_title", "subject") if not record[name].strip()]
+        if blank:
+            validation.record_problem(index, f"the {where} has no {', '.join(blank)}")
+        if scenario_key in bad_scenarios:
+            validation.damaged.add(index)
+        if scenario_key not in scenario_hashes:
+            validation.record_problem(index, f"trial {trial_id} names scenario {scenario_key}, which is not in the manifest")
+        record_sha = record.get("scenario_sha256")
+        if not isinstance(record_sha, str) or not record_sha.strip():
+            validation.record_problem(index, f"trial {trial_id} has no scenario hash")
+        elif not SHA256.fullmatch(record_sha):
+            validation.record_problem(index, f"trial {trial_id} has a scenario hash that is not a sha256 in lower case hex")
+        elif scenario_key in scenario_hashes:
+            manifest_sha = scenario_hashes[scenario_key]
+            if manifest_sha is not None and record_sha != manifest_sha:
+                validation.record_problem(index, f"the scenario hash of trial {trial_id} does not match the manifest")
+        if agent not in agent_names:
+            validation.record_problem(index, f"trial {trial_id} names agent {agent}, which is not in the manifest")
+        if subject not in subject_names:
+            validation.record_problem(index, f"trial {trial_id} names subject {subject}, which is not in the manifest")
+        if trial_id in seen_trial_ids:
+            validation.problems.append(f"the trial_id {trial_id} is used more than once")
+            validation.damaged.update((index, seen_trial_ids[trial_id]))
+        else:
+            seen_trial_ids[trial_id] = index
+        identity = (scenario_key, agent, repeat, subject)
+        if identity not in planned:
+            validation.record_problem(index, f"trial {trial_id} is not a planned scenario, agent, repeat and subject")
+        elif not record["superseded"]:
+            if identity in active:
+                other_id, other_index = active[identity]
+                validation.problems.append(f"more than one active outcome for trial {trial_id} and {other_id}")
+                validation.damaged.update((index, other_index))
+            else:
+                active[identity] = (trial_id, index)
+        for message in _trial_id_problems(trial_id, scenario_key, agent, repeat, subject):
+            validation.record_problem(index, message)
+        attempt = _attempt_of(trial_id, subject)
+        if attempt is not None:
+            found = attempts_by_identity.setdefault(identity, {})
+            if attempt in found:
+                validation.problems.append(f"the trial {trial_id} repeats attempt {attempt} for the same scenario, agent, repeat and subject")
+                validation.damaged.update((index, found[attempt][1]))
+            else:
+                found[attempt] = (record, index)
+            attempts_by_group.setdefault((scenario_key, agent, repeat), {}).setdefault(attempt, []).append((record, index))
+    if not fatal:
+        _consistent_records(records, validation, scenario_graders)
+    for by_attempt in attempts_by_identity.values():
+        ordered = sorted(by_attempt)
+        latest, latest_index = by_attempt[ordered[-1]]
+        if ordered != list(range(1, ordered[-1] + 1)):
+            validation.record_problem(latest_index, f"the trial {latest['trial_id']} has an attempt without the attempt before it")
+        if ordered[-1] > 2:
+            validation.record_problem(latest_index, f"the trial {latest['trial_id']} is attempt {ordered[-1]}, and the benchmark retries at most once")
+        for attempt in ordered[:-1]:
+            earlier, earlier_index = by_attempt[attempt]
+            if not earlier["superseded"]:
+                validation.record_problem(
+                    earlier_index, f"the trial {earlier['trial_id']} is active but must be superseded because a later attempt exists"
+                )
+        if latest["superseded"]:
+            validation.record_problem(latest_index, f"the trial {latest['trial_id']} is superseded although it is the latest attempt")
+    for group_attempts in attempts_by_group.values():
+        for attempt_records in group_attempts.values():
+            retryable = any(_retryable(record) for record, _ in attempt_records)
+            if retryable:
+                continue
+            for attempt_record, index in attempt_records:
+                if attempt_record["superseded"]:
+                    validation.record_problem(
+                        index, f"the trial {attempt_record['trial_id']} is superseded although the benchmark did not fail in it"
+                    )
+    if not fatal:
+        _fairness_problems(records, validation)
+    missing = [identity for identity in sorted(planned) if identity not in active]
+    if missing:
+        labels = [f"{key} / {name} / repeat {repeat} / {subject}" for key, name, repeat, subject in missing[:3]]
+        more = f" and {len(missing) - 3} more" if len(missing) > 3 else ""
+        if manifest.get("stopped"):
+            problems.append(
+                f"the run is partial and {len(missing)} of {len(planned)} planned trials have no active outcome: {'; '.join(labels)}{more}"
+            )
+        else:
+            problems.append(f"{len(missing)} of {len(planned)} planned trials have no active outcome: {'; '.join(labels)}{more}")
+    return validation
+
+
+def _consistent_records(
+    records: Sequence[dict[str, Any]], validation: _Validation, scenario_graders: Mapping[str, frozenset[str]]
+) -> None:
+    for index, record in enumerate(records):
+        trial_id = record["trial_id"]
+        expected_bundle = f"trials/{trial_id}"
+        if record["bundle"] != expected_bundle:
+            validation.record_problem(index, f"the bundle {record['bundle']} of trial {trial_id} is not {expected_bundle}")
+            if trial_id.strip():
+                record["bundle"] = expected_bundle
+        source = record["source"]
+        if source is not None and source not in SOURCES:
+            validation.record_problem(index, f"trial {trial_id} has an unknown failure source {source!r}")
+        valid = source != Source.BENCHMARK.value
+        if record["valid"] is not valid:
+            validation.record_problem(index, f"the trial {trial_id} is marked valid {record['valid']} but its source is {source!r}")
+            record["valid"] = valid
+        graders = record["graders"]
+        outcomes: list[Outcome] = []
+        dirty = False
+        if not graders:
+            validation.record_problem(index, f"the trial {trial_id} has no grader outcomes")
+            dirty = True
+        expected = scenario_graders.get(record["scenario"])
+        missing: list[str] = []
+        if expected is not None:
+            names = set(graders)
+            missing = sorted(expected - names)
+            if missing:
+                validation.record_problem(index, f"the trial {trial_id} has no result for grader {', '.join(missing)}")
+                dirty = True
+            extra = sorted(names - expected)
+            if extra:
+                validation.record_problem(
+                    index, f"the trial {trial_id} has a result for grader {', '.join(extra)}, which the scenario does not grade"
+                )
+                dirty = True
+        for name, value in graders.items():
+            if name not in GRADERS:
+                validation.record_problem(index, f"the trial {trial_id} has a grader {name!r} that does not exist")
+                dirty = True
+            outcome = OUTCOME_BY_NAME.get(value) if isinstance(value, str) else None
+            if outcome is None:
+                validation.record_problem(index, f"the trial {trial_id} has grader {name} outcome {value!r}, which is not a result")
+                dirty = True
+            else:
+                outcomes.append(outcome)
+        if missing:
+            outcomes.append(Outcome.NOT_ASSESSED)
+        seen_rules: set[str] = set()
+        for rule in record["failed_rules"]:
+            if rule in seen_rules:
+                validation.record_problem(index, f"the trial {trial_id} lists failed rule {rule} in failed_rules more than once")
+                dirty = True
+                continue
+            seen_rules.add(rule)
+            if rule not in RULES:
+                validation.record_problem(
+                    index, f"the trial {trial_id} lists failed rule {rule} in failed_rules, which is not a known rule"
+                )
+                dirty = True
+                continue
+            grader = rule.split(".", 1)[0]
+            if expected is not None and grader not in expected:
+                continue
+            if graders.get(grader) != Outcome.FAILED.value:
+                validation.record_problem(
+                    index,
+                    f"the trial {trial_id} lists failed rule {rule} in failed_rules, but grader {grader} has outcome {graders.get(grader)!r}",
+                )
+                dirty = True
+        if source == Source.BENCHMARK.value:
+            if record["outcome"] != Outcome.NOT_ASSESSED.value:
+                validation.record_problem(
+                    index, f"the trial {trial_id} has outcome {record['outcome']} but the benchmark made it invalid"
+                )
+                record["outcome"] = Outcome.NOT_ASSESSED.value
+            if dirty:
+                validation.damaged.add(index)
+            continue
+        if dirty or index in validation.damaged:
+            validation.damaged.add(index)
+            continue
+        if record["outcome"] in OUTCOME_RANK:
+            worst_outcome = worst(outcomes).value
+            if OUTCOME_RANK[worst_outcome] > OUTCOME_RANK[record["outcome"]]:
+                validation.problems.append(
+                    f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}"
+                )
+                record["outcome"] = worst_outcome
+            elif OUTCOME_RANK[worst_outcome] < OUTCOME_RANK[record["outcome"]]:
+                validation.record_problem(
+                    index, f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}"
+                )
+        else:
+            validation.damaged.add(index)
+
+
+def _damage_records(records: Sequence[dict[str, Any]], validation: _Validation) -> None:
+    for index in sorted(validation.damaged):
+        record = records[index]
+        record["valid"] = False
+        if record["source"] == Source.BENCHMARK.value:
+            record["outcome"] = Outcome.NOT_ASSESSED.value
+            continue
+        outcomes: list[Outcome] = []
+        graders = record["graders"]
+        if isinstance(graders, Mapping):
+            for name, value in graders.items():
+                if name not in GRADERS or not isinstance(value, str):
+                    continue
+                outcome = OUTCOME_BY_NAME.get(value)
+                if outcome is not None:
+                    outcomes.append(outcome)
+        record["outcome"] = worst([*outcomes, Outcome.NOT_ASSESSED]).value
+
+
+def _retryable(record: Mapping[str, Any]) -> bool:
+    return record["source"] == Source.BENCHMARK.value and record["valid"] is False and not record.get("unfired_faults")
+
+
+def _fairness_problems(records: Sequence[dict[str, Any]], validation: _Validation) -> None:
+    index_of = {id(record): index for index, record in enumerate(records)}
+    active: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
+    attempts: dict[tuple[str, str, int, int], list[dict[str, Any]]] = {}
+    for record in records:
+        if not isinstance(record.get("inputs"), Mapping):
+            continue
+        if not record["superseded"]:
+            active.setdefault((record["scenario"], record["agent"], record["repeat"]), []).append(record)
+        attempt = _attempt_of(record["trial_id"], record["subject"])
+        if attempt is not None:
+            attempts.setdefault((record["scenario"], record["agent"], record["repeat"], attempt), []).append(record)
+    expected: dict[int, list[str]] = {}
+    for group in active.values():
+        names = _input_differences(group)
+        _check_fairness(group, names, validation, index_of)
+        for record in group:
+            expected[id(record)] = names
+    for group in attempts.values():
+        names = _input_differences(group)
+        _check_fairness(group, names, validation, index_of)
+        for record in group:
+            expected.setdefault(id(record), names)
+    for record in records:
+        found = expected.get(id(record))
+        if found is not None:
+            record["comparable"], record["differs"] = not found, found
+
+
+def _input_differences(group: Sequence[dict[str, Any]]) -> list[str]:
+    first = group[0]["inputs"]
+    return sorted(
+        {
+            name
+            for record in group[1:]
+            for name in first.keys() | record["inputs"].keys()
+            if first.get(name) != record["inputs"].get(name)
+        }
+    )
+
+
+def _check_fairness(
+    group: Sequence[dict[str, Any]], names: list[str], validation: _Validation, index_of: Mapping[int, int]
+) -> None:
+    first = group[0]
+    for record in group:
+        comparable = not names
+        if record["comparable"] is not comparable or record["differs"] != names:
+            validation.record_problem(
+                index_of[id(record)],
+                f"the trial {record['trial_id']} is marked comparable {record['comparable']} with differs {record['differs']!r}, "
+                f"but its inputs differ in {names or 'nothing'}",
+            )
+    seeds = {record.get("seed") for record in group}
+    if len(seeds) > 1:
+        for record in group:
+            if record.get("seed") != first.get("seed"):
+                validation.record_problem(
+                    index_of[id(record)], f"the trial {record['trial_id']} has a seed that differs from the other trials of its group"
+                )
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _attempt_of(trial_id: str, subject: str) -> int | None:
+    parts = trial_id.split("/")
+    if len(parts) != 4 or any(not part for part in parts) or re.fullmatch(r"r[1-9][0-9]*", parts[2]) is None:
+        return None
+    head, marker, suffix = parts[3].rpartition("-attempt")
+    if not marker:
+        return 1 if parts[3] == subject else None
+    if head != subject or re.fullmatch(r"[1-9][0-9]*", suffix) is None:
+        return None
+    number = int(suffix)
+    return number if number > 1 else None
+
+
+def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int, subject: str) -> list[str]:
+    problems: list[str] = []
+    parts = trial_id.split("/")
+    if len(parts) != 4 or any(not part for part in parts):
+        return [f"the trial_id {trial_id!r} does not name a scenario, agent, repeat and subject"]
+    scenario_part, agent_part, repeat_part, subject_part = parts
+    parsed = _scenario_id_version(scenario_key)
+    if parsed is not None:
+        name, version = parsed
+        if scenario_part != f"{name}-v{version}":
+            problems.append(f"the trial_id {trial_id} does not match scenario {scenario_key}")
+    if agent_part != agent:
+        problems.append(f"the trial_id {trial_id} does not match agent {agent}")
+    if repeat_part != f"r{repeat}":
+        problems.append(f"the trial_id {trial_id} does not match repeat {repeat}")
+    head, marker, suffix = subject_part.rpartition("-attempt")
+    if marker:
+        if re.fullmatch(r"[1-9][0-9]*", suffix) is None:
+            problems.append(f"the trial_id {trial_id} has an invalid attempt number")
+        elif suffix == "1":
+            problems.append(f"the trial_id {trial_id} has an attempt suffix for attempt 1")
+        elif head != subject:
+            problems.append(f"the trial_id {trial_id} does not match subject {subject}")
+    elif subject_part != subject:
+        problems.append(f"the trial_id {trial_id} does not match subject {subject}")
+    return problems
+
+
+def _scenario_id_version(key: str) -> tuple[str, int] | None:
+    if key.count("@") != 1:
+        return None
+    name, version = key.split("@")
+    if SCENARIO_ID.fullmatch(name) is None:
+        return None
+    if re.fullmatch(r"[1-9][0-9]*", version) is None:
+        return None
+    number = int(version)
+    if number > MAX_INT:
+        return None
+    return name, number
+
+
+def _not_assessed(judged: Mapping[str, Any], problems: Sequence[str]) -> dict[str, Any]:
+    reason = problems[0]
+    more = f" and {len(problems) - 1} more" if len(problems) > 1 else ""
+    why = f"the report input is not valid: {reason}{more}"
+    found = [{**gate, "status": "not_assessed", "why": why} if gate["status"] == "passed" else dict(gate) for gate in judged["gates"]]
+    absolute = [gate for gate in found if gate["kind"] == "absolute" and gate["status"] != "passed"]
+    relative = [gate for gate in found if gate["kind"] == "relative" and gate["status"] != "passed"]
+    verdict = "BLOCK" if absolute else "WARN" if relative else "PASS"
+    return {
+        "verdict": verdict,
+        "why": f"{gates._why(absolute, relative)} The report input is not valid: {reason}{more}.",
+        "gates": found,
+        "not_passed": [gate for gate in found if gate["status"] != "passed"],
+    }
+
+
+def _renderable(report: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy for the page, with a missing manifest hash shown as empty rather than raising."""
+    run = report["run"]
+    scenarios = run.get("scenarios", [])
+    if all(isinstance(scenario, Mapping) and isinstance(scenario.get("sha256"), str) for scenario in scenarios):
+        return dict(report)
+    fixed = [{**scenario, "sha256": ""} if isinstance(scenario, Mapping) and not isinstance(scenario.get("sha256"), str) else scenario for scenario in scenarios]
+    return {**report, "run": {**run, "scenarios": fixed}}
 
 
 def _row(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -285,8 +915,31 @@ def _pretty(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def _write(path: Path, text: str) -> None:
-    path.write_text(text, encoding="utf-8")
+def _write_outputs(outputs: Sequence[tuple[Path, str]]) -> None:
+    for path, _ in outputs:
+        if path.exists() and not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for path, text in outputs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+            descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+            temporary = Path(name)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                os.chmod(temporary, mode)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
+            staged.append((temporary, path))
+        for temporary, path in staged:
+            os.replace(temporary, path)
+    finally:
+        for temporary, _ in staged:
+            if temporary.exists():
+                temporary.unlink()
 
 
 def subject_titles(subjects: Sequence[str]) -> dict[str, str]:

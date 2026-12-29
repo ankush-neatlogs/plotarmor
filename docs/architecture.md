@@ -384,7 +384,7 @@ One container image runs in two roles: `api` and `worker`. Postgres is the only 
 
 Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash of the process. Claims are in a file with a rollback journal and `synchronous=EXTRA`: slower, but they survive a loss of power, and a copy of the one file is complete. Events are sent at least once and stored once, by run and `seq`.
 
-**API**, under `/v1`, JSON, cursor pages of at most 200. A key has scopes: `ingest`, `read`, `assess`, `admin`.
+**API**, under `/v1`, JSON, cursor pages of at most 200. A key has scopes: `ingest`, `read`, `settle`, `assess`, `admin`. Only `settle` can end a write in the name of a person.
 
 | Resource | Methods |
 |---|---|
@@ -459,5 +459,6 @@ Read access to one project, chosen by its key. For each trace: a stable id that 
 | License and visibility | Private, no license granted. Only the user can change that |
 | Code ownership | The lane table above. One person owns the repository today, so a CODEOWNERS file would add nothing yet |
 | Generated files | Only `schemas/`, committed. After a contract change run `python -m plotarmor.schema schemas`. A test fails when they are stale. Nobody edits them by hand |
+| Packaging check | `python3 scripts/check_cli_package.py` installs the local tree offline in a temporary environment and checks help, version and synthetic samples outside the checkout. The offline install needs the build dependencies in the uv cache. An empty cache fails |
 
 [AGENTS.md](../AGENTS.md) has the working rules, and [benchmark.md](benchmark.md) the grading rules and gates.

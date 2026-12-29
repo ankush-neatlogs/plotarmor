@@ -642,12 +642,14 @@ class ActionStoreConformance:
                     if state is DONE:
                         by = rng.choice(list(ConfirmedBy))
                         more = {"effect_id": f"effect-{rng.randrange(8)}", "confirmed_by": by}
+<<<<<<< ours
                     if state is ACCEPTED:
                         more["job"] = AcceptedJob(f"job-{step}", Payload.of({"job_id": f"job-{step}"}))
-                    done = [
-                        self.store.finish(ours, state, NOW, **more),
-                        model.finish(theirs, state, NOW, **more),
-                    ]
+                    if state is DONE:
+                        by = more["confirmed_by"]
+                        if by is ConfirmedBy.PERSON:
+                            more["settlement"] = Settlement("Ana", "I looked", True, 1)
+                    done = [finished(self.store, ours, state, more), finished(model, theirs, state, more)]
                     self.assertEqual(done[0], done[1], f"step {step}")
                     self.pass_time(2)  # so that both stores agree on which one finished last
                     place = (ours.org_id, ours.project_id, ours.action_key)
@@ -662,6 +664,16 @@ def run_threads(work: Callable[[int], None], count: int) -> None:
         thread.start()
     for thread in threads:
         thread.join()
+
+
+def finished(store: ActionStore, record: ActionRecord, state: ActionState, more: dict[str, Any]) -> bool:
+    """False also for a person who looks too early."""
+    try:
+        return store.finish(record, state, NOW, **more)
+    except ValueError as exc:
+        if "still be running" not in str(exc):
+            raise
+        return False
 
 
 def timeless(record: ActionRecord | None) -> Any:

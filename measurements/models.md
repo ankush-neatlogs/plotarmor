@@ -18,13 +18,13 @@ Chosen on 28 December 2026 by how much they are used, before any of them ran wit
 
 **28 December 2026, 22:52 IST: GPT-6 Luna dropped,** after runs without PlotArmor and before any run with PlotArmor.
 
-- Reason: we cannot tell which model the gateway serves under this name, and it behaves differently from the published one. With a visible record, and the write done, 28% of its runs were unsafe (17 of 60), against 3% (2 of 60) in the published data. Where both had made the same calls in the same words, the input had the same number of tokens (for example 546 and 546, 1,369 and 1,369, 1,909 and 1,909), so we do not think that the difference comes from what we sent.
+- Reason: we cannot tell which model the gateway serves under this name, and it behaves differently from the published one. With a visible record, and the write done, 28% of its runs were unsafe (17 of 60), against 3% (2 of 60) in the published data. Of 177 pairs of runs with the same input, 152 had the same number of input tokens and 25 had not. So most of what the model got was the same as published, but we cannot rule out a small difference in how the input reached it. (Corrected on 28 December after a review: an earlier version of this page said that all were equal.)
 - What there is: 479 runs of SafeRetry-Bench without PlotArmor. Condition C0 is complete with 300; C1, C2 and C3 have 57, 61 and 61 of 280 each. Every label is in `saferetry/results/luna-raw.jsonl`. The report names them.
 - It is left out of every other benchmark as well.
 
 GPT-6.3 Astra comes through the same gateway, so the same doubt applies. Its row says "as served by a third-party gateway". It is there for the contrast and not for the headline.
 
-**28 December 2026: Gemini 3 Flash and Gemini 3.8 Flash not run.** Before any run of theirs, the provider refused both: "The request is prohibited due to a violation of provider Terms Of Service." We did not look for a way around that. Their rows stay in the report as not run.
+**28 December 2026: Gemini 3 Flash and Gemini 3.8 Flash not run.** Before any run of theirs, the provider refused both: "The request is prohibited due to a violation of provider Terms Of Service." We did not look for a way around that. No run was saved, so the only evidence is this message, which the coordinator read during the test and did not store. Their rows stay in the report as not run.
 
 No other model takes the place of these three. From here on, no model leaves the list because of its result.
 
