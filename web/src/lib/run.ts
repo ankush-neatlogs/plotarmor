@@ -274,6 +274,15 @@ export function fieldsOf(attempt: Attempt, first: Attempt, tool: ToolDef | null)
   return fields.sort((a, b) => order[a.role] - order[b.role]);
 }
 
+/** What PlotArmor said about a call, with the numbers that the page gives to the calls of this run. */
+export function inThisRun(reason: string, view: RunView): string {
+  const calls = view.items.flatMap((item) => (item.kind === "action" ? item.attempts : []));
+  return reason.replace(/\b(call) (\S+) in run (\S+)/gi, (whole, word: string, call: string, run: string) => {
+    const known = run === view.events[0]?.run_id && calls.find((attempt) => attempt.call.body.call_id === call);
+    return known ? `${word} ${known.number}` : whole;
+  });
+}
+
 // --- One sentence ----------------------------------------------------------------------------------
 
 export type Headline = { readonly text: string; readonly more: string | null };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { examples } from "../../mock/api.ts";
 import type { Event } from "../../src/api/types.ts";
-import { fieldsOf, headline, readRun, type ActionItem } from "../../src/lib/run.ts";
+import { fieldsOf, headline, inThisRun, readRun, type ActionItem } from "../../src/lib/run.ts";
 
 const load = (id: string) => ({
   events: examples.events[id]!,
@@ -299,5 +299,17 @@ describe("the sentence at the top", () => {
 
   it("does not call a run good when it has no result", () => {
     expect(headline(view("run-ticket-2080"), { final: true, lost_events: 0 }, null).text).toBe("This run has no result.");
+  });
+});
+
+describe("what PlotArmor said about a call", () => {
+  it("names the calls of this run by their number, and leaves every other id alone", () => {
+    const run = view("run-build-1.4.0-lost-reply");
+    const second = writes("run-build-1.4.0-lost-reply")[0]!.attempts[0]!;
+    const { call_id } = second.call.body;
+    expect(inThisRun(`Call ${call_id} in run run-build-1.4.0-lost-reply made this write.`, run)).toBe(`Call ${second.number} made this write.`);
+    for (const text of [`Call ${call_id} in run run-other made this write.`, "Call call-x in run run-build-1.4.0-lost-reply made this write."]) {
+      expect(inThisRun(text, run)).toBe(text);
+    }
   });
 });

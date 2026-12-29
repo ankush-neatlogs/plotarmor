@@ -25,6 +25,7 @@ async function readEvents(run: string, signal: AbortSignal): Promise<Events> {
 }
 
 export const queries = {
+  demo: () => queryOptions({ queryKey: ["demo"], queryFn: ({ signal }) => api.demo(signal) }),
   passports: (filter: RunFilter, cursor: string | undefined, limit: number) =>
     queryOptions({
       queryKey: ["passports", filter, cursor, limit],

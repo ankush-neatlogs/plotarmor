@@ -88,7 +88,7 @@ test("a certificate that cannot be verified is not called certified", async ({ a
   await app.goto("/certificates/certificate-refund-1.4.0");
   await expect(app.getByRole("heading", { level: 1 })).toHaveText("Not verified");
   await app.goto("/");
-  await expect(app.getByRole("link", { name: "1.4.0 Not verified" })).toBeVisible();
+  await expect(app.getByRole("link", { name: "Version 1.4.0 Not verified" })).toBeVisible();
 });
 
 test("an answer in another shape is an error, not a half page", async ({ app }) => {

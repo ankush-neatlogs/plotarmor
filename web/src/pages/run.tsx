@@ -48,7 +48,7 @@ function RunView({ passport }: { passport: Passport }) {
         </div>
         <Facts>
           {!test && <Fact name="Result"><Verdict passport={passport} result={result.data} failed={result.isError} /></Fact>}
-          <Fact name="Agent"><Link to="/runs" search={{ agent: passport.agent.name }}><Text>{passport.agent.name}</Text></Link> <span className="version"><Text>{passport.agent.version}</Text></span></Fact>
+          <Fact name="Agent">{test ? <Text>{passport.agent.name}</Text> : <Link to="/runs" search={{ agent: passport.agent.name }}><Text>{passport.agent.name}</Text></Link>}, version <span className="version"><Text>{passport.agent.version}</Text></span></Fact>
           <Fact name="Where">{passport.plane === "build" ? "Before release" : "In production"}{context && `, ${context.mode === "guard" ? "guard mode" : "only watched"}`}</Fact>
           <Fact name="Started"><Time at={passport.started_at_ms} /></Fact>
           <Fact name="Took">{passport.ended_at_ms === null || passport.started_at_ms === null ? (passport.final ? "Not recorded" : "Still running") : duration(passport.ended_at_ms - passport.started_at_ms)}</Fact>

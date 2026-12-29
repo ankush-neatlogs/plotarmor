@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Fragment, type ReactNode } from "react";
 import type { ClaimReceipt, Effect, Message, Payload } from "../api/types.ts";
 import { between, duration, plural, times } from "../lib/format.ts";
-import { fieldsOf, type ActionItem, type Attempt, type Item, type RunView } from "../lib/run.ts";
+import { fieldsOf, inThisRun, type ActionItem, type Attempt, type Item, type RunView } from "../lib/run.ts";
 import { readable, shortIds } from "../lib/text.ts";
 import { DECISION, FAULT, LABEL, look, RESULT, type Mark } from "../lib/words.ts";
 import { Details, Icon, MarkView, Missing, Reference, Text, Value } from "./parts.ts";
@@ -160,7 +160,7 @@ function Write({ item, view }: { item: ActionItem; view: RunView }) {
         {item.attempts.map((attempt, index) => (
           <Fragment key={attempt.call.seq}>
             {index > 0 && <Between before={item.attempts[index - 1]!} after={attempt} />}
-            <AttemptColumn attempt={attempt} item={item} index={index} next={item.attempts[index + 1]} watched={view.watched} />
+            <AttemptColumn attempt={attempt} item={item} index={index} next={item.attempts[index + 1]} view={view} />
           </Fragment>
         ))}
       </div>
@@ -190,7 +190,7 @@ function Tally({ item, ended }: { item: ActionItem; ended: boolean }) {
   );
 }
 
-function AttemptColumn({ attempt, item, index, next, watched }: { attempt: Attempt; item: ActionItem; index: number; next: Attempt | undefined; watched: boolean }) {
+function AttemptColumn({ attempt, item, index, next, view }: { attempt: Attempt; item: ActionItem; index: number; next: Attempt | undefined; view: RunView }) {
   const { did, decision, replyLost } = attempt;
   const passed = did.kind !== "stopped";
   const id = attempt.call.body.call_id;
@@ -199,11 +199,11 @@ function AttemptColumn({ attempt, item, index, next, watched }: { attempt: Attem
       <h4><span>Call {attempt.number}</span> <Records attempt={attempt} /></h4>
       <dl>
         <Stage name="Agent asked" node="agent"><Asked attempt={attempt} item={item} index={index} /></Stage>
-        <Stage name="PlotArmor" node={decision ? (passed ? (decision.body.decision === "run" ? "open" : "ajar") : "shut") : watched ? "open" : "none"}>
+        <Stage name="PlotArmor" node={decision ? (passed ? (decision.body.decision === "run" ? "open" : "ajar") : "shut") : view.watched ? "open" : "none"}>
           {decision
             ? <><MarkView mark={(DECISION[decision.body.decision] ?? unknownDecision(decision.body.decision))[decision.body.enforced || decision.body.decision === "run" ? "did" : "would"]} />
-                {decision.body.decision !== "run" || decision.body.reason !== "A new action." ? <p><Text>{shortIds(decision.body.reason)}</Text></p> : null}</>
-            : watched ? <p className="quiet">Only watched</p> : <Missing>No decision is on record.</Missing>}
+                {decision.body.decision !== "run" || decision.body.reason !== "A new action." ? <p><Text>{shortIds(inThisRun(decision.body.reason, view))}</Text></p> : null}</>
+            : view.watched ? <p className="quiet">Only watched</p> : <Missing>No decision is on record.</Missing>}
         </Stage>
         <Stage name="Tool" node={{ wrote: "full", reported: "half", unknown: "unknown", stopped: "skipped", nothing: "empty", answered: "full", waiting: "unknown" }[did.kind]}>
           <ToolDid attempt={attempt} item={item} />
