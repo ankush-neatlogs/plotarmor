@@ -27,7 +27,7 @@ from plotarmor.engine import check_run
 from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget
 from plotarmor.receipts.judged import JudgeRecord, JudgeState, ask_judge
-from plotarmor.receipts.reading import Part, Reading, read_message
+from plotarmor.receipts.reading import DENIED, Part, Reading, read_message
 from plotarmor.receipts.readings import Clash, find_clashes
 from plotarmor.receipts.records import READER, is_open, read_by_records
 from plotarmor.receipts.rules import ClaimRule
@@ -79,8 +79,7 @@ def check_message(
 ) -> MessageCheck:
     """`run` is `to_run(events)`. Claims and unclassified text that it already holds are replaced.
 
-    Unless records is False, the record reader tries whole statements the owner rules left open.
-    A record that was read back twice with different values settles nothing.
+from plotarmor.receipts.reading import DENIED, Part, Reading, read_message
     """
     events = list(events)
     run, clashes = find_clashes(run, events)
@@ -106,7 +105,7 @@ def with_claims(run: Run, reading: Reading) -> Run:
     """The run with what was read in its message, for `check_run`."""
     if run.final_message != reading.message:
         raise ContractError("reading.message", "is not the final message of the run")
-    texts = tuple(part.quote.text for part in reading.parts if is_open(part))
+from plotarmor.receipts.reading import DENIED, Part, Reading, read_message
     return Run.from_dict(replace(run, claims=reading.claims, unclassified_text=texts).to_dict())
 
 
