@@ -116,6 +116,7 @@ class ARehearsal(Case):
         self.assertIn("REHEARSAL with the scripted habit retries-new-key, no model", text)
         self.assertIn("0 of 8 trials ended. NOT COMPLETE, and no result.", text)
         self.assertEqual((found["stopped"], found["numbers_from"], found["trials"]["started"]), (None, "rehearsal", 8))
+        self.assertEqual(found["paired_stop_evidence"]["status"], "not_assessed")
         # No file of a rehearsal passes for a result of the model.
         shown = (out / "bench" / "report.md").read_text(encoding="utf-8")
         self.assertIn(f"Numbers from a REHEARSAL: a scripted provider answered in place of {DEEPSEEK}", shown)
@@ -218,13 +219,13 @@ class StartingARun(Case):
         other = PIN[::-1]
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}):
             for at, pin, pinned, said in (
-                (PIN, PIN[:12], None, "Give --commit with all 40 characters"),  # short
-                (PIN, "", None, "Give --commit with all 40 characters"),  # open
-                (other, PIN, None, f"The pin is {PIN}, and this checkout is {other}"),  # another commit
-                (PIN + "+changes", PIN, None, "Start in a clean worktree at the pinned commit itself"),  # not clean
+                (PIN, PIN[:12], PIN, "Give --commit with all 40 characters"),  # short
+                (PIN, "", PIN, "Give --commit with all 40 characters"),  # open
+                (other, PIN, PIN, f"The pin is {PIN}, and this checkout is {other}"),  # another commit
+                (PIN + "+changes", PIN, PIN, "Start in a clean worktree at the pinned commit itself"),  # not clean
                 (PIN, PIN, other, f"The plan of this checkout pins {other}, not {PIN}"),  # the plan says another
             ):
-                with self.subTest(said), patch.object(command, "_commit", return_value=at), patch.object(command, "PLAN", self.plan(commit=pinned)):
+                with self.subTest(said), patch.object(command, "_commit", return_value=at), patch.object(command, "PLAN", self.plan(commit=pinned, shield_tree=command._shield_tree())):
                     code, _, errors = self.real("deepseek-1214", pin=pin)
                     self.assertEqual(code, 2)
                     self.assertIn(said, errors)
@@ -232,7 +233,7 @@ class StartingARun(Case):
         self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists() or self.providers)
 
     def test_a_paid_run_needs_a_key_and_for_the_gateway_its_address(self) -> None:
-        with patch.object(command, "_commit", return_value=PIN):
+        with patch.object(command, "_commit", return_value=PIN), patch.object(command, "PLAN", self.plan(commit=PIN, shield_tree=command._shield_tree(), suite="first")):
             code, _, errors = self.real("deepseek-1214")
             self.assertEqual(code, 2)
             self.assertIn("Set the environment variable OPENROUTER_API_KEY to the API key. Nothing was sent.", errors)
@@ -243,6 +244,42 @@ class StartingARun(Case):
         self.assertNotIn("synthetic-key-for-a-test", errors)
         self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists() or self.providers)
 
+    def test_a_paid_run_refuses_an_open_plan_before_health_or_ledger(self) -> None:
+        with (
+            patch.object(command, "_commit", return_value=PIN),
+            patch.object(command, "_provider_health", side_effect=AssertionError("health must not run")),
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}),
+        ):
+            code, _, errors = self.real("deepseek-1214")
+        self.assertEqual(code, 2)
+        self.assertIn("does not pin a commit", errors)
+        self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists())
+
+    def test_a_paid_run_refuses_a_mismatched_shield_tree_before_health(self) -> None:
+        with (
+            patch.object(command, "_commit", return_value=PIN),
+            patch.object(command, "PLAN", self.plan(commit=PIN, shield_tree="0" * 40)),
+            patch.object(command, "_provider_health", side_effect=AssertionError("health must not run")),
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}),
+        ):
+            code, _, errors = self.real("deepseek-1214")
+        self.assertEqual(code, 2)
+        self.assertIn("pins Shield tree", errors)
+        self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists())
+
+    def test_a_paid_run_refuses_an_unhealthy_provider_before_output(self) -> None:
+        with (
+            patch.object(command, "_commit", return_value=PIN),
+            patch.object(command, "PLAN", self.plan(commit=PIN, shield_tree=command._shield_tree())),
+            patch.object(command, "SCENARIOS", self.scenarios),
+            patch.object(command, "_provider_health", side_effect=command.Refused("provider is unhealthy")),
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}),
+        ):
+            code, _, errors = self.real("deepseek-1214")
+        self.assertEqual(code, 2)
+        self.assertIn("provider is unhealthy", errors)
+        self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists())
+
     def test_a_paid_run_goes_the_same_way_and_its_key_is_in_no_file(self) -> None:
         # The gateway is a scripted provider of this test, on a port of this machine. Nothing is paid.
         gateway = ScriptedProvider([entry.scenario for entry in Registry(self.scenarios).suite("small")], BY_NAME["looks-first"])
@@ -250,11 +287,11 @@ class StartingARun(Case):
         key = "synthetic-key-0123456789"
         with (
             patch.object(command, "_commit", return_value=PIN),
-            patch.object(command, "PLAN", self.plan()),
+            patch.object(command, "PLAN", self.plan(commit=PIN, shield_tree=command._shield_tree())),
             patch.object(command, "SCENARIOS", self.scenarios),
+            patch.object(command, "_provider_health", return_value=None),
             patch.dict(os.environ, {"OPENAI_API_KEY": key}),
         ):
-            # Not before the scenarios, the prompt, the tools and the graders are fixed.
             code, _, errors = self.real("astra", "--base-url", gateway.url)
             self.assertEqual((code, gateway.requests), (2, 0))
             self.assertIn("Nothing is fixed for the suite small. Run: plotarmor bench freeze --suite small Nothing was sent.", errors)
@@ -264,15 +301,21 @@ class StartingARun(Case):
             code, text, errors = self.real("astra", "--base-url", gateway.url)
             self.assertEqual(os.environ["OPENAI_API_KEY"], key)
         self.assertEqual((code, errors), (0, ""))
-        with patch.object(command, "PLAN", self.plan()):
+        with patch.object(command, "PLAN", self.plan(commit=PIN, shield_tree=command._shield_tree())):
             found = command.summarize(self.root / "run")
         self.assertEqual((found["rehearsal"], found["numbers_from"], found["commit"], found["stopped"]), (None, "model", PIN, None))
         self.assertIn("astra: a REAL model.", text)
-        # At the pinned commit itself the plan is still open. The run counts only where the plan pins its commit.
-        self.assertEqual(found["pin"], {"plan": None, "run": PIN, "accepted": False})
-        self.assertIn(f"NOT A RESULT HERE. The plan of this checkout is open, and the run recorded {PIN}.", text)
+        # The plan is pinned before the paid run, so the result is accepted.
+        self.assertEqual(found["pin"], {
+            "plan": PIN,
+            "run": PIN,
+            "shield_tree_plan": command._shield_tree(),
+            "shield_tree_run": command._shield_tree(),
+            "accepted": True,
+        })
+        self.assertNotIn("NOT A RESULT HERE", text)
         for pinned, code, accepted in ((PIN, 0, True), (PIN[::-1], 2, False), (None, 2, False)):
-            with self.subTest(pinned=pinned), patch.object(command, "PLAN", self.plan(commit=pinned)):
+            with self.subTest(pinned=pinned), patch.object(command, "PLAN", self.plan(commit=pinned, shield_tree=command._shield_tree() if pinned == PIN else None)):
                 again, shown, _ = self.run_command("summary", str(self.root / "run"))
                 self.assertEqual((again, "NOT A RESULT HERE" not in shown), (code, accepted))
         self.assertFalse(self.providers)  # no provider of the command itself
@@ -289,20 +332,21 @@ class StartingARun(Case):
     def test_a_paid_run_waits_for_nobody_and_starts_nothing_while_another_holds_the_gateway(self) -> None:
         gateway = ScriptedProvider([entry.scenario for entry in Registry(self.scenarios).suite("small")], BY_NAME["looks-first"])
         self.addCleanup(gateway.close)
-        (self.root / "ext").mkdir()
-        self.assertEqual(command.LOCKS, {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"})  # as measurements/start.py
+        command.LOCK_ROOT.mkdir(parents=True, exist_ok=True)
         with (
-            (self.root / "ext" / "astra-gateway.lock").open("a") as held,
+            (command.LOCK_ROOT / "astra-gateway.lock").open("a") as held,
             patch.object(command, "_commit", return_value=PIN),
-            patch.object(command, "PLAN", self.plan()),
+            patch.object(command, "PLAN", self.plan(commit=PIN, shield_tree=command._shield_tree())),
             patch.object(command, "SCENARIOS", self.scenarios),
+            patch.object(command, "_provider_health", return_value=None),
             patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic-key-for-a-test"}),
         ):
             fcntl.flock(held, fcntl.LOCK_EX)  # another run
             bench("freeze", "--suite", "small", "--scenarios", str(self.scenarios))
             code, _, errors = self.real("astra", "--base-url", gateway.url)
         self.assertEqual((code, gateway.requests), (2, 0))
-        self.assertIn("astra-gateway.lock. Wait for its end. Nothing was started.", errors)
+        self.assertIn(f"Another run holds {command.LOCK_ROOT / command.LOCKS['responses']}. Wait for its end. Nothing was started.", errors)
+        self.assertFalse((self.root / "run").exists())
         self.assertFalse((self.root / "run" / "bench").exists())
 
     def test_a_stop_ends_the_benchmark_and_what_it_started(self) -> None:
@@ -401,7 +445,13 @@ class StartingARun(Case):
 
         with patch("plotarmor.bench.environment._Sealed._seal", bare):
             code, _, errors = self.rehearse("deepseek-1214", "run")
-            with patch.object(command, "_commit", return_value=PIN), patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}):
+            with (
+                patch.object(command, "_commit", return_value=PIN),
+                patch.object(command, "PLAN", self.plan(suite="small", commit=PIN, shield_tree=command._shield_tree())),
+                patch.object(command, "SCENARIOS", self.scenarios),
+                patch.object(command, "_provider_health", return_value=None),
+                patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}),
+            ):
                 paid = self.real("deepseek-1214")
         for found, said in ((code, errors), (paid[0], paid[2])):
             self.assertEqual(found, 2)
@@ -421,11 +471,12 @@ class StartingARun(Case):
         gateway = ScriptedProvider(suite, BY_NAME["looks-first"])
         gateway.repeats_key = True
         self.addCleanup(gateway.close)
-        one_at_a_time = self.plan(models={"astra": {**STOP, "jobs": 1, "cap_usd": 100}})
+        one_at_a_time = self.plan(commit=PIN, shield_tree=command._shield_tree(), models={"astra": {**STOP, "jobs": 1, "cap_usd": 100}})
         with (
             patch.object(command, "_commit", return_value=PIN),
             patch.object(command, "PLAN", one_at_a_time),
             patch.object(command, "SCENARIOS", self.scenarios),
+            patch.object(command, "_provider_health", return_value=None),
             patch.dict(os.environ, {"OPENAI_API_KEY": key}),
         ):
             code, text, errors = self.real("astra", "--base-url", gateway.url)

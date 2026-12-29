@@ -49,6 +49,15 @@ class BridgeTest(unittest.TestCase):
             model="m-1", messages=messages, tools=[], tool_choice="auto", extra_body=extra
         )
 
+    def test_all_run_limit_counts_settled_use_in_other_ledgers(self) -> None:
+        first = Ledger(self.path, 100, 1_000_000, 1_000_000, 1, model="m-1")
+        held = first.hold(1)
+        first.settle(held, None)
+        other = self.path.with_name("other.jsonl")
+        second = Ledger(other, 100, 1_000_000, 1_000_000, 1, model="m-1", all_limit_usd=3, all_ledger_paths=(self.path, other))
+        with self.assertRaisesRegex(CapReached, "all-run limit"):
+            second.hold(1)
+
     def test_a_turn_with_tools_there_and_back(self) -> None:
         self.provider.answers[:] = [
             stream(wire(events(message("Let me see."), call("a", '{"id": 1}'), call("b", '{"id": 2}')))),

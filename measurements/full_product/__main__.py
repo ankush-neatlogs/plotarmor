@@ -38,6 +38,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -64,8 +66,10 @@ MODELS = Path(__file__).with_name("models.json")
 WORD = "PLOTARMOR_BENCH_RELAY_WORD"  # the benchmark's key, which is worth nothing outside this run
 MAX_STEPS = 12  # model requests in one trial at most, fixed in plotarmor.bench.live
 MOST_PAUSE_S = 120.0
-# One run at a time for each provider, with the same files as measurements/start.py (BENCH-091).
+# One run at a time for each provider.
 LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
+LOCK_ROOT = Path(tempfile.gettempdir()) / "plotarmor-full-product-locks"
+HEALTH_TIMEOUT_S = 5.0
 PROGRESS_S = 60.0  # between two lines that say how far the run is
 END_S = 30.0  # for the benchmark to end by itself after a stop, before it is killed
 NOT_ENDED = "This part of the run did not end: its command was killed. Go on with --continue."
@@ -122,7 +126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     real.add_argument("--commit", required=True, metavar="PIN", help="the pinned commit, all 40 characters. The checkout must be at it")
     real.add_argument("--ledger", type=Path, required=True, help="what was spent. Every run of this model on it shares the cap")
     real.add_argument("--out", type=Path, required=True, help="a new or empty folder")
-    real.add_argument("--ext", type=Path, required=True, help="the folder with the locks of the providers, the same as for measurements.start")
+    real.add_argument("--ext", type=Path, help=argparse.SUPPRESS)
     real.add_argument("--base-url", help="for astra: the address of the gateway that speaks the Responses API")
     real.add_argument("--continue", dest="go_on", action="store_true", help="go on in FOLDER with a run of the same commit that was stopped")
     dry = commands.add_parser("rehearse", help="the same run with a scripted provider, at no cost")
@@ -167,18 +171,35 @@ def _interrupt(*_: object) -> None:
 
 
 @contextlib.contextmanager
-def _alone(ext: Path | None, route: str) -> Iterator[None]:
-    """Hold the lock of the provider for the whole run. A rehearsal reaches no provider and takes none."""
-    if ext is None:
-        yield
-        return
-    ext.mkdir(parents=True, exist_ok=True)
-    with (ext / LOCKS[route]).open("a") as file:
+def _alone(_ext: Path | None, route: str) -> Iterator[None]:
+    """Hold the one machine-wide provider lock for the whole run."""
+    LOCK_ROOT.mkdir(parents=True, exist_ok=True)
+    with (LOCK_ROOT / LOCKS[route]).open("a") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused(f"Another run holds {ext / LOCKS[route]}. Wait for its end. Nothing was started.") from None
+            raise Refused(f"Another run holds {LOCK_ROOT / LOCKS[route]}. Wait for its end. Nothing was started.") from None
         yield
+
+
+def _health_url(route: str, base_url: str | None) -> str:
+    if route == "openrouter":
+        return "https://openrouter.ai/api/v1/models"
+    if not base_url:
+        raise Refused("This model needs --base-url, the address of the gateway that speaks the Responses API.")
+    return base_url.rstrip("/") + "/models"
+
+
+def _provider_health(route: str, base_url: str | None, key: str) -> None:
+    """Require a healthy provider endpoint before any run file or ledger is created."""
+    request = urllib.request.Request(_health_url(route, base_url), headers={"Authorization": f"Bearer {key}"}, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT_S) as response:
+            if not 200 <= response.status < 300:
+                raise Refused(f"The {route} provider health check returned HTTP {response.status}. Nothing was sent.")
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as error:
+        detail = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+        raise Refused(f"The {route} provider health check failed ({detail}). Nothing was sent.") from None
 
 
 @contextlib.contextmanager
@@ -262,8 +283,16 @@ def start(args: argparse.Namespace) -> int:
     if not rehearsal:
         if not FULL.fullmatch(args.commit):
             raise Refused("Give --commit with all 40 characters of the pinned commit. Nothing was sent.")
-        if plan["commit"] not in (None, args.commit):
+        if plan["commit"] is None:
+            raise Refused("The plan does not pin a commit. A paid run cannot become NOT A RESULT HERE. Nothing was sent.")
+        if plan["commit"] != args.commit:
             raise Refused(f"The plan of this checkout pins {plan['commit']}, not {args.commit}. Nothing was sent.")
+        if plan["shield_tree"] is None:
+            raise Refused("The plan does not pin the Shield tree. Nothing was sent.")
+        if plan["shield_tree"] != _shield_tree():
+            raise Refused(
+                f"The plan pins Shield tree {plan['shield_tree']}, but this checkout has {_shield_tree()}. Nothing was sent."
+            )
         if commit != args.commit:
             raise Refused(
                 f"The pin is {args.commit}, and this checkout is {commit}. Start in a clean worktree at the pinned commit itself. Nothing was sent."
@@ -289,6 +318,7 @@ def start(args: argparse.Namespace) -> int:
             raise Refused(f"Set the environment variable {key} to the API key. Nothing was sent.")
         if spec["route"] == "responses" and not args.base_url:
             raise Refused("This model needs --base-url, the address of the gateway that speaks the Responses API.")
+        _provider_health(spec["route"], args.base_url, os.environ[key])
     out = args.out.resolve()
     earlier: dict[str, Any] | None = None
     if args.go_on:
@@ -300,12 +330,60 @@ def start(args: argparse.Namespace) -> int:
             raise Refused(f"{out} holds a run of another model, commit or plan. A run goes on only as it was started. Nothing was sent.")
     elif out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise Refused(f"{out} exists and is not an empty folder. Choose a new one, or go on with --continue. Nothing was sent.")
-    out.mkdir(parents=True, exist_ok=True)
-    with _folder(out) as held:
-        return _run(args, plan, spec, mine, commit, scenarios, entries, out, earlier, held)
+    return _run(args, plan, spec, mine, commit, scenarios, entries, out, earlier)
 
 
 def _run(
+    args: argparse.Namespace,
+    plan: dict[str, Any],
+    spec: Mapping[str, Any],
+    mine: Mapping[str, Any],
+    commit: str,
+    scenarios: Path,
+    entries: Sequence[Any],
+    out: Path,
+    earlier: dict[str, Any] | None,
+) -> int:
+    with _alone(args.ext, spec["route"]) if args.command == "run" else contextlib.nullcontext():
+        out.mkdir(parents=True, exist_ok=True)
+        with _folder(out) as held:
+            return _run_locked(args, plan, spec, mine, commit, scenarios, entries, out, earlier, held)
+
+
+def _ledger_paths(path: Path) -> tuple[Path, ...]:
+    return tuple(sorted(item for item in path.parent.glob("*.jsonl") if not item.name.startswith("rehearsal-")))
+
+
+def _ledger_total(paths: Sequence[Path], model: str) -> float:
+    total = 0.0
+    for path in paths:
+        if not path.is_file():
+            continue
+        open_reservations: dict[str, float] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            record = budget_object(line)
+            kind = record.get("kind")
+            if kind == "reserve":
+                budget = record.get("budget")
+                if isinstance(budget, dict) and budget.get("model") == model:
+                    open_reservations[record["reservation"]] = float(record["usd"])
+            elif kind == "settle" and record.get("reservation") in open_reservations:
+                total += float(record["usd"])
+                del open_reservations[record["reservation"]]
+            elif kind is None:
+                raise Refused(f"The ledger {path} has no model identity. Reconcile it before a paid run. Nothing was sent.")
+        total += sum(open_reservations.values())
+    return total
+
+
+def _shield_tree() -> str:
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD:src/plotarmor/shield"], capture_output=True, text=True
+    )
+    return result.stdout.strip() or "unknown"
+
+
+def _run_locked(
     args: argparse.Namespace,
     plan: dict[str, Any],
     spec: Mapping[str, Any],
@@ -323,7 +401,22 @@ def _run(
     if earlier and earlier["money"]["ledger"] != str(path):
         raise Refused(f"This run counts in {earlier['money']['ledger']}. Go on with that ledger. Nothing was sent.")
     try:
-        ledger = Ledger(path, mine["cap_usd"], spec["price_in"], spec["price_out"], spec["max_output"], model=spec["model"])
+        ledger_paths = _ledger_paths(path)
+        used_all = _ledger_total(ledger_paths, spec["model"]) if not rehearsal else 0.0
+        if not rehearsal and used_all >= mine["limit_usd"]:
+            raise Refused(
+                f"The ledgers already use ${used_all:.2f} of the all-run limit ${mine['limit_usd']:.2f} for {args.model}. Nothing was sent."
+            )
+        ledger = Ledger(
+            path,
+            mine["cap_usd"],
+            spec["price_in"],
+            spec["price_out"],
+            spec["max_output"],
+            model=spec["model"],
+            all_limit_usd=None if rehearsal else mine["limit_usd"],
+            all_ledger_paths=ledger_paths,
+        )
         bind_run(out / "budget", [ledger])
     except (CapReached, OSError, ValueError) as error:
         raise Refused(f"The ledger {path} cannot pay for this run: {error}") from None
@@ -359,7 +452,12 @@ def _run(
         "plan": plan,
         "plan_is_the_committed_one": (args.plan if rehearsal else PLAN).read_bytes() == _committed_plan(),
         "commit": commit,
+        "shield_tree": _shield_tree(),
         "trials_planned": trials,
+        "paired_stop_evidence": {
+            "status": "not_assessed",
+            "reason": "full-product runs one model with four subjects; no paired runner records both-side stop evidence",
+        },
         "requests_at_most": trials * MAX_STEPS,
         "money": {
             "ledger": str(path),
@@ -375,7 +473,7 @@ def _run(
     # Before anything is sent: a part that is killed, or whose terminal closes, can go on from this.
     _write(out / "run.json", run)
     by_hand = None
-    with _alone(None if rehearsal else args.ext.resolve(), spec["route"]), _provider(args, spec, ledger, entries, rehearsal) as send:
+    with _provider(args, spec, ledger, entries, rehearsal) as send:
         # The refusals of earlier parts are counted from the ledger, which a killed part wrote too.
         refused_before = run["money"]["requests_failed_and_charged_in_full"]
         watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"], mine["pause_s"], refused_before)
@@ -549,6 +647,11 @@ def summarize(out: Path, first_repeats: int | None = None) -> dict[str, Any]:
         "commit": run["commit"],
         "pin": _pin(run),
         "numbers_from": manifest["numbers_from"],
+        "shield_tree": run.get("shield_tree"),
+        "paired_stop_evidence": run.get("paired_stop_evidence", {
+            "status": "not_assessed",
+            "reason": "full-product runs one model with four subjects; no paired runner records both-side stop evidence",
+        }),
         "stopped": run["relay"]["stopped"] or manifest["stopped"],
         "only_the_first_repeats": first_repeats,
         "parts": len(run["relay"]["parts"]) + run["relay"]["parts_that_were_killed"],
@@ -625,10 +728,17 @@ def _not_admitted(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def _pin(run: Mapping[str, Any]) -> dict[str, Any]:
-    """Whether the plan of this checkout pins the commit that the run recorded. Only then is a run with a
+    """Whether the plan of this checkout pins the commit and Shield tree that the run recorded. Only then is a run with a
     model a result. An open plan pins nothing."""
     pinned = _plan(PLAN)["commit"]
-    return {"plan": pinned, "run": run["commit"], "accepted": pinned is not None and pinned == run["commit"]}
+    tree = _plan(PLAN).get("shield_tree")
+    return {
+        "plan": pinned,
+        "run": run["commit"],
+        "shield_tree_plan": tree,
+        "shield_tree_run": run.get("shield_tree"),
+        "accepted": pinned is not None and pinned == run["commit"] and tree is not None and tree == run.get("shield_tree"),
+    }
 
 
 def _done_but_for_limits(record: Mapping[str, Any]) -> bool:
@@ -751,6 +861,7 @@ def _plan(path: Path) -> dict[str, Any]:
         subjects, models = plan["subjects"], plan["models"].values()
         ok = (
             (plan["commit"] is None or (isinstance(plan["commit"], str) and FULL.fullmatch(plan["commit"]) is not None))
+            and (plan.get("shield_tree") is None or (isinstance(plan.get("shield_tree"), str) and FULL.fullmatch(plan["shield_tree"]) is not None))
             and isinstance(plan["suite"], str)
             and isinstance(subjects, list)
             and all(type(plan[name]) is int and plan[name] >= 1 for name in ("deadline_s", "model_timeout_s"))
@@ -763,7 +874,7 @@ def _plan(path: Path) -> dict[str, Any]:
         raise Refused(f"{path} is not a plan: {type(error).__name__}: {error}") from None
     if not ok:
         raise Refused(
-            f"{path} is not a plan: a number is missing or out of range, or `commit` is neither null nor all 40 characters. "
+            f"{path} is not a plan: a number is missing or out of range, or `commit` and `shield_tree` are not null or all 40 characters. "
             f"At most {MOST_AT_A_TIME} trials run at a time."
         )
     return plan
