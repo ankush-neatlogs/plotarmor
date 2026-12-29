@@ -14,6 +14,7 @@ from measurements import benchmark
 from measurements.broad import __main__ as command
 from measurements.broad import run
 from measurements.broad.hashing import folder_hash
+from measurements.broad.scripted import run_scripted
 from measurements.full_product import __main__ as runner
 from plotarmor.bench.registry import Registry
 
@@ -49,6 +50,21 @@ class BroadCommand(unittest.TestCase):
             code = command.main(list(map(str, args)))
         self.assertEqual(code, expected, text.getvalue())
         return text.getvalue()
+
+    def test_scripted_command_writes_a_comparable_result(self) -> None:
+        source = self.home / "single"
+        folder = source / "broad-101"
+        folder.mkdir(parents=True)
+        original = Path("scenarios/broad-101")
+        for name in ("v1.json", "agents.json"):
+            (folder / name).write_bytes((original / name).read_bytes())
+        out = self.home / "scripted"
+        text = run_scripted("open", out, source, [])
+        self.assertIn("wrong caught 1", text)
+        self.assertIn("right PASS 0", text)
+        compared = run_scripted("open", self.home / "scripted-2", source, [out])
+        self.assertIn("result 1:", compared)
+        self.assertIn("result 2:", compared)
 
     def test_external_situation_plays_both_scripts_and_checks_the_named_rule(self) -> None:
         folder = self.scenario("broad-101")

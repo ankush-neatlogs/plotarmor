@@ -15,6 +15,7 @@ from .checker import check_folders
 from .hashing import folder_hash
 from .report import analyze_runs, markdown
 from .run import MODELS, PLAN, start
+from .scripted import run_scripted
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -25,12 +26,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     check.add_argument("folders", nargs="+", type=Path)
     hashed = commands.add_parser("hash")
     hashed.add_argument("folder", type=Path)
+    scripted = commands.add_parser("scripted")
+    scripted.add_argument("--half", required=True, choices=("open", "locked"))
+    scripted.add_argument("--out", required=True, type=Path)
+    scripted.add_argument("--scenarios", type=Path)
+    scripted.add_argument("--compare", nargs="*", type=Path, default=[])
     report = commands.add_parser("report")
     report.add_argument("runs", nargs="+", type=Path)
     report.add_argument("--json", action="store_true")
     report.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.command == "scripted":
+            print(run_scripted(args.half, args.out, args.scenarios, args.compare), end="")
+            return 0
         if args.command == "hash":
             print(folder_hash(args.folder))
             return 0
