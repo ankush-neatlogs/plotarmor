@@ -406,6 +406,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `client/` | The action store and the sending of events over HTTP. Standard library only | `Client`, `HttpActionStore`, `EventSender` | SDK |
 | `cli/`, `webapp/` | Commands, and the web pages that `plotarmor show` serves | `main(argv)` | CLI |
 | `bench/` | Scenarios, runner, report. `bench/graders/` is independent | | Benchmark |
+| `result_export.py` | Stable JSON exports for assessed and benchmarked runs | `validate`, `assess_results`, `benchmark_results` | Benchmark |
 
 Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane).
 
