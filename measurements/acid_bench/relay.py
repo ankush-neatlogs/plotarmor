@@ -187,7 +187,7 @@ class _GoogleCalls:
         if not isinstance(choices, list) or len(choices) != 1:
             raise CapReached("Google did not return one completion")
         with self._lock:
-            for call in choices[0].get("message", {}).get("tool_calls", ()):
+            for call in (choices[0].get("message") or {}).get("tool_calls") or ():  # Google may send null
                 alias = f"relay-{secrets.token_hex(16)}"
                 self._calls[alias] = copy.deepcopy(call)
                 call["id"] = alias
@@ -198,7 +198,7 @@ class _GoogleCalls:
         body = copy.deepcopy(body)
         with self._lock:
             for message in body.get("messages", ()):
-                for call in message.get("tool_calls", ()):
+                for call in message.get("tool_calls") or ():
                     saved = self._calls.get(call.get("id"))
                     if saved is None or not _same_function(call.get("function"), saved.get("function")):
                         raise CapReached("Google tool call identity is unknown or changed")

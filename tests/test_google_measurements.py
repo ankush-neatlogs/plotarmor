@@ -98,6 +98,12 @@ class GoogleRelay(unittest.TestCase):
             for original, restored in pool.map(one, range(4)):
                 self.assertEqual(restored, original)
 
+    def test_no_tool_calls_may_come_as_null(self) -> None:
+        answer = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "Done.", "tool_calls": None}}]}
+        self.assertEqual(self.calls.remember(answer), answer)
+        body = {"messages": [{"role": "assistant", "content": "Done.", "tool_calls": None}]}
+        self.assertEqual(self.calls.restore(body), body)
+
     def test_changed_call_is_refused_before_any_request(self) -> None:
         _, answer = self.exchange({"messages": []}, completion([call("x", "opaque")]))
         message = answer["choices"][0]["message"]
