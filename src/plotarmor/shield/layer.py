@@ -34,6 +34,7 @@ from plotarmor.interfaces import (
     error_code,
 )
 from plotarmor.schema import (
+    FAULT_ERRORS,
     ActionRecord,
     ActionState,
     Attempt,
@@ -452,6 +453,8 @@ class Shield:
         except Exception:  # noqa: BLE001 - `code` can be made by code that fails
             code = type(error).__name__
         self._errors[slot.action_key, slot.slot] = code
+        if code in FAULT_ERRORS:
+            return  # in a test we have made it ourselves, and docs/faults.md says how to declare it
         if (job.tool.name, code) not in self._told and messages.may_be_declared(job.tool, code):
             self._told.add((job.tool.name, code))
             _logger.warning("%s failed, and nobody knows if it wrote something. %s", job.tool.name, messages.declare(code))
