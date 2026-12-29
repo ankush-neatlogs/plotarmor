@@ -31,6 +31,7 @@ from plotarmor.runtime.effects import (
     reading,
     reading_before,
     requested,
+    seen_in,
 )
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
@@ -456,11 +457,22 @@ class Run:
             return self._not_read(exc)
         return self._read(body)
 
-    def record_effects(self, tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
-        """Record effects that someone else read: all that `tools` had since the run started."""
-        return self._read(attributed(self._events(), tools, effects))
+    def seen(self) -> dict[str, int]:
+        """What is on record now of this run and its sub-agents. Take it before you read the target system by
+        yourself, and give it to `record_effects`: the reading then covers the calls up to here."""
+        return seen_in(self._events())
+
+    def record_effects(
+        self, tools: Iterable[str], effects: Iterable[Effect], seen: Mapping[str, int] | None = None
+    ) -> EffectsRead:
+        """Record effects that someone else read. Without `seen`, cross-run order is unknown."""
+        return self._read(attributed(self._events(), tools, effects, seen))
 
     def _read(self, body: EffectsRead) -> EffectsRead:
+        if body.seen is not None:
+            seen = dict(body.seen)
+            seen[self.id] = min(seen.get(self.id, self._log.last_seq), self._log.last_seq)
+            body = replace(body, seen=seen)
         self._log.record(body)
         return body
 

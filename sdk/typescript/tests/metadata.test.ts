@@ -52,7 +52,7 @@ test("every run, sub-agent and call outside a run carries the agent, the scope a
   assert.deepEqual(
     events.flatMap(({ body }) => (body.kind === "delegation" ? [body.child_run_id] : [])), [starts[1]!.run_id, starts[2]!.run_id],
   );
-  // Between two runs only the time says what came first, also if all of it took less than a millisecond.
+  // For a reader that knows no `seen`, only the time says what came first, also within one millisecond.
   const work = events.slice(0, -4);
   for (const [i, event] of work.entries()) {
     const before = work[i - 1];

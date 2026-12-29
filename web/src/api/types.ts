@@ -272,6 +272,7 @@ export type EffectsRead = {
   readonly tools: readonly (string)[];
   readonly effects: readonly (Effect)[];
   readonly kind: "effects_read";
+  readonly seen: Readonly<Record<string, number>> | null;
 };
 
 export type ErrorInfo = {
@@ -601,6 +602,7 @@ export type Run = {
   readonly unclassified_text: readonly (string)[];
   readonly usage: readonly (Usage)[] | null;
   readonly faults: readonly (Fault)[] | null;
+  readonly order_unknown: readonly (string)[];
 };
 
 export type RunContext = {
