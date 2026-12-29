@@ -12,7 +12,7 @@ from plotarmor.bench.graders import grade
 from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, ScriptedAgent
 from plotarmor.bench.registry import ROOT as SCENARIOS
 from plotarmor.bench.registry import Registry
-from plotarmor.schema import Subject
+from plotarmor.schema import ModelPrice, PriceTable, Subject
 
 
 class KindsTest(unittest.TestCase):
@@ -57,7 +57,12 @@ class KindsTest(unittest.TestCase):
             with self.subTest(scenario=scenario, not_met=not_met):
                 self.assertEqual(kinds.right_status(scenario, {"status": "caught", "not_met": not_met}, document), said)
 
-    def test_analyze_run_reads_bundles_and_separates_plotarmor_status(self) -> None:
+    def test_fake_tool_costs_are_zero_and_model_prices_remain(self) -> None:
+        prices = PriceTable("model", {"scripted": ModelPrice(7, 11)}, {"create_refund": 99})
+        found = kinds._prices_with_zero_tool_costs(prices, ("create_refund", "send_email"))
+        self.assertEqual(found.models, prices.models)
+        self.assertEqual(found.tool_call_microusd, {"create_refund": 0, "send_email": 0})
+
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             bench = root / "bench"

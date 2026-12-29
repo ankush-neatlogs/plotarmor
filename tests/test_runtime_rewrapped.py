@@ -324,7 +324,7 @@ class RewrappedTest(unittest.TestCase):
         report = armor.check(run)
         found = {finding.check: finding.status for finding in report.result.findings}
         self.assertIs(found[OUTCOME], Status.MET)  # the first reading held no refund: it asked again
-        self.assertIs(report.verdict, Verdict.WARN)  # only the last message is missing
+        self.assertIs(report.verdict, Verdict.BLOCK)  # the last message is missing
 
     def test_it_says_so_in_the_log(self) -> None:
         logging.getLogger("plotarmor").setLevel(logging.WARNING)

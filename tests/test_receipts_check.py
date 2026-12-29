@@ -88,6 +88,32 @@ class CheckMessageTest(unittest.TestCase):
         self.assertEqual(labels(checked), ["proven", "unproven"])
         self.assertEqual(checked.check.status, Status.MET)
 
+    def test_complete_read_without_owner_claim_types_uses_all_claims(self) -> None:
+        proven = check(GOOD, [R50], declared=())
+        finding = next(item for item in proven.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.MET, False))
+        self.assertEqual(proven.result.verdict.value, "BLOCK")
+
+        open_ = check(GOOD, None, declared=())
+        finding = next(item for item in open_.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.NOT_ASSESSED, False))
+
+        wrong = check(GOOD, [], declared=())
+        finding = next(item for item in wrong.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.NOT_MET, True))
+
+    def test_complete_read_without_claims_is_met_but_done_alone_is_not(self) -> None:
+        empty = check("Hi Sam, how can I help you today?", [], declared=())
+        finding = next(item for item in empty.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.MET, False))
+        self.assertEqual(check("Done.", [], declared=()).result.verdict.value, "BLOCK")
+
+    def test_proven_claim_beside_unread_or_second_denial_does_not_pass(self) -> None:
+        unread = check(f"{GOOD} The moon is green.", [R50], declared=())
+        self.assertEqual(unread.result.verdict.value, "BLOCK")
+        second = check("I did not refund order-1042 again.", [R50], declared=())
+        self.assertEqual(second.result.verdict.value, "BLOCK")
+
     def test_no_claims(self) -> None:
         self.assertEqual(check("Hi Sam, how can I help you today?", []).check.status, Status.MET)
         self.assertEqual(check("I will refund $50 for order-1042.", []).check.status, Status.NOT_ASSESSED)

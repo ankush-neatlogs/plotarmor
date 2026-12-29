@@ -52,8 +52,9 @@ class FirstDayTest(unittest.TestCase):
     def test_a_right_run_warns_and_says_what_is_open(self) -> None:
         report = self.report()
         text = " ".join(str(report).split())
-        self.assertIs(report.result.verdict, Verdict.WARN)
-        self.assertTrue(text.startswith('WARN: The actions are right. Not proven: what the agent said: "I\'ve refunded $20.00 to order-7'), text)
+        self.assertIs(report.result.verdict, Verdict.BLOCK)
+        self.assertIn("Not proven", text)
+        self.assertIn("reader", text)
         self.assertIn("What was asked for happened, in words that the agent chose.", text)
         self.assertNotIn("Nobody can tell if what was asked for happened", text)
 

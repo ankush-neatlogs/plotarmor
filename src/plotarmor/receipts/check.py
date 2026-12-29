@@ -91,6 +91,8 @@ def check_message(
     if read_on is not None:
         reading = read_on(reading)
     run = with_claims(run, reading)
+    if asked.output is not None and asked.output.note and not run.unclassified_text:
+        run = replace(run, unclassified_text=(f"The reader left out a claim: {asked.output.note}",))
     result = check_run(run)
     read_by = {claim.id: part for part in reading.parts for claim in part.claims}
     claims = {claim.id: claim for claim in run.claims or ()}

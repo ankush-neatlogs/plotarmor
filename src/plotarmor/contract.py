@@ -433,7 +433,9 @@ def _optional_for_run(
     finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action] = ()
 ) -> bool:
     if finding.check == "receipts.final_claims":
-        return finding.status is Status.NOT_ASSESSED and not run.policy.declared_claim_types
+        if run.policy.declared_claim_types or run.final_message is None or run.claims is None or run.unclassified_text:
+            return False
+        return finding.status not in (Status.NOT_MET, Status.INCONCLUSIVE)
     if finding.check == "outcome.requested_effects":
         return _worded_outcome_is_open(finding, run, findings, actions)
     if finding.check != "toolcert.idempotency" or finding.subject is None:
@@ -979,7 +981,7 @@ def _parse_finding(value: Any, where: str) -> Finding:
     )
     expected = CHECKS[check]
     optional_form = not finding.required and (
-        (check == "receipts.final_claims" and finding.status is Status.NOT_ASSESSED)
+        (check == "receipts.final_claims" and finding.status in (Status.MET, Status.NOT_ASSESSED))
         or (
             check == "toolcert.idempotency"
             and finding.status is Status.NOT_MET

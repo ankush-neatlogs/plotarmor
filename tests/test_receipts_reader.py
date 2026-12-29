@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from measurements.reader import ANSWERS, recorded_judge
+from plotarmor.contract import Status
 from plotarmor.judge import Budget, JudgeModel, ModelJudge, OpenRouterJudge, RecordedJudge
 from plotarmor.receipts import DEFAULT_RULES, check_message, rules_for_tools
 from plotarmor.schema import ModelPrice, PriceTable, ReadBack, SideEffectKind, ToolDef
@@ -236,7 +237,15 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([item.label.value for item in checked.receipts], ["proven"])
         assert checked.judge.output is not None
         self.assertIn("1 claims were left out", checked.judge.output.note)
+        self.assertTrue(checked.run.unclassified_text)
 
+    def test_reader_failure_keeps_message_incomplete(self) -> None:
+        run, events = recorded(ODD, [R50], declared=())
+        checked = check_message(run, events, DEFAULT_RULES, scripted("not json", full=True)[0], BUDGET)
+        finding = next(item for item in checked.result.findings if item.check == "receipts.final_claims")
+        self.assertEqual((finding.status, finding.required), (Status.NOT_ASSESSED, True))
+
+    def test_claim_type_derives_from_tool_definition(self) -> None:
         tool = ToolDef(
             "write_widget",
             "1",
