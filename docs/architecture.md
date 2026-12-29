@@ -518,10 +518,10 @@ Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash o
 | `/actions:now` | GET the clock of the store | Yes | No |
 | `/action-receipts` | GET, list | Yes | Yes |
 | `/key` | GET what the key may do | Yes | No |
-| `/assessments`, `/certificates` | GET, list. POST is planned | Planned | Yes |
-| `/certificates/{id}:verify` | POST | Planned | Yes |
-| `/drift-reports` | GET, list | Planned | Yes |
-| `/certificates/{id}:revoke`, `/economics`, `/tools`, `/price-tables`, `/scenarios` | | Planned | No |
+| `/assessments`, `/certificates` | GET, list, POST stored records. Assessment parts can be read by assessment | Yes | Yes |
+| `/certificates/{id}:verify` | POST | Yes | Yes |
+| `/drift-reports` | GET, list, POST a comparison of stored production runs | Yes | Yes |
+| `/certificates/{id}:revoke`, `/key:revoke`, `/keys/{id}:revoke` | POST | Yes | No |
 | `/toolcert-runs`, `/chaos-runs`, `/stability-runs`, `/receipt-runs` | POST events that a client has recorded, GET the checks. The service never runs a customer's agent or tools | Planned | No |
 | `/runs/{id}` | DELETE: erasure | Planned | No |
 

@@ -138,6 +138,13 @@ class ErrorTest(ServiceCase):
             "/v1/actions:finish",
             "/v1/actions:find",
             "/v1/runs/run-1/events",
+            "/v1/assessments",
+            "/v1/certificates",
+            "/v1/certificates/certificate-none:verify",
+            "/v1/certificates/certificate-none:revoke",
+            "/v1/drift-reports",
+            "/v1/key:revoke",
+            "/v1/keys/key-none:revoke",
         ):
             with self.subTest(path=path):
                 status, body = self.call("POST", path, key, b'{"nested":{"same":1,"same":2}}')
@@ -154,7 +161,21 @@ class ErrorTest(ServiceCase):
             self.call("POST", "/v1/actions:find", self.key(), {"action_key": action().key})[1], {"records": []}
         )
 
-    def test_a_database_that_fails_is_a_503_and_an_unknown_failure_a_500(self) -> None:
+    def test_new_addresses_check_scope_and_body(self) -> None:
+        assess_key = self.key(scopes=("ingest", "read", "assess", "admin"))
+        paths = (
+            "/v1/assessments",
+            "/v1/certificates",
+            "/v1/certificates/certificate-none:revoke",
+            "/v1/drift-reports",
+            "/v1/key:revoke",
+            "/v1/keys/key-none:revoke",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertEqual(self.call("POST", path, self.key(scopes=("read",)), {})[0], 403)
+                self.assertEqual(self.call("POST", path, assess_key, {})[0], 400)
+
         key = self.key()
         self.assertEqual(self.call("GET", "/v1/key", key)[0], 200)
         store = "plotarmor.storage.records.PostgresRecordStore.list"

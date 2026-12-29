@@ -29,6 +29,8 @@ from plotarmor.schema import (
     ActionReceipt,
     ActionRecord,
     ActionState,
+    AgentVersion,
+    Assessment,
     Attempt,
     ClaimReceipt,
     ConfirmedBy,
@@ -39,7 +41,10 @@ from plotarmor.schema import (
     PayloadState,
     Record,
     Settlement,
+    UnverifiedCertificate,
+    Window,
 )
+from plotarmor.service import certificates as certificate_service
 from plotarmor.service import observe, runs
 from plotarmor.storage import (
     Database,
@@ -49,6 +54,7 @@ from plotarmor.storage import (
     Principal,
     StorageError,
     find_key,
+    revoke_key,
 )
 
 logger = logging.getLogger("plotarmor.service")
@@ -108,6 +114,8 @@ Anyone = Annotated[Principal, Depends(key_of)]
 Ingest = Annotated[Principal, Depends(may("ingest"))]
 Read = Annotated[Principal, Depends(may("read"))]
 IngestOrSettle = Annotated[Principal, Depends(may("ingest", "settle"))]
+Assess = Annotated[Principal, Depends(may("assess", "admin"))]
+Admin = Annotated[Principal, Depends(may("admin"))]
 Json = Annotated[dict[str, Any], Body()]
 
 
@@ -196,7 +204,7 @@ class _Outside:
                 break
         if scope["method"] == "POST":
             content_type = dict(scope["headers"]).get(b"content-type", b"").split(b";", 1)[0].strip()
-            if content_type == b"application/json":
+            if content_type == b"application/json" or content_type.startswith(b"application/") and content_type.endswith(b"+json"):
                 from plotarmor.contract import loads
 
                 try:
@@ -307,7 +315,183 @@ def create_app(
             "scopes": sorted(who.scopes),
         }
 
-    # --- Actions: one address for each method of ActionStore ---
+    # --- Assessments and certificates ---
+
+    @app.post("/v1/assessments")
+    def store_assessment(body: Json, who: Assess) -> dict[str, Any]:
+        assessment, stored, keys = certificate_service.assessment_bundle(body, who.org_id, who.project_id)
+        records.put_all(who.org_id, who.project_id, stored)
+        if keys is not None:
+            from plotarmor.storage import store_keys
+
+            store_keys(database, who.org_id, who.project_id, keys)
+        return assessment.to_dict()
+
+    @app.get("/v1/assessments")
+    def assessments(who: Read, limit: int = 50, cursor: str | None = None) -> dict[str, Any]:
+        page = records.list(who.org_id, who.project_id, Assessment, cursor=cursor, limit=limit)
+        return {"records": [record.to_dict() for record in page.records], "next_cursor": page.next_cursor}
+
+    @app.get("/v1/assessments/{assessment_id}")
+    def assessment(assessment_id: str, who: Read) -> dict[str, Any]:
+        found = records.get(who.org_id, who.project_id, Assessment, assessment_id)
+        if found is None:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return found.to_dict()
+
+    @app.get("/v1/assessments/{assessment_id}/report")
+    def assessment_report(assessment_id: str, who: Read) -> dict[str, Any]:
+        found = records.get(who.org_id, who.project_id, Assessment, assessment_id)
+        if found is None:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return certificate_service.report_of(database, events, records, found)
+
+    @app.get("/v1/assessments/{assessment_id}/{part}")
+    def assessment_part(assessment_id: str, part: str, who: Read) -> dict[str, Any]:
+        found = records.get(who.org_id, who.project_id, Assessment, assessment_id)
+        if found is None:
+            raise Refused(404, "not_found", NOT_FOUND)
+        if part not in {"toolcert", "chaosbench", "stability", "receipts", "economics"}:
+            raise Refused(404, "not_found", NOT_FOUND)
+        part_record = certificate_service.assessment_part(records, found, part)
+        if part_record is None:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return part_record.to_dict()
+
+    @app.post("/v1/certificates")
+    def store_certificate(body: Json, who: Assess) -> dict[str, Any]:
+        raw = body.get("certificate", body)
+        signed = UnverifiedCertificate.from_dict(raw)
+        about = signed.read_unverified().assessment
+        if (about.org_id, about.project_id) != (who.org_id, who.project_id):
+            raise Refused(403, "wrong_project", "This certificate belongs to another organization or project.")
+        records.put_all_audited(
+            who.org_id,
+            who.project_id,
+            [signed],
+            actor_key_id=who.key_id,
+            actor_label=who.label,
+            action="certificate.issued",
+            reason=str(body.get("reason", "stored")),
+            subject_kind="certificate",
+            subject_id=signed.certificate_id,
+        )
+        if body.get("keys") is not None:
+            from plotarmor.storage import store_keys
+
+            store_keys(database, who.org_id, who.project_id, certificate_service.certificate.KeyList.from_dict(body["keys"]))
+        return signed.to_dict()
+
+    @app.get("/v1/certificates")
+    def certificates(who: Read, limit: int = 50, cursor: str | None = None) -> dict[str, Any]:
+        page = records.list(who.org_id, who.project_id, UnverifiedCertificate, cursor=cursor, limit=limit)
+        return {"records": [record.to_dict() for record in page.records], "next_cursor": page.next_cursor}
+
+    @app.get("/v1/certificates/{certificate_id}")
+    def certificate_record(certificate_id: str, who: Read) -> dict[str, Any]:
+        found = records.get(who.org_id, who.project_id, UnverifiedCertificate, certificate_id)
+        if found is None:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return found.to_dict()
+
+    @app.post("/v1/certificates/{certificate_id}:verify")
+    def verify_certificate(certificate_id: str, who: Read) -> dict[str, Any]:
+        found = records.get(who.org_id, who.project_id, UnverifiedCertificate, certificate_id)
+        if found is None:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return certificate_service.verify_certificate(database, events, records, found, who.org_id, who.project_id).to_dict()
+
+    @app.post("/v1/certificates/{certificate_id}:revoke")
+    def revoke_certificate(certificate_id: str, body: Json, who: Admin) -> dict[str, Any]:
+        reason = body.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ContractError("reason", "is required")
+        found = certificate_service.revoke_certificate(
+            records,
+            who.org_id,
+            who.project_id,
+            certificate_id,
+            actor_key_id=who.key_id,
+            actor_label=who.label,
+            reason=reason,
+        )
+        if found is None:
+            records.audit_only(
+                who.org_id,
+                who.project_id,
+                actor_key_id=who.key_id,
+                actor_label=who.label,
+                action="certificate.revoked",
+                subject_kind="certificate",
+                subject_id=certificate_id,
+                reason=reason,
+            )
+            raise Refused(404, "not_found", NOT_FOUND)
+        return found.to_dict()
+
+    @app.get("/v1/drift-reports")
+    def drift_reports(
+        who: Read,
+        limit: int = 50,
+        cursor: str | None = None,
+        certificate_id: str | None = None,
+    ) -> dict[str, Any]:
+        where = {} if certificate_id is None else {"certificate_id": certificate_id}
+        page = records.list(who.org_id, who.project_id, certificate_service.DriftReport, where=where, cursor=cursor, limit=limit)
+        return {"records": [record.to_dict() for record in page.records], "next_cursor": page.next_cursor}
+
+    @app.post("/v1/drift-reports")
+    def compare_drift(body: Json, who: Assess) -> dict[str, Any]:
+        certificate_id, window_data, run_ids, running_data = certificate_service.read_drift_request(body)
+        window = Window.from_dict(window_data)
+        running = None if running_data is None else AgentVersion.from_dict(running_data)
+        ids = tuple(run_ids)
+        if not ids:
+            raise ContractError("run_ids", "must name at least one stored production run")
+        if running is None:
+            observed = certificate_service.observed_runs(events, records, who.org_id, who.project_id, ids)
+            running = observed[0].start.context.agent
+        found = certificate_service.compare_stored(
+            database,
+            events,
+            records,
+            who.org_id,
+            who.project_id,
+            certificate_id,
+            running,
+            window,
+            ids,
+        )
+        if found is None:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return found.to_dict()
+
+    @app.post("/v1/key:revoke")
+    def revoke_api_key(body: Json, who: Admin) -> dict[str, Any]:
+        key_id, reason = read(body, {"key_id": str, "reason": str})
+        return {"revoked": revoke_key(
+            database,
+            who.org_id,
+            who.project_id,
+            key_id,
+            actor_key_id=who.key_id,
+            actor_label=who.label,
+            reason=reason,
+        )}
+
+    @app.post("/v1/keys/{key_id}:revoke")
+    def revoke_api_key_at(key_id: str, body: Json, who: Admin) -> dict[str, Any]:
+        reason, = read(body, {"reason": str})
+        return {"revoked": revoke_key(
+            database,
+            who.org_id,
+            who.project_id,
+            key_id,
+            actor_key_id=who.key_id,
+            actor_label=who.label,
+            reason=reason,
+        )}
+
 
     @app.get("/v1/actions:now")
     def now(who: Ingest) -> dict[str, int]:
@@ -373,6 +557,7 @@ def create_app(
                 confirmed_by=by,
                 settlement=settlement,
                 job=job,
+                audit_actor=(who.key_id, who.label) if by_person else None,
             )
         except ContractError:
             raise
