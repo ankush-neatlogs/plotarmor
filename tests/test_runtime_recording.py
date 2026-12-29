@@ -8,8 +8,10 @@ import functools
 import inspect
 import json
 import logging
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -18,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
@@ -548,6 +550,16 @@ class SqliteTest(RuntimeCase):
         self.addCleanup(process.communicate)
         self.addCleanup(process.kill)
         return process
+
+    def test_memory_store_does_not_create_a_file(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        previous = os.getcwd()
+        self.addCleanup(os.chdir, previous)
+        os.chdir(folder.name)
+        armor = self.make(events=":memory:")
+        armor.events.close()
+        self.assertFalse(Path(":memory:").exists())
 
     def test_a_call_that_never_returns_is_on_disk(self) -> None:
         process = self.python(KILLED)

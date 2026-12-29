@@ -89,7 +89,7 @@ These are the times of [architecture.md](architecture.md#8-evidence-retention-an
 
 | Data | Kept | Then | The rule for the worker |
 |---|---|---|---|
-| Events | 90 days after `received_at`. Longer while a valid certificate cites them | Deleted by run | Never a run with an open passport |
+| Events | 90 days after `received_at`. Longer while a valid certificate cites them | Payload values are removed, while hashes and `seq` stay. By run or by task | Never a run with an open passport |
 | The stored result of a `done` slot | 30 days after `changed_at`, set for each project | `result` is removed from the record. A repeat is refused as done | Only `state = 'done'` |
 | A `done` or `failed` slot | 400 days | Deleted. A repeat is new work | Never a slot that is `claimed` or `uncertain`: those stay until someone resolves them |
 | Passports, receipts, results | 400 days | Deleted | |
