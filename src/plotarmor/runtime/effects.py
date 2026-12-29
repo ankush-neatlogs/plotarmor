@@ -11,6 +11,7 @@ from typing import Any
 
 from plotarmor.contract import Effect
 from plotarmor.interfaces import Do, Flow, FoundEffect, Sleep, Tool
+from plotarmor.runtime.order import Order
 from plotarmor.runtime.payloads import is_secret, payload
 from plotarmor.schema import (
     ContractError,
@@ -51,6 +52,7 @@ class Calls:
         self.root = runs[roots[0]]
         self.context = starts[roots[0]].context
         self.events = _in_order(runs.values())
+        self.order = Order(self.events)
         self.complete = _is_complete(runs, self.context)
         self.tools = _definitions(self.events)
         self.made: dict[str, ToolCall] = {}
@@ -62,7 +64,9 @@ class Calls:
         self._actions: dict[str, ExternalAction | None] = {}
         self.faults: dict[str, list[FaultApplied]] = {}  # the planned faults that each call met
         self._let_run: dict[str, Event] = {}  # when the Shield let a write go on to the tool
+        looked: dict[str, Event] = {}  # the reading behind each entry of `before`
         self.extra: dict[str, tuple[str, ...]] = {}  # effects that the Shield found and cannot explain
+        self.order_unknown_tools: set[str] = set()
         for i, event in enumerate(self.events):
             body = event.body
             if isinstance(body, ToolCall):
@@ -84,6 +88,11 @@ class Calls:
                 called = {call.tool for call in self.made.values()}
                 for name in set(body.tools) - called:
                     self.before[name] = frozenset(e.id for e in body.effects if e.tool == name)
+                    looked[name] = event
+        for name, event in looked.items():
+            # A call in the same millisecond may have been first, and then its write is not older than the run.
+            if not all(self.order.before(event, call) for call in self._calls_of(name)):
+                del self.before[name]
 
     @cached_property
     def requested(self) -> frozenset[str]:
@@ -124,19 +133,49 @@ class Calls:
             return None
         return min(max(0, reached - begun), result.duration_ms)
 
+    def _calls_of(self, tool: str) -> list[Event]:
+        return [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]
+
     def called_after(self, tool: str, event: Event) -> bool:
-        """The run called the tool after this event, or a sub-agent did."""
-        starts = [self._started[call_id][1] for call_id, call in self.made.items() if call.tool == tool]
-        return any(
-            start.seq > event.seq
-            if start.run_id == event.run_id
-            else start.at_ms is None or event.at_ms is None or start.at_ms > event.at_ms
-            for start in starts
-        )
+        """The run or a sub-agent called the tool after this event, or its order is unknown."""
+        return any(self.order.relation(call, event) is not True for call in self._calls_of(tool))
+
+    def called_in_the_moment_of(self, tool: str, event: Event) -> bool:
+        """Whether the order of this reading and a call is unknown."""
+        return self.order_unknown_after(tool, event)
+
+    def order_unknown_after(self, tool: str, event: Event) -> bool:
+        return any(self.order.relation(call, event) is None for call in self._calls_of(tool))
+
+    def began_before(self, first: str, second: str) -> bool:
+        return self.order.before(self._started[first][1], self._started[second][1])
+
+    def ordered_call_ids(self) -> list[str]:
+        """Return calls in a stable order that honors every proven relation."""
+        remaining = list(self.made)
+        out: list[str] = []
+        while remaining:
+            next_id = next(
+                (
+                    call_id
+                    for call_id in remaining
+                    if not any(
+                        self.order.before(self._started[other][1], self._started[call_id][1])
+                        for other in remaining
+                        if other != call_id
+                    )
+                ),
+                remaining[0],
+            )
+            remaining.remove(next_id)
+            out.append(next_id)
+        return out
 
     def overlap(self, earlier: str, later: str) -> bool:
-        """The later call began before the earlier one had ended."""
-        return earlier in self._ended and self._ended[earlier][0] > self._started[later][0]
+        """Whether the record does not prove that the later call began after the earlier ended."""
+        return earlier in self._ended and self.order.relation(
+            self._started[later][1], self._ended[earlier][1]
+        ) is None
 
     def action(self, call_id: str) -> ExternalAction | None:
         """What the call wanted to write, if its arguments are on record and say so."""
@@ -237,14 +276,8 @@ def _start(events: list[Event]) -> RunStarted:
 
 
 def _in_order(runs: Iterable[list[Event]]) -> list[Event]:
-    """By time, but never against the numbers of a run: a clock can be set back."""
-    timed = []
-    for i, events in enumerate(runs):
-        latest = 0
-        for event in events:
-            latest = max(latest, event.at_ms or 0)  # an import may have no times
-            timed.append(((latest, i, event.seq), event))
-    return [event for _, event in sorted(timed, key=lambda pair: pair[0])]
+    """Return a deterministic list. Verdict code asks `Order` before it infers anything from it."""
+    return [event for mine in runs for event in mine]
 
 
 def _is_complete(runs: dict[str, list[Event]], first: RunContext) -> bool:
@@ -292,12 +325,21 @@ def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
     return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
+def seen_in(events: Iterable[Event]) -> dict[str, int]:
+    """The number of the last event of each run."""
+    last: dict[str, int] = {}
+    for event in events:
+        last[event.run_id] = max(event.seq, last.get(event.run_id, 0))
+    return last
+
+
 def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable[str] = ()) -> Flow:
     """Read back every write tool that the run called, and return an EffectsRead.
 
     A tool is left out when it cannot be read, or when an effect may be older than this work: that
     is missing evidence, not "no effects". Yields the steps, so that one text serves sync and async.
-    What was there before is not known for `unseen`: another system was looked at.
+    What was there before is not known for `unseen`: another system was looked at. `events` must be those that
+    are on record now: a call that is not among them is one that this reading may have missed.
     """
     calls = Calls(events)
     for name in unseen:
@@ -327,7 +369,7 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable
         if stored is not None:
             names.append(name)
             effects += stored
-    return EffectsRead(tuple(names), tuple(effects))
+    return EffectsRead(tuple(names), tuple(effects), seen=seen_in(calls.events))
 
 
 def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> bool:
@@ -338,15 +380,18 @@ def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> b
     return last is not None and not any(calls.called_after(name, last) for name in tools)
 
 
-def attributed(events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
-    """The same for effects that all happened during this run, such as those of a sandbox."""
+def attributed(
+    events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect], seen: Mapping[str, int] | None
+) -> EffectsRead:
+    """The same for effects that all happened during this run, such as those of a sandbox. `seen` is what was on
+    record before somebody read them, and None if nobody noted it."""
     calls, names, out = Calls(events), tuple(tools), []
     given = list(effects)
     for name in names:
         known = _attribute(calls, name, [e for e in given if e.tool == name], frozenset()) or []
         tool = calls.tools.get(name)
         out += known if tool is None else [_stored(tool, effect) for effect in known]
-    return EffectsRead(names, tuple(out))
+    return EffectsRead(names, tuple(out), seen=None if seen is None else dict(seen))
 
 
 def drive(flow: Flow) -> Any:

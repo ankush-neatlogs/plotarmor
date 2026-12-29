@@ -63,6 +63,8 @@ The signature is Ed25519 over the UTF-8 bytes of `payload`. `tests/contracts/sig
 
 `certificate.bundle.build(signed, evidence, key)` collects the certificate, a report, all events of the runs and every cited record, with a signed list of hashes. `write_zip` or `write_directory` stores it. `check(read(path), keys, now, revocations)` needs only your public keys and finds a change of any byte. The bundle holds what the tools sent and received: treat it like the data of your agent.
 
+Whoever checks certificates or bundles upgrades PlotArmor before those who make them: a reader refuses a field that it does not know, such as `seen` of an `effects_read` event since 29 December 2026.
+
 It shows that the evidence is whole and that the verdict follows from the checks. It does not run the checks again, and it cannot show that the events are true: whoever controls the agent's process can record false ones.
 
 ## Passports

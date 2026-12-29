@@ -51,6 +51,7 @@ export class Run {
   readonly #called = new Set<string>();
   readonly #callIds = new Map<string, string>(); // by the id that the model gave the call
   #open = true;
+  #found = false; // a reader gets to this run from the first one
   #receipts: Receipts | null = null;
 
   /** Use `armor.run(...)`. */
@@ -154,7 +155,9 @@ export class Run {
   }
 
   startNow(): void {
-    if (this.#parent) this.#parent.#delegated(this);
+    this.#found = this.#parent ? this.#parent.#delegated(this) && this.#parent.#found : true;
+    // A reading must not claim to have seen what nobody will find: then it would count for nothing.
+    if (this.#found) this.#work.logs.push(this.#log);
     this.#log.start();
   }
 
@@ -297,11 +300,11 @@ export class Run {
     if (this.#parent) this.#parent.#calls(name);
   }
 
-  #delegated(child: Run): void {
-    this.#note(() => ({
+  #delegated(child: Run): boolean {
+    return this.#log.record({
       kind: "delegation", child_run_id: child.id, child_agent: child.context.agent.name,
       call_id: places.getStore()?.call_id ?? null,
-    }));
+    });
   }
 }
 

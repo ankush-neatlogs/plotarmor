@@ -321,8 +321,8 @@ class RewrappedTest(unittest.TestCase):
             return run
 
         run = asyncio.run(whole())
-        with self.assertRaisesRegex(RuntimeError, "aread_effects"):
-            armor.check(run)
+        report = armor.check(run)
+        self.assertIs(report.verdict, Verdict.BLOCK)
 
     def test_it_says_so_in_the_log(self) -> None:
         logging.getLogger("plotarmor").setLevel(logging.WARNING)
