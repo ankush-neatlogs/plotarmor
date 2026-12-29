@@ -231,6 +231,11 @@ class AdviceTest(Case):
             self.assertIn("If the target system guarantees that nothing was written", text)
             self.assertIn("the write could be made twice", text)
 
+    def test_the_log_says_nothing_about_a_fault_that_a_test_made(self) -> None:
+        said, refusal = self.after("rate_limit")
+        self.assertEqual(said, [])
+        self.assertIn('errors={"rate_limit": "no_effect"}', refusal)
+
     def test_a_code_that_may_hold_data_is_not_repeated(self) -> None:
         for code in ("no refund for ana@example.com", "x" * 61, ""):
             self.assertFalse(may_be_declared(REFUND, code))
