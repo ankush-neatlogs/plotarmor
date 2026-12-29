@@ -7,6 +7,7 @@ import io
 import json
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -203,6 +204,25 @@ class WebPagesTest(DemoCase):
         report = get(f"assessments/{before['assessment_id']}/report")
         self.assertEqual([before[k] for k in ("verdict", "title", "reason")], [report[k] for k in ("verdict", "title", "reason")])
         self.assertEqual(newest_page(directory), "demo")
+
+    def test_a_page_that_asks_for_many_records_at_once_gets_them_all(self) -> None:
+        directory = self.new_directory()
+        self.command("demo", directory=directory)
+        httpd = create_server(directory)
+        self.addCleanup(httpd.server_close)
+        calls = []
+        for _ in range(60):  # all of them wait before the server takes the first one
+            call = socket.create_connection(httpd.server_address[:2], timeout=30)
+            self.addCleanup(call.close)
+            call.sendall(b"GET /v1/demo HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            calls.append(call)
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        try:
+            self.assertEqual({call.recv(12) for call in calls}, {b"HTTP/1.0 200"})
+        finally:
+            httpd.shutdown()
+            thread.join()
 
     def test_only_a_directory_with_a_demo_has_its_page(self) -> None:
         with self.assertRaises(NotThere):
