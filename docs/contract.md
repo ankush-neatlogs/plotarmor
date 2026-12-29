@@ -25,7 +25,7 @@
 - **`not_applicable`** in a tool record is the word of the tool's owner. Nothing checks the reason, so show it.
 - **Who writes them** uses `check_run`, or `check_message`, which calls it. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
 
-Different `at_ms` values do not prove order because clocks can come from different machines. PlotArmor uses only event numbers, recorded delegation and child end, or `EffectsRead.seen`.
+Different `at_ms` values do not prove order because clocks can come from different machines. PlotArmor uses only event numbers, recorded delegation and child end, or `EffectsRead.seen`. A `not_met` finding that does not depend on order stays `not_met`.
 
 The records of the active product are in `plotarmor.schema`. [architecture.md](architecture.md) says how recorded events become a `Run`.
 

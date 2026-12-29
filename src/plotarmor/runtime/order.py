@@ -45,8 +45,6 @@ class Order:
         if first.run_id != second.run_id and (
             isinstance(first.body, EffectsRead) or isinstance(second.body, EffectsRead)
         ):
-            if isinstance(second.body, EffectsRead) and self._after_parent_end(first, second):
-                return True
             return None
         if first.run_id == second.run_id:
             return first.seq < second.seq

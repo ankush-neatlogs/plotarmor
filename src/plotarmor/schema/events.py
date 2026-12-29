@@ -361,9 +361,9 @@ class EffectsRead(Record):
 
     A write tool that no such event names was not read back, which is not the same as no effects.
 
-    `seen` has the number of the last event of each run of the work that was on record before the reading
-    began. It covers the calls up to there and no others, whatever the clocks say. None: nobody noted it, and
-    then only the times can tell for a sub-agent.
+    `seen` has the number of the last event of each run that was on record before the reading
+    began. It covers the calls up to there and no others, whatever the clocks say. None means that nobody
+    recorded the snapshot, so cross-run order is unknown.
     """
 
     tools: tuple[ToolName, ...]

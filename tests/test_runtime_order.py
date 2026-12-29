@@ -246,6 +246,45 @@ class ReadingTest(OrderCase):
         report = armor.check(run, says=SAYS)
         self.assertIs({a.check: a.status for a in report.answers}[OUTCOME], Status.NOT_MET)
 
+    def test_async_read_back_never_blocks_check_inside_a_loop(self) -> None:
+        armor = self.make()
+        refunds: list[dict[str, Any]] = []
+
+        async def create_refund(order_id: str, amount: int, key: str) -> dict[str, Any]:
+            value = {"refund_id": f"refund-{key}", "order_id": order_id, "amount": amount, "key": key}
+            refunds.append(value)
+            return value
+
+        async def find_refunds(identity: Any) -> list[dict[str, Any]]:
+            return list(refunds)
+
+        tool = armor.tool(
+            create_refund,
+            side_effect="write", identity_fields="order_id", content_fields="amount", key_argument="key",
+            effect_id_field="refund_id", timeout_ms=1000, settle_ms=200, read_back=find_refunds,
+        )
+
+        async def whole() -> None:
+            async with armor.run(requests=ASKED) as run:
+                await tool("order-1", 50, "key-1")
+                await run.aread_effects()
+                await tool("order-1", 50, "key-2")
+            with self.assertRaisesRegex(RuntimeError, r"Use `await run.aread_effects\(\)` before armor.check"):
+                armor.check(run)
+
+        asyncio.run(whole())
+
+    def test_unknown_order_keeps_a_certain_duplicate_failure(self) -> None:
+        armor = self.make()
+        system = System(armor, False)
+        run = self.refund_twice(armor, system, handoff=True, reads=True)
+        recorded = to_run(armor.read(run.id))
+        unknown = replace(recorded, order_unknown=("create_refund",))
+        result = check_run(unknown)
+        statuses = {finding.check: finding.status for finding in result.findings}
+        self.assertIs(statuses["idempotency.no_duplicate_actions"], Status.NOT_MET)
+        self.assertIs(statuses["outcome.requested_effects"], Status.NOT_MET)
+
     def test_a_store_error_after_append_does_not_reach_the_agent(self) -> None:
         class Lossy(SqliteEventStore):
             lose: str | None = None
@@ -447,6 +486,36 @@ class RetryTest(OrderCase):
 
 
 class LongChainTest(OrderCase):
+    def test_old_read_without_seen_after_parent_end_has_unknown_order(self) -> None:
+        armor = self.make()
+        system = System(armor, False)
+
+        async def helper(handoff: Handoff) -> None:
+            await asyncio.sleep(0.05)
+            async with armor.run(handoff=handoff):
+                await system.pay("key-2")
+
+        async def whole() -> Run:
+            async with armor.run(requests=ASKED) as run:
+                await system.pay("key-1")
+                task = asyncio.create_task(helper(run.delegate("helper")))
+                run.usage("scripted", cost_usd=0.001)
+                run.final("I refunded 50 for order-1.")
+            run.read_effects()
+            await task
+            return run
+
+        run = asyncio.run(whole())
+        events = [
+            replace(event, body=replace(event.body, seen=None)) if isinstance(event.body, EffectsRead) else event
+            for event in armor.read(run.id)
+        ]
+        result = check_run(to_run(events))
+        statuses = {finding.check: finding.status for finding in result.findings}
+        self.assertEqual(len(system.refunds), 2)
+        self.assertIs(statuses[OUTCOME], Status.INCONCLUSIVE)
+        self.assertIs(statuses[RETRY], Status.INCONCLUSIVE)
+
     def test_a_helper_of_a_helper_came_after_the_reading_whatever_its_clock_says(self) -> None:
         """No note of what was seen, and a clock that is an hour behind: the start of the chain still tells."""
         armor = self.make()
