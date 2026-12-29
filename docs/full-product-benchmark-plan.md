@@ -123,7 +123,7 @@ The user approved $20 for DeepSeek 1214 and $3 for Haiku on 29 December. Each mo
 | List price per million output tokens | $0.60 | $0.50 |
 | Output limit per request | 4,096 tokens | 4,096 tokens |
 
-- **The rehearsal cost at list prices is $0.1537 for DeepSeek and $0.1281 for Haiku.** Each rehearsal sent 1,980 scripted requests. These values come from the recorded scripted token counts, not from model calls.
+- **The rehearsal cost at list prices is $0.1537 for DeepSeek and $0.1092 for Haiku.** Each rehearsal sent 1,980 scripted requests. These values come from the recorded scripted token counts, not from model calls.
 - Four requests run at a time. After a refusal, the pause grows after each refusal in a row. DeepSeek and Haiku stop after 8 refusals in a row or 100 refusals in all. A stopped run can continue later.
 - The benchmark also has its own budget file, which is the room left in the ledger at the start of the run. It sets two attempts aside for each request, so it ends a run cleanly a little before the ledger would.
 
@@ -217,7 +217,7 @@ On commit `b9ae1aa`, with the scripted habit `retries-new-key` in place of each 
 | Trials started, of 600 planned | 600, none ran again | 600, none ran again |
 | Requests: in the ledger, sent by the relay, answered in the trials | 1,980, 1,980, 1,980 | 1,980, 1,980, 1,980 |
 | Requests that failed | 0 | 0 |
-| Charged at list prices from scripted token counts | $0.1537 | $0.1281 |
+| Charged at list prices from scripted token counts | $0.1537 | $0.1092 |
 | raw and observe: measured, with a repeated side effect | 150 and 150, 75 and 75 | 150 and 150, 75 and 75 |
 | guard and full: not admitted, measured, with a repeated side effect | 15 and 15, 135 and 135, 0 and 0 | 15 and 15, 135 and 135, 0 and 0 |
 | Repeated side effect, guard against raw, over 27 scenarios | 44% to 0%, -65 to -24 points, shown | 44% to 0%, -65 to -24 points, shown |
