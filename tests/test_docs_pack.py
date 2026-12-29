@@ -279,5 +279,25 @@ class SdkDocTest(unittest.TestCase):
         self.assertEqual((checked.stdout, checked.stderr), (shown, ""))
 
 
+class PagesLinkedTest(unittest.TestCase):
+    def test_readme_links_the_new_pages(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for target in ("docs/passport.md", "docs/reference.md", "docs/runbook.md", "docs/sdk.md", "CHANGELOG.md"):
+            self.assertIn(f"]({target})", readme)
+            self.assertTrue((ROOT / target).is_file(), target)
+
+    def test_every_local_link_goes_somewhere(self) -> None:
+        for page in ("README.md", "CHANGELOG.md", "docs/passport.md", "docs/reference.md", "docs/runbook.md", "docs/sdk.md"):
+            text = (ROOT / page).read_text(encoding="utf-8")
+            for target, anchor in re.findall(r"\]\((?!https?:)([^)#]*)(?:#([^)]*))?\)", text):
+                file = (ROOT / page).parent / target if target else ROOT / page
+                with self.subTest(page, link=target, anchor=anchor):
+                    self.assertTrue(file.exists(), f"{page}: {target}")
+                    if anchor:
+                        titles = re.findall(r"^#+ (.+)$", file.read_text(encoding="utf-8"), re.MULTILINE)
+                        ids = [re.sub(r"[^\w -]", "", title).lower().replace(" ", "-") for title in titles]
+                        self.assertIn(anchor, ids)
+
+
 if __name__ == "__main__":
     unittest.main()
