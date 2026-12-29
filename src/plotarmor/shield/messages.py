@@ -273,7 +273,7 @@ def _identity(action: ExternalAction, tool: ToolDef) -> str:
 
 
 def _with(tool: ToolDef, values: Mapping[str, Any]) -> str:
-    shown = [text for name in tool.content_fields if (text := _value(tool, name, values.get(name)))]
+    shown = [text for name in tool.item_content_fields if (text := _value(tool, name, values.get(name)))]
     return f" with {' and '.join(shown)}" if shown else ""
 
 

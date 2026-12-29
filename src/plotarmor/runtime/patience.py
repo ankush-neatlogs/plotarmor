@@ -117,6 +117,9 @@ class PatientActions:
     def claim(self, *args: Any, **kwargs: Any) -> Claim:
         return self._patience.call(self._store.claim, *args, **kwargs)
 
+    def claim_batch(self, *args: Any, **kwargs: Any) -> tuple[Claim, ...]:
+        return self._patience.call(self._store.claim_batch, *args, **kwargs)
+
     def retry(self, *args: Any, **kwargs: Any) -> ActionRecord | None:
         return self._patience.call(self._store.retry, *args, **kwargs)
 

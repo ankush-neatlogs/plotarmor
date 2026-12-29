@@ -13,7 +13,7 @@ import logging
 import math
 import threading
 import time
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -54,7 +54,7 @@ from plotarmor.schema import (
     TotalMoved,
     TotalRead,
 )
-from plotarmor.schema.action import NEVER_MS
+from plotarmor.schema.action import NEVER_MS, clearly_same
 from plotarmor.schema.base import copy_json
 from plotarmor.shield import messages, rules
 from plotarmor.shield.rules import Meaning
@@ -91,7 +91,8 @@ class Shield:
             self._record(call, Decision.NOT_NEEDED, reason, enforced=False)
             return (yield Next(call))
         guard = call.context.mode is Mode.GUARD
-        job = None
+        if tool.batch is not None and guard:
+            return (yield from self._handle_batch(call))
         try:
             action = ExternalAction.of(call.context, tool, dict(call.arguments))
             job = _Job(call, tool, action, guard, self._clock)
@@ -131,7 +132,196 @@ class Shield:
             text = messages.not_checked(action, tool)
         raise WriteRefused(verdict.decision.value, text)
 
-    # --- Deciding ---
+    def _handle_batch(self, call: Invocation) -> Flow:
+        tool = call.tool.definition
+        jobs: list[_Job] = []
+        try:
+            raw = call.arguments.get(tool.batch.items_field) if tool.batch else None
+            if not isinstance(raw, list) or not raw or any(not isinstance(item, Mapping) for item in raw):
+                raise NoIdentity(f"the call to {tool.name} has no list of item objects")
+            actions = [ExternalAction.item_of(call.context, tool, item, raw) for item in raw]
+            jobs = [_Job(call, tool, action, True, self._clock) for action in actions]
+            verdicts = yield from self._decide_batch(jobs)
+        except NoIdentity as exc:
+            self._record(call, Decision.UNPROTECTED, f"Not protected: {exc}.", enforced=False)
+            return (yield Next(call))
+        except Exception as exc:  # noqa: BLE001 - the owner's setting decides
+            self._fail(call, jobs[0] if jobs else None, exc)
+            return (yield Next(call))
+
+        hard = [verdict for verdict in verdicts if verdict.decision not in (Decision.RUN, Decision.REPLAY)]
+        for index, verdict in enumerate(verdicts):
+            if verdict.decision is not Decision.RUN:
+                self._announce(jobs[index], verdict)
+        if hard:
+            decision = hard[0].decision
+            text = self._batch_refusal(jobs, verdicts)
+            raise WriteRefused(decision.value, text)
+
+        slots: dict[int, ActionRecord] = {}
+        run_indices: list[int] = []
+        for index, verdict in enumerate(verdicts):
+            if verdict.decision is Decision.RUN:
+                slot = self._start(jobs[index], verdict)
+                if slot is None:
+                    raise WriteRefused(Decision.SHIELD_FAILED.value, messages.not_checked(jobs[index].action, tool))
+                slots[index] = slot
+                run_indices.append(index)
+        if not run_indices:
+            return self._merge_batch_result(call, verdicts, {}, (), None)
+
+        items = call.arguments[tool.batch.items_field]
+        subset = [items[index] for index in run_indices]
+        execute = getattr(call.execute, "with_argument", None)
+        if execute is None:
+            raise WriteRefused(Decision.SHIELD_FAILED.value, messages.not_checked(jobs[run_indices[0]].action, tool))
+        subcall = replace(
+            call,
+            arguments={**call.arguments, tool.batch.items_field: subset},
+            execute=execute(tool.batch.items_field, subset),
+        )
+        try:
+            answer = yield Next(subcall)
+        except BaseException as exc:
+            for index in run_indices:
+                self._end(jobs[index], slots[index], rules.after_error, exc)
+            raise
+        item_results = self._batch_item_results(tool, jobs, run_indices, answer)
+        self._finish_batch(jobs, slots, item_results)
+        return self._merge_batch_result(call, verdicts, item_results, run_indices, answer)
+
+    def _decide_batch(self, jobs: Sequence[_Job]) -> Generator[Step, Any, tuple[_Verdict, ...]]:
+        found: list[tuple[FoundEffect, ...] | None] = []
+        totals: list[TotalRead | None] = []
+        attempts: list[Attempt] = []
+        for job in jobs:
+            job.read_at, job.could_not_look = job.now(), False
+            if job.call.tool.read_back is not None:
+                job.read_at_store = self._store.now_ms()
+            found.append((yield from _read_back(job)))
+            totals.append((yield from self._read_total(job)))
+            attempts.append(job.attempt(found[-1], totals[-1]))
+        claims = self._store.claim_batch(tuple(job.action for job in jobs), tuple(attempts), jobs[0].now())
+        verdicts: list[_Verdict] = []
+        for job, claim, item_found in zip(jobs, claims, found, strict=True):
+            job.earlier = claim.record
+            if claim.outcome is ClaimOutcome.RUN:
+                verdicts.append(_run(claim, item_found))
+            elif claim.outcome is ClaimOutcome.REPLAY:
+                verdicts.append(_replay(claim, item_found))
+            elif claim.outcome is ClaimOutcome.CONFLICT:
+                verdicts.append(_conflict(claim, item_found))
+            elif claim.outcome is ClaimOutcome.WAIT:
+                verdicts.append(_uncertain(claim, item_found, "another call is still running"))
+            else:
+                verdicts.append(_uncertain(claim, item_found, "an earlier call may still be at work"))
+        if any(claim.outcome is ClaimOutcome.CONFLICT for claim in claims):
+            stored_conflict = any(
+                claim.outcome is ClaimOutcome.CONFLICT
+                and any(slot.slot == claim.record.slot for slot in self._store.find(claim.record.org_id, claim.record.project_id, claim.record.action_key))
+                for claim in claims
+            )
+            if stored_conflict:
+                return tuple(verdicts)
+        if any(claim.outcome in (ClaimOutcome.RESOLVE, ClaimOutcome.WAIT, ClaimOutcome.CONFLICT) for claim in claims):
+            for index, (job, claim) in enumerate(zip(jobs, claims, strict=True)):
+                if claim.outcome in (ClaimOutcome.RESOLVE, ClaimOutcome.WAIT) or (
+                    claim.outcome is ClaimOutcome.CONFLICT
+                    and not any(slot.slot == claim.record.slot for slot in self._store.find(
+                        claim.record.org_id, claim.record.project_id, claim.record.action_key
+                    ))
+                ):
+                    verdicts[index] = yield from self._decide(job)
+        return tuple(verdicts)
+
+    def _batch_refusal(self, jobs: Sequence[_Job], verdicts: Sequence[_Verdict]) -> str:
+        tool = jobs[0].tool
+        items = []
+        for index, verdict in enumerate(verdicts, 1):
+            if verdict.decision in (Decision.RUN, Decision.REPLAY):
+                continue
+            identity = ", ".join(
+                f"{name} {value}"
+                for name, value in jobs[index - 1].action.identity.items()
+                if name not in tool.redact
+            ) or "one item"
+            items.append(f"item {index} ({identity})")
+        named = ", ".join(items)
+        return (
+            f"{tool.name} was not run. {named} is unclear or conflicts with an earlier item. "
+            "No item of this batch was sent. Do not retry the unclear item with other values."
+        )
+
+    def _batch_item_results(
+        self, tool: ToolDef, jobs: Sequence[_Job], run_indices: Sequence[int], answer: Any
+    ) -> dict[int, Any]:
+        if not isinstance(answer, Mapping) or tool.batch is None:
+            return {}
+        raw = answer.get(tool.batch.results_field)
+        if not isinstance(raw, list):
+            return {}
+        if tool.batch.result_by == "position":
+            return {index: item for index, item in zip(run_indices, raw, strict=False)}
+        out: dict[int, Any] = {}
+        used: set[int] = set()
+        for index in run_indices:
+            for position, item in enumerate(raw):
+                if position in used or not isinstance(item, Mapping):
+                    continue
+                if all(
+                    name in item and clearly_same(item[name], jobs[index].action.identity[name])
+                    for name in tool.item_identity_fields
+                ):
+                    out[index], used = item, used | {position}
+                    break
+        return out
+
+    def _finish_batch(self, jobs: Sequence[_Job], slots: Mapping[int, ActionRecord], results: Mapping[int, Any]) -> None:
+        for index, slot in slots.items():
+            job = jobs[index]
+            end = rules.after_batch_item(job.action, job.tool, results.get(index))
+            try:
+                now = job.now()
+                self._store.finish(
+                    slot,
+                    end.state,
+                    now,
+                    settles_at_ms=rules.settles_after_end(job.tool, job.claimed, end, now),
+                    effect_id=end.effect_id,
+                    result=end.result,
+                    confirmed_by=ConfirmedBy.RESPONSE if end.state is ActionState.DONE else None,
+                )
+            except Exception as exc:  # noqa: BLE001 - the store may fail after the target answered
+                _logger.warning("the end of a batch item was not stored: %s", type(exc).__name__)
+
+    def _merge_batch_result(
+        self,
+        call: Invocation,
+        verdicts: Sequence[_Verdict],
+        results: Mapping[int, Any],
+        run_indices: Sequence[int],
+        answer: Any,
+    ) -> Any:
+        tool = call.tool.definition
+        if tool.batch is None or not isinstance(call.arguments, Mapping):
+            return None
+        original = call.arguments.get(tool.batch.items_field)
+        if not isinstance(original, list):
+            return answer
+        if isinstance(answer, Mapping):
+            merged = copy_json(answer)
+            raw = answer.get(tool.batch.results_field)
+            if not isinstance(raw, list):
+                return merged
+        else:
+            merged = {tool.batch.results_field: []}
+        by_index = dict(results)
+        for index, verdict in enumerate(verdicts):
+            if verdict.decision is Decision.REPLAY:
+                by_index[index] = verdict.result
+        merged[tool.batch.results_field] = [by_index.get(index) for index in range(len(original))]
+        return merged
+
 
     def _decide(self, job: _Job) -> Generator[Step, Any, _Verdict]:
         """Guard mode. Each round reads first and claims then, so the claim knows the slot of every

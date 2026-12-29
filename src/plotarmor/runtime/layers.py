@@ -37,6 +37,13 @@ class Execution:
         self.retry_of: str | None = None
         self.fallback_for: str | None = None
 
+    def with_argument(self, name: str, value: Any) -> Callable[[], Any]:
+        """Call the original function with one bound argument replaced."""
+        signature = inspect.signature(self._function)
+        bound = signature.bind(*self._args, **self._kwargs)
+        bound.arguments[name] = value
+        return lambda: self._function(*bound.args, **bound.kwargs)
+
     def __call__(self) -> Any:
         self.ran = True
         return self._function(*self._args, **self._kwargs)
@@ -149,6 +156,8 @@ class ShieldGuard:
         broken: Exception | None = None
         value: Any = None
         error: BaseException | None = None
+        shield_value: Any = None
+        shield_returned = False
         flow: Flow | None = None
         while True:
             try:
@@ -157,6 +166,7 @@ class ShieldGuard:
             except StopIteration as done:
                 if not ran and not observing:
                     return done.value  # the answer to a repeat
+                shield_value, shield_returned = done.value, True
                 break
             except WriteRefused as exc:
                 if not ran and not observing:
@@ -178,7 +188,7 @@ class ShieldGuard:
                     break
                 ran = True
                 try:
-                    result = yield Next(call)
+                    result = yield Next(step.call)
                 except BaseException as exc:  # noqa: BLE001 - raised again below
                     failure = error = exc
                 else:
@@ -206,7 +216,7 @@ class ShieldGuard:
                 raise failure
             finally:
                 failure = error = None  # or the error and this frame would keep each other alive
-        return result
+        return shield_value if shield_returned else result
 
     def _report(self, call: Invocation, broken: Exception, goes_on: bool) -> None:
         allow = call.tool.definition.on_shield_failure is OnFailure.ALLOW

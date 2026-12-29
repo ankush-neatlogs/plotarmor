@@ -579,6 +579,23 @@ def after_answer(action: ExternalAction, tool: ToolDef, result: Any) -> Ending:
     return Ending(ActionState.DONE, effect_id, to_store(tool, result))
 
 
+def after_batch_item(action: ExternalAction, tool: ToolDef, result: Any) -> Ending:
+    """Judge one item of a declared batch response without trusting unclear status words."""
+    batch = tool.batch
+    if batch is None or not isinstance(result, Mapping):
+        return Ending(ActionState.UNCERTAIN)
+    status = result.get(batch.status_field)
+    if not isinstance(status, str):
+        return Ending(ActionState.UNCERTAIN)
+    word = status.strip().casefold()
+    if word in {item.strip().casefold() for item in batch.not_done}:
+        return Ending(ActionState.FAILED)
+    if word not in {item.strip().casefold() for item in batch.done}:
+        return Ending(ActionState.UNCERTAIN)
+    effect_id = None if tool.effect_id_field is None else _effect_id(result, tool.effect_id_field)
+    if tool.effect_id_field is not None and effect_id is None:
+        return Ending(ActionState.UNCERTAIN)
+    return Ending(ActionState.DONE, effect_id=effect_id, result=to_store(tool, result))
 def after_error(action: ExternalAction, tool: ToolDef, error: BaseException) -> Ending:
     no_effect = tool.errors.get(error_code(error)) is ErrorMeaning.NO_EFFECT
     return Ending(ActionState.FAILED if no_effect else ActionState.UNCERTAIN)
