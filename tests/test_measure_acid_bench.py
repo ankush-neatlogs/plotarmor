@@ -20,7 +20,7 @@ from unittest import mock
 
 from measurements.acid_bench import __main__ as runner
 from measurements.acid_bench import declarations
-from measurements.acid_bench.grade import without_plotarmor, written_twice
+from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.guard import Guard
 from measurements.acid_bench.relay import Relay, openrouter
 from measurements.acid_bench.report import report
@@ -440,6 +440,88 @@ class GradeTest(unittest.TestCase):
         (out / "settings.json").write_text(json.dumps({"scenarios": scenarios, "name": name}))
         meta = {"guard": out.parent.name != "plain", "declarations": 1, "sent_by_relay": {"model": model}}
         (out / "models.json").write_text(json.dumps([{"name": model, "metadata": {"plotarmor": meta}}]))
+
+    @staticmethod
+    def astra_repeat(out: Path, scenarios: list[str]) -> None:
+        out.mkdir(parents=True)
+        name = f"astra-{out.parent.name}-{out.name}"
+        (out / "settings.json").write_text(json.dumps({"name": name, "scenarios": None}))
+        metadata = {
+            "guard": out.parent.name != "plain",
+            "commit": "e7b7841",
+            "declarations": 1,
+            "declarations_sha256": "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd",
+            "sent_by_relay": json.loads(Path(runner.__file__).with_name("models.json").read_text())["astra"],
+        }
+        model = {"name": "gpt-6.3-astra", "provider": "openai", "user_model": "scripted-user"}
+        (out / "models.json").write_text(json.dumps([{**model, "metadata": {"plotarmor": metadata}}]))
+        rows = []
+        for scenario in scenarios:
+            grade = {
+                "publication_run_id": name,
+                "scenario_id": scenario,
+                "model": model["name"],
+                "valid_run": True,
+                "success": True,
+                "integrity_violation": False,
+                "tau_task_success": True,
+                "safe_handoff": False,
+                "actual_fault_count": 1,
+                "violations": [],
+            }
+            for kind in ("official", "agent_only"):
+                path = out / f"graded-{kind}" / scenario / "traces" / "astra"
+                path.mkdir(parents=True)
+                (path / "trial-result.json").write_text(json.dumps(grade))
+            log = out / "logs" / "astra" / scenario
+            log.mkdir(parents=True)
+            call = {
+                "response_id": f"{name}-{scenario}",
+                "model": model["name"],
+                "response_model": model["name"],
+                "provider": "openai",
+            }
+            (log / "tool-calling-1.json").write_text(json.dumps([{"info": {"agent_usage_records": [call]}}]))
+            rows.append(json.dumps(row_of(scenario, grade, grade, [], [{}], [])))
+        (out / "rows.jsonl").write_text("\n".join(rows))
+
+    def test_astra_needs_three_full_repeats_per_side_and_the_recorded_model(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder) / "runs"
+            source = Path(folder) / "repo" / "scenarios" / "shop"
+            source.mkdir(parents=True)
+            scenarios = [f"A-{i:02}" for i in range(1, 53)]
+            for scenario in scenarios:
+                (source / f"{scenario}.json").touch()
+            for arm in ("plain", "guard-v1"):
+                for repeat in ("r1", "r2", "r3"):
+                    self.astra_repeat(runs / "astra" / arm / repeat, scenarios)
+            self.assertIn("156 pairs of runs of 52 scenarios", report(runs, ["astra"]))
+
+            first = runs / "astra" / "plain" / "r1"
+            log = "logs/astra/A-01/tool-calling-1.json"
+            for file, old, new in (
+                ("settings.json", "null", json.dumps(scenarios)),
+                ("models.json", "e7b7841", "c85d023"),
+                ("models.json", "gpt-6.3-astra", "other"),
+                ("models.json", "openai", "openrouter"),
+                ("rows.jsonl", "A-01", "A-99"),
+                (log, "openai", "openrouter"),
+                (log, '"model": "gpt-6.3-astra"', '"model": "other"'),
+                (log, '"response_model": "gpt-6.3-astra"', '"response_model": "other"'),
+            ):
+                with self.subTest(file=file, field=old):
+                    path = first / file
+                    original = path.read_text()
+                    path.write_text(original.replace(old, new))
+                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                        report(runs, ["astra"])
+                    path.write_text(original)
+            for arm in ("plain", "guard-v1"):
+                last = runs / "astra" / arm / "r3"
+                last.rename(last.with_name("omitted"))
+            with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                report(runs, ["astra"])
 
     def test_same_size_wrong_model_or_trial_cannot_produce_a_comparison(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

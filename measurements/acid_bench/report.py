@@ -20,6 +20,7 @@ CLASSES = {
     "C": "Added constraints",
     "": "All",
 }
+LIVE_COMMITS = {"deepseek-1214": "c85d023", "astra": "e7b7841"}
 Row = Mapping[str, Any]
 
 
@@ -94,13 +95,19 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> Non
         if model["name"] != "scripted" or metadata["sent_by_relay"]["model"] != "scripted":
             raise ValueError("wrong scripted model")
         return
-    if name != "deepseek-1214" or settings["scenarios"] is not None:
+    if name not in LIVE_COMMITS or settings["scenarios"] is not None:
         raise ValueError("no full live plan for this selection")
     spec = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))[name]
-    if model["name"] != spec["model"] or metadata["sent_by_relay"] != spec or model["user_model"] != "scripted-user":
+    provider = "openai" if spec["route"] == "responses" else "openrouter"
+    if (
+        model["name"] != spec["model"]
+        or model["provider"] != provider
+        or metadata["sent_by_relay"] != spec
+        or model["user_model"] != "scripted-user"
+    ):
         raise ValueError("wrong live model or provider settings")
     if (
-        metadata["commit"] != "c85d023"
+        metadata["commit"] != LIVE_COMMITS[name]
         or metadata["declarations"] != 1
         or metadata["declarations_sha256"] != ("148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd")
     ):
@@ -127,13 +134,17 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> Non
             if not isinstance(rid, str) or not rid.strip() or rid in seen:
                 raise ValueError("missing or duplicate provider response")
             seen.add(rid)
-            if call["model"] != spec["model"] or call["response_model"] != spec["model"]:
+            if (
+                call["provider"] != provider
+                or call["model"] != spec["model"]
+                or call["response_model"] != spec["model"]
+            ):
                 raise ValueError("wrong requested or served model")
 
 
 def read(arm: Path, seen: set[str]) -> dict[tuple[str, int], Row]:
     folders = [p for p in arm.glob("r*") if p.is_dir()]
-    repeats = 3 if arm.parent.name == "deepseek-1214" else 1
+    repeats = 3 if arm.parent.name in LIVE_COMMITS else 1
     if {p.name for p in folders} != {f"r{i + 1}" for i in range(repeats)}:
         raise SystemExit(f"NOT COMPARED: missing or invalid repeats in {arm}. Check the run folders.")
     found = {}
