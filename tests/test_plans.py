@@ -140,7 +140,14 @@ class StartTest(unittest.TestCase):
                             self.assertEqual([p.replace("guard", "raw") for p in others], [p for p in raw.arguments])
                             self.assertEqual((raw.keys, raw.folder), (guard.keys, guard.folder))
 
-    def test_what_is_started_is_what_the_plan_says(self) -> None:
+    def test_version_two_safe_retry_starts_only_guard_two(self) -> None:
+        (plan,) = [p for p in plans.load() if p.benchmark == "saferetry" and p.model == "deepseek-1214" and p.declarations == "2"]
+        work = start.sides(plan, self.EXT, Path("/made/models.json"))
+        self.assertEqual(work.raw, [])
+        self.assertIn("--guard", work.guard[0].arguments)
+        self.assertIn("--declarations", work.guard[0].arguments)
+        self.assertTrue(any("guard-2.jsonl" in argument for argument in work.guard[0].arguments))
+
         def value(command: start.Command, name: str) -> str:
             return command.arguments[command.arguments.index(name) + 1]
 
