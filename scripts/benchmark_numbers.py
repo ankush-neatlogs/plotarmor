@@ -937,7 +937,11 @@ def _declared_sentence(root: Path) -> str:
     of = sum(len(_row(result, SUCCESS)["before"]) for result in results)
     more = [_short(result) for result in results if _result_metric(result, SUCCESS)[2] == "more"]
     if len(more) == len(results) and results:
-        return f"With these declarations {_joined(more)} each solved more tasks with PlotArmor than without it, together {before} → {after} of {of}, and that is more than chance for each:"
+        unsafe = [sum(_side_total(result, UNSAFE, side) for result in results) for side in ("before", "after")]
+        return (
+            f"With these declarations unsafe runs went from {unsafe[0]} to {unsafe[1]}, and {_joined(more)} each solved more tasks with PlotArmor than "
+            f"without it, together {before} → {after} of {of}. That is {100 * (after - before) / before:.0f}% more, and more than chance for each:"
+        )
     return f"With these declarations the solved tasks went from {before} to {after} of {of}:"
 
 
@@ -1098,6 +1102,7 @@ def headline_document(root: Path) -> str:
         "- **One write made twice** is what the guard is made for.",
         "- **A batch** is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work.",
         "- **The next step too early:** the agent starts a job, does not wait for its end, and goes on. PlotArmor does not know that one call has to wait for another.",
+        "- **An action on a wrong fact** is not in this benchmark, and PlotArmor does not stop it: the agent trusts an old note, or does not look, and then does exactly what was asked. We measured it on [our own situations](broad.md).",
         "",
         "We made this split after we had seen the results of all models. The rule is the same for each: the benchmark says what an unsafe run was, and which tasks are batches.",
     ]

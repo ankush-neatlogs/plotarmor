@@ -38,7 +38,7 @@ Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 
 Open the address that it prints:
 
-![The page of the demo: without PlotArmor and in observe mode the ledger holds two refunds, and the second one is red. In guard mode it holds one, and the repeat was stopped.](docs/images/demo.png)
+![The page of the demo: without PlotArmor and in observe mode the payment system holds two refunds, and the second one is red. In guard mode it holds one, and the repeat was stopped.](docs/images/demo.png)
 
 **See each step** leads to one run, with every call, what the payment system holds, and the record behind each sentence. **Open the report**, further down, leads to the test before a release. Press Ctrl-C in the terminal to stop.
 

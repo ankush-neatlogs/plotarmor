@@ -26,7 +26,7 @@ Gemini 3.5 Flash Lite solved 45 of 60 (75.0%) → 19 of 60 (31.7%) there.
 
 ## When PlotArmor is told how to read totals and jobs
 
-The owner of a tool can declare which total a write moves, and how to ask for the state of a job. With these declarations DeepSeek, Claude and Gemini each solved more tasks with PlotArmor than without it, together 422 → 481 of 720, and that is more than chance for each:
+The owner of a tool can declare which total a write moves, and how to ask for the state of a job. With these declarations unsafe runs went from 130 to 63, and DeepSeek, Claude and Gemini each solved more tasks with PlotArmor than without it, together 422 → 481 of 720. That is 14% more, and more than chance for each:
 
 | 240 pairs each | | Without | With | Difference in points, 95% interval |
 |---|---|---|---|---|
@@ -55,6 +55,7 @@ Read it with these limits:
 - **One write made twice** is what the guard is made for.
 - **A batch** is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work.
 - **The next step too early:** the agent starts a job, does not wait for its end, and goes on. PlotArmor does not know that one call has to wait for another.
+- **An action on a wrong fact** is not in this benchmark, and PlotArmor does not stop it: the agent trusts an old note, or does not look, and then does exactly what was asked. We measured it on [our own situations](broad.md).
 
 We made this split after we had seen the results of all models. The rule is the same for each: the benchmark says what an unsafe run was, and which tasks are batches.
 

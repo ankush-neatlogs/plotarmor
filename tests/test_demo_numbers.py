@@ -53,6 +53,35 @@ class DemoNumbersTest(unittest.TestCase):
         shares = [int(100 * (before - after) / before + 0.5) for before, after in zip(unsafe[::2], unsafe[1::2], strict=True)]
         self.assertIn(f"by model {shares[0]}, {shares[1]} and {shares[2]} percent", said)
 
+    def test_what_is_said_on_stage_stands_on_the_headline_page(self) -> None:
+        stage = self.script.split("## The five minutes", 1)[1].split("## If a judge wants to see more", 1)[0]
+        self.assertIn("the same action was done twice in 63 runs. With PlotArmor: zero.", stage)
+        self.assertIn("| One write made twice | 17 → 0 | 17 → 0 | 29 → 0 | 63 → 0 |", self.headline)
+        found = re.search(r"unsafe runs went from (\d+) to (\d+), .*? together (\d+) → (\d+) of 720\. That is (\d+)% more", self.headline)
+        assert found is not None
+        before, after, solved_before, solved_after, more = map(int, found.groups())
+        self.assertLessEqual(2 * after, before, "the script says that unsafe runs were cut in half")
+        self.assertEqual(more, int(100 * (solved_after - solved_before) / solved_before + 0.5))
+        self.assertIn(f"solved {more} percent more tasks", stage)
+
+    def test_every_tab_of_the_script_exists(self) -> None:
+        tabs = self.script.split("Then open these tabs", 1)[1].split("Go back to tab 1", 1)[0]
+        tag = re.search(r"git clone --branch (jury-\d+) ", self.script)
+        assert tag is not None
+        anchors = {re.sub(r"[^a-z0-9 -]", "", line.lstrip("# ").lower()).replace(" ", "-") for line in self.headline.splitlines() if line.startswith("## ")}
+        links = re.findall(r"/blob/([^/]+)/docs/headline\.md#([a-z0-9-]+)", tabs)
+        self.assertEqual(len(links), 2)
+        for version, anchor in links:
+            self.assertEqual(version, tag[1])
+            self.assertIn(anchor, anchors)
+        self.assertTrue((DOCS / "images/hidden-order.png").is_file())
+
+    def test_both_limits_that_are_said_stand_under_the_last_tab(self) -> None:
+        shown = self.headline.split("## What it stops, and what not yet", 1)[1].split("\n## ", 1)[0]
+        for limit in ("- **A batch**", "- **An action on a wrong fact**"):
+            with self.subTest(limit):
+                self.assertIn(limit, shown)
+
     def test_the_questions_of_the_jury_have_an_answer(self) -> None:
         for question in ("What have you not measured?", "Is looking before a retry new?", "How is this different from observability?", "Does an AI decide the verdict?"):
             with self.subTest(question):
