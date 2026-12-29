@@ -32,6 +32,9 @@ class FirstRunCase(unittest.TestCase):
         self.vouchers: list[dict[str, Any]] = []
 
     def local(self, mode: str = "guard", **settings: Any) -> Armor:
+        # On a busy laptop one write to the disk can take longer than the two seconds that an agent waits
+        # for a store. The Shield then refuses, which is right, but not what these tests are about.
+        settings.setdefault("store_timeout", 60.0)
         armor = Armor.local("shop-agent", folder=self.folder / ".plotarmor", mode=mode, **settings)
         self.addCleanup(armor.events.close)
         if armor._actions is not None:
