@@ -525,22 +525,49 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 
 /* --- The demo ----------------------------------------------------------------------------------------- */
 
-.demo-head { display: grid; gap: 0.6rem; margin-bottom: 1.5rem; }
+.demo-head { display: grid; gap: 0.6rem; margin-bottom: 1rem; }
 .demo-head h1 { max-width: 34ch; }
 .demo-head .lead { max-width: 78ch; }
-.demo-runs { display: grid; gap: 1rem; }
+.demo-menu { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-bottom: 2rem; padding: 0.75rem 1rem; background: var(--sunk); border-radius: var(--radius); }
+.demo-menu a { font-weight: 650; }
+.demo-story { display: grid; gap: 1rem; margin-block: 2.5rem; scroll-margin-top: 5rem; }
+.demo-story-head { display: grid; gap: 0.3rem; }
+.demo-story-head h2 { max-width: 34ch; }
+.demo-story-head .lead { max-width: 78ch; }
+.demo-columns { display: grid; gap: 1rem; }
+.demo-column { display: grid; gap: 0.55rem; align-content: start; min-width: 0; padding: 1rem clamp(0.9rem, 2vw, 1.4rem) 1.2rem; background: var(--sheet); border-radius: var(--radius); }
+.demo-column h3, .demo-run h3, .demo-run h4 { color: var(--quiet); font-size: 0.95rem; font-weight: 400; }
+.demo-column-value { display: grid; min-height: 3.4rem; align-content: center; padding: 0.6rem 0.8rem; border: 2px solid var(--ink); border-radius: 4px; }
+.demo-column-value strong { font-size: 1.2rem; }
+.demo-column[data-kind="real"] .demo-column-value, .demo-column[data-kind="surplus"] .demo-column-value { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.demo-column[data-kind="surplus"] .demo-column-value { background: var(--bad); border-color: var(--bad); }
+.demo-column[data-kind="bad"] .demo-column-value { border-color: var(--bad); background: var(--bad-wash); }
+.demo-column[data-kind="empty"] .slab { min-height: 3.4rem; justify-content: center; border: 2px dotted var(--edge); color: var(--quiet); }
+.demo-example { display: inline; }
+.demo-example > span { display: inline-block; margin-right: 0.35rem; color: var(--bad); font-size: 0.82rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; }
+.demo-record { overflow-wrap: anywhere; }
+.demo-verdict { display: grid; gap: 0.2rem; padding: 0.85rem 1rem; border-left: 4px solid var(--ink); background: var(--sunk); }
+.demo-verdict p { margin: 0; }
+.demo-diff { max-width: 100%; margin: 0; padding: 0.9rem 1rem; overflow-x: auto; background: var(--sunk); border-radius: var(--radius); font: 0.86rem/1.45 var(--mono); white-space: pre; }
+.demo-diff code { color: var(--ink); }
+.demo-diff code::first-line { font-weight: 650; }
+.demo-before { display: grid; gap: 0.25rem 1.5rem; margin-block: 2rem; padding: 1rem clamp(1rem, 2.5vw, 1.5rem); background: var(--sheet); border-radius: var(--radius); }
+.demo-before > div { display: grid; gap: 0.25rem; }
+.demo-proof-section { margin-top: 3rem; }
+.demo-proof { display: grid; gap: 0.3rem; }
+.demo-proof li { display: grid; grid-template-columns: 5rem minmax(0, 1fr); }
+.demo-failure { display: grid; gap: 1rem; }
+.demo-failure .lead { max-width: 65ch; }
+.demo-runs { gap: 1rem; }
 .demo-run { display: grid; gap: 1.1rem; align-content: start; min-width: 0; padding: 1.1rem clamp(0.9rem, 2vw, 1.4rem) 1.3rem; background: var(--sheet); border-radius: var(--radius); }
 .demo-run > * { display: grid; gap: 0.4rem; align-content: start; }
 .demo-run header { gap: 0.1rem; }
-.demo-run h3 { color: var(--quiet); font-size: 0.95rem; font-weight: 400; }
-.demo-run h3 strong { color: var(--ink); }
+.demo-run h4 { margin: 0; }
+.demo-run h4 strong { color: var(--ink); }
 .demo-run .slab { padding: 0.5rem 0.75rem; }
-.demo-before { display: grid; gap: 0.25rem 1.5rem; padding: 1rem clamp(1rem, 2.5vw, 1.5rem); background: var(--sheet); border-radius: var(--radius); }
-.demo-before > div { display: grid; gap: 0.25rem; }
-.demo-proof { display: grid; gap: 0.3rem; }
-.demo-proof li { display: grid; grid-template-columns: 5rem minmax(0, 1fr); }
 @media (min-width: 40rem) { .demo-before { grid-template-columns: 6rem minmax(0, 1fr); } }
 @media (min-width: 60rem) {
+  .demo-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .demo-runs { grid-template: repeat(4, auto) / repeat(3, minmax(0, 1fr)); gap: 0 1rem; }
   .demo-run { grid-row: 1 / span 4; grid-template-rows: subgrid; row-gap: 1.1rem; }
 }

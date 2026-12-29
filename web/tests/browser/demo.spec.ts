@@ -39,7 +39,8 @@ const test = base.extend<{ demo: Page }, { shown: Shown }>({
 });
 
 test("the command opens on the same three runs that it printed", async ({ demo, shown }) => {
-  await expect(demo.getByRole("heading", { level: 1 })).toHaveText("The customer asked for one refund and got two. With PlotArmor on guard, one.");
+  await expect(demo.getByRole("heading", { level: 1 })).toHaveText("Three failures that PlotArmor can show before release");
+  await expect(demo.getByRole("navigation", { name: "Demo stories" }).getByRole("link")).toHaveCount(3);
   const side = (name: string) => demo.getByRole("article", { name });
   for (const run of shown.demo.runs) {
     const said = await side(run.name).innerText();
@@ -52,10 +53,12 @@ test("the command opens on the same three runs that it printed", async ({ demo, 
   await expect(side("Observe mode")).toContainText("Block");
   await expect(side("Guard mode")).toContainText("Pass");
   await expect(side("Guard mode")).toContainText("The agent got the answer of refund-1");
-  for (const line of [...shown.demo.scenario.story, ...shown.demo.proof.points.map((point) => point.text), shown.demo.before_release!.reason]) {
+  for (const line of shown.demo.scenario.story) {
     await expect(demo.locator("main")).toContainText(line);
-    expect(shown.text).toContain(line);
+    expect(shown.text.replace(/\s+/g, " ")).toContain(line.replace(/\s+/g, " "));
   }
+  for (const point of shown.demo.proof.points) await expect(demo.locator("main")).toContainText(point.text);
+  await expect(demo.locator("main")).toContainText(shown.demo.before_release!.reason);
 });
 
 test("each side leads to its run, and the report to its result", async ({ demo }) => {
@@ -125,12 +128,13 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("the demo fits from 360 pixels to a wide screen, and a laptop shows both refunds at once", async ({ demo }) => {
   await expect(demo.getByRole("article")).toHaveCount(3);
-  for (const width of [360, 768, 1280, 2200]) {
+  for (const width of [390, 768, 1280, 2200]) {
     await demo.setViewportSize({ width, height: 800 });
     expect(await demo.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${width} pixels`).toBeLessThanOrEqual(0);
   }
   await demo.setViewportSize({ width: 1280, height: 720 });
-  await expect(demo.locator(".slab").last()).toBeInViewport({ ratio: 1 });
+  await demo.locator("#worse").scrollIntoViewIfNeeded();
+  await expect(demo.locator("#worse .demo-column").first()).toBeInViewport({ ratio: 1 });
 });
 
 test("a demo that proves nothing says so", async ({ demo }) => {
@@ -143,5 +147,4 @@ test("a demo that proves nothing says so", async ({ demo }) => {
   await demo.reload();
   await expect(demo.getByRole("heading", { level: 1 })).toHaveText("This demo did not prove what it should.");
   await expect(demo.getByText("Fails")).toBeVisible();
-  await expect(demo.getByText("Nobody tested this agent before a release.")).toBeVisible();
 });

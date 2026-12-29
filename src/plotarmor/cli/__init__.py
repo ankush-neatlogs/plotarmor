@@ -94,10 +94,9 @@ def _parser() -> argparse.ArgumentParser:
 
     demo = commands.add_parser(
         "demo",
-        help="show one refund request end in two refunds without PlotArmor, and in one with it",
-        description="Run the same agent, request and fault without PlotArmor, in observe mode and in "
-        "guard mode, and count the refunds in the ledger of a fake payment system. It needs no "
-        "network and no key.",
+        help="show three synthetic failure stories from real local runs",
+        description="Run three synthetic stories: a repeated refund, a false done claim, and a retry regression. "
+        "It needs no network and no key.",
         epilog="Exit codes: 0 if the proof holds, 1 if it does not, 2 when it could not be judged.",
     )
     demo.add_argument("--json", action="store_true", help="print the result as JSON")

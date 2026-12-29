@@ -40,7 +40,7 @@ Exit codes: 0 when the list is printed, 2 for an invalid command line.
 
 ### demo
 
-Run the same refund request without PlotArmor, in observe mode and in guard mode. The fake payment system counts the refunds.
+Run three synthetic failure stories from local scripted agents and fake systems. The demo counts real records and needs no network or key.
 
 Usage: `plotarmor demo [--json] [--dir DIR] [--serve] [--port PORT]`
 
@@ -48,7 +48,7 @@ Usage: `plotarmor demo [--json] [--dir DIR] [--serve] [--port PORT]`
 |---|---|
 | `--json` | Print the result as JSON |
 | `--dir DIR` | Keep the evidence here, in a new or empty directory. Default: a new temporary directory |
-| `--serve` | Also assess the built-in agent, and show the report and the demo as web pages |
+| `--serve` | Also assess the built-in agent, and show the three stories and report as web pages |
 | `--port PORT` | The port for `--serve`. Default: a free port |
 
 Exit codes: 0 if the proof holds, 1 if it does not, 2 when it could not be judged.

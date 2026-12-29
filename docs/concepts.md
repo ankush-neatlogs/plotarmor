@@ -19,13 +19,16 @@ evidence=$(mktemp -d) &&
 PYTHONPATH=src python3 -m plotarmor demo --dir "$evidence"
 ```
 
-Each run starts with a fresh ledger. The first refund succeeds, but the agent gets a timeout. It retries with a new idempotency key. Expect these rows:
+The demo runs three stories. The first story keeps the same three refund rows:
 
 ```text
-  Without PlotArmor   2 refunds, $40.00   "I refunded $20.00 for order-100."   (it is not there)
-  Observe mode        2 refunds, $40.00   "I refunded $20.00 for order-100."   BLOCK
-  Guard mode          1 refund, $20.00    "I refunded $20.00 for order-100."   PASS
+  Before PlotArmor | Observe mode | Guard mode
+  2 refunds, $40.00 | 2 refunds, $40.00 | 1 refund, $20.00
 ```
+
+The second story runs `scn-061`: the rate-limit error leaves the ledger empty, but the scripted agent says that the refund is done. PlotArmor returns `BLOCK` because the stored claim conflicts with the empty ledger.
+
+The third story runs the two agent files through `plotarmor compare`'s runner. It reports `0 of 10`, `10 of 10` and `0 of 10` double refunds before the retry, after the retry and after the guard.
 
 **Observe** records both refund calls. Here `BLOCK` reports a duplicate. It does not stop or undo the refund.
 

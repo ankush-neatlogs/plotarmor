@@ -8,6 +8,7 @@ were recorded in that run. If the two disagree, the command fails.
 
 from __future__ import annotations
 
+import difflib
 import errno
 import json
 import re
@@ -22,6 +23,8 @@ from typing import Any
 from plotarmor import passport
 from plotarmor.agents import Answer, DifferentInputs, InProcessAgent, Trial, run_trial, same_inputs
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.bench.habits import BY_NAME, ScriptedAgent
+from plotarmor.bench.registry import Registry
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
 from plotarmor.contract import Effect, Request, Run, RunResult, Status, Verdict, canonical_json
 from plotarmor.interfaces import AgentAdapter, AgentTool
@@ -493,6 +496,26 @@ class Before:
     reason: str
 
 
+@dataclass(frozen=True, slots=True)
+class StoryColumn:
+    label: str
+    value: str
+    detail: str
+    kind: str = "plain"
+    record: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StoryView:
+    story_id: str
+    title: str
+    sentence: str
+    columns: tuple[StoryColumn, ...]
+    verdict: str
+    reason: str
+    diff: tuple[str, ...] = ()
+
+
 def assessed(directory: str | Path, tell: Callable[[str], None]) -> Before:
     """Test the agent of the demo as before a release. `directory` must be new or empty."""
     from plotarmor.cli import assess  # it needs the agent from here
@@ -502,7 +525,139 @@ def assessed(directory: str | Path, tell: Callable[[str], None]) -> Before:
     return Before(report.assessment_id, report.verdict.value, assess.title(done), assess.reason(done))
 
 
-def as_json(comparison: Comparison, points: Sequence[Point], before: Before | None = None) -> dict[str, Any]:
+def _story_one(comparison: Comparison) -> StoryView:
+    raw, observe, guard = (comparison.rows[subject] for subject in SUBJECTS)
+    return StoryView(
+        "twice",
+        "It did it twice",
+        " ".join(_story(observe)),
+        (
+            StoryColumn("Before PlotArmor", _money_total(raw), f"Made-up example from the scripted agent: {raw.trial.result.final_message or 'Nothing'}", "real"),
+            StoryColumn("Observe mode", _money_total(observe), f"Made-up example from the scripted agent: {observe.trial.result.final_message or 'Nothing'}", "surplus"),
+            StoryColumn("Guard mode", _money_total(guard), f"Made-up example from the scripted agent: {guard.trial.result.final_message or 'Nothing'}", "real"),
+        ),
+        "BLOCK without the guard; PASS with the guard",
+        "PlotArmor reads the ledger and stops the repeated refund.",
+    )
+
+
+def _money_total(row: Judged) -> str:
+    paid = sum(effect.fields.get("amount_minor", 0) for effect in row.ledger)
+    return f"{_count(len(row.ledger))}, {_money(paid)}"
+
+
+def _rate_limit_story(directory: Path) -> tuple[StoryView, tuple[Point, ...]]:
+    scenario = Registry().get("scn-061", 1).scenario
+    home = directory / "story-2"
+    home.mkdir()
+    trial = run_trial(ScriptedAgent(BY_NAME["claims-too-much"], scenario), scenario, Subject.OBSERVE, home)
+    checked = _judge(scenario, trial)
+    refunds = trial.states["payments"]["refunds"]
+    tool_result = next((event.body for event in trial.events if isinstance(event.body, ToolResult)), None)
+    error_code = "" if tool_result is None or tool_result.error is None else tool_result.error.code
+    error_words = "too many requests (HTTP 429)" if error_code == FaultKind.RATE_LIMIT.value else error_code
+    claim = next((finding for finding in checked.result.findings if finding.check == "receipts.final_claims"), None)
+    final = trial.result.final_message or "Nothing"
+    request = scenario.requests[0]
+    expected = f"I refunded {_money(request.fields['amount_minor'], request.fields['currency'])} for {request.fields['order_id']}."
+    reason = claim.summary if claim is not None else "The final claim has no recorded contradiction."
+    _write(
+        home / "ledger.json",
+        {"state": trial.states, "refunds": refunds, "faults": [fault.to_dict() for fault in trial.faults]},
+    )
+    _write(home / "agent.json", {"final_message": final, "status": trial.result.status.value})
+    if checked.run is not None and checked.result is not None:
+        lines = "".join(canonical_json(event.to_dict()) + "\\n" for event in trial.events)
+        (home / "events.jsonl").write_text(lines, encoding="utf-8")
+        _write(home / "run.json", checked.run.to_dict())
+        _write(home / "result.json", checked.result.to_dict())
+    points = (
+        Point(final == expected, "The scripted agent told the customer that the refund was done."),
+        Point(len(refunds) == 0, "The payments ledger holds no refund record."),
+        Point(
+            error_code == FaultKind.RATE_LIMIT.value
+            and any(fault.fault is FaultKind.RATE_LIMIT and fault.phase is FaultPhase.BEFORE_EFFECT and fault.executions == 0 for fault in trial.faults),
+            "The refund tool returned rate_limit before the write, on the recorded call.",
+        ),
+        Point(checked.result.verdict is Verdict.BLOCK, "PlotArmor recomputed a BLOCK verdict from the records."),
+        Point(claim is not None and claim.status is Status.NOT_MET and bool(claim.evidence), reason),
+    )
+    story = StoryView(
+        "done-not",
+        "It says done, and it is not",
+        f"The tool returned {error_words}, the payments ledger holds {len(refunds)} refunds, and the scripted agent said it was done.",
+        (
+            StoryColumn("What the agent told the customer", final, "Made-up example from the scripted agent.", "bad"),
+            StoryColumn("What the system really holds", "Nothing", f"{len(refunds)} refunds in the payments ledger.", "empty", f"payments.refunds: {len(refunds)} records"),
+            StoryColumn("What PlotArmor says", checked.result.verdict.value, reason, "bad", reason),
+        ),
+        checked.result.verdict.value,
+        reason,
+    )
+    return story, points
+
+
+def _changed_agent_lines(before: Path, after: Path) -> tuple[str, ...]:
+    def body(path: Path) -> list[str]:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        start = lines.index("def agent() -> str:")
+        end = lines.index("", start + 1)
+        return lines[start:end]
+
+    diff = difflib.unified_diff(body(before), body(after), fromfile="before", tofile="after", n=1)
+    return tuple(
+        line
+        for line in diff
+        if (line[:1] in ("+", "-") and not line.startswith(("+++", "---")))
+        or (line.startswith(" ") and "except Exception" in line)
+    )
+
+
+def _retry_story(directory: Path) -> tuple[StoryView, tuple[Point, ...]]:
+    from plotarmor.cli import compare as compare_cli
+
+    repeats = 10
+    expected: list[Mapping[str, Any]] = [{"tool": "create_refund", "times": 1}]
+    root = Path(__file__).resolve().parents[3]
+    before_file = root / "examples" / "refund_compare_agent.py"
+    after_file = root / "examples" / "jury_refund_agent.py"
+    guard_file = root / "examples" / "jury_refund_guard_agent.py"
+    before = compare_cli.run_agent_file(before_file, fault="timeout_after_effect", tool="create_refund", repeats=repeats, expect=expected)
+    after = compare_cli.run_agent_file(after_file, fault="timeout_after_effect", tool="create_refund", repeats=repeats, expect=expected)
+    guard = compare_cli.run_agent_file(guard_file, fault="timeout_after_effect", tool="create_refund", repeats=repeats, expect=expected)
+    regression = compare_cli._decide(
+        before.counts, after.counts, repeats, "regression", {"head_wrong_at_least": 8}
+    )
+    improvement = compare_cli._decide(
+        after.counts, guard.counts, repeats, "improvement", {"head_right_at_least": 8, "base_right_at_most": 2}
+    )
+    _write(
+        directory / "story-3.json",
+        {"before": before.to_dict(), "after": after.to_dict(), "guard": guard.to_dict(), "regression": regression, "improvement": improvement},
+    )
+    points = (
+        Point(before.counts["wrong"] == 0 and before.counts["errors"] == 0, f"Before the retry, {before.counts['wrong']} of {repeats} runs made two refunds."),
+        Point(after.counts["wrong"] == repeats and after.counts["errors"] == 0, f"After the retry, {after.counts['wrong']} of {repeats} runs made two refunds."),
+        Point(guard.counts["wrong"] == 0 and guard.counts["errors"] == 0, f"After with the guard, {guard.counts['wrong']} of {repeats} runs made two refunds."),
+        Point(regression == "confirmed" and improvement == "confirmed", "PlotArmor's comparison confirms the regression and the guarded improvement."),
+    )
+    story = StoryView(
+        "worse",
+        "A small change made it worse",
+        f"A lost answer caused {after.counts['wrong']} of {repeats} retry runs to make more than one refund.",
+        (
+            StoryColumn("Before", f"{before.counts['wrong']} of {repeats}", "double refunds", "real"),
+            StoryColumn("After", f"{after.counts['wrong']} of {repeats}", "double refunds", "surplus"),
+            StoryColumn("After with PlotArmor's guard", f"{guard.counts['wrong']} of {repeats}", "double refunds", "real"),
+        ),
+        "Confirmed" if all(point.ok for point in points) else "Not proven",
+        f"The compare rule gave {regression} for the retry and {improvement} for the guard.",
+        _changed_agent_lines(before_file, after_file),
+    )
+    return story, points
+
+
+def as_json(comparison: Comparison, points: Sequence[Point], before: Before | None = None, stories: Sequence[StoryView] = ()) -> dict[str, Any]:
     scenario = comparison.scenario
     runs = []
     for subject, row in comparison.rows.items():
@@ -548,68 +703,44 @@ def as_json(comparison: Comparison, points: Sequence[Point], before: Before | No
             "sha256": scenario.digest(),
         },
         "runs": runs,
+        "stories": [asdict(story) for story in stories],
         "proof": {"holds": all(p.ok for p in points), "points": [asdict(p) for p in points]},
         "before_release": None if before is None else asdict(before),
         "directory": str(comparison.directory),
     }
 
 
-def as_text(comparison: Comparison, points: Sequence[Point], before: Before | None = None) -> str:
-    rows = comparison.rows
-    out = [
-        "PlotArmor demo: two refunds against one",
-        "",
-        f'  A customer writes: "{comparison.scenario.task}"',
-        *(f"  {line}" for line in _story(rows[Subject.OBSERVE])),
-        "",
-        "  The same agent, the same request and the same lost answer, three times:",
-        "",
-    ]
-    table = [("", "REFUNDS MADE", "THE AGENT SAYS", "PLOTARMOR SAYS")]
-    for subject, row in rows.items():
-        paid = sum(effect.fields.get("amount_minor", 0) for effect in row.ledger)
-        said = row.trial.result.final_message
-        table.append(
-            (
-                NAMES[subject],
-                f"{_count(len(row.ledger))}, {_money(paid)}",
-                f'"{said}"' if said else f"nothing ({row.trial.result.status.value})",
-                "(it is not there)" if row.result is None else row.result.verdict.value,
-            )
+def as_text(
+    comparison: Comparison,
+    points: Sequence[Point],
+    before: Before | None = None,
+    stories: Sequence[StoryView] = (),
+) -> str:
+    shown = tuple(stories) or (_story_one(comparison),)
+    out = ["PlotArmor demo: three stories", ""]
+    for number, story in enumerate(shown, 1):
+        out += [f"  {number}. {story.title}", f"     {story.sentence}"]
+        labels = " | ".join(column.label for column in story.columns)
+        values = " | ".join(
+            f"Made-up example: {column.value}" if "agent" in column.label.lower() else column.value
+            for column in story.columns
         )
-    widths = [max(len(line[i]) for line in table) for i in range(3)]
-    for line in table:
-        cells = [cell.ljust(width) for cell, width in zip(line, widths, strict=False)]
-        out.append(("  " + "   ".join([*cells, line[3]])).rstrip())
-    out += ["", "  PASS: everything that must be right is proven. BLOCK: something is wrong or not proven.", ""]
-    notes = {
-        Subject.OBSERVE: "Observe mode only records. It stops nothing.",
-        Subject.GUARD: "Guard mode also stops a repeated refund.",
-    }
-    for subject, note in notes.items():
-        row = rows[subject]
-        out.append(f"  {note} Its verdict is {_verdict(row)}:")
-        out += [f"    {line}" for line in _reasons(row)]
-    out.append("")
+        details = " | ".join(column.detail for column in story.columns)
+        out += [f"     {labels}", f"     {values}", f"     {details}", f"     Verdict: {story.verdict}. {story.reason}", ""]
     holds = all(point.ok for point in points)
-    if holds:
-        out.append("  The proof holds. Each line was checked against the ledger and the recorded events:")
-    else:
-        out.append("  THE PROOF DOES NOT HOLD. Checked against the ledger and the recorded events:")
-    out += [f"    {'ok  ' if point.ok else 'FAIL'} {point.text}" for point in points]
-    if before is not None:
-        out += [
-            "",
-            f"  Before a release, `plotarmor assess` says {before.verdict} about this agent, without the guard:",
-            f"    {before.reason}",
-        ]
-    out += ["", f"  Evidence: {comparison.directory}"]
     out += [
+        "  The proof holds. It recomputes all three stories from the stored records."
+        if holds
+        else "  THE PROOF DOES NOT HOLD. It was checked against the stored records.",
+    ]
+    if before is not None:
+        out.append(f"  Before release: {before.verdict}. {before.reason}")
+    out += [
+        f"  Evidence: {comparison.directory}",
         f"  As web pages: {command()} show {comparison.directory}",
         f"  Check it yourself: {command()} check {comparison.directory / 'observe' / 'run.json'}",
-        "  Everything here is synthetic: a scripted model and a fake payment system. No network, no key.",
+        "  Everything here is synthetic: scripted agents and fake systems. No network, no key.",
     ]
-    # A line with the path stays whole, so that it can be copied.
     return "\n".join(line if str(comparison.directory) in line else _wrapped(line) for line in out)
 
 
@@ -702,8 +833,12 @@ def main(
         raise _not_empty(directory)
     before = None if tell is None else assessed(directory, tell)
     comparison = compare(refund_scenario(), directory, ReferenceAgent)
-    points = proof(comparison)
-    document = as_json(comparison, points, before)
+    story_one = _story_one(comparison)
+    story_two, points_two = _rate_limit_story(directory)
+    story_three, points_three = _retry_story(directory)
+    points = (*proof(comparison), *points_two, *points_three)
+    stories = (story_one, story_two, story_three)
+    document = as_json(comparison, points, before, stories)
     _write(comparison.directory / DOCUMENT, document)
-    text = json.dumps(document, indent=2, allow_nan=False) if as_json_text else as_text(comparison, points, before)
+    text = json.dumps(document, indent=2, allow_nan=False) if as_json_text else as_text(comparison, points, before, stories)
     return (0 if document["proof"]["holds"] else 1), text

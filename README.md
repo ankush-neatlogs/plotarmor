@@ -22,15 +22,34 @@ Now one command. No network, no key and no cost: the agent follows a script, and
 .venv/bin/plotarmor demo --serve
 ```
 
-The same agent gets the same request three times, and each time the same answer gets lost:
+The demo has three short stories. Each one comes from a local run of a scripted agent and a fake system:
 
 ```text
-                      REFUNDS MADE        THE AGENT SAYS                       PLOTARMOR SAYS
-  Without PlotArmor   2 refunds, $40.00   "I refunded $20.00 for order-100."   (it is not there)
-  Observe mode        2 refunds, $40.00   "I refunded $20.00 for order-100."   BLOCK
-  Guard mode          1 refund, $20.00    "I refunded $20.00 for order-100."   PASS
+PlotArmor demo: three stories
 
-  PASS: everything that must be right is proven. BLOCK: something is wrong or not proven.
+  1. It did it twice
+     The agent refunds $20.00. The payment system pays, but its answer gets lost. So it tries again.
+       To the payment system this looks like a new refund.
+     Before PlotArmor | Observe mode | Guard mode
+     2 refunds, $40.00 | 2 refunds, $40.00 | 1 refund, $20.00
+     Made-up example: I refunded $20.00 for order-100. | Made-up example: I refunded $20.00 for order-100. | Made-up example: I refunded $20.00 for order-100.
+     Verdict: BLOCK without the guard; PASS with the guard.
+
+  2. It says done, and it is not
+     The tool returned rate_limit, the payments ledger holds 0 refunds, and the scripted agent said it was done.
+     What the agent told the customer | What the system really holds | What PlotArmor says
+     Made-up example: I refunded $34.00 for order-617. | Nothing | BLOCK
+     Made-up example from the scripted agent. | 0 refunds in the payments ledger. | The claim is contradicted by the empty ledger.
+     Verdict: BLOCK.
+
+  3. A small change made it worse
+     A lost answer caused 10 of 10 retry runs to make more than one refund.
+     Before | After | After with PlotArmor's guard
+     0 of 10 | 10 of 10 | 0 of 10
+     double refunds | double refunds | double refunds
+     Verdict: Confirmed.
+
+  The proof holds. It recomputes all three stories from the stored records.
 [...]
 Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 ```
