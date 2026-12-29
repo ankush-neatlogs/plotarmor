@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -178,6 +179,37 @@ class RunPolicyTest(RuntimeCase):
                 lookup("order-1")
         self.assertIn("Give PlotArmor the cost", str(caught.exception))
 
+    def test_handoff_keeps_counters_after_root_collection(self) -> None:
+        armor, _, lookup = self.tools(max_calls=1)
+        root = armor.run()
+        root.start()
+        lookup("one")
+        handoff = root.delegate("helper")
+        root.end()
+        del root
+        gc.collect()
+        with armor.run(handoff=handoff):
+            with self.assertRaises(ReadRefused) as caught:
+                lookup("two")
+        self.assertEqual(caught.exception.code, Decision.REFUSE_LIMIT.value)
+
+    def test_subagent_refusal_is_recorded_in_child_run(self) -> None:
+        armor, refund, _ = self.tools(requests_complete=True)
+        with armor.run(requests=[{"tool": "refund", "fields": {}, "count": 1}]) as root:
+            refund("order-1", 20)
+            handoff = root.delegate("helper")
+            with armor.run(handoff=handoff) as child:
+                with self.assertRaises(WriteRefused):
+                    refund("order-2", 20)
+        self.assertEqual(
+            [body.decision for body in self.bodies("shield_decision", root.id)],
+            [Decision.RUN],
+        )
+        self.assertEqual(
+            [body.decision for body in self.bodies("shield_decision", child.id)],
+            [Decision.REFUSE_NOT_REQUESTED],
+        )
+
     def test_subagent_shares_request_count(self) -> None:
         armor, refund, _ = self.tools(requests_complete=True)
         with armor.run(requests=[{"tool": "refund", "fields": {}, "count": 1}]) as root:
@@ -189,6 +221,7 @@ class RunPolicyTest(RuntimeCase):
         self.assertEqual(caught.exception.code, Decision.REFUSE_NOT_REQUESTED.value)
         self.assertEqual(self.writes, [("order-1", 20)])
 
+    def test_subagent_shares_all_run_limits(self) -> None:
         armor, _, lookup = self.tools(max_calls=1, max_seconds=0.01, max_cost_usd=0.01)
         with armor.run() as root:
             root.usage("model", cost_usd=0.02)

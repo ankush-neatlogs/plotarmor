@@ -20,7 +20,16 @@ from plotarmor.runtime.assessment import OwnAssessment, being_read, belongs_to, 
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.referee import GapKind, find_gaps
-from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, note_wrapped, why_no_run
+from plotarmor.runtime.runs import (
+    Handoff,
+    OneCall,
+    Run,
+    current_run,
+    new_id,
+    note_wrapped,
+    take_handoff_policy,
+    why_no_run,
+)
 from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
 from plotarmor.runtime.tools import Binder, Declared, advice, check_function, describe
 from plotarmor.schema import (
@@ -342,6 +351,7 @@ class Armor:
         if context.mode is Mode.GUARD:  # it may come from the parent, and nobody said it at wrap time
             for tool in self._tools.values():
                 self._advise(tool)
+        shared_policy = take_handoff_policy(handoff) if handoff is not None else None
         return Run(
             self.events,
             self._patience,
@@ -351,6 +361,7 @@ class Armor:
             plan,
             parent,
             read_before=context.plane is Plane.BUILD if read_before is None else read_before,
+            policy=shared_policy,
         )
 
     def check(
@@ -361,6 +372,7 @@ class Armor:
         max_cost_usd: float | None = None,
         tool_cost_usd: float | Mapping[str, float] | None = None,
         prices: PriceTable | Iterable[PriceTable] | None = None,
+        max_identical_reads: int | None = None,
         worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
         reader: Judge | None = None,
     ) -> Report:
@@ -374,6 +386,7 @@ class Armor:
 
         `tool_cost_usd` is the price of one call, for all tools or by name, and `prices` holds those of
         the models. What nobody gives is unknown, never zero.
+        `max_identical_reads` sets how many identical consecutive lookups to allow before a warning (default 8).
         """
         from plotarmor.review import review
 
@@ -413,6 +426,7 @@ class Armor:
             max_cost_usd=max_cost_usd,
             tool_cost_usd=tool_cost_usd,
             prices=prices,
+            max_identical_reads=max_identical_reads,
             worded_by_agent=worded_by_agent,
             reader=self._reader if reader is None else reader,
         )

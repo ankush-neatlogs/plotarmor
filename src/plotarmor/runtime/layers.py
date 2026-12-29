@@ -149,6 +149,7 @@ class RunGuard:
 
     def __init__(self, log: StoredRunLog, context: Any, tools: Mapping[str, Any] | None = None) -> None:
         self._log = log
+        self._logs: dict[str, StoredRunLog] = {}
         self._context = context
         self._tools = tools or {}
         self._unknown_told = False
@@ -161,6 +162,13 @@ class RunGuard:
         self._request_used: dict[str, int] = {}
         self._request_actions: dict[str, set[str]] = {}
         self._request_inflight: dict[str, set[str]] = {}
+
+    def register_log(self, run_id: str, log: StoredRunLog) -> None:
+        with self._lock:
+            self._logs[run_id] = log
+
+    def _log_for(self, call: Invocation) -> StoredRunLog:
+        return self._logs.get(call.context.run_id, self._log)
 
     def start(self) -> None:
         with self._lock:
@@ -234,7 +242,7 @@ class RunGuard:
         )
         reason = f"the run guard failed: {type(error).__name__}"
         try:
-            self._log.record(ShieldDecision(call.call_id, Decision.SHIELD_FAILED, enforced, reason))
+            self._log_for(call).record(ShieldDecision(call.call_id, Decision.SHIELD_FAILED, enforced, reason))
         except Exception:
             pass
         if enforced:
@@ -258,7 +266,7 @@ class RunGuard:
         try:
             if decision is not None:
                 enforced = context.mode is Mode.GUARD
-                self._log.record(ShieldDecision(call.call_id, decision, enforced, reason, refused_by=refused_by))
+                self._log_for(call).record(ShieldDecision(call.call_id, decision, enforced, reason, refused_by=refused_by))
                 if not enforced:
                     return (yield Next(call))
                 text = messages.policy_refusal(
@@ -333,7 +341,7 @@ class RunGuard:
                     self._unknown_told = True
                 if tell_unknown:
                     reason = "the run has no request record, so PlotArmor cannot know what was asked"
-                    self._log.record(
+                    self._log_for(call).record(
                         ShieldDecision(call.call_id, Decision.REQUESTS_UNKNOWN, False, reason, refused_by="requests")
                     )
                     _logger.warning("%s", reason)

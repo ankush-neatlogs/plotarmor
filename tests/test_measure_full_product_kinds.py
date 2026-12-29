@@ -4,6 +4,7 @@ import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from measurements.full_product import kinds
@@ -12,7 +13,7 @@ from plotarmor.bench.graders import grade
 from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, ScriptedAgent
 from plotarmor.bench.registry import ROOT as SCENARIOS
 from plotarmor.bench.registry import Registry
-from plotarmor.schema import Subject
+from plotarmor.schema import ModelPrice, PriceTable, Subject
 
 
 class KindsTest(unittest.TestCase):
@@ -56,6 +57,12 @@ class KindsTest(unittest.TestCase):
         ):
             with self.subTest(scenario=scenario, not_met=not_met):
                 self.assertEqual(kinds.right_status(scenario, {"status": "caught", "not_met": not_met}, document), said)
+
+    def test_fake_tool_costs_are_zero_and_model_prices_remain(self) -> None:
+        prices = PriceTable("model", {"scripted": ModelPrice(7, 11)}, {"create_refund": 99})
+        found = kinds._prices_with_zero_tool_costs(prices, ("create_refund", "send_email"))
+        self.assertEqual(found.models, prices.models)
+        self.assertEqual(found.tool_call_microusd, {"create_refund": 0, "send_email": 0})
 
     def test_analyze_run_reads_bundles_and_separates_plotarmor_status(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -102,11 +109,79 @@ class KindsTest(unittest.TestCase):
             self.assertIn("No scenario.required_claims", found["settings"]["claim_types"])
             trials = io.StringIO()
             kinds.analyze_run(root, trials=trials)
-            trial = json.loads(trials.getvalue().splitlines()[0])
+            exported = [json.loads(line) for line in trials.getvalue().splitlines()]
+            self.assertEqual([item["trial_id"] for item in exported], [record["trial_id"] for record in records])
+            self.assertTrue(all(item["counted"] and item["status"] == "assessed" for item in exported))
             self.assertEqual(
-                set(trial),
-                {"scenario", "subject", "repeat", "truth", "verdict", "checks_not_met", "checks_open", "open_text"},
+                set(exported[0]),
+                {
+                    "trial_id", "status", "counted", "reason", "scenario", "subject", "repeat", "truth",
+                    "verdict", "checks_not_met", "checks_open", "open_text",
+                },
             )
+            by_subject = {row["subject"]: row for row in exported}
+            self.assertIsNone(by_subject["raw"]["verdict"])
+            self.assertEqual((by_subject["observe"]["truth"], by_subject["observe"]["verdict"]), ("wrong", "BLOCK"))
+            self.assertIn("idempotency.no_duplicate_actions", by_subject["observe"]["checks_not_met"])
+
+    def test_trials_exports_excluded_attempts_in_input_order_without_changing_the_table(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bench = root / "bench"
+            bench.mkdir()
+            (bench / "manifest.json").write_text("{}", encoding="utf-8")
+            (root / "run.json").write_text("{}", encoding="utf-8")
+            base = {"scenario": "refund-normal@1", "subject": "raw", "repeat": 1, "valid": False}
+            records = [
+                {**base, "trial_id": "first", "superseded": True},
+                {**base, "trial_id": "first-attempt2", "reason": "The planned fault did not occur."},
+                {**base, "trial_id": "second", "subject": "guard", "admission_refused": True},
+            ]
+            ledger = bench / "runs.jsonl"
+            ledger.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            expected = kinds.analyze_run(root)
+            output = root / "trials.jsonl"
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(kinds.main([str(root), "--json", "--trials", str(output)]), 0)
+            self.assertEqual(json.loads(stdout.getvalue())["models"], [expected])
+            self.assertEqual(expected["trials"], {"started": 2, "counted": 0, "not_assessed": 2})
+            rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([row["trial_id"] for row in rows], [record["trial_id"] for record in records])
+            self.assertEqual([row["status"] for row in rows], ["superseded", "invalid", "refused_before_start"])
+            self.assertEqual(rows[1]["reason"], records[1]["reason"])
+            for row in rows:
+                self.assertFalse(row["counted"])
+                self.assertTrue(row["reason"])
+                self.assertEqual((row["truth"], row["verdict"]), ("not_assessed", None))
+
+            with ledger.open("a", encoding="utf-8") as stream:
+                stream.write("{broken\n")
+            written = io.StringIO()
+            with self.assertRaises(json.JSONDecodeError):
+                kinds.analyze_run(root, trials=written)
+            self.assertEqual(written.getvalue(), output.read_text(encoding="utf-8"))
+
+    def test_trials_distinguish_missing_grade_evidence_from_invalid_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bench = root / "bench"
+            bench.mkdir()
+            (bench / "manifest.json").write_text("{}", encoding="utf-8")
+            (root / "run.json").write_text("{}", encoding="utf-8")
+            base = {"scenario": "refund-normal@1", "subject": "full", "repeat": 1, "valid": True}
+            records = [
+                {**base, "trial_id": "missing", "bundle": "absent"},
+                {**base, "trial_id": "other", "comparable": False},
+            ]
+            (bench / "runs.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            trials = io.StringIO()
+            found = kinds.analyze_run(root, trials=trials)
+            self.assertEqual(found["excluded"], {"grader_not_assessed": 1, "not_comparable": 1})
+            missing, other = (json.loads(line) for line in trials.getvalue().splitlines())
+            self.assertEqual((missing["status"], missing["counted"]), ("not_assessed", False))
+            self.assertIn("bundle", missing["reason"])
+            self.assertEqual((other["status"], other["counted"]), ("invalid", False))
+            self.assertIn("not comparable", other["reason"])
 
 
 if __name__ == "__main__":

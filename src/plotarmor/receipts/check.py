@@ -81,10 +81,18 @@ def check_message(
         return MessageCheck(
             run, result, None, JudgeRecord(JudgeState.NOT_NEEDED), (), _check(result, (), log)
         )
-    reading, asked = ask_judge(read_message(run.final_message, rules), rules, judge, budget)
+    reading, asked = ask_judge(
+        read_message(run.final_message, rules),
+        rules,
+        judge,
+        budget,
+        record_values=tuple(value for effect in run.effects or () for value in effect.fields.values()),
+    )
     if read_on is not None:
         reading = read_on(reading)
     run = with_claims(run, reading)
+    if asked.output is not None and asked.output.note and not run.unclassified_text:
+        run = replace(run, unclassified_text=(f"The reader left out a claim: {asked.output.note}",))
     result = check_run(run)
     read_by = {claim.id: part for part in reading.parts for claim in part.claims}
     claims = {claim.id: claim for claim in run.claims or ()}

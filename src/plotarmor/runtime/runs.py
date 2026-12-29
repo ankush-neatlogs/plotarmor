@@ -97,10 +97,16 @@ class _Namesakes:
 # A sub-agent that was started with a handoff may still be in this process.
 _living: WeakValueDictionary[tuple[str, str, str], _Namesakes] = WeakValueDictionary()
 _policies: WeakValueDictionary[tuple[str, str, str], RunGuard] = WeakValueDictionary()
+_handoff_policies: dict[str, RunGuard] = {}
 _living_lock = threading.Lock()
 _active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
 _call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
 _about: ContextVar[_About | None] = ContextVar("plotarmor_about", default=None)
+
+
+def take_handoff_policy(handoff: Handoff) -> RunGuard | None:
+    with _living_lock:
+        return _handoff_policies.pop(handoff.run_id, None)
 
 
 def current_run() -> Run | None:
@@ -150,6 +156,7 @@ class Run:
         *,
         outside: bool = False,
         read_before: bool = False,
+        policy: RunGuard | None = None,
     ) -> None:
         self.context = context
         self._effect_names = effect_names(context)
@@ -181,7 +188,8 @@ class Run:
         self._faults = None if faults is None else _faults(faults, self._log)
         policy_key = context.org_id, context.project_id, context.root_run_id or context.run_id
         with _living_lock:
-            self._policy = _policies.setdefault(policy_key, RunGuard(self._log, context, tools))
+            self._policy = policy or _policies.setdefault(policy_key, RunGuard(self._log, context, tools))
+        self._policy.register_log(context.run_id, self._log)
         self._chain = Chain(Recorder(self._log), shield, self._faults, policy=self._policy)
 
     @property
@@ -578,7 +586,7 @@ class Run:
 
     def _handoff(self, run_id: str | None) -> Handoff:
         c = self.context
-        return Handoff(
+        handoff = Handoff(
             c.org_id,
             c.project_id,
             new_id("run") if run_id is None else run_id,
@@ -593,6 +601,9 @@ class Run:
             max_seconds=c.max_seconds,
             max_cost_usd=c.max_cost_usd,
         )
+        with _living_lock:
+            _handoff_policies[handoff.run_id] = self._policy
+        return handoff
 
     # --- For the wrapped tools --------------------------------------------------------------------
 

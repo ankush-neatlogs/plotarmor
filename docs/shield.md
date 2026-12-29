@@ -151,7 +151,8 @@ The refusal text says what the task allows and tells the agent to ask the custom
 It does not suggest another way to make the side effect.
 
 The claim store still decides duplicate writes in one transaction on SQLite and Postgres.
-Sub-agents inherit the settings, but each sub-agent starts its own call, time, cost, and request counters.
+Sub-agents in one process share the call, time, cost, and request counters.
+A handoff to another process starts new counters.
 A restart keeps claim state, but it does not restore costs that were never recorded.
 
 Answer these questions for each write tool, where you wrap it:
@@ -377,11 +378,15 @@ The second row holds within one run, because the error is remembered only there.
 
 **Declare an error only if the target system guarantees that nothing was written when it comes.** A lost connection, a timeout, a crash or an internal error of the server never guarantees that: with such a declaration a refund that was made is made again. PlotArmor names the line for an error that it does not know, with this condition, and names none if the name of the error says that nobody can know.
 
-## When two are wanted
+### Bulk writes and row identity
+
+A bulk update can touch several rows. PlotArmor must know the rows of each write to prove that retries touch disjoint rows.
+
+If the tool record does not list the changed row IDs, PlotArmor does not guess. It leaves the duplicate check inconclusive and can return BLOCK, even when the final table has the requested values. Add row IDs to the effect record before relying on a retry after a partial update.
 
 The Shield never lets through more writes than the requests of the run ask for, and does not hold back one that is still wanted. If a ticket asks for two equal refunds, two calls make two, also if the answer to the first one was lost. Which of the two calls was meant as a retry does not matter: a third call is answered with a refund that is there, or makes the one that got lost.
 
-So `requests` must say what is still wanted from the agent. If a person has already made one of the two by hand, ask for one.
+So `requests` must say what is still wanted from the agent. If a person has already made one of the two by hand, ask for one. PlotArmor currently compares an email recipient list as one whole write and does not subtract earlier deliveries per recipient.
 
 ## What each decision means
 
