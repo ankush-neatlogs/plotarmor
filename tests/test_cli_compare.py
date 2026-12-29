@@ -234,6 +234,20 @@ class CompareWriterTest(unittest.TestCase):
             "Real: the code of both commits. Made up: the agent's model, the payment system and the lost answer.",
         )
 
+    def test_result_path_is_relative_inside_current_folder(self) -> None:
+        record = {
+            "scenario": "A comparison.", "fault": "A fault.",
+            "contract_note": "Tool contracts match.",
+            "base_outcome": {"right": 1, "wrong": 0, "errors": 0, "other": 0},
+            "head_outcome": {"right": 1, "wrong": 0, "errors": 0, "other": 0},
+            "outcome": "not_reproduced", "direction": "regression",
+        }
+        inside = compare_result.text(record, Path.cwd() / "result.json")
+        self.assertIn("Result: result.json", inside)
+        with tempfile.TemporaryDirectory() as folder:
+            outside = compare_result.text(record, Path(folder) / "result.json")
+            self.assertIn(f"Result: {Path(folder).resolve() / 'result.json'}", outside)
+
     def test_writer_keeps_extra_fields_and_refuses_replacement(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "agent.run_result.json"
