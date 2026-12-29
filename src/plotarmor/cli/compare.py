@@ -323,7 +323,12 @@ def _spec(
     selected_runs = repeats if repeats is not None else int(scenario.get("runs_per_side", DEFAULT_RUNS))
     if not 1 <= selected_runs <= 1000:
         raise CompareError("runs_per_side must be a whole number from 1 to 1000")
-    selected_expect = _expectations(expect) if expect is not None else _scenario_expect(scenario.get("expect", ()))
+    if expect is not None:
+        selected_expect = _expectations(expect)
+    elif scenario:
+        selected_expect = _scenario_expect(scenario.get("expect", ()))
+    else:
+        selected_expect = ()
     selected_id = identifier or str(scenario.get("id", Path(selected_agent).stem))
     _identifier(selected_id)
     selected_question = question if question is not None else str(scenario.get("question", ""))
