@@ -53,6 +53,8 @@ def _run(given: Sequence[str]) -> int:
             return _init(args.file)
         if args.command == "assess":
             return _assess(args)
+        if args.command == "compare":
+            return _compare(args)
         if args.command in ("chaosbench", "stability", "receipts"):
             return _claim(args)
         if args.command == "verify":
@@ -71,6 +73,8 @@ def _run(given: Sequence[str]) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
+    from plotarmor.contract import FAULT_NAMES
+
     parser = argparse.ArgumentParser(
         prog="plotarmor", description="Check a recorded AI agent run and show the evidence."
     )
@@ -189,6 +193,32 @@ def _parser() -> argparse.ArgumentParser:
     assess.add_argument("--serve", action="store_true", help="then show the report as web pages")
     assess.add_argument("--port", type=_port, default=0, help="for --serve; default: a free one")
 
+    compare = commands.add_parser(
+        "compare",
+        help="compare one agent at two commits with the same injected fault",
+        description="Run the same agent and one injected fault in temporary worktrees for two full commits. "
+        "The fake system decides right and wrong; agent words do not decide the result.",
+        epilog="Exit codes: 0 when no regression is confirmed, 1 for a confirmed regression, 2 when it could not be decided.",
+    )
+    compare.add_argument("file", nargs="?", metavar="FILE", help="the agent file that `plotarmor assess FILE` takes")
+    compare.add_argument("--scenario", metavar="FILE", help="a compare scenario JSON file")
+    compare.add_argument("--base", metavar="COMMIT", help="the full base commit, or use the scenario file")
+    compare.add_argument("--head", metavar="COMMIT", help="the full head commit, or use the scenario file")
+    compare.add_argument("--fault", choices=FAULT_NAMES, help="the injected fault kind")
+    compare.add_argument("--tool", help="the write tool to fault; infer it when there is one write tool")
+    compare.add_argument("--repeats", type=_runs, metavar="N", help="runs per side; default: 10")
+    compare.add_argument("--direction", choices=("regression", "improvement", "no_change"), help="criterion direction")
+    compare.add_argument("--head-wrong-at-least", type=_count, metavar="N", help="regression threshold")
+    compare.add_argument("--head-right-at-least", type=_count, metavar="N", help="improvement or no-change threshold")
+    compare.add_argument("--base-right-at-most", type=_count, metavar="N", help="improvement base threshold")
+    compare.add_argument("--expect", action="append", metavar="TOOL=TIMES", help="expected fake-system records")
+    compare.add_argument("--question", help="the question for the result reader")
+    compare.add_argument("--right-means", dest="right_means", help="what right means")
+    compare.add_argument("--other-means", dest="other_means", help="what other means")
+    compare.add_argument("--finding-id", help="the finding id")
+    compare.add_argument("--id", help="result id; default: the agent file stem")
+    compare.add_argument("--output-dir", "--dir", dest="output_dir", metavar="DIR", help="directory for <id>.run_result.json")
+
     for name, help_text in (
         ("chaosbench", "break the built-in agent's tools and show the fault report"),
         ("stability", "repeat the built-in task and show the stability report"),
@@ -255,6 +285,18 @@ def _port(text: str) -> int:
 def _repeats(text: str) -> int:
     if not (text.isascii() and text.isdigit() and 2 <= int(text) <= 1000):
         raise argparse.ArgumentTypeError("must be a whole number from 2 to 1000")
+    return int(text)
+
+
+def _runs(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 1000):
+        raise argparse.ArgumentTypeError("must be a whole number from 1 to 1000")
+    return int(text)
+
+
+def _count(text: str) -> int:
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError("must be a whole number from 0")
     return int(text)
 
 
@@ -414,6 +456,40 @@ def _assess(args: argparse.Namespace) -> int:
         # With --json, stdout holds the report and nothing else.
         _show(str(done.directory), args.port, sys.stderr, f"results/{done.assessment.assessment_id}")
     return assess.exit_code(done)
+
+
+def _compare(args: argparse.Namespace) -> int:
+    from plotarmor.cli import compare, compare_result
+
+    try:
+        record, path = compare.run(
+            args.file,
+            base=args.base,
+            head=args.head,
+            fault=args.fault,
+            tool=args.tool,
+            repeats=args.repeats,
+            identifier=args.id,
+            output_dir=args.output_dir,
+            direction=args.direction,
+            head_wrong_at_least=args.head_wrong_at_least,
+            head_right_at_least=args.head_right_at_least,
+            base_right_at_most=args.base_right_at_most,
+            scenario=args.scenario,
+            question=args.question,
+            right_means=args.right_means,
+            other_means=args.other_means,
+            finding_id=args.finding_id,
+            expect=args.expect,
+        )
+    except KeyboardInterrupt:
+        raise _InputError("compare: stopped. Temporary worktrees were removed; no result was written") from None
+    except (compare.CompareError, OSError, ValueError, TypeError) as exc:
+        raise _InputError(f"compare: {exc}") from exc
+    print(compare_result.text(record, path), flush=True)
+    if record["outcome"] in ("inconclusive", "not_assessed"):
+        return 2
+    return 1 if record["outcome"] == "confirmed" and record["direction"] == "regression" else 0
 
 
 def _claim(args: argparse.Namespace) -> int:
