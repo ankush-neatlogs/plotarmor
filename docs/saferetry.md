@@ -31,7 +31,7 @@ $PY $RUN --repo $BENCH --model deepseek-1214 --cap-usd 5 --conditions C0 --out $
 
 That is 300 runs a side. On 28 December 2026 both sides together used $0.71 at list prices with DeepSeek 1214.
 
-- The model, its provider, reasoning, longest answer and prices come from [`models.json`](../measurements/tau2/models.json). `--config`, `--models` and `--base-url` are refused, so what a record says about its model is what was sent.
+- The model, its provider, reasoning, longest answer and prices come from [`models.json`](../measurements/tau2/models.json). `--config`, `--models` and `--base-url` are refused, so what a record says about its model is what was sent. If a request brings its own provider, reasoning or `max_tokens`, the gate does not refuse it: it puts the pinned values in their place.
 - Another model, a fallback model, more than one answer, or a request that could pass the cap is refused before anything is sent. An answer of another model than the one asked for stops the run as well. After a stop nothing more is sent, and the command ends with 3. The same command goes on where it stopped, but not past the cap, and the cap of a folder cannot be raised.
 - The ledger is `$RUNS.ledger.jsonl`, or `--ledger`. The folder is tied to it: with another ledger, cap or price, or without one, the run does not go on. Put logs elsewhere, because a folder that holds files and no ledger is refused.
 - The benchmark gets a random word in place of the key.
@@ -49,7 +49,7 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
 
 **For every run with PlotArmor:**
 
-- The runner stops if the checkout is another commit, was changed or holds any other file, also one that git ignores. Only `__pycache__/*.pyc` and `.pytest_cache/` may be there, and those compiled files are not read. `--out` must be outside the checkout.
+- The runner stops if the checkout is another commit, was changed or holds any other file, also one that git ignores. Only `__pycache__/*.pyc` and `.pytest_cache/` may be there, and those compiled files are never read, also not by a process that the benchmark starts. `--out` must be outside the checkout.
 - It also stops if PlotArmor was loaded from another folder than this repository, or if the file already holds runs without PlotArmor or of another PlotArmor.
 - Each record with PlotArmor has `plotarmor`: our commit, the git trees of the Shield, the runtime and all of `src/plotarmor` as they were on the disk, the hash of the declarations, and for each write whether it was `passed`, `answered` or `refused`, why, how many lookups PlotArmor made and how long it waited.
 - Two runs had the same Shield if `trees` is the same, whatever the commit. Records from before 29 December 2026, 11:00 IST have only the commit; `git rev-parse COMMIT:src/plotarmor/shield` gives the tree. For all guarded runs of that time, `196bbb6`, `3b48b93` and `0583ecf`, it is `4c74022a`, the first Shield.

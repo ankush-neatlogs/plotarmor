@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -35,6 +38,16 @@ def _may_be_there(line: str, made: Sequence[str]) -> bool:
     state, path = line[:2], Path(line[3:])
     compiled = path.parent.name == "__pycache__" and path.suffix == ".pyc"
     return state in ("!!", "??") and (compiled or path.parts[0] in (".pytest_cache", *made))
+
+
+def read_no_caches() -> None:
+    """For this process and those that it starts, until they end: Python takes no compiled file from beside a
+    source, because git cannot say if the two fit. It looks in an empty folder, and writes nothing there."""
+    empty = tempfile.mkdtemp(prefix="no-compiled-files-")
+    atexit.register(shutil.rmtree, empty, ignore_errors=True)
+    sys.pycache_prefix = os.environ["PYTHONPYCACHEPREFIX"] = empty
+    sys.dont_write_bytecode = True
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 def product(root: Path, name: str) -> dict[str, Any]:

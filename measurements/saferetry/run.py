@@ -19,7 +19,6 @@ import argparse
 import copy
 import json
 import sys
-import tempfile
 import threading
 from collections import Counter
 from collections.abc import Callable
@@ -74,16 +73,10 @@ def main() -> int:
 def load(repo: Path) -> Any:
     """Their `run.py` as a module, from the pinned commit and without a change."""
     checkout.unchanged(repo, COMMIT, "saferetry")
-    sys.dont_write_bytecode = True  # nothing is written into their checkout
+    checkout.read_no_caches()
     sys.path.insert(0, str(repo))
-    before = sys.pycache_prefix
-    with tempfile.TemporaryDirectory() as empty:
-        sys.pycache_prefix = empty  # their compiled files are not read: git cannot say if they fit the source
-        try:
-            import run
-            import saferetry.agent  # noqa: F401 - they import it later, when compiled files count again
-        finally:
-            sys.pycache_prefix = before
+    import run
+
     return run
 
 
