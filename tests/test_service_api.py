@@ -436,6 +436,7 @@ class RunTest(ServiceCase):
         self.assertEqual(status, 200)
         self.assertTrue(foreign_ids.isdisjoint(item["receipt_id"] for item in page["records"]))
 
+    def test_a_list_can_close_a_run_behind_a_full_page_of_active_runs(self) -> None:
         from tests.certificate_support import context, ended, events
 
         key = self.key()

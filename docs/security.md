@@ -212,6 +212,8 @@ Verify the current boundary with:
 rg -n '@app\.(delete|erase)|DELETE FROM|def (remove|delete|erase)' src/plotarmor/service src/plotarmor/storage
 ```
 
+## Audit events (SEC-009)
+
 An audit event says who changed what, when and why. It is no evidence about an agent, and no check uses it.
 
 | | |
