@@ -54,12 +54,20 @@ def snapshot(source: Path, target: Path, plan: dict[str, Any], paid: bool) -> st
     digest = folder_hash(target)
     if half == "locked" and (digest != plan.get("locked_half_sha256") or folder_hash(source) != digest):
         raise Refused("The locked folder does not match the plan hash. Nothing was sent.")
-    (target / "suites.json").write_text(json.dumps({"broad": [f"{name}@1" for name in names]}), encoding="utf-8")
+    keys = [f"{name}@1" for name in names]
+    suite = plan["suite"]
+    if half == "open" and source == runner.SCENARIOS:
+        entries = Registry(source).suite(suite)
+        if [entry.key for entry in entries] != keys or not all(entry.published for entry in entries):
+            raise Refused("The open folders do not match the published suite.")
+        published = [{"id": e.scenario.scenario_id, "version": 1, "hash": e.sha256} for e in entries]
+        (target / "published.json").write_text(json.dumps(published), encoding="utf-8")
+    (target / "suites.json").write_text(json.dumps({suite: keys}), encoding="utf-8")
     registry = Registry(target)
     if problems := registry.lint():
         raise Refused(f"The {half} registry has {len(problems)} lint problems. Check the scenario folders.")
     # The commit pins the implementation and open files. The plan pins the external files.
-    freeze.fix(target, "broad", registry.suite("broad"))
+    freeze.fix(target, suite, registry.suite(suite))
     return digest
 
 

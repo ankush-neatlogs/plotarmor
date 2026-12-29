@@ -112,7 +112,7 @@ class Registry:
     def suite(self, name: str) -> tuple[Entry, ...]:
         suites = self.suites()
         if name not in suites:
-            raise RegistryError(f"There is no suite {name}. Suites: {', '.join(sorted(suites)) or 'none'}.")
+            raise RegistryError(f"There is no suite {name}. Suites: {', '.join(suites) or 'none'}.")
         return tuple(self.get(*_split(key)) for key in suites[name])
 
     def publish(self) -> list[str]:

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from measurements.broad.__main__ import main
 from measurements.broad.checker import SCRIPTED_PRICES, ExplicitAgent
 from measurements.broad.hashing import folder_hash
 from plotarmor.bench.registry import Registry
@@ -13,6 +16,18 @@ from plotarmor.schema import Subject
 
 
 class BroadBaseTest(unittest.TestCase):
+    def test_all_open_situations_pass_the_checker(self) -> None:
+        entries = Registry().suite("broad-open")
+        self.assertEqual(len(entries), 21)
+        self.assertTrue(all(entry.published for entry in entries))
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text):
+            status = main(["check", *(str(entry.path.parent) for entry in entries)])
+        self.assertEqual(status, 0, text.getvalue())
+        for subject in ("observe", "full"):
+            self.assertEqual(text.getvalue().count(f"right/{subject}: passed"), 21)
+            self.assertEqual(text.getvalue().count(f"wrong/{subject}: failed"), 21)
+
     def test_observe_gives_the_agent_the_same_transcript_as_raw(self) -> None:
         entry = Registry().get("scn-001", 1)
         script = {
