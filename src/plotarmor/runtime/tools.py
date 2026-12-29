@@ -23,6 +23,7 @@ from plotarmor.schema import (
     OnFailure,
     Pagination,
     ReadBack,
+    RecordStatus,
     SideEffectKind,
     ToolDef,
     Total,
@@ -66,6 +67,7 @@ class Declared(TypedDict, total=False):
     idempotency: Idempotency | Literal["none", "key", "natural", "unknown"]
     key_argument: str | None
     effect_id_field: str | None
+    status: RecordStatus | None
     read_back: Callable[[Mapping[str, Any]], Any] | None
     settle_ms: int
     total: Total | None

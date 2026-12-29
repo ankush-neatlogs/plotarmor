@@ -561,6 +561,12 @@ export type RecordRef = {
   readonly sha256: string;
 };
 
+export type RecordStatus = {
+  readonly field: string;
+  readonly done: readonly (string)[];
+  readonly failed: readonly (string)[];
+};
+
 export type Request = {
   readonly id: string;
   readonly source: string;
@@ -727,6 +733,7 @@ export type Tool = {
   readonly input_fields: Readonly<Record<string, "string" | "integer" | "number" | "boolean" | "object" | "array" | "null">>;
   readonly required_fields: readonly (string)[];
   readonly not_applicable: Readonly<Record<string, string>>;
+  readonly status: Readonly<Record<string, unknown>> | null;
 };
 
 export type ToolAdded = {
@@ -759,6 +766,7 @@ export type ToolDef = {
   readonly idempotency: "none" | "key" | "natural" | "unknown";
   readonly key_argument: string | null;
   readonly effect_id_field: string | null;
+  readonly status: RecordStatus | null;
   readonly read_back: ReadBack | null;
   readonly errors: Readonly<Record<string, "no_effect" | "unknown">>;
   readonly on_shield_failure: "refuse" | "allow";

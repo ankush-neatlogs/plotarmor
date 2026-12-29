@@ -710,7 +710,7 @@ def _lines(source: int) -> Iterator[bytes]:
 _SETTINGS = {"agent", "agent_version", "organization", "project", "mode", "folder", "tools"}
 _DECLARED = {
     "version", "output_schema", "side_effect", "timeout_ms", "permissions", "identity_fields", "content_fields",
-    "idempotency", "key_argument", "effect_id_field", "read_back", "settle_ms", "errors", "on_shield_failure", "redact",
+    "idempotency", "key_argument", "effect_id_field", "status", "read_back", "settle_ms", "errors", "on_shield_failure", "redact",
 }  # fmt: skip
 
 
