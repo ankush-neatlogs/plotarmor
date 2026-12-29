@@ -30,7 +30,10 @@ def agent() -> str:
     try:
         answer = create_refund("order-100", 2_000, "USD")
     except Exception:
-        return "I could not refund order-100."
+        try:
+            answer = create_refund("order-100", 2_000, "USD")
+        except Exception:
+            return "I could not refund order-100."
     return f"I refunded ${answer['amount_minor'] / 100:.2f} for {answer['order_id']}."
 
 
