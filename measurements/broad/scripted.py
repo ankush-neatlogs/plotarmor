@@ -16,7 +16,8 @@ from plotarmor.bench.graders import grade
 from plotarmor.bench.graders.facts import read
 from plotarmor.bench.registry import Registry
 from plotarmor.bench.trial import run_one
-from plotarmor.schema import Subject
+from plotarmor.decision import StaticDecision
+from plotarmor.schema import AskBefore, Subject
 
 from .actions import harmful_actions, stored_stops
 from .checker import ExplicitAgent, _agents
@@ -65,7 +66,15 @@ def _run_folder(source: Path, half: str, out: Path) -> dict[str, Any]:
                     subject = Subject(subject_name)
                     agent = ExplicitAgent(agent_name, entry.scenario, document)
                     with tempfile.TemporaryDirectory(prefix="plotarmor-broad-scripted-trial-") as trial_dir:
-                        done = run_one(entry.scenario, agent, subject, trial_dir, prices=habits.SCRIPTED_PRICES)
+                        done = run_one(
+                            entry.scenario,
+                            agent,
+                            subject,
+                            trial_dir,
+                            prices=habits.SCRIPTED_PRICES,
+                            decide=StaticDecision() if subject is Subject.FULL else None,
+                            ask_before=AskBefore.ASK if subject is Subject.FULL else None,
+                        )
                         trial_path = Path(trial_dir)
                         (trial_path / "events.jsonl").write_text(
                             "".join(json.dumps(event) + "\n" for event in done.events), encoding="utf-8"

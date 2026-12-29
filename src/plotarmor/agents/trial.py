@@ -18,11 +18,13 @@ import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
+from plotarmor.decision import DecisionClient, GeminiDecision, StaticDecision
 from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import AgentAdapter, AgentTool, Invocation, Tool, ToolPack
 from plotarmor.runtime import DEFAULT_PROJECT, Armor, SqliteEventStore
@@ -30,6 +32,7 @@ from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
     AgentResult,
     AgentVersion,
+    AskBefore,
     Body,
     Event,
     ExitStatus,
@@ -109,6 +112,8 @@ def run_trial(
     packs: Mapping[str, ToolPack] | None = None,
     task_id: str | None = None,
     deadline_ms: int = 60_000,
+    decide: DecisionClient | None = None,
+    ask_before: AskBefore | str | None = None,
 ) -> Trial:
     """Run `agent` once on `scenario`.
 
@@ -121,6 +126,10 @@ def run_trial(
     piece of work, and is the id of the scenario unless given.
     """
     subject = Subject(subject)
+    if decide is None:
+        decide = _decision_client(os.environ.get("PLOTARMOR_DECISION_MODE", ""))
+    if ask_before is None and os.environ.get("PLOTARMOR_ASK_BEFORE") == "full" and subject is Subject.FULL:
+        ask_before = AskBefore.ASK
     packs = _fresh(scenario) if packs is None else dict(packs)
     tools = _tools(scenario, packs)
     version = agent.version()
@@ -134,7 +143,7 @@ def run_trial(
         result, faults = _raw(agent, version, scenario, tools, task_id, deadline_ms)
     else:
         result, run_id, events = _recorded(
-            agent, version, scenario, subject, tools, task_id, deadline_ms, Path(directory)
+            agent, version, scenario, subject, tools, task_id, deadline_ms, Path(directory), decide=decide, ask_before=ask_before
         )
         faults = tuple(event.body for event in events if isinstance(event.body, FaultApplied))
     fired = {fault.fault_id for fault in faults}
@@ -217,6 +226,9 @@ def _recorded(
     task_id: str,
     deadline_ms: int,
     directory: Path,
+    *,
+    decide: DecisionClient | None = None,
+    ask_before: AskBefore | str | None = None,
 ) -> tuple[AgentResult, str, tuple[Event, ...]]:
     """Through `Armor`, as an owner would wrap the tools. Observe has no claims at all."""
     guard = subject is not Subject.OBSERVE
@@ -232,6 +244,8 @@ def _recorded(
             mode=Mode.GUARD if guard else Mode.OBSERVE,
             plane=Plane.BUILD,
             synthetic=True,
+            decide=decide,
+            ask_before=ask_before,
         )
         wrapped: dict[str, Any] = armor.wrap(dict(tools))  # the same names, now functions
         run = armor.run(task_id=task_id, requests=scenario.requests, run_id=_run_id(), faults=scenario.fault_plan)
@@ -260,6 +274,16 @@ def _recorded(
 
 
 # --- Parts -----------------------------------------------------------------------------------------
+
+BENCH_DECISION_MICROUSD = 500_000  # half a dollar for all questions of one process
+
+
+@cache
+def _decision_client(mode: str) -> DecisionClient | None:
+    """One client for the process, so that its budget holds for all trials together."""
+    if mode == "live":
+        return GeminiDecision(max_microusd=BENCH_DECISION_MICROUSD)
+    return StaticDecision() if mode == "rehearsal" else None
 
 
 class _Notes:

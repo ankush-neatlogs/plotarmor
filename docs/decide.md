@@ -44,7 +44,7 @@ A question takes about 0.2 seconds. 986 questions about 493 recorded runs cost 0
 
 ## What it cannot do
 
-- It protects nothing. It judges a run that is over. The Shield decides alone about repeats.
+- It protects nothing. It judges a run that is over. Before a write it can be asked too: [ask-before.md](ask-before.md).
 - It can be wrong, and it can be talked into something. A study made seven models of this kind allow forbidden actions with a few irrelevant lines (arXiv 2610.12292). That is why a rule always wins against it.
 - Without the message of the user (`run.message(...)`) or without the records of the target system it is not asked.
 - It does not replace a list of requests where a mistake is expensive.

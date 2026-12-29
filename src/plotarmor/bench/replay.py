@@ -24,7 +24,17 @@ from plotarmor.bench.runner import settle
 from plotarmor.bench.trial import admission, receipt_evidence, run_one
 from plotarmor.contract import Status
 from plotarmor.interfaces import AgentAdapter
-from plotarmor.schema import EffectsRead, Event, Mode, PriceTable, RunEnded, RunStarted, Subject, sha256_of
+from plotarmor.schema import (
+    BeforeWriteDecision,
+    EffectsRead,
+    Event,
+    Mode,
+    PriceTable,
+    RunEnded,
+    RunStarted,
+    Subject,
+    sha256_of,
+)
 from plotarmor.toolcert import ToolCertResult
 
 
@@ -134,6 +144,14 @@ def rerun(directory: str | Path) -> list[str] | None:
     prices = None if stored.manifest["prices"] is None else PriceTable.from_dict(stored.manifest["prices"])
     work = Path(tempfile.mkdtemp(prefix="plotarmor-replay-"))
     try:
+        event_lines = (stored.path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        ask_before = any(
+            isinstance(Event.from_dict(json.loads(line)).body, BeforeWriteDecision)
+            for line in event_lines
+        )
+    except (OSError, ValueError, TypeError):
+        ask_before = False
+    try:
         done = run_one(
             stored.scenario,
             agent,
@@ -142,6 +160,7 @@ def rerun(directory: str | Path) -> list[str] | None:
             prices=prices,
             repeat=stored.manifest["repeat"],
             deadline_ms=stored.manifest["deadline_ms"],
+            ask_before="ask" if ask_before else None,
         )
     finally:
         shutil.rmtree(work, ignore_errors=True)

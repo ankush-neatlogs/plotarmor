@@ -34,6 +34,7 @@ from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
 from plotarmor.runtime.tools import Binder, Declared, advice, check_function, describe
 from plotarmor.schema import (
     AgentVersion,
+    AskBefore,
     Event,
     FaultKind,
     FaultPlan,
@@ -95,6 +96,7 @@ class Armor:
         store_timeout: float = 2.0,
         reader: Judge | None = None,
         decide: DecisionClient | None = None,
+        ask_before: AskBefore | str | None = None,
     ) -> None:
         if isinstance(agent, str):
             if version is None:
@@ -139,6 +141,7 @@ class Armor:
         self._consent = being_read()
         self._reader = reader
         self._decide = decide
+        self._ask_before = None if ask_before is None else AskBefore(ask_before)
 
     @classmethod
     def local(
@@ -364,6 +367,8 @@ class Armor:
             parent,
             read_before=context.plane is Plane.BUILD if read_before is None else read_before,
             policy=shared_policy,
+            decide=self._decide or getattr(parent, "_decide", None),
+            ask_before=self._ask_before,
         )
 
     def check(
@@ -582,11 +587,15 @@ class Armor:
         if parent is not None and self._same_scope(parent.context):
             context = self._new_context(parent._handoff(None), None, None, None)
             actions, tools = self._actions or parent._actions, {**parent._tools, **self._tools}
-            run = Run(self.events, self._patience, context, tools, actions, None)
+            run = Run(
+                self.events, self._patience, context, tools, actions, None,
+                decide=self._decide or getattr(parent, "_decide", None), ask_before=self._ask_before,
+            )
         else:
             context = self._new_context(None, None, None, None)
             run = Run(
-                self.events, self._patience, context, dict(self._tools), self._actions, None, outside=True
+                self.events, self._patience, context, dict(self._tools), self._actions, None,
+                outside=True, decide=self._decide, ask_before=self._ask_before,
             )
         run._log.start()
         return run

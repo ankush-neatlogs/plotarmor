@@ -6,7 +6,7 @@ import unittest
 from dataclasses import replace
 from typing import Any
 
-from plotarmor.contract import Status, Verdict
+from plotarmor.contract import Run, Status, Verdict
 from plotarmor.decision import (
     DECISION_SET_EVENING_1,
     DecisionFailed,
@@ -14,10 +14,12 @@ from plotarmor.decision import (
     DecisionResponse,
     RecordedDecision,
 )
-from plotarmor.decision_review import CLAIMS, OUTCOME, decision_questions
+from plotarmor.decision_review import CLAIMS, OUTCOME, _joined, decision_actions, decision_questions
+from plotarmor.engine import check_run
 from plotarmor.interfaces import FoundEffect
 from plotarmor.schema.base import sha256_of
 from tests.runtime_support import RuntimeCase
+from tests.support import run_dict
 
 ASKED = "Please send Maya her reminder at maya@example.test."
 SAID = "Maya has her reminder now, all taken care of."
@@ -218,10 +220,6 @@ class DecisionReviewTest(RuntimeCase):
 
     def test_what_the_rules_call_a_risk_stays_a_risk(self) -> None:
         """A retry that came too early, with a right end: WARN by the rules, also when a model read the requests."""
-        from plotarmor.contract import Run
-        from plotarmor.decision_review import _joined, decision_actions
-        from plotarmor.engine import check_run
-        from tests.support import run_dict
 
         data = run_dict()
         first = dict(data["calls"][0], id="call-0", status="error", result=None, error={"code": "rate_limit", "message": "Wait."})
@@ -239,6 +237,31 @@ class DecisionReviewTest(RuntimeCase):
         result = _joined(check_run(unknown), check_run(read), read, groups, model.decide(request), True, False, True)
         found = next(finding for finding in result.findings if finding.check == "chaos.recovery")
         self.assertEqual((found.status, found.required), (Status.NOT_MET, False))
+
+    def test_whatever_the_model_says_the_record_can_be_stored(self) -> None:
+        """A risk of a tool next to a doubt or an objection of the model: the contract refused that record, and the
+        check of the run ended with an error instead of a verdict."""
+        data = run_dict()
+        first = dict(data["calls"][0], id="call-0", status="error", result=None, error={"code": "rate_limit", "message": "Wait."})
+        data["calls"] = [dict(first, idempotency_key=None), dict(data["calls"][0], retry_of="call-0", idempotency_key=None)]
+        data["faults"] = [{"id": "fault-1", "name": "rate_limit", "call_id": "call-0", "executions": 0, "retry_after_ms": 1_000, "retried_after_ms": 20}]
+        for listed in (True, False):
+            before = Run.from_dict({**data, "requests": data["requests"] if listed else None})
+            groups = decision_actions(before)
+            for said, verdict in (
+                ({}, Verdict.WARN), ({"count_1": ("once", 0.6)}, Verdict.WARN), ({"already": 0.5}, Verdict.WARN),
+                ({"already": 0.97}, Verdict.BLOCK), ({"missing": 0.97}, None),
+            ):  # fmt: skip
+                for may_block in (True, False):
+                    with self.subTest(listed=listed, said=said, may_block=may_block):
+                        model = Model(**said)
+                        response = model.decide(DecisionRequest(model.model, "text", decision_questions(before, groups)))
+                        marker = {"model": model.model, "question_set": "evening-2", "answers": response.to_dict()["answers"]}
+                        read = Run.from_dict({**data, "decision": marker})
+                        result = _joined(check_run(before), check_run(read), read, groups, response, not listed, False, may_block)
+                        result.verify_against(read)
+                        if verdict is not None:
+                            self.assertEqual(result.verdict, verdict if may_block else Verdict.WARN)
 
     def test_the_printed_report_says_who_judged_and_nothing_untrue(self) -> None:
         good = [("maya@example.test", "Your reminder")]

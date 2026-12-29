@@ -31,7 +31,7 @@ DECISION = BASE | {"schema"}
 MAY_IMPORT: dict[str, set[str]] = {
     "__init__": set(),  # it runs before every other module
     "canonical": set(),
-    "contract": {"canonical"},
+    "contract": {"canonical", "_actions", "_common"},
     "schema": {"canonical", "contract"},
     "interfaces": {"canonical", "contract", "schema"},
     "chain": BASE,
@@ -55,7 +55,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "models": BASE,
     "reference": {"models"},
     # A trial puts the way to a tool together itself: the raw subject has the faults and no recorder.
-    "agents": BASE | {"runtime", "sandbox", "chain", "faults", "shield"},
+    "agents": BASE | {"runtime", "sandbox", "chain", "faults", "shield", "decision"},
     # What is concluded from the records.
     "stats": set(),
     "toolcert": BASE | {"chain", "faults", "runtime", "runtime.payloads"},

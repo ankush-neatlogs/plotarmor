@@ -14,7 +14,7 @@ import inspect
 import time
 from typing import Any
 
-from plotarmor.interfaces import Do, Flow, Invocation, Layer, Next, Step
+from plotarmor.interfaces import Do, Flow, Invocation, Layer, Next, Sleep, Step
 from plotarmor.schema import Plane
 
 
@@ -29,8 +29,9 @@ class Chain:
         faults: Layer | None = None,
         *,
         policy: Layer | None = None,
+        before: Layer | None = None,
     ) -> None:
-        self._layers = tuple(layer for layer in (recorder, policy, shield, faults) if layer is not None)
+        self._layers = tuple(layer for layer in (recorder, policy, before, shield, faults) if layer is not None)
         if recorder is None and shield is not None:
             raise ValueError("the Shield needs a recorder: what it stops must be on record")
         self._has_faults = faults is not None
@@ -76,8 +77,10 @@ class Chain:
                     if inspect.iscoroutine(value):
                         value.close()
                         raise TypeError("an async function needs an async tool")
-                else:
+                elif isinstance(step, Sleep):
                     time.sleep(step.seconds)
+                else:
+                    step.event.wait(step.seconds)
             except BaseException as exc:  # noqa: BLE001 - the layer decides what to do with it
                 error = exc
 
@@ -101,8 +104,10 @@ class Chain:
                     value = step.function(*step.args)
                     if inspect.isawaitable(value):
                         value = await value
-                else:
+                elif isinstance(step, Sleep):
                     await asyncio.sleep(step.seconds)
+                else:
+                    await asyncio.to_thread(step.event.wait, step.seconds)
             except BaseException as exc:  # noqa: BLE001 - the layer decides what to do with it
                 error = exc
 

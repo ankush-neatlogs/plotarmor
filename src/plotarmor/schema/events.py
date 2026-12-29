@@ -326,6 +326,41 @@ class ShieldDecision(Record):
             raise ContractError("refused_by", "must be requests, tools or limit")
 
 
+class BeforeWriteOutcome(StrEnum):
+    NOT_ASKED = "not_asked"
+    PASSED = "passed"
+    MARKED = "marked"
+    HELD = "held"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class BeforeWriteAnswer(Record):
+    question: FreeText
+    answer: bool
+    probability: float
+
+    def validate(self) -> None:
+        if not 0 <= self.probability <= 1:
+            raise ContractError("probability", "must be between 0 and 1")
+
+
+@dataclass(frozen=True, slots=True)
+class BeforeWriteDecision(Record):
+    call_id: str
+    outcome: BeforeWriteOutcome
+    enforced: bool
+    reason: FreeText
+    refused_by: str | None = added(None)
+    model: str | None = added(None)
+    answers: tuple[BeforeWriteAnswer, ...] = added(())
+    duration_ms: int | None = added(None)
+    input_sha256: Sha256 | None = added(None)
+    usage: dict[str, Any] = field(default_factory=dict, metadata={"added": True})
+    cut: bool = added(False)
+    kind: Literal["before_write_decision"] = "before_write_decision"
+
+
 @dataclass(frozen=True, slots=True)
 class FaultApplied(Record):
     """Stored before the fault reaches the agent, and only if it does. `executions` is how often the
@@ -427,7 +462,7 @@ class RunEnded(Record):
 
 
 Body = (
-    RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied
+    RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | BeforeWriteDecision | FaultApplied
     | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded
 )  # fmt: skip
 

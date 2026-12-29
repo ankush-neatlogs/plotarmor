@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import threading
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -179,7 +180,13 @@ class Sleep:
     seconds: float
 
 
-Step = Next | Do | Sleep
+@dataclass(frozen=True, slots=True)
+class Wait:
+    event: threading.Event
+    seconds: float
+
+
+Step = Next | Do | Sleep | Wait
 Flow = Generator[Step, Any, Any]
 
 

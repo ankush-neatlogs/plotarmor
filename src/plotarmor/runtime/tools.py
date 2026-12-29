@@ -16,6 +16,7 @@ from typing import Any, Literal, TypedDict, Union, get_args, get_origin
 
 from plotarmor.interfaces import FoundEffect, Tool
 from plotarmor.schema import (
+    AskBefore,
     ContractError,
     ErrorMeaning,
     Idempotency,
@@ -77,6 +78,7 @@ class Declared(TypedDict, total=False):
     job_status: Callable[[str], Any] | None
     errors: Mapping[str, ErrorMeaning | Literal["no_effect", "unknown"]]
     on_shield_failure: OnFailure | Literal["refuse", "allow"]
+    ask_before: AskBefore | Literal["off", "ask", "must"]
     pagination: Pagination | None
     redact: tuple[str, ...] | str
     not_applicable: Mapping[str, str]

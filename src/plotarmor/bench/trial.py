@@ -132,6 +132,8 @@ def run_one(
     wrap: Wrap | None = None,
     clock: Callable[[], float] = time.perf_counter,
     without_admission: bool = False,
+    decide: Any = None,
+    ask_before: str | None = None,
 ) -> Done:
     """Run `agent` once on `scenario`, in a new world, and return the ledger.
 
@@ -187,6 +189,8 @@ def run_one(
                 packs=packs,
                 task_id=task_id,
                 deadline_ms=deadline_ms,
+                decide=decide,
+                ask_before=ask_before,
             )
             parts.elapsed_ms = max(0, round((clock() - started) * 1000))
             parts.step = "record"

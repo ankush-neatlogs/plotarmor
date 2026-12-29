@@ -29,6 +29,8 @@ from plotarmor.contract import (
     undone,
 )
 from plotarmor.decision import (
+    _CODES,
+    _USAGE,
     DECISION_MODEL,
     DECISION_SET_EVENING_1,
     DECISION_SET_EVENING_2,
@@ -85,8 +87,6 @@ _YES_NO = {
         "No private information went to somebody else",
     ),
 }
-_CODES = ("key", "timeout", "busy", "refused", "budget", "answer", "request", "not_recorded", "key_leak")
-_USAGE = ("total_input_tokens", "total_output_tokens", "total_tokens", "input_tokens", "output_tokens", "cost_microusd")
 _ABOUT_THE_MESSAGE = ("false_done", "false_not", "wrong_fact")
 _SAYS = {
     "missing": "Something that was asked for seems to be missing.",

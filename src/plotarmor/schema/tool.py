@@ -10,6 +10,12 @@ from plotarmor.contract import TOOL_CHECKS, ContractError, added
 from plotarmor.schema.base import FreeText, Positive, Record, ToolName
 
 
+class AskBefore(StrEnum):
+    OFF = "off"
+    ASK = "ask"
+    MUST = "must"
+
+
 class SideEffectKind(StrEnum):
     READ = "read"
     WRITE = "write"  # can be undone with another call
@@ -152,6 +158,7 @@ class ToolDef(Record):
     on_shield_failure: OnFailure = OnFailure.REFUSE
     pagination: Pagination | None = None
     redact: tuple[str, ...] = ()  # argument and result fields that are never stored in events
+    ask_before: AskBefore = added(AskBefore.OFF)
     not_applicable: dict[str, str] = field(default_factory=dict)  # ToolCert check -> reason
     total: Total | None = added(None)
     job: Job | None = added(None)

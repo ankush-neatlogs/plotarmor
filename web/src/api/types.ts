@@ -95,6 +95,27 @@ export type Attempt = {
   readonly read_at_ms: number | null;
 };
 
+export type BeforeWriteAnswer = {
+  readonly question: string;
+  readonly answer: boolean;
+  readonly probability: number;
+};
+
+export type BeforeWriteDecision = {
+  readonly call_id: string;
+  readonly outcome: "not_asked" | "passed" | "marked" | "held" | "failed";
+  readonly enforced: boolean;
+  readonly reason: string;
+  readonly refused_by: string | null;
+  readonly model: string | null;
+  readonly answers: readonly (BeforeWriteAnswer)[];
+  readonly duration_ms: number | null;
+  readonly input_sha256: string | null;
+  readonly usage: Readonly<Record<string, unknown>>;
+  readonly cut: boolean;
+  readonly kind: "before_write_decision";
+};
+
 export type Behavior = {
   readonly name: string;
   readonly measured: number;
@@ -288,7 +309,7 @@ export type Event = {
   readonly run_id: string;
   readonly seq: number;
   readonly at_ms: number | null;
-  readonly body: RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | FaultApplied | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded;
+  readonly body: RunStarted | ToolAdded | Message | ToolCall | ToolResult | ShieldDecision | BeforeWriteDecision | FaultApplied | ModelUsage | Delegation | EffectsBefore | EffectsRead | RunEnded;
   readonly schema_version: "plotarmor.event/v1";
   readonly source_ref: SourceRef | null;
 };
@@ -785,6 +806,7 @@ export type ToolDef = {
   readonly on_shield_failure: "refuse" | "allow";
   readonly pagination: Pagination | null;
   readonly redact: readonly (string)[];
+  readonly ask_before: "off" | "ask" | "must";
   readonly not_applicable: Readonly<Record<string, string>>;
   readonly total: Total | null;
   readonly job: Job | null;
