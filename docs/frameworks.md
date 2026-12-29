@@ -219,6 +219,27 @@ What is not covered:
 - The missing `effect_id_field` support for JSON text in `read_back`. This is a runtime gap, not an
   adapter gap.
 
+## Shared adapter contract
+
+`tests/test_adapter_contract.py` uses one scripted agent and one synthetic refund ledger.
+Each framework dispatches the same tool calls through its native tool interface.
+The checks cover these behaviors:
+
+- Calls and results retain their call ids and run id.
+- A lost answer causes a retry. Guard mode prevents a second refund.
+- Tool errors retain their error type and text.
+- Parallel async calls and a helper agent retain the run context.
+- Final text and token usage enter the event record.
+- `record()` rejects an agent result that nobody awaits.
+
+The tool name in the framework remains the tool name in the event record.
+This rule also applies when the Python function has a different name.
+Run the shared checks with the framework extras installed:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -p test_adapter_contract.py -v
+```
+
 ## When it fails
 
 | What you see | What it means | What to do |
