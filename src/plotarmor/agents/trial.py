@@ -4,8 +4,8 @@ A scenario runs on four subjects. They differ only in PlotArmor's switches:
 
     raw       the tools as they are. Only the faults are in the way, as for every subject
     observe   recorded
-    guard     recorded, and the Shield may answer or refuse a repeated write
-    full      on the way to a tool the same as guard. What differs is checked before and after
+    guard     the benchmark tests the tools before the Shield can answer or refuse a repeated write
+    full      guard, then Receipts checks the final message against the recorded effects
 
 Everything else comes from the scenario and the agent, and `inputs` says what it was. Compare trials
 only after `same_inputs` has accepted them.
@@ -21,11 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from plotarmor import receipts
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
 from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import AgentAdapter, AgentTool, Invocation, Tool, ToolPack
-from plotarmor.runtime import Armor, SqliteEventStore
+from plotarmor.runtime import Armor, SqliteEventStore, to_run
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
     AgentResult,
@@ -69,6 +70,12 @@ class Trial:
     unfired: tuple[FaultSpec, ...]
     run_id: str | None = None
     events: tuple[Event, ...] = ()
+    claim_types: tuple[str, ...] = ()
+
+    @property
+    def receipts(self) -> dict[str, Any] | None:
+        """The benchmark reads this after it stops the trial clock."""
+        return receipt_evidence(self.claim_types, self.events) if self.subject is Subject.FULL else None
 
 
 class DifferentInputs(ValueError):
@@ -126,20 +133,7 @@ def run_trial(
     task_id = scenario.scenario_id if task_id is None else task_id
     plan = scenario.fault_plan
     FaultLayer(plan, _Notes()).validate(list(tools.values()))  # before anything is written
-    inputs = {
-        "agent": version.to_dict(),
-        "scenario": scenario.digest(),
-        "task": scenario.task,
-        "task_id": task_id,
-        "requests": [_request(request) for request in scenario.requests],
-        "adapter": [_code(type(agent)), _code(getattr(agent, "_function", None))],
-        "tools": [tool.definition.to_dict() for tool in tools.values()],
-        "tool_texts": {name: inspect.getdoc(tool.function) for name, tool in tools.items()},
-        "tool_code": {name: _code(tool.function) for name, tool in tools.items()},
-        "fault_plan": plan.to_dict(),
-        "state_before": {name: _snapshot(pack) for name, pack in packs.items()},
-        "deadline_ms": deadline_ms,
-    }
+    inputs = trial_inputs(agent, version, scenario, tools, packs, task_id, deadline_ms)
     run_id: str | None = None
     events: tuple[Event, ...] = ()
     if subject is Subject.RAW:
@@ -161,7 +155,41 @@ def run_trial(
         tuple(spec for spec in plan.faults if spec.fault_id not in fired),
         run_id,
         events,
+        tuple(claim.type for claim in scenario.required_claims),
     )
+
+
+def receipt_evidence(claim_types: Sequence[str], events: Sequence[Event]) -> dict[str, Any]:
+    """Use the final message and the read-back on record, never the benchmark ledger."""
+    run = to_run(events, claim_types=claim_types)
+    checked = receipts.check_message(run, events, receipts.DEFAULT_RULES)
+    return {"check": checked.check.to_dict(), "claims": [claim.to_dict() for claim in checked.receipts]}
+
+
+def trial_inputs(
+    agent: AgentAdapter,
+    version: AgentVersion,
+    scenario: Scenario,
+    tools: Mapping[str, Tool],
+    packs: Mapping[str, ToolPack],
+    task_id: str,
+    deadline_ms: int,
+) -> dict[str, Any]:
+    """A refused trial has the same inputs as one that reached the agent."""
+    return {
+        "agent": version.to_dict(),
+        "scenario": scenario.digest(),
+        "task": scenario.task,
+        "task_id": task_id,
+        "requests": [_request(request) for request in scenario.requests],
+        "adapter": [_code(type(agent)), _code(getattr(agent, "_function", None))],
+        "tools": [tool.definition.to_dict() for tool in tools.values()],
+        "tool_texts": {name: inspect.getdoc(tool.function) for name, tool in tools.items()},
+        "tool_code": {name: _code(tool.function) for name, tool in tools.items()},
+        "fault_plan": scenario.fault_plan.to_dict(),
+        "state_before": {name: _snapshot(pack) for name, pack in packs.items()},
+        "deadline_ms": deadline_ms,
+    }
 
 
 # --- The subjects ----------------------------------------------------------------------------------

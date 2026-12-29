@@ -7,7 +7,18 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from plotarmor.contract import ContractError, Status
-from plotarmor.schema import Check, ClaimName, ClaimResult, Event, Record, RecordType, ToolDef, combine
+from plotarmor.schema import (
+    Check,
+    ClaimName,
+    ClaimResult,
+    Event,
+    Record,
+    RecordType,
+    RunEnded,
+    RunOutcome,
+    ToolDef,
+    combine,
+)
 from plotarmor.toolcert.checks import Facts, assess
 
 
@@ -44,6 +55,29 @@ class ToolCertResult(Record):
     def certified(self) -> bool:
         return self.status is Status.MET
 
+    def admissible(self) -> bool:
+        """Return true only when this result has complete evidence for benchmark admission."""
+        try:
+            self.verify()
+            facts = Facts(self.events)
+        except (ContractError, KeyError, TypeError, IndexError, ValueError):
+            return False
+        end = self.events[-1].body if self.events else None
+        scope = (facts.context.org_id, facts.context.project_id, facts.context.run_id)
+        return (
+            self.certified
+            and self.environment == "sandbox"
+            and not facts.gap
+            and isinstance(end, RunEnded)
+            and end.outcome is RunOutcome.COMPLETED
+            and not end.lost_events
+            and all(
+                event.seq == index
+                and (event.org_id, event.project_id, event.run_id) == scope
+                for index, event in enumerate(self.events, 1)
+            )
+        )
+
     def check(self, name: str) -> Check:
         """`name` with or without "toolcert." in front."""
         return next(c for c in self.checks if c.check.removeprefix("toolcert.") == name.removeprefix("toolcert."))
@@ -51,6 +85,9 @@ class ToolCertResult(Record):
     def verify(self) -> None:
         """Raise ContractError unless the events still give exactly this result, and every reference
         still points at the value that was cited."""
+        facts = Facts(self.events)
+        if facts.opening.get("format") == "plotarmor.toolcert-events/v1":
+            raise ContractError("checks", "This older record cannot prove which probes ran. Run ToolCert again.")
         if ToolCertResult.of(self.events) != self:
             raise ContractError("checks", "do not follow from the events")
         records = {str(event.seq): event.to_dict() for event in self.events}

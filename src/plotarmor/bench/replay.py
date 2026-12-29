@@ -17,13 +17,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from plotarmor.agents.trial import receipt_evidence
 from plotarmor.bench import bundle, habits
 from plotarmor.bench.graders import RULES_VERSION, grade
 from plotarmor.bench.live import RECORDING, replayed_agent
 from plotarmor.bench.runner import settle
-from plotarmor.bench.trial import run_one
+from plotarmor.bench.trial import admission, run_one
+from plotarmor.contract import Status
 from plotarmor.interfaces import AgentAdapter
-from plotarmor.schema import PriceTable
+from plotarmor.schema import EffectsRead, Event, Mode, PriceTable, RunEnded, RunStarted, Subject, sha256_of
+from plotarmor.toolcert import ToolCertResult
 
 
 class OtherRules(Exception):
@@ -72,7 +75,50 @@ def regrade(directory: str | Path) -> list[str]:
     comparable(directory)
     again = grade(stored.scenario, stored.ledger).to_dict()
     again = settle(again, stored.manifest["subject"], stored.unfired)
-    return _differences(_plain(stored.grades), _plain(again))
+    return _differences(_plain(stored.grades), _plain(again)) + _product(stored)
+
+
+def _product(stored: bundle.Bundle) -> list[str]:
+    """Replay the product evidence separately. The graders have only the ledger."""
+    subject = stored.manifest["subject"]
+    if subject not in (Subject.GUARD, Subject.FULL):
+        return []
+    proof = stored.plotarmor
+    if not isinstance(proof, dict):
+        return ["plotarmor.json has no evidence"]
+    try:
+        tests = [ToolCertResult.from_dict(item) for item in proof["toolcert"]]
+        for test in tests:
+            test.verify()
+        tools = stored.manifest["inputs"]["tools"]
+        status = admission(tests, tools)
+        lines = (stored.path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        events = tuple(Event.from_dict(json.loads(line)) for line in lines)
+        if proof["run_id"] != (events[0].run_id if events else None):
+            return ["plotarmor.json belongs to another trial"]
+        if proof["admission"] != status.value:
+            return ["ToolCert admission does not follow from the probe events"]
+        if status is not Status.MET:
+            if events or stored.grades["outcome"] != "not_assessed" or stored.grades["source"] != "benchmark":
+                return ["the trial ran or counted without ToolCert admission"]
+        else:
+            start = events[0].body if events else None
+            if not isinstance(start, RunStarted) or start.context.mode is not Mode.GUARD:
+                return ["the trial has no record of the Shield"]
+            if sha256_of([tool.to_dict() for tool in start.tools]) != tools:
+                return ["the trial used different tools than ToolCert tested"]
+            end = events[-2].body if len(events) >= 3 else None
+            if not isinstance(end, RunEnded) or end.lost_events or not isinstance(events[-1].body, EffectsRead):
+                return ["the trial has no complete record of its end and read-back"]
+            if any(e.seq != i or e.run_id != start.context.run_id for i, e in enumerate(events, 1)):
+                return ["the trial events have gaps or belong to another run"]
+            if start.context.agent.to_dict() != stored.manifest["agent"]:
+                return ["the trial events belong to a different agent"]
+        types = [claim.type for claim in stored.scenario.required_claims]
+        expected = receipt_evidence(types, events) if subject == Subject.FULL and events else None
+        return _differences(proof["receipts"], expected, "receipts")
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+        return [f"cannot verify the product evidence: {error}"]
 
 
 def rerun(directory: str | Path) -> list[str] | None:
@@ -80,6 +126,8 @@ def rerun(directory: str | Path) -> list[str] | None:
     Raises OtherRules as `regrade` does."""
     stored = bundle.read(directory)
     comparable(directory)
+    if problems := _product(stored):
+        return problems
     agent = _agent(stored)
     if agent is None:
         return None
