@@ -146,10 +146,9 @@ class CommandTest(DemoCase):
     def test_the_readme_shows_the_real_output(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         shown = readme.split("```text\n", 1)[1].split("\n```", 1)[0]
-        directory = self.new_directory()
-        text = self.command("demo", directory=directory)[1].rstrip("\n")
-        place = re.search(r"Evidence: (\S+)", shown).group(1)
-        self.assertEqual(shown.replace(place, str(directory)).replace(".venv/bin/plotarmor", "plotarmor"), text)
+        table = shown.split("\n[...]", 1)[0]  # tests/test_first_hour.py runs the command and compares the rest
+        self.assertIn("Without PlotArmor   2 refunds", table)
+        self.assertIn(table, self.command("demo")[1])
 
     def test_a_directory_with_something_in_it_is_refused(self) -> None:
         directory = self.new_directory()
