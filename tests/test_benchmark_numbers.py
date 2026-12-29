@@ -150,6 +150,20 @@ class LabelsTest(unittest.TestCase):
 
 
 class LedgerTest(unittest.TestCase):
+    def test_a_report_counts_the_refused_requests_and_never_guesses(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "ledger.jsonl")
+            self.assertIn("not assessed", ledgers.requests([path]))
+            path.touch()
+            self.assertIn("not assessed", ledgers.requests([path]))
+            records = [{"kind": "reserve"}] * 5  # the last one never got an answer
+            records += [{"kind": "settle", "known": True, "note": ""}] + [{"kind": "settle", "known": False, "note": "HTTP 503"}] * 2
+            records.append({"kind": "settle", "known": False, "note": "HTTP 429"})
+            path.write_text("".join(json.dumps(record) + "\n" for record in records))
+            self.assertEqual(ledgers.requests([path]), "requests: 5, of which 3 were refused or failed (1 HTTP 429, 2 HTTP 503)")
+            path.write_text("{}\n")
+            self.assertIn("not assessed", ledgers.requests([path]))
+
     def test_a_failed_request_is_held_and_not_spent(self) -> None:
         def reserve(name: str) -> dict[str, Any]:
             return {"at": 0.0, "kind": "reserve", "reservation": name, "usd": 5.0}

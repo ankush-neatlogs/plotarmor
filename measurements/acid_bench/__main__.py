@@ -25,7 +25,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
-from measurements import checkout
+from measurements import checkout, plans
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.attempts import STOPPED, completed, set_aside
 from measurements.acid_bench.declarations import VERSION
@@ -209,6 +209,10 @@ def _run_suite(command: list[Any], env: Mapping[str, str], out: Path, relay: Rel
         try:
             while suite.poll() is None and not (relay and relay.stopped):
                 time.sleep(0.2)
+        except BaseException:
+            # Such as the end of the plan. The suite would call what it was doing a failure of the conversation.
+            _write(out / STOPPED, {"reason": "the run was ended from outside"})
+            raise
         finally:
             suite.terminate()  # its own handler ends the processes of the scenarios
     if relay and relay.stopped:
@@ -295,7 +299,8 @@ def _usage(out: Path, scenario: str) -> list[dict[str, Any]]:
 
 def _ours() -> dict[str, Any]:
     declared = (Path(__file__).parent / "declarations.py").read_bytes()
-    return {**checkout.product(ROOT, "acid"), "declarations": VERSION, "declarations_sha256": hashlib.sha256(declared).hexdigest()}
+    plan = os.environ.get(plans.SHA256)
+    return {**checkout.product(ROOT, "acid"), "plan_sha256": plan, "declarations": VERSION, "declarations_sha256": hashlib.sha256(declared).hexdigest()}
 
 
 def _models() -> dict[str, Any]:

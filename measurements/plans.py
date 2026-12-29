@@ -20,6 +20,7 @@ from typing import Any
 FILE = Path(__file__).with_suffix(".json")
 MODELS = Path(__file__).parent / "tau2" / "models.json"
 FULL = re.compile(r"[0-9a-f]{40}")
+SHA256 = "PLOTARMOR_PLAN_SHA256"  # the starter tells its runners from which plan it started them
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class Plan:
     settings: Mapping[str, Any]  # what the benchmark has in common for all models
     own: Mapping[str, Any]  # the rest of this plan
     stop_at: datetime | None = None  # nothing runs after this
+    shield_tree: str | None = None  # the git tree of src/plotarmor/shield at the pinned commit
 
     @property
     def first(self) -> bool:
@@ -46,15 +48,21 @@ class NoPlan(ValueError):
     pass
 
 
-def load(file: Path | None = None) -> tuple[Plan, ...]:
-    file = file or FILE
-    data = json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=_once)
+def load() -> tuple[Plan, ...]:
+    return read(FILE.read_bytes())
+
+
+def read(content: bytes) -> tuple[Plan, ...]:
+    data = json.loads(content, object_pairs_hook=_once)
     plans = []
     for given in data["plans"]:
         shield = data["shields"][given["shield"]]
         commits = given.get("commits") or ([shield["commit"]] if shield.get("commit") is not None else [])
         if any(not isinstance(commit, str) or not FULL.fullmatch(commit) for commit in commits):
-            raise NoPlan(f"{file.name}: give the full commit of PlotArmor, all 40 characters, not {commits}")
+            raise NoPlan(f"plans: give the full commit of PlotArmor, all 40 characters, not {commits}")
+        tree = shield.get("shield_tree")
+        if commits and "commit" in shield and (not isinstance(tree, str) or not FULL.fullmatch(tree)):
+            raise NoPlan(f"plans: the pin needs shield_tree too, all 40 characters, not {tree!r}")
         if given.get("recorded_short"):
             commits = [commit[:7] for commit in commits]
         plans.append(
@@ -66,12 +74,13 @@ def load(file: Path | None = None) -> tuple[Plan, ...]:
                 data["benchmarks"][given["benchmark"]],
                 given,
                 datetime.fromisoformat(shield["stop_at"]) if "stop_at" in shield else None,
+                tree,
             )
         )
     taken = [(plan.benchmark, plan.model, commit) for plan in plans for commit in plan.commits]
     names = [(plan.benchmark, plan.model, plan.shield) for plan in plans]
     if len(set(taken)) != len(taken) or len(set(names)) != len(names):
-        raise NoPlan(f"{file.name}: two plans describe the same runs")
+        raise NoPlan("plans: two plans describe the same runs")
     return tuple(plans)
 
 
@@ -88,6 +97,22 @@ def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
     raise NoPlan(
         f"no committed plan for {model} on {benchmark} with PlotArmor {sorted(map(str, recorded))}{still_open}"
     )
+
+
+def check_start(plan: Plan, *records: Mapping[str, Any]) -> str:
+    """What each side noted when it started: the PlotArmor of the plan, with its Shield, and one and the same
+    plan file. Returns the hash of that file."""
+    for record in records:
+        shield = record["trees"]["src/plotarmor/shield"]
+        if record["commit"] not in plan.commits or shield != plan.shield_tree:
+            raise ValueError(
+                f"started by PlotArmor {record['commit']} with the Shield {shield}. The plan has {plan.commits[0]} "
+                f"with {plan.shield_tree}"
+            )
+    hashes = {record.get("plan_sha256") for record in records}
+    if len(hashes) != 1 or not isinstance(sha := hashes.pop(), str):
+        raise ValueError("the sides were not all started from one plan, with python -m measurements.start")
+    return sha
 
 
 def gets_seed(plan: Plan) -> bool:

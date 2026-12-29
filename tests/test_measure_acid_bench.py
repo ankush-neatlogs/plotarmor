@@ -25,9 +25,8 @@ from measurements.acid_bench.grade import row_of, without_plotarmor, written_twi
 from measurements.acid_bench.guard import Guard
 from measurements.acid_bench.relay import Relay, openrouter
 from measurements.acid_bench.report import TASKS, report
-from measurements.checkout import PRODUCT
 from measurements.responses_bridge import Ledger
-from tests.plans_support import pinned
+from tests.plans_support import STARTED, pinned
 
 LOST = {"status": "error", "error": {"code": 504, "message": "Gateway timeout"}}
 CRASHED = {"status": "error", "error": {"code": 500, "message": "Internal server error"}}
@@ -494,7 +493,7 @@ class GradeTest(unittest.TestCase):
         metadata = {
             "guard": out.parent.name != "plain",
             "commit": commit,
-            "trees": dict.fromkeys(PRODUCT, "t"),
+            **STARTED,
             "declarations": 1,
             "declarations_sha256": "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd",
             "sent_by_relay": json.loads(Path(runner.__file__).with_name("models.json").read_text())["astra"],
@@ -606,7 +605,17 @@ class GradeTest(unittest.TestCase):
                         file.write_text(good.replace(commit, other))
                         with self.assertRaisesRegex(SystemExit, "no committed plan"):
                             report(runs, ["astra"])
+                    for value, says in (("7" * 40, "with the Shield 6666"), ("c" * 64, "not all started from one plan")):
+                        file.write_text(good.replace(value, "6" * len(value)))
+                        with self.assertRaisesRegex(SystemExit, says):
+                            report(runs, ["astra"])
                     file.write_text(good)
+
+    def test_an_end_from_outside_is_noted_so_that_the_run_can_go_on(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(runner.time, "sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                runner._run_suite([sys.executable, "-c", "import time; time.sleep(600)"], dict(os.environ), Path(folder), None)
+            self.assertIn("ended from outside", (Path(folder) / attempts.STOPPED).read_text())
 
     def test_other_tasks_under_the_same_names_are_refused(self) -> None:
         commit = "5" * 40

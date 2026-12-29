@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from collections import Counter
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -34,6 +36,24 @@ def summary(path: Path) -> dict[str, Any]:
         "known_usd": round(sum(record["usd"] for record in known), 4),
         "held_usd": round(sum(record["usd"] for record in settled if not record.get("known", True)), 4),
     }
+
+
+def requests(paths: Iterable[Path]) -> str:
+    """For a report: how many requests there were, and how many the provider refused or broke off."""
+    reasons: Counter[str] = Counter()
+    asked = 0
+    try:
+        for path in paths:
+            for record in map(json.loads, path.read_text(encoding="utf-8").splitlines()):
+                asked += record["kind"] == "reserve"
+                if record["kind"] == "settle" and not record["known"]:
+                    reasons[record["note"] or "no reason"] += 1
+    except (OSError, ValueError, KeyError) as error:
+        return f"requests: not assessed, because the ledger cannot be read ({type(error).__name__})"
+    if not asked:
+        return "requests: not assessed, because no ledger is there"
+    said = ", ".join(f"{count} {reason}" for reason, count in sorted(reasons.items()))
+    return f"requests: {asked}, of which {reasons.total()} were refused or failed{f' ({said})' if said else ''}"
 
 
 def _utc(seconds: float) -> str:

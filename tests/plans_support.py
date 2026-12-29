@@ -11,11 +11,16 @@ from unittest import mock
 
 from measurements import plans
 
+SHIELD = "7" * 40
+TREES = {"src/plotarmor/shield": SHIELD, "src/plotarmor/runtime": "8" * 40, "src/plotarmor": "9" * 40}
+STARTED = {"trees": TREES, "plan_sha256": "c" * 64}  # what a run notes beside its commit and its side
+
 
 @contextmanager
 def pinned(commit: str | None, stop_at: str | None = None) -> Iterator[None]:
     data = json.loads(plans.FILE.read_text(encoding="utf-8"))
     data["shields"]["second"]["commit"] = commit
+    data["shields"]["second"]["shield_tree"] = None if commit is None else SHIELD
     if stop_at:
         data["shields"]["second"]["stop_at"] = stop_at
     with tempfile.TemporaryDirectory() as folder:

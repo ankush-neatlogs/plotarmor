@@ -13,7 +13,7 @@ from measurements import checkout, plans
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.attempts import again, completed
 from measurements.acid_bench.grade import labels
-from measurements.checkout import PRODUCT
+from measurements.ledgers import requests
 from measurements.plans import Plan
 from plotarmor.stats import Comparison, Measurement, paired_difference
 
@@ -98,17 +98,19 @@ def _tasks(plan: Plan) -> tuple[str, str]:
     return plan.settings["overlays_sha256"], plan.settings["tau_tree_sha256"]
 
 
-def _plan(folder: Path) -> Plan | None:
-    """The committed plan of a run with a model: all repeats of both sides have to name the PlotArmor of one."""
+def _plan(folder: Path) -> tuple[Plan | None, str | None]:
+    """The committed plan of a run with a model, and the hash of its file. All repeats of both sides have to
+    name the PlotArmor of one plan."""
     name = folder.name
     if name.removesuffix("-try") in {f"scripted-{habit}" for habit in HABITS}:
-        return None
+        return None, None
     try:
-        commits = []
+        starts = []
         for file in folder.glob("*/r*/models.json"):
             (model,) = json.loads(file.read_text(encoding="utf-8"))
-            commits.append(model["metadata"]["plotarmor"]["commit"])
-        return plans.find("acid_bench", name, commits)
+            starts.append(model["metadata"]["plotarmor"])
+        plan = plans.find("acid_bench", name, [start["commit"] for start in starts])
+        return plan, None if plan.first else plans.check_start(plan, *starts)
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise SystemExit(f"NOT COMPARED: {error}") from error
 
@@ -143,8 +145,6 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str], plan: 
         or metadata["declarations_sha256"] != plan.settings["declarations_sha256"]
     ):
         raise ValueError("different runner or declarations")
-    if not plan.first and set(metadata["trees"]) != set(PRODUCT):
-        raise ValueError("the record does not name the Shield")
     for kind in ("official", "agent_only"):
         files = list((folder / f"graded-{kind}").glob("*/traces/*/*-result.json"))
         if len(files) != len(rows) or {p.parts[-4] for p in files} != rows.keys():
@@ -201,7 +201,7 @@ def read(arm: Path, seen: set[str], plan: Plan | None) -> dict[tuple[str, int], 
 
 def _one(folder: Path, name: str) -> str:
     seen: set[str] = set()
-    plan = _plan(folder)
+    plan, file_sha256 = _plan(folder)
     plain = read(folder / "plain", seen, plan)
     lines = [f"## {name}", ""]
     guards = sorted(folder.glob("guard-*"))
@@ -223,17 +223,19 @@ def _one(folder: Path, name: str) -> str:
         lines += ["", *(_change(title, measure, pairs, plain, guard) for title, measure in list(MEASURES.items())[:5])]
         lines += ["", _what_guard_did([guard[key] for key in pairs]), "", _cost(pairs, plain, guard)]
         if plan:
-            lines += _how_it_ran(folder, arm.name, plan)
+            lines += _how_it_ran(folder, arm.name, plan, file_sha256)
         better, worse = _moved(pairs, plain, guard)
         lines += ["", f"No required-state mismatch flag only with PlotArmor: {better}. Only without: {worse}."]
     return "\n".join(lines)
 
 
-def _how_it_ran(folder: Path, guard: str, plan: Plan) -> list[str]:
+def _how_it_ran(folder: Path, guard: str, plan: Plan, file_sha256: str | None) -> list[str]:
     """The report on the first run says only what was known then: it was published in these very words."""
     lines = []
     if not plan.first:
         lines.append(f"Plan: {plan.title}. PlotArmor {plan.commits[0]} ran on both sides and in every repeat.")
+        lines.append(f"All of them were started from the plan file {file_sha256}.")
+        lines.append(f"{requests([folder.with_name(f'{folder.name}.ledger.jsonl')])}.".capitalize())
     if not plans.gets_seed(plan) and (not plan.first or plan.model == "astra"):
         lines.append("The agent got no seed.")
     counts = []

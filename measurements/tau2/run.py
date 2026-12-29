@@ -29,7 +29,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
-from measurements import checkout  # noqa: E402
+from measurements import checkout, plans  # noqa: E402
 from measurements.tau2 import replay, report, tasks  # noqa: E402
 from measurements.tau2.guard import put_in_front, sha256_of  # noqa: E402
 
@@ -83,7 +83,7 @@ def main() -> int:
         parser.error("a run needs --out FOLDER and then `run` with the options of the benchmark")
     if ours.chosen is not None:
         theirs += ["--task-ids", *tasks.front(_option(theirs, "--domain"), ours.chosen)]
-    about = {**checkout.product(ROOT, "tau2"), "guard": ours.guard}
+    about = {**checkout.product(ROOT, "tau2"), "plan_sha256": os.environ.get(plans.SHA256), "guard": ours.guard}
     if ours.guard:
         about.update(declarations=declared.VERSION, declarations_sha256=sha256_of(declared))
     record = keep_apart(ours.out, _option(theirs, "--save-to"), about)

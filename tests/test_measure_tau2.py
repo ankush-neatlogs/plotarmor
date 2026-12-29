@@ -21,11 +21,10 @@ from types import SimpleNamespace as NS
 from typing import Any
 from unittest import mock
 
-from measurements.checkout import PRODUCT
 from measurements.responses_bridge import Ledger
 from measurements.tau2 import declarations, declarations_2, gate, guard, report, run, tasks
 from plotarmor.shield import sqlite as store_module
-from tests.plans_support import pinned
+from tests.plans_support import STARTED, pinned
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 QWEN, DEEPSEEK, ASTRA = "qwen/qwen3.8-flash", "deepseek/deepseek-v4.1-flash-1214", "gpt-6.3-astra"
@@ -485,7 +484,7 @@ class ReportTest(unittest.TestCase):
                 rewards = dict.fromkeys(ids, [1.0] * 4)
                 name = f"{domain}-{side}"
                 run_ = self.run_of(folder, name, rewards, record=side == "guard", domain=domain, guard_commit=commit)
-                note = {"commit": commit, "guard": side == "guard", "trees": dict.fromkeys(PRODUCT, "t")}
+                note = {"commit": commit, "guard": side == "guard", **STARTED}
                 (run_ / report.STARTED).write_text(json.dumps(note))
                 folders.append(run_)
         return folders, commit
@@ -499,12 +498,13 @@ class ReportTest(unittest.TestCase):
             with pinned(commit):
                 said = report.compare(folders)
                 self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {commit} started both sides", said)
+                self.assertIn(f"both sides were started from the plan file {STARTED['plan_sha256']}", said)
                 self.assertIn("356 conversations of 89 tasks", said)
                 self.assertNotIn("no seed", said)
                 for folder in folders[:2]:
                     note = folder / report.STARTED
                     good = note.read_text()
-                    for bad in (good.replace(commit, "6" * 40), good.replace(commit, commit + "+changes"), None):
+                    for bad in (good.replace(commit, "6" * 40), good.replace(commit, commit + "+changes"), good.replace("7" * 40, "6" * 40), good.replace("c" * 64, "d" * 64), None):
                         note.unlink() if bad is None else note.write_text(bad)
                         self.assertIn("NOT COMPARED", report.compare(folders), (folder.name, bad))
                     note.write_text(good)

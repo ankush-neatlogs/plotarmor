@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -39,9 +40,9 @@ from measurements.plans import Plan
 ROOT = Path(__file__).resolve().parents[1]
 PROXY = "http://127.0.0.1:18765/v1"
 KEYS = {"openrouter": "OPENROUTER_API_KEY", "responses": "GATEWAY_API_KEY"}
-TRY_CAPS = {"astra": 60, "deepseek-1214": 2}  # for a trial that has a ledger of its own
+TRY_CAPS = {"astra": 200, "deepseek-1214": 2}  # for a trial that has a ledger of its own
 LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
-STOPPED = 124  # the code of a side that the end of the plan kept from starting
+STOPPED = 124  # the code of a side that was not started, or not to its end
 END_S = 20.0  # to finish in order, before it is killed
 APART_S = 10  # the first side makes and binds the folder that both share
 
@@ -148,8 +149,16 @@ def _tau2(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
     return Sides([one(d, "raw") for d in domains], [one(d, "guard", "--guard") for d in domains])
 
 
-def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None) -> int:
-    """Both sides to their end, or to `stop_at`. 0 only if every command of both ended with 0."""
+def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None, plan_sha256: str = "") -> int:
+    """Both sides to their end, or to `stop_at`. If one side ends with anything but 0, the other one is ended
+    too: half a comparison is no result, and costs money. 0 only if every command of both ended with 0."""
+
+    def over() -> bool:
+        return stop_at is not None and datetime.now(timezone.utc) >= stop_at
+
+    if over():
+        print("STOPPED: the time of this plan is over. Nothing was started.", flush=True)
+        return STOPPED
     for link, target in work.links.items():
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.exists():
@@ -157,61 +166,76 @@ def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None) -
     logs.mkdir(parents=True, exist_ok=True)
     codes: dict[str, int] = {}
     running: dict[str, subprocess.Popen[bytes]] = {}
-    stopped = threading.Event()
+    stopped, starting = threading.Event(), threading.Lock()
 
     def run(side: str, commands: Sequence[Command]) -> None:
         log = logs / f"{name}-{side}.log"
-        for command in commands:
-            if stopped.is_set():
-                codes[side] = codes.get(side) or STOPPED
-                break
-            with log.open("a", encoding="utf-8") as file:
-                # A group of its own, so that a stop reaches everything that the runner has started.
-                running[side] = subprocess.Popen(
-                    command.arguments,
-                    cwd=command.folder,
-                    env=environment(command),
-                    stdout=file,
-                    stderr=file,
-                    start_new_session=True,
-                )
-            codes[side] = running[side].wait()
+        codes[side] = STOPPED  # until all of its commands have ended well
+        try:
+            for command in commands:
+                with starting, log.open("a", encoding="utf-8") as file:
+                    if stopped.is_set() or over():
+                        return
+                    # A group of its own, so that a stop reaches everything that the runner has started.
+                    running[side] = subprocess.Popen(
+                        command.arguments,
+                        cwd=command.folder,
+                        env=environment(command) | {plans.SHA256: plan_sha256},
+                        stdout=file,
+                        stderr=file,
+                        start_new_session=True,
+                    )
+                if ended := running[side].wait():
+                    codes[side] = ended
+                    return
+            codes[side] = 0
+        finally:
             if codes[side]:
-                break  # what follows would only be refused as well
-        print(f"{side}: ended with {codes[side]}. Read {log}", flush=True)
+                stopped.set()
+            print(f"{side}: ended with {codes[side]}. Read {log}", flush=True)
 
     threads = [threading.Thread(target=run, args=each) for each in (("raw", work.raw), ("guard", work.guard))]
     try:
         for number, thread in enumerate(threads):
-            time.sleep(APART_S if number else 0)
-            thread.start()
-        while any(thread.is_alive() for thread in threads):
-            if stop_at and datetime.now(timezone.utc) >= stop_at:
-                print(
-                    f"STOPPED: it is {stop_at:%H:%M}, the end of this plan. What is not finished is no result.",
-                    flush=True,
-                )
+            if not stopped.wait(APART_S if number else 0):
+                thread.start()
+        while any(thread.is_alive() for thread in threads) and not stopped.wait(0.5):
+            if over():
+                print("STOPPED: this is the end of the plan. What is not finished is no result.", flush=True)
                 break
-            threads[0 if threads[0].is_alive() else 1].join(timeout=0.5)
+        if stopped.is_set():
+            print(
+                "One side did not end well, so the other one is ended too. The same command goes on from here.",
+                flush=True,
+            )
     finally:  # also after Ctrl-C and SIGTERM: a side that goes on alone would go on spending
-        stopped.set()
+        with starting:
+            stopped.set()
         _end(list(running.values()))
         for thread in threads:
             if thread.ident is not None:
                 thread.join()
-    return max(abs(code) for code in codes.values())
+    return max(abs(codes.get(side, STOPPED)) for side in ("raw", "guard"))
 
 
 def _end(processes: Sequence[subprocess.Popen[bytes]]) -> None:
-    for sign, patience in ((signal.SIGINT, END_S), (signal.SIGKILL, None)):
-        alive = [process for process in processes if process.poll() is None]
-        for process in alive:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, sign)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            until = time.monotonic() + (patience or 0)
-            for process in alive:
-                process.wait(max(0.0, until - time.monotonic()) if patience else None)
+    """The whole group of each, and not only the runner: what it had started would go on with its requests."""
+    for sign, patience in ((signal.SIGINT, END_S), (signal.SIGKILL, END_S)):
+        for process in processes:
+            _signal(process, sign)
+        until = time.monotonic() + patience
+        while any(_signal(process, 0) for process in processes) and time.monotonic() < until:
+            time.sleep(0.05)
+
+
+def _signal(process: subprocess.Popen[bytes], sign: int) -> bool:
+    """False if nobody of the group is left. `poll` takes the runner itself away once it has ended."""
+    process.poll()
+    try:
+        os.killpg(process.pid, sign)
+    except (ProcessLookupError, PermissionError):  # macOS says the latter of a group that only waits to be taken away
+        return False
+    return True
 
 
 @contextlib.contextmanager
@@ -241,19 +265,23 @@ def _interrupt(*_: object) -> None:
     raise KeyboardInterrupt
 
 
-def _without_pin(file: Path) -> Any:
-    data = json.loads(file.read_text(encoding="utf-8"))
-    data["shields"]["second"].pop("commit")
+def _without_pin(content: bytes) -> Any:
+    data = json.loads(content)
+    for name in ("commit", "shield_tree"):
+        data["shields"]["second"].pop(name)
     return data
 
 
-def _why_not(plan: Plan, commit: str, same: bool) -> str | None:
+def _why_not(plan: Plan, product: Mapping[str, Any], same: bool) -> str | None:
+    commit, shield = product["commit"], product["trees"]["src/plotarmor/shield"]
     if not plan.commits:
         return "NOT PINNED: the plan names no commit of PlotArmor yet. Give the pinned one with --plans."
     if not same:
         return "The plan differs from the one in this checkout in more than the pin."
     if plan.stop_at and datetime.now(timezone.utc) >= plan.stop_at:
         return f"The time of this plan ended at {plan.stop_at.isoformat()}."
+    if shield != plan.shield_tree:
+        return f"The plan is for the Shield {plan.shield_tree}, and the one on the disk is {shield}."
     if "+changes" in commit:
         return f"{ROOT} has changes that are not committed. Use a clean worktree at the pinned commit."
     if commit not in plan.commits:
@@ -271,22 +299,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--show", action="store_true", help="say what would be started, and start nothing")
     args = parser.parse_args(argv)
     try:
+        content = args.plans.read_bytes()  # once: what is checked is what is started
         ours = [
-            p for p in plans.load(args.plans) if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
+            p for p in plans.read(content) if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
         ]
-        same = _without_pin(args.plans) == _without_pin(plans.FILE)
+        same = _without_pin(content) == _without_pin(plans.FILE.read_bytes())
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"cannot read the plan in {args.plans}: {error}")
     if not ours:
         parser.error(f"no plan for {args.model} on {args.benchmark} with the second Shield")
     (plan,) = ours
     product = checkout.product(ROOT, "start")
-    refused = _why_not(plan, product["commit"], same)
+    refused = _why_not(plan, product, same)
     with tempfile.TemporaryDirectory() as made:
         config = Path(made, "models.json")
         config.write_text(json.dumps({"models": [plan.own.get("config")]}), encoding="utf-8")
         work = sides(plan, args.ext.resolve(), config, args.trial)
         about = f"{plan.benchmark}, {plan.title}, PlotArmor {product['commit']}{', trial' if args.trial else ''}"
+        sha256 = hashlib.sha256(content).hexdigest()
         if args.show:
             print(f"SHOW ONLY, nothing is started. {about}")
             if refused:
@@ -297,13 +327,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if refused:
             parser.error(f"{refused} Nothing was started.")
-        print(about, flush=True)
+        print(f"{about}, plan file {sha256}", flush=True)
         if missing := sorted({key for c in (*work.raw, *work.guard) for key in c.keys.values()} - os.environ.keys()):
             parser.error(f"set {' and '.join(missing)}")
         signal.signal(signal.SIGTERM, _interrupt)
         name = f"{plan.benchmark}-{plan.model}{'-try' if args.trial else ''}"
         with alone(args.ext.resolve(), plans.models()[plan.model]["route"]):
-            return start(work, args.ext.resolve() / "logs", name, plan.stop_at)
+            return start(work, args.ext.resolve() / "logs", name, plan.stop_at, sha256)
 
 
 if __name__ == "__main__":

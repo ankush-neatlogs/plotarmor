@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from measurements import plans
-from measurements.checkout import PRODUCT
+from measurements.ledgers import requests
 from measurements.tau2 import declarations, declarations_2, tasks
 from measurements.tau2.guard import sha256_of
 from plotarmor.stats import Comparison, Measurement, gate, paired_difference
@@ -43,7 +43,7 @@ class Plan:
     agent_args: Mapping[str, Any] = field(default_factory=lambda: {"temperature": 0.0})
     customer_args: Mapping[str, Any] = field(default_factory=lambda: {"temperature": 0.0})
     limits: Mapping[str, int] = field(default_factory=dict)  # of one conversation, by the benchmark's name
-    title: str | None = None  # of a plan whose runs recorded the PlotArmor of both sides
+    pinned: plans.Plan | None = None  # whose runs recorded the PlotArmor of both sides
 
     @property
     def agent_llm(self) -> str:
@@ -70,7 +70,7 @@ def committed(agent_llm: str, commits: Iterable[Any]) -> Plan:
         agent_args=found.own["agent_args"],
         customer_args=ours["customer_args"],
         limits={name: ours[name] for name in ("max_steps", "max_errors")},
-        title=None if found.first else found.title,
+        pinned=None if found.first else found,
     )
 
 
@@ -78,11 +78,16 @@ def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
     if not folders or len(folders) % 2:
         raise SystemExit("tau2: give the folders in pairs: without guard, with guard")
     try:
-        raw, guarded, records, chosen = _pairs(folders, plan)
+        raw, guarded, records, chosen, file_sha256 = _pairs(folders, plan)
         activity = _what_guard_did(records, chosen)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
         return f"NOT COMPARED: {error}. Check both result folders and the guard records."
-    lines = [f"plan: {chosen.title}. PlotArmor {chosen.guard_commit} started both sides"] if chosen.title else []
+    lines = []
+    if chosen.pinned:
+        lines.append(f"plan: {chosen.pinned.title}. PlotArmor {chosen.guard_commit} started both sides")
+        lines.append(f"both sides were started from the plan file {file_sha256}")
+        ledgers = folders[0].resolve().parents[1] / "ledgers"
+        lines += [f"{name}: {requests([ledgers / f'{name}.jsonl'])}" for name in chosen.pinned.own["caps_usd"]]
     if chosen.agent == ASTRA:
         lines.append(f"The agent got no seed; seed {chosen.seed} fixes only the customer and the pairing")
     broken = [f"{run['key']} in {run['folder']}" for run in (*raw, *guarded) if run["ended"] in BROKEN]
@@ -133,12 +138,13 @@ def _check_responses(run: dict[str, Any], plan: Plan, seen: set[str]) -> None:
 
 def _pairs(
     folders: Sequence[Path], plan: Plan | None
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], Plan]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], Plan, str | None]:
     raw: list[dict[str, Any]] = []
     guarded: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = []
     seen: set[str] = set()
     domains: set[str] = set()
+    starts: list[dict[str, Any]] = []
     settings = None
     for before, after in zip(folders[::2], folders[1::2], strict=True):
         if (before / RECORD).exists() or not (after / RECORD).is_file():
@@ -174,9 +180,11 @@ def _pairs(
                 raise ValueError(f"the model settings in {who} are not those of the plan: {info[who]['llm_args']}")
         if any(info[name] != value for name, value in plan.limits.items()):
             raise ValueError("other limits for a conversation than in the plan")
-        if plan.title:
-            _check_start(before, plan, guard=False)
-            _check_start(after, plan, guard=True)
+        if plan.pinned:
+            for folder, guard in ((before, False), (after, True)):
+                starts.append(json.loads((folder / STARTED).read_text(encoding="utf-8")))
+                if starts[-1]["guard"] is not guard:
+                    raise ValueError(f"{folder.name} does not say which side it is")
         rng = random.Random(plan.seed)
         seeds = [rng.randint(0, 1000000) for _ in range(plan.trials)]
         a, b = _runs(left), _runs(right)
@@ -205,18 +213,12 @@ def _pairs(
         records.extend(_records(after, domain, right["simulations"]))
     if plan is None or domains != plan.domains.keys():
         raise ValueError("missing planned domain")
-    return raw, guarded, records, plan
+    return raw, guarded, records, plan, plans.check_start(plan.pinned, *starts) if plan.pinned else None
 
 
 def _guard_commits(folders: Sequence[Path]) -> set[Any]:
     lines = [line for folder in folders for line in (folder / RECORD).read_text(encoding="utf-8").splitlines()]
     return {json.loads(line)["commit"] for line in lines}
-
-
-def _check_start(folder: Path, plan: Plan, *, guard: bool) -> None:
-    started = json.loads((folder / STARTED).read_text(encoding="utf-8"))
-    if started["guard"] is not guard or started["commit"] != plan.guard_commit or set(started["trees"]) != set(PRODUCT):
-        raise ValueError(f"{folder.name} was started by another PlotArmor than that of the plan")
 
 
 def _time(value: Any) -> bool:

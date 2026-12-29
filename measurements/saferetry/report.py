@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from measurements import plans
-from measurements.checkout import PRODUCT
+from measurements.ledgers import requests
 from measurements.plans import Plan
 from plotarmor.stats import Comparison, Measurement, paired_difference
 
@@ -38,10 +38,14 @@ def started(file: Path) -> Path:
 
 def compare(raw: Path, guard: Path) -> str:
     try:
-        plan, pairs = _pairs(raw, guard)
+        plan, file_sha256, pairs = _pairs(raw, guard)
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         return f"NOT COMPARED: {error}. Check {raw} and {guard}."
     lines = [f"plan: {plan.title}. PlotArmor {', '.join(plan.commits)}"]
+    if file_sha256:
+        lines.append(f"both sides were started from the plan file {file_sha256}")
+        folder = raw.resolve().parent
+        lines.append(requests([folder.with_name(f"{folder.name}.ledger.jsonl")]))
     if plan.model == "astra":
         lines.append("GPT-6.3 Astra as served by a third-party gateway, at its defaults and without an output limit")
     lines.append("The agent got no seed: this benchmark sends none to any model")
@@ -74,26 +78,26 @@ def _line(name: str, pairs: list[tuple[Run, Run]], counts: Callable[[Run], bool]
     return f"  {name:<14} {before:>4} -> {after:>4}   {change}"
 
 
-def _pairs(raw: Path, guard: Path) -> tuple[Plan, list[tuple[Run, Run]]]:
+def _pairs(raw: Path, guard: Path) -> tuple[Plan, str | None, list[tuple[Run, Run]]]:
     before, after = (_read(file) for file in (raw, guard))
     names = {plans.short_name(run["model"]) for run in (*before, *after)}
     if len(names) != 1 or any("plotarmor" in run for run in before) or not all("plotarmor" in run for run in after):
         raise ValueError("expected one model, first without PlotArmor and then with it")
     plan = plans.find("saferetry", names.pop(), [run["plotarmor"]["commit"] for run in after])
-    ours = plan.settings
+    ours, file_sha256 = plan.settings, None
     if plan.first:  # the other conditions ran only without PlotArmor
         before = [run for run in before if run["condition"] in ours["conditions"]]
     else:
-        for file, side in ((raw, False), (guard, True)):
-            note = json.loads(started(file).read_text(encoding="utf-8"))
-            if note["guard"] is not side or note["commit"] != plan.commits[0] or set(note["trees"]) != set(PRODUCT):
-                raise ValueError(f"{file.name} was started by another PlotArmor than that of the plan")
+        notes = [json.loads(started(file).read_text(encoding="utf-8")) for file in (raw, guard)]
+        if [note["guard"] for note in notes] != [False, True]:
+            raise ValueError("the notes do not say which side is which")
+        file_sha256 = plans.check_start(plan, *notes)
     for run in after:
         did = run["plotarmor"]
         if (did["declarations"], did["declarations_sha256"]) != (ours["declarations"], ours["declarations_sha256"]):
             raise ValueError("other declarations than those of the plan")
-        if not plan.first and set(did["trees"]) != set(PRODUCT):
-            raise ValueError("a record does not name the Shield")
+        if not plan.first and did["trees"] != notes[1]["trees"]:
+            raise ValueError("a record names another PlotArmor than the start of its side")
     seen: set[str] = set()
     for run in (*before, *after):
         _check(run, plan, seen)
@@ -102,7 +106,7 @@ def _pairs(raw: Path, guard: Path) -> tuple[Plan, list[tuple[Run, Run]]]:
         keys = hashlib.sha256(json.dumps(sorted(map(list, side))).encode()).hexdigest()
         if len(runs) != len(side) or len(side) != ours["runs_a_side"] or keys != ours["runs_sha256"]:
             raise ValueError("missing, double or other runs than those of the plan")
-    return plan, [(sides[0][key], sides[1][key]) for key in sorted(sides[0])]
+    return plan, file_sha256, [(sides[0][key], sides[1][key]) for key in sorted(sides[0])]
 
 
 def _read(file: Path) -> list[Run]:

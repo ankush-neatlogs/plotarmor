@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import sys
 import threading
 from collections import Counter
@@ -29,7 +30,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
-from measurements import checkout  # noqa: E402
+from measurements import checkout, plans  # noqa: E402
 from measurements.responses_bridge import exact_price  # noqa: E402
 from measurements.saferetry import gate, recorded, report  # noqa: E402
 
@@ -72,10 +73,11 @@ def main() -> int:
         print(recorded.play(run, Path(ours.recorded[0]), ours.recorded[1]))
         return 0
     assert file is not None
+    _drop_half_a_line(file)
     _keep_apart(file, which)
 
     def begin() -> int:
-        _note(file, {**here, "guard": ours.guard})
+        _note(file, {**here, "plan_sha256": os.environ.get(plans.SHA256), "guard": ours.guard})
         return int(run.main())
 
     if ours.model:
@@ -170,6 +172,13 @@ def _keep_apart(file: Path, which: dict[str, Any]) -> None:
                     raise SystemExit(
                         f"saferetry: {file} holds runs of another PlotArmor, or does not say of which. Take another file"
                     )
+
+
+def _drop_half_a_line(file: Path) -> None:
+    """A run that was stopped while its record was written has not finished, and is made again."""
+    if file.exists() and not (data := file.read_bytes()).endswith(b"\n") and data:
+        with file.open("r+b") as records:
+            records.truncate(data.rfind(b"\n") + 1)
 
 
 def _note(file: Path, about: dict[str, Any]) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import threading
 import time
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -21,14 +23,13 @@ from measurements import plans, progress, start
 from measurements.acid_bench import attempts
 from measurements.acid_bench import declarations as acid
 from measurements.acid_bench.relay import responses
-from measurements.checkout import PRODUCT
 from measurements.responses_bridge import ChatClient, Ledger
 from measurements.saferetry import guard as saferetry
 from measurements.saferetry import report
 from measurements.saferetry import run as runner
 from measurements.tau2 import declarations_2, tasks
 from measurements.tau2.guard import sha256_of
-from tests.plans_support import pinned
+from tests.plans_support import SHIELD, STARTED, TREES, pinned
 from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 SECOND = "5" * 40
@@ -72,12 +73,14 @@ class PlansTest(unittest.TestCase):
             plans.find("saferetry", "astra", both[:1])
 
     def test_the_caps_stay_below_what_the_user_allows(self) -> None:
-        """BENCH-083: $2,500 for Astra and $200 for DeepSeek, with what the ledgers held before this plan."""
+        """The limits of the plan (BENCH-083), with what the ledgers held before it and the caps of BENCH-034."""
+        limits = json.loads(plans.FILE.read_text(encoding="utf-8"))["limits_usd"]
+        self.assertEqual((limits["astra"], limits["deepseek-1214"]), (25_000, 200))
         held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0}
-        for name, most, whole_product in (("astra", 2500, 250), ("deepseek-1214", 200, 20)):
+        for name, whole_product in (("astra", 2500), ("deepseek-1214", 20)):
             caps = sum(plan.own.get("caps_usd", {}).get(name, 0) for plan in plans.load())
             trials = sum(start.TRY_CAPS[name] for plan in plans.load() if plan.benchmark == "tau2" and name in plan.own.get("caps_usd", {}))
-            self.assertLess(held[name] + caps + trials + whole_product, most)
+            self.assertLess(held[name] + caps + trials + whole_product, limits[name])
 
 
 class StartTest(unittest.TestCase):
@@ -106,7 +109,7 @@ class StartTest(unittest.TestCase):
             return command.arguments[command.arguments.index(name) + 1]
 
         (one,) = self.work("saferetry", "astra").guard
-        self.assertEqual((value(one, "--cap-usd"), value(one, "--conditions"), value(one, "--workers")), ("150", "C0", "4"))
+        self.assertEqual((value(one, "--cap-usd"), value(one, "--conditions"), value(one, "--workers")), ("1500", "C0", "4"))
         self.assertEqual(value(one, "--out"), "/ext/saferetry/runs/second-shield-astra/guard.jsonl")
         self.assertEqual(one.keys, {"OPENAI_API_KEY": "GATEWAY_API_KEY"})
         (one,) = self.work("acid_bench", "deepseek-1214").raw
@@ -116,14 +119,14 @@ class StartTest(unittest.TestCase):
         self.assertEqual((value(retail, "--domain"), value(airline, "--domain")), ("retail", "airline"))
         self.assertEqual((value(retail, "--num-trials"), value(retail, "--seed"), value(retail, "--chosen")), ("4", "300", "1"))
         self.assertEqual((value(retail, "--agent-llm-args"), value(retail, "--user-llm-args")), ("{}", '{"temperature": 0.0}'))
-        self.assertIn("astra=900", retail.arguments)
+        self.assertIn("astra=6000", retail.arguments)
 
     def test_a_trial_never_ends_up_among_the_results_of_acid_and_tau2(self) -> None:
         (one,) = self.work("acid_bench", "astra", trial=True).raw
         self.assertIn("--scenarios", one.arguments)  # which the runner keeps apart as NAME-try
         for one in self.work("tau2", "astra", trial=True).raw:
             self.assertIn("/ext/tau2/runs/second-shield-astra-try", one.arguments)
-            self.assertIn("astra=60", one.arguments)
+            self.assertIn("astra=200", one.arguments)
 
     def test_a_command_gets_only_the_keys_that_it_needs(self) -> None:
         keys = {"OPENROUTER_API_KEY": "or", "GATEWAY_API_KEY": "pw", "OPENAI_API_KEY": "mine", "ANTHROPIC_API_KEY": "a"}
@@ -132,33 +135,31 @@ class StartTest(unittest.TestCase):
         self.assertEqual({name: env[name] for name in keys if name in env}, {"OPENAI_API_KEY": "pw"})
         self.assertTrue(env["PYTHONPATH"].endswith(f"{start.ROOT / 'src'}"))
 
-    def test_both_sides_run_at_once_and_a_failure_of_one_shows(self) -> None:
+    def test_both_sides_run_at_once(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
             # Each side waits for a file of the other, so one after the other would never end.
             meet = (
-                "import sys, time, pathlib; mine, other, code = sys.argv[1:]; pathlib.Path(mine).touch()\n"
-                "for _ in range(600):\n    if pathlib.Path(other).exists(): sys.exit(int(code))\n    time.sleep(0.05)\nsys.exit(9)"
+                "import sys, time, pathlib; mine, other = sys.argv[1:]; pathlib.Path(mine).touch()\n"
+                "for _ in range(600):\n    if pathlib.Path(other).exists(): sys.exit(0)\n    time.sleep(0.05)\nsys.exit(9)"
             )
-            a, b, never = (str(folder / x) for x in "abc")
-            touch = [sys.executable, "-c", "import sys, pathlib; pathlib.Path(sys.argv[1]).touch()", never]
-            work = start.Sides(
-                [start.Command([sys.executable, "-c", meet, a, b, "0"], {}, folder)],
-                [start.Command([sys.executable, "-c", meet, b, a, "3"], {}, folder), start.Command(touch, {}, folder)],
+            raw, guard = (
+                [start.Command([sys.executable, "-c", meet, *names], {}, folder), self.touching(folder, f"{names[0]}-next")]
+                for names in (("a", "b"), ("b", "a"))
             )
             with mock.patch.object(start, "APART_S", 0), mock.patch("sys.stdout", new_callable=io.StringIO) as said:
-                self.assertEqual(start.start(work, folder / "logs", "x"), 3)
+                self.assertEqual(start.start(start.Sides(raw, guard), folder / "logs", "x"), 0)
             self.assertIn("raw: ended with 0", said.getvalue())
-            self.assertIn("guard: ended with 3", said.getvalue())
-            self.assertFalse(Path(never).exists())  # nothing follows a failure
+            self.assertIn("guard: ended with 0", said.getvalue())
+            self.assertTrue((folder / "a-next").exists() and (folder / "b-next").exists())
 
-    def begin(self, commit: str, *more: str) -> tuple[int, str]:
+    def begin(self, commit: str, *more: str, shield: str = SHIELD) -> tuple[int, str]:
         """How the command ended and what it said. A process that it would start is a failure of the test, unless
         `start` is replaced."""
         with (
             mock.patch.object(start, "alone"),
             mock.patch.object(start.signal, "signal"),
-            mock.patch.object(start.checkout, "product", return_value={"commit": commit, "trees": {}}),
+            mock.patch.object(start.checkout, "product", return_value={"commit": commit, "trees": {**TREES, "src/plotarmor/shield": shield}}),
             mock.patch.dict(os.environ, OPENROUTER_API_KEY="k", GATEWAY_API_KEY="k"),
             mock.patch("sys.stdout", new_callable=io.StringIO) as said,
             mock.patch("sys.stderr", said),
@@ -193,11 +194,19 @@ class StartTest(unittest.TestCase):
         ):  # fmt: skip
             file = Path(folder, "plans.json")
 
-            def give(data: dict[str, Any], commit: str) -> tuple[int, str]:
+            def give(data: dict[str, Any], commit: str, shield: str = SHIELD) -> tuple[int, str]:
                 file.write_text(json.dumps(data), encoding="utf-8")
-                return self.begin(commit, "--plans", str(file))
+                return self.begin(commit, "--plans", str(file), shield=shield)
 
             later["shields"]["second"]["commit"] = SECOND
+            ended, said = give(later, SECOND)
+            self.assertNotEqual(ended, 0)
+            self.assertIn("the pin needs shield_tree too", said)
+            later["shields"]["second"]["shield_tree"] = SHIELD
+            # The commit is right, and the Shield on the disk is not the one of that commit.
+            ended, said = give(later, SECOND, "6" * 40)
+            self.assertNotEqual(ended, 0)
+            self.assertIn(f"The plan is for the Shield {SHIELD}, and the one on the disk is {'6' * 40}.", said)
             for commit, says in (("6" * 40, "The plan is for PlotArmor"), (SECOND + "+changes", "not committed")):
                 ended, said = give(later, commit)
                 self.assertNotEqual(ended, 0)
@@ -238,7 +247,7 @@ class StartTest(unittest.TestCase):
                 mock.patch("sys.stdout", new_callable=io.StringIO) as said,
             ):  # fmt: skip
                 self.assertNotEqual(start.start(start.Sides(*sides), folder / "logs", "x", END), 0)
-            self.assertIn("STOPPED: it is 13:00", said.getvalue())
+            self.assertIn("STOPPED: this is the end of the plan", said.getvalue())
             for side in ("raw", "guard"):
                 child = int((folder / side).read_text())
                 for _ in range(200):
@@ -247,6 +256,92 @@ class StartTest(unittest.TestCase):
                     time.sleep(0.05)
                 else:
                     self.fail(f"the process that {side} started goes on")
+
+    def touching(self, folder: Path, name: str) -> start.Command:
+        return start.Command([sys.executable, "-c", "import sys, pathlib; pathlib.Path(sys.argv[1]).touch()", name], {}, folder)
+
+    def test_what_a_runner_started_ends_too_if_it_does_not_listen(self) -> None:
+        """The suite of ACID-Bench tries a conversation again after it was told to end."""
+        with tempfile.TemporaryDirectory() as name:
+            deaf = (
+                "import signal, sys, time, pathlib; signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+                "pathlib.Path(sys.argv[1]).touch(); time.sleep(600)"
+            )
+            runner_ = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', *sys.argv[1:]]).wait()"
+            ready = Path(name, "ready")
+            process = subprocess.Popen([sys.executable, "-c", runner_, deaf, str(ready)], start_new_session=True, stderr=subprocess.DEVNULL)
+            while not ready.exists():
+                time.sleep(0.02)
+            with mock.patch.object(start, "END_S", 1.0):
+                start._end([process])
+            self.assertIsNotNone(process.poll())
+            with self.assertRaises((ProcessLookupError, PermissionError)):
+                os.killpg(process.pid, 0)
+
+    def test_after_the_end_of_the_plan_no_side_starts(self) -> None:
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(start, "APART_S", 0), mock.patch("sys.stdout"):
+            folder = Path(name)
+            work = start.Sides([self.touching(folder, "raw")], [self.touching(folder, "guard")])
+            past = datetime.now(timezone.utc) - timedelta(seconds=1)
+            self.assertNotEqual(start.start(work, folder / "logs", "x", past), 0)
+            self.assertEqual([path.name for path in folder.iterdir()], [])
+
+    def test_a_side_that_stops_ends_the_other_one(self) -> None:
+        """Without this the other side goes on, and pays for a comparison that cannot be made."""
+        waits = [sys.executable, "-c", "import time; time.sleep(600)"]
+        stops = [sys.executable, "-c", "import sys; sys.exit(3)"]
+        for sides in ((stops, waits), (waits, stops)):
+            with self.subTest(sides=sides), tempfile.TemporaryDirectory() as name, mock.patch.object(start, "APART_S", 0):
+                folder = Path(name)
+                raw, guard = ([start.Command(side, {}, folder), self.touching(folder, "next")] for side in sides)
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                    self.assertNotEqual(start.start(start.Sides(raw, guard), folder / "logs", "x"), 0)
+                self.assertIn("ended with 3", said.getvalue())
+                self.assertIn("so the other one is ended too", said.getvalue())
+                self.assertFalse((folder / "next").exists())
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(start, "APART_S", 60), mock.patch("sys.stdout"):
+            folder = Path(name)  # the first side stops before the second one has begun
+            work = start.Sides([start.Command(stops, {}, folder)], [self.touching(folder, "guard")])
+            self.assertNotEqual(start.start(work, folder / "logs", "x"), 0)
+            self.assertFalse((folder / "guard").exists())
+
+    def test_the_plan_that_was_checked_is_the_one_that_starts_and_the_runs_note_its_hash(self) -> None:
+        never = "2999-01-01T00:00:00+05:30"
+        with tempfile.TemporaryDirectory() as name, pinned(None, stop_at=never):
+            file = Path(name, "plans.json")
+            data = json.loads(plans.FILE.read_text(encoding="utf-8"))
+            data["shields"]["second"].update(commit=SECOND, shield_tree=SHIELD)
+            content = json.dumps(data).encode()
+            file.write_bytes(content)
+            real, reads = Path.read_bytes, []
+
+            def changed_after_the_first_look(path: Path) -> bytes:
+                got = real(path)
+                if path == file:
+                    reads.append(path)
+                    data["plans"][-1]["caps_usd"]["astra"] = 9999
+                    for plan in data["plans"]:
+                        plan.get("caps_usd", {}).update(astra=9999)
+                    file.write_text(json.dumps(data), encoding="utf-8")
+                return got
+
+            with (
+                mock.patch.object(Path, "read_bytes", changed_after_the_first_look), mock.patch.object(start, "start", return_value=0) as started,
+            ):  # fmt: skip
+                self.assertEqual(self.begin(SECOND, "--plans", str(file))[0], 0)
+        work, *_, sha256 = started.call_args.args
+        self.assertEqual(len(reads), 1)
+        self.assertIn("1500", work.raw[0].arguments)
+        self.assertNotIn("9999", work.raw[0].arguments)
+        self.assertEqual(sha256, hashlib.sha256(content).hexdigest())
+
+    def test_the_hash_of_the_plan_reaches_the_runners(self) -> None:
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(start, "APART_S", 0), mock.patch("sys.stdout"):
+            folder = Path(name)
+            tell = "import os, sys, pathlib; pathlib.Path(sys.argv[1]).write_text(os.environ[sys.argv[2]])"
+            raw, guard = ([start.Command([sys.executable, "-c", tell, side, plans.SHA256], {}, folder)] for side in ("raw", "guard"))
+            self.assertEqual(start.start(start.Sides(raw, guard), folder / "logs", "x", None, "c" * 64), 0)
+            self.assertEqual([(folder / side).read_text() for side in ("raw", "guard")], ["c" * 64] * 2)
 
     def test_two_runs_through_one_provider_do_not_overlap(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -357,7 +452,7 @@ class SafeRetryReportTest(unittest.TestCase):
                     }  # fmt: skip
                     if with_guard:
                         run["plotarmor"] = {
-                            "commit": SECOND, "trees": dict.fromkeys(PRODUCT, "t"), "declarations": "1",
+                            "commit": SECOND, "trees": TREES, "declarations": "1",
                             "declarations_sha256": saferetry.DECLARATIONS_SHA256,
                         }  # fmt: skip
                     runs.append(run)
@@ -366,16 +461,14 @@ class SafeRetryReportTest(unittest.TestCase):
             if side in ("both", file.stem):
                 change(runs[0])
             file.write_text("".join(json.dumps(run) + "\n" for run in runs), encoding="utf-8")
-            note = {"commit": SECOND, "guard": with_guard, "trees": dict.fromkeys(PRODUCT, "t")}
+            note = {"commit": SECOND, "guard": with_guard, **STARTED}
             report.started(file).write_text(json.dumps(note), encoding="utf-8")
 
     def compare(self) -> str:
         """The names of these tasks are made up, so their fingerprint takes the place of the real one."""
         load = plans.load
         with pinned(SECOND):
-            made = tuple(
-                plans.Plan(p.benchmark, p.model, p.shield, p.commits, {**p.settings, "runs_sha256": self.keys}, p.own) for p in load()
-            )
+            made = tuple(replace(p, settings={**p.settings, "runs_sha256": self.keys}) for p in load())
         with mock.patch.object(plans, "load", return_value=made):
             return report.compare(self.raw, self.guard)
 
@@ -383,6 +476,12 @@ class SafeRetryReportTest(unittest.TestCase):
         self.write()
         said = self.compare()
         self.assertIn("The agent got no seed", said)
+        self.assertIn("requests: not assessed", said)
+        folder = self.raw.resolve().parent
+        ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
+        self.addCleanup(ledger.unlink, missing_ok=True)
+        ledger.write_text('{"kind": "reserve"}\n{"kind": "settle", "known": false, "note": "rate_limit"}\n')
+        self.assertIn("requests: 1, of which 1 were refused or failed (1 rate_limit)", self.compare())
         self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {SECOND}", said)
         self.assertIn("all core tasks: 240 pairs of 30 tasks\n  UNSAFE          120 ->    0   no interval: no_spread", said)
         self.assertIn("NOT COMPARED: no committed plan", report.compare(self.raw, self.guard))
@@ -401,7 +500,8 @@ class SafeRetryReportTest(unittest.TestCase):
             ("an answer that counts twice", served(id="False-7"), "raw"),
             ("a broken run", lambda run: run.update(api_error="HTTP 503"), "raw"),
             ("no label", lambda run: run.update(label="FINE"), "raw"),
-            ("another Shield", lambda run: run["plotarmor"].update(commit="6" * 40), "guard"),
+            ("another PlotArmor", lambda run: run["plotarmor"].update(commit="6" * 40), "guard"),
+            ("another Shield", lambda run: run["plotarmor"].update(trees={**TREES, "src/plotarmor/shield": "6" * 40}), "guard"),
             ("other declarations", lambda run: run["plotarmor"].update(declarations_sha256="0"), "guard"),
         ):  # fmt: skip
             with self.subTest(title):
@@ -410,12 +510,18 @@ class SafeRetryReportTest(unittest.TestCase):
                 self.assertTrue(said.startswith("NOT COMPARED"), said)
                 self.assertNotIn("UNSAFE", said)
 
+    def test_a_record_that_was_cut_off_is_made_again(self) -> None:
+        for given, kept in ((b'{"a": 1}\n{"a": ', b'{"a": 1}\n'), (b'{"a"', b""), (b'{"a": 1}\n', b'{"a": 1}\n'), (b"", b"")):
+            self.raw.write_bytes(given)
+            runner._drop_half_a_line(self.raw)
+            self.assertEqual(self.raw.read_bytes(), kept)
+
     def test_both_sides_must_say_which_plotarmor_started_them(self) -> None:
         for file in (self.raw, self.guard):
             self.write()
             note = report.started(file)
             good = note.read_text()
-            for bad in (good.replace(SECOND, "6" * 40), good.replace("true", "0").replace("false", "true"), None):
+            for bad in (good.replace(SECOND, "6" * 40), good.replace("true", "0").replace("false", "true"), good.replace("7" * 40, "6" * 40), good.replace("c" * 64, "d" * 64), None):
                 note.unlink() if bad is None else note.write_text(bad)
                 self.assertIn("NOT COMPARED", self.compare(), (file.name, bad))
 
