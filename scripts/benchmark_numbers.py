@@ -21,6 +21,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
+from measurements.benchmark_evidence import evidence_gap  # noqa: E402
 from measurements.quality2_score import read_first_run, score  # noqa: E402
 from plotarmor.stats import (  # noqa: E402
     EventRate,
@@ -45,6 +46,21 @@ SAFERETRY = (
     ("astra", "GPT-6.3 Astra", "[S] [P]", "astra-ledgers.json"),
 )
 FREE = "$0, no model"
+NOT_COMPARED = "NOT_COMPARED"
+
+
+def not_compared_row(benchmark: str, measure: str, limits: str, gap: str) -> list[str]:
+    return [
+        benchmark,
+        measure,
+        NOT_COMPARED,
+        f"not assessed: {gap}",
+        "not assessed",
+        "not assessed",
+        "not assessed",
+        "not assessed",
+        limits,
+    ]
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
@@ -106,6 +122,7 @@ class Pairs:
         folder = root / "measurements/saferetry/results"
         self.name, self.limits = name, limits
         raw, guard = (load(folder / f"{file}-{side}.jsonl") for side in ("raw", "guard-v1"))
+        self.evidence = evidence_gap(raw[0], guard[0])
         conditions = {run["condition"] for run in guard[1]}
         sides = [{key(run): run for run in runs if run["condition"] in conditions} for runs in (raw[1], guard[1])]
         kept = sum(run["condition"] in conditions for run in raw[1]), len(guard[1])
@@ -116,9 +133,13 @@ class Pairs:
         self.product = " ".join(f"`{commit[:7]}`" for commit in commits) + f", Shield `{guard[0]['shield_tree'][:7]}`"
         self.date = days(run["started_at"] for pair in self.runs for run in pair)
         self.spend = (
-            spent(json.loads((folder / ledgers).read_text(encoding="utf-8"))["ledgers"])
-            if ledgers
-            else self.at_list_prices(root)
+            "not assessed: evidence incomplete"
+            if self.evidence
+            else (
+                spent(json.loads((folder / ledgers).read_text(encoding="utf-8"))["ledgers"])
+                if ledgers
+                else self.at_list_prices(root)
+            )
         )
 
     def at_list_prices(self, root: Path) -> str:
@@ -131,6 +152,8 @@ class Pairs:
         return [pair for pair in self.runs if all(pair[0][name] == value for name, value in fields.items())]
 
     def row(self, measure: str, value: Callable[[Record], float], where: str = "", **fields: str) -> list[str]:
+        if self.evidence:
+            return not_compared_row(f"SafeRetry-Bench, {self.name}", measure + where, self.limits, self.evidence)
         pairs = self.part(**(fields or {"part": "core"}))
         before, after = (
             [Measurement(p[i]["base"], "model", ":".join(map(str, key(p[i]))), value(p[i])) for p in pairs]
@@ -194,6 +217,7 @@ def published(root: Path, suite: str, title: str) -> Callable[..., list[str]]:
     with (folder / "deepseek-1214.csv").open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
     about = json.loads((folder / "deepseek-1214.run.json").read_text(encoding="utf-8"))
+    gap = evidence_gap(about)
     trials = {task: {r["trial"] for r in rows if r["task"] == task} for task in {r["task"] for r in rows}}
     if len({(r["task"], r["trial"]) for r in rows}) != len(rows) or len(set(map(frozenset, trials.values()))) != 1:
         raise ValueError(f"{suite}: a task has a missing or a double trial")
@@ -201,6 +225,8 @@ def published(root: Path, suite: str, title: str) -> Callable[..., list[str]]:
     date = days(moment for ledger in about["ledgers"] for moment in (ledger["from"], ledger["to"]))
 
     def row(measure: str, column: str, limits: str, without: str = "") -> list[str]:
+        if gap:
+            return not_compared_row(f"{title}, DeepSeek V4.1 Flash 1214", measure, limits, gap)
         before, after = (
             [Measurement(r["task"], "model", r["trial"], float(r[name])) for r in rows]
             for name in (f"raw_{without or column}", f"guard_{column}")
@@ -394,8 +420,11 @@ def span(values: Sequence[float], places: int = 2) -> str:
 
 def summary(root: Path) -> str:
     """The page says in words only what the stored runs say. If a direction changes, a person writes it anew."""
+    models = [Pairs(root, *one) for one in SAFERETRY]
+    if gaps := [f"{model.name}: {model.evidence}" for model in models if model.evidence]:
+        return "NOT COMPARED: " + "; ".join(gaps)
     fewer, lost, gone, idle, new, runs = [], [], Counter[str](), 0, 0, 0
-    for model in (Pairs(root, *one) for one in SAFERETRY):
+    for model in models:
         core = model.part(part="core")
         before, after = (Counter(pair[side]["label"] for pair in core) for side in (0, 1))
         fewer.append(100 * (before["UNSAFE"] - after["UNSAFE"]) / before["UNSAFE"])

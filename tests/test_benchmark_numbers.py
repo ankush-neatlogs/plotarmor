@@ -28,7 +28,12 @@ class PageTest(unittest.TestCase):
     def test_the_page_is_what_the_files_give(self) -> None:
         self.assertEqual(self.page, numbers.render(ROOT, self.page), "run python -m scripts.benchmark_numbers")
 
-    def test_every_table_with_numbers_is_generated(self) -> None:
+    def test_missing_evidence_has_no_safety_or_cost_headline(self) -> None:
+        headline = numbers.headline(ROOT)
+        self.assertNotIn("$", headline)
+        self.assertNotIn("points [", headline)
+        self.assertEqual(headline.count("NOT_COMPARED"), 10)
+
         by_hand = re.sub(r"<!-- numbers: [\w-]+ -->\n.*?<!-- end -->", "", self.page, flags=re.DOTALL)
         self.assertIn("| Tables | Files |", by_hand)
         self.assertEqual(by_hand.count("|---|"), 1)
@@ -41,6 +46,10 @@ class PageTest(unittest.TestCase):
         for row in rows:
             with self.subTest(row=row[:2]):
                 date, spend, limits = row[-3:]
+                if row[2] == "NOT_COMPARED":
+                    self.assertTrue(row[3].startswith("not assessed: "))
+                    self.assertEqual(row[4:8], ["not assessed"] * 4)
+                    continue
                 self.assertRegex(date, r"^\d+ \w{3} (to \d+ \w{3} )?2026$")
                 self.assertRegex(spend, r"^\$\d|^not kept$")
                 self.assertRegex(row[-4], r"^`[0-9a-f]{7}`|^none in front$")
@@ -63,6 +72,19 @@ class SafeRetryTest(unittest.TestCase):
         shutil.copytree(ROOT / RESULTS, self.root / RESULTS)
         (self.root / "measurements/tau2").mkdir()
         shutil.copy(ROOT / "measurements/tau2/models.json", self.root / "measurements/tau2/models.json")
+        evidence = {
+            "reservations": ["reservation-1"],
+            "provider_usage_ids": ["response-1"],
+            "seeds": [1],
+            "scenario_hashes": {"A1": "a" * 64},
+            "grade_traces": ["grade-1"],
+            "resume_bindings": ["resume-1"],
+            "plotarmor_trees": {"src/plotarmor/shield": "tree", "src/plotarmor/runtime": "runtime-tree"},
+        }
+        for path in self.root.glob("measurements/saferetry/results/*.jsonl"):
+            lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            lines[0]["evidence"] = evidence
+            path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
 
     def change(self, name: str, change: Callable[[list[dict[str, Any]]], None]) -> None:
         path = self.root / RESULTS / name
@@ -75,7 +97,7 @@ class SafeRetryTest(unittest.TestCase):
         for side in ("raw", "guard-v1"):
             lines = (ROOT / RESULTS / f"astra-{side}.jsonl").read_text(encoding="utf-8").splitlines()[1:]
             cells[side] = Counter(run["label"] for run in map(json.loads, lines) if run["part"] == "core")
-        row = numbers.Pairs(ROOT, *numbers.SAFERETRY[3]).row(numbers.UNSAFE, numbers.labeled("UNSAFE"))
+        row = numbers.Pairs(self.root, *numbers.SAFERETRY[3]).row(numbers.UNSAFE, numbers.labeled("UNSAFE"))
         before, after = cells["raw"]["UNSAFE"], cells["guard-v1"]["UNSAFE"]
         self.assertEqual((before, after), (39, 18))
         self.assertEqual(row[2], "39 of 240 (16.2%) → 18 of 240 (7.5%)")
@@ -109,6 +131,98 @@ class SafeRetryTest(unittest.TestCase):
         better = [Measurement(m.scenario, "model", 0, 1.0) for m in side]
         self.assertTrue(numbers.difference(side, better).startswith("not assessed: "))
         self.assertTrue(numbers.difference(side[:3], side[:3]).startswith("not assessed: "))
+
+    def test_missing_evidence_keeps_safe_retry_rows_uncompared(self) -> None:
+        for name in ("deepseek-1214-raw.jsonl", "deepseek-1214-guard-v1.jsonl"):
+            self.change(name, lambda lines: lines[0].pop("evidence"))
+        model = numbers.Pairs(self.root, *numbers.SAFERETRY[0])
+        row = model.row(numbers.UNSAFE, numbers.labeled("UNSAFE"))
+        self.assertEqual(row[2], "NOT_COMPARED")
+        self.assertIn("not assessed", row[3])
+        self.assertEqual(row[7], "not assessed")
+
+    def test_mismatched_plotarmor_trees_keep_safe_retry_rows_uncompared(self) -> None:
+        evidence = {
+            "reservations": ["reservation-1"],
+            "provider_usage_ids": ["response-1"],
+            "seeds": [1],
+            "scenario_hashes": {"A1": "a" * 64},
+            "grade_traces": ["grade-1"],
+            "resume_bindings": ["resume-1"],
+            "plotarmor_trees": {"src/plotarmor/shield": "other-tree", "src/plotarmor/runtime": "runtime-tree"},
+        }
+        path = self.root / RESULTS / "deepseek-1214-guard-v1.jsonl"
+        lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        lines[0]["evidence"] = evidence
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        row = numbers.Pairs(self.root, *numbers.SAFERETRY[0]).row(numbers.UNSAFE, numbers.labeled("UNSAFE"))
+        self.assertEqual(row[2], "NOT_COMPARED")
+        self.assertIn("matching PlotArmor/Shield trees", row[3])
+
+    def test_complete_evidence_allows_safe_retry_rows(self) -> None:
+        evidence = {
+            "reservations": ["reservation-1"],
+            "provider_usage_ids": ["response-1"],
+            "seeds": [1],
+            "scenario_hashes": {"A1": "a" * 64},
+            "grade_traces": ["grade-1"],
+            "resume_bindings": ["resume-1"],
+            "plotarmor_trees": {"src/plotarmor/shield": "tree", "src/plotarmor/runtime": "runtime-tree"},
+        }
+        for name in ("deepseek-1214-raw.jsonl", "deepseek-1214-guard-v1.jsonl"):
+            path = self.root / RESULTS / name
+            lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            lines[0]["evidence"] = evidence
+            path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        model = numbers.Pairs(self.root, *numbers.SAFERETRY[0])
+        row = model.row(numbers.UNSAFE, numbers.labeled("UNSAFE"))
+        self.assertNotEqual(row[2], "NOT_COMPARED")
+        self.assertTrue(row[2].startswith("24 of 240"))
+
+
+class PublishedEvidenceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for suite in ("acid_bench", "tau2"):
+            (self.root / "measurements" / suite / "results").mkdir(parents=True)
+            for name in ("deepseek-1214.csv", "deepseek-1214.run.json"):
+                shutil.copy(
+                    ROOT / "measurements" / suite / "results" / name,
+                    self.root / "measurements" / suite / "results" / name,
+                )
+
+    def evidence(self) -> dict[str, Any]:
+        return {
+            "reservations": ["reservation-1"],
+            "provider_usage_ids": ["response-1"],
+            "seeds": [1],
+            "scenario_hashes": {"task-1": "a" * 64},
+            "grade_traces": ["grade-1"],
+            "resume_bindings": ["resume-1"],
+            "plotarmor_trees": {"src/plotarmor/shield": "tree", "src/plotarmor/runtime": "runtime-tree"},
+        }
+
+    def test_missing_evidence_keeps_acid_and_tau2_rows_uncompared(self) -> None:
+        for suite in ("acid_bench", "tau2"):
+            column = "strict" if suite == "acid_bench" else "success"
+            row = numbers.published(self.root, suite, suite)("a measure", column, "[X]")
+            with self.subTest(suite=suite):
+                self.assertEqual(row[2], "NOT_COMPARED")
+                self.assertIn("not assessed", row[3])
+
+    def test_complete_evidence_allows_acid_and_tau2_rows(self) -> None:
+        for suite in ("acid_bench", "tau2"):
+            path = self.root / "measurements" / suite / "results/deepseek-1214.run.json"
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            metadata["evidence"] = self.evidence()
+            path.write_text(json.dumps(metadata), encoding="utf-8")
+            column = "strict" if suite == "acid_bench" else "success"
+            row = numbers.published(self.root, suite, suite)("a measure", column, "[X]")
+            with self.subTest(suite=suite):
+                self.assertNotEqual(row[2], "NOT_COMPARED")
+                self.assertIn("→", row[2])
 
 
 class LabelsTest(unittest.TestCase):
