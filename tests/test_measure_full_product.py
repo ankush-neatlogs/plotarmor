@@ -33,7 +33,7 @@ from tests.test_bench_run import bench, small_registry
 
 SUBJECTS = ["raw", "observe", "guard", "full"]
 DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214"
-STOP = {"repeats": 1, "failures_in_a_row": 3, "failures_in_all": 12, "pause_s": 0}
+STOP = {"repeats": 1, "failures_in_a_row": 3, "failures_in_all": 12, "pause_s": 0, "limit_usd": 100, "limit_set_on": "2026-12-29"}
 PIN = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -469,9 +469,11 @@ class StartingARun(Case):
         self.assertIn("At most 4 trials run at a time", self.rehearse("deepseek-1214", "a", **many)[2])
         alone = {"models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 1}}}
         self.assertIn("The plan has no cap for astra", self.rehearse("astra", "b", **alone)[2])
-        no_stop = {"models": {"deepseek-1214": {"repeats": 1, "jobs": 1, "cap_usd": 1, "pause_s": 0}}}
+        no_stop = {"models": {"deepseek-1214": {"repeats": 1, "jobs": 1, "cap_usd": 1, "pause_s": 0, "limit_usd": 100, "limit_set_on": "2026-12-29"}}}
         self.assertIn("is not a plan", self.rehearse("deepseek-1214", "c", **no_stop)[2])
-        self.assertFalse(any((self.root / name).exists() for name in "abc"))
+        above = {"models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 101}}}
+        self.assertIn("is above the limit of $100", self.rehearse("deepseek-1214", "d", **above)[2])
+        self.assertFalse(any((self.root / name).exists() for name in "abcd"))
 
     def test_an_earlier_run_is_never_overwritten(self) -> None:
         (self.root / "run").mkdir()
@@ -479,6 +481,77 @@ class StartingARun(Case):
         code, _, errors = self.rehearse("deepseek-1214", "run")
         self.assertEqual(code, 2)
         self.assertIn("is not an empty folder", errors)
+
+
+class AHardEnd(Case):
+    """The command is killed, or its terminal closes, in the middle of a run. What was paid for is kept,
+    and the run goes on."""
+
+    MODELS = {"deepseek-1214": {**STOP, "repeats": 3, "jobs": 1, "cap_usd": 1}}
+    WHOLE = 3 * 20  # requests of the scripted agent for three repeats of the two scenarios
+
+    def start(self) -> subprocess.Popen[str]:
+        args = ["rehearse", "--model", "deepseek-1214", "--out", str(self.root / "run"), "--plan", str(self.plan(models=self.MODELS))]
+        environment = {**os.environ, "PYTHONPATH": f"{command.ROOT}{os.pathsep}{command.ROOT / 'src'}"}
+        process = subprocess.Popen(
+            [sys.executable, "-m", "measurements.full_product", *args, "--scenarios", str(self.scenarios)],
+            cwd=command.ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )  # fmt: skip
+        self.addCleanup(lambda: (process.kill(), process.wait(), process.stdout and process.stdout.close()))
+        # Well inside the run: some requests are paid, and most are still to come.
+        for _ in range(600):
+            if self.requests() >= 6:
+                return process
+            self.assertIsNone(process.poll(), "the run ended before it could be stopped")
+            time.sleep(0.05)
+        self.fail("the run sent nothing")
+
+    def requests(self) -> int:
+        ledger = self.root / "run" / "rehearsal-ledger.jsonl"
+        return ledger.read_text(encoding="utf-8").count('"kind":"reserve"') if ledger.is_file() else 0
+
+    def go_on(self) -> tuple[int, str, str]:
+        """Go on, as soon as nothing of the first part works in the folder any more."""
+        for _ in range(240):
+            code, text, errors = self.rehearse("deepseek-1214", "run", "--continue", models=self.MODELS)
+            if "still works in" not in errors:
+                return code, text, errors
+            self.assertEqual(code, 2)
+            time.sleep(0.5)
+        self.fail("the benchmark of the killed command never ended")
+
+    def assert_whole(self, parts: int, killed: int) -> None:
+        found = command.summarize(self.root / "run")
+        self.assertEqual((found["parts"], found["parts_that_were_killed"], found["stopped"]), (parts, killed, None))
+        self.assertEqual({name: (row["trials"], row["measured"]) for name, row in found["subjects"].items()}, dict.fromkeys(SUBJECTS, (6, 6)))
+        # Every request of both parts is in the one ledger, and no trial that had ended was paid for twice.
+        self.assertEqual(found["requests"]["in_the_ledger"], self.requests())
+        self.assertLess(self.requests(), self.WHOLE + 12)
+
+    def test_after_kill_9_the_run_goes_on_from_what_was_written_before_the_first_request(self) -> None:
+        process = self.start()
+        process.kill()
+        process.wait()
+        paid = self.requests()
+        record = json.loads((self.root / "run" / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual((record["relay"]["stopped"], record["money"]["ledger_lines_before"]), (command.NOT_ENDED, 0))
+        # Nothing is counted from a part without an end.
+        self.assertIn("has no end to count from", self.run_command("summary", str(self.root / "run"))[2])
+        code, text, errors = self.go_on()
+        self.assertEqual((code, errors), (0, ""))
+        self.assertGreaterEqual(self.requests(), paid)
+        self.assert_whole(parts=2, killed=1)
+
+    def test_a_closed_terminal_stops_the_run_cleanly_and_it_goes_on_at_once(self) -> None:
+        process = self.start()
+        process.send_signal(signal.SIGHUP)
+        said, _ = process.communicate(timeout=120)
+        self.assertEqual(process.returncode, 3, said)
+        self.assertIn("The run was stopped by hand.", said)
+        # Nothing of it is left: the folder is free, and the next part starts at once.
+        code, text, errors = self.rehearse("deepseek-1214", "run", "--continue", models=self.MODELS)
+        self.assertEqual((code, errors), (0, ""))
+        self.assert_whole(parts=2, killed=0)
 
 
 class TheShieldAlone(unittest.TestCase):
@@ -522,7 +595,9 @@ class TheCommittedPlan(unittest.TestCase):
         astra, cheap = plan["models"]["astra"], plan["models"]["deepseek-1214"]
         self.assertEqual({model["jobs"] for model in plan["models"].values()}, {4})
         # Five repeats are what a gate of the benchmark needs.
-        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (5, 250, 5, 20))
+        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (5, 2500, 5, 20))
+        # Each cap is a tenth of what the user allows for the model over all runs, as of 29 December 2026.
+        self.assertEqual((astra["limit_usd"], cheap["limit_usd"], astra["limit_set_on"]), (25000, 200, "2026-12-29"))
         self.assertGreater(astra["pause_s"], 0)
         # Refused requests, those on their way with them, and what is held while the run goes, each at
         # $5.12 or a little more, leave 60% of the cap for the requests that are answered.

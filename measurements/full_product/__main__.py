@@ -68,6 +68,7 @@ MOST_PAUSE_S = 120.0
 LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
 PROGRESS_S = 60.0  # between two lines that say how far the run is
 END_S = 30.0  # for the benchmark to end by itself after a stop, before it is killed
+NOT_ENDED = "This part of the run did not end: its command was killed. Go on with --continue."
 MOST_AT_A_TIME = 4  # more trials of a model at a time make a provider fail more often, and each failure is charged
 SUMMARY = "full-product.json"
 # Said beside every count of false statements, in the summary itself.
@@ -149,11 +150,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             found = summarize(args.out, args.first_repeats)
             print(_text(found))
             return 0 if found["rehearsal"] or found["pin"]["accepted"] else 2
-        before = signal.signal(signal.SIGTERM, _interrupt)  # a stop from outside ends the benchmark too
+        # A stop from outside, and a terminal that closes, end the benchmark too.
+        before = {sign: signal.signal(sign, _interrupt) for sign in (signal.SIGTERM, signal.SIGHUP)}
         try:
             return start(args)
         finally:
-            signal.signal(signal.SIGTERM, before)
+            for sign, handler in before.items():
+                signal.signal(sign, handler)
     except (Refused, RegistryError) as error:
         print(f"full-product: {error}", file=sys.stderr)
         return 2
@@ -176,6 +179,39 @@ def _alone(ext: Path | None, route: str) -> Iterator[None]:
         except BlockingIOError:
             raise Refused(f"Another run holds {ext / LOCKS[route]}. Wait for its end. Nothing was started.") from None
         yield
+
+
+@contextlib.contextmanager
+def _folder(out: Path) -> Iterator[Any]:
+    """Hold the folder of the run. The benchmark inherits the lock, so it is held as long as anything
+    of this run still writes there, also after the command itself was killed."""
+    with (out / "run.lock").open("a") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused(
+                f"A part of this run still works in {out}: a benchmark whose command was killed goes on until it is through, "
+                "and sends nothing. Wait for its end, and then go on with --continue. Nothing was started."
+            ) from None
+        yield file
+
+
+def _counted(path: Path, before: int) -> dict[str, Any]:
+    """What the ledger says about this run so far, from the line where its first part began."""
+    lines = [budget_object(line) for line in path.read_text(encoding="utf-8").splitlines()[before:]]
+    settled = [line for line in lines if line.get("kind") == "settle"]
+    return {
+        "requests": sum(line.get("kind") == "reserve" for line in lines),
+        "requests_failed_and_charged_in_full": sum(not line["known"] for line in settled),
+        "charged_usd": round(sum(line["usd"] for line in settled), 6),
+    }
+
+
+def _write(path: Path, value: Any) -> None:
+    """Whole or not at all: a reader never finds half a file."""
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(part, path)
 
 
 def _wait(process: subprocess.Popen[bytes], trials_folder: Path, trials: int) -> int:
@@ -214,6 +250,11 @@ def start(args: argparse.Namespace) -> int:
     spec, mine = _models()[args.model], plan["models"].get(args.model)
     if mine is None:
         raise Refused(f"The plan has no cap for {args.model}. Nothing was sent.")
+    if mine["cap_usd"] > mine["limit_usd"]:
+        raise Refused(
+            f"The cap of ${mine['cap_usd']:,} for {args.model} is above the limit of ${mine['limit_usd']:,} that the user set "
+            f"for this model over all runs on {mine['limit_set_on']}. Nothing was sent."
+        )
     if (loaded := Path(plotarmor.__file__).resolve().parent) != ROOT / "src" / "plotarmor":
         # A worktree at the pin with the environment of another checkout would measure that other code.
         raise Refused(f"PlotArmor comes from {loaded}, not from this checkout. Set PYTHONPATH to {ROOT / 'src'}. Nothing was sent.")
@@ -260,7 +301,27 @@ def start(args: argparse.Namespace) -> int:
     elif out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise Refused(f"{out} exists and is not an empty folder. Choose a new one, or go on with --continue. Nothing was sent.")
     out.mkdir(parents=True, exist_ok=True)
+    with _folder(out) as held:
+        return _run(args, plan, spec, mine, commit, scenarios, entries, out, earlier, held)
+
+
+def _run(
+    args: argparse.Namespace,
+    plan: dict[str, Any],
+    spec: Mapping[str, Any],
+    mine: Mapping[str, Any],
+    commit: str,
+    scenarios: Path,
+    entries: Sequence[Any],
+    out: Path,
+    earlier: dict[str, Any] | None,
+    held: Any,
+) -> int:
+    """One part of a run, in a folder that this command holds alone."""
+    rehearsal = args.command == "rehearse"
     path = out / "rehearsal-ledger.jsonl" if rehearsal else args.ledger.resolve()
+    if earlier and earlier["money"]["ledger"] != str(path):
+        raise Refused(f"This run counts in {earlier['money']['ledger']}. Go on with that ledger. Nothing was sent.")
     try:
         ledger = Ledger(path, mine["cap_usd"], spec["price_in"], spec["price_out"], spec["max_output"], model=spec["model"])
         bind_run(out / "budget", [ledger])
@@ -285,38 +346,12 @@ def start(args: argparse.Namespace) -> int:
     calling = [entry.key for entry in entries]
     trials = len(calling) * len(plan["subjects"]) * mine["repeats"]
     print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{len(calling)} scenarios x {len(plan['subjects'])} subjects x {mine['repeats']} repeats = {trials} trials, {mine['jobs']} at a time.")
-    print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.", flush=True)
+    print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.")
+    print(f"The user's limit for {args.model} over all runs is ${mine['limit_usd']:,}, set on {mine['limit_set_on']}.", flush=True)
 
-    by_hand = None
-    with _alone(None if rehearsal else args.ext.resolve(), spec["route"]), _provider(args, spec, ledger, entries, rehearsal) as send:
-        parts = earlier["relay"]["parts"] if earlier else []
-        watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"], mine["pause_s"], sum(part["failed"] for part in parts))
-        with relay.Relay(watch) as gate, (out / "bench.txt").open("a", encoding="utf-8") as shown:
-            child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
-            child |= {WORD: gate.word, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
-            # A group of its own, so that a stop reaches everything that the benchmark has started.
-            process = subprocess.Popen([*command, "--model-url", gate.url], env=child, stdout=shown, stderr=subprocess.STDOUT, start_new_session=True)
-            try:
-                code = _wait(process, out / "bench" / "trials", trials)
-            except KeyboardInterrupt:
-                by_hand = "The run was stopped by hand."
-            finally:  # also after Ctrl-C and SIGTERM
-                _end(process)
-            code = process.returncode
-            stopped = gate.stopped or by_hand
-    lines = [budget_object(line) for line in path.read_text(encoding="utf-8").splitlines()[before:]]
-    settled = [line for line in lines if line.get("kind") == "settle"]
-    money = {
-        "ledger": str(path),
-        "cap_usd": mine["cap_usd"],
-        "used_before_usd": round(mine["cap_usd"] - room, 6),
-        "ledger_lines_before": before,
-        "requests": sum(line.get("kind") == "reserve" for line in lines),
-        "requests_failed_and_charged_in_full": sum(not line["known"] for line in settled),
-        "charged_usd": round(sum(line["usd"] for line in settled), 6),
-        "prices": "list prices on the token counts of a script" if rehearsal else "list prices",
-    }
-    run = {
+    parts = [part for part in earlier["relay"]["parts"] if part["stopped"] != NOT_ENDED] if earlier else []
+    lost = sum(1 for part in earlier["relay"]["parts"] if part["stopped"] == NOT_ENDED) if earlier else 0
+    run: dict[str, Any] = {
         "model": args.model,
         "sent_as": dict(spec),
         "rehearsal": {"habit": args.habit} if rehearsal else None,
@@ -325,16 +360,46 @@ def start(args: argparse.Namespace) -> int:
         "commit": commit,
         "trials_planned": trials,
         "requests_at_most": trials * MAX_STEPS,
-        "money": money,
-        "relay": {
-            "sent": watch.sent + sum(part["sent"] for part in parts),
-            "failed": watch.failed + sum(part["failed"] for part in parts),
-            "stopped": stopped,
-            "parts": [*parts, {"sent": watch.sent, "failed": watch.failed, "stopped": stopped}],
+        "money": {
+            "ledger": str(path),
+            "cap_usd": mine["cap_usd"],
+            "used_before_usd": round(mine["cap_usd"] - room, 6),
+            "ledger_lines_before": before,
+            "prices": "list prices on the token counts of a script" if rehearsal else "list prices",
+            **_counted(path, before),
         },
-        "bench_exit_code": code,
+        "relay": {"stopped": NOT_ENDED, "parts_that_were_killed": lost, "parts": [*parts, {"sent": None, "failed": None, "stopped": NOT_ENDED}]},
+        "bench_exit_code": None,
     }
-    (out / "run.json").write_text(json.dumps(run, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # Before anything is sent: a part that is killed, or whose terminal closes, can go on from this.
+    _write(out / "run.json", run)
+    by_hand = None
+    with _alone(None if rehearsal else args.ext.resolve(), spec["route"]), _provider(args, spec, ledger, entries, rehearsal) as send:
+        # The refusals of earlier parts are counted from the ledger, which a killed part wrote too.
+        refused_before = run["money"]["requests_failed_and_charged_in_full"]
+        watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"], mine["pause_s"], refused_before)
+        with relay.Relay(watch) as gate, (out / "bench.txt").open("a", encoding="utf-8") as shown:
+            child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
+            child |= {WORD: gate.word, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+            # A group of its own, so that a stop reaches everything that the benchmark has started.
+            # It inherits the lock of the folder: if this command is killed, nobody goes on in the folder
+            # while the benchmark is still writing there.
+            process = subprocess.Popen(
+                [*command, "--model-url", gate.url], env=child, stdout=shown, stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(held.fileno(),)
+            )
+            try:
+                code = _wait(process, out / "bench" / "trials", trials)
+            except KeyboardInterrupt:
+                by_hand = "The run was stopped by hand."
+            finally:  # also after Ctrl-C, SIGTERM and SIGHUP
+                _end(process)
+            code = process.returncode
+            stopped = gate.stopped or by_hand
+    run["money"] |= _counted(path, before)
+    ended = [*parts, {"sent": watch.sent, "failed": watch.failed, "stopped": stopped}]
+    run["relay"] = {"sent": sum(part["sent"] for part in ended), "stopped": stopped, "parts_that_were_killed": lost, "parts": ended}
+    run["bench_exit_code"] = code
+    _write(out / "run.json", run)
     if not (out / "bench" / "manifest.json").is_file():
         print((out / "bench.txt").read_text(encoding="utf-8")[-2000:], file=sys.stderr)
         print(f"full-product: the benchmark did not finish (exit code {code}). {stopped or ''}", file=sys.stderr)
@@ -440,6 +505,8 @@ def summarize(out: Path, first_repeats: int | None = None) -> dict[str, Any]:
     repeat still holds its first ones whole, and `first_repeats` counts those and nothing after them."""
     bench = out / "bench"
     run = json.loads((out / "run.json").read_text(encoding="utf-8"))
+    if run["relay"]["stopped"] == NOT_ENDED or not (bench / "manifest.json").is_file():
+        raise Refused(f"The run in {out} has no end to count from. {NOT_ENDED}")
     manifest = json.loads((bench / "manifest.json").read_text(encoding="utf-8"))
     every = report.read_records(bench)
     if first_repeats is not None:
@@ -483,7 +550,8 @@ def summarize(out: Path, first_repeats: int | None = None) -> dict[str, Any]:
         "numbers_from": manifest["numbers_from"],
         "stopped": run["relay"]["stopped"] or manifest["stopped"],
         "only_the_first_repeats": first_repeats,
-        "parts": len(run["relay"]["parts"]),
+        "parts": len(run["relay"]["parts"]) + run["relay"]["parts_that_were_killed"],
+        "parts_that_were_killed": run["relay"]["parts_that_were_killed"],
         "trials": {"planned": run["trials_planned"], "started": len(every), "ran_again": len(every) - len(records)},
         "requests": {
             "at_most": run["requests_at_most"],
@@ -687,6 +755,7 @@ def _plan(path: Path) -> dict[str, Any]:
             and all(type(plan[name]) is int and plan[name] >= 1 for name in ("deadline_s", "model_timeout_s"))
             and all(type(m[name]) is int and m[name] >= 1 for m in models for name in ("repeats", "jobs", "failures_in_a_row", "failures_in_all"))
             and all(type(m["pause_s"]) is int and m["pause_s"] >= 0 for m in models)
+            and all(m["limit_usd"] > 0 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["limit_set_on"]) for m in models)
             and all(m["jobs"] <= MOST_AT_A_TIME and m["cap_usd"] > 0 for m in models)
         )
     except (OSError, ValueError, KeyError, TypeError) as error:
