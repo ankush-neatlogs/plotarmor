@@ -15,6 +15,8 @@ export type Report = {
   readonly reason: string;
   readonly next: string | null;
   readonly guard: boolean;
+  readonly mode?: "observe" | "guard";
+  readonly mode_source?: string;
   readonly areas: readonly Area[];
   /** For an agent of the user's own: the lines that close what is open. */
   readonly to_add: readonly ToAdd[];

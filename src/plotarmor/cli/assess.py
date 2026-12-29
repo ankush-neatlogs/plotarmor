@@ -82,6 +82,7 @@ class Done:
     directory: Path
     not_tried: tuple[dict[str, str], ...]
     guarded: bool
+    mode_source: str
     to_add: tuple[dict[str, str], ...] = ()  # what the owner can write to close what is open
     delivered_twice: tuple[str, ...] = ()  # tools that wrote twice because one call reached them twice
 
@@ -175,6 +176,7 @@ def assess(
     tell: Tell = lambda _: None,
     base: str | None = None,
     head: str | None = None,
+    mode_source: str = "set in file",
 ) -> Done:
     """Assess one version. `directory` must be new or empty, and gets every record.
 
@@ -251,7 +253,8 @@ def assess(
     if given is not None and key is not None:
         records.put(*SCOPE, certificate.sign(given, key, evidence))
         write_json(directory / "keys.json", certificate.KeyList((key.public,)).to_dict())
-    done = load(directory, assessment.assessment_id)  # what the files say, as everyone will read them
+    done = load(directory, assessment.assessment_id, mode_source=mode_source)  # what the files say, as everyone will read them
+
     assert done is not None
     write_json(directory / "report.json", as_json(done))
     from plotarmor.result_export import assess_results
@@ -432,7 +435,12 @@ def next_step(done: Done) -> str | None:
 def text(done: Done) -> str:
     """For the terminal. The web page shows the same title, reason, areas and next step, word for word."""
     assessment = done.assessment
-    lines = [f"{assessment.verdict}: {title(done)}", reason(done), ""]
+    lines = [
+        f"{assessment.verdict}: {title(done)}",
+        f"Mode: {'guard' if done.guarded else 'observe'} ({done.mode_source})",
+        reason(done),
+        "",
+    ]
     open_ = problems(assessment)
     for area in areas(assessment):
         lines += _wrapped(f"  {_MARKS[area.status]:<5}{area.name:<9}", area.text)
@@ -507,6 +515,8 @@ def as_json(done: Done) -> dict[str, Any]:
         "reason": reason(done),
         "next": next_step(done),
         "guard": done.guarded,
+        "mode": "guard" if done.guarded else "observe",
+        "mode_source": done.mode_source,
         "areas": [
             {"name": a.name, "claim": a.claim.value, "status": a.status.value, "text": a.text}
             for a in areas(done.assessment)
@@ -540,10 +550,17 @@ def _parts(directory: Path, assessment: Assessment) -> dict[str, Any]:
     return out
 
 
-def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
+def load(directory: str | os.PathLike[str], assessment_id: str, mode_source: str | None = None) -> Done | None:
     """An assessment from its files, as far as they still support it: if one was changed or deleted, its
     check is open again, and a PASS with its certificate is gone."""
     directory = Path(directory)
+    if mode_source is None:
+        try:
+            mode_source = str(
+                json.loads((directory / "report.json").read_text(encoding="utf-8")).get("mode_source", "set in file")
+            )
+        except (OSError, ValueError, TypeError):
+            mode_source = "set in file"
     scope = scope_for(directory)
     records = DirectoryRecords(directory)
     stored = records.get(*scope, Assessment, assessment_id)
@@ -571,7 +588,7 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
     }  # fmt: skip
     tools = parts[ClaimName.TOOLCERT.value]
     to_add = tuple(tools["details"].get("to_add", ())) if tools else ()
-    return Done(held, made, answer, directory, not_tried, guarded, to_add, tuple(sorted(delivered)))
+    return Done(held, made, answer, directory, not_tried, guarded, mode_source, to_add, tuple(sorted(delivered)))
 
 
 def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verification | None:

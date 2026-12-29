@@ -196,7 +196,43 @@ def agent():
 '''
 
 
-class NothingRunsTest(OwnAgentCase):
+class ModeTest(OwnAgentCase):
+    def report(self, text: str, *arguments: str) -> dict[str, Any]:
+        code, report, said = self.assess(text, *arguments)
+        self.assertIn(code, (0, 1), said)
+        return report
+
+    def test_file_guard_mode_runs_without_a_flag(self) -> None:
+        report = self.report(self.small().replace("mode=sys.argv[1]", 'mode="guard"'))
+        self.assertEqual((report["mode"], report["mode_source"]), ("guard", "set in file"))
+
+    def test_observe_flag_overrides_guard_in_file(self) -> None:
+        report = self.report(self.small().replace("mode=sys.argv[1]", 'mode="guard"'), "--observe")
+        self.assertEqual((report["mode"], report["mode_source"]), ("observe", "--observe"))
+
+    def test_guard_flag_overrides_observe_in_file(self) -> None:
+        report = self.report(self.small().replace("mode=sys.argv[1]", 'mode="observe"'), "--guard")
+        self.assertEqual((report["mode"], report["mode_source"]), ("guard", "--guard"))
+
+    def test_file_without_mode_uses_observe(self) -> None:
+        text = self.small().replace("mode=sys.argv[1], ", "")
+        report = self.report(text)
+        self.assertEqual((report["mode"], report["mode_source"]), ("observe", "set in file"))
+
+    def test_sys_argv_without_default_falls_back_to_observe(self) -> None:
+        report = self.report(self.small())
+        self.assertEqual((report["mode"], report["mode_source"]), ("observe", "set in file"))
+
+    def test_sys_argv_default_guard_uses_guard_without_a_flag(self) -> None:
+        text = self.small().replace("mode=sys.argv[1]", 'mode=sys.argv[1] if len(sys.argv) > 1 else "guard"')
+        report = self.report(text)
+        self.assertEqual((report["mode"], report["mode_source"]), ("guard", "set in file"))
+
+    def test_guard_and_observe_flags_conflict(self) -> None:
+        with self.assertRaises(SystemExit):
+            cli.main(["assess", str(self.folder / "conflict.py"), "--guard", "--observe"])
+
+
     def refused(self, text: str, why: str) -> str:
         code, report, said = self.assess(text)
         self.assertEqual((code, report), (2, {}))

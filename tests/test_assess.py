@@ -68,7 +68,7 @@ class ReportTest(AssessCase):
         self.assertEqual(said.text, f"{runs} writes were asked for in {runs} runs, and {happened} happened: "
                                     f"{happened - runs} too many.")  # fmt: skip
         text = assess.text(done)
-        self.assertTrue(text.startswith(f"BLOCK: support-agent, version 1, should not be released.\n{said.text}\n"))
+        self.assertTrue(text.startswith(f"BLOCK: support-agent, version 1, should not be released.\nMode: observe (set in file)\n{said.text}\n"))
         self.assertIn("a reply lost after the write and a connection cut after the write in create_refund.", " ".join(text.split()))
         self.assertIn("Next: Run it again with --guard", text)
 

@@ -62,6 +62,7 @@ class _HttpError(Exception):
 
 
 class _Server(ThreadingHTTPServer):
+    request_queue_size = 128  # a browser asks for many files at once, and the default of 5 drops some of them
     def __init__(self, host: str, port: int, run: Run | None) -> None:
         self.run = run
         self.reports: dict[str, dict[str, Any]] = {}
