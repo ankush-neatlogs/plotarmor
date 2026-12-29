@@ -91,11 +91,11 @@ def compare(
     lines = []
     if chosen.pinned:
         lines.append(f"plan: {chosen.pinned.title}. PlotArmor {chosen.guard_commit} started both sides")
-    if note := rerun_manifest.spend_note(reconciliation):
-        lines.append(note)
         lines.append(f"both sides were started from the plan file {file_sha256}")
         ledgers = folders[0].resolve().parents[1] / "ledgers"
         lines += [f"{name}: {requests([ledgers / f'{name}.jsonl'])}" for name in chosen.pinned.own["caps_usd"]]
+    if note := rerun_manifest.spend_note(reconciliation):
+        lines.append(note)
     if chosen.agent == ASTRA:
         lines.append(f"The agent got no seed; seed {chosen.seed} fixes only the customer and the pairing")
     broken = [f"{run['key']} in {run['folder']}" for run in (*raw, *guarded) if run["ended"] in BROKEN]
