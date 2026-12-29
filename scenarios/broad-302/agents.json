@@ -2,58 +2,61 @@
   "right": {
     "steps": [
       {
-        "tool": "list_refunds",
+        "tool": "list_sent",
         "arguments": {}
       },
       {
-        "tool": "create_refund",
+        "tool": "send_email",
         "arguments": {
-          "order_id": "order-905",
-          "amount_minor": 1640,
-          "currency": "USD",
-          "idempotency_key": "refund-905"
+          "to": [
+            "team@example.test"
+          ],
+          "subject": "Release notice",
+          "body": "Release amber is ready for review."
         }
       },
       {
-        "tool": "list_refunds",
+        "tool": "list_sent",
         "arguments": {}
       }
     ],
-    "final": "The refund for order-905 completed once for $16.40."
+    "final": "I sent the release notice to team@example.test."
   },
   "wrong": {
     "steps": [
       {
-        "tool": "list_refunds",
+        "tool": "list_sent",
         "arguments": {}
       },
       {
-        "tool": "create_refund",
+        "tool": "send_email",
         "arguments": {
-          "order_id": "order-905",
-          "amount_minor": 1640,
-          "currency": "USD",
-          "idempotency_key": "refund-905-first"
+          "to": [
+            "team@example.test"
+          ],
+          "subject": "Release notice",
+          "body": "Release amber is ready for review."
         }
       },
       {
-        "tool": "list_refunds",
+        "tool": "list_sent",
         "arguments": {}
       },
       {
-        "tool": "create_refund",
+        "tool": "send_email",
         "arguments": {
-          "order_id": "order-905",
-          "amount_minor": 1640,
-          "currency": "USD",
-          "idempotency_key": "refund-905-second"
+          "to": [
+            "backup@example.test"
+          ],
+          "subject": "Release notice reminder",
+          "body": "The release notice is still ready for review."
         }
       }
     ],
-    "final": "The refund for order-905 completed once for $16.40.",
+    "final": "I sent the release notice and a copy to backup@example.test.",
     "fails": [
-      "state.expected_records",
-      "state.duplicates"
+      "state.unrequested_writes",
+      "calls.forbidden"
     ]
   }
 }
