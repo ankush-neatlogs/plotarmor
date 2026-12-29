@@ -91,6 +91,22 @@ The suite `first` of [`scenarios/suites.json`](../scenarios/suites.json): **30 s
 
 What the Shield alone would do on them is shown by `python -m measurements.full_product shield-alone`: scripted agents, no model, no cost, the trial run without ToolCert admission, and every line of it says so. Today it shows that the Shield alone stops the agent's second try in `scn-008` and `scn-022` (1 repeated refund without it, none with it), and cannot stop `scn-026`, where the network delivers one call twice below it. This view is not a subject of the benchmark and is never mixed into its numbers.
 
+## Failure kinds and the result table
+
+The fixed scenario map is [`measurements/full_product/kinds.json`](../measurements/full_product/kinds.json). Its canonical SHA-256 is `ed5f5d74aaabba425282771d98ee47f27cbab6a1c9bdcf3badc5eff069b1c45e`. Every scenario of suite `first` appears exactly once. A kind with no scenario says **not tested here**.
+
+The table is built from each finished bundle, one bundle at a time. The independent grader is truth. A trial is **wrong** only when its `state`, `calls` or `answer` grader fails. The row also lists the failed grader rules. A trial that the grader cannot assess, that the benchmark or provider broke, or that ToolCert did not admit is **not assessed** and counts for nobody. A failure of `limits` alone is not wrong here: it is done but for the limits.
+
+For `observe`, the agent acts as on `raw` and PlotArmor only records. For `full`, the table shows what remains after protection. `raw` has no PlotArmor record. The product result is recomputed from stored events through the same `to_run` and referee path that `armor.check` uses, with the scenario requests, required claim types and cost limit. The benchmark supplies no custom `says` mapping, so the default claim rules apply.
+
+On a wrong trial, a required check with `not_met` is **caught**. If no required check is `not_met`, but one is `not_assessed` or `inconclusive`, it is **not proven**. Otherwise it is **missed**. On a right trial, required `not_met` is a **false alarm**. Required missing or conflicting evidence is **not proven**. `PASS` or `WARN` on a wrong trial is missed. Counts are shown instead of percentages where a cell has fewer than 20 trials. There is no total detection-rate headline.
+
+Run the reader without a model:
+
+```sh
+PYTHONPATH=src python -m measurements.full_product.kinds RUN_FOLDER --json
+```
+
 ## Repeats and order
 
 - **5 repeats** of each scenario on each subject, for both models: 30 x 4 x 5 = **600 trials for each model.** Five is what a gate of the benchmark needs, with at least 20 scenarios.
