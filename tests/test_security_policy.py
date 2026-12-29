@@ -286,7 +286,6 @@ class SecretTest(RuntimeCase):
         self.assertEqual([body["decision"] for body in decisions], ["run", "replay"])
         must(SECRET not in str(decisions), "shield_decision holds the id of a redacted field")
 
-    @known_gap("SEC-019")
     def test_the_effects_that_were_read_hold_no_redacted_effect_id(self) -> None:
         read = self.pay().read_effects()
         self.assertEqual(len(read.effects), 1)

@@ -10,7 +10,7 @@ Owner: the Security lane. Each table names who owns the code behind it.
 
 | Gap | What can happen | Card |
 |---|---|---|
-| A redacted effect id | If `effect_id_field` is also in `redact`, the id is still stored in `shield_decision` and `effects_read`. If it has the name of a secret, the Shield records still hold it | SEC-019 |
+| A redacted effect id in a Shield decision | `shield_decision` still stores a hidden ID in its effect lists and reason. That tree stays frozen during benchmark runs | SEC-019 |
 | The log of the Shield | It holds the text of an exception that the action store raised. The stores of PlotArmor put no values in theirs, but a store of your own may | SEC-019 |
 | Nothing is deleted | Every retention time below is a plan. Nothing enforces one, neither in a local file nor in the service | DATA-005, PASS-014, SEC-010 |
 | No audit log | Several changes leave no record of who made them | SEC-021 |
@@ -120,6 +120,8 @@ Raw evidence is the events: what the tools got and returned, after redaction, an
 | **Verify** | `.venv/bin/python -m unittest tests.test_security_policy tests.test_runtime_recording tests.test_runtime_guard` |
 
 The agent and the tool always get the whole value. Only the record goes without it.
+
+Hidden effect IDs become `hidden-1`, `hidden-2`, and so on, in first-appearance order within one work. Helpers in the same process share these names. Call attribution uses the real IDs before this change. The map stays in memory only. If that map is gone, a later read cannot use a hidden pre-run ID to prove which effects are old. That tool stays `not_assessed`.
 
 | What | How it is recognized | Proof |
 |---|---|---|

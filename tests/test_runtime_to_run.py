@@ -447,6 +447,63 @@ class MissingTest(ToRunCase):
             self.assertEqual(run.faults and len(run.faults), faults)
 
 
+class HiddenEffectsTest(ToRunCase):
+    def test_an_honest_run_keeps_its_pass(self) -> None:
+        events = self.good_run(redact="id")
+        run = self.judge(events)
+        self.assertIs(self.result.verdict, Verdict.PASS, [f.summary for f in self.result.findings])
+        self.assertEqual([e.id for e in run.effects], ["hidden-1"])
+        self.assertNotIn("refund-1", str([event.to_dict() for event in events]))
+
+    def test_old_hidden_effects_stay_old_and_duplicates_stay_distinct(self) -> None:
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                self.refunds[:] = [{"id": "old-secret", "order_id": "order-1", "amount": 50, "key": "old-key"}]
+                armor, refund = self.agent(redact="id", key_argument=None)
+                with armor.run(requests=[REQUEST]) as run:
+                    refund("order-1", 50, "key-1")
+                    first = run.read_effects()
+                    if duplicate:
+                        refund("order-1", 50, "key-2")
+                    last = run.read_effects()
+                events = armor.read(run.id)
+                before = next(e.body for e in events if e.body.kind == "effects_before")
+                self.assertEqual([e.id for e in before.effects], ["hidden-1"])
+                self.assertEqual([e.id for e in first.effects], ["hidden-2"])
+                self.assertEqual([e.id for e in last.effects], ["hidden-2", "hidden-3"] if duplicate else ["hidden-2"])
+                self.judge(events)
+                self.assertIs(self.status["idempotency.no_duplicate_actions"], Status.NOT_MET if duplicate else Status.MET)
+                self.assertNotIn("old-secret", str([e.to_dict() for e in events]))
+
+    def test_a_helper_uses_the_same_names_and_keeps_call_attribution(self) -> None:
+        armor, refund = self.agent(redact="id")
+        with armor.run(requests=[REQUEST]) as run:
+            refund("order-1", 50, "key-1")
+            first = run.read_effects()
+            handoff = run.delegate("helper")
+            with armor.run(handoff=handoff) as child:
+                refund("order-1", 50, "key-2")
+                effects = [Effect(r["id"], "create_refund", None, r["key"], REFUND) for r in self.refunds]
+                helper = child.record_effects(["create_refund"], effects, child.seen())
+            last = run.read_effects()
+        self.assertEqual([e.id for e in first.effects], ["hidden-1"])
+        self.assertEqual([e.id for e in helper.effects], ["hidden-1", "hidden-2"])
+        self.assertEqual([e.id for e in last.effects], ["hidden-1", "hidden-2"])
+        self.judge(armor.read(run.id))
+        self.assertIs(self.status["idempotency.no_duplicate_actions"], Status.NOT_MET)
+        self.assertEqual(last.effects[-1].call_id, self.bodies("tool_call", child.id)[0].call_id)
+
+    def test_an_older_event_with_real_ids_still_reads(self) -> None:
+        events = self.good_run(redact="id")
+        older = [
+            replace(event, body=replace(event.body, effects=tuple(replace(e, id="legacy-id") for e in event.body.effects)))
+            if isinstance(event.body, EffectsRead) else event
+            for event in events
+        ]
+        self.assertEqual([e.id for e in self.judge(older).effects], ["legacy-id"])
+        self.assertIs(self.result.verdict, Verdict.PASS)
+
+
 class AttributionTest(ToRunCase):
     def test_an_old_effect_is_not_blamed_on_this_run(self) -> None:
         """Without a request nobody looks before the run, but the Shield does before a write."""
