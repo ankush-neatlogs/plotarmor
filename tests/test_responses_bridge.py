@@ -96,6 +96,17 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.client(cap=1e9)._ledger.spent, failed + 130)  # read again from the file
         self.assertNotIn(KEY, self.path.read_text())
 
+    def test_ambiguous_provider_fields_do_not_reduce_the_reservation(self) -> None:
+        response = wire(events(message("done")))
+        altered = response.replace(b'"model": "m-1"', b'"model": "wrong", "model": "m-1"')
+        self.assertNotEqual(altered, response)
+        self.provider.answers[:] = [stream(altered)]
+        with self.assertRaises(ProviderError):
+            self.ask(self.client(cap=1000))
+        reserve, settle = map(json.loads, self.path.read_text().splitlines())
+        self.assertFalse(settle["known"])
+        self.assertEqual(settle["usd"], reserve["usd"])
+
     def test_no_request_that_could_pass_the_cap(self) -> None:
         client = self.client(cap=40)
         with self.assertRaises(CapReached):

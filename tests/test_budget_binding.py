@@ -145,6 +145,29 @@ except CapReached:
                     child.kill()
                     child.wait()
 
+    def test_a_past_peak_above_the_cap_cannot_disappear_on_restart(self) -> None:
+        ledger = self.ledger(cap=1)
+        for _ in range(2):
+            token = ledger.hold(0)
+            ledger.settle(token, SimpleNamespace(usage=SimpleNamespace(input_tokens=0, output_tokens=0)))
+        path = self.root / "spent"
+        first, settled, second, final = path.read_bytes().splitlines(keepends=True)
+        invalid = first + second + settled + final
+        path.write_bytes(invalid)
+        with self.assertRaises(CapReached):
+            self.ledger(cap=1).hold(0)
+        self.assertEqual(path.read_bytes(), invalid)
+
+    def test_invalid_timestamps_cannot_support_a_new_request(self) -> None:
+        self.ledger().hold(0)
+        path = self.root / "spent"
+        record = json.loads(path.read_text())
+        for at in (True, None, -1, "0"):
+            with self.subTest(at=at):
+                path.write_text(json.dumps({**record, "at": at}) + "\n")
+                with self.assertRaises(ValueError):
+                    self.ledger().hold(0)
+
     def test_known_overrun_is_retained_and_halts_after_restart(self) -> None:
         ledger = self.ledger()
         bind_run(self.run, [ledger])

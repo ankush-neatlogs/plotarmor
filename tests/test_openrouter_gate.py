@@ -73,8 +73,24 @@ class GateTest(unittest.TestCase):
             self.assertIn(name.encode(), data)
             self.assertEqual(ledger.spent, held)
             with self.assertRaises(CapReached):
-                openrouter.confirm(ledger, held, {"model": "qwen/qwen3.8-flash"})
+                openrouter.read_answer(ledger, held, b'{"model":"qwen/qwen3.8-flash"}')
             self.assertEqual(ledger.spent, held)
+
+    def test_duplicate_fields_in_an_answer_consume_the_hold_and_stop_the_run(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            model = "qwen/qwen3.8-flash"
+            path = Path(folder) / "ledger"
+            ledger = Ledger(path, 1, 0.15, 0.47, 4096, model=model)
+            for raw in (
+                b'{"model":"other","model":"qwen/qwen3.8-flash"}',
+                b'{"model":"qwen/qwen3.8-flash","usage":{"completion_tokens":99999,"completion_tokens":0}}',
+            ):
+                with self.subTest(raw=raw):
+                    before = ledger.spent
+                    held = ledger.hold(1)
+                    with self.assertRaises(CapReached):
+                        openrouter.read_answer(ledger, held, raw)
+                    self.assertAlmostEqual(ledger.spent, before + held)
 
     def test_unbudgeted_script_stops_before_it_can_run(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
