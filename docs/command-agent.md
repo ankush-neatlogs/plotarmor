@@ -3,6 +3,9 @@
 `CommandAgent` runs a local command as an `AgentAdapter`. The command receives one message and the
 allowed tools. It calls a tool and gets the result. It writes its final answer and exits.
 
+For an agent that reaches its tools over MCP, or that runs behind an HTTP endpoint, see
+[remote-agents.md](remote-agents.md).
+
 The adapter uses only the Python standard library. It starts the command without a shell. It passes
 only a small allowlist of environment variables. The allowlist is:
 
