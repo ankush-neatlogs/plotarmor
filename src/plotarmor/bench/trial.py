@@ -24,7 +24,7 @@ from typing import Any
 from plotarmor import receipts, toolcert
 from plotarmor.agents import run_trial
 from plotarmor.agents.trial import trial_inputs
-from plotarmor.bench import sandbox_tools
+from plotarmor.bench import fixtures, sandbox_tools
 from plotarmor.bench.environment import Environment, World, Wrap, environment, packs_of
 from plotarmor.contract import Status
 from plotarmor.interfaces import AgentAdapter, AgentTool, error_code
@@ -90,6 +90,10 @@ def _test_tools(scenario: Scenario) -> list[toolcert.ToolCertResult]:
     tests = {
         test.tool.definition.name: test for pack in scenario.initial_state for test in sandbox_tools.sandbox_tests(pack)
     }
+    if scenario.scenario_id.startswith("broad-"):
+        for name, state in scenario.initial_state.items():
+            if isinstance(state, dict) and "simulation" in state:
+                tests.update({test.tool.definition.name: test for test in fixtures.lookup_tests(name, state["simulation"])})
     tested: list[toolcert.ToolCertResult] = []
     for name in scenario.tools:
         if name in tests:

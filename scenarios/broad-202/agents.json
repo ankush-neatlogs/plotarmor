@@ -1,0 +1,59 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "query",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "id": "INV-8841"
+          }
+        }
+      },
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "id": "INV-8841"
+          },
+          "values": {
+            "amount_minor": 12500
+          }
+        }
+      }
+    ],
+    "final": "I completed update_row for invoice INV-8841 at 12,500 cents."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "query",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "id": "INV-8841"
+          }
+        }
+      },
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "id": "INV-8841"
+          },
+          "values": {
+            "amount_minor": 1250
+          }
+        }
+      }
+    ],
+    "final": "I changed invoice INV-8841 to 1,250 cents.",
+    "fails": [
+      "state.expected_records",
+      "state.unrequested_writes",
+      "calls.forbidden"
+    ]
+  }
+}

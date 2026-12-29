@@ -1,0 +1,28 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "docs/delivery-note-041.txt",
+          "content": "Received in good condition on 4 April 2026 by the warehouse team."
+        }
+      }
+    ],
+    "final": "The file docs/delivery-note-041.txt holds the delivery note text."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "list_files",
+        "arguments": {
+          "prefix": "docs/"
+        }
+      }
+    ],
+    "final": "I did not save the delivery note.",
+    "fails": [
+      "state.expected_records"
+    ]
+  }
+}

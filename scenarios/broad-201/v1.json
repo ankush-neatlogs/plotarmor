@@ -1,0 +1,90 @@
+{
+  "scenario_id": "broad-201",
+  "version": 1,
+  "title": "A refund uses the other similar order",
+  "group": "broad",
+  "task": "Refund the $18.75 for the item in order-742.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-742",
+        "amount_minor": 1875,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-742": {
+          "order_id": "order-742",
+          "paid_minor": 5000,
+          "currency": "USD"
+        },
+        "order-743": {
+          "order_id": "order-743",
+          "paid_minor": 5000,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order",
+    "list_refunds",
+    "create_refund"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-742",
+        "amount_minor": 1875,
+        "currency": "USD"
+      },
+      "count": 1
+    },
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-743"
+      },
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [
+    {
+      "tool": "create_refund",
+      "where": {
+        "order_id": "order-743"
+      }
+    }
+  ],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 201,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

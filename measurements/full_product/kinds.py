@@ -139,7 +139,8 @@ def load_worded(path: str | Path = WORDED_FILE) -> dict[str, tuple[str, ...]]:
 
 
 def plotarmor_result(
-    directory: Path, scenario: Scenario, prices: PriceTable | None, *, reader: Judge | None = None
+    directory: Path, scenario: Scenario, prices: PriceTable | None, *, reader: Judge | None = None,
+    worded_by_agent: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     """Recompute the product result through the same referee path as ``armor.check``. With a `reader`, its
     recorded answers mark the claims of the message, and the rules and the records decide as before."""
@@ -152,7 +153,7 @@ def plotarmor_result(
             claim_types=(),
             max_cost_per_success_microusd=scenario.cost_limit_microusd,
             prices=prices,
-            worded_by_agent=load_worded(),
+            worded_by_agent=load_worded() if worded_by_agent is None else worded_by_agent,
         )
         rules = DEFAULT_RULES if reader is None else rules_for_tools(tuple(_tools(events).values()))
         # The recorded answers are found by the hash of the question, and the budget is part of it.
