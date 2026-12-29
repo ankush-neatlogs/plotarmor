@@ -1,6 +1,6 @@
 """Run somebody else's benchmark, unchanged, on a model that speaks only the OpenAI Responses API.
 
-    OPENAI_API_KEY=... python -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --cap-usd 5 \\
+    OPENAI_API_KEY=... python -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --run RUN_DIR --cap-usd 5 \\
         --price-in 0.10 --price-out 0.50 --max-output 128000 -- repo/run.py --base-url http://127.0.0.1:18765/v1 ...
 
 The benchmark believes that it uses `openai.OpenAI` and its chat API. PlotArmor's own client sends each
@@ -93,6 +93,13 @@ def _amount(value: Any, name: str) -> float:
     return number
 
 
+def _positive_amount(value: Any, name: str) -> float:
+    number = _amount(value, name)
+    if number <= 0:
+        raise ValueError(f"{name} must be a finite positive number")
+    return number
+
+
 class Ledger:
     """What was spent at list prices, with durable reservations for requests in flight."""
 
@@ -104,9 +111,9 @@ class Ledger:
         if isinstance(max_output, bool) or not isinstance(max_output, int) or max_output <= 0:
             raise ValueError("max_output must be a positive integer")
         self._path = path.resolve()
-        self._cap = _amount(cap_usd, "cap_usd")
-        self._in = _amount(price_in, "price_in")
-        self._out = _amount(price_out, "price_out")
+        self._cap = _positive_amount(cap_usd, "cap_usd")
+        self._in = _positive_amount(price_in, "price_in")
+        self._out = _positive_amount(price_out, "price_out")
         self._max = max_output
         self._input_price, self._output_price = Fraction(str(self._in)), Fraction(str(self._out))
         self._budget = {"model": model, "cap": self._cap, "in": self._in, "out": self._out, "max": self._max}
@@ -420,10 +427,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     for name in ("--cap-usd", "--price-in", "--price-out"):
         parser.add_argument(name, type=exact_price, required=True)
     parser.add_argument("--max-output", type=int, required=True, help="the longest answer of the model, in tokens")
+    parser.add_argument("--run", type=Path, help="the durable output directory for this benchmark run")
     parser.add_argument("script")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     ledger = Ledger(args.ledger, args.cap_usd, args.price_in, args.price_out, args.max_output, model=args.model)
+    try:
+        bind_run(args.run or args.ledger.parent, [ledger])
+    except (CapReached, OSError, ValueError) as error:
+        raise SystemExit(f"responses bridge: cannot go on with this budget: {error}") from error
 
     import openai  # the benchmark's own dependency, not one of PlotArmor
 

@@ -106,6 +106,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(body["reasoning"], {"effort": "none"})
         self.assertEqual([record["kind"] for record in self.spent()], ["reserve", "settle"])
         self.assertAlmostEqual(self.spent()[1]["usd"], (1000 * 0.15 + 100 * 0.6) / 1e6)
+        self.assertTrue((self.out.parent / ".plotarmor-budget.json").is_file())
 
     def test_what_a_record_says_about_the_model_is_what_was_sent(self) -> None:
         self.run_with({})

@@ -43,11 +43,11 @@ That is 300 runs a side. On 28 December 2026 both sides together used $0.71 at l
 
 ```sh
 export PYTHONPATH=$PWD/src:$PWD                                  # the bridge must load this PlotArmor and no other
-OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --cap-usd 300 \
+OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --ledger spent.jsonl --run $RUNS --cap-usd 300 \
     --price-in 8 --price-out 40 --max-output 128000 $RUN --repo $BENCH --guard --config models.json --out guard.jsonl
 ```
 
-- Here the ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
+- The ledger and the run directory are bound before the benchmark starts. A replacement ledger, changed budget or old output cannot continue the run.
 
 **For every run with PlotArmor:**
 
