@@ -293,7 +293,6 @@ class SecretTest(RuntimeCase):
         self.assertNotIn(SECRET, str(read.effects[0].fields))
         must(SECRET not in str(self.bodies("effects_read")), "effects_read holds the id of a redacted field")
 
-    @known_gap("SEC-019")
     def test_an_effect_id_with_the_name_of_a_secret_is_not_stored(self) -> None:
         def create_key(name: str) -> dict[str, str]:
             return {"api_key": SECRET, "name": name}

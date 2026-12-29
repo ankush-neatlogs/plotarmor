@@ -12,7 +12,7 @@ from typing import Any
 
 from plotarmor.interfaces import Flow, Invocation, Layer, Next, WriteRefused
 from plotarmor.runtime.log import StoredRunLog
-from plotarmor.runtime.payloads import error_info, field_of, payload
+from plotarmor.runtime.payloads import error_info, field_of, is_secret, payload
 from plotarmor.schema import (
     Body,
     Decision,
@@ -102,7 +102,9 @@ def _success(call: Invocation, result: Any, ms: int) -> ToolResult:
     tool = call.tool.definition
     found = None if tool.effect_id_field is None else field_of(result, tool.effect_id_field)
     named = isinstance(found, (str, int)) and not isinstance(found, bool) and bool(str(found).strip())
-    hidden = tool.effect_id_field in tool.redact
+    hidden = tool.effect_id_field in tool.redact or (
+        tool.effect_id_field is not None and is_secret(tool.effect_id_field, found)
+    )
     return ToolResult(
         call.call_id,
         ResultStatus.OK,

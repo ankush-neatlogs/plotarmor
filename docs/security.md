@@ -10,7 +10,7 @@ Owner: the Security lane. Each table names who owns the code behind it.
 
 | Gap | What can happen | Card |
 |---|---|---|
-| A redacted effect id | If `effect_id_field` is also in `redact`, the id is still stored in `shield_decision` and `effects_read`. If it has the name of a secret, `tool_result.effect_id` still holds it | SEC-019 |
+| A redacted effect id | If `effect_id_field` is also in `redact`, the id is still stored in `shield_decision` and `effects_read`. If it has the name of a secret, the Shield records still hold it | SEC-019 |
 | The log of the Shield | It holds the text of an exception that the action store raised. The stores of PlotArmor put no values in theirs, but a store of your own may | SEC-019 |
 | An answer about the wrong assessment | `Revocations` does not say which assessment it is about. If a program asks about another one and passes the empty answer to `verify`, a revoked certificate is `valid`. The callers inside PlotArmor ask about the right one | SEC-020 |
 | Nothing is deleted | Every retention time below is a plan. Nothing enforces one, neither in a local file nor in the service | DATA-005, PASS-014, SEC-010 |
