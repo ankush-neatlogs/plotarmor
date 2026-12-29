@@ -326,7 +326,7 @@ sys.late = go, thread, seen
             "give the function that runs your agent": good.replace("armor.assessment(agent,", "armor.assessment('agent',"),
             "tool_tests names other, which is not a tool": self.small(declare='test_system=True, tool_tests={"other": {}}'),
             "says: there is no tool 'other'": self.small(declare='test_system=True, says={"other": "I did {x}."}'),
-            "cannot be read: ZeroDivisionError": self.small(body="1 / 0"),
+            "cannot be read, line 1: ZeroDivisionError": self.small(body="1 / 0"),
         }
         for why, text in cases.items():
             with self.subTest(why):

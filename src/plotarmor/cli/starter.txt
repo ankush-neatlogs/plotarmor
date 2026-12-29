@@ -3,10 +3,20 @@
     plotarmor assess FILE            BLOCK: when an answer gets lost, this agent refunds the order twice
     plotarmor assess FILE --guard    PASS: PlotArmor recognizes the second try and stops it
 
-Then put your own in place of the five parts, and run it again after each one.
-PlotArmor really calls the tools: dozens of times, some with wrong input and some twice, on purpose.
+PlotArmor really calls the tools: dozens of times, some with wrong input and some twice, on purpose. So put your
+own in like this:
+
+    First part 1 alone. The yes in part 5 is for the made-up agent, so from then on nothing is called.
+    Then parts 2 to 5 together, because they use each other's names. Say your own yes in part 5, and run it again.
+
+And later, with a certificate from `plotarmor assess FILE --guard --key key.pem --dir tested`:
+
+    python FILE production                 runs the agent once, and records it in events.db
+    plotarmor drift tested events.db       says if what runs is what was tested
 """
 
+import asyncio
+import inspect
 import sys
 import time
 
@@ -15,7 +25,7 @@ from plotarmor.schema import AgentVersion, sha256_of
 
 # 1. WHO IT IS. Raise the version with every release. The rest finds a change that kept the version.
 AGENT = AgentVersion(
-    "my-agent",
+    "made-up-agent",
     "1",
     model="script-1",
     provider="none",
@@ -23,11 +33,13 @@ AGENT = AgentVersion(
     config_sha256=sha256_of({"temperature": 0}),
 )
 PROJECT = "trials"  # the certificate is for this project, so production has to record under the same name
-armor = Armor.local(AGENT, project=PROJECT, mode=sys.argv[1] if len(sys.argv) > 1 else "observe")
-# In production, put this line in place of the one above:
-# armor = Armor(AGENT, project=PROJECT, mode="guard", events="events.db", actions="claims.db")
+MODE = sys.argv[1] if len(sys.argv) > 1 else "observe"  # `plotarmor assess` says observe or guard here
+if MODE == "production":
+    armor = Armor(AGENT, project=PROJECT, mode="guard", events="events.db", actions="claims.db")
+else:
+    armor = Armor.local(AGENT, project=PROJECT, mode=MODE)
 
-# 2. YOUR TEST SYSTEM. Never the real one. Here it is a dict in memory.
+# 2. YOUR TEST SYSTEM, a dict in memory here. The real one belongs under `if MODE == "production":` only.
 refunds = {}
 
 
@@ -62,6 +74,8 @@ def get_order(order_id: str) -> dict:
     key_argument="key",  # the argument with which your system recognizes a repeat. Has it none: leave this out
     output_schema=answer(refund_id="string", order_id="string", amount="integer"),
     effect_id_field="refund_id",  # where the answer names the new record
+    # Looks up in your system what is really there. Has it no lookup: leave this out. Then nobody can see what was
+    # written, so the report cannot be a PASS, and the guard refuses a second try after a lost answer.
     read_back=lambda who: [refund for refund in refunds.values() if refund["order_id"] == who["order_id"]],
     errors={"LookupError": "no_effect", "TypeError": "no_effect"},  # after these, surely nothing was written
     not_applicable=NOT_THERE,
@@ -76,7 +90,7 @@ def refund_order(order_id: str, amount: int, key: str) -> dict:
     return refunds.setdefault(key, refund)
 
 
-# 4. YOUR AGENT. This one is a script. Like many agents, it tries again with a new key when a tool fails.
+# 4. YOUR AGENT, which may be async. This one is a script. Like many agents, it tries again with a new key.
 def run_agent(run):
     run.usage("script-1", cost_usd=0.001)  # what your provider reports for each answer of the model
 
@@ -98,7 +112,9 @@ def run_agent(run):
 # 5. WHAT PLOTARMOR HAS TO KNOW
 armor.assessment(
     run_agent,  # runs your agent once, and returns its last message
-    test_system=True,  # yes, my tools may really be called. Without this line nothing runs
+    # Your yes, that PlotArmor may really call your tools. This one ends with the name of the made-up agent. Write
+    # True when your tools work on a test system that nobody else uses.
+    test_system=AGENT.name == "made-up-agent",
     fresh=refunds.clear,  # brings the test system back to its start, before every run
     state=refunds.values,  # every record that it holds
     asked={"tool": "refund_order", "fields": {"order_id": "order-1", "amount": 50}},  # what the user wanted
@@ -112,7 +128,11 @@ armor.assessment(
     },
 )  # fmt: skip
 
-if __name__ == "__main__":  # `python FILE guard` runs the agent once
+if __name__ == "__main__":  # `python FILE observe`, `guard` or `production` runs the agent once
     with armor.run(task_id="ticket-1") as run:
-        run.final(run_agent(run))
-    run.read_effects()  # asks your system what was really written
+        said = run_agent(run)
+        if inspect.isawaitable(said):
+            said = asyncio.run(said)
+        run.final(said)
+    asyncio.run(run.aread_effects())  # asks your system what was really written
+    print(f"The agent said: {said}\nRecorded as {run.id} in {'events.db' if MODE == 'production' else '.plotarmor/events.db'}")

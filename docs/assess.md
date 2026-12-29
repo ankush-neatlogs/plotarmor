@@ -51,7 +51,9 @@ Without the guard, some customers get the same email twice. With it, one case is
 
 ## Your own agent
 
-Take the file in which you wrap your tools with `armor.tool`, as in the [quickstart](quickstart.md), and add this at its end. [examples/own_agent/studio.py](../examples/own_agent/studio.py) is a whole file to copy.
+To start from a file that already works, run `.venv/bin/plotarmor init`. It writes `plotarmor_agent.py`, with a made-up agent and two tools, and says how to put your own in, part by part. It never replaces a file, and it needs your own yes before it calls your tools.
+
+Or take the file in which you wrap your tools with `armor.tool`, as in the [quickstart](quickstart.md), and add this at its end. [examples/own_agent/studio.py](../examples/own_agent/studio.py) is another whole file.
 
 ```python
 armor.assessment(

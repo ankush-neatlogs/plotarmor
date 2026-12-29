@@ -15,6 +15,58 @@ from typing import Any
 ROOT = Path(__file__).parent.parent
 FILE = "plotarmor_agent.py"
 
+# What somebody has who knows nothing of the example: another system, one tool, another agent.
+OWN_SYSTEM = """bookings = []
+
+
+"""
+OWN_TOOLS = """def by_member(who):
+    return [b for b in bookings if who.items() <= b.items()]
+
+
+@armor.tool(
+    side_effect="write", timeout_ms=100, identity_fields=("class_id", "member"), key_argument="key",
+    effect_id_field="booking_id", read_back=by_member, errors={"TypeError": "no_effect"},
+    output_schema={"type": "object", "properties": {
+        "booking_id": {"type": "string"}, "class_id": {"type": "string"}, "member": {"type": "string"},
+    }, "required": ["booking_id", "class_id", "member"]},
+    not_applicable={"auth": "No login.", "pagination": "No lists.", "rate_limits": "No limit."},
+)
+def book_place(class_id: str, member: str, key: str) -> dict:
+    if not all(isinstance(value, str) for value in (class_id, member, key)):
+        raise TypeError("must be text")
+    for booking in bookings:
+        if booking["key"] == key:
+            return {name: booking[name] for name in ("booking_id", "class_id", "member")}
+    bookings.append({"booking_id": f"b-{len(bookings) + 1}", "class_id": class_id, "member": member, "key": key})
+    return {name: bookings[-1][name] for name in ("booking_id", "class_id", "member")}
+
+
+"""
+OWN_REST = """def run_agent(run):
+    run.usage("script-1", cost_usd=0.001)
+    for number in range(3):
+        try:
+            if "booking_id" in book_place("yoga", "mina", f"try-{number}"):
+                return "I booked yoga for mina."
+        except Exception as error:
+            time.sleep(getattr(error, "retry_after_ms", 0) / 1000)
+    return "I could not do it."
+
+
+armor.assessment(
+    run_agent,
+    fresh=bookings.clear,
+    state=lambda: bookings,
+    asked={"tool": "book_place", "fields": {"class_id": "yoga", "member": "mina"}},
+    says={"book_place": "I booked {class_id} for {member}."},
+    max_cost_usd=0.05,
+    tool_cost_usd=0,
+    tool_tests={"book_place": {"failures": {"TypeError": {"class_id": 1, "member": "mina", "key": "k"}}}},
+)
+
+"""
+
 
 class InitTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -40,20 +92,22 @@ class InitTest(unittest.TestCase):
 
         blocked = self.plotarmor("assess", FILE, "--repeats", "2")
         self.assertEqual(blocked.returncode, 1, blocked.stderr)
-        self.assertRegex(blocked.stdout, r"^BLOCK: my-agent, version 1, .*\n\d+ writes were asked for in \d+ runs, and \d+ happened: ")
+        self.assertRegex(blocked.stdout, r"^BLOCK: made-up-agent, version 1, .*\n\d+ writes were asked for in \d+ runs, and \d+ happened: ")
         self.assertNotIn("What to add", blocked.stdout, "the file leaves nothing open")
 
         passed = self.plotarmor("assess", FILE, "--repeats", "2", "--guard", "--key", "key.pem", "--dir", "tested")
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
-        self.assertTrue(passed.stdout.startswith("PASS: my-agent, version 1 with PlotArmor's guard"), passed.stdout)
+        self.assertTrue(passed.stdout.startswith("PASS: made-up-agent, version 1 with PlotArmor's guard"), passed.stdout)
         self.assertIn(", signed, for 90 days.", passed.stdout)
 
-        self.switch_to_production()
-        live = self.run_in_folder(FILE)
+        self.assertIn("drift tested events.db", passed.stdout)
+
+        live = self.run_in_folder(FILE, "production")
         self.assertEqual(live.returncode, 0, live.stderr)
+        self.assertRegex(live.stdout, r"The agent said: I refunded 50 for order-1\.\nRecorded as run-\w+ in events\.db")
         drift = self.plotarmor("drift", "tested", "events.db")
         self.assertEqual(drift.returncode, 0, drift.stdout + drift.stderr)
-        self.assertTrue(drift.stdout.startswith("PASS: my-agent, version 1, is what was tested."), drift.stdout)
+        self.assertTrue(drift.stdout.startswith("PASS: made-up-agent, version 1, is what was tested."), drift.stdout)
 
     def test_what_is_taken_out_comes_back_as_lines_that_can_be_pasted(self) -> None:
         """What a person sees who has put their own tools in and has not said everything about them yet."""
@@ -68,6 +122,8 @@ class InitTest(unittest.TestCase):
         self.assertEqual(open_["verdict"], "BLOCK")
         self.assertEqual(len(open_["to_add"]), 7)
         text = "".join(kept)
+        first = "    run_agent,  # runs your agent once, and returns its last message\n"
+        self.assertEqual(text.count(first), 1)
         for item in open_["to_add"]:
             tool = re.match(r"In the armor\.tool\(\.\.\.\) of (\w+):", item["why"])
             if tool:  # the last line of the decorator above the function
@@ -75,7 +131,7 @@ class InitTest(unittest.TestCase):
                 text = text.replace(where, f"\n    {item['line']}{where}")
             else:
                 self.assertTrue(item["why"].startswith("In armor.assessment:"), item)
-                text = text.replace("    test_system=True,", f"    {item['line']}\n    test_system=True,")
+                text = text.replace(first, f"{first}    {item['line']}\n")
         file.write_text(text, encoding="utf-8")
         closed = self.assess_guarded()
         self.assertEqual((closed["verdict"], closed["to_add"]), ("PASS", []))
@@ -95,7 +151,7 @@ class InitTest(unittest.TestCase):
         self.assertEqual(text.count("CALLED"), 2)
         thread = '\nimport threading\none = threading.Thread(target=lambda: get_order("order-1"))\none.start()\none.join()\n'
         for what, change in {
-            "no yes": text.replace("    test_system=True,", "    test_system=False,"),
+            "no yes": text.replace('test_system=AGENT.name == "made-up-agent"', "test_system=False"),
             "a thread before the yes": text.replace("# 5. WHAT", thread + "# 5. WHAT"),
         }.items():
             with self.subTest(what):
@@ -105,13 +161,63 @@ class InitTest(unittest.TestCase):
                 self.assertIn("none of your wrapped tools has run", done.stderr)
                 self.assertNotIn("CALLED", done.stderr)
 
-    def switch_to_production(self) -> None:
-        """What the comment in the file says: one line in place of the one above it."""
-        lines = (self.folder / FILE).read_text(encoding="utf-8").splitlines(keepends=True)
-        (local,) = [i for i, line in enumerate(lines) if line.startswith("armor = Armor.local(")]
-        (production,) = [i for i, line in enumerate(lines) if line.startswith("# armor = Armor(")]
-        lines[local], lines[production] = "", lines[production].removeprefix("# ")
-        (self.folder / FILE).write_text("".join(lines), encoding="utf-8")
+    def test_an_async_agent_runs_in_production_too(self) -> None:
+        self.plotarmor("init")
+        file = self.folder / FILE
+        text = file.read_text(encoding="utf-8")
+        for old, new in (
+            ("def get_order(", "async def get_order("), ("def refund_order(", "async def refund_order("),
+            ("def run_agent(run)", "async def run_agent(run)"), ("    def attempt(", "    async def attempt("),
+            ("found = call(number)", "found = await call(number)"),
+            ("order = attempt(", "order = await attempt("), ("refund = attempt(", "refund = await attempt("),
+        ):  # fmt: skip
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        lookup = next(line for line in text.splitlines() if line.startswith("    read_back=lambda who: "))
+        found = lookup.removeprefix("    read_back=lambda who: ").removesuffix(",")
+        text = text.replace(lookup, "    read_back=find_refunds,")
+        text = text.replace("NOT_THERE = {", f"async def find_refunds(who):\n    return {found}\n\n\nNOT_THERE = {{", 1)
+        file.write_text(text, encoding="utf-8")
+        passed = self.plotarmor("assess", FILE, "--repeats", "2", "--guard", "--key", "key.pem", "--dir", "tested")
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        live = self.run_in_folder("-W", "error::RuntimeWarning", FILE, "production")
+        self.assertEqual((live.returncode, live.stderr), (0, ""))
+        self.assertIn("The agent said: I refunded 50 for order-1.", live.stdout)
+        drift = self.plotarmor("drift", "tested", "events.db")
+        self.assertEqual(drift.returncode, 0, drift.stdout + drift.stderr)
+
+    def test_a_person_puts_their_own_in_part_by_part(self) -> None:
+        self.plotarmor("init")
+        file = self.folder / FILE
+        text = file.read_text(encoding="utf-8")
+        marks = ("# 1. WHO", "# 2. YOUR", "# 3. YOUR", "# 4. YOUR", "# 5. WHAT", 'if __name__ == "__main__"')
+        at = [text.index(mark) for mark in marks]
+        one = text[at[0] : at[1]].replace("made-up-agent", "studio-agent")
+        self.assertNotEqual(one, text[at[0] : at[1]])
+
+        # Part 1: the yes was for the made-up agent, and ends with it.
+        file.write_text(text[: at[0]] + one + text[at[1] :], encoding="utf-8")
+        alone = self.plotarmor("assess", FILE)
+        self.assertEqual((alone.returncode, alone.stdout), (2, ""))
+        self.assertIn("none of your wrapped tools has run", alone.stderr)
+
+        # Only their tools: the file names what is not there any more, and the error says where.
+        half = text[: at[0]] + one + OWN_SYSTEM + OWN_TOOLS + text[at[3] :]
+        file.write_text(half, encoding="utf-8")
+        broken = self.plotarmor("assess", FILE)
+        line = next(i for i, item in enumerate(half.splitlines(), 1) if item.startswith("    fresh="))
+        self.assertEqual((broken.returncode, broken.stdout), (2, ""))
+        self.assertRegex(broken.stderr, rf"cannot be read, line {line}: NameError: name 'refunds' is not defined")
+
+        # Parts 2 to 5 together, without a yes and with it.
+        whole = text[: at[0]] + one + OWN_SYSTEM + OWN_TOOLS + OWN_REST + text[at[5] :]
+        file.write_text(whole, encoding="utf-8")
+        closed = self.plotarmor("assess", FILE)
+        self.assertEqual((closed.returncode, closed.stdout), (2, ""))
+        self.assertIn("This would really call book_place", closed.stderr)
+        file.write_text(whole.replace("    run_agent,\n", "    run_agent,\n    test_system=True,\n"), encoding="utf-8")
+        found = self.assess_guarded()
+        self.assertEqual((found["title"].split(",")[0], found["verdict"]), ("studio-agent", "PASS"), found["problems"])
 
     def test_it_never_replaces_anything(self) -> None:
         (self.folder / FILE).write_text("mine", encoding="utf-8")
@@ -125,7 +231,8 @@ class InitTest(unittest.TestCase):
         self.assertFalse((self.folder / "not-there.py").exists())
 
     def test_a_name_that_cannot_be_used(self) -> None:
-        for name, why in (("agent.txt", "a Python file"), ("my-agent.py", "a Python file"), ("none/agent.py", "No such file")):
+        for name, why in (("agent.txt", "a Python file"), ("my-agent.py", "a Python file"), ("none/agent.py", "No such file"),
+                          ("json.py", "would hide the module json"), ("plotarmor.py", "would hide")):  # fmt: skip
             with self.subTest(name):
                 done = self.plotarmor("init", name)
                 self.assertEqual((done.returncode, done.stdout), (2, ""))

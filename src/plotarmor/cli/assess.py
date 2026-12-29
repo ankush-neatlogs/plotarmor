@@ -409,6 +409,11 @@ def next_step(done: Done) -> str | None:
             f"One call to {tools} was delivered twice on its way. Only the tool can stop that: let it take an "
             "idempotency key."
         )
+    if done.assessment.verdict is Verdict.PASS and done.signed:
+        return (
+            f'In production, record with Armor(..., project="{PROJECT}", events="events.db"). Then '
+            f"`{command()} drift {done.directory} events.db` says if what runs is what was tested."
+        )
     return None
 
 
