@@ -61,6 +61,8 @@ class EventSender:
         self._local.append(event)
         run = (event.org_id, event.project_id, event.run_id)
         with self._lock:
+            if self._closing:
+                return
             if isinstance(event.body, RunEnded):
                 self._ended.add(run)
                 if event.body.lost_events:
@@ -124,6 +126,8 @@ class EventSender:
 
     def _note(self, run: Run) -> None:
         with self._lock:
+            if self._closing:
+                return
             if self._pid != os.getpid():  # the first event, or the first one after a fork
                 self._pid, self._busy = os.getpid(), False
                 threading.Thread(target=self._work, name="plotarmor-events", daemon=True).start()

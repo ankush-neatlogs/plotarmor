@@ -21,6 +21,7 @@ from plotarmor.interfaces import Conflict, WriteRefused
 from plotarmor.runtime import Armor
 from plotarmor.schema import ActionState
 from tests.action_store import NOW, MemoryActionStore, action, attempt
+from tests.certificate_support import good_run
 from tests.runtime_support import MemoryEvents
 
 KEY = "pa_a-key-for-the-tests"
@@ -289,6 +290,36 @@ class EventSenderTest(ClientCase):
 
     def sent(self, run_id: str) -> list[Any]:
         return [event for _, event in sorted(self.service.events.get(run_id, {}).items())]
+
+    def test_close_wins_a_racing_append_without_sending_after_close(self) -> None:
+        class GatedEvents(MemoryEvents):
+            def __init__(self) -> None:
+                super().__init__()
+                self.entered, self.release = threading.Event(), threading.Event()
+                self.gate = True
+
+            def append(self, event: Any) -> None:
+                if self.gate:
+                    self.gate = False
+                    self.entered.set()
+                    if not self.release.wait(10):
+                        raise TimeoutError("the test did not release the local event store")
+                super().append(event)
+
+        local = GatedEvents()
+        sender = EventSender(local, self.client(), every=0.01)
+        racing = threading.Thread(target=lambda: sender.append(good_run()[0]))
+        racing.start()
+        self.assertTrue(local.entered.wait(10))
+        closed: list[bool] = []
+        closing = threading.Thread(target=lambda: closed.append(sender.close(10)))
+        closing.start()
+        closing.join(10)
+        self.assertEqual(closed, [True])
+        local.release.set()
+        racing.join(10)
+        self.assertFalse(racing.is_alive())
+        self.assertEqual(self.service.requests, [])
 
     def test_the_events_of_a_run_arrive_in_order_and_the_agent_reads_its_own_as_before(self) -> None:
         sender = self.sender()
