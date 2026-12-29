@@ -178,7 +178,17 @@ class RunPolicyTest(RuntimeCase):
                 lookup("order-1")
         self.assertIn("Give PlotArmor the cost", str(caught.exception))
 
-    def test_subagent_shares_all_run_limits(self) -> None:
+    def test_subagent_shares_request_count(self) -> None:
+        armor, refund, _ = self.tools(requests_complete=True)
+        with armor.run(requests=[{"tool": "refund", "fields": {}, "count": 1}]) as root:
+            refund("order-1", 20)
+            handoff = root.delegate("helper")
+            with armor.run(handoff=handoff):
+                with self.assertRaises(WriteRefused) as caught:
+                    refund("order-2", 20)
+        self.assertEqual(caught.exception.code, Decision.REFUSE_NOT_REQUESTED.value)
+        self.assertEqual(self.writes, [("order-1", 20)])
+
         armor, _, lookup = self.tools(max_calls=1, max_seconds=0.01, max_cost_usd=0.01)
         with armor.run() as root:
             root.usage("model", cost_usd=0.02)
