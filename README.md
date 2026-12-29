@@ -113,7 +113,7 @@ Then let PlotArmor try every way to break it, as it did with the built-in agent.
 .venv/bin/plotarmor assess examples/own_agent/studio.py --serve
 ```
 
-It really calls your tools, dozens of times and with wrong input, so nothing runs before you say in the file that they lead to a test system. [The example has 45 lines](examples/own_agent/studio.py).
+It really calls your tools, dozens of times and with wrong input, so nothing runs before you say in the file that they lead to a test system. [The example has 45 lines](examples/own_agent/studio.py), and its answer is BLOCK: three places in the class are booked twice. The page says why, and **What to add** has the lines for the file that close what is still open.
 
 **[The quickstart](docs/quickstart.md)** does this step by step in about 15 minutes, and your first own tool takes about 25 more. [Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, and what is not covered. LangGraph, OpenAI Agents and Anthropic have [adapters](docs/frameworks.md).
 
