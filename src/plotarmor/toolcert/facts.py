@@ -8,7 +8,7 @@ from datetime import datetime
 from itertools import takewhile
 from typing import Any
 
-from plotarmor.contract import ContractError, Effect, canonical_json
+from plotarmor.contract import ContractError, Effect
 from plotarmor.schema import (
     EffectsBefore,
     EffectsRead,
@@ -28,7 +28,7 @@ from plotarmor.schema import (
     ToolResult,
     sha256_of,
 )
-from plotarmor.toolcert.plan import Probe
+from plotarmor.toolcert.plan import Probe, same_json
 from plotarmor.toolcert.probes import NOTE, new, probe_request
 
 Evidence = tuple[EvidenceRef, ...]
@@ -140,9 +140,8 @@ class Step:
             if not result or not isinstance(result.value, dict):
                 return False
             cursor = result.value.get(paging.next_cursor_field)
-            if cursor in (None, "") or canonical_json(call.made.arguments.value) != canonical_json(
-                {**listing, paging.cursor_argument: cursor}
-            ):
+            expected = {**listing, paging.cursor_argument: cursor}
+            if cursor in (None, "") or not same_json(call.made.arguments.value, expected):
                 return False
         return True
 
@@ -198,7 +197,7 @@ class Step:
         between = {item["record"]: item.get("after") for item in intervening.changed or ()}
         return bool(self.changed) and not self.new and all(
             item.get("before") is not None
-            and item["before"] == between.get(item["record"])
+            and same_json(item["before"], between.get(item["record"]))
             and newer(original.get(item["record"]), item.get("after"))
             for item in self.changed or ()
         )
@@ -208,7 +207,7 @@ def newer(before: Any, after: Any) -> bool:
     """Both are records, and they differ only in times."""
     if not isinstance(before, dict) or not isinstance(after, dict) or before.keys() != after.keys():
         return False
-    return all(is_time(before[k], k) and is_time(after[k], k) for k in before if before[k] != after[k])
+    return all(is_time(before[k], k) and is_time(after[k], k) for k in before if not same_json(before[k], after[k]))
 
 
 def is_time(value: Any, name: str = "") -> bool:
@@ -300,7 +299,7 @@ class Facts:
         if self.tool.idempotency is Idempotency.KEY:
             waits = [s.facts.get("wait_ms") for s in self.of(Probe.AGAIN_LATER)]
             expected = [None, planned["key_lasts_ms"]] if planned.get("key_lasts_ms") else [None]
-            if waits != expected:
+            if not same_json(waits, expected):
                 return "The record lacks the old-key test."
         if not self.steps or self.steps[0].note.seq != 3:
             return "The record lacks the start of the test."
@@ -318,7 +317,7 @@ class Facts:
         }
         last = takewhile(lambda s: s.probe == Probe.LATE, reversed(self.steps))
         final = [(s.facts["identity_number"], s.facts["identity"]) for s in last]
-        if final[::-1] != (list(identities.items()) or [(None, None)]):
+        if not same_json(final[::-1], list(identities.items()) or [(None, None)]):
             return "The record lacks the final state of the test."
         return ""
 
@@ -329,7 +328,7 @@ class Facts:
         if previous.probe != Probe.INVALID or previous.facts["field"] != self.tool.key_argument:
             return False
         expected = {**previous.request(), "probe": Probe.ODD_KEY, "about": f"{previous.about}, sent again"}
-        return previous.calls[0].ok and canonical_json(expected) == canonical_json(self.steps[index].request())
+        return previous.calls[0].ok and same_json(expected, self.steps[index].request())
 
     def _note(self, event: Event, note: dict[str, Any]) -> None:
         if "format" in note:

@@ -8,10 +8,16 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from plotarmor.contract import canonical_json
 from plotarmor.schema import Idempotency, ToolDef
 from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import mismatches
 from plotarmor.toolcert.setup import ToolTest
+
+
+def same_json(left: Any, right: Any) -> bool:
+    """JSON distinguishes booleans from numbers, but treats 1 and 1.0 as the same number."""
+    return canonical_json(left) == canonical_json(right)
 
 
 class Probe(StrEnum):
@@ -153,7 +159,7 @@ def _writes(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
     again = "the same call again" + (", with the same key" if keyed else "")
     repeats = 0 if keyed or natural else 1
     yield Planned(Probe.REPEAT, again, (first,), repeats, facts={"loose_key": loose})
-    elsewhere = [e for e in others if _identity(tool, e) != _identity(tool, base)]
+    elsewhere = [e for e in others if not same_json(_identity(tool, e), _identity(tool, base))]
     twice = (elsewhere[0] if elsewhere else base) if keyed or natural else None
     pair = [] if twice is None else [_keyed(tool, twice)] * 2
     mine = {"example": bool(elsewhere)}  # the owner said that it works. A second refund of one order may not
@@ -163,7 +169,7 @@ def _writes(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
         yield parallel
         yield Planned(Probe.AGAIN_LATER, "the first call again, after one about another thing", (first,))
     changed = _other_content(tool, first, others) if keyed or natural else None
-    if changed is not None and not (natural and changed in others):
+    if changed is not None and not (natural and any(same_json(changed, e) for e in others)):
         about = "the same key with other content" if keyed else "the same thing with other content"
         yield Planned(Probe.OTHER_CONTENT, about, (changed,), 0 if keyed else 1)
     if keyed:
@@ -207,7 +213,7 @@ def _edges(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
             values = [value + 1]
         for other in values:
             arguments = {**base, name: other}
-            if all(example.get(name) != other for example in examples) and not mismatches(schema, arguments):
+            if not any(same_json(example.get(name), other) for example in examples) and not mismatches(schema, arguments):
                 about = f"a call with {name} {_show(other)}"
                 facts = {"field": name}
                 yield Planned(Probe.EDGE, about, (_keyed(tool, arguments),), 1 if tool.writes else 0, facts=facts)
@@ -221,7 +227,7 @@ def _reads(tool: ToolDef, examples: list[dict[str, Any]]) -> Iterator[Planned]:
     yield Planned(Probe.FIRST, "the example call", (examples[0],))
     required = set(tool.input_schema.get("required", ()))
     minimal = {name: value for name, value in examples[0].items() if name in required}
-    if minimal != examples[0]:
+    if minimal.keys() != examples[0].keys():
         yield Planned(Probe.MINIMAL, "a call with only the required fields", (minimal,))
     for i, example in enumerate(examples[1:], 2):
         yield Planned(Probe.EXAMPLE, f"example {i}", (example,))
@@ -286,8 +292,8 @@ def _other_content(
 ) -> dict[str, Any] | None:
     """The same thing and key, with something else to say about it."""
     for example in others:
-        same = _identity(tool, example) == _identity(tool, first)
-        if same and any(example.get(name) != first.get(name) for name in tool.content_fields):
+        same = same_json(_identity(tool, example), _identity(tool, first))
+        if same and any(not same_json(example.get(name), first.get(name)) for name in tool.content_fields):
             key = {tool.key_argument: first[tool.key_argument]} if tool.key_argument else {}
             return {**example, **key}
     rules = tool.input_schema.get("properties", {})
@@ -300,7 +306,7 @@ def _other_content(
         allowed = rule.get("enum", ()) if isinstance(rule, dict) else ()
         for value in (*allowed, *_others(first[name])):
             changed = {**first, name: value}
-            if value != first[name] and not mismatches(tool.input_schema, changed):
+            if not same_json(value, first[name]) and not mismatches(tool.input_schema, changed):
                 return changed
     return None
 

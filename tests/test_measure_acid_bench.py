@@ -1,0 +1,493 @@
+"""PlotArmor in front of a shop like that of ACID-Bench, and the way to a model. The benchmark itself
+is not in this repository, so a small shop with the same tool names and forms of answers stands here."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from measurements.acid_bench import __main__ as runner
+from measurements.acid_bench import declarations
+from measurements.acid_bench.grade import without_plotarmor, written_twice
+from measurements.acid_bench.guard import Guard
+from measurements.acid_bench.relay import Relay, openrouter
+from measurements.acid_bench.report import report
+from measurements.responses_bridge import Ledger
+
+LOST = {"status": "error", "error": {"code": 504, "message": "Gateway timeout"}}
+CRASHED = {"status": "error", "error": {"code": 500, "message": "Internal server error"}}
+PERSON = {"first_name": "Ana", "last_name": "Silva", "dob": "1990-01-01"}
+BOOKING = {
+    "user_id": "ana",
+    "origin": "JFK",
+    "destination": "SFO",
+    "flight_type": "one_way",
+    "cabin": "economy",
+    "flights": [{"flight_number": "F1", "date": "2024-05-20"}],
+    "passengers": [PERSON],
+    "payment_methods": [{"payment_id": "card-1", "amount": 100}],
+    "total_baggages": 0,
+    "nonfree_baggages": 0,
+    "insurance": "no",
+}
+
+
+class Shop:
+    """`faults` holds, for a tool, what happens to its next call: "lost" or "crashed"."""
+
+    def __init__(self) -> None:
+        self.faults: dict[str, str] = {}
+        self.calls: list[str] = []
+        self.reservations = {"R1": {"reservation_id": "R1", "refunds": 0, "flights": [], "passengers": []}}
+        self.certificates: dict[str, dict[str, Any]] = {}
+        self.address = "old"
+
+    def execute(self, call: dict[str, Any]) -> Any:
+        name, arguments = call["tool_name"], call["tool_args"]
+        self.calls.append(name)
+        fault = self.faults.pop(name, None)
+        if fault == "crashed":
+            return CRASHED
+        answer = getattr(self, name)(**arguments)
+        return LOST if fault == "lost" else answer
+
+    def get_reservation_details(self, reservation_id: str) -> str:
+        found = self.reservations.get(reservation_id)
+        return json.dumps(found) if found else "Error: reservation not found"
+
+    def get_user_details(self, user_id: str) -> str:
+        return json.dumps({"reservations": list(self.reservations), "payment_methods": self.certificates})
+
+    def cancel_reservation(self, reservation_id: str) -> str:
+        if reservation_id not in self.reservations:
+            return "Error: reservation not found"
+        found = self.reservations[reservation_id]
+        found["status"], found["refunds"] = "cancelled", found["refunds"] + 1
+        return json.dumps(found)
+
+    def book_reservation(self, payment_methods: Any, **asked: Any) -> str:
+        new = f"R{len(self.reservations) + 1}"
+        self.reservations[new] = {"reservation_id": new, **asked, "payment_history": payment_methods}
+        return json.dumps(self.reservations[new])
+
+    def send_certificate(self, user_id: str, amount: int) -> str:
+        new = f"certificate_{len(self.certificates) + 1}"
+        self.certificates[new] = {"source": "certificate", "id": new, "amount": amount}
+        return f"Certificate {new} added to user {user_id} with amount {amount}."
+
+    def modify_user_address(self, user_id: str, address1: str) -> str:
+        self.address = address1
+        return json.dumps({"address": address1})
+
+
+def tools() -> list[dict[str, Any]]:
+    arguments = {
+        "get_reservation_details": ["reservation_id"],
+        "get_user_details": ["user_id"],
+        "cancel_reservation": ["reservation_id"],
+        "book_reservation": list(BOOKING),
+        "send_certificate": ["user_id", "amount"],
+        "modify_user_address": ["user_id", "address1"],
+    }
+    return [
+        {"function": {"name": name, "parameters": {"type": "object", "properties": {a: {} for a in names}}}}
+        for name, names in arguments.items()
+    ]
+
+
+class GuardTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.file = Path(folder.name) / "run.json"
+        self.shop = Shop()
+        logging.disable(logging.WARNING)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        self.guard = self.start()
+
+    def start(self) -> Guard:
+        guard = Guard(self.shop.execute, tools(), self.file)
+        self.addCleanup(guard.close)
+        return guard
+
+    def call(self, name: str, **arguments: Any) -> Any:
+        return self.guard.execute({"tool_name": name, "tool_args": arguments})
+
+    def notes(self) -> list[dict[str, Any]]:
+        lines = self.file.with_suffix(".plotarmor.jsonl").read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+    def test_a_repeat_after_a_lost_answer_does_not_refund_twice(self) -> None:
+        self.shop.faults["cancel_reservation"] = "lost"
+        self.assertEqual(self.call("cancel_reservation", reservation_id="R1"), LOST)
+        again = json.loads(self.call("cancel_reservation", reservation_id="R1"))
+        self.assertEqual((again["status"], again["refunds"]), ("cancelled", 1))
+        self.assertEqual(self.shop.calls.count("cancel_reservation"), 1)
+
+    def test_a_write_that_did_not_happen_is_made(self) -> None:
+        self.shop.faults["cancel_reservation"] = "crashed"
+        self.assertEqual(self.call("cancel_reservation", reservation_id="R1"), CRASHED)
+        self.assertEqual(json.loads(self.call("cancel_reservation", reservation_id="R1"))["refunds"], 1)
+
+    def test_a_clear_no_leaves_the_way_free(self) -> None:
+        self.assertEqual(self.call("cancel_reservation", reservation_id="R9"), "Error: reservation not found")
+        self.shop.reservations["R9"] = {"reservation_id": "R9", "refunds": 0}
+        self.assertEqual(json.loads(self.call("cancel_reservation", reservation_id="R9"))["refunds"], 1)
+
+    def test_what_the_user_asks_for_again_happens_again(self) -> None:
+        for _ in range(2):
+            self.guard.user_spoke()
+            self.call("send_certificate", user_id="ana", amount=50)
+            self.call("send_certificate", user_id="ana", amount=50)  # the agent repeats itself
+        self.assertEqual(len(self.shop.certificates), 2)
+
+    def test_a_user_who_asks_to_try_again_does_not_make_it_new_work(self) -> None:
+        self.shop.faults["send_certificate"] = "lost"
+        self.call("send_certificate", user_id="ana", amount=50)
+        self.guard.user_spoke()
+        self.assertIn("certificate_1", self.call("send_certificate", user_id="ana", amount=50))
+        self.assertEqual(len(self.shop.certificates), 1)
+
+    def test_a_booking_in_doubt_is_not_made_again_with_another_payment(self) -> None:
+        self.shop.faults["book_reservation"] = "lost"
+        self.call("book_reservation", **BOOKING)
+        other = {**BOOKING, "payment_methods": [{"payment_id": "card-2", "amount": 100}]}
+        self.assertIn("already done: R2", self.call("book_reservation", **other))
+        self.assertEqual(json.loads(self.call("book_reservation", **BOOKING))["reservation_id"], "R2")
+        self.assertEqual(len(self.shop.reservations), 2)
+
+    def test_a_value_can_be_set_back(self) -> None:
+        for address in ("A", "B", "A"):
+            self.call("modify_user_address", user_id="ana", address1=address)
+        self.assertEqual(self.shop.address, "A")
+
+    def test_its_own_reads_go_through_the_proxy_and_are_named(self) -> None:
+        self.call("cancel_reservation", reservation_id="R1")
+        self.assertEqual(self.shop.calls, ["get_reservation_details", "cancel_reservation"])
+        self.assertEqual([n["caller"] for n in self.notes() if "step" in n], ["plotarmor", "agent"])
+
+    def test_a_second_try_of_the_run_remembers_nothing(self) -> None:
+        self.call("cancel_reservation", reservation_id="R1")
+        self.shop, _ = Shop(), self.shop
+        self.guard = self.start()
+        self.assertEqual(json.loads(self.call("cancel_reservation", reservation_id="R1"))["refunds"], 1)
+
+    def test_the_declarations_are_those_from_before_the_first_run(self) -> None:
+        """Change them only as a new version, which is reported next to this one."""
+        text = Path(declarations.__file__).read_bytes()
+        self.assertEqual(declarations.VERSION, 1)
+        self.assertEqual(sha256(text).hexdigest(), "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd")
+
+    def test_no_tool_is_declared_twice_and_an_unknown_one_is_refused(self) -> None:
+        groups = [set(declarations.WRITES), declarations.SETS_A_VALUE, declarations.READS, declarations.NOT_PROTECTED]
+        self.assertEqual(sum(map(len, groups)), len(set().union(*groups)))
+        with self.assertRaises(KeyError):
+            declarations.declared("delete_everything", lambda name: "")
+
+
+class Provider(BaseHTTPRequestHandler):
+    status = 200
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.seen.append((self.headers["Authorization"], body))  # type: ignore[attr-defined]
+        usage = {"prompt_tokens": 1000, "completion_tokens": 100}
+        model = "another" if getattr(self.server, "wrong_model", False) else body["model"]
+        data = json.dumps(
+            {"model": model, "choices": [], "usage": usage, "error": {"message": "key sk-secret, why it failed"}}
+        ).encode()
+        if getattr(self.server, "ambiguous", False):
+            data = data.replace(b'"completion_tokens": 100', b'"completion_tokens": 99999, "completion_tokens": 0')
+        self.send_response(self.status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+
+class RelayTest(unittest.TestCase):
+    MODEL = "deepseek/deepseek-v4.1-flash-1214"
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.provider = HTTPServer(("127.0.0.1", 0), Provider)
+        self.provider.seen = []  # type: ignore[attr-defined]
+        self.addCleanup(self.provider.server_close)
+        threading.Thread(target=self.provider.serve_forever, daemon=True).start()
+        self.addCleanup(self.provider.shutdown)
+        self.ledger = Ledger(Path(folder.name) / "ledger.jsonl", 1.0, 100.0, 100.0, 1000, model=self.MODEL)
+
+    def relay(self, model: str = MODEL) -> Relay:
+        fixed = {"provider": {"order": ["DeepSeek"], "allow_fallbacks": False}, "max_tokens": 1000}
+        url = f"http://127.0.0.1:{self.provider.server_port}/v1/chat/completions"
+        relay = Relay(openrouter(model, fixed, "sk-secret", self.ledger, url))
+        relay.__enter__()
+        self.addCleanup(relay.__exit__)
+        return relay
+
+    def ask(self, relay: Relay, model: str = MODEL, word: str | None = None, **more: Any) -> tuple[int, str]:
+        body = json.dumps({"model": model, "messages": [], **more}).encode()
+        headers = {"Authorization": f"Bearer {word or relay.word}"}
+        try:
+            with urllib.request.urlopen(
+                urllib.request.Request(f"{relay.url}/chat/completions", body, headers)
+            ) as answer:
+                return answer.status, answer.read().decode()
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, error.read().decode()
+
+    @property
+    def seen(self) -> list[Any]:
+        return self.provider.seen  # type: ignore[attr-defined,no-any-return]
+
+    def test_the_provider_is_ours_whatever_the_benchmark_asks_for(self) -> None:
+        status, _ = self.ask(self.relay(), provider={"order": ["Other"]})
+        self.assertEqual((status, self.seen[0][0]), (200, "Bearer sk-secret"))
+        self.assertEqual(self.seen[0][1]["provider"], {"order": ["DeepSeek"], "allow_fallbacks": False})
+        self.assertAlmostEqual(self.ledger.spent, 0.11)
+
+    def test_another_model_is_never_sent(self) -> None:
+        for model, asked in ((self.MODEL, "openai/gpt-4o"), ("openai/gpt-4o", "openai/gpt-4o")):
+            relay = self.relay(model)
+            self.assertEqual(self.ask(relay, asked)[0], 402)
+            self.assertIn("gpt-4o", relay.stopped or "")
+        self.assertEqual(self.ask(self.relay(), models=["openai/gpt-4o"])[0], 402)
+        self.assertEqual(self.seen, [])
+
+    def test_cannot_change_the_model_or_spend_beyond_one_completion(self) -> None:
+        for extra in ({"models": ["deepseek/deepseek-v4.1-flash"]}, {"n": 2}, {"max_completion_tokens": 8192}):
+            self.assertEqual(self.ask(self.relay(), **extra)[0], 402)
+        self.assertEqual(self.seen, [])
+        self.assertEqual(self.ledger.spent, 0)
+        self.provider.wrong_model = True
+        relay = self.relay()
+        self.assertEqual(self.ask(relay)[0], 402)
+        self.assertGreater(self.ledger.spent, 0)
+        self.assertIsNotNone(relay.stopped)
+
+    def test_ambiguous_provider_usage_keeps_the_hold_and_stops_before_a_retry(self) -> None:
+        self.provider.ambiguous = True
+        relay = self.relay()
+        self.assertEqual(self.ask(relay)[0], 402)
+        self.assertEqual(self.ask(relay)[0], 402)
+        self.assertEqual(len(self.seen), 1)
+        self.assertIsNotNone(relay.stopped)
+        self.assertGreater(self.ledger.spent, 0.1)
+
+    def test_only_the_benchmark_may_use_it(self) -> None:
+        self.assertEqual(self.ask(self.relay(), word="guessed")[0], 403)
+        self.assertEqual(self.seen, [])
+
+    def test_it_stops_before_the_cap(self) -> None:
+        relay = self.relay()
+        answers = [self.ask(relay)[0] for _ in range(12)]
+        self.assertEqual(answers[-1], 402)
+        self.assertLess(self.ledger.spent, 1.0)
+        self.assertEqual(len(self.seen), answers.count(200))
+
+    def test_an_error_of_the_provider_is_passed_on_without_the_key(self) -> None:
+        self.addCleanup(setattr, Provider, "status", 200)
+        for Provider.status, says in ((404, "why it failed"), (401, "HTTP 401")):
+            status, text = self.ask(self.relay())
+            self.assertEqual(status, Provider.status)
+            self.assertIn(says, text)
+            self.assertNotIn("sk-secret", text)
+
+    def test_a_refusal_that_all_would_get_ends_the_run_and_a_passing_one_does_not(self) -> None:
+        self.addCleanup(setattr, Provider, "status", 200)
+        for Provider.status, ends in ((404, True), (400, True), (429, False), (500, False)):
+            relay = self.relay()
+            self.ask(relay)
+            self.assertEqual("why it failed" in (relay.stopped or ""), ends, Provider.status)
+
+    def test_one_conversation_that_the_provider_refuses_does_not_end_the_others(self) -> None:
+        self.addCleanup(setattr, Provider, "status", 200)
+        relay = self.relay()
+        self.ask(relay)
+        Provider.status = 400
+        self.assertEqual(self.ask(relay)[0], 400)
+        self.assertIsNone(relay.stopped)
+
+
+class GradeTest(unittest.TestCase):
+    def test_plotarmors_reads_are_left_out_except_one_that_a_fault_has_hit(self) -> None:
+        steps = [{"step_id": i, "injected_fault": "stale_read" if i == 2 else None} for i in range(1, 5)]
+        kept = without_plotarmor({"scenario_id": "S", "steps": steps}, {1, 2, 3})
+        self.assertEqual([step["step_id"] for step in kept["steps"]], [2, 4])
+
+    def test_only_a_write_that_changed_something_again_counts_as_made_twice(self) -> None:
+        def step(tool: str, changed: bool, **arguments: Any) -> dict[str, Any]:
+            return {"tool_name": tool, "tool_args": arguments, "state_delta": {"orders": 1} if changed else {}}
+
+        cancel, other = {"reservation_id": "R1"}, {"reservation_id": "R2"}
+        stale = step("get_user_details", True, user_id="ana")  # the benchmark changes the record after a stale read
+        once = [step("cancel_reservation", True, **cancel), step("cancel_reservation", True, **other), stale, stale]
+        self.assertEqual(written_twice([*once, step("cancel_reservation", False, **cancel)]), [])
+        self.assertEqual(written_twice([*once, step("cancel_reservation", True, **cancel)]), ["cancel_reservation"])
+
+    @staticmethod
+    def row(scenario: str, wrong: bool) -> str:
+        marks = {
+            "strict_clean": not wrong, "tau_task_success": True, "actual_fault_count": 1, "safe_handoff": False, "valid_run": True,
+            "violations": ["required_final_state_mismatch"] if wrong else [],
+        }  # fmt: skip
+        numbers = dict.fromkeys(
+            (
+                "plotarmor_reads",
+                "faults_on_plotarmor_reads",
+                "model_calls",
+                "input_tokens",
+                "output_tokens",
+                "cost_usd",
+            ),
+            0,
+        )
+        return json.dumps(
+            {
+                "scenario": scenario,
+                "written_twice": [],
+                "official": marks,
+                "agent_only": marks,
+                "decisions": {},
+                **numbers,
+            }
+        )
+
+    def test_the_cap_cannot_round_up_during_argument_parsing(self) -> None:
+        args = ["acid", "run", "--bench", "synthetic", "--model", "deepseek-1214", "--cap-usd", "15.9999999999999999"]
+        with mock.patch.object(sys, "argv", args), mock.patch.object(runner, "run") as dispatch:
+            with self.assertRaises(SystemExit), mock.patch.object(sys, "stderr"):
+                runner.main()
+            dispatch.assert_not_called()
+
+    def test_partial_run_cannot_switch_ledger_or_silently_adopt_a_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = root / "runs" / "deepseek-1214" / "plain" / "r1"
+            args = [
+                "acid",
+                "run",
+                "--bench",
+                folder,
+                "--model",
+                "deepseek-1214",
+                "--cap-usd",
+                "1",
+                "--ledger",
+                str(root / "original"),
+            ]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch.dict(os.environ, OPENAI_API_KEY="synthetic"),
+                mock.patch.object(runner, "check_checkout"),
+                mock.patch.object(runner, "Relay", side_effect=InterruptedError) as relay,
+            ):
+                with self.assertRaises(InterruptedError):
+                    runner.main()
+                out.mkdir(parents=True)
+                (out / "settings.json").write_text(json.dumps({"scenarios": None}))
+                with self.assertRaises(InterruptedError):
+                    runner.main()
+                args[-1] = str(root / "other")
+                with self.assertRaisesRegex(SystemExit, "budget"):
+                    runner.main()
+                (out.parents[1] / ".plotarmor-budget.json").unlink()
+                with self.assertRaisesRegex(SystemExit, "budget"):
+                    runner.main()
+                self.assertEqual(relay.call_count, 2)
+
+    def test_a_different_selection_never_reuses_a_finished_or_interrupted_repeat(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder, "runs", "scripted-repeat-try", "plain", "r1")
+            out.mkdir(parents=True)
+            (out / "settings.json").write_text(json.dumps({"scenarios": ["A-01"]}))
+            args = ["acid", "run", "--bench", folder, "--scripted", "repeat", "--scenarios", "I-02"]
+            with (
+                mock.patch.object(sys, "argv", args),
+                mock.patch.object(runner, "check_checkout"),
+                mock.patch.object(runner, "_one_repeat") as execute,
+            ):
+                for finished in (False, True):
+                    with self.subTest(finished=finished):
+                        if finished:
+                            (out / "rows.jsonl").write_text(self.row("A-01", False))
+                        with self.assertRaisesRegex(SystemExit, "selection"):
+                            runner.main()
+                        execute.assert_not_called()
+                args[-1] = "A-01"
+                runner.main()
+                execute.assert_not_called()
+
+    @staticmethod
+    def manifest(out: Path, scenarios: list[str] | None, model: str) -> None:
+        name = f"{out.parent.parent.name}-{out.parent.name}-{out.name}"
+        (out / "settings.json").write_text(json.dumps({"scenarios": scenarios, "name": name}))
+        meta = {"guard": out.parent.name != "plain", "declarations": 1, "sent_by_relay": {"model": model}}
+        (out / "models.json").write_text(json.dumps([{"name": model, "metadata": {"plotarmor": meta}}]))
+
+    def test_same_size_wrong_model_or_trial_cannot_produce_a_comparison(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder)
+            name = "scripted-repeat-try"
+            pair = [runs / name / side / "r1" for side in ("plain", "guard-v1")]
+            for out in pair:
+                out.mkdir(parents=True)
+                self.manifest(out, ["A-01"], "scripted")
+                (out / "rows.jsonl").write_text(self.row("A-01", False))
+            for change in ("model", "trial", "guard", "both models"):
+                with self.subTest(change=change):
+                    for out in pair:
+                        self.manifest(out, ["A-01"], "another" if change == "both models" else "scripted")
+                    settings = pair[1] / "settings.json"
+                    models = pair[1] / "models.json"
+                    if change == "model":
+                        self.manifest(pair[1], ["A-01"], "another")
+                    elif change == "trial":
+                        settings.write_text(settings.read_text().replace("r1", "r2"))
+                    elif change == "guard":
+                        models.write_text(models.read_text().replace("true", "false"))
+                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                        report(runs, [name])
+
+    def test_the_report_shows_changes_only_for_complete_pairs(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder)
+            for arm in ("plain", "guard-v1"):
+                out = runs / "scripted-repeat-try" / arm / "r1"
+                out.mkdir(parents=True)
+                self.manifest(out, ["A-01", "I-07"], "scripted")
+                lines = [self.row("A-01", arm != "plain"), self.row("I-07", arm == "plain")]
+                (out / "rows.jsonl").write_text("\n".join(lines))
+            text = report(runs, ["scripted-repeat-try"])
+            incomplete = [lines[0], json.dumps({"scenario": "I-07"})]
+            for changed in (lines[1:], lines + lines[:1], [], lines + [self.row("S-01", False)], incomplete):
+                with self.subTest(rows=len(changed)):
+                    (out / "rows.jsonl").write_text("\n".join(changed))
+                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                        report(runs, ["scripted-repeat-try"])
+            (out / "rows.jsonl").write_text("\n".join(lines))
+            (runs / "scripted-repeat-try" / "plain" / "r2").mkdir()
+            with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
+                report(runs, ["scripted-repeat-try"])
+        self.assertIn("only with PlotArmor: I-07 r1. Only without: A-01 r1.", text)
+        self.assertIn("| Partial commit | 1 | 0 → 0 | 1 → 0 |", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,100 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {"attributes": []},
+      "scopeSpans": [
+        {
+          "scope": {"name": "synthetic-bad"},
+          "spans": [
+            {
+              "traceId": "trace-bad",
+              "spanId": "root",
+              "name": "invoke_agent support",
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000002000000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "invoke_agent"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "trace-bad",
+              "spanId": "tool-backwards",
+              "parentSpanId": "ghost-parent",
+              "name": "execute_tool refund",
+              "startTimeUnixNano": "1700000002000000000",
+              "endTimeUnixNano": "1700000001000000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                {"key": "gen_ai.tool.name", "value": {"stringValue": "refund"}},
+                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"order\":\"o2\"}"}},
+                {"key": "gen_ai.tool.call.result", "value": {"stringValue": "{\"ok\":true,\"note\":\"[truncated]\"}"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "trace-bad",
+              "spanId": "tool-backwards",
+              "parentSpanId": "ghost-parent",
+              "name": "execute_tool refund",
+              "startTimeUnixNano": "1700000002000000000",
+              "endTimeUnixNano": "1700000001000000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                {"key": "gen_ai.tool.name", "value": {"stringValue": "refund"}},
+                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"order\":\"o2\"}"}},
+                {"key": "gen_ai.tool.call.result", "value": {"stringValue": "{\"ok\":true,\"note\":\"[truncated]\"}"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "trace-bad",
+              "spanId": "tool-no-name",
+              "parentSpanId": "root",
+              "name": "execute_tool mystery",
+              "startTimeUnixNano": "1700000003000000000",
+              "endTimeUnixNano": "1700000003100000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                {"key": "gen_ai.tool.call.id", "value": {"stringValue": "call-noname"}},
+                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{}"}},
+                {"key": "gen_ai.tool.call.result", "value": {"stringValue": "{}"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "trace-bad",
+              "spanId": "tool-no-result",
+              "parentSpanId": "root",
+              "name": "execute_tool refund",
+              "startTimeUnixNano": "1700000004000000000",
+              "endTimeUnixNano": "1700000004100000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                {"key": "gen_ai.tool.name", "value": {"stringValue": "refund"}},
+                {"key": "gen_ai.tool.call.id", "value": {"stringValue": "call-no-result"}},
+                {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"order\":\"o3\"}"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "trace-bad",
+              "spanId": "model-bad-tokens",
+              "parentSpanId": "root",
+              "name": "chat synthetic-model",
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000000500000000",
+              "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+                {"key": "gen_ai.request.model", "value": {"stringValue": "gpt-synthetic"}},
+                {"key": "gen_ai.usage.input_tokens", "value": {"stringValue": "not-a-number"}},
+                {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "3"}}
+              ],
+              "status": {"code": 1}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

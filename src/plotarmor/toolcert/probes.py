@@ -44,7 +44,7 @@ from plotarmor.schema import (
 )
 from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import mismatches
-from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere
+from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere, same_json
 from plotarmor.toolcert.recording import Answer, Caller, Clock, Log, retry_hint
 from plotarmor.toolcert.setup import ToolTest
 
@@ -74,12 +74,16 @@ def probe_request(facts: dict[str, Any], calls: Sequence[Payload]) -> dict[str, 
     return {**facts, "calls": [call.to_dict() for call in calls]}
 
 
-def _number(identities: list[dict[str, Any]], identity: dict[str, Any] | None, probe: Probe) -> int | None:
+def _number(
+    identities: list[dict[str, Any]], identity: dict[str, Any] | None, probe: Probe | None = None
+) -> int | None:
     if identity is None or probe is Probe.OTHER_IDENTITY:
         return None
-    if identity not in identities:
-        identities.append(identity)
-    return identities.index(identity)
+    for index, known in enumerate(identities):
+        if same_json(identity, known):
+            return index
+    identities.append(identity)
+    return len(identities) - 1
 
 
 class Probes:
@@ -113,7 +117,7 @@ class Probes:
             again = self._state()
         except _Stop as stop:
             raise ValueError(f"{self._def.name}: {stop}") from stop
-        if start != again:
+        if not same_json(start, again):
             raise ValueError(
                 f"{self._def.name}: `state` changes without any call. Leave out what changes by itself, "
                 "such as a time, and let nobody else use the test system"
@@ -180,7 +184,7 @@ class Probes:
 
     def _from_hints(self) -> bool:
         """The input schema says no more than the type hints of the function, so nobody declared one."""
-        return self._def.input_schema == input_schema(self._tool.function)
+        return same_json(self._def.input_schema, input_schema(self._tool.function))
 
     # --- Steps -----------------------------------------------------------------------------------
 
@@ -258,7 +262,7 @@ class Probes:
             answers |= page
             result = next(iter(page.values())).result
             cursor = result.get(paging.next_cursor_field) if isinstance(result, dict) else None
-            if cursor in (None, "") or cursor in cursors:
+            if cursor in (None, "") or any(same_json(cursor, earlier) for earlier in cursors):
                 break
             cursors.append(cursor)
         self._end(None, answers)
@@ -306,7 +310,7 @@ class Probes:
         hung = sum(not a.ended for a in answers.values())
         if self._def.read_back is not None and (accepted or hung or self._records is None):
             self._clock.wait(self._def.read_back.settle_ms)
-        number = None if identity is None else self._identities.index(identity)
+        number = _number(self._identities, identity)
         before = None if number is None else self._listed.get(number)
         look = self._look(identity)
         changed = _changes(self._records, look.records)
@@ -508,7 +512,7 @@ def _changes(before: Records | None, after: Records | None) -> dict[str, tuple[A
     return {
         name: (before.get(name), after.get(name))
         for name in dict.fromkeys((*before, *after))
-        if before.get(name) != after.get(name)
+        if not same_json(before.get(name), after.get(name))
     }
 
 
