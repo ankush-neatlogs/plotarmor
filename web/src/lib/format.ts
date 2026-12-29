@@ -22,6 +22,20 @@ export function money(microusd: number | null | undefined): string {
   return `$${(micro / 1_000_000n).toLocaleString("en-US")}.${rest}`;
 }
 
+/** Smallest units, such as cents, as the amount that a person knows: 2000 is $20.00, and 500 yen stay 500 JPY. */
+export function amount(minor: number, currency: string): string {
+  const digits = new Intl.NumberFormat("en-US", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
+  const value = (minor / 10 ** digits).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return currency === "USD" ? `$${value}` : `${value} ${currency}`;
+}
+
+/** The amount in a field such as `amount_minor`, if the record beside it names the currency. */
+export function amountIn(name: string, value: unknown, record: Readonly<Record<string, unknown>>): string | null {
+  const { currency } = record;
+  if (!name.endsWith("_minor") || !Number.isSafeInteger(value) || typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) return null;
+  return amount(value as number, currency);
+}
+
 /** The time between two records. An imported record may have no time. */
 export const between = (from: number | null | undefined, to: number | null | undefined): number | null =>
   from === null || from === undefined || to === null || to === undefined ? null : to - from;
