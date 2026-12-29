@@ -14,9 +14,11 @@ This page gives a short local calculation, explains each number, and lists the f
 Install the package:
 
 ```sh
-uv venv --offline --python 3.13 .venv
-uv pip install --offline -e .
+uv venv --python 3.13 .venv
+uv pip install -e .
 ```
+
+For an offline install, add `--offline` to both commands. The offline install needs the build dependency `hatchling` in the uv cache. An empty cache fails the install.
 
 ## Run the synthetic calculation
 
@@ -101,11 +103,11 @@ Missing evidence never becomes zero or a pass. The table states what the public 
 |---|---|---|
 | A run has `usage` as `null` or empty | For that run, every total and group is `null`. `unknown_cost_run_ids` names the run. `cost_per_success_microusd` is `null`. | Record the `model_usage` events and tool calls, compute usage with `usage_from_events` and a price table, and recompute the summary. Never replace a missing amount with `0`. |
 | A run has no model usage event, a missing round, a gap in event sequence numbers, or lost events | `usage_from_events` returns `None`. `usage_problem` returns the reason, such as `the run has no model usage event` or `the event sequence has a gap at seq ...`. | Collect or re-record the missing events. For a gap or lost events, use a complete event log. Recompute the summary. |
-| A model or tool price is unknown | `PriceTable.cost_of` returns `None` for an unknown model. `usage_from_events` returns `None` for an unknown model or tool. `usage_problem` names the unknown model or tool. | Add the model to the applicable price table, or record the provider `cost_microusd` on the model usage event. Add the tool to `tool_call_microusd`. Recompute. |
+| A model or tool price is unknown | `PriceTable.cost_of` returns `None` for an unknown model. `usage_from_events` uses the provider `cost_microusd` on the model usage event when present, so an unknown model can still have a known cost. Without `cost_microusd`, an unknown model price or an unknown tool price on a call that needs a tool cost makes `usage_from_events` return `None`, and `usage_problem` names the unknown model or tool. | For a model, add it to the applicable price table or record the provider `cost_microusd` on the model usage event. For a tool, add it to `tool_call_microusd`. Recompute. |
 | The price schedule file is missing or invalid | `load_price_schedule` raises `FileNotFoundError` for a missing path and `ContractError` for invalid JSON, an unknown key, a wrong schema version, no tables, a missing date or a bad date. | Pass a readable path. Use `"schema_version": "plotarmor.price-schedule/v1"`, at least one table, and unique dates in `YYYY-MM-DD` form from `1970-01-01` or later. |
 | Outcome evidence is missing | The window cost stays known, window `successes` is `0`, and `unknown_run_ids` names the run. `cost_per_success_microusd` is `null`. | Read back the effects from the target system and supply the requests, then recompute. The referee decides success. Do not edit stored records to change it. |
 | A run has no successful outcome (`successes` is `0`) | `total_microusd` is known. `cost_per_success_microusd` is `null`, never `0` or infinity. | Repair the failed run, or add successful runs. Do not divide by zero. |
-| The cost limit is missing or differs between runs | `limit_microusd` is `null`. Budget states are `unknown`. The contract cost check is `not_assessed`. | Pass `limit_microusd` to `summarize`, or set the same `policy.max_cost_per_success_microusd` on every run. |
+| The cost limit is missing on a run, or runs have different limits | A run with no `policy.max_cost_per_success_microusd` has contract cost check `not_assessed`. Summary `limit_microusd` is `null` when a limit is missing or differs between runs. `evaluate_budgets(summary)` states are `unknown` without explicit limits. | Set `policy.max_cost_per_success_microusd` on every run and recompute. Passing `limit_microusd` to `summarize` sets only the summary limit; it does not change the run policy or the contract check. |
 | A window has a known cost and an unknown cost | `total_microusd` is the sum of known runs and `total_is_lower_bound` is `true`. `cost_per_success_microusd` is `null`. | Collect the missing usage for the runs in `unknown_cost_run_ids`. A budget is `over` only when the lower bound already passes its limit. |
 | Money is a float or negative, or run ids repeat | The call raises `ContractError` with the field name. No partial summary is returned. | Use non-negative whole `microusd` integers and one entry for each `run_id`. For `allocate_infrastructure`, give at least one unique run id and a non-negative whole amount. |
 
@@ -173,7 +175,7 @@ Thus the summary groups match the referee on every sample in `src/plotarmor/fixt
 `summarize(runs, limit_microusd=..., price_table_sha256=..., infrastructure=...)` accepts one `Run` or many `Run` objects.
 The result is `EconomicsSummary`:
 
-- `total_microusd`: sum of the four groups. It is `null` when no run in the set has a known cost. When some runs have a known cost and others do not, it is the sum of the known runs and `total_is_lower_bound` is `true`.
+- `total_microusd`: sum of the four groups. For an empty run set, `summarize([])` returns `0` for `total_microusd` and every group, with `attempts = 0`, `successes = 0` and `cost_per_success_microusd = null`. For a non-empty set with no known cost, it is `null`. When some runs have a known cost and others do not, it is the sum of the known runs and `total_is_lower_bound` is `true`.
 - `useful_microusd`, `retry_microusd`, `duplicate_microusd`, `fallback_microusd`: group sums. Every group is `null` when `total_microusd` is `null`.
 - `successes`: number of runs with `successes == 1`.
 - `attempts`: number of runs in the set.
@@ -184,7 +186,7 @@ The result is `EconomicsSummary`:
 - `total_is_lower_bound`: `true` when `total_microusd` is a number and `unknown_cost_run_ids` is not empty. Then `total_microusd` is a lower bound, not a plain total.
 - `costs_per_run`: per-run total in `run_id` order. `known_run_costs(summary)` returns whole numbers only and raises if a cost is unknown.
 
-`to_outcome_economics(...)` produces the stored `plotarmor.schema.OutcomeEconomics` record for a scope. When no run has a known cost, its total and groups are `null` too.
+`to_outcome_economics(...)` produces the stored `plotarmor.schema.OutcomeEconomics` record for a scope. For a non-empty summary with no known cost, its total and groups are `null` too. For an empty summary, its total and groups are `0`.
 `to_dict()` is the data shape for the UI and exports.
 
 ECON-008: variance over repeats belongs to `stats/` on branch `task/stats`. `economics` gives `costs_per_run` and `known_run_costs(summary)` for `stats.summarize_repeats`.
