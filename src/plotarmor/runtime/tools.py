@@ -19,11 +19,13 @@ from plotarmor.schema import (
     ContractError,
     ErrorMeaning,
     Idempotency,
+    Job,
     OnFailure,
     Pagination,
     ReadBack,
     SideEffectKind,
     ToolDef,
+    Total,
 )
 
 logger = logging.getLogger("plotarmor")
@@ -44,6 +46,12 @@ class Declared(TypedDict, total=False):
     returns each one as the tool does, with the names of the arguments and the `effect_id_field`, or
     as a FoundEffect if the tool answers in another form. `settle_ms` is how long after a write it may
     still miss it. One field name may be given as plain text.
+
+    `total` with `read_total` is for a system that lists no records, only a number such as a balance.
+    `read_total` gets the identity fields too, and returns a FoundTotal.
+
+    `job` is for a tool that only starts a job. `job_status` gets the id of a job as text, and returns
+    "running", "succeeded", "failed" or "unknown", or a JobStatus.
     """
 
     name: str
@@ -60,6 +68,10 @@ class Declared(TypedDict, total=False):
     effect_id_field: str | None
     read_back: Callable[[Mapping[str, Any]], Any] | None
     settle_ms: int
+    total: Total | None
+    read_total: Callable[[Mapping[str, Any]], Any] | None
+    job: Job | None
+    job_status: Callable[[str], Any] | None
     errors: Mapping[str, ErrorMeaning | Literal["no_effect", "unknown"]]
     on_shield_failure: OnFailure | Literal["refuse", "allow"]
     pagination: Pagination | None
@@ -77,6 +89,7 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
     name = given.pop("name", None) or _name(function)
     read_back = given.pop("read_back", None)
     settle_ms = given.pop("settle_ms", None)
+    read_total, job_status = given.pop("read_total", None), given.pop("job_status", None)
     if settle_ms is not None and read_back is None:
         raise ValueError(f"{name}: settle_ms needs read_back")
     if given.get("key_argument") is not None:
@@ -109,13 +122,16 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
         definition = ToolDef(name=name, read_back=ReadBack(settle_ms or 0) if read_back else None, **given)
     except ContractError as exc:
         raise ContractError(f"{name}: {exc.path.removeprefix('ToolDef.')}", exc.message) from None
-    return Tool(definition, function, None if read_back is None else _finder(definition, function, read_back))
+    finder = None if read_back is None else _finder(definition, function, read_back)
+    return Tool(definition, function, finder, read_total=read_total, job_status=job_status)
 
 
 def advice(tool: Tool) -> str | None:
     """What guard mode lacks to protect this tool or to prove something about it, and the line of code
     that changes it."""
     definition = tool.definition
+    if definition.idempotency is Idempotency.NATURAL:
+        return None
     unknown = definition.side_effect is SideEffectKind.UNKNOWN
     if definition.side_effect is SideEffectKind.READ or (definition.protected and not unknown):
         return None

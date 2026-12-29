@@ -14,7 +14,7 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -22,6 +22,7 @@ from pathlib import Path
 from plotarmor.canonical import canonical_json
 from plotarmor.contract import ContractError
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -35,7 +36,7 @@ from plotarmor.schema import (
 from plotarmor.shield import rules
 
 APPLICATION_ID = 0x504C4152  # "PLAR"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _CREATE = (
     # The rows live in the primary key itself, so there is no index of it that could miss one.
     """CREATE TABLE slots (
@@ -46,14 +47,26 @@ _CREATE = (
         target_key TEXT NOT NULL,
         effect_id TEXT,
         record TEXT NOT NULL,
+        total_key TEXT,
+        settles_at_ms INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (org_id, project_id, action_key, slot)
     ) WITHOUT ROWID""",
     "CREATE INDEX slots_by_target ON slots (org_id, project_id, target_key, effect_id)",
+    "CREATE INDEX slots_by_total ON slots (org_id, project_id, total_key, settles_at_ms)",
     # One row. The time of the store is offset_ms + the steady clock, and never earlier than last_ms.
     "CREATE TABLE clock (offset_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL)",
     f"PRAGMA application_id = {APPLICATION_ID}",
     f"PRAGMA user_version = {SCHEMA_VERSION}",
 )
+# From version 1, which knew no totals. So nobody knows which ones its writes moved, and a blank key says so.
+_FROM_1 = (
+    "ALTER TABLE slots ADD COLUMN total_key TEXT",
+    "ALTER TABLE slots ADD COLUMN settles_at_ms INTEGER NOT NULL DEFAULT 0",
+    "UPDATE slots SET total_key = '', settles_at_ms = settles_at(record)",
+    "CREATE INDEX slots_by_total ON slots (org_id, project_id, total_key, settles_at_ms)",
+    "PRAGMA user_version = 2",
+)
+_JOB_ID = "json_extract(record, '$.job.job_id')"
 _ACTION = "org_id = ? AND project_id = ? AND action_key = ?"
 _TARGET = "org_id = ? AND project_id = ? AND target_key = ?"
 
@@ -72,11 +85,13 @@ class _Connection:
 
 
 class SqliteActionStore:
-    """`busy_seconds` is how long a call waits for other processes before it raises."""
+    """`busy_seconds` is how long a call waits for other processes before it raises. `clock` counts
+    seconds, and is for a simulation that has its own time: all users of the file must share it."""
 
-    def __init__(self, path: str | os.PathLike[str], *, busy_seconds: float = 5.0) -> None:
+    def __init__(self, path: str | os.PathLike[str], *, busy_seconds: float = 5.0, clock: Callable[[], float] | None = None) -> None:
         self._path = Path(path).absolute()
         self._busy_seconds = busy_seconds
+        self._clock = clock
         self._parents: list[_Connection] = []
         self._own = _Connection()
         try:
@@ -93,10 +108,21 @@ class SqliteActionStore:
 
     # --- The interface ---
 
+    def now_ms(self) -> int:
+        with self._transaction() as connection:
+            return self._now(connection)
+
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         with self._transaction() as connection:
             now = self._now(connection)
             slots = self._slots(connection, action.org_id, action.project_id, action.key)
+            # An older file can contain reused ids without the shared flag.
+            for slot in slots:
+                if slot.job and not slot.job.shared and slot.state in rules.OPEN:
+                    checked = self._mark_shared(connection, slot, slot.job)
+                    if checked != slot:
+                        self._save(connection, checked, action.target_key)
+                        slots = self._slots(connection, action.org_id, action.project_id, action.key)
             claim = rules.decide(action, rules.on_store_clock(attempt, now_ms, now), slots, now)
             if claim.outcome is ClaimOutcome.RUN:
                 self._save(connection, claim.record, action.target_key)
@@ -126,6 +152,7 @@ class SqliteActionStore:
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
+        job: AcceptedJob | None = None,
     ) -> bool:
         rules.check_open(record)
         with self._transaction() as connection:
@@ -142,6 +169,7 @@ class SqliteActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
+                job=job or record.job,
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
@@ -153,6 +181,8 @@ class SqliteActionStore:
                 f"{_TARGET} AND effect_id = ?",
                 (record.org_id, record.project_id, target_key, effect_id),
             )
+            if job is not None:
+                ended = self._mark_shared(connection, ended, job)
             slots = rules.give_effect(ended, holders)
             for slot in slots:
                 self._save(connection, slot, target_key)
@@ -168,17 +198,20 @@ class SqliteActionStore:
         with self._transaction() as connection:
             now = self._now(connection)
             maybe = 'record LIKE \'%"state":"claimed"%\' OR record LIKE \'%"state":"uncertain"%\''
-            found = [r for r in self._read(connection, maybe, ()) if r.state in rules.OPEN]
+            found = [r for r in self._read(connection, maybe, ()) if r.state in rules.IN_DOUBT]
         over = [(r, now - (r.finished_at_ms or r.attempt.at_ms)) for r in found if r.attempt.over_at_ms <= now]
         return sorted(over, key=lambda item: -item[1])
 
     # --- The clock ---
 
+    def _steady(self) -> int:
+        return _steady_ms() if self._clock is None else int(self._clock() * 1000)
+
     def _now(self, connection: sqlite3.Connection) -> int:
         """The time of this store. It starts as the time of day, and then follows the steady clock, which
         all processes of the machine share and nobody can set. So it can never say that more time has
         passed than really has. It says less when the machine slept or was started again."""
-        steady = _steady_ms()
+        steady = self._steady()
         offset, last = connection.execute("SELECT offset_ms, last_ms FROM clock").fetchone()
         now = offset + steady
         if now < last:  # the machine was started again, and its steady clock with it
@@ -212,8 +245,33 @@ class SqliteActionStore:
     def _others(
         self, connection: sqlite3.Connection, record: ActionRecord, target_key: str
     ) -> tuple[ActionRecord, ...]:
-        same_target = self._read(connection, _TARGET, (record.org_id, record.project_id, target_key))
-        return tuple(other for other in same_target if _place(other) != _place(record))
+        scope = (record.org_id, record.project_id)
+        others = {_place(other): other for other in self._read(connection, _TARGET, (*scope, target_key))}
+        if (total := record.attempt.total) is not None and total.key:
+            since = "org_id = ? AND project_id = ? AND settles_at_ms >= ?"
+            scope_since = (*scope, total.at_ms - total.settle_ms)
+            on_it = self._read(connection, f"{since} AND total_key IN (?, '')", (*scope_since, total.key))
+            silent = self._read(connection, f"{since} AND total_key IS NULL", scope_since)
+            on_it += tuple(other for other in silent if other.tool == record.tool)
+            others |= {_place(other): other for other in on_it}
+        others.pop(_place(record), None)
+        return tuple(others[place] for place in sorted(others))
+
+    def _mark_shared(self, connection: sqlite3.Connection, record: ActionRecord, job: AcceptedJob) -> ActionRecord:
+        """A status lookup has no identity fields. Its id must distinguish orders as well as tickets."""
+        where = f"""
+            org_id = ? AND project_id = ? AND json_valid(record) AND json_extract(record, '$.tool') = ?
+            AND {_JOB_ID} = ? AND NOT (action_key = ? AND slot = ?)
+        """
+        values = (record.org_id, record.project_id, record.tool, job.job_id, record.action_key, record.slot)
+        others = self._read(connection, where, values)
+        if not others:
+            return record
+        for other in others:
+            if other.job is not None and not other.job.shared:
+                _, target = self._stored(connection, other)
+                self._save(connection, replace(other, job=replace(other.job, shared=True)), target)
+        return replace(record, job=replace(job, shared=True))
 
     def _stored(
         self, connection: sqlite3.Connection, record: ActionRecord
@@ -227,9 +285,11 @@ class SqliteActionStore:
         return stored[0], str(row[0])
 
     def _save(self, connection: sqlite3.Connection, record: ActionRecord, target_key: str) -> None:
-        row = (*_place(record), target_key, record.effect_id, canonical_json(record.to_dict()))
-        connection.execute("INSERT OR REPLACE INTO slots VALUES (?, ?, ?, ?, ?, ?, ?)", row)
-        latest = record.finished_at_ms or record.attempt.at_ms
+        attempt, text = record.attempt, canonical_json(record.to_dict())
+        total_key = None if attempt.total is None else attempt.total.key
+        row = (*_place(record), target_key, record.effect_id, text, total_key, attempt.settles_at_ms)
+        connection.execute("INSERT OR REPLACE INTO slots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+        latest = max(record.finished_at_ms or 0, attempt.at_ms, attempt.total.at_ms if attempt.total else 0)
         connection.execute("UPDATE clock SET last_ms = max(last_ms, ?)", (latest,))
 
     # --- The file ---
@@ -302,16 +362,25 @@ class SqliteActionStore:
             for statement in _CREATE:
                 connection.execute(statement)
             wall = int(time.time() * 1000)
-            connection.execute("INSERT INTO clock VALUES (?, ?)", (wall - _steady_ms(), wall))
+            connection.execute("INSERT INTO clock VALUES (?, ?)", (wall - self._steady(), wall))
         elif found[0] != APPLICATION_ID:
             raise ActionStoreError(f"{self._path} is not an action store. Give the store a file of its own")
-        elif found[1] != SCHEMA_VERSION:
+        elif found[1] not in (1, SCHEMA_VERSION):
             raise ActionStoreError(
                 f"the action store {self._path} has schema version {found[1]}, and this PlotArmor reads "
                 f"{SCHEMA_VERSION}. Use the PlotArmor version that wrote it"
             )
         elif (problem := one("PRAGMA integrity_check(1)")) != "ok":
             raise self._damaged(str(problem))
+        elif found[1] == 1:
+            connection.create_function("settles_at", 1, lambda text: json.loads(text)["attempt"]["settles_at_ms"])
+            for statement in _FROM_1:
+                connection.execute(statement)
+
+        connection.execute(
+            f"CREATE INDEX IF NOT EXISTS slots_by_job ON slots (org_id, project_id, {_JOB_ID}) "
+            f"WHERE json_valid(record) AND {_JOB_ID} IS NOT NULL"
+        )
 
     def _damaged(self, what: str) -> ActionStoreError:
         return ActionStoreError(

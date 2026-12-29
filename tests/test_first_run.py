@@ -32,6 +32,9 @@ class FirstRunCase(unittest.TestCase):
         self.vouchers: list[dict[str, Any]] = []
 
     def local(self, mode: str = "guard", **settings: Any) -> Armor:
+        # On a busy laptop one write to the disk can take longer than the two seconds that an agent waits
+        # for a store. The Shield then refuses, which is right, but not what these tests are about.
+        settings.setdefault("store_timeout", 60.0)
         armor = Armor.local("shop-agent", folder=self.folder / ".plotarmor", mode=mode, **settings)
         self.addCleanup(armor.events.close)
         if armor._actions is not None:
@@ -257,6 +260,11 @@ class SentenceTest(FirstRunCase):
 
 class MistakeTest(FirstRunCase):
     """The message comes when the mistake is made, and holds the line of code that repairs it."""
+
+    def test_guard_mode_does_not_warn_for_a_natural_write(self) -> None:
+        armor = self.local("guard")
+        with self.assertNoLogs("plotarmor", logging.WARNING):
+            armor.tool(self.send_voucher, side_effect="write", idempotency="natural")
 
     def test_guard_mode_names_a_tool_that_it_cannot_protect_once(self) -> None:
         armor = self.local("guard")

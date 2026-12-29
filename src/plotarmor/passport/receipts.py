@@ -16,6 +16,7 @@ from plotarmor.schema import (
     EvidenceRef,
     ExternalAction,
     NoIdentity,
+    PayloadState,
     RecordType,
     ResultStatus,
     RunStarted,
@@ -26,6 +27,7 @@ from plotarmor.schema import (
     ToolResult,
     sha256_of,
 )
+from plotarmor.schema.jsonschema import mismatches, unsupported
 
 _STOPPED = (Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE)
 
@@ -75,7 +77,7 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
                 state, effect_id, confirmed = ActionState.DONE, effect.id, ConfirmedBy.READ_BACK
                 refs.append(_cite(event, f"body.effects.{i}"))
             elif state is not ActionState.DONE and (found := results.get(call_id)) is not None:
-                if found[1].status is ResultStatus.OK:
+                if _says_so(tools[call.tool], found[1]):
                     state, effect_id, confirmed = ActionState.DONE, found[1].effect_id, ConfirmedBy.RESPONSE
                     refs.append(_cite(found[0], "body"))
         out.append(
@@ -85,6 +87,27 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
             )
         )  # fmt: skip
     return tuple(out)
+
+
+def _says_so(tool: ToolDef, result: ToolResult) -> bool:
+    """As the Shield sees it: an answer without the id that the tool promises proves no write, and neither
+    does one that only accepts a job."""
+    if tool.job is not None or result.status is not ResultStatus.OK:
+        return False
+    schema, answer = tool.output_schema, result.result
+    if schema is not None:
+        if answer is None or unsupported(schema) or mismatches(schema, answer.value):
+            return False
+        # A redacted id need not hide the status. Only a simple object schema lets us rule out
+        # constraints on missing values without seeing them.
+        if not answer.has() and not (
+            answer.state is PayloadState.REDACTED
+            and isinstance(answer.value, dict)
+            and schema.keys() <= {"type", "required", "properties"}
+            and all(answer.has(field) for field in schema.get("properties", {}))
+        ):
+            return False
+    return tool.effect_id_field is None or result.effect_id is not None or result.effect_hidden
 
 
 def _cite(event: Event, path: str) -> EvidenceRef:

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from plotarmor.schema import ClaimOutcome
+from plotarmor.schema import AcceptedJob, ActionState, ClaimOutcome, Payload, TotalRead
 from plotarmor.shield import ActionStoreError, SqliteActionStore
 from tests.action_store import NOW, ActionStoreConformance, MemoryActionStoreTest, action, attempt
 
@@ -127,9 +127,41 @@ class SqliteFileTest(StoreCase, unittest.TestCase):
         self.path.unlink()
         self.open().close()
         with contextlib.closing(sqlite3.connect(self.path)) as other, other:
-            other.execute("PRAGMA user_version = 2")
-        with self.assertRaisesRegex(ActionStoreError, "has schema version 2"):
+            other.execute("PRAGMA user_version = 3")
+        with self.assertRaisesRegex(ActionStoreError, "has schema version 3"):
             self.open()
+
+    def test_a_file_with_job_ids_from_before_the_store_checked_for_reuse(self) -> None:
+        store = self.open()
+        job = AcceptedJob("job-1", Payload.of(None))
+        for order in ("order-1", "order-2"):
+            slot = store.claim(action(order), attempt(), NOW).record
+            self.assertTrue(store.finish(slot, ActionState.ACCEPTED, NOW, job=job))
+        store.close()
+        with contextlib.closing(sqlite3.connect(self.path)) as other, other:
+            other.execute("UPDATE slots SET record = json_remove(record, '$.job.shared')")
+        store = self.open()
+        for order in ("order-1", "order-2"):
+            stored = store.claim(action(order), attempt("repeat"), NOW).record
+            self.assertTrue(stored.job.shared)
+
+    def test_a_file_of_version_1_keeps_its_claims(self) -> None:
+        store = self.open()
+        record = store.claim(action(), attempt(), NOW).record
+        store.close()
+        with contextlib.closing(sqlite3.connect(self.path)) as other, other:
+            other.execute("DROP INDEX slots_by_total")
+            for column in ("total_key", "settles_at_ms"):
+                other.execute(f"ALTER TABLE slots DROP COLUMN {column}")
+            other.execute("PRAGMA user_version = 1")
+        for i in range(2):  # the second time it is of version 2
+            store = self.open()
+            claim = store.claim(action(), attempt("call-2"), NOW)
+            self.assertEqual((claim.outcome, claim.record), (ClaimOutcome.WAIT, record))
+            # Nobody knows which totals it moves, so it counts with every one, also of another tool.
+            other = action(f"order-{i + 2}", tool="charge")
+            store.claim(other, attempt(total=TotalRead("balance", 5.0, 1.0, store.now_ms(), 0)), NOW)
+            self.assertIn(record, store.claim(other, attempt("call-2"), NOW).others)
 
     def test_a_path_that_cannot_be_opened_raises(self) -> None:
         for path in (self.path.parent, self.path.parent / "nowhere" / "actions.db"):
@@ -198,9 +230,14 @@ class ClockTest(PlayedClocks, unittest.TestCase):
         self.assertIs(claim.outcome, ClaimOutcome.RESOLVE)
         self.assertEqual(claim.now_ms, claimed_at + 1_000)
 
-    def test_starts_as_the_time_of_day(self) -> None:
-        claim = self.open().claim(action(), attempt(), NOW)
-        self.assertEqual(claim.now_ms, 1_800_000_000_000)
+    def test_a_replay_can_supply_a_public_clock(self) -> None:
+        ticks = iter((500_000, 500_000, 500_250))
+        store = SqliteActionStore(self.path, clock=lambda: next(ticks))
+        self.addCleanup(store.close)
+        first = store.claim(action(), attempt(), NOW)
+        self.assertEqual(first.now_ms, 1_800_000_000_000)
+        self.assertEqual(store.claim(action(), attempt("call-2"), NOW).outcome, ClaimOutcome.WAIT)
+
 
 
 class ProcessTest(StoreCase, unittest.TestCase):

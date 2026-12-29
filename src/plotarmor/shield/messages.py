@@ -14,9 +14,20 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from plotarmor.canonical import canonical_json
 from plotarmor.interfaces import FoundEffect
-from plotarmor.schema import ActionRecord, ActionState, Decision, ExternalAction, ToolDef
+from plotarmor.schema import (
+    FAULT_ERRORS,
+    ActionRecord,
+    ActionState,
+    Decision,
+    ErrorMeaning,
+    ExternalAction,
+    ToolDef,
+    TotalMoved,
+)
 from plotarmor.schema.action import normal
+from plotarmor.shield.rules import IN_DOUBT
 
 # Wider than the names that the recorder takes out, because an earlier value is not among the arguments
 # of this call, and the recorder could not find it in the text.
@@ -34,20 +45,64 @@ def refusal(
     tool: ToolDef,
     slots: Iterable[ActionRecord],
     found: Sequence[FoundEffect] | None,
+    moved: TotalMoved | None = None,
+    because: str | None = None,
+    again_in_ms: int | None = None,
+    error_code: str | None = None,
 ) -> str:
-    """`slots` are those of this action, as far as they are known now."""
+    """`slots` are those of this action, as far as they are known now: one that is `accepted` has a job at
+    work. `moved` is the total that shows that the write was made, and `because` says why a total cannot
+    show it. `again_in_ms` is when PlotArmor may know more, or None if only a person can find out."""
     live = [slot for slot in slots if slot.state is not ActionState.FAILED]
     earlier = [(slot, _content(action, slot, found)) for slot in live]
     thing = _identity(action, tool)
     known = _known(f"{tool.name} for {thing}", tool, earlier)
+    total = tool.total
+    if total is not None and _shows(tool, total.field):
+        if moved is not None and (total.step_field is None or _shows(tool, total.step_field)):
+            before, after = canonical_json(moved.before), canonical_json(moved.after)
+            known.append(f"{total.field} went from {before} to {after}, which shows it.")
+        if because is not None:
+            known.append(f"{total.field} cannot show it, because {because}.")
     if any(slot.state is ActionState.DONE for slot in live):
         known += _rest(action, tool, thing, earlier, found)
-    return " ".join([*known, *_why(decision, action, tool, thing, earlier, found is not None)])
+    elif {slot.state for slot in live} > {ActionState.ACCEPTED}:
+        known.append(_ONCE_MORE)
+    can_look = found is not None or tool.total is not None or tool.job is not None
+    return " ".join([*known, *_why(decision, action, tool, thing, earlier, can_look, again_in_ms, error_code)])
+
+
+_ONCE_MORE = "An earlier call may have done it once more, and nobody knows yet. Say that, and no more."
 
 
 def write_name(slot: ActionRecord) -> str:
     """How a person names a write to `plotarmor settle`."""
     return f"{slot.action_key[:12]}/{slot.slot}"
+
+
+# What went wrong between two systems, or inside one, says nothing about the write. Whoever declares such an
+# error as "no_effect" gets it twice.
+_SAYS_NOTHING = re.compile(
+    "time.?d?.?out|timeout|connect|network|socket|reset|clos|abort|cancel|interrupt|crash|kill|partial|pipe|eof|broken"
+    "|unavailable|gateway|internal|server|unknown|retry|lost|child|agent|io.?error|os.?error|runtime.?error|5[0-9][0-9]"
+    "|^(base)?(exception|error)$",
+    re.IGNORECASE,
+)
+
+
+def may_be_declared(tool: ToolDef, code: str) -> bool:
+    """Whether the owner should be told how to declare this error. Not if its name shows that nobody can
+    know, and not if it is declared already."""
+    if code in tool.errors or FAULT_ERRORS.get(code) is ErrorMeaning.UNKNOWN or _SAYS_NOTHING.search(code):
+        return False
+    return re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", code) is not None  # a longer one may hold data
+
+
+def declare(code: str) -> str:
+    return (
+        f'If the target system guarantees that nothing was written when it answers "{code}", say so where you wrap '
+        f'the tool: errors={{"{code}": "no_effect"}}. If it does not, leave it out: the write could be made twice.'
+    )
 
 
 def not_checked(action: ExternalAction | None, tool: ToolDef) -> str:
@@ -63,6 +118,12 @@ def not_checked(action: ExternalAction | None, tool: ToolDef) -> str:
 def _known(what: str, tool: ToolDef, earlier: list[_Earlier]) -> list[str]:
     done = [(slot, content) for slot, content in earlier if slot.state is ActionState.DONE]
     if not done:
+        working = [_with(tool, content) for slot, content in earlier if slot.state is ActionState.ACCEPTED]
+        if working:
+            return [
+                f"{what} is under way: an earlier call{working[-1]} has started it, and it has not ended yet. "
+                "Do not tell anyone that it is done, before that is known."
+            ]
         with_ = _with(tool, earlier[-1][1]) if earlier else ""
         return [
             f"Nobody knows yet whether {what} is done: an earlier call{with_} may have done it. "
@@ -95,11 +156,16 @@ def _rest(
         else:
             whose = "which no finished write of this task explains"
         out.append(f"For {thing} the target system also shows {listed}, {whose}. Say that too, and ask a person.")
-    if len(done) < len(earlier):
-        out.append("An earlier call may have done it once more, and nobody knows yet. Say that, and no more.")
+    if any(slot.state is ActionState.ACCEPTED for slot, _ in earlier):
+        out.append("One more is under way, and has not ended yet.")
+    if any(slot.state in IN_DOUBT for slot, _ in earlier):
+        out.append(_ONCE_MORE)
+    elif len(done) < len(earlier):
+        pass
     elif found is None:
-        out.append("PlotArmor knows of nothing else that this task has sent, but could not look.")
-    elif not out:
+        look = ", but could not look" if tool.total is None else ""
+        out.append(f"PlotArmor knows of nothing else that this task has sent{look}.")
+    elif not out and tool.job is None:
         out.append("Nothing else was sent. Say exactly that to whoever asked for it.")
     return out
 
@@ -111,8 +177,11 @@ def _why(
     thing: str,
     earlier: list[_Earlier],
     can_look: bool,
+    again_in_ms: int | None,
+    error_code: str | None,
 ) -> list[str]:
-    in_doubt = any(slot.state is not ActionState.DONE for slot, _ in earlier)
+    in_doubt = any(slot.state in IN_DOUBT for slot, _ in earlier)
+    working = any(slot.state is ActionState.ACCEPTED for slot, _ in earlier)
     if decision is Decision.REFUSE_CONFLICT:
         differs = [
             name
@@ -129,6 +198,10 @@ def _why(
             )
         elif in_doubt:
             out += ["Do not try again with other values.", _ask(thing, earlier)]
+            if error_code is not None and may_be_declared(tool, error_code):
+                out.append(f"For the owner of the tool: {declare(error_code)}")
+        elif working:
+            out.append("Do not try again with other values while that is under way.")
         elif len(earlier) < action.allowed:
             out.append(
                 f"{action.allowed} of these were asked for, so {action.allowed - len(earlier)} may still be "
@@ -138,15 +211,38 @@ def _why(
             out.append("Do not try again with other values. If more is wanted, ask a person.")
         return out
     if decision is Decision.REFUSE_DONE:
-        return [
+        out = [
             "This call did not run, because it would do the same again. The full answer is no longer available. "
             "Do not try again."
         ]
+        if not in_doubt and not working and len(earlier) >= action.allowed:
+            out.append("Nothing is left to do about it, so go on with the rest of your work.")
+        return out
+    if again_in_ms is not None:
+        return [
+            f"This call did not run. Call it again with the same values {_when(again_in_ms)}: then PlotArmor "
+            f"looks once more, and does it if it was not done. Nothing is done twice. If that does not help: "
+            f"{_ask(thing, earlier)}"
+        ]
+    if working and not in_doubt:
+        return [
+            "This call did not run, because it would do the same again. Call it again with the same values "
+            "later to check the job. If it failed without a write, PlotArmor lets the tool try again."
+        ]
+    if not in_doubt:
+        return ["This call did not run, because it would do the same again. Do not try again."]
     return ["This call did not run. Do not try again.", _ask(thing, earlier)]
 
 
+def _when(ms: int) -> str:
+    seconds = ms // 1000 + 1
+    if ms <= 0:
+        return "in a minute"  # something that could tell has failed just now
+    return f"in {seconds} seconds" if seconds < 120 else f"in {seconds // 60 + 1} minutes"
+
+
 def _ask(thing: str, earlier: list[_Earlier]) -> str:
-    names = [write_name(slot) for slot, _ in earlier if slot.state is not ActionState.DONE]
+    names = [write_name(slot) for slot, _ in earlier if slot.state in IN_DOUBT]
     return (
         f"Ask a person to check {thing} in the target system. "
         f"The write is {' and '.join(names)}: with `plotarmor settle`, that person can say what became of it."

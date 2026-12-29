@@ -100,13 +100,16 @@ def _call(call: Invocation) -> ToolCall:
 
 def _success(call: Invocation, result: Any, ms: int) -> ToolResult:
     tool = call.tool.definition
-    effect_id = None
-    if tool.effect_id_field is not None and tool.effect_id_field not in tool.redact:
-        found = field_of(result, tool.effect_id_field)
-        if isinstance(found, (str, int)) and not isinstance(found, bool) and str(found).strip():
-            effect_id = str(found)
+    found = None if tool.effect_id_field is None else field_of(result, tool.effect_id_field)
+    named = isinstance(found, (str, int)) and not isinstance(found, bool) and bool(str(found).strip())
+    hidden = tool.effect_id_field in tool.redact
     return ToolResult(
-        call.call_id, ResultStatus.OK, ms, result=payload(result, tool.redact), effect_id=effect_id
+        call.call_id,
+        ResultStatus.OK,
+        ms,
+        result=payload(result, tool.redact),
+        effect_id=str(found) if named and not hidden else None,
+        effect_hidden=named and hidden,
     )
 
 

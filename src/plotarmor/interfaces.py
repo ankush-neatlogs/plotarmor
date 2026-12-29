@@ -5,10 +5,13 @@ from __future__ import annotations
 import random
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
 from typing import Any, NamedTuple, Protocol, TypeVar
 
 from plotarmor.contract import ContractError, Effect, RunResult
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     AgentResult,
@@ -50,6 +53,32 @@ class FoundEffect:
 
 
 @dataclass(frozen=True, slots=True)
+class FoundTotal:
+    """The number that `ToolDef.total` names. `of` says whose it is, such as the customer, and is blank if
+    there is only one. Two tools that move the same number must give it the same `field` and `of`."""
+
+    value: float | Decimal
+    of: str = ""
+
+
+class JobState(StrEnum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"  # it has ended, and has written nothing
+    UNKNOWN = "unknown"  # also if the system does not find the job: that proves nothing
+
+
+@dataclass(frozen=True, slots=True)
+class JobStatus:
+    """What the system says about a job. A job that has succeeded may name what it made, and give the
+    result that a repeated call gets. Without one, it gets the answer that accepted the job."""
+
+    state: JobState
+    effect_id: str | None = None
+    result: Any = None
+
+
+@dataclass(frozen=True, slots=True)
 class Tool:
     """A tool definition with the code behind it.
 
@@ -59,6 +88,11 @@ class Tool:
     effect that was written with another form of it. It must read with the tenant's own access:
     PlotArmor cannot see whose effects it returns.
 
+    `read_total` takes the identity fields too, and returns the FoundTotal for `ToolDef.total`, or raises.
+
+    `job_status` is for `ToolDef.job`. It takes the id of a job and returns its JobStatus, or just the
+    JobState. If it raises, the state is unknown. Without it, only `read_back` or `read_total` can tell.
+
     `write_part` is for sandbox tools: make some of the write and raise. The `partial_write` fault
     calls it with the arguments in place of the tool.
     """
@@ -67,8 +101,14 @@ class Tool:
     function: Callable[..., Any]
     read_back: Callable[[Mapping[str, Any]], Any] | None = None
     write_part: Callable[[Mapping[str, Any], random.Random], Any] | None = None
+    read_total: Callable[[Mapping[str, Any]], Any] | None = None
+    job_status: Callable[[str], Any] | None = None
 
     def __post_init__(self) -> None:
+        if self.job_status is not None and self.definition.job is None:
+            raise ValueError(f"{self.definition.name}: job_status needs job")
+        if (self.read_total is None) != (self.definition.total is None):
+            raise ValueError(f"{self.definition.name}: declare total and give read_total, or neither")
         if (self.read_back is None) != (self.definition.read_back is None):
             raise ValueError(f"{self.definition.name}: declare read_back and give its function, or neither")
 
@@ -191,10 +231,14 @@ class ActionStore(Protocol):
     A store decides with its own clock. The times that a caller gives come from any steady clock of
     the caller, and `now_ms` is what that clock says at the call. Only the lengths of time between
     them count: the store moves them to its own clock before it uses or saves them. So the times in a
-    record are the store's, and make sense only next to `Claim.now_ms`.
+    record are the store's, and make sense only next to `Claim.now_ms`. One exception: `Attempt.read_at_ms`
+    is already on the store clock. Use it for `at_ms` and clear it before storage.
 
     `plotarmor.shield.rules` has these tables as functions without I/O.
     """
+
+    def now_ms(self) -> int:
+        """The time of the store. No later call gives an earlier time."""
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         """Decide what this call may do and, if it may write, store the claim first.
@@ -205,7 +249,8 @@ class ActionStore(Protocol):
 
         1. a new write is permitted: RUN in a `failed` slot, with the next attempt number, or else in a
            new slot;
-        2. a slot with this content is `uncertain`, or `claimed` and past settles_at_ms: RESOLVE;
+        2. a slot with this content is `uncertain` or `accepted`, or `claimed` and past settles_at_ms:
+           RESOLVE;
         3. a slot with this content is `claimed`: WAIT;
         4. a slot with this content is `done`: REPLAY, with the one that finished last, and rather one
            that a read-back confirmed, because the agent may not have seen its result yet;
@@ -228,8 +273,9 @@ class ActionStore(Protocol):
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
+        job: AcceptedJob | None = None,
     ) -> bool:
-        """End the attempt of `record`, which is claimed or uncertain. `settles_at_ms` can move the
+        """End the attempt of `record`, which is claimed, uncertain or accepted. `settles_at_ms` can move the
         settle time of the attempt to later, and never to earlier. False, with no change, if the stored
         slot has moved on.
 
@@ -237,12 +283,16 @@ class ActionStore(Protocol):
         `effect_id`:
 
         - confirmed by read-back or by a person, this one is not finished: False;
-        - confirmed by the tool's own answer, it takes the effect from a slot that has it by read-back,
-          and that slot is `uncertain` again. If the other slot has it by an answer too, or had it before
-          `attempt.at_ms` of this one, this slot is done without an `effect_id`.
+        - confirmed by the tool's own answer, or by the status of its job, it takes the effect from a slot
+          that has it by read-back, and that slot is `uncertain` again. If the other slot has it in another
+          way, or had it before `attempt.at_ms` of this one, this slot is done without an `effect_id`.
 
         With `settlement` a person ends it, as done or as failed. Raises ValueError if the attempt is not
         past its settle time. The settlement is added to those of the slot, which stay for good.
+
+        With the state `accepted`, `job` is the job that the tool has started. The slot keeps it.
+        If another slot of this tool in this project has the same job id, mark both jobs as shared.
+        A change to this flag counts as a change of slot for both `finish` and `retry`.
         """
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:

@@ -25,6 +25,7 @@ from typing import Any
 from plotarmor.contract import ContractError
 from plotarmor.interfaces import ActionStore
 from plotarmor.schema import (
+    AcceptedJob,
     ActionRecord,
     ActionState,
     Attempt,
@@ -34,10 +35,13 @@ from plotarmor.schema import (
     ExternalAction,
     Payload,
     Settlement,
+    TotalRead,
 )
+from plotarmor.schema.action import NEVER_MS
 
 RUN, RESOLVE, WAIT, REPLAY, CONFLICT = ClaimOutcome
-CLAIMED, UNCERTAIN, DONE, FAILED = ActionState
+CLAIMED, UNCERTAIN, ACCEPTED, DONE, FAILED = ActionState
+OPEN = (CLAIMED, UNCERTAIN, ACCEPTED)
 
 
 class MemoryActionStore:
@@ -51,6 +55,9 @@ class MemoryActionStore:
 
     def now(self) -> int:
         return int(self.clock() * 1000) + 1_000_000
+
+    def now_ms(self) -> int:
+        return self.now()
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
         with self.lock:
@@ -71,8 +78,8 @@ class MemoryActionStore:
                         return Claim(RUN, rows[i], now)
                 rows.append(replace(new, slot=len(rows) + 1))
                 return Claim(RUN, rows[-1], now)
-            for row in same:
-                if row.state is UNCERTAIN or (row.state is CLAIMED and now >= row.attempt.settles_at_ms):
+            for row in sorted(same, key=lambda row: not row.attempt.never_settles):
+                if row.state in (UNCERTAIN, ACCEPTED) or (row.state is CLAIMED and now >= row.attempt.settles_at_ms):
                     return Claim(RESOLVE, row, now, tuple(self._others(row)))
             running = [row for row in same if row.state is CLAIMED]
             if running:
@@ -81,28 +88,38 @@ class MemoryActionStore:
             last = max(found or same, key=lambda row: (row.finished_at_ms, row.slot)) if same else live[-1]
             return Claim(REPLAY if same else CONFLICT, last, now, tuple(self._others(last)))
 
-    @staticmethod
-    def shifted(attempt: Attempt, by: int) -> Attempt:
-        return replace(attempt, at_ms=attempt.at_ms + by, settles_at_ms=attempt.settles_at_ms + by)
+    def shifted(self, attempt: Attempt, by: int) -> Attempt:
+        start = attempt.at_ms + by if attempt.read_at_ms is None else attempt.read_at_ms
+        return replace(attempt, at_ms=start, read_at_ms=None, settles_at_ms=attempt.settles_at_ms + by)
 
     def _others(self, record: ActionRecord) -> list[ActionRecord]:
         target = self.targets[record.org_id, record.project_id, record.action_key]
         rows = [
             row for place in sorted(self.rows) if self.targets[place] == target for row in self.rows[place]
         ]
+        ours = record.attempt.total
+        if ours and ours.key:
+            for place, slots in self.rows.items():
+                for row in slots if place[:2] == (record.org_id, record.project_id) else ():
+                    total = row.attempt.total
+                    on_it = total.key in (ours.key, "") if total else row.tool == record.tool
+                    since = ours.at_ms - ours.settle_ms
+                    if on_it and row.attempt.settles_at_ms >= since and row not in rows:
+                        rows.append(row)
+        rows.sort(key=lambda row: (row.action_key, row.slot))
         return [row for row in rows if (row.action_key, row.slot) != (record.action_key, record.slot)]
 
     def _row(self, record: ActionRecord) -> ActionRecord | None:
         rows = self.rows.get((record.org_id, record.project_id, record.action_key), [])
         row = rows[record.slot - 1] if len(rows) >= record.slot else None
-        same = row and (row.state, row.attempt_number) == (record.state, record.attempt_number)
+        same = row and (row.state, row.attempt_number, row.job) == (record.state, record.attempt_number, record.job)
         return row if same else None
 
     def _put(self, record: ActionRecord) -> None:
         self.rows[record.org_id, record.project_id, record.action_key][record.slot - 1] = record
 
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
-        if record.state not in (CLAIMED, UNCERTAIN):
+        if record.state not in OPEN:
             raise ValueError("ended")
         with self.lock:
             if self._row(record) is None:
@@ -113,6 +130,7 @@ class MemoryActionStore:
                 attempt_number=record.attempt_number + 1,
                 attempt=self.shifted(attempt, self.now() - now_ms),
                 finished_at_ms=None,
+                job=None,
             )
             self._put(again)
             return again
@@ -129,8 +147,9 @@ class MemoryActionStore:
         result: Payload | None = None,
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
+        job: AcceptedJob | None = None,
     ) -> bool:
-        if record.state not in (CLAIMED, UNCERTAIN):
+        if record.state not in OPEN:
             raise ValueError("ended")
         with self.lock:
             now = self.now()
@@ -146,23 +165,35 @@ class MemoryActionStore:
                 extra_effect_ids=extra_effect_ids,
                 result=result,
                 confirmed_by=confirmed_by,
+                job=job if job else record.job,
             )
             if settlement is not None:
-                if now < ended.attempt.settles_at_ms:
+                if now < ended.attempt.over_at_ms:
                     raise ValueError("The write may still be running")
-                ended = replace(ended, settlements=(*record.settlements, settlement))
+                known = replace(ended.attempt, settles_at_ms=ended.attempt.over_at_ms)
+                ended = replace(ended, attempt=known, settlements=(*record.settlements, settlement))
             if self._row(record) is None:
                 return False
             for other in self._others(record) if effect_id else ():
                 if other.effect_id != effect_id:
                     continue
-                if confirmed_by is not ConfirmedBy.RESPONSE:
+                if confirmed_by not in (ConfirmedBy.RESPONSE, ConfirmedBy.JOB):
                     return False
                 if other.confirmed_by is not ConfirmedBy.READ_BACK or other.finished_at_ms < record.attempt.at_ms:
                     ended = replace(ended, effect_id=None)
                 else:
                     nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
                     self._put(replace(other, state=UNCERTAIN, extra_effect_ids=(), **nothing))
+            if job is not None:
+                for place, slots in self.rows.items():
+                    if place[:2] != (record.org_id, record.project_id):
+                        continue
+                    for other in slots:
+                        if other == record or other.tool != record.tool:
+                            continue
+                        if other.job and other.job.job_id == job.job_id:
+                            self._put(replace(other, job=replace(other.job, shared=True)))
+                            ended = replace(ended, job=replace(job, shared=True))
             self._put(ended)
             return True
 
@@ -217,6 +248,28 @@ class ActionStoreConformance:
         # The times of the caller are now by the clock of the store. The lengths are the same.
         self.assertEqual(record.attempt.at_ms, claim.now_ms - 30)
         self.assertEqual(record.attempt.settles_at_ms, claim.now_ms + 100)
+
+    def test_a_settle_time_that_never_comes_stays_until_a_person_ends_it(self: Any) -> None:
+        """`Attempt` says what it means. It goes through `finish` as a time by the clock of the caller."""
+        record = self.claim(action(), attempt(lasts=5)).record
+        never = NOW + 5 + NEVER_MS
+        self.assertTrue(self.store.finish(record, UNCERTAIN, NOW, settles_at_ms=never))
+        doubt = self.slots(action())[0]
+        self.assertTrue(doubt.attempt.never_settles)
+        self.assertLess(abs(doubt.attempt.over_at_ms - record.attempt.settles_at_ms), 5_000)
+        self.assertTrue(
+            self.store.finish(doubt, DONE, NOW, effect_id="refund-1", confirmed_by=ConfirmedBy.READ_BACK)
+        )
+        # The read-back guessed, and the answer to another write says that the effect is its own.
+        theirs = action(work_id="task:2")
+        self.store.finish(self.claim(theirs).record, DONE, NOW, effect_id="refund-1", confirmed_by=ConfirmedBy.RESPONSE)
+        doubt = self.slots(action())[0]
+        if doubt.state is UNCERTAIN:  # a claim that is made later than the guess does not take it
+            self.assertTrue(doubt.attempt.never_settles)
+            self.pass_time(10)
+            by_ana = Settlement("Ana", "I looked", False, 1)
+            self.assertTrue(self.store.finish(doubt, FAILED, NOW, settlement=by_ana))
+            self.assertFalse(self.slots(action())[0].attempt.never_settles)
 
     def test_a_failed_slot_runs_again_even_with_other_content(self: Any) -> None:
         first = self.claim(action()).record
@@ -356,6 +409,49 @@ class ActionStoreConformance:
         with self.assertRaises(ValueError):
             self.store.retry(failed, attempt("call-2"), NOW)
 
+    # --- jobs ---
+
+    def test_an_accepted_job_is_in_doubt_until_it_ends(self: Any) -> None:
+        job = AcceptedJob("job-1", Payload.of({"job_id": "job-1"}))
+        first = self.claim(action()).record
+        self.assertTrue(self.store.finish(first, ACCEPTED, NOW, job=job))
+        accepted = self.slots(action())[0]
+        self.assertEqual((accepted.state, accepted.job), (ACCEPTED, job))
+        self.assertIsNotNone(accepted.finished_at_ms)
+        for same, outcome in ((action(), RESOLVE), (action(amount=1), CONFLICT)):
+            claim = self.claim(same, attempt("call-2"))
+            self.assertEqual((claim.outcome, claim.record), (outcome, accepted))
+        self.assertTrue(self.store.finish(accepted, UNCERTAIN, NOW))  # nobody can tell, and the job is kept
+        self.assertFalse(self.store.finish(accepted, DONE, NOW, confirmed_by=ConfirmedBy.JOB))
+        doubt = self.slots(action())[0]
+        self.assertEqual((doubt.state, doubt.job), (UNCERTAIN, job))
+        self.assertTrue(self.store.finish(doubt, FAILED, NOW))
+        again = self.claim(action(), attempt("call-3"))
+        self.assertEqual((again.outcome, again.record.attempt_number, again.record.job), (RUN, 2, None))
+
+    def test_only_the_same_tool_in_the_same_project_shares_job_ids(self: Any) -> None:
+        ours = action()
+        job = AcceptedJob("job-1", Payload.of(None))
+        for other in (ours, action(org_id="org-2"), action(project_id="other"), action(tool="other")):
+            self.assertTrue(self.store.finish(self.claim(other).record, ACCEPTED, NOW, job=job))
+        [first] = self.slots(ours)
+        self.assertFalse(first.job.shared)
+        theirs = action("order-2")
+        self.assertTrue(self.store.finish(self.claim(theirs).record, ACCEPTED, NOW, job=job))
+        self.assertFalse(self.store.finish(first, FAILED, NOW))
+        second = self.slots(theirs)[0]
+        self.assertTrue(second.job.shared)
+        self.assertIsNotNone(self.store.retry(second, attempt("again"), NOW))
+        self.assertTrue(self.slots(ours)[0].job.shared)
+
+    def test_another_try_forgets_the_job(self: Any) -> None:
+        first = self.claim(action()).record
+        job = AcceptedJob("job-1", Payload.of(None))
+        self.assertTrue(self.store.finish(first, ACCEPTED, NOW, job=job))
+        self.assertIsNone(self.store.retry(first, attempt("call-2"), NOW))
+        again = self.store.retry(self.slots(action())[0], attempt("call-2"), NOW)
+        self.assertEqual((again.state, again.job, again.finished_at_ms), (CLAIMED, None, None))
+
     # --- a person ---
 
     def test_a_person_settles_a_write_that_is_over(self: Any) -> None:
@@ -400,6 +496,15 @@ class ActionStoreConformance:
         self.assertEqual((guessed.state, guessed.effect_id, guessed.result), (UNCERTAIN, None, None))
         self.assertIs(self.claim(ours).outcome, RESOLVE)
 
+    def test_the_status_of_a_job_takes_an_effect_from_a_read_back_too(self: Any) -> None:
+        ours, theirs, (first, second) = self.two_works()
+        self.assertTrue(
+            self.store.finish(first, DONE, NOW, effect_id="refund-1", confirmed_by=ConfirmedBy.READ_BACK)
+        )
+        self.assertTrue(self.store.finish(second, DONE, NOW, effect_id="refund-1", confirmed_by=ConfirmedBy.JOB))
+        self.assertEqual(self.slots(theirs)[0].effect_id, "refund-1")
+        self.assertIs(self.slots(ours)[0].state, UNCERTAIN)
+
     def test_the_answer_takes_no_effect_from_a_slot_that_was_finished_before(self: Any) -> None:
         """Nobody can have taken our effect for theirs before we made it. So the system uses its ids again."""
         ours, theirs = action(), action(work_id="task:2")
@@ -419,6 +524,56 @@ class ActionStoreConformance:
         self.assertTrue(self.store.finish(second, DONE, NOW, **said))
         self.assertEqual(self.slots(ours)[0].effect_id, "refund-1")
         self.assertEqual((self.slots(theirs)[0].state, self.slots(theirs)[0].effect_id), (DONE, None))
+
+    # --- totals ---
+
+    def total(self: Any, key: str = "balance", at_ms: int | None = None) -> TotalRead:
+        value = None if key == "" else 10.0
+        return TotalRead(key, value, 1.0, self.store.now_ms() if at_ms is None else at_ms, 200)
+
+    def test_the_time_of_the_store_never_goes_back(self: Any) -> None:
+        times = [self.store.now_ms()]
+        times.append(self.claim(action()).now_ms)
+        self.pass_time(5)
+        times.append(self.store.now_ms())
+        self.assertEqual(times, sorted(times))
+        self.assertGreaterEqual(times[2], times[0] + 5)
+
+    def test_keeps_the_total_as_it_was_read(self: Any) -> None:
+        total = self.total()
+        self.pass_time(5)
+        claim = self.claim(action(), attempt(total=total))
+        self.assertEqual(claim.record.attempt.total, total)  # its time is the store's already
+        again = self.store.retry(claim.record, attempt("call-2", total=self.total()), NOW)
+        self.assertGreater(again.attempt.total.at_ms, total.at_ms)
+        self.assertEqual(self.slots(action()), [again])
+
+    def test_names_every_slot_that_can_have_moved_the_total_since(self: Any) -> None:
+        def write(order: str, key: str | None, lasts: int = LONG, **changes: Any) -> ActionRecord:
+            total = None if key is None else self.total(key)
+            return self.claim(action(order, **changes), attempt(lasts=lasts, total=total)).record
+
+        write("order-0", "balance", lasts=0)  # over long enough before our total was read
+        self.pass_time(205)
+        write("order-1", "balance")
+        same = [write("order-2", "balance"), write("order-3", ""), write("order-4", "balance", tool="charge")]
+        same.append(write("order-7", None))  # the same tool, before its owner declared a total
+        write("order-5", "stock")
+        write("order-6", "balance", org_id="org-2")
+        write("order-8", None, tool="send_email")
+        claim = self.claim(action("order-1"), attempt("call-2", total=self.total()))
+        self.assertIs(claim.outcome, WAIT)
+        self.assertEqual({r.action_key for r in claim.others}, {r.action_key for r in same})
+        # Without a total of its own, a slot has nothing to compare.
+        self.assertEqual(self.claim(action("order-3"), attempt("call-3")).others, ())
+
+    def test_a_slot_that_was_over_in_the_same_millisecond_counts(self: Any) -> None:
+        theirs = self.claim(action("order-2"), attempt(lasts=0, total=self.total())).record
+        over = theirs.attempt.settles_at_ms + 200  # and our reading can be so far behind
+        for order, at_ms, others in (("order-3", over, (theirs,)), ("order-4", over + 1, ())):
+            self.claim(action(order), attempt(lasts=0, total=self.total(at_ms=at_ms)))
+            claim = self.claim(action(order), attempt("call-2", lasts=0))
+            self.assertEqual([o for o in claim.others if o.action_key == theirs.action_key], list(others))
 
     # --- scope ---
 
@@ -496,7 +651,7 @@ class ActionStoreConformance:
             try_ = attempt(f"call-{step}", rng.choice((0, LONG)))
             what = rng.random()
             of = rng.choice(orders)
-            open_ones = [pair for pair in seen if pair[0].state in (CLAIMED, UNCERTAIN)][-6:]
+            open_ones = [pair for pair in seen if pair[0].state in OPEN][-6:]
             if what < 0.4 or not open_ones:
                 claims = [store.claim(of, try_, NOW) for store in (self.store, model)]
                 self.assertEqual(claims[0].outcome, claims[1].outcome, f"step {step}")
@@ -506,15 +661,18 @@ class ActionStoreConformance:
                 if what < 0.55:
                     pairs = [(self.store.retry(ours, try_, NOW),), (model.retry(theirs, try_, NOW),)]
                 else:
-                    state = rng.choice((DONE, DONE, UNCERTAIN, FAILED))
+                    state = rng.choice((DONE, DONE, UNCERTAIN, ACCEPTED, FAILED))
                     more: dict[str, Any] = {"settles_at_ms": NOW + rng.choice((0, LONG))}
                     if state is DONE:
                         by = rng.choice(list(ConfirmedBy))
                         more = {"effect_id": f"effect-{rng.randrange(8)}", "confirmed_by": by}
-                    done = [
-                        self.store.finish(ours, state, NOW, **more),
-                        model.finish(theirs, state, NOW, **more),
-                    ]
+                    if state is ACCEPTED:
+                        more["job"] = AcceptedJob(f"job-{step}", Payload.of({"job_id": f"job-{step}"}))
+                    if state is DONE:
+                        by = more["confirmed_by"]
+                        if by is ConfirmedBy.PERSON:
+                            more["settlement"] = Settlement("Ana", "I looked", True, 1)
+                    done = [finished(self.store, ours, state, more), finished(model, theirs, state, more)]
                     self.assertEqual(done[0], done[1], f"step {step}")
                     self.pass_time(2)  # so that both stores agree on which one finished last
                     place = (ours.org_id, ours.project_id, ours.action_key)
@@ -529,6 +687,16 @@ def run_threads(work: Callable[[int], None], count: int) -> None:
         thread.start()
     for thread in threads:
         thread.join()
+
+
+def finished(store: ActionStore, record: ActionRecord, state: ActionState, more: dict[str, Any]) -> bool:
+    """False also for a person who looks too early."""
+    try:
+        return store.finish(record, state, NOW, **more)
+    except ValueError as exc:
+        if "still be running" not in str(exc):
+            raise
+        return False
 
 
 def timeless(record: ActionRecord | None) -> Any:

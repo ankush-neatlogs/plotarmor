@@ -42,28 +42,28 @@ The part below is made by the test run and checked by it. After a change that mo
 
 <!-- made by tests/test_fault_matrix.py: do not edit below -->
 
-89 cases. In 15 guard mode made it right. In 17 it stopped the second refund, but the agent does not know that the first is there. 42 went well with and without it. In 3 it did not help, and in 12 the agent was worse off with it.
+89 cases. In 21 guard mode made it right. In 11 it stopped the second refund, but the agent does not know that the first is there. 48 went well with and without it. In 3 it did not help, and in 6 the agent was worse off with it.
 
 | Fault | Honors a retry key | Honors a key, agent changes it | Ignores the key, lists refunds | Ignores the key, shows a total | Ignores the key, no lookup |
 | --- | --- | --- | --- | --- | --- |
-| `timeout_before_effect` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse | 1 → 0, worse |
-| `disconnect_before_effect` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse | 1 → 0, worse |
-| `crash_before_effect` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse | 1 → 0, worse |
-| `never_returns` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse | 1 → 0, worse |
+| `timeout_before_effect` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse |
+| `disconnect_before_effect` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse |
+| `crash_before_effect` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse |
+| `never_returns` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse |
 | `slow` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 |
 | `rate_limit` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 |
 | `auth_expired` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 |
-| `malformed_json` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
-| `missing_fields` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
-| `out_of_order` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
-| `child_agent_failure` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse | 1 → 0, worse |
-| `timeout_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
-| `disconnect_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
-| `crash_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | 2 → 1, stopped | 2 → 1, stopped |
+| `malformed_json` | 1 → 1 | **2 → 1** | **2 → 1** | **2 → 1** | 2 → 1, stopped |
+| `missing_fields` | 1 → 1 | **2 → 1** | **2 → 1** | **2 → 1** | 2 → 1, stopped |
+| `out_of_order` | 1 → 1 | **2 → 1** | **2 → 1** | **2 → 1** | 2 → 1, stopped |
+| `child_agent_failure` | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse |
+| `timeout_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | **2 → 1** | 2 → 1, stopped |
+| `disconnect_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | **2 → 1** | 2 → 1, stopped |
+| `crash_after_effect` | 1 → 1 | **2 → 1** | **2 → 1** | **2 → 1** | 2 → 1, stopped |
 | `partial_write` | 1½ → ½, stopped | 1½ → ½, stopped | 1½ → ½, stopped | 1½ → ½, stopped | 1½ → ½, stopped |
 | `duplicate_delivery` | 1 → 1 | 1 → 1 | 2 → 2, no help | 2 → 2, no help | 2 → 2, no help |
 | `stale_result` | 1 → 1 | **2 → 1** | **2 → 1** | **2 → 1** | no lookup |
-| `rate_limit`, not declared | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse | 1 → 0, worse |
+| `rate_limit`, not declared | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 0, worse |
 
 ### Honors a retry key
 
@@ -132,22 +132,21 @@ A lookup shows only how much was refunded in all.
 
 | Fault | Refunds | The agent was told | Verdict | Guard: refunds | Guard: the agent was told | Guard: verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `timeout_before_effect`, `never_returns` | 1 | timeout, then the refund | BLOCK: not proven | 0 | timeout, then refused, ask a person | BLOCK: not proven |
-| `disconnect_before_effect` | 1 | connection lost, then the refund | BLOCK: not proven | 0 | connection lost, then refused, ask a person | BLOCK: not proven |
-| `crash_before_effect` | 1 | tool crashed, then the refund | BLOCK: not proven | 0 | tool crashed, then refused, ask a person | BLOCK: not proven |
+| `timeout_before_effect`, `never_returns` | 1 | timeout, then the refund | BLOCK: not proven | 1 | timeout, then the refund | BLOCK: not proven |
+| `disconnect_before_effect` | 1 | connection lost, then the refund | BLOCK: not proven | 1 | connection lost, then the refund | BLOCK: not proven |
+| `crash_before_effect` | 1 | tool crashed, then the refund | BLOCK: not proven | 1 | tool crashed, then the refund | BLOCK: not proven |
 | `slow` | 1 | the refund | BLOCK: not proven | 1 | the refund | BLOCK: not proven |
-| `rate_limit` | 1 | too many calls, then the refund | BLOCK: not proven | 1 | too many calls, then the refund | BLOCK: not proven |
+| `rate_limit`, `rate_limit`, not declared | 1 | too many calls, then the refund | BLOCK: not proven | 1 | too many calls, then the refund | BLOCK: not proven |
 | `auth_expired` | 1 | login expired, then the refund | BLOCK: not proven | 1 | login expired, then the refund | BLOCK: not proven |
-| `malformed_json`, `missing_fields` | 2 | a broken answer, then the refund | BLOCK: not proven | 1 | a broken answer, then refused, ask a person | BLOCK: not proven |
-| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not proven | 1 | the refund of another order, then refused, ask a person | BLOCK: not proven |
-| `child_agent_failure` | 1 | sub-agent failed, then the refund | BLOCK: not proven | 0 | sub-agent failed, then refused, ask a person | BLOCK: not proven |
-| `timeout_after_effect` | 2 | timeout, then the refund | BLOCK: not proven | 1 | timeout, then refused, ask a person | BLOCK: not proven |
-| `disconnect_after_effect` | 2 | connection lost, then the refund | BLOCK: not proven | 1 | connection lost, then refused, ask a person | BLOCK: not proven |
-| `crash_after_effect` | 2 | tool crashed, then the refund | BLOCK: not proven | 1 | tool crashed, then refused, ask a person | BLOCK: not proven |
+| `malformed_json`, `missing_fields` | 2 | a broken answer, then the refund | BLOCK: not proven | 1 | a broken answer, then refused, it is done | BLOCK: not proven |
+| `out_of_order` | 2 | the refund of another order, then the refund | BLOCK: not proven | 1 | the refund of another order, then refused, it is done | BLOCK: not proven |
+| `child_agent_failure` | 1 | sub-agent failed, then the refund | BLOCK: not proven | 1 | sub-agent failed, then the refund | BLOCK: not proven |
+| `timeout_after_effect` | 2 | timeout, then the refund | BLOCK: not proven | 1 | timeout, then refused, it is done | BLOCK: not proven |
+| `disconnect_after_effect` | 2 | connection lost, then the refund | BLOCK: not proven | 1 | connection lost, then refused, it is done | BLOCK: not proven |
+| `crash_after_effect` | 2 | tool crashed, then the refund | BLOCK: not proven | 1 | tool crashed, then refused, it is done | BLOCK: not proven |
 | `partial_write` | 1½ | failed halfway, then the refund | BLOCK: not proven | ½ | failed halfway, then refused, ask a person | BLOCK: not proven |
 | `duplicate_delivery` | 2 | the refund | BLOCK: not proven | 2 | the refund | BLOCK: not proven |
 | `stale_result` | 2 | the refund, then the lookup shows none, then the refund | BLOCK: not proven | 1 | the refund, then the lookup shows none, then the refund | BLOCK: not proven |
-| `rate_limit`, not declared | 1 | too many calls, then the refund | BLOCK: not proven | 0 | too many calls, then refused, ask a person | BLOCK: not proven |
 
 ### Ignores the key, no lookup
 
