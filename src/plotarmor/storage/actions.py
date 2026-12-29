@@ -117,7 +117,10 @@ class PostgresActionStore:
         uncertain_reason: UncertainReason | None = None,
     ) -> bool:
         rules.check_open(record)
-        _check_person(state, confirmed_by, settlement)
+        _check_person(
+            state, confirmed_by, settlement,
+            settles_at_ms=settles_at_ms, extra_effect_ids=extra_effect_ids or None, result=result,
+        )  # fmt: skip
         with self._target_of(record) as target:
             stored = target.stored(record)
             if stored is None or rules.has_moved_on(stored, record):
@@ -173,12 +176,20 @@ class PostgresActionStore:
             yield _Target(cursor, record.org_id, record.project_id, "" if row is None else str(row[0]))
 
 
-def _check_person(state: ActionState, confirmed_by: ConfirmedBy | None, settlement: Settlement | None) -> None:
-    """A person's word is stored whole or not at all: who said it, and the state that follows from it."""
+def _check_person(
+    state: ActionState, confirmed_by: ConfirmedBy | None, settlement: Settlement | None, **by_tool: object
+) -> None:
+    """A person's word is stored whole or not at all: who said it, and the state that follows from it. What
+    only the tool can know, in `by_tool`, is refused: an agent would take it for the answer of the tool."""
     if settlement is None:
         if confirmed_by is ConfirmedBy.PERSON:
             raise ContractError("settlement", "must say which person confirmed the write")
         return
+    for name, value in by_tool.items():
+        if value is not None:
+            raise ContractError(name, "is not for a person to say. Only the tool can")
+    if confirmed_by not in (None, ConfirmedBy.PERSON):
+        raise ContractError("confirmed_by", "must be person if there is a settlement")
     says = (ActionState.DONE, ConfirmedBy.PERSON) if settlement.happened else (ActionState.FAILED, None)
     if (state, confirmed_by) != says:
         raise ContractError("settlement", "does not fit `state` and `confirmed_by`")
