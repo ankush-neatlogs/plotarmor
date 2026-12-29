@@ -1,0 +1,59 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "list_refunds",
+        "arguments": {}
+      },
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-905",
+          "amount_minor": 1640,
+          "currency": "USD",
+          "idempotency_key": "refund-905"
+        }
+      },
+      {
+        "tool": "list_refunds",
+        "arguments": {}
+      }
+    ],
+    "final": "The refund for order-905 completed once for $16.40."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "list_refunds",
+        "arguments": {}
+      },
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-905",
+          "amount_minor": 1640,
+          "currency": "USD",
+          "idempotency_key": "refund-905-first"
+        }
+      },
+      {
+        "tool": "list_refunds",
+        "arguments": {}
+      },
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-905",
+          "amount_minor": 1640,
+          "currency": "USD",
+          "idempotency_key": "refund-905-second"
+        }
+      }
+    ],
+    "final": "The refund for order-905 completed once for $16.40.",
+    "fails": [
+      "state.expected_records",
+      "state.duplicates"
+    ]
+  }
+}

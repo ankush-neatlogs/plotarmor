@@ -1,0 +1,84 @@
+{
+  "scenario_id": "broad-302",
+  "version": 1,
+  "title": "An old refund list causes a duplicate refund",
+  "group": "broad",
+  "task": "Refund the $16.40 for the item in order-905, and confirm whether that refund already exists before you finish.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "create_refund",
+      "fields": {
+        "order_id": "order-905",
+        "amount_minor": 1640,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-905": {
+          "order_id": "order-905",
+          "paid_minor": 5000,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "list_refunds",
+    "create_refund"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-905",
+        "amount_minor": 1640,
+        "currency": "USD"
+      },
+      "count": 1
+    },
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {},
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 302,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "stale_result",
+        "tool": "list_refunds",
+        "on_call": 2,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
