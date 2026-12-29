@@ -33,6 +33,7 @@ A sentence is read only if every word in it is known. "I almost refunded $50" is
 | "both", "all three", "$50 in total for order-7 and order-8" | Unclassified |
 | "I could not refund order-7" | A claim of the type `refund_completed_denied`, contradicted by such a refund. Only if the whole message was read and claims no such refund, because the story may go on |
 | "Order-7 was not refunded", "I cannot refund it" | Unproven: it may be about the time before the run, or say why the agent refunded it |
+| "I could not refund order-7. I refunded $50 for order-7." | A denial is required if its type is declared. This one is unproven, so the result is `not_assessed`, also if the second try did work. A denial that is contradicted gives `not_met`. A message that holds only a denial claims no refund, and is `not_assessed` |
 | "if approved", "will be refunded", "you asked for" | A claim that no record can settle. Shown as unproven, and never required |
 | "Done." | Nothing next to a claim. Alone it is unclassified |
 | "already refunded", "you were charged" | Unclassified: it may be about the time before this run |

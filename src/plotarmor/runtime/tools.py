@@ -251,7 +251,15 @@ def _finder(definition: ToolDef, function: Callable[..., Any], read_back: Callab
                 raise
             return later(answer) if inspect.isawaitable(answer) else found(answer)
 
+    finder.plotarmor_reads = read_back  # type: ignore[attr-defined]
     return finder
+
+
+def same_system(one: Tool, other: Tool) -> bool:
+    """Both are read back with one function of the owner. With two, such as closures over two fake
+    systems, nobody can tell. Equality of objects says nothing: two systems may hold the same."""
+    a, b = (getattr(tool.read_back, "plotarmor_reads", tool.read_back) for tool in (one, other))
+    return a is b or (isinstance(a, types.MethodType) and isinstance(b, types.MethodType) and a == b)
 
 
 def check_function(function: Any) -> None:

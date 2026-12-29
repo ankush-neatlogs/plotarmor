@@ -4,9 +4,9 @@
 import { Link } from "@tanstack/react-router";
 import { Fragment, type ReactNode } from "react";
 import type { ClaimReceipt, Effect, Message, Payload } from "../api/types.ts";
-import { between, duration, plural, times } from "../lib/format.ts";
-import { fieldsOf, type ActionItem, type Attempt, type Item, type RunView } from "../lib/run.ts";
-import { readable, shortIds } from "../lib/text.ts";
+import { amountIn, between, duration, plural, times } from "../lib/format.ts";
+import { fieldsOf, inThisRun, nameOf, surplusBehind, type ActionItem, type Attempt, type Item, type RunView } from "../lib/run.ts";
+import { readable, shortIds, withAmounts } from "../lib/text.ts";
 import { DECISION, FAULT, LABEL, look, RESULT, type Mark } from "../lib/words.ts";
 import { Details, Icon, MarkView, Missing, Reference, Text, Value } from "./parts.ts";
 
@@ -29,7 +29,7 @@ const timeOf = (item: Item) => (item.kind === "action" ? item.attempts[0]!.call.
 
 function Moment({ item, view, receipts }: { item: Item; view: RunView; receipts: readonly ClaimReceipt[] | null }) {
   switch (item.kind) {
-    case "message": return <Said message={item.message} seq={item.seq} receipts={receipts} />;
+    case "message": return <Said message={item.message} seq={item.seq} receipts={receipts} view={view} />;
     case "action": return item.writes ? <Write item={item} view={view} /> : <Read item={item} />;
     case "delegation": return (
       <p className="handover"><Icon name="fork" /> Handed work to <strong><Text>{item.delegation.child_agent}</Text></strong>.{" "}
@@ -45,7 +45,7 @@ function Moment({ item, view, receipts }: { item: Item; view: RunView; receipts:
 
 // --- What was said -----------------------------------------------------------------------------------
 
-function Said({ message, seq, receipts }: { message: Message; seq: number; receipts: readonly ClaimReceipt[] | null }) {
+function Said({ message, seq, receipts, view }: { message: Message; seq: number; receipts: readonly ClaimReceipt[] | null; view: RunView }) {
   const who = message.final ? "The agent’s final message" : { user: "The user asked", system: "The agent was told", agent: "The agent said" }[message.role] ?? readable(message.role);
   const { value } = message.content;
   const mine = (receipts ?? []).filter((receipt) => receipt.message_id === message.message_id);
@@ -57,7 +57,7 @@ function Said({ message, seq, receipts }: { message: Message; seq: number; recei
         : <Held payload={message.content} />}
       {message.final && (receipts === null
         ? <Missing>Nobody checked these statements against the records.</Missing>
-        : mine.length === 0 ? <p className="quiet">No statement in this message was checked.</p> : <Statements receipts={mine} />)}
+        : mine.length === 0 ? <p className="quiet">No statement in this message was checked.</p> : <Statements receipts={mine} view={view} />)}
     </section>
   );
 }
@@ -77,19 +77,25 @@ function Marked({ text, receipts }: { text: string; receipts: readonly ClaimRece
   return out;
 }
 
-const Statements = ({ receipts }: { receipts: readonly ClaimReceipt[] }) => (
+const Statements = ({ receipts, view }: { receipts: readonly ClaimReceipt[]; view: RunView }) => (
   <ul className="statements">
     {receipts.map((receipt) => (
       <li key={receipt.receipt_id}>
         <MarkView mark={look(LABEL, receipt.label)} />
         <div>
           <p><q><Text>{receipt.quote.text}</Text></q></p>
-          <p className="quiet"><Text>{receipt.reason}</Text>{!receipt.required && " It does not count for the result."}</p>
+          <p className="quiet"><Text>{withAmounts(receipt.reason)}</Text>{!receipt.required && " It does not count for the result."}</p>
+          {receipt.label === "proven" && <Surplus item={surplusBehind(receipt.claim, view)} />}
           {receipt.evidence.length > 0 && <Details summary="Evidence">{() => <ul className="references">{receipt.evidence.map((item, index) => <Reference key={index} to={item} />)}</ul>}</Details>}
         </div>
       </li>
     ))}
   </ul>
+);
+
+/** A true statement in a run that failed needs a word, or one of the two looks wrong. */
+const Surplus = ({ item }: { item: ActionItem | null }) => item && (
+  <p className="unaware">The statement is true, and still not the whole story: “<Text>{nameOf(item)}</Text>” happened {times(item.happened!)} and was asked for {times(item.asked!)}.</p>
 );
 
 /** A payload, and an honest word about what is not in it. */
@@ -100,7 +106,7 @@ function Held({ payload }: { payload: Payload }) {
     default: return (
       <>
         {isPlain(payload.value)
-          ? <span className="pairs">{Object.entries(payload.value).map(([name, value]) => <Pair key={name} name={name} value={value} />)}</span>
+          ? <span className="pairs"><Pairs record={payload.value} /></span>
           : <Value value={payload.value} />}
         {payload.state === "clipped" && <Missing>It was cut short before PlotArmor received it.</Missing>}
         {payload.removed.length > 0 && <Missing>Removed before it was stored: <Text>{payload.removed.join(", ")}</Text></Missing>}
@@ -111,9 +117,12 @@ function Held({ payload }: { payload: Payload }) {
 
 const isPlain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const Pair = ({ name, value }: { name: string; value: unknown }) => (
-  <span className="pair"><span className="key"><Text>{name}</Text></span> <Value value={value} /></span>
-);
+const Pairs = ({ record }: { record: Readonly<Record<string, unknown>> }) => Object.entries(record).map(([name, value]) => (
+  <span className="pair" key={name}><span className="key"><Text>{name}</Text></span> <Value value={value} /><InWords amount={amountIn(name, value, record)} /></span>
+));
+
+/** `amount_minor 2000` is what the tool got. `$20.00` is what a person means by it. */
+const InWords = ({ amount }: { amount: string | null }) => amount && <> ({amount})</>;
 
 // --- Reads: one line each -----------------------------------------------------------------------------
 
@@ -151,7 +160,7 @@ function Write({ item, view }: { item: ActionItem; view: RunView }) {
         <div>
           <h3 id={title}>{readable(item.tool)}</h3>
           {item.identity
-            ? <p className="pairs">{Object.entries(item.identity).map(([name, value]) => <Pair key={name} name={name} value={value} />)}</p>
+            ? <p className="pairs"><Pairs record={item.identity} /></p>
             : <p className="quiet">Nothing says which write this is, so a repeat cannot be recognized.</p>}
         </div>
         <Tally item={item} ended={view.end !== null} />
@@ -160,7 +169,7 @@ function Write({ item, view }: { item: ActionItem; view: RunView }) {
         {item.attempts.map((attempt, index) => (
           <Fragment key={attempt.call.seq}>
             {index > 0 && <Between before={item.attempts[index - 1]!} after={attempt} />}
-            <AttemptColumn attempt={attempt} item={item} index={index} next={item.attempts[index + 1]} watched={view.watched} />
+            <AttemptColumn attempt={attempt} item={item} index={index} next={item.attempts[index + 1]} view={view} />
           </Fragment>
         ))}
       </div>
@@ -190,7 +199,7 @@ function Tally({ item, ended }: { item: ActionItem; ended: boolean }) {
   );
 }
 
-function AttemptColumn({ attempt, item, index, next, watched }: { attempt: Attempt; item: ActionItem; index: number; next: Attempt | undefined; watched: boolean }) {
+function AttemptColumn({ attempt, item, index, next, view }: { attempt: Attempt; item: ActionItem; index: number; next: Attempt | undefined; view: RunView }) {
   const { did, decision, replyLost } = attempt;
   const passed = did.kind !== "stopped";
   const id = attempt.call.body.call_id;
@@ -199,11 +208,11 @@ function AttemptColumn({ attempt, item, index, next, watched }: { attempt: Attem
       <h4><span>Call {attempt.number}</span> <Records attempt={attempt} /></h4>
       <dl>
         <Stage name="Agent asked" node="agent"><Asked attempt={attempt} item={item} index={index} /></Stage>
-        <Stage name="PlotArmor" node={decision ? (passed ? (decision.body.decision === "run" ? "open" : "ajar") : "shut") : watched ? "open" : "none"}>
+        <Stage name="PlotArmor" node={decision ? (passed ? (decision.body.decision === "run" ? "open" : "ajar") : "shut") : view.watched ? "open" : "none"}>
           {decision
             ? <><MarkView mark={(DECISION[decision.body.decision] ?? unknownDecision(decision.body.decision))[decision.body.enforced || decision.body.decision === "run" ? "did" : "would"]} />
-                {decision.body.decision !== "run" || decision.body.reason !== "A new action." ? <p><Text>{shortIds(decision.body.reason)}</Text></p> : null}</>
-            : watched ? <p className="quiet">Only watched</p> : <Missing>No decision is on record.</Missing>}
+                {decision.body.decision !== "run" || decision.body.reason !== "A new action." ? <p><Text>{shortIds(inThisRun(decision.body.reason, view))}</Text></p> : null}</>
+            : view.watched ? <p className="quiet">Only watched</p> : <Missing>No decision is on record.</Missing>}
         </Stage>
         <Stage name="Tool" node={{ wrote: "full", reported: "half", unknown: "unknown", stopped: "skipped", nothing: "empty", answered: "full", waiting: "unknown" }[did.kind]}>
           <ToolDid attempt={attempt} item={item} />
@@ -231,6 +240,7 @@ function Asked({ attempt, item, index }: { attempt: Attempt; item: ActionItem; i
   const payload = attempt.call.body.arguments;
   if (payload.state === "too_large" || payload.state === "not_json" || !isPlain(payload.value)) return <Held payload={payload} />;
   const first = item.attempts[0]!;
+  const values = payload.value;
   const fields = fieldsOf(attempt, first, item.definition);
   const key = item.definition?.key_argument;
   const compared = fields.filter((field) => field.role !== "other");
@@ -241,7 +251,7 @@ function Asked({ attempt, item, index }: { attempt: Attempt; item: ActionItem; i
         {fields.map((field) => (
           <li key={field.name} data-role={field.role} data-changed={field.changed || undefined}>
             <span className="key"><Text>{field.name}</Text></span>{" "}
-            {field.removed ? <span className="removed">removed before storage</span> : <Value value={field.value} />}
+            {field.removed ? <span className="removed">removed before storage</span> : <><Value value={field.value} /><InWords amount={amountIn(field.name, field.value, values)} /></>}
             {field.changed && <span className="changed">{field.role === "other" ? "changed, not compared" : "changed"}</span>}
           </li>
         ))}
@@ -275,7 +285,7 @@ const Slab = ({ effect, surplus }: { effect: Effect; surplus?: boolean }) => (
   <div className="slab" data-kind={surplus ? "surplus" : "real"}>
     <strong><Text>{effect.id}</Text></strong>
     <span>{surplus ? "Written, and nobody asked for it" : "Written, and read back"}</span>
-    <span className="pairs">{Object.entries(effect.fields).map(([name, value]) => <Pair key={name} name={name} value={value} />)}</span>
+    <span className="pairs"><Pairs record={effect.fields} /></span>
   </div>
 );
 

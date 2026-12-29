@@ -88,10 +88,16 @@ class SqliteActionStore:
     """`busy_seconds` is how long a call waits for other processes before it raises. `clock` counts
     seconds, and is for a simulation that has its own time: all users of the file must share it."""
 
-    def __init__(self, path: str | os.PathLike[str], *, busy_seconds: float = 5.0, clock: Callable[[], float] | None = None) -> None:
+    def __init__(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        busy_seconds: float = 5.0,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self._clock = clock
         self._path = Path(path).absolute()
         self._busy_seconds = busy_seconds
-        self._clock = clock
         self._parents: list[_Connection] = []
         self._own = _Connection()
         try:

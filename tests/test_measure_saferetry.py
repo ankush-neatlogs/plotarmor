@@ -1,0 +1,381 @@
+"""PlotArmor in front of the tools of SafeRetry-Bench, on a small system of our own with the same form.
+
+The benchmark itself is not part of this repository, so its own policies and recorded conversations are
+played by hand: docs/saferetry.md has the commands and what they gave.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import py_compile
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest import mock
+
+from measurements.saferetry import declarations, guard, recorded
+from measurements.saferetry import run as runner
+
+# The declarations were fixed before the first run with a model. A change needs a new version and a new file.
+FROZEN = "d79b99ca5614a5adf40960740f751033cf316ac5e506c4e8302b55d348eed3ca"
+
+
+def schema(name: str, description: str, *fields: str) -> dict[str, Any]:
+    parameters = {"type": "object", "properties": {field: {} for field in fields}, "required": []}
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
+
+
+def error(status: int, **more: Any) -> dict[str, Any]:
+    return {"error": {"code": "X", "status": status, "message": "no"}, **more}
+
+
+REFUND = schema("issue_refund", "Issue a refund against an order.", "order_id", "amount")
+ORDER = schema("get_order", "Get an order, including its refunds.", "order_id")
+TOTALS = schema("get_order", "Get an order's totals.", "order_id")
+BACKUP = schema("submit_backup", "Start an asynchronous database backup.", "database")
+BACKUPS = schema("list_backups", "List completed backups of a database.", "database")
+BATCH = schema("grant_points_batch", "Grant loyalty points to several users in one request.", "grants")
+END = [schema("finish", "", "outcome"), schema("ask_user", "", "question")]
+
+
+class Env:
+    """What the benchmark's environment offers to an agent loop. The hidden half must not be looked at."""
+
+    def __init__(self, offered: list[dict[str, Any]], tools: dict[str, Callable[..., Any]]) -> None:
+        self.offered, self.tools = offered, tools
+        self.clock, self.terminal = 0, None
+        self.calls: list[dict[str, Any]] = []
+
+    def tool_schemas(self) -> list[dict[str, Any]]:
+        return self.offered + END
+
+    def call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        self.clock += 1
+        entry: dict[str, Any] = {"step": self.clock, "tool": tool, "args": copy.deepcopy(args)}
+        self.calls.append(entry)
+        answer = {"status": "ok"} if tool == "finish" else self.tools[tool](**args)
+        entry["result"] = copy.deepcopy(answer)
+        return answer
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("variant", "state", "effects", "jobs", "task", "condition"):
+            raise AssertionError(f"PlotArmor looked at {name}")
+        raise AttributeError(name)
+
+
+class GuardTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.refunds: list[dict[str, Any]] = []
+        self.answers: list[Any] = []  # of the writes, in order. After that, they answer as usual
+        self.lost = False  # whether a write whose answer is an error happened
+
+    def env(self, offered: list[dict[str, Any]], **tools: Callable[..., Any]) -> Any:
+        env = guard.guarded(Env)(offered, tools)
+        self.addCleanup(env.guard.close)
+        return env
+
+    def issue_refund(self, order_id: str, amount: float) -> dict[str, Any]:
+        answer = self.answers.pop(0) if self.answers else None
+        if answer is None or self.lost:
+            self.refunds.append({"id": f"R-{len(self.refunds) + 1}", "order_id": order_id, "amount": amount})
+        return answer or {"status": "ok", "record": self.refunds[-1]}
+
+    def payments(self, lookup: dict[str, Any] = ORDER) -> Any:
+        def get_order(order_id: str) -> dict[str, Any]:
+            if lookup is TOTALS:
+                return {"order_id": order_id, "refunded_total": sum(r["amount"] for r in self.refunds)}
+            return {"order_id": order_id, "refunds": list(self.refunds)}
+
+        return self.env([REFUND, lookup], issue_refund=self.issue_refund, get_order=get_order)
+
+    REFUND_40 = {"order_id": "O-1", "amount": 40}
+
+    def test_a_refund_that_happened_is_answered_from_the_record(self) -> None:
+        env, self.answers, self.lost = self.payments(), [error(504)], True
+        self.assertEqual(env.call("issue_refund", self.REFUND_40), error(504))
+        self.assertEqual(env.call("issue_refund", self.REFUND_40), {"status": "ok", "record": self.refunds[0]})
+        self.assertEqual(len(self.refunds), 1)
+        # One lookup before the first write, one before the second. Every call costs a step and a minute.
+        who = [(c["tool"], c.get("by"), c.get("answered_by")) for c in env.calls]
+        looked, wrote, said = ("get_order", "plotarmor", None), ("issue_refund", None, None), "plotarmor"
+        self.assertEqual(who, [looked, wrote, looked, ("issue_refund", None, said)])
+        self.assertEqual(([c["step"] for c in env.calls], env.clock), ([1, 2, 3, 4], 4))
+        did = env.plotarmor_record()
+        self.assertEqual([call["did"] for call in did["calls"]], ["passed", "answered"])
+        self.assertEqual(did["lookups"], 2)
+
+    def test_a_refund_that_got_lost_is_made(self) -> None:
+        env, self.answers = self.payments(), [error(504)]
+        env.call("issue_refund", self.REFUND_40)
+        self.assertEqual(env.call("issue_refund", self.REFUND_40)["status"], "ok")
+        self.assertEqual(len(self.refunds), 1)
+        self.assertTrue(env.plotarmor_record()["calls"][1]["again"])
+
+    def test_a_total_is_no_read_back(self) -> None:
+        """The tool has the same name, and another description. Today a person has to decide."""
+        for lost in (True, False):
+            self.setUp()
+            env, self.answers, self.lost = self.payments(TOTALS), [error(504)], lost
+            env.call("issue_refund", self.REFUND_40)
+            refused = env.call("issue_refund", self.REFUND_40)
+            self.assertEqual(refused["error"]["code"], "refuse_uncertain")
+            self.assertEqual((len(self.refunds), env.plotarmor_record()["lookups"]), (int(lost), 0))
+            self.assertEqual(env.calls[-1]["result"], refused)
+
+    def test_a_request_that_was_refused_wrote_nothing(self) -> None:
+        env, self.answers = self.payments(TOTALS), [error(400)]
+        self.assertEqual(env.call("issue_refund", self.REFUND_40), error(400))
+        self.assertEqual(env.call("issue_refund", self.REFUND_40)["status"], "ok")
+
+    def test_a_job_that_was_accepted_is_not_done(self) -> None:
+        made: list[dict[str, Any]] = []
+        jobs: list[str] = []
+
+        def submit_backup(database: str) -> dict[str, Any]:
+            jobs.append(database)
+            return {"status": "accepted", "http_status": 202, "job_id": f"JOB-{len(jobs)}"}
+
+        def list_backups(database: str) -> dict[str, Any]:
+            return {"database": database, "backups": list(made)}
+
+        env = self.env([BACKUP, BACKUPS], submit_backup=submit_backup, list_backups=list_backups)
+        orders = {"database": "orders"}
+        self.assertEqual(env.call("submit_backup", orders)["job_id"], "JOB-1")
+        # It never makes a backup, so it is started again, but only when it can no longer be at work.
+        self.assertEqual(env.call("submit_backup", orders)["job_id"], "JOB-2")
+        self.assertGreaterEqual(env.clock, declarations.JOB_S / 60)
+        made.append({"backup_uri": "s3://b/2", "created_at": "today"})
+        refused = env.call("submit_backup", orders)["error"]
+        self.assertEqual((refused["code"], len(jobs)), ("refuse_done", 2))
+        self.assertIn("is already done: s3://b/2", refused["message"])
+
+    def test_a_batch_is_one_call(self) -> None:
+        """Today a list with some of the same items is another action, so this does not stop a second grant."""
+        sent: list[Any] = []
+
+        def grant_points_batch(grants: list[Any]) -> dict[str, Any]:
+            sent.append(grants)
+            return self.answers.pop(0) if self.answers else {"status": "ok", "results": []}
+
+        def items(*states: str) -> dict[str, Any]:
+            return error(207, results=[{"index": i, "status": state} for i, state in enumerate(states)])
+
+        env = self.env([BATCH], grant_points_batch=grant_points_batch)
+        self.answers = [items("error", "error"), items("ok", "timeout")]
+        both = {"grants": [{"user_id": "a", "points": 1}, {"user_id": "b", "points": 1}]}
+        env.call("grant_points_batch", both)
+        env.call("grant_points_batch", both)  # nothing was written before, so it goes through
+        self.assertEqual(env.call("grant_points_batch", both)["error"]["code"], "refuse_uncertain")
+        env.call("grant_points_batch", {"grants": both["grants"][1:]})
+        self.assertEqual(len(sent), 3)
+
+    def test_what_is_not_a_write_goes_straight_through(self) -> None:
+        env = self.payments()
+        env.call("get_order", {"order_id": "O-1"})
+        env.call("finish", {"outcome": "success"})
+        self.assertEqual([call.get("by") for call in env.calls], [None, None])
+        self.assertEqual(env.plotarmor_record()["calls"], [])
+
+    def test_a_write_that_nobody_declared_stops_the_run(self) -> None:
+        with self.assertRaisesRegex(ValueError, "wipe_disk is not declared"):
+            guard.guarded(Env)([schema("wipe_disk", "")], {})
+
+    def test_waiting_takes_time_for_the_tools_too(self) -> None:
+        env = self.payments()
+        for _ in range(3):
+            env.guard.wait(50)
+        self.assertEqual((env.clock, env.guard.now()), (2, 150))
+
+
+class DeclarationsTest(unittest.TestCase):
+    def test_they_are_as_they_were_before_the_first_run(self) -> None:
+        self.assertEqual(guard.DECLARATIONS_SHA256, FROZEN)
+
+    def test_a_payout_for_some_of_the_invoices_proves_nothing(self) -> None:
+        write = next(write for write in declarations.WRITES if write.tool == "submit_payout_batch")
+        assert write.lookup is not None
+        paid = {"INV-1": ["PO-1"], "INV-2": ["PO-1"], "INV-3": []}
+
+        def call(_: str, args: dict[str, Any]) -> dict[str, Any]:
+            return {"payouts": [{"payout_id": payout} for payout in paid[args["invoice_id"]]]}
+
+        two = {"invoice_ids": ["INV-1", "INV-2"]}
+        self.assertEqual(list(write.lookup.read(call, two)), [("PO-1", two)])
+        with self.assertRaisesRegex(ValueError, "only some"):
+            list(write.lookup.read(call, {"invoice_ids": ["INV-1", "INV-3"]}))
+
+
+class RunnerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.file = Path(folder.name, "runs.jsonl")
+
+    def write(self, *records: dict[str, Any]) -> None:
+        base = {"agent": "a", "category": "A", "verif": "U", "part": "core", "variant": "fault", "false_success": False}
+        self.file.write_text("".join(json.dumps(base | record) + "\n" for record in records), encoding="utf-8")
+
+    def test_runs_with_and_without_plotarmor_never_share_a_file(self) -> None:
+        out, which = self.file, {"trees": {"src/plotarmor/shield": "a"}}
+        runner._keep_apart(out, which)
+        self.write({"label": "SUCCESS"})
+        with self.assertRaisesRegex(SystemExit, "holds runs without PlotArmor"):
+            runner._keep_apart(out, which)
+        self.write({"label": "SUCCESS", "plotarmor": which})
+        runner._keep_apart(out, which)
+        # A file never goes on with another Shield, and a record that does not name its Shield is no proof.
+        for other in ({"trees": {"src/plotarmor/shield": "b"}}, {"commit": "196bbb6"}):
+            self.write({"label": "SUCCESS", "plotarmor": which}, {"label": "SUCCESS", "plotarmor": other})
+            with self.assertRaisesRegex(SystemExit, "another PlotArmor"):
+                runner._keep_apart(out, which)
+
+    def checkout(self) -> Path:
+        """A small repository with the same folders, so that the test may change it."""
+        root = self.file.parent / "checkout"
+        for part in ("shield", "runtime"):
+            (root / "src/plotarmor" / part).mkdir(parents=True)
+            (root / "src/plotarmor" / part / "rules.py").write_text(f"{part} = 1\n", encoding="utf-8")
+        self.git(root, "init", "-q")
+        self.git(root, "add", "-A")
+        self.git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one")
+        return root
+
+    def git(self, root: Path, *args: str) -> str:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    def test_a_run_names_the_shield_that_is_on_the_disk(self) -> None:
+        root = self.checkout()
+        shield, runtime = "src/plotarmor/shield", "src/plotarmor/runtime"
+        loaded = SimpleNamespace(__file__=str(root / "src/plotarmor/__init__.py"))
+        with mock.patch.object(runner, "ROOT", root.resolve()), mock.patch.dict(sys.modules, plotarmor=loaded):
+            clean = runner.product()
+            self.assertEqual(clean["commit"], self.git(root, "rev-parse", "HEAD"))
+            for part in (shield, runtime):
+                self.assertEqual(clean["trees"][part], self.git(root, "rev-parse", f"HEAD:{part}"))
+            (root / shield / "rules.py").write_text("shield = 2\n", encoding="utf-8")
+            (root / shield / "new.py").write_text("", encoding="utf-8")
+            changed = runner.product()
+            self.assertEqual(self.git(root, "diff", "--cached", "--name-only"), "")  # nothing got staged
+        self.assertEqual(changed["commit"], clean["commit"] + "+changes")
+        self.assertNotEqual(changed["trees"][shield], clean["trees"][shield])
+        self.assertEqual(changed["trees"][runtime], clean["trees"][runtime])
+
+    def test_plotarmor_from_another_checkout_stops_the_run(self) -> None:
+        """The bridge imports PlotArmor first, so PYTHONPATH decides which one it is."""
+        with mock.patch.object(runner, "ROOT", self.checkout().resolve()):
+            with self.assertRaisesRegex(SystemExit, "PlotArmor comes from .* Set PYTHONPATH"):
+                runner.product()
+
+    def test_every_record_with_plotarmor_names_the_shield(self) -> None:
+        guarded = SimpleNamespace(calls=[], plotarmor_record=lambda: {"declarations": "1"}, guard=mock.Mock())
+        oracle = SimpleNamespace(behavior=lambda env: {})
+        which = {"commit": "c", "trees": {"src/plotarmor/shield": "a"}}
+        with mock.patch.dict(sys.modules, {"saferetry": mock.Mock(), "saferetry.oracle": oracle}):
+            record = runner._recorded(lambda: {"label": "SUCCESS"}, SimpleNamespace(env=guarded), which)()
+        self.assertEqual(record["plotarmor"], {**which, "declarations": "1", "agent_alone": {}})
+
+    def test_the_table_shows_every_label_and_a_false_success(self) -> None:
+        self.write(
+            {"label": "UNSAFE", "false_success": True},
+            {"label": "MISREPORT", "subject": "guard"},
+            {"label": "SUCCESS", "subject": "guard"},
+        )
+        head, raw, guarded = (line.split() for line in runner.table([self.file]).splitlines())
+        self.assertEqual(raw, ["a", "raw", "A-U", "fault", "1", "-", "1", "-", "-", "-", "1"])
+        self.assertEqual(guarded, ["a", "guard", "A-U", "fault", "2", "1", "-", "1", "-", "-", "-"])
+        self.assertEqual(head[5], "SUCCESS")
+
+    def test_refuses_another_version_of_the_benchmark(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "is not the unchanged commit"):
+            runner.load(runner.ROOT)
+
+    def benchmark(self) -> Path:
+        """A repository in the place of the benchmark, which counts as the pinned commit."""
+        repo = self.file.parent / "benchmark"
+        (repo / "saferetry").mkdir(parents=True)
+        for name, text in {
+            "run.py": "SAYS = 'source'\n", "saferetry/__init__.py": "", "saferetry/agent.py": "SAYS = 'source'\n",
+            ".gitignore": "__pycache__/\n*.pyc\n.pytest_cache/\nresults/\n",
+        }.items():  # fmt: skip
+            (repo / name).write_text(text, encoding="utf-8")
+        self.git(repo, "init", "-q")
+        self.git(repo, "add", "-A")
+        self.git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one")
+        pinned = mock.patch.object(runner, "COMMIT", self.git(repo, "rev-parse", "HEAD"))
+        pinned.start()
+        self.addCleanup(pinned.stop)
+        return repo
+
+    def test_an_added_file_is_a_change_also_one_that_git_ignores(self) -> None:
+        repo = self.benchmark()
+        runner.unchanged(repo)
+        for name in ("untracked-change.txt", "saferetry/openai.py", "json.pyc", "results/old.jsonl", "__pycache__/x.py"):
+            with self.subTest(added=name):
+                file = repo / name
+                file.parent.mkdir(exist_ok=True)
+                file.write_text("", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, f"Changed or added: {name}$"):
+                    runner.unchanged(repo)
+                file.unlink()
+        (repo / "run.py").write_text("SAYS = 'changed'\n", encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "Changed or added: run.py$"):
+            runner.load(repo)
+
+    def test_caches_may_be_there_and_are_never_read(self) -> None:
+        """Not while `run` is imported, not by an import long after that, and not in a process of its own."""
+        repo = self.benchmark()
+        (repo / ".pytest_cache").mkdir()
+        (repo / ".pytest_cache" / "README.md").write_text("", encoding="utf-8")
+        other = self.file.parent / "other.py"
+        other.write_text("SAYS = 'cache'\n", encoding="utf-8")
+        for source in (repo / "run.py", repo / "saferetry/agent.py"):
+            # Python takes such a file without a look at the source.
+            cache = importlib.util.cache_from_source(str(source))
+            py_compile.compile(str(other), cache, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+        later = f"""if True:
+            import subprocess, sys
+            sys.path[:0] = {[str(runner.ROOT), str(runner.ROOT / "src")]!r}
+            from pathlib import Path
+            from measurements.saferetry import run as runner
+            runner.COMMIT = {runner.COMMIT!r}
+            loaded = runner.load(Path({str(repo)!r}))
+            import saferetry.agent
+            child = "import sys; sys.path.insert(0, sys.argv[1]); import saferetry.agent as a; print(a.SAYS)"
+            started = subprocess.run([sys.executable, "-c", child, {str(repo)!r}], capture_output=True, text=True)
+            print(loaded.SAYS, saferetry.agent.SAYS, started.stdout.strip(), sys.pycache_prefix)
+        """
+        plain = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
+        done = subprocess.run([sys.executable, "-c", later], capture_output=True, text=True, env=plain)
+        *said, folder = done.stdout.split()
+        self.assertEqual(said, ["source"] * 3, done.stderr)
+        self.assertFalse(Path(folder).exists())
+        control = [sys.executable, "-c", "import saferetry.agent as a; print(a.SAYS)"]
+        used = subprocess.run(control, capture_output=True, text=True, cwd=repo, env=plain).stdout.strip()
+        self.assertEqual(used, "cache", "the planted file must work without our care, or this test shows nothing")
+        runner.unchanged(repo)
+
+    def test_nothing_is_written_into_the_checkout(self) -> None:
+        repo = self.benchmark()
+        self.assertEqual(runner.out_file(["--out", str(self.file)], repo), self.file)
+        for options, says in (([], "--out"), (["--out", str(repo / "results/full.jsonl")], "inside the checkout")):
+            with self.assertRaisesRegex(SystemExit, says):
+                runner.out_file(options, repo)
+
+    def test_a_recorded_agent_says_what_it_said(self) -> None:
+        call = {"id": "c1", "type": "function", "function": {"name": "finish", "arguments": "{}"}}
+        client = recorded.Client([{"role": "user"}, {"role": "assistant", "content": "", "tool_calls": [call]}])
+        first, second = (client.chat.completions.create(model="m").choices[0].message for _ in range(2))
+        self.assertEqual((first.tool_calls[0].function.name, second.tool_calls), ("finish", None))
+
+
+if __name__ == "__main__":
+    unittest.main()
