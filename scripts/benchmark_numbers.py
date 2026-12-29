@@ -45,6 +45,12 @@ SAFERETRY = (
     ("astra", "GPT-6.3 Astra", "[S] [P]", "astra-ledgers.json"),
 )
 FREE = "$0, no model"
+BILLING_EVIDENCE = (
+    ("reservation identity", "reservation_identity"),
+    ("matched usage", "matched_usage"),
+    ("invoice limits", "invoice_limits"),
+    ("served-model identity", "served_model_identity"),
+)
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
@@ -125,7 +131,7 @@ class Pairs:
         models = json.loads((root / "measurements/tau2/models.json").read_text(encoding="utf-8"))
         price = next(m for m in models.values() if isinstance(m, dict) and m["model"] == self.runs[0][0]["model"])
         tokens = [sum(run["tokens"][i] for pair in self.runs for run in pair) for i in (0, 1)]
-        return f"${(tokens[0] * price['price_in'] + tokens[1] * price['price_out']) / 1e6:.2f} from tokens"
+        return list_price_only(f"${(tokens[0] * price['price_in'] + tokens[1] * price['price_out']) / 1e6:.2f} from recorded tokens")
 
     def part(self, **fields: str) -> list[tuple[Record, Record]]:
         return [pair for pair in self.runs if all(pair[0][name] == value for name, value in fields.items())]
@@ -159,7 +165,20 @@ def load(path: Path) -> tuple[Record, list[Record]]:
     return head, runs
 
 
-def spent(ledgers: list[Record]) -> str:
+def list_price_only(value: str) -> str:
+    return f"list-price only: {value}; not a provider invoice"
+
+
+def missing_billing_evidence(evidence: Record | None) -> tuple[str, ...]:
+    if evidence is None:
+        return tuple(label for label, _ in BILLING_EVIDENCE)
+    return tuple(label for label, field in BILLING_EVIDENCE if evidence.get(field) is not True)
+
+
+def spent(ledgers: list[Record], evidence: Record | None = None) -> str:
+    missing = missing_billing_evidence(evidence)
+    if missing:
+        return "not assessed: final billing evidence is missing " + ", ".join(missing)
     text = f"${sum(ledger['known_usd'] for ledger in ledgers):.2f} by ledger"
     unknown = sum(ledger["without_reported_use"] for ledger in ledgers)
     return text + (f", {unknown} of {sum(x['requests'] for x in ledgers)} requests failed" if unknown else "")
