@@ -63,6 +63,7 @@ class KindsTest(unittest.TestCase):
         self.assertEqual(found.models, prices.models)
         self.assertEqual(found.tool_call_microusd, {"create_refund": 0, "send_email": 0})
 
+    def test_analyze_run_reads_bundles_and_separates_plotarmor_status(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             bench = root / "bench"

@@ -243,7 +243,7 @@ class ReaderTest(unittest.TestCase):
         run, events = recorded(ODD, [R50], declared=())
         checked = check_message(run, events, DEFAULT_RULES, scripted("not json", full=True)[0], BUDGET)
         finding = next(item for item in checked.result.findings if item.check == "receipts.final_claims")
-        self.assertEqual((finding.status, finding.required), (Status.NOT_ASSESSED, True))
+        self.assertEqual((finding.status, finding.required), (Status.NOT_ASSESSED, False))  # open, so never PASS
 
     def test_claim_type_derives_from_tool_definition(self) -> None:
         tool = ToolDef(

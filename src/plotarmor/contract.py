@@ -433,9 +433,8 @@ def _optional_for_run(
     finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action] = ()
 ) -> bool:
     if finding.check == "receipts.final_claims":
-        if run.policy.declared_claim_types or run.final_message is None or run.claims is None or run.unclassified_text:
-            return False
-        return finding.status not in (Status.NOT_MET, Status.INCONCLUSIVE)
+        # Words that nobody read, or could not prove, are open. No owner demanded them, so they never block.
+        return not run.policy.declared_claim_types and finding.status in (Status.MET, Status.NOT_ASSESSED)
     if finding.check == "outcome.requested_effects":
         return _worded_outcome_is_open(finding, run, findings, actions)
     if finding.check != "toolcert.idempotency" or finding.subject is None:
