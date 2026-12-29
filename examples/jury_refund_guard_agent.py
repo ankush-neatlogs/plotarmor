@@ -2,7 +2,7 @@
 
 from plotarmor.runtime import Armor
 
-armor = Armor.local("jury-refund", "1", mode="observe")
+armor = Armor.local("jury-refund", "1", mode="guard")
 refunds = []
 
 
