@@ -88,8 +88,8 @@ def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
 
 
 def gets_seed(plan: Plan) -> bool:
-    """The Responses API takes none."""
-    return bool(models()[plan.model]["route"] != "responses")
+    """Only tau2-bench sends one, and the Responses API takes none."""
+    return "seed" in plan.settings["sent_to_openrouter"] and models()[plan.model]["route"] == "openrouter"
 
 
 def models() -> dict[str, dict[str, Any]]:

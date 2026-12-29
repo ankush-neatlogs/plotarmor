@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -15,13 +16,16 @@ from unittest import mock
 
 from measurements import plans, start
 from measurements.acid_bench import declarations as acid
+from measurements.acid_bench.relay import responses
 from measurements.checkout import PRODUCT
+from measurements.responses_bridge import ChatClient, Ledger
 from measurements.saferetry import guard as saferetry
 from measurements.saferetry import report
 from measurements.saferetry import run as runner
 from measurements.tau2 import declarations_2, tasks
 from measurements.tau2.guard import sha256_of
 from tests.plans_support import pinned
+from tests.test_models_responses import KEY, Provider, events, message, stream, wire
 
 SECOND = "5" * 40
 
@@ -66,9 +70,10 @@ class PlansTest(unittest.TestCase):
     def test_the_caps_stay_below_what_the_user_allows(self) -> None:
         """BENCH-083: $2,500 for Astra and $200 for DeepSeek, with what the ledgers held before this plan."""
         held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0}
-        for name, most in (("astra", 2500), ("deepseek-1214", 200)):
+        for name, most, whole_product in (("astra", 2500, 250), ("deepseek-1214", 200, 20)):
             caps = sum(plan.own.get("caps_usd", {}).get(name, 0) for plan in plans.load())
-            self.assertLess(held[name] + caps + 2 * start.TRY_CAPS[name], most)
+            trials = sum(start.TRY_CAPS[name] for plan in plans.load() if plan.benchmark == "tau2" and name in plan.own.get("caps_usd", {}))
+            self.assertLess(held[name] + caps + trials + whole_product, most)
 
 
 class StartTest(unittest.TestCase):
@@ -143,24 +148,96 @@ class StartTest(unittest.TestCase):
             self.assertIn("guard: ended with 3", said.getvalue())
             self.assertFalse(Path(never).exists())  # nothing follows a failure
 
-    def test_only_the_pinned_plotarmor_without_changes_starts(self) -> None:
-        def begin(commit: str) -> int:
-            args = ["saferetry", "deepseek-1214", "--ext", "/ext"]
-            with mock.patch.object(start.checkout, "product", return_value={"commit": commit, "trees": {}}):
-                return start.main(args)
-
+    def begin(self, commit: str, *more: str) -> tuple[int, str]:
+        """How the command ended and what it said. A process that it would start is a failure of the test, unless
+        `start` is replaced."""
         with (
-            mock.patch("sys.stderr", new_callable=io.StringIO) as said, mock.patch("sys.stdout"),
-            mock.patch.dict(os.environ, OPENROUTER_API_KEY="k"), mock.patch.object(start, "start", return_value=0) as started,
-        ):  # fmt: skip
-            for pin, commit, says in ((SECOND, "6" * 40, "the plan is for"), (None, "6" * 40 + "+changes", "not committed")):
-                with pinned(pin), self.assertRaises(SystemExit):
-                    begin(commit)
-                self.assertIn(says, said.getvalue())
+            mock.patch.object(start.checkout, "product", return_value={"commit": commit, "trees": {}}),
+            mock.patch.dict(os.environ, OPENROUTER_API_KEY="k", GATEWAY_API_KEY="k"),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as said,
+            mock.patch("sys.stderr", said),
+        ):
+            try:
+                return start.main(["saferetry", "astra", "--ext", "/ext", *more]), said.getvalue()
+            except SystemExit as ended:
+                return int(ended.code or 0), said.getvalue()
+
+    def test_an_open_plan_starts_nothing_and_show_says_so(self) -> None:
+        with pinned(None), mock.patch.object(start.subprocess, "run", side_effect=AssertionError("started")) as run:
+            for more in ([], ["--try"]):
+                ended, said = self.begin(SECOND, *more)
+                self.assertNotEqual(ended, 0)
+                self.assertIn("NOT PINNED", said)
+                self.assertIn("Nothing was started.", said)
+            ended, said = self.begin(SECOND, "--show")
+            self.assertEqual(ended, 0)
+            self.assertTrue(said.startswith("SHOW ONLY, nothing is started."), said)
+            self.assertIn("NOT PINNED", said)
+            self.assertIn("A start would be refused.", said)
+            run.assert_not_called()
+
+    def test_the_pin_comes_from_a_later_plan_that_changes_nothing_else(self) -> None:
+        """The pinned commit cannot name itself, so the plan in its own checkout stays open."""
+        later = json.loads(plans.FILE.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as folder, pinned(None), mock.patch.object(start, "start", return_value=0) as started:
+            file = Path(folder, "plans.json")
+
+            def give(data: dict[str, Any], commit: str) -> tuple[int, str]:
+                file.write_text(json.dumps(data), encoding="utf-8")
+                return self.begin(commit, "--plans", str(file))
+
+            later["shields"]["second"]["commit"] = SECOND
+            for commit, says in (("6" * 40, "The plan is for PlotArmor"), (SECOND + "+changes", "not committed")):
+                ended, said = give(later, commit)
+                self.assertNotEqual(ended, 0)
+                self.assertIn(says, said)
+            raised = json.loads(json.dumps(later))
+            raised["plans"][-1]["caps_usd"]["astra"] = 9999
+            self.assertIn("in more than the pin", give(raised, SECOND)[1])
             started.assert_not_called()
-            with pinned(SECOND):
-                self.assertEqual(begin(SECOND), 0)
+            self.assertEqual(give(later, SECOND)[0], 0)
             started.assert_called_once()
+
+
+class SentTest(unittest.TestCase):
+    """What the plan says about the settings of a model is what the provider gets."""
+
+    NOT_SENT = ("max_tokens", "max_output_tokens", "max_completion_tokens", "reasoning", "temperature", "seed")
+
+    def test_the_plan_reserves_what_the_runners_reserve(self) -> None:
+        data = json.loads(plans.FILE.read_text(encoding="utf-8"))
+        for name, about in plans.models().items():
+            self.assertEqual(data["models"][name]["always_sent"], about["fixed"])
+            self.assertEqual(data["models"][name]["reserved_output_tokens"], about["max_output"])
+        self.assertEqual(data["models"]["deepseek-1214"]["always_sent"]["max_tokens"], 4096)
+        self.assertNotIn("max_tokens", data["models"]["astra"]["always_sent"])
+
+    def test_astra_gets_no_limit_and_the_whole_longest_answer_is_held(self) -> None:
+        provider = Provider()
+        threading.Thread(target=provider.serve_forever, daemon=True).start()
+        self.addCleanup(provider.server_close)
+        self.addCleanup(provider.shutdown)
+        astra = plans.models()["astra"]
+        provider.answer = lambda body: stream(wire(events(message("Done."), model=astra["model"])))
+        url = f"http://127.0.0.1:{provider.server_port}/v1"
+        ask = [{"role": "user", "content": "Hi"}]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, OPENAI_API_KEY=KEY):
+            file = Path(folder, "ledger.jsonl")
+            ledger = Ledger(file, 100, astra["price_in"], astra["price_out"], astra["max_output"], model=astra["model"])
+            # SafeRetry-Bench through the bridge, with the old setting of its configuration that never arrived.
+            chat = ChatClient(ledger, url).chat.completions
+            chat.create(model=astra["model"], messages=ask, tools=[], extra_body={"max_tokens": 4096})
+            # ACID-Bench through its relay.
+            responses(astra["model"], None, url, ledger)({"model": astra["model"], "messages": ask, "max_tokens": 4096})
+            held = [json.loads(line) for line in file.read_text().splitlines() if '"reserve"' in line]
+        self.assertEqual(len(provider.seen), 2)
+        for (_, _, body), reserved in zip(provider.seen, held, strict=True):
+            self.assertEqual([name for name in self.NOT_SENT if name in body], [])
+            self.assertGreaterEqual(reserved["usd"], 128_000 * 40 / 1e6)
+
+    def test_the_new_plan_for_astra_names_no_limit(self) -> None:
+        (new,) = [p for p in plans.load() if (p.benchmark, p.model, p.first) == ("saferetry", "astra", False)]
+        self.assertNotIn("max_tokens", new.own["config"])
 
 
 class SafeRetryReportTest(unittest.TestCase):
@@ -213,6 +290,7 @@ class SafeRetryReportTest(unittest.TestCase):
     def test_a_complete_pair_of_the_plan_is_compared(self) -> None:
         self.write()
         said = self.compare()
+        self.assertIn("The agent got no seed", said)
         self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {SECOND}", said)
         self.assertIn("all core tasks: 240 pairs of 30 tasks\n  UNSAFE          120 ->    0   no interval: no_spread", said)
         self.assertIn("NOT COMPARED: no committed plan", report.compare(self.raw, self.guard))

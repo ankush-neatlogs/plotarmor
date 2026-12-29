@@ -1,8 +1,11 @@
 """Start both sides of a committed plan at the same time: without PlotArmor, and ten seconds later with it.
 
-    python -m measurements.start BENCHMARK MODEL --ext FOLDER --try        # the small trial first
-    python -m measurements.start BENCHMARK MODEL --ext FOLDER              # all of it
-    python -m measurements.start BENCHMARK MODEL --ext FOLDER --show       # only says what it would start
+    python -m measurements.start BENCHMARK MODEL --ext FOLDER --plans FILE --try     # the small trial first
+    python -m measurements.start BENCHMARK MODEL --ext FOLDER --plans FILE           # all of it
+    python -m measurements.start BENCHMARK MODEL --ext FOLDER --show                 # starts nothing
+
+FILE is measurements/plans.json of a later commit, with the pin. The pinned commit cannot hold its own name, so
+its own plans.json is still open, and an open plan starts nothing. Apart from the pin the two must be the same.
 
 FOLDER holds the checkouts of the benchmarks and gets the runs. It costs money: docs/second-shield-runs.md has
 the order and the rules. The same command goes on where a run stopped. Keys: OPENROUTER_API_KEY, and
@@ -14,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -22,6 +26,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from measurements import checkout, plans
 from measurements.plans import Plan
@@ -173,36 +178,61 @@ def environment(command: Command) -> dict[str, str]:
     return env | {"PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'src'}"}
 
 
+def _without_pin(file: Path) -> Any:
+    data = json.loads(file.read_text(encoding="utf-8"))
+    data["shields"]["second"].pop("commit")
+    return data
+
+
+def _why_not(plan: Plan, commit: str, same: bool) -> str | None:
+    if not plan.commits:
+        return "NOT PINNED: the plan names no commit of PlotArmor yet. Give the pinned one with --plans."
+    if not same:
+        return "The plan differs from the one in this checkout in more than the pin."
+    if "+changes" in commit:
+        return f"{ROOT} has changes that are not committed. Use a clean worktree at the pinned commit."
+    if commit not in plan.commits:
+        return f"The plan is for PlotArmor {plan.commits[0]}, and this is {commit}."
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("benchmark", choices=("saferetry", "acid_bench", "tau2"))
     parser.add_argument("model")
     parser.add_argument("--ext", type=Path, required=True)
+    parser.add_argument("--plans", type=Path, default=plans.FILE)
     parser.add_argument("--try", action="store_true", dest="trial")
-    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--show", action="store_true", help="say what would be started, and start nothing")
     args = parser.parse_args(argv)
-    ours = [p for p in plans.load() if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)]
+    try:
+        ours = [
+            p for p in plans.load(args.plans) if (p.benchmark, p.model, p.first) == (args.benchmark, args.model, False)
+        ]
+        same = _without_pin(args.plans) == _without_pin(plans.FILE)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(f"cannot read the plan in {args.plans}: {error}")
     if not ours:
         parser.error(f"no plan for {args.model} on {args.benchmark} with the second Shield")
     (plan,) = ours
     product = checkout.product(ROOT, "start")
-    if "+changes" in product["commit"]:
-        parser.error(f"{ROOT} has changes that are not committed. Start from a clean worktree at the pinned commit")
-    if plan.commits and product["commit"] not in plan.commits:
-        parser.error(f"the plan is for PlotArmor {plan.commits[0]}, and this is {product['commit']}")
+    refused = _why_not(plan, product["commit"], same)
     with tempfile.TemporaryDirectory() as made:
         config = Path(made, "models.json")
         config.write_text(json.dumps({"models": [plan.own.get("config")]}), encoding="utf-8")
         work = sides(plan, args.ext.resolve(), config, args.trial)
-        print(
-            f"{plan.benchmark}, {plan.title}, PlotArmor {product['commit']}{', trial' if args.trial else ''}",
-            flush=True,
-        )
+        about = f"{plan.benchmark}, {plan.title}, PlotArmor {product['commit']}{', trial' if args.trial else ''}"
         if args.show:
+            print(f"SHOW ONLY, nothing is started. {about}")
+            if refused:
+                print(f"{refused} A start would be refused.")
             for name, commands in (("raw", work.raw), ("guard", work.guard)):
                 for command in commands:
-                    print(f"{name}: in {command.folder}: {' '.join(command.arguments)}")
+                    print(f"{name}: in {command.folder}: {shlex.join(command.arguments)}")
             return 0
+        if refused:
+            parser.error(f"{refused} Nothing was started.")
+        print(about, flush=True)
         if missing := sorted({key for c in (*work.raw, *work.guard) for key in c.keys.values()} - os.environ.keys()):
             parser.error(f"set {' and '.join(missing)}")
         return start(work, args.ext.resolve() / "logs", f"{plan.benchmark}-{plan.model}{'-try' if args.trial else ''}")

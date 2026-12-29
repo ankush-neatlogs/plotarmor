@@ -13,35 +13,37 @@ Written on 29 December 2026, before any of these runs. The plan itself is data: 
 | tau2-bench | 356: 68 retail and 21 airline tasks, four trials, seed 300 | $900, and $20 for the customer | $30, with the customer |
 
 - **Two sides:** without PlotArmor, and with it in guard mode. Both start together, so a change of the provider meets both. Both are new. No side is taken from the first runs.
-- **PlotArmor:** one full commit for everything, pinned on 29 December 2026 at 17:00 IST. Until then the plan is open, and every report refuses it.
+- **PlotArmor:** one full commit for everything. It is pinned when the large Shield is clean, by 30 December 2026, 10:00 IST at the latest. Until then the plan is open: nothing starts, and every report refuses it.
+- **Settings of the models:** DeepSeek gets at most 4,096 tokens for an answer, no reasoning, and one fixed provider, and OpenRouter enforces that limit. **Astra gets no limit at all,** because its gateway ignores one, and no reasoning setting, temperature or seed. So each request to Astra holds back what the longest possible answer of 128,000 tokens costs, $5.12, until the answer is there. The first runs were the same. Their configuration named 4,096 tokens, but the bridge never sent that, and the longest of 3,041 answers had 366.
 - **Declarations:** SafeRetry version 1, ACID version 1, tau2 version 2, the same as for the first Shield. **So these runs test only a part of the new Shield.** Settling a write by a total (IDEM-019) and by the status of a job (IDEM-020) work only for a tool whose owner declares the total or the job, and these versions declare neither. A version that does needs its own file and its own entry in the plan before the pin.
 - **Results of the first Shield** stay as they are, under "first Shield". They have their own plans in the same file.
-- **Caps** are a stop at list prices and no expectation. The gateway of Astra refuses a request now and then, and the ledger then holds its largest possible cost of about $5. The first Astra run on SafeRetry used $18.20 and held $308.58 for 60 refused requests. With everything held so far, all caps together stay below the $2,500 and $200 of BENCH-083. A cap cannot be raised once its run has begun.
+- **Caps** are a stop at list prices and no expectation. The gateway of Astra refuses a request now and then, and the ledger then holds its largest possible cost of about $5. The first Astra run on SafeRetry used $18.20 and held $308.58 for 60 refused requests. With everything held so far, all caps together stay below the $2,500 and $200 of BENCH-083, also with the $250 and $20 kept for the benchmark of the whole product (BENCH-034). A cap cannot be raised once its run has begun.
 
 ## Pin
 
 1. In `measurements/plans.json`, set `shields.second.commit` to the full commit, with all 40 characters. Nothing else changes. Commit this on `main`.
-2. Make a clean worktree at the pinned commit itself, and start everything there. It records its own commit, so later commits on `main` do not matter.
+2. Make a clean worktree at the pinned commit itself, and start everything there. A commit cannot hold its own name, so the plan in that worktree is still open. `--plans` gives the pinned one from `main`. A start is refused if the plan is open, if the worktree is another commit or was changed, or if the two plans differ in more than the pin.
 
 ```sh
 PIN=...                                   # all 40 characters
 EXT=$HOME/.t3/scratch/plotarmor-external  # the checkouts of the benchmarks
 git worktree add --detach $HOME/.t3/scratch/pa-second-shield $PIN
+PLANS=$PWD/measurements/plans.json        # of main, with the pin
 cd $HOME/.t3/scratch/pa-second-shield && uv venv --python 3.13 .venv && uv pip install -e .
 export OPENROUTER_API_KEY=... GATEWAY_API_KEY=...
 ```
 
 ## Start
 
-One command starts both sides of one benchmark, the second ten seconds after the first, and ends with both. `--show` prints what it would start and starts nothing. Astra and DeepSeek use different providers, so their two lists run side by side, each in its own terminal. Within a list, one benchmark after the other: with 8 requests at a time the gateway of Astra worked, with 20 it did not.
+One command starts both sides of one benchmark, the second ten seconds after the first, and ends with both. `--show` prints what it would start, says if a start would be refused, and starts nothing. Astra and DeepSeek use different providers, so their two lists run side by side, each in its own terminal. Within a list, one benchmark after the other: with 8 requests at a time the gateway of Astra worked, with 20 it did not.
 
 ```sh
-.venv/bin/python -m measurements.start saferetry  astra --ext $EXT --try      # the small trial, then look at it
-.venv/bin/python -m measurements.start saferetry  astra --ext $EXT
-.venv/bin/python -m measurements.start acid_bench astra --ext $EXT --try
-.venv/bin/python -m measurements.start acid_bench astra --ext $EXT
-.venv/bin/python -m measurements.start tau2       astra --ext $EXT --try
-.venv/bin/python -m measurements.start tau2       astra --ext $EXT
+.venv/bin/python -m measurements.start saferetry  astra --ext $EXT --plans $PLANS --try      # the small trial, then look at it
+.venv/bin/python -m measurements.start saferetry  astra --ext $EXT --plans $PLANS
+.venv/bin/python -m measurements.start acid_bench astra --ext $EXT --plans $PLANS --try
+.venv/bin/python -m measurements.start acid_bench astra --ext $EXT --plans $PLANS
+.venv/bin/python -m measurements.start tau2       astra --ext $EXT --plans $PLANS --try
+.venv/bin/python -m measurements.start tau2       astra --ext $EXT --plans $PLANS
 ```
 
 The same six commands with `deepseek-1214` in place of `astra`.
@@ -86,5 +88,6 @@ T=$EXT/tau2/runs/second-shield-astra/simulations
   $T/retail-raw $T/retail-guard $T/airline-raw $T/airline-guard
 ```
 
-- **GPT-6.3 Astra is reported as served by a third-party gateway.** It gets no seed. In tau2, seed 300 fixes only the customer and the pairing.
+- **GPT-6.3 Astra is reported as served by a third-party gateway.** It gets no seed. In tau2, seed 300 fixes only the customer and the pairing. SafeRetry and ACID send no seed to any model.
+- **ACID** is compared only for the tasks of the plan: each grade names the commit of the benchmark, its task texts and its shop, and the report needs the checkout without a change.
 - **ACID starts a conversation again** if the provider fails in the middle, up to three times. The report counts these. Only the completed try is graded, and any other reason for a second try gives `NOT COMPARED`.

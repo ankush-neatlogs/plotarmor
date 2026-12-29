@@ -42,8 +42,9 @@ def compare(raw: Path, guard: Path) -> str:
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         return f"NOT COMPARED: {error}. Check {raw} and {guard}."
     lines = [f"plan: {plan.title}. PlotArmor {', '.join(plan.commits)}"]
-    if not plans.gets_seed(plan):
-        lines.append("GPT-6.3 Astra as served by a third-party gateway")
+    if plan.model == "astra":
+        lines.append("GPT-6.3 Astra as served by a third-party gateway, at its defaults and without an output limit")
+    lines.append("The agent got no seed: this benchmark sends none to any model")
     lines.append(
         "without -> with PlotArmor in guard mode; the difference in points, with its 95% interval by base task"
     )

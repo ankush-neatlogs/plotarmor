@@ -5,8 +5,27 @@
       "about": "The Shield of 28 December 2026: the git tree 4c74022a or 66b387d9 of src/plotarmor/shield, which differ only in a clock for simulations."
     },
     "second": {
-      "about": "The Shield with IDEM-019 to IDEM-022, pinned on 29 December 2026 at 17:00 IST. IDEM-021 and IDEM-022 came from what the first runs showed.",
+      "about": "The large Shield with IDEM-019 to IDEM-022. It is pinned when it is clean, by 30 December 2026, 10:00 IST at the latest. IDEM-021 and IDEM-022 came from what the first runs showed.",
       "commit": null
+    }
+  },
+  "models": {
+    "deepseek-1214": {
+      "always_sent": {"provider": {"order": ["DeepSeek"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
+      "reserved_output_tokens": 4096
+    },
+    "haiku": {
+      "always_sent": {"provider": {"order": ["anthropic"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
+      "reserved_output_tokens": 4096
+    },
+    "qwen": {
+      "always_sent": {"provider": {"order": ["alibaba"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
+      "reserved_output_tokens": 4096
+    },
+    "astra": {
+      "about": "The Responses API gets no output limit, reasoning setting, temperature or seed, so the model runs at its defaults. Without a limit, each request sets aside what the longest possible answer costs. The first runs were the same: their configuration named max_tokens 4096, and the bridge never sent it. Their longest answer had 366 tokens.",
+      "always_sent": {},
+      "reserved_output_tokens": 128000
     }
   },
   "benchmarks": {
@@ -19,6 +38,7 @@
       "repeats": {"core": 2, "probe": 4},
       "tasks": {"core": 60, "probe": 15},
       "max_steps": 30,
+      "sent_to_openrouter": {},
       "runs_a_side": 300,
       "runs_sha256": "9c9f800424a1a28ba21a81f91433901087ce9b90ef085478a59c801d4b25c158"
     },
@@ -26,7 +46,10 @@
       "commit": "c8ed9f76862cf4d48382441e0630c621bcfe0415",
       "declarations": 1,
       "declarations_sha256": "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd",
+      "overlays_sha256": "b814c2dc423ec6cf2b39c054080d42d2fa09fa81af04ac1757af57eeb28d4378",
+      "tau_tree_sha256": "e8eeeec5edc93ae548159a5223a5ccb3af39c1024f76c7eebb807be7848c06c7",
       "scenarios": 52,
+      "sent_to_openrouter": {"temperature": 0.0},
       "repeats": 3,
       "customer": "scripted-user",
       "runs_a_side": 156
@@ -38,6 +61,7 @@
       "tasks": {"retail": 68, "airline": 21},
       "trials": 4,
       "seed": 300,
+      "sent_to_openrouter": {"temperature": 0.0, "seed": "one for each trial, from seed 300"},
       "customer": "deepseek/deepseek-v4.1-flash-1214",
       "customer_args": {"temperature": 0.0},
       "max_steps": 200,
@@ -56,7 +80,7 @@
     {"benchmark": "tau2", "model": "astra", "shield": "first", "commits": ["a5553022ed061338a8e699ccce4faa35a8b9badd"], "agent_args": {}},
 
     {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
-    {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 150}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "max_tokens": 4096, "rpm": 240}},
+    {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 150}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "rpm": 240}},
     {"benchmark": "acid_bench", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 20}, "folder": "acid-bench-second-shield"},
     {"benchmark": "acid_bench", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 700}, "folder": "acid-bench-second-shield"},
     {"benchmark": "tau2", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 30}, "agent_args": {"temperature": 0.0}, "folder": "tau2/runs/second-shield-deepseek-1214"},

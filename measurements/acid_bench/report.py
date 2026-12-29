@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from measurements import plans
+from measurements import checkout, plans
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.attempts import again, completed
 from measurements.acid_bench.grade import labels
@@ -24,6 +25,8 @@ CLASSES = {
     "C": "Added constraints",
     "": "All",
 }
+COMMIT = "c8ed9f76862cf4d48382441e0630c621bcfe0415"  # of the benchmark
+NO_CHANGE = hashlib.sha256(b"").hexdigest()
 Row = Mapping[str, Any]
 
 
@@ -62,6 +65,8 @@ def selection(folder: Path) -> list[str] | None:
 def read_repeat(folder: Path, bench: Path) -> dict[str, Row]:
     chosen = selection(folder)
     if chosen is None:
+        # The names alone would also fit other tasks. The runner checks what `made` holds before each start.
+        checkout.unchanged(bench / "repo", COMMIT, "NOT COMPARED", made=("tau-bench",))
         chosen = [p.stem for p in (bench / "repo" / "scenarios").glob("*/*.json")]
         if len(chosen) != 52:
             raise SystemExit("NOT COMPARED: restore the 52 scenarios of the pinned checkout.")
@@ -83,6 +88,14 @@ def read_repeat(folder: Path, bench: Path) -> dict[str, Row]:
     if len(rows) != len(by_scenario) or len(chosen) != len(rows) or by_scenario.keys() != set(chosen):
         raise SystemExit(f"NOT COMPARED: missing, duplicate or unexpected scenario in {folder}. Check the selection.")
     return by_scenario
+
+
+# What each grade says about the tasks of its run: the benchmark and its changes, the task texts, the shop.
+TASKS = ("acid_bench_commit", "acid_bench_diff_sha256", "task_overlay_set_sha256", "tau_tree_sha256")
+
+
+def _tasks(plan: Plan) -> tuple[str, str]:
+    return plan.settings["overlays_sha256"], plan.settings["tau_tree_sha256"]
 
 
 def _plan(folder: Path) -> Plan | None:
@@ -141,6 +154,8 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str], plan: 
             scenario = path.parts[-4]
             if (grade["publication_run_id"], grade["scenario_id"], grade["model"]) != (run_id, scenario, spec["model"]):
                 raise ValueError("grade belongs to another run")
+            if [grade[name] for name in TASKS] != [plan.settings["commit"], NO_CHANGE, *_tasks(plan)]:
+                raise ValueError("the run had other tasks than those of the plan")
             if labels(grade) != rows[scenario][kind]:
                 raise ValueError("summary differs from recorded grade")
     for scenario, row in rows.items():
@@ -219,7 +234,7 @@ def _how_it_ran(folder: Path, guard: str, plan: Plan) -> list[str]:
     lines = []
     if not plan.first:
         lines.append(f"Plan: {plan.title}. PlotArmor {plan.commits[0]} ran on both sides and in every repeat.")
-    if not plans.gets_seed(plan):
+    if not plans.gets_seed(plan) and (not plan.first or plan.model == "astra"):
         lines.append("The agent got no seed.")
     counts = []
     for title, arm in (("without PlotArmor", "plain"), ("with it", guard)):

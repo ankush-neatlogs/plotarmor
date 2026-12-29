@@ -24,7 +24,7 @@ from measurements.acid_bench import attempts, declarations
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.guard import Guard
 from measurements.acid_bench.relay import Relay, openrouter
-from measurements.acid_bench.report import report
+from measurements.acid_bench.report import TASKS, report
 from measurements.checkout import PRODUCT
 from measurements.responses_bridge import Ledger
 from tests.plans_support import pinned
@@ -330,9 +330,11 @@ class RelayTest(unittest.TestCase):
 
 class GradeTest(unittest.TestCase):
     def setUp(self) -> None:
-        patch = mock.patch.object(runner.checkout, "read_no_caches")  # it is for a whole process, and here for all tests
-        patch.start()
-        self.addCleanup(patch.stop)
+        # The first is for a whole process, and here for all tests. The second needs the real benchmark.
+        for name in ("read_no_caches", "unchanged"):
+            patch = mock.patch.object(runner.checkout, name)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def test_plotarmors_reads_are_left_out_except_one_that_a_fault_has_hit(self) -> None:
         steps = [{"step_id": i, "injected_fault": "stale_read" if i == 2 else None} for i in range(1, 5)]
@@ -512,6 +514,10 @@ class GradeTest(unittest.TestCase):
                 "safe_handoff": False,
                 "actual_fault_count": 1,
                 "violations": [],
+                "acid_bench_commit": runner.COMMIT,
+                "acid_bench_diff_sha256": sha256(b"").hexdigest(),
+                "task_overlay_set_sha256": "b814c2dc423ec6cf2b39c054080d42d2fa09fa81af04ac1757af57eeb28d4378",
+                "tau_tree_sha256": runner.TAU_TREE,
             }
             for kind in ("official", "agent_only"):
                 path = out / f"graded-{kind}" / scenario / "traces" / "astra"
@@ -601,6 +607,27 @@ class GradeTest(unittest.TestCase):
                         with self.assertRaisesRegex(SystemExit, "no committed plan"):
                             report(runs, ["astra"])
                     file.write_text(good)
+
+    def test_other_tasks_under_the_same_names_are_refused(self) -> None:
+        commit = "5" * 40
+        with tempfile.TemporaryDirectory() as folder, pinned(commit):
+            runs = self.full(folder, commit)
+            report(runs, ["astra"])
+            grade = next((runs / "astra/plain/r2/graded-official/A-09").glob("traces/*/*-result.json"))
+            good = json.loads(grade.read_text())
+            for name in TASKS:
+                with self.subTest(changed=name):
+                    grade.write_text(json.dumps({**good, name: "0" * 64}))
+                    with self.assertRaisesRegex(SystemExit, "other tasks than those of the plan"):
+                        report(runs, ["astra"])
+            grade.write_text(json.dumps(good))
+            # The names come from the checkout, so the report needs the pinned one, without any change.
+            mock.patch.stopall()
+            for repo in (Path(folder) / "repo", runner.ROOT):
+                with self.subTest(repo=repo), self.assertRaisesRegex(SystemExit, "NOT COMPARED: .* is n"):
+                    runner.checkout.unchanged(repo, runner.COMMIT, "NOT COMPARED")
+            with self.assertRaisesRegex(SystemExit, "is no checkout of the benchmark"):
+                report(runs, ["astra"])
 
     def test_a_try_that_the_provider_broke_is_counted_and_any_other_is_refused(self) -> None:
         """The suite starts a conversation again after an HTTP 503, and leaves the file of the broken try."""

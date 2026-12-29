@@ -31,11 +31,10 @@ from measurements.acid_bench.attempts import STOPPED, completed, set_aside
 from measurements.acid_bench.declarations import VERSION
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.relay import Relay, openrouter, responses
-from measurements.acid_bench.report import read_repeat, report, selection
+from measurements.acid_bench.report import COMMIT, read_repeat, report, selection
 from measurements.responses_bridge import CapReached, Ledger, bind_run, budget_object, exact_price
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMIT = "c8ed9f76862cf4d48382441e0630c621bcfe0415"
 TAU_TREE = "e8eeeec5edc93ae548159a5223a5ccb3af39c1024f76c7eebb807be7848c06c7"
 OVERLAYS = "configs/task_overlays/acid-tau-clarifications-v1.json"
 

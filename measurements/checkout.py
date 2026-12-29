@@ -25,7 +25,11 @@ def unchanged(repo: Path, commit: str, name: str, made: Sequence[str] = ()) -> N
     def git(*args: str) -> str:
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
 
-    if git("rev-parse", "HEAD").strip() != commit:
+    try:
+        head = git("rev-parse", "HEAD").strip()
+    except (OSError, subprocess.CalledProcessError):
+        raise SystemExit(f"{name}: {repo} is no checkout of the benchmark") from None
+    if head != commit:
         raise SystemExit(f"{name}: {repo} is not the unchanged commit {commit[:7]}")
     found = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored").split("\0")
     if changes := [line for line in found if line and not _may_be_there(line, made)]:
