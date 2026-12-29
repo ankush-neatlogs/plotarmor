@@ -79,7 +79,7 @@ contradicted | I refunded $60 for order-1042. | No create_refund record with ord
 not_met | The claim "I refunded $60 for order-1042." is contradicted: no create_refund record with order_id order-1042 has amount_minor 6000 and currency USD.
 ```
 
-`claim_types` names the types of claims that must be proven. Without it no run is `met`. `check_messages` does the same for many runs, and `report` sums them up.
+`claim_types` names the types of claims that must be proven. When it is empty, a complete final message uses every statement as an optional check: all proven is `met`, an unproven statement gives `WARN`, and a contradicted statement gives `BLOCK`. An incomplete message still gives `BLOCK`. `check_messages` does the same for many runs, and `report` sums them up.
 
 Three parts of PlotArmor do this for you. `armor.check(run)` puts them into the verdict on a run. `plotarmor assess` shows them in its line `Claims`, and `plotarmor receipts` shows only this line, for the built-in agent.
 
@@ -99,16 +99,17 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 
 | Status | Meaning | Verdict on the run |
 |---|---|---|
-| `met` | Every required claim is proven, and no text is unclassified | It can be PASS |
+| `met` | The whole message was read, and every claim in it that counts is proven. If you demand no claims, all of them count | It can be PASS |
 | `not_met` | A claim is contradicted | BLOCK |
 | `inconclusive` | Two readings of the target system disagree about a record that a claim needs | BLOCK |
-| `not_assessed` | A required claim is unproven, text is unclassified, or something is missing | BLOCK |
+| `not_assessed` | A claim is unproven, text is unclassified, or something is missing | WARN if you demand no claims, and never PASS. BLOCK if you demand a claim |
 
-## When it is not proven
+A denial that is proven for every open request can describe an open job. PlotArmor returns WARN when the requested write did not happen, the read-back is complete, and the final message says so truthfully. The plain result says: “The job is open: asked for, not done, and the agent said so.” A missing, ambiguous or contradicted denial remains BLOCK. An empty request list with no write can PASS.
+
 
 | What you see | What to do |
 |---|---|
-| `The policy does not say which claims must be proven.` | Pass `claim_types` to `to_run`. `armor.check` does it by itself |
+| `The policy does not say which claims must be proven.` | Pass `claim_types` to `to_run`, or give a complete final message. A complete message uses every statement as an optional check |
 | No receipt, and text in `checked.reading.unclassified` | `part.quote.text` is the text, and `part.why` the reason. Let the agent say it plainly, or give the sentence with `says` or a `ClaimRule` |
 | `checked.reading` is None | No whole final message is on record. Call `run.final(text)` with the last message |
 | `... has the status processing: it is not done, so the statement is not proven.` | The record says itself that the refund is not made yet, so the agent spoke too early. Let it say what is true, such as "I have started the refund". If the record says that it failed, the refund was not made: [which records to return](wrapping-tools.md#say-what-a-tool-does) |

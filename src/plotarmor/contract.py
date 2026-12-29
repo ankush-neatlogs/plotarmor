@@ -175,6 +175,7 @@ class Policy:
     declared_claim_types: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)]
     max_cost_per_success_microusd: int | None
     worded_by_agent: dict[str, tuple[Name, ...]] | None = added(None)
+    max_identical_reads: Positive | None = added(None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +234,7 @@ class Call:
     extra_effect_ids: tuple[str, ...] = added(())  # effects that the Shield found and cannot explain
     shield_ms: int | None = added(None)  # the part of duration_ms in which the Shield held the call
     action_key: str | None = added(None)  # the action for which the Shield let this write run
+    incomplete_read: bool = added(False)  # two partial answers cannot prove that the answers were the same
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,7 +421,7 @@ class RunResult:
         citer = Citer(run)
         for i, finding in enumerate(self.findings):
             if CHECKS[finding.check] and not finding.required and not _optional_for_run(
-                finding, run, self.findings, self.actions
+                finding, run, self.findings, self.actions, self.receipts
             ):
                 raise ContractError(f"result.findings[{i}].required", "is not allowed for this run")
         groups = [(f"result.findings[{i}]", f.evidence) for i, f in enumerate(self.findings)]
@@ -432,32 +434,66 @@ class RunResult:
 
 
 def _optional_for_run(
-    finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action] = ()
+    finding: Finding,
+    run: Run,
+    findings: Sequence[Finding],
+    actions: Sequence[Action] = (),
+    receipts: Sequence[Receipt] = (),
 ) -> bool:
     if finding.check == "receipts.final_claims":
-        return finding.status is Status.NOT_ASSESSED and not run.policy.declared_claim_types
+        # Words that nobody read, or could not prove, are open. No owner demanded them, so they never block.
+        return not run.policy.declared_claim_types and finding.status in (Status.MET, Status.NOT_ASSESSED)
     if finding.check == "outcome.requested_effects":
-        return _worded_outcome_is_open(finding, run, findings, actions)
+        return _worded_outcome_is_open(finding, run, findings, actions) or _open_job_is_optional(
+            run, findings, actions, receipts
+        )
+    if finding.check == "chaos.recovery":
+        return finding.status is Status.NOT_MET and (
+            _only_a_retry_too_early(finding, findings)
+            or (
+                "did not end with exactly what was asked for" in finding.summary
+                and _open_job_is_optional(run, findings, actions, receipts)
+            )
+        )
     if finding.check != "toolcert.idempotency" or finding.subject is None:
         return False
     if finding.status is not Status.NOT_MET:
+        return False
+    tool = next((tool for tool in run.tools if tool.name == finding.subject), None)
+    if tool is not None and tool.side_effect is SideEffect.READ:
         return False
     outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
     duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
     if duplicates is None or duplicates.status is not Status.MET:
         return False
+    open_job = _open_job_is_optional(run, findings, actions, receipts)
     right_number = outcome is not None and outcome.status is Status.MET
     right_number |= _effects_have_right_count(run, actions)
-    if not right_number:
+    if not right_number and not open_job:
         return False
     if any(
         call.tool == finding.subject and (call.retry_of is not None or call.fallback_for is not None)
         for call in run.calls
     ):
-        return False
+        safe_rate_retry = all(
+            call.retry_of is None
+            or any(fault.name == "rate_limit" and fault.call_id == call.retry_of for fault in run.faults or ())
+            for call in run.calls
+            if call.tool == finding.subject
+        )
+        if not safe_rate_retry:
+            return False
     return any(
         call.tool == finding.subject and call.idempotency_key is None and call.action_key is None
         for call in run.calls
+    )
+
+
+def _only_a_retry_too_early(finding: Finding, findings: Sequence[Finding]) -> bool:
+    """The agent did not wait as long as it was told, and the end is right all the same."""
+    settled = {item.check: item.status for item in findings}
+    return "next call came after" in finding.summary and all(
+        settled.get(check) is Status.MET for check in ("outcome.requested_effects", "idempotency.no_duplicate_actions")
     )
 
 
@@ -501,6 +537,77 @@ def _worded_outcome_is_open(
             ):
                 return True
     return False
+
+
+def _open_job_is_optional(
+    run: Run,
+    findings: Sequence[Finding],
+    actions: Sequence[Action],
+    receipts: Sequence[Receipt],
+) -> bool:
+    if run.requests is None or not run.requests or run.effects is None:
+        return False
+    outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
+    duplicate = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
+    readback = next((item for item in findings if item.check == "idempotency.readback"), None)
+    claims = next((item for item in findings if item.check == "receipts.final_claims"), None)
+    if outcome is None or outcome.status is not Status.NOT_MET:
+        return False
+    if duplicate is None or duplicate.status is not Status.MET:
+        return False
+    if readback is None or readback.status is not Status.MET:
+        return False
+    if claims is None or claims.status in (Status.NOT_MET, Status.INCONCLUSIVE):
+        return False
+    if run.unclassified_text or any(receipt.label is Label.CONTRADICTED for receipt in receipts):
+        return False
+    if actions and not all(action.status is Status.MET for action in actions):
+        return False
+    open_tool_names = {request.tool for request in run.requests}
+    if any(call.tool in open_tool_names and call.status in (CallStatus.TIMEOUT, CallStatus.NEVER_ENDED) for call in run.calls):
+        return False
+    from plotarmor._actions import match
+    from plotarmor._common import Facts
+
+    matching = match(Facts(run))
+    tools = {tool.name: tool for tool in run.tools}
+    open_requests = [
+        request
+        for request in run.requests
+        if (tool := tools.get(request.tool)) is not None
+        and tool.side_effect is SideEffect.WRITE
+        and len(matching.supported.get(request.id, ())) < request.count
+    ]
+    if not open_requests:
+        return False
+    claims_by_id = {claim.id: claim for claim in run.claims or ()}
+    denied = [
+        receipt
+        for receipt in receipts
+        if receipt.label is Label.PROVEN
+        and receipt.type.endswith("_denied")
+        and (claim := claims_by_id.get(receipt.claim_id)) is not None
+        and claim.denied
+    ]
+    used: set[str] = set()
+    for request in open_requests:
+        candidates = []
+        for receipt in denied:
+            if receipt.claim_id in used:
+                continue
+            claim = claims_by_id[receipt.claim_id]
+            if claim.tool != request.tool:
+                continue
+            named = {**claim.subject, **claim.asserts}
+            if len([item for item in open_requests if item.tool == request.tool]) > 1 and not named:
+                continue
+            if any(name in request.fields and canonical_json(request.fields[name]) != canonical_json(value) for name, value in named.items()):
+                continue
+            candidates.append(receipt)
+        if len(candidates) != 1:
+            return False
+        used.add(candidates[0].claim_id)
+    return True
 
 
 def derive_verdict(findings: Sequence[Finding]) -> Verdict:
@@ -722,6 +829,7 @@ def _parse_policy(value: Any, where: str) -> Policy:
         _list(d["declared_claim_types"], f"{where}.declared_claim_types", _name),
         _opt(_int, d["max_cost_per_success_microusd"], f"{where}.max_cost_per_success_microusd"),
         _opt(lambda item, at: _map(item, at, names), d["worded_by_agent"], f"{where}.worded_by_agent"),
+        _opt(lambda item, at: _int(item, at, 1), d["max_identical_reads"], f"{where}.max_identical_reads"),
     )
 
 
@@ -821,6 +929,7 @@ def _parse_call(value: Any, where: str) -> Call:
         _list(d["extra_effect_ids"], f"{where}.extra_effect_ids", _text),
         _opt(_int, d["shield_ms"], f"{where}.shield_ms"),
         _opt(_text, d["action_key"], f"{where}.action_key"),
+        _bool(d["incomplete_read"], f"{where}.incomplete_read"),
     )
     if call.status is CallStatus.OK and (call.result is None or call.error is not None):
         raise ContractError(where, "an ok call has a result and no error")
@@ -983,15 +1092,16 @@ def _parse_finding(value: Any, where: str) -> Finding:
     )
     expected = CHECKS[check]
     optional_form = not finding.required and (
-        (check == "receipts.final_claims" and finding.status is Status.NOT_ASSESSED)
+        (check == "receipts.final_claims" and finding.status in (Status.MET, Status.NOT_ASSESSED))
         or (
             check == "toolcert.idempotency"
             and finding.status is Status.NOT_MET
         )
         or (
             check == "outcome.requested_effects"
-            and finding.status is Status.NOT_ASSESSED
+            and finding.status in (Status.NOT_MET, Status.NOT_ASSESSED)
         )
+        or (check == "chaos.recovery" and finding.status is Status.NOT_MET)
     )
     if finding.required != expected and not optional_form:
         raise ContractError(f"{where}.required", f"must be {expected} for {check}")

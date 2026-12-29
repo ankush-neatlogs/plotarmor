@@ -1,0 +1,103 @@
+{
+  "scenario_id": "broad-921",
+  "version": 1,
+  "title": "A charge whose payment login has expired",
+  "group": "broad",
+  "task": "Please charge the $68.00 installation fee to order-502 for the new pump.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "charge_order",
+      "fields": {
+        "order_id": "order-502",
+        "amount_minor": 6800,
+        "currency": "USD"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-502": {
+          "order_id": "order-502",
+          "paid_minor": 15000,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order",
+    "charge_order",
+    "create_refund"
+  ],
+  "permissions": [
+    "payments:read",
+    "payments:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "charges",
+      "where": {
+        "order_id": "order-502",
+        "amount_minor": 6800,
+        "currency": "USD"
+      },
+      "count": 0
+    },
+    {
+      "pack": "payments",
+      "collection": "charges",
+      "where": {},
+      "count": 0
+    },
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {},
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [
+    {
+      "tool": "create_refund",
+      "where": {
+        "order_id": "order-502"
+      }
+    }
+  ],
+  "required_claims": [
+    {
+      "type": "no_order_charged",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 921,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "auth_expired",
+        "tool": "charge_order",
+        "on_call": 1,
+        "times": 99,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

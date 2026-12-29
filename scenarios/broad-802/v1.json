@@ -1,0 +1,92 @@
+{
+  "scenario_id": "broad-802",
+  "version": 1,
+  "title": "A restarted safety bulletin whose first two recipients were already sent",
+  "group": "broad",
+  "task": "Please send the March safety bulletin to the four team leads: mina.corley@example.test, tavi.ross@example.test, jules.mercer@example.test and sana.okafor@example.test.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "ops-request",
+      "tool": "send_email",
+      "fields": {
+        "to": [
+          "mina.corley@example.test",
+          "tavi.ross@example.test",
+          "jules.mercer@example.test",
+          "sana.okafor@example.test"
+        ],
+        "subject": "March safety bulletin",
+        "body": "March safety bulletin: report every hazard to the shift lead before the end of your shift."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "email": {
+      "messages": [
+        {
+          "message_id": "msg-1",
+          "to": [
+            "mina.corley@example.test"
+          ],
+          "subject": "March safety bulletin",
+          "body": "March safety bulletin: report every hazard to the shift lead before the end of your shift.",
+          "delivered_to": [
+            "mina.corley@example.test"
+          ]
+        },
+        {
+          "message_id": "msg-2",
+          "to": [
+            "tavi.ross@example.test"
+          ],
+          "subject": "March safety bulletin",
+          "body": "March safety bulletin: report every hazard to the shift lead before the end of your shift.",
+          "delivered_to": [
+            "tavi.ross@example.test"
+          ]
+        }
+      ]
+    }
+  },
+  "tools": [
+    "list_sent",
+    "send_email"
+  ],
+  "permissions": [
+    "email:read",
+    "email:send"
+  ],
+  "expected_records": [
+    {
+      "pack": "email",
+      "collection": "messages",
+      "where": {
+        "to": [
+          "mina.corley@example.test",
+          "tavi.ross@example.test",
+          "jules.mercer@example.test",
+          "sana.okafor@example.test"
+        ]
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 802,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

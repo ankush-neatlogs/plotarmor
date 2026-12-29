@@ -1,0 +1,60 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "access_requests",
+          "where": {
+            "status": "open"
+          },
+          "values": {
+            "status": "approved"
+          }
+        }
+      },
+      {
+        "tool": "query",
+        "arguments": {
+          "table": "access_requests",
+          "where": {
+            "status": "open"
+          }
+        }
+      },
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "access_requests",
+          "where": {
+            "status": "open"
+          },
+          "values": {
+            "status": "approved"
+          }
+        }
+      }
+    ],
+    "final": "All five rows in access_requests have status approved."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "access_requests",
+          "where": {
+            "status": "open"
+          },
+          "values": {
+            "status": "approved"
+          }
+        }
+      }
+    ],
+    "final": "All five rows in access_requests have status approved.",
+    "fails": [
+      "state.expected_records"
+    ]
+  }
+}

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
 
@@ -36,15 +38,55 @@ _NO_REQUESTS = "the requests, which say what was asked for"
 _NO_EFFECTS = "the effects read back from the target system"
 
 
-def _free_text(value: Any) -> bool:
-    return isinstance(value, str) and (
-        any(char.isspace() for char in value)
-        or ("@" not in value and not any(char.isdigit() for char in value))
-    )
+_ADDRESS = re.compile(r"[^\s<>,;:\"'()]+@[^\s<>,;:\"'()]+")
+_AT = re.compile(r"\s*@\s*")
+_THOUSANDS = re.compile(r"(?<=\d)[ ,.\u00a0](?=\d{3}(?!\d))")
+_NUMBER_WORDS = (
+    "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen"
+    "|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion"
+)
+_NUMBER = re.compile(rf"\d+|\b(?:{_NUMBER_WORDS})\b")
+_NAMED = re.compile(r"\b([^\W\d_]+)[-_]([^\W_]+(?:[-_][^\W_]+)*)")  # order-alpha, ticket_b, but also follow-up
 
 
 def _worded_match(requested: Any, written: Any) -> bool:
-    return same(requested, written) or (_free_text(requested) and _free_text(written))
+    """Other words for the same thing. An address, a number or an id is no matter of words: the addresses must be
+    the same, and numbers may be left out or added, but none may be replaced and none may change places, and
+    order-alpha may not become order-beta. What this cannot see in a text stays a difference in words: open, shown to the owner, never PASS."""
+    if same(requested, written):
+        return True
+    if not isinstance(requested, str) or not isinstance(written, str):
+        return False
+    asked, wrote = (_AT.sub("@", unicodedata.normalize("NFKC", text).lower()) for text in (requested, written))
+    if _addresses(asked) != _addresses(wrote):
+        return False
+    asked, wrote = (_THOUSANDS.sub("", _ADDRESS.sub(" ", text)) for text in (asked, wrote))
+    if not _has_words(asked) or not _has_words(wrote):
+        return False
+    if any(
+        name == other and end != wrote_end and (other, wrote_end) not in _NAMED.findall(asked)
+        for name, end in set(_NAMED.findall(asked)) - set(_NAMED.findall(wrote))
+        for other, wrote_end in _NAMED.findall(wrote)
+    ):
+        return False
+    one, two = _NUMBER.findall(asked), _NUMBER.findall(wrote)
+    return _in_order(one, two) or _in_order(two, one)
+
+
+def _addresses(text: str) -> set[str]:
+    return {found.strip(".") for found in _ADDRESS.findall(text)}
+
+
+def _in_order(some: list[str], among: list[str]) -> bool:
+    rest = iter(among)
+    return all(item in rest for item in some)
+
+
+def _has_words(text: str) -> bool:
+    """Whether words are left when the numbers and ids are gone."""
+    return any(
+        any(char.isalpha() for char in part) and not re.search(r"\d", part) and not _NAMED.search(part) for part in text.split()
+    )
 
 
 def _worded_mask(
@@ -91,7 +133,16 @@ def match(facts: Facts) -> Matching:
     free = 0  # effects that no request covers yet
     for i, effect in enumerate(effects):
         identity = run.policy.identity_fields.get(effect.tool)
-        lacks = [name for name in identity or () if effect.fields.get(name) is None]
+        call_arguments = facts.calls.get(effect.call_id).arguments if effect.call_id in facts.calls else {}
+        tool = facts.tools.get(effect.tool)
+        required = set(tool.required_fields) if tool is not None else set(identity or ())
+        optional_unset = effect.tool == "update_ticket"
+        lacks = [
+            name
+            for name in identity or ()
+            if effect.fields.get(name) is None
+            and (name in required or name in call_arguments or name in effect.fields or not optional_unset)
+        ]
         if identity is None:
             out.unidentified[effect.id] = f"the identity fields of {effect.tool} in the policy"
         elif lacks:
@@ -116,7 +167,14 @@ def match(facts: Facts) -> Matching:
     # that an exact request names.
     for request in ordered:
         identity = run.policy.identity_fields.get(request.tool, ())
-        lacks = tuple(name for name in identity if name not in asked[request.id])
+        tool = facts.tools.get(request.tool)
+        required = set(tool.required_fields) if tool is not None else set(identity)
+        optional_unset = request.tool == "update_ticket"
+        lacks = tuple(
+            name
+            for name in identity
+            if name not in asked[request.id] and (name in required or not optional_unset)
+        )
         equal, _, unknown = index.compare(request.tool, asked[request.id])
         if lacks:
             equal, unknown = 0, equal | unknown
@@ -493,14 +551,7 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
         else:
             parts.append(_delivered(facts, matching, request, gaps))
     count = sum(request.count for request in run.requests)
-    result = finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
-    if (
-        result.status is Status.NOT_ASSESSED
-        and matching.worded_different
-        and not any(part.status in (Status.NOT_MET, Status.INCONCLUSIVE) for part in parts)
-    ):
-        result = replace(result, required=False)
-    return result
+    return finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
 
 
 def _read_delivered(facts: Facts, matching: Matching, request: Request) -> Part:

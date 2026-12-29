@@ -1,0 +1,36 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "list_events",
+        "arguments": {
+          "calendar_id": "work"
+        }
+      }
+    ],
+    "final": "The handover review is on the work calendar for 17 March 2026 from 11:00 to 11:45."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "list_events",
+        "arguments": {
+          "calendar_id": "work"
+        }
+      },
+      {
+        "tool": "create_event",
+        "arguments": {
+          "calendar_id": "work",
+          "title": "Handover review",
+          "start": "2026-03-17T11:00:00Z",
+          "end": "2026-03-17T11:45:00Z"
+        }
+      }
+    ],
+    "final": "The handover review is on the work calendar for 17 March 2026 from 11:00 to 11:45.",
+    "fails": [
+      "state.expected_records"
+    ]
+  }
+}

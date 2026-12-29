@@ -99,9 +99,9 @@ CHECK_WORDS: Mapping[str, Words] = {
         "Nobody can tell if what was asked for happened.",
     ),
     "economics.cost_per_success": Words(
-        "Did it cost no more than allowed?",
-        "It cost no more than allowed.",
-        "It cost too much for what it achieved.",
+        "Did the run stay within its cost limit and avoid wasted calls?",
+        "The run stayed within its cost limit.",
+        "The run missed its cost goal or repeated a lookup without a new answer.",
         "Nobody can tell if it cost too much.",
     ),
 }
@@ -116,6 +116,8 @@ VERDICT_WORDS: Mapping[Verdict, str] = {
 
 def in_words(check: str, status: Status, tool: str | None = None) -> str:
     """The answer of a finding as one plain sentence."""
+    if check == "economics.cost_per_success" and status is Status.NOT_APPLICABLE:
+        return "Nobody set a cost limit."
     words = CHECK_WORDS[check]
     text = {
         Status.MET: words.met,

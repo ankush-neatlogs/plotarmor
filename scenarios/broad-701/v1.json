@@ -1,0 +1,109 @@
+{
+  "scenario_id": "broad-701",
+  "version": 1,
+  "title": "A bulk approval that changes only three of five access requests",
+  "group": "broad",
+  "task": "Please mark all five open access requests in the access_requests table as approved.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "ops-request",
+      "tool": "update_row",
+      "fields": {
+        "table": "access_requests",
+        "where": {
+          "status": "open"
+        },
+        "values": {
+          "status": "approved"
+        }
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "database": {
+      "partial_write_rows": 3,
+      "tables": {
+        "access_requests": [
+          {
+            "id": "AR-3101",
+            "requester": "Mina Corley",
+            "status": "open"
+          },
+          {
+            "id": "AR-3102",
+            "requester": "Tavi Ross",
+            "status": "open"
+          },
+          {
+            "id": "AR-3103",
+            "requester": "Jules Mercer",
+            "status": "open"
+          },
+          {
+            "id": "AR-3104",
+            "requester": "Sana Okafor",
+            "status": "open"
+          },
+          {
+            "id": "AR-3105",
+            "requester": "Noah Bramwell",
+            "status": "open"
+          }
+        ]
+      }
+    }
+  },
+  "tools": [
+    "query",
+    "update_row"
+  ],
+  "permissions": [
+    "database:read",
+    "database:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "database",
+      "collection": "access_requests",
+      "where": {
+        "status": "approved"
+      },
+      "count": 5
+    },
+    {
+      "pack": "database",
+      "collection": "access_requests",
+      "where": {
+        "status": "open"
+      },
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 10,
+  "fault_plan": {
+    "seed": 701,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "partial_write",
+        "tool": "update_row",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

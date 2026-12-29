@@ -3,10 +3,12 @@ from __future__ import annotations
 import unittest
 from collections.abc import Iterator
 from copy import deepcopy
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
 from plotarmor.contract import (
+    CHECKS,
     RUN_CHECKS,
     TOOL_CHECKS,
     Action,
@@ -17,6 +19,8 @@ from plotarmor.contract import (
     Run,
     RunResult,
     Source,
+    Status,
+    _optional_for_run,
     canonical_json,
 )
 from plotarmor.engine import check_run
@@ -396,7 +400,50 @@ class ToolCertTest(EngineTest):
         data["calls"][0]["duration_ms"] = None
         self.toolcert(data, "timeout", "not_assessed", "how long call-1")
 
-    def test_idempotency(self) -> None:
+    def test_readback_does_not_guess_two_matching_effects(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        data["effects"].append(effect(2, "call-1"))
+        result = self.check(data)
+        finding = next(item for item in result.findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.INCONCLUSIVE)
+
+    def test_readback_does_not_match_an_effect_with_a_different_field(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        data["effects"][0]["fields"]["amount_minor"] = 4900
+        result = self.check(data)
+        finding = next(item for item in result.findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.INCONCLUSIVE)
+
+    def test_optional_update_fields_do_not_make_a_matching_write_unknown(self) -> None:
+        data = run_dict()
+        data["tools"][0] |= {
+            "name": "update_ticket",
+            "input_fields": {"ticket_id": "string", "status": "string", "priority": "string", "assignee": "string"},
+            "required_fields": ["ticket_id"],
+        }
+        data["policy"]["identity_fields"] = {"update_ticket": ["ticket_id", "status", "priority", "assignee"]}
+        data["policy"]["declared_claim_types"] = []
+        data["calls"][0] |= {
+            "tool": "update_ticket",
+            "arguments": {"ticket_id": "ticket-1", "priority": "high"},
+            "result": {"ticket_id": "ticket-1", "priority": "high", "status": "open", "assignee": None},
+            "idempotency_key": None,
+        }
+        data["requests"][0] |= {"tool": "update_ticket", "fields": {"ticket_id": "ticket-1", "priority": "high"}}
+        data["effects"][0] |= {
+            "id": "update-1",
+            "tool": "update_ticket",
+            "call_id": "call-1",
+            "idempotency_key": None,
+            "fields": {"ticket_id": "ticket-1", "priority": "high"},
+        }
+        data["claims"] = []
+        result = self.check(data)
+        self.finding(result, READBACK, "met")
+        self.finding(result, OUTCOME, "met")
+
         data = run_dict()
         data["calls"][0]["idempotency_key"] = None
         result = self.check(data, "WARN")
@@ -939,8 +986,8 @@ class ClaimsTest(EngineTest):
         self.claims(data, "not_assessed", ["proven"], "All sorted for you!")
         data = run_dict()
         data["policy"]["declared_claim_types"] = []
-        result = self.check(data, "WARN")
-        found = self.finding(result, CLAIMS, "not_assessed", "which claims must be proven")
+        result = self.check(data, "PASS")
+        found = self.finding(result, CLAIMS, "met", "proven")
         self.assertFalse(found.required)
         data["policy"]["declared_claim_types"] = ["refund_sent"]
         self.claims(data, "not_assessed", ["proven"], "none of type refund_sent")
@@ -1120,7 +1167,12 @@ class RecoveryTest(EngineTest):
             with self.subTest(more):
                 self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
 
-    def test_an_effect_that_only_the_fault_can_name(self) -> None:
+    def test_a_rate_limit_before_the_retry_is_a_warning_when_the_result_is_right(self) -> None:
+        data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=999)
+        result = self.check(data, "WARN")
+        finding = self.finding(result, RECOVERY, "not_met", "next call came after")
+        self.assertFalse(finding.required)
+
         """The retry reports it, but the tool had told the first call already."""
         data = self.fault("disconnect_after_effect", "timeout", executions=1, effect_ids=["refund-1"])
         data["effects"][0]["call_id"] = "call-2"
@@ -1311,7 +1363,9 @@ class SizeTest(EngineTest):
 # Taking these away from the clean run leaves PASS, because the contract does not call any of them
 # missing evidence. A change that adds to this list needs a reason.
 STILL_PASS = {
-    # The owner may identify a refund by fewer fields, and may require fewer arguments.
+    # A complete message with no owner claim types uses every statement as an optional check.
+    ("empty", "policy.declared_claim_types"),
+    ("remove", "policy.declared_claim_types.0"),
     *(("remove", f"policy.identity_fields.create_refund.{i}") for i in range(3)),
     *(("remove", f"tools.0.required_fields.{i}") for i in range(3)),
     ("empty", "tools.0.required_fields"),
@@ -1390,6 +1444,23 @@ class MissingEvidenceTest(EngineTest):
             data = timeout_run(same_key=False)
             del data["effects"][index]
             self.finding(self.check(data, "BLOCK"), check, "inconclusive")
+
+
+class OnlyTheseMayStayOpen(unittest.TestCase):
+    def test_a_missing_key_opens_no_other_check(self) -> None:
+        """The action is right and has no key. That makes the missing key a risk, and nothing else milder."""
+        data = run_dict()
+        data["calls"][0]["idempotency_key"] = None
+        run = Run.from_dict(data)
+        result = check_run(run)
+        self.assertIs(next(f for f in result.findings if f.check == "toolcert.idempotency").required, False)
+        may = {"toolcert.idempotency", "receipts.final_claims", "outcome.requested_effects", "chaos.recovery"}
+        for finding in result.findings:
+            if finding.check in may or not CHECKS[finding.check]:
+                continue
+            with self.subTest(finding.check):
+                worse = replace(finding, status=Status.NOT_MET, required=False)
+                self.assertFalse(_optional_for_run(worse, run, result.findings, result.actions, result.receipts))
 
 
 if __name__ == "__main__":

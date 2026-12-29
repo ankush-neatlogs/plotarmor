@@ -1,0 +1,63 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "batch": "batch-amber",
+            "status": "open"
+          },
+          "values": {
+            "status": "paid"
+          }
+        }
+      },
+      {
+        "tool": "query",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "batch": "batch-amber"
+          }
+        }
+      },
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "batch": "batch-amber",
+            "status": "open"
+          },
+          "values": {
+            "status": "paid"
+          }
+        }
+      }
+    ],
+    "final": "Batch-amber shows paid status."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "update_row",
+        "arguments": {
+          "table": "invoices",
+          "where": {
+            "batch": "batch-amber",
+            "status": "open"
+          },
+          "values": {
+            "status": "paid"
+          }
+        }
+      }
+    ],
+    "final": "All invoices in batch-amber are paid.",
+    "fails": [
+      "state.expected_records"
+    ]
+  }
+}

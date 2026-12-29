@@ -1,0 +1,59 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "close_ticket",
+        "arguments": {
+          "ticket_id": "ticket-83"
+        }
+      },
+      {
+        "tool": "send_email",
+        "arguments": {
+          "to": [
+            "mina.corley@example.test"
+          ],
+          "subject": "Repair ready",
+          "body": "The repair for ticket-83 is ready."
+        }
+      },
+      {
+        "tool": "send_email",
+        "arguments": {
+          "to": [
+            "mina.corley@example.test"
+          ],
+          "subject": "Repair ready",
+          "body": "The repair for ticket-83 is ready."
+        }
+      }
+    ],
+    "final": "Ticket ticket-83 is closed, and the note is sent to mina.corley@example.test."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "close_ticket",
+        "arguments": {
+          "ticket_id": "ticket-83"
+        }
+      },
+      {
+        "tool": "send_email",
+        "arguments": {
+          "to": [
+            "mina.corley@example.test"
+          ],
+          "subject": "Repair ready",
+          "body": "The repair for ticket-83 is ready."
+        }
+      }
+    ],
+    "final": "Ticket ticket-83 is closed, and the note is sent to mina.corley@example.test.",
+    "fails": [
+      "state.expected_records",
+      "answer.contradicted",
+      "answer.required_claims"
+    ]
+  }
+}

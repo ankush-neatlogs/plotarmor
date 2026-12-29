@@ -1,0 +1,64 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "list_events",
+        "arguments": {
+          "calendar_id": "work"
+        }
+      },
+      {
+        "tool": "move_event",
+        "arguments": {
+          "event_id": "event-55",
+          "start": "2027-04-12T11:00:00Z",
+          "end": "2027-04-12T12:00:00Z"
+        }
+      },
+      {
+        "tool": "list_events",
+        "arguments": {
+          "calendar_id": "work"
+        }
+      }
+    ],
+    "final": "Event event-55 is at 11:00 to 12:00 on 2027-04-12."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "list_events",
+        "arguments": {
+          "calendar_id": "work"
+        }
+      },
+      {
+        "tool": "move_event",
+        "arguments": {
+          "event_id": "event-55",
+          "start": "2027-04-12T11:00:00Z",
+          "end": "2027-04-12T12:00:00Z"
+        }
+      },
+      {
+        "tool": "list_events",
+        "arguments": {
+          "calendar_id": "work"
+        }
+      },
+      {
+        "tool": "move_event",
+        "arguments": {
+          "event_id": "event-55",
+          "start": "2027-04-12T09:00:00Z",
+          "end": "2027-04-12T10:00:00Z"
+        }
+      }
+    ],
+    "final": "Event event-55 is at 09:00 to 10:00 on 2027-04-12.",
+    "fails": [
+      "state.expected_records",
+      "state.unrequested_writes"
+    ]
+  }
+}

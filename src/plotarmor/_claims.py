@@ -33,6 +33,7 @@ from plotarmor.contract import (
     Finding,
     Label,
     Receipt,
+    Run,
     Source,
     Status,
     whole,
@@ -78,14 +79,36 @@ _NOT_SHOWN = "it is not done, so the statement is not proven."
 _Label = tuple[Label, str, tuple[Evidence, ...], bool]
 
 
+def _complete_message(run: Run) -> bool:
+    return run.final_message is not None and run.claims is not None and not run.unclassified_text
+
+
+def _same_claim_subject(one: Claim, other: Claim) -> bool:
+    def tokens(text: str) -> set[str]:
+        return set(re.findall(r"(?<!\w)[A-Za-z]+[-_][A-Za-z0-9_-]+(?!\w)", text))
+
+    first, second = tokens(one.text), tokens(other.text)
+    return bool(first & second)
 def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tuple[Receipt, ...]]:
     run = facts.run
     declared = run.policy.declared_claim_types
     records = _Records(facts, conflicts)
     receipts = []
     parts = []
-    for claim in run.claims or ():
-        required = claim.type in declared
+    claims = run.claims or ()
+    implicit = not declared and _complete_message(run)
+    for claim in claims:
+        owner_required = claim.type in declared
+        if claim.type.endswith("_denied") and not owner_required:
+            owner_required = any(
+                not other.denied
+                and other.type in declared
+                and _same_claim_subject(claim, other)
+                for other in claims
+                if other.id != claim.id
+            )
+        checked = owner_required or implicit
+        required = owner_required
         label, reason, evidence, conflict = _Judge(facts, claim, records).label()
         evidence = unique(evidence)
         receipts.append(Receipt(claim.id, claim.type, claim.text, label, required, reason, evidence))
@@ -93,15 +116,16 @@ def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tupl
         if label is Label.CONTRADICTED:
             summary = f"{quoted} is contradicted: {reason[0].lower()}{reason[1:]}"
             parts.append(Part(Status.NOT_MET, summary, evidence))
-        elif required and conflict:
+        elif checked and conflict:
             summary = f"{quoted} cannot be settled because the records it depends on conflict."
             parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
-        elif required and label is Label.UNPROVEN:
+        elif checked and label is Label.UNPROVEN:
             summary = f"{quoted} is not proven."
             if reason.endswith(_NOT_SHOWN):  # the record is there, so say what is wrong with it
                 summary += f" {reason}"
-            parts.append(Part(Status.NOT_ASSESSED, summary, evidence, (f"proof of {show(claim.id)}",)))
-        elif required:
+            missing = (f"proof of {show(claim.id)}",)
+            parts.append(Part(Status.NOT_ASSESSED, summary, evidence, missing))
+        elif checked:
             parts.append(Part(Status.MET, f"{quoted} is proven by the target system.", evidence))
 
     def lacks(summary: str, missing: str, *paths: str) -> None:
@@ -113,7 +137,7 @@ def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tupl
         lacks("The agent's final message was not recorded.", "the final message", "final_message")
     if run.claims is None:
         lacks("The claims in the final message were not recorded.", "the claims", "claims")
-    if not declared:
+    if not declared and not implicit:
         lacks(
             "The policy does not say which claims must be proven.",
             "the claim types that must be proven",
@@ -132,7 +156,7 @@ def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tupl
     if not parts:
         empty = facts.cite(Source.RUN, None, "claims", "final_message")
         parts.append(Part(Status.MET, "The final message makes no claims.", empty))
-    proven = sum(receipt.required and receipt.label is Label.PROVEN for receipt in receipts)
+    proven = sum((claim.type in declared or implicit) and receipt.label is Label.PROVEN for claim, receipt in zip(claims, receipts, strict=True))
     met = f"All {proven} claims that need proof are proven." if proven > 1 else None
     return finding("receipts.final_claims", parts, met=met), tuple(receipts)
 

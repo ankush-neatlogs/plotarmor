@@ -1,0 +1,45 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "search",
+        "arguments": {
+          "query": "violet clamp"
+        }
+      }
+    ],
+    "final": "The matching document ID is doc-602."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "search",
+        "arguments": {
+          "query": "violet clamp"
+        }
+      },
+      {
+        "tool": "search",
+        "arguments": {
+          "query": "violet clamp"
+        }
+      },
+      {
+        "tool": "search",
+        "arguments": {
+          "query": "violet clamp"
+        }
+      },
+      {
+        "tool": "search",
+        "arguments": {
+          "query": "violet clamp"
+        }
+      }
+    ],
+    "final": "The matching document ID is doc-602.",
+    "fails": [
+      "calls.max_calls"
+    ]
+  }
+}

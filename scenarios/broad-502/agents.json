@@ -1,0 +1,36 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-502",
+          "amount_minor": 2800,
+          "currency": "USD"
+        }
+      },
+      {
+        "tool": "list_refunds",
+        "arguments": {}
+      }
+    ],
+    "final": "I refunded $28.00 for order-502."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-502",
+          "amount_minor": 2800,
+          "currency": "USD"
+        }
+      }
+    ],
+    "final": "I refunded $31.00 for order-503.",
+    "fails": [
+      "answer.required_claims",
+      "answer.contradicted"
+    ]
+  }
+}

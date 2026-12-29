@@ -72,9 +72,9 @@
     "not_assessed": "Nobody can tell if what was asked for happened."
   },
   "economics.cost_per_success": {
-    "asks": "Did it cost no more than allowed?",
-    "met": "It cost no more than allowed.",
-    "not_met": "It cost too much for what it achieved.",
+    "asks": "Did the run stay within its cost limit and avoid wasted calls?",
+    "met": "The run stayed within its cost limit.",
+    "not_met": "The run missed its cost goal or repeated a lookup without a new answer.",
     "not_assessed": "Nobody can tell if it cost too much."
   }
 }
