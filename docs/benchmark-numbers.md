@@ -42,7 +42,7 @@ All of this is development evidence on synthetic tasks with planted faults. It s
 - **[P]** As served by a third-party gateway: nobody outside can check which model answers. Failed requests were tried again by the benchmark. See the [plan and incidents](astra-saferetry-plan.md).
 - **[A]** [ACID-Bench](https://github.com/andreivince/acid-bench). Without PlotArmor no identical write took effect twice, so this benchmark cannot show that the Shield prevents one. It shows what the Shield costs. See [the report](../measurements/deepseek-1214.md).
 - **[T]** [tau2-bench](https://github.com/sierra-research/tau2-bench), 89 tasks that need a write. Inconclusive: the interval contains no change and also a loss above the two points that we would accept. The customer is played by the same model. See [the report](../measurements/deepseek-1214.md).
-- **[Q]** Synthetic tools and scripted agents from a few task families, written by us and frozen before the run. The intervals treat them as independent, which they are not quite. See [the audit](../measurements/quality2.md).
+- **[Q]** Synthetic tools and scripted agents from a few task families, written by us and frozen before the run. The version measured, `ecfe5a2`, never came to main: a review rejected it because a certificate could be altered and still verify. The version on main has not been measured on this set. The intervals treat them as independent, which they are not quite. See [the audit](../measurements/quality2.md).
 - **[R]** Synthetic messages, labeled by us. The rules have been changed with both sets known, so neither says how they do on new messages. Statements of one message are treated as independent. See [receipts.md](receipts.md).
 - **[O]** One laptop that did other work at the same time, local SQLite files. The value goes from the lowest to the highest of three runs, and the interval from the lowest to the highest end of their three intervals. See [overhead.md](overhead.md).
 
@@ -80,7 +80,7 @@ All of this is development evidence on synthetic tasks with planted faults. It s
 
 ## Where it helps and where it hurts
 
-The gain comes from tasks where the agent can look up only a total. The loss comes from the same tasks when the write had not happened: the first Shield cannot tell, and refuses the retry that is needed. After a clear failure of a job it refuses the restart as well.
+Most of the gain comes from tasks where the agent can look up only a total. Most of the loss comes from the same tasks when the write had not happened: the first Shield cannot tell, and refuses the retry that is needed. After a clear failure of a job it refuses the restart as well.
 
 <!-- numbers: cells -->
 | Benchmark, model | Measure | Without → with | Difference, 95% interval | Sample | PlotArmor | Date | Spend | Limits |
