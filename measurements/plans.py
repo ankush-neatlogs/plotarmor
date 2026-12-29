@@ -80,10 +80,10 @@ def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
         if plan.commits and recorded == set(plan.commits):
             return plan
     still_open = "".join(
-        f" The plan for the {plan.shield} Shield is not pinned yet." for plan in ours if not plan.commits
+        f". The plan for the {plan.shield} Shield is not pinned yet" for plan in ours if not plan.commits
     )
     raise NoPlan(
-        f"no committed plan for {model} on {benchmark} with PlotArmor {sorted(map(str, recorded))}.{still_open}"
+        f"no committed plan for {model} on {benchmark} with PlotArmor {sorted(map(str, recorded))}{still_open}"
     )
 
 

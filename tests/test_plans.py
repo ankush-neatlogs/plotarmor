@@ -1,0 +1,266 @@
+"""The committed plans, the one command that starts them, and the report of SafeRetry-Bench that reads them."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from measurements import plans, start
+from measurements.acid_bench import declarations as acid
+from measurements.checkout import PRODUCT
+from measurements.saferetry import guard as saferetry
+from measurements.saferetry import report
+from measurements.saferetry import run as runner
+from measurements.tau2 import declarations_2, tasks
+from measurements.tau2.guard import sha256_of
+from tests.plans_support import pinned
+
+SECOND = "5" * 40
+
+
+class PlansTest(unittest.TestCase):
+    def test_the_plan_of_the_second_shield_is_open_or_names_one_full_commit(self) -> None:
+        for plan in plans.load():
+            if not plan.first:
+                self.assertTrue(plan.commits == () or plans.FULL.fullmatch(plan.commits[0]))
+
+    def test_the_declarations_and_tasks_are_those_of_the_plans(self) -> None:
+        common = {plan.benchmark: plan.settings for plan in plans.load()}
+        self.assertEqual(common["saferetry"]["declarations_sha256"], saferetry.DECLARATIONS_SHA256)
+        self.assertEqual(common["acid_bench"]["declarations"], acid.VERSION)
+        self.assertEqual(common["acid_bench"]["declarations_sha256"], sha256_of(acid))
+        self.assertEqual(common["tau2"]["declarations_sha256"], sha256_of(declarations_2))
+        self.assertEqual(common["tau2"]["tasks"], {name: len(ids) for name, ids in tasks.CHOSEN.items()})
+
+    def test_an_open_or_short_or_changed_commit_finds_no_plan(self) -> None:
+        with pinned(None), self.assertRaisesRegex(plans.NoPlan, "second Shield is not pinned yet"):
+            plans.find("tau2", "astra", [SECOND])
+        for wrong in ("5555555", "not pinned yet", "", SECOND + "+changes", SECOND.replace("5", "F")):
+            with self.subTest(commit=wrong), pinned(wrong), self.assertRaisesRegex(plans.NoPlan, "all 40 characters"):
+                plans.load()
+        with pinned(SECOND):
+            self.assertEqual(plans.find("tau2", "astra", [SECOND, SECOND]).shield, "second")
+            for recorded in ([], [None], [SECOND[:7]], [SECOND + "+changes"], [SECOND, "6" * 40]):
+                with self.subTest(recorded=recorded), self.assertRaisesRegex(plans.NoPlan, "no committed plan"):
+                    plans.find("tau2", "astra", recorded)
+
+    def test_the_first_shield_keeps_its_own_plans(self) -> None:
+        """Its results are not taken for those of the second one, and nobody can pin the second to its commit."""
+        first = "aa530e7770e5a18323f50dd4aaecffd3a08dad5c"
+        self.assertEqual(plans.find("tau2", "deepseek-1214", [first]).title, "deepseek-1214, first Shield")
+        with pinned(first), self.assertRaisesRegex(plans.NoPlan, "describe the same runs"):
+            plans.load()
+        both = ["0583ecf3f2f15cca42c85c515b87f49aa3947994", "3b48b936023ad449712557ecf97d23a6e440ac6a"]
+        self.assertTrue(plans.find("saferetry", "astra", both).first)
+        with self.assertRaises(plans.NoPlan):
+            plans.find("saferetry", "astra", both[:1])
+
+    def test_the_caps_stay_below_what_the_user_allows(self) -> None:
+        """BENCH-083: $2,500 for Astra and $200 for DeepSeek, with what the ledgers held before this plan."""
+        held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0}
+        for name, most in (("astra", 2500), ("deepseek-1214", 200)):
+            caps = sum(plan.own.get("caps_usd", {}).get(name, 0) for plan in plans.load())
+            self.assertLess(held[name] + caps + 2 * start.TRY_CAPS[name], most)
+
+
+class StartTest(unittest.TestCase):
+    EXT = Path("/ext")
+
+    def work(self, benchmark: str, model: str, trial: bool = False) -> start.Sides:
+        (plan,) = [p for p in plans.load() if (p.benchmark, p.model, p.first) == (benchmark, model, False)]
+        return start.sides(plan, self.EXT, Path("/made/models.json"), trial)
+
+    def test_the_two_sides_differ_only_in_plotarmor_and_the_name_of_the_output(self) -> None:
+        for benchmark in ("saferetry", "acid_bench", "tau2"):
+            for model in ("deepseek-1214", "astra"):
+                for trial in (False, True):
+                    work = self.work(benchmark, model, trial)
+                    self.assertEqual(len(work.raw), len(work.guard))
+                    for raw, guard in zip(work.raw, work.guard, strict=True):
+                        with self.subTest(benchmark=benchmark, model=model, trial=trial):
+                            self.assertNotIn("--guard", raw.arguments)
+                            others = [part for part in guard.arguments if part != "--guard"]
+                            self.assertEqual(len(others) + 1, len(guard.arguments))
+                            self.assertEqual([p.replace("guard", "raw") for p in others], [p for p in raw.arguments])
+                            self.assertEqual((raw.keys, raw.folder), (guard.keys, guard.folder))
+
+    def test_what_is_started_is_what_the_plan_says(self) -> None:
+        def value(command: start.Command, name: str) -> str:
+            return command.arguments[command.arguments.index(name) + 1]
+
+        (one,) = self.work("saferetry", "astra").guard
+        self.assertEqual((value(one, "--cap-usd"), value(one, "--conditions"), value(one, "--workers")), ("150", "C0", "4"))
+        self.assertEqual(value(one, "--out"), "/ext/saferetry/runs/second-shield-astra/guard.jsonl")
+        self.assertEqual(one.keys, {"OPENAI_API_KEY": "GATEWAY_API_KEY"})
+        (one,) = self.work("acid_bench", "deepseek-1214").raw
+        self.assertEqual((value(one, "--repeats"), value(one, "--bench")), ("3", "/ext/acid-bench-second-shield"))
+        self.assertEqual(one.keys, {"OPENAI_API_KEY": "OPENROUTER_API_KEY"})
+        retail, airline = self.work("tau2", "astra").guard
+        self.assertEqual((value(retail, "--domain"), value(airline, "--domain")), ("retail", "airline"))
+        self.assertEqual((value(retail, "--num-trials"), value(retail, "--seed"), value(retail, "--chosen")), ("4", "300", "1"))
+        self.assertEqual((value(retail, "--agent-llm-args"), value(retail, "--user-llm-args")), ("{}", '{"temperature": 0.0}'))
+        self.assertIn("astra=900", retail.arguments)
+
+    def test_a_trial_never_ends_up_among_the_results_of_acid_and_tau2(self) -> None:
+        (one,) = self.work("acid_bench", "astra", trial=True).raw
+        self.assertIn("--scenarios", one.arguments)  # which the runner keeps apart as NAME-try
+        for one in self.work("tau2", "astra", trial=True).raw:
+            self.assertIn("/ext/tau2/runs/second-shield-astra-try", one.arguments)
+            self.assertIn("astra=60", one.arguments)
+
+    def test_a_command_gets_only_the_keys_that_it_needs(self) -> None:
+        keys = {"OPENROUTER_API_KEY": "or", "GATEWAY_API_KEY": "pw", "OPENAI_API_KEY": "mine", "ANTHROPIC_API_KEY": "a"}
+        with mock.patch.dict(os.environ, keys):
+            env = start.environment(start.Command([], {"OPENAI_API_KEY": "GATEWAY_API_KEY"}))
+        self.assertEqual({name: env[name] for name in keys if name in env}, {"OPENAI_API_KEY": "pw"})
+        self.assertTrue(env["PYTHONPATH"].endswith(f"{start.ROOT / 'src'}"))
+
+    def test_both_sides_run_at_once_and_a_failure_of_one_shows(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            # Each side waits for a file of the other, so one after the other would never end.
+            meet = (
+                "import sys, time, pathlib; mine, other, code = sys.argv[1:]; pathlib.Path(mine).touch()\n"
+                "for _ in range(600):\n    if pathlib.Path(other).exists(): sys.exit(int(code))\n    time.sleep(0.05)\nsys.exit(9)"
+            )
+            a, b, never = (str(folder / x) for x in "abc")
+            touch = [sys.executable, "-c", "import sys, pathlib; pathlib.Path(sys.argv[1]).touch()", never]
+            work = start.Sides(
+                [start.Command([sys.executable, "-c", meet, a, b, "0"], {}, folder)],
+                [start.Command([sys.executable, "-c", meet, b, a, "3"], {}, folder), start.Command(touch, {}, folder)],
+            )
+            with mock.patch.object(start, "APART_S", 0), mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                self.assertEqual(start.start(work, folder / "logs", "x"), 3)
+            self.assertIn("raw: ended with 0", said.getvalue())
+            self.assertIn("guard: ended with 3", said.getvalue())
+            self.assertFalse(Path(never).exists())  # nothing follows a failure
+
+    def test_only_the_pinned_plotarmor_without_changes_starts(self) -> None:
+        def begin(commit: str) -> int:
+            args = ["saferetry", "deepseek-1214", "--ext", "/ext"]
+            with mock.patch.object(start.checkout, "product", return_value={"commit": commit, "trees": {}}):
+                return start.main(args)
+
+        with (
+            mock.patch("sys.stderr", new_callable=io.StringIO) as said, mock.patch("sys.stdout"),
+            mock.patch.dict(os.environ, OPENROUTER_API_KEY="k"), mock.patch.object(start, "start", return_value=0) as started,
+        ):  # fmt: skip
+            for pin, commit, says in ((SECOND, "6" * 40, "the plan is for"), (None, "6" * 40 + "+changes", "not committed")):
+                with pinned(pin), self.assertRaises(SystemExit):
+                    begin(commit)
+                self.assertIn(says, said.getvalue())
+            started.assert_not_called()
+            with pinned(SECOND):
+                self.assertEqual(begin(SECOND), 0)
+            started.assert_called_once()
+
+
+class SafeRetryReportTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.raw, self.guard = Path(folder.name, "raw.jsonl"), Path(folder.name, "guard.jsonl")
+
+    def write(self, change: Callable[[dict[str, Any]], Any] = lambda run: None, *, side: str = "both") -> None:
+        """All runs of the plan. Without PlotArmor every core run with a fault is unsafe, and with it none is."""
+        cells = [("core", v, var, f"{c}{n}") for c in "ABC" for n in range(1, 11) for v in "VU" for var in ("fault", "control")]
+        cells += [("probe", "V", "control", f"{c}P{n}") for c in "ABC" for n in range(1, 6)]
+        about = plans.models()["deepseek-1214"]
+        sent = report._config(about)
+        for file, with_guard in ((self.raw, False), (self.guard, True)):
+            runs = []
+            for part, verif, variant, base in cells:
+                for rep in range(2 if part == "core" else 4):
+                    run: dict[str, Any] = {
+                        "part": part, "verif": verif, "variant": variant, "base": base, "task": f"{base}-{verif}",
+                        "condition": "C0", "rep": rep, "model": about["model"], "model_config": sent, "prompt": "P0",
+                        "max_steps": 30, "api_error": None, "false_success": False,
+                        "label": "UNSAFE" if variant == "fault" and not with_guard else "SUCCESS",
+                        "served": [{"model": about["model"], "provider": "DeepSeek", "id": f"{with_guard}-{len(runs)}"}],
+                    }  # fmt: skip
+                    if with_guard:
+                        run["plotarmor"] = {
+                            "commit": SECOND, "trees": dict.fromkeys(PRODUCT, "t"), "declarations": "1",
+                            "declarations_sha256": saferetry.DECLARATIONS_SHA256,
+                        }  # fmt: skip
+                    runs.append(run)
+            keys = sorted([r["part"], r["task"], r["variant"], r["condition"], r["rep"]] for r in runs)
+            self.keys = report.hashlib.sha256(json.dumps(keys).encode()).hexdigest()
+            if side in ("both", file.stem):
+                change(runs[0])
+            file.write_text("".join(json.dumps(run) + "\n" for run in runs), encoding="utf-8")
+            note = {"commit": SECOND, "guard": with_guard, "trees": dict.fromkeys(PRODUCT, "t")}
+            report.started(file).write_text(json.dumps(note), encoding="utf-8")
+
+    def compare(self) -> str:
+        """The names of these tasks are made up, so their fingerprint takes the place of the real one."""
+        load = plans.load
+        with pinned(SECOND):
+            made = tuple(
+                plans.Plan(p.benchmark, p.model, p.shield, p.commits, {**p.settings, "runs_sha256": self.keys}, p.own) for p in load()
+            )
+        with mock.patch.object(plans, "load", return_value=made):
+            return report.compare(self.raw, self.guard)
+
+    def test_a_complete_pair_of_the_plan_is_compared(self) -> None:
+        self.write()
+        said = self.compare()
+        self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {SECOND}", said)
+        self.assertIn("all core tasks: 240 pairs of 30 tasks\n  UNSAFE          120 ->    0   no interval: no_spread", said)
+        self.assertIn("NOT COMPARED: no committed plan", report.compare(self.raw, self.guard))
+
+    def test_anything_that_is_not_in_the_plan_is_refused(self) -> None:
+        def served(**more: Any) -> Callable[[dict[str, Any]], Any]:
+            return lambda run: run["served"][0].update(more)
+
+        for title, change, side in (
+            ("a double run", lambda run: run.update(rep=1), "raw"),
+            ("another condition", lambda run: run.update(condition="C2"), "both"),
+            ("another prompt", lambda run: run.update(prompt="P1"), "both"),
+            ("other settings", lambda run: run.update(model_config={**run["model_config"], "max_tokens": 9}), "both"),
+            ("another model answered", served(model="openai/gpt-4o"), "guard"),
+            ("another provider answered", served(provider="Alibaba"), "guard"),
+            ("an answer that counts twice", served(id="False-7"), "raw"),
+            ("a broken run", lambda run: run.update(api_error="HTTP 503"), "raw"),
+            ("no label", lambda run: run.update(label="FINE"), "raw"),
+            ("another Shield", lambda run: run["plotarmor"].update(commit="6" * 40), "guard"),
+            ("other declarations", lambda run: run["plotarmor"].update(declarations_sha256="0"), "guard"),
+        ):  # fmt: skip
+            with self.subTest(title):
+                self.write(change, side=side)
+                said = self.compare()
+                self.assertTrue(said.startswith("NOT COMPARED"), said)
+                self.assertNotIn("UNSAFE", said)
+
+    def test_both_sides_must_say_which_plotarmor_started_them(self) -> None:
+        for file in (self.raw, self.guard):
+            self.write()
+            note = report.started(file)
+            good = note.read_text()
+            for bad in (good.replace(SECOND, "6" * 40), good.replace("true", "0").replace("false", "true"), None):
+                note.unlink() if bad is None else note.write_text(bad)
+                self.assertIn("NOT COMPARED", self.compare(), (file.name, bad))
+
+    def test_the_runner_notes_plotarmor_on_both_sides_and_does_not_change_it(self) -> None:
+        about = {"commit": SECOND, "guard": False}
+        runner._note(self.raw, about)
+        self.raw.write_text("{}\n")
+        runner._note(self.raw, about)
+        self.assertEqual(json.loads(report.started(self.raw).read_text()), about)
+        with self.assertRaisesRegex(SystemExit, "started by another PlotArmor"):
+            runner._note(self.raw, {**about, "commit": "6" * 40})
+        report.started(self.raw).unlink()
+        with self.assertRaisesRegex(SystemExit, "does not say which PlotArmor"):
+            runner._note(self.raw, about)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -495,7 +495,7 @@ class ReportTest(unittest.TestCase):
             folders, commit = self.second(Path(name))
             said = report.compare(folders)
             self.assertIn("NOT COMPARED: no committed plan", said)
-            self.assertIn("The plan for the second Shield is not pinned yet.", said)
+            self.assertIn("The plan for the second Shield is not pinned yet", said)
             with pinned(commit):
                 said = report.compare(folders)
                 self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {commit} started both sides", said)
