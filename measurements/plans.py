@@ -1,0 +1,115 @@
+"""The committed plans of the benchmarks.
+
+    python -m measurements.plans        # says which plans there are, and whether one is still open
+
+A report compares only runs that one of these plans describes. A plan whose PlotArmor is not pinned yet
+describes no run.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+FILE = Path(__file__).with_suffix(".json")
+MODELS = Path(__file__).parent / "tau2" / "models.json"
+FULL = re.compile(r"[0-9a-f]{40}")
+
+
+@dataclass(frozen=True)
+class Plan:
+    benchmark: str
+    model: str  # the short name in models.json
+    shield: str
+    commits: tuple[str, ...]  # of PlotArmor, as the runs recorded them. None while the plan is open
+    settings: Mapping[str, Any]  # what the benchmark has in common for all models
+    own: Mapping[str, Any]  # the rest of this plan
+
+    @property
+    def first(self) -> bool:
+        """The runs with the first Shield did not record everything that later ones have to."""
+        return self.shield == "first"
+
+    @property
+    def title(self) -> str:
+        return f"{self.model}, {self.shield} Shield"
+
+
+class NoPlan(ValueError):
+    pass
+
+
+def load(file: Path = FILE) -> tuple[Plan, ...]:
+    data = json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=_once)
+    plans = []
+    for given in data["plans"]:
+        shield = data["shields"][given["shield"]]
+        commits = given.get("commits") or ([shield["commit"]] if shield.get("commit") is not None else [])
+        if any(not isinstance(commit, str) or not FULL.fullmatch(commit) for commit in commits):
+            raise NoPlan(f"{file.name}: give the full commit of PlotArmor, all 40 characters, not {commits}")
+        if given.get("recorded_short"):
+            commits = [commit[:7] for commit in commits]
+        plans.append(
+            Plan(
+                given["benchmark"],
+                given["model"],
+                given["shield"],
+                tuple(commits),
+                data["benchmarks"][given["benchmark"]],
+                given,
+            )
+        )
+    taken = [(plan.benchmark, plan.model, commit) for plan in plans for commit in plan.commits]
+    names = [(plan.benchmark, plan.model, plan.shield) for plan in plans]
+    if len(set(taken)) != len(taken) or len(set(names)) != len(names):
+        raise NoPlan(f"{file.name}: two plans describe the same runs")
+    return tuple(plans)
+
+
+def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
+    """The plan of these runs. `commits` are all that the runs recorded, and must be all of the plan."""
+    recorded = set(commits)
+    ours = [plan for plan in load() if (plan.benchmark, plan.model) == (benchmark, model)]
+    for plan in ours:
+        if plan.commits and recorded == set(plan.commits):
+            return plan
+    still_open = "".join(
+        f" The plan for the {plan.shield} Shield is not pinned yet." for plan in ours if not plan.commits
+    )
+    raise NoPlan(
+        f"no committed plan for {model} on {benchmark} with PlotArmor {sorted(map(str, recorded))}.{still_open}"
+    )
+
+
+def models() -> dict[str, dict[str, Any]]:
+    """The pinned settings by short name."""
+    known = json.loads(MODELS.read_text(encoding="utf-8"))
+    return {name: about for name, about in known.items() if name != "about"}
+
+
+def short_name(model: str) -> str:
+    for name, about in models().items():
+        if about["model"] == model:
+            return name
+    raise NoPlan(f"{model} is in no plan")
+
+
+def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise NoPlan("a name is given twice in one object of the plans")
+    return dict(pairs)
+
+
+def main() -> int:
+    for plan in load():
+        print(f"{plan.benchmark:<11} {plan.title:<30} {', '.join(plan.commits) or 'NOT PINNED YET'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

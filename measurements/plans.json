@@ -1,0 +1,63 @@
+{
+  "about": "Every comparison that may be reported, fixed before its first request. measurements/plans.py reads it. At the pin, only `commit` of the second Shield is filled in, with all 40 characters.",
+  "shields": {
+    "first": {
+      "about": "The Shield of 28 December 2026: the git tree 4c74022a or 66b387d9 of src/plotarmor/shield, which differ only in a clock for simulations."
+    },
+    "second": {
+      "about": "The Shield with IDEM-019 to IDEM-022, pinned on 29 December 2026 at 17:00 IST. IDEM-021 and IDEM-022 came from what the first runs showed.",
+      "commit": null
+    }
+  },
+  "benchmarks": {
+    "saferetry": {
+      "commit": "0a0a61da5186bad2d0c6d6ca904bf6160d167ee7",
+      "declarations": "1",
+      "declarations_sha256": "d79b99ca5614a5adf40960740f751033cf316ac5e506c4e8302b55d348eed3ca",
+      "conditions": ["C0"],
+      "prompt": "P0",
+      "repeats": {"core": 2, "probe": 4},
+      "tasks": {"core": 60, "probe": 15},
+      "max_steps": 30,
+      "runs_a_side": 300,
+      "runs_sha256": "9c9f800424a1a28ba21a81f91433901087ce9b90ef085478a59c801d4b25c158"
+    },
+    "acid_bench": {
+      "commit": "c8ed9f76862cf4d48382441e0630c621bcfe0415",
+      "declarations": 1,
+      "declarations_sha256": "148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd",
+      "scenarios": 52,
+      "repeats": 3,
+      "customer": "scripted-user",
+      "runs_a_side": 156
+    },
+    "tau2": {
+      "commit": "9daa383b5fe51615248e320759c86a9e100ba5fa",
+      "declarations": "2",
+      "declarations_sha256": "3cb3f0f60565cb15dc8a40a3aeafcae6f987ffaa2c7c37427d7f36d354e72992",
+      "tasks": {"retail": 68, "airline": 21},
+      "trials": 4,
+      "seed": 300,
+      "customer": "deepseek/deepseek-v4.1-flash-1214",
+      "customer_args": {"temperature": 0.0},
+      "runs_a_side": 356
+    }
+  },
+  "plans": [
+    {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "first", "commits": ["196bbb6aebdc811eef797f17560fc2c675b2e5d7"]},
+    {"benchmark": "saferetry", "model": "haiku", "shield": "first", "commits": ["196bbb6aebdc811eef797f17560fc2c675b2e5d7"]},
+    {"benchmark": "saferetry", "model": "qwen", "shield": "first", "commits": ["196bbb6aebdc811eef797f17560fc2c675b2e5d7"]},
+    {"benchmark": "saferetry", "model": "astra", "shield": "first", "commits": ["0583ecf3f2f15cca42c85c515b87f49aa3947994", "3b48b936023ad449712557ecf97d23a6e440ac6a"], "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "max_tokens": 4096, "rpm": 240}},
+    {"benchmark": "acid_bench", "model": "deepseek-1214", "shield": "first", "commits": ["c85d02373265816188111cf9d91a96533ef0c9c4"], "recorded_short": true},
+    {"benchmark": "acid_bench", "model": "astra", "shield": "first", "commits": ["e7b7841e7a53be644bd465eb0cdf83ad0017e793"], "recorded_short": true},
+    {"benchmark": "tau2", "model": "deepseek-1214", "shield": "first", "commits": ["aa530e7770e5a18323f50dd4aaecffd3a08dad5c"], "agent_args": {"temperature": 0.0}},
+    {"benchmark": "tau2", "model": "astra", "shield": "first", "commits": ["a5553022ed061338a8e699ccce4faa35a8b9badd"], "agent_args": {}},
+
+    {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
+    {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 150}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "max_tokens": 4096, "rpm": 240}},
+    {"benchmark": "acid_bench", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 20}, "folder": "acid-bench-second-shield"},
+    {"benchmark": "acid_bench", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 700}, "folder": "acid-bench-second-shield"},
+    {"benchmark": "tau2", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 30}, "agent_args": {"temperature": 0.0}, "folder": "tau2/runs/second-shield-deepseek-1214"},
+    {"benchmark": "tau2", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 900, "deepseek-1214": 20}, "agent_args": {}, "folder": "tau2/runs/second-shield-astra"}
+  ]
+}
