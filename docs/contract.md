@@ -107,7 +107,7 @@ The key of an effect is the one it records, or else the key of the call it names
 ### Read-back: `idempotency.readback`
 
 - `effects` is null: `not_assessed` if there was any write call, otherwise `met`, citing the calls.
-- An `ok` write call whose `effect_id` is missing from the result or from `effects`: `inconclusive`.
+- An `ok` write call whose `effect_id` is missing from the result can still match one read-back record whose fields match the call arguments, for `update_row`, `move_event`, `close_ticket`, `write_file` and `update_ticket`. Multiple matches, a differing field or a missing required field remain `inconclusive`.
 - Compare each effect with the call it names in `call_id`, whatever that call's status, and with each `ok` call that reports it. A different tool, or a different value in any field that the effect shares with the arguments or the result: `inconclusive`. So is a different idempotency key than the call it names, when both record one. Fields the target system does not record are not compared.
 - An `error` call that has an effect: `inconclusive`. A timeout says that the outcome is unknown, so an effect of a timed-out call is no conflict.
 - After `malformed_json`, `missing_fields`, `stale_result` or `out_of_order`, the result that the agent got is not what the tool said. The `effect_ids` of the fault then take its place, and the result is not compared.

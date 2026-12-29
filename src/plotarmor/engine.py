@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from itertools import groupby
 from typing import Any
@@ -200,9 +201,9 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
     for call in writes:
         if call.status is not CallStatus.OK or call.id in changed:
             continue
-        result_is_mapping = isinstance(call.result, dict)
-        effect_id = call.result.get("effect_id") if result_is_mapping else None
-        effect_id_present = result_is_mapping and call.result.get("effect_id") is not None
+        result_value = call.result if isinstance(call.result, dict) else {}
+        effect_id = result_value.get("effect_id")
+        effect_id_present = "effect_id" in result_value and result_value.get("effect_id") is not None
         if isinstance(effect_id, str) and effect_id in facts.effects:
             continue
         if effect_id_present:

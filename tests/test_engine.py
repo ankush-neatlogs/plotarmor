@@ -416,6 +416,13 @@ class ToolCertTest(EngineTest):
         finding = next(item for item in result.findings if item.check == READBACK)
         self.assertEqual(finding.status, Status.INCONCLUSIVE)
 
+    def test_non_update_tool_missing_effect_field_stays_inconclusive(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        del data["effects"][0]["fields"]["currency"]
+        finding = next(item for item in self.check(data).findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.INCONCLUSIVE)
+
     def test_optional_update_fields_do_not_make_a_matching_write_unknown(self) -> None:
         data = run_dict()
         data["tools"][0] |= {
@@ -444,6 +451,7 @@ class ToolCertTest(EngineTest):
         self.finding(result, READBACK, "met")
         self.finding(result, OUTCOME, "met")
 
+    def test_idempotency(self) -> None:
         data = run_dict()
         data["calls"][0]["idempotency_key"] = None
         result = self.check(data, "WARN")
@@ -1182,6 +1190,12 @@ class RecoveryTest(EngineTest):
         ):
             with self.subTest(more):
                 self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
+
+    def test_rate_limit_retry_that_writes_twice_stays_blocked(self) -> None:
+        data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=1000)
+        data["effects"].append(effect(2, "call-2"))
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "not_met")
 
     def test_rate_limit_after_a_write_stays_required(self) -> None:
         data = self.fault("rate_limit", executions=1, effect_ids=["refund-1"], retry_after_ms=1000, retried_after_ms=1000)
