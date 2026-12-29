@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One executed scenario. The outcome is computed by code from the counts and the criterion, never set by a model.",
+  "type": "object",
+  "required": [
+    "id",
+    "scenario",
+    "base",
+    "head",
+    "runs_per_side",
+    "criterion",
+    "base_outcome",
+    "head_outcome",
+    "outcome",
+    "manual"
+  ],
+  "properties": {
+    "id": {
+      "description": "Stable identifier for the run.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "scenario": {
+      "description": "What was tried, in plain words.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "base": {
+      "description": "Base commit short SHA.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "head": {
+      "description": "Head commit short SHA.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "runs_per_side": {
+      "description": "Number of runs on each commit.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "criterion": {
+      "description": "Rule for confirmed, written before the runs.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "question": {
+      "description": "The question asked of the system, if any.",
+      "type": "string"
+    },
+    "base_outcome": {
+      "description": "Counts for the base commit.",
+      "type": "object",
+      "required": [
+        "wrong",
+        "right",
+        "errors"
+      ],
+      "properties": {
+        "wrong": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "right": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "errors": {
+          "description": "Runs that failed to execute.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "head_outcome": {
+      "description": "Counts for the head commit.",
+      "type": "object",
+      "required": [
+        "wrong",
+        "right",
+        "errors"
+      ],
+      "properties": {
+        "wrong": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "right": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "errors": {
+          "description": "Runs that failed to execute.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "outcome": {
+      "description": "Verdict computed from the counts and the criterion.",
+      "enum": [
+        "confirmed",
+        "not_reproduced",
+        "inconclusive",
+        "not_assessed"
+      ]
+    },
+    "faults": {
+      "description": "Faults injected for this scenario; empty when none.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "artifacts": {
+      "description": "Paths or links to transcripts.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "model": {
+      "description": "Model used by the agent under test.",
+      "type": "string"
+    },
+    "harness": {
+      "description": "What was real and what was stubbed.",
+      "type": "string"
+    },
+    "manual": {
+      "description": "True when a person started the run.",
+      "type": "boolean"
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "regression",
+        "improvement",
+        "no_change"
+      ],
+      "description": "What the criterion tests. Defaults to regression."
+    },
+    "finding_id": {
+      "type": "string",
+      "description": "Id of the Finding this run checks, if any."
+    },
+    "source": {
+      "type": "string",
+      "description": "Which producer emitted this result, when not the PR runner."
+    },
+    "right_means": {
+      "type": "string",
+      "description": "What counts as a right answer, in a few words."
+    },
+    "other_means": {
+      "type": "string",
+      "description": "What the answers counted as other looked like."
+    },
+    "example_wrong_answer": {
+      "type": "string",
+      "description": "One wrong answer from head, quoted."
+    }
+  },
+  "additionalProperties": true
+}
