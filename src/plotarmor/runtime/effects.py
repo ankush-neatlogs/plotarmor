@@ -292,13 +292,16 @@ def reading_before(tool: Tool, identities: list[dict[str, Any]]) -> Flow:
     return EffectsBefore((tool.definition.name,), tuple(found.values()))
 
 
-def reading(events: Iterable[Event], tools: Mapping[str, Tool]) -> Flow:
+def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable[str] = ()) -> Flow:
     """Read back every write tool that the run called, and return an EffectsRead.
 
     A tool is left out when it cannot be read, or when an effect may be older than this work: that
     is missing evidence, not "no effects". Yields the steps, so that one text serves sync and async.
+    What was there before is not known for `unseen`: another system was looked at.
     """
     calls = Calls(events)
+    for name in unseen:
+        calls.before.pop(name, None)
     names: list[str] = []
     effects: list[Effect] = []
     for name in dict.fromkeys(call.tool for call in calls.made.values()):

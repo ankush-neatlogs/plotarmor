@@ -153,6 +153,7 @@ If the work was started again, the Shield may answer a call with the write of an
 | A tool that starts a job and returns at once | The call counts as done, not the job. Wrap the function that waits for it |
 | A tool that returns a generator, or an awaitable from a function that is not `async` | It is passed on, and the call is recorded as one that never ended. A generator function is refused when you wrap it |
 | A tool object of a framework | `armor.wrap` refuses it. Wrap the function, and make the tool object from it, or use the adapter in [frameworks.md](frameworks.md) |
+| A tool that is wrapped again, such as for a fresh fake system in a test loop | The one that the run called is read back. If one run calls two with a `read_back` of their own, nobody can tell what each did, and it is `not_assessed`. Wrap it once for each run |
 | A write without `identity_fields`, or outside a run | It goes through. With `actions` set, it is recorded as `unprotected` |
 | A value that is not JSON, such as an object or a whole number over 2^53 | The agent gets it. It is taken out of the record by name, and the rest is kept (`partial`). Of a list, the first 1,000 items are kept. Over 256 KiB, only the hash is (`too_large`) |
 | A write whose `identity_fields` hold a whole number over 2^53, such as a 64-bit id | It counts as a write without an identity. Pass such ids as text |

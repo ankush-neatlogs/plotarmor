@@ -215,5 +215,54 @@ class RealCommandTest(unittest.TestCase):
             self.assertEqual(len(outputs), 1)
 
 
+class ClaimCommandTest(unittest.TestCase):
+    def run_cli(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code: Any = cli.main(argv)
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_claim_commands_show_the_selected_synthetic_report(self) -> None:
+        expected = {
+            "chaosbench": ("chaosbench", "BLOCK", 1),
+            "stability": ("stability", "PASS", 0),
+            "receipts": ("receipts", "PASS", 0),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            for command, (claim, verdict, code) in expected.items():
+                with self.subTest(command):
+                    directory = Path(folder) / command
+                    done, out, err = self.run_cli(
+                        command, "--repeats", "2", "--json", "--dir", str(directory)
+                    )
+                    self.assertEqual(done, code)
+                    report = json.loads(out)
+                    self.assertEqual((report["claim"], report["verdict"]), (claim, verdict))
+                    self.assertEqual(report["directory"], str(directory))
+                    self.assertIn("checks", report)
+                    self.assertNotIn("Traceback", err)
+
+    def test_claim_command_rejects_a_used_directory_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "used"
+            directory.mkdir()
+            (directory / "old.txt").write_text("old", encoding="utf-8")
+            code, out, err = self.run_cli("stability", "--dir", str(directory))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("is not empty", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_receipts_text_uses_the_stored_claim_headline(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            code, out, err = self.run_cli("receipts", "--repeats", "2", "--dir", str(Path(folder) / "receipts"))
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("PASS: receipts\n"))
+        self.assertIn("All records:", out)
+        self.assertNotIn("Traceback", err)
+
+
 if __name__ == "__main__":
     unittest.main()
