@@ -35,12 +35,12 @@ class BridgeTest(unittest.TestCase):
 
     def client(self, cap: float = 100.0) -> ChatClient:
         # One dollar for each token, and an answer has at most 50.
-        ledger = Ledger(self.path, cap, 1e6, 1e6, 50)
+        ledger = Ledger(self.path, cap, 1e6, 1e6, 50, model="m-1")
         return ChatClient(ledger, base_url=f"http://127.0.0.1:{self.provider.server_port}/v1", api_key="unused")
 
     def ask(self, client: ChatClient, messages: list[Any] = HI) -> Any:
         extra = {"reasoning": {"effort": "none"}, "max_tokens": 4096}
-        return client.chat.completions.create(model="m", messages=messages, tools=[], tool_choice="auto", extra_body=extra)
+        return client.chat.completions.create(model="m-1", messages=messages, tools=[], tool_choice="auto", extra_body=extra)
 
     def test_a_turn_with_tools_there_and_back(self) -> None:
         self.provider.answers[:] = [
@@ -48,7 +48,7 @@ class BridgeTest(unittest.TestCase):
             stream(wire(events(message("Done.")))),
         ]
         client = self.client(cap=1e9)
-        first = client.chat.completions.create(model="m", messages=HI, tools=TOOLS, extra_body={"reasoning": {"effort": "none"}})
+        first = client.chat.completions.create(model="m-1", messages=HI, tools=TOOLS, extra_body={"reasoning": {"effort": "none"}})
         said = first.choices[0].message
         self.assertEqual([(c.id, c.function.name, json.loads(c.function.arguments)) for c in said.tool_calls], [("a", "look_up", {"id": 1}), ("b", "look_up", {"id": 2})])
         self.assertEqual((first.usage.prompt_tokens, first.usage.completion_tokens, first.usage.completion_tokens_details.reasoning_tokens), (90, 40, 25))
@@ -70,7 +70,7 @@ class BridgeTest(unittest.TestCase):
         self.assertGreater(failed, 50)
         self.ask(client)
         self.assertEqual(client._ledger.spent, failed + 130)
-        self.assertEqual(self.client()._ledger.spent, failed + 130)  # read again from the file
+        self.assertEqual(self.client(cap=1e9)._ledger.spent, failed + 130)  # read again from the file
         self.assertNotIn(KEY, self.path.read_text())
 
     def test_ambiguous_provider_fields_do_not_reduce_the_reservation(self) -> None:
@@ -98,6 +98,13 @@ class BridgeTest(unittest.TestCase):
                 reserve, settle = map(json.loads, self.path.read_text().splitlines()[-2:])
                 self.assertFalse(settle["known"])
                 self.assertEqual(settle["usd"], reserve["usd"])
+
+    def test_response_model_must_match_requested_model(self) -> None:
+        self.provider.answers[:] = [stream(wire(events(message("done"), model="wrong")))]
+        with self.assertRaises(CapReached):
+            self.ask(self.client(cap=1000))
+        reserve, settle = map(json.loads, self.path.read_text().splitlines())
+        self.assertEqual((settle["kind"], settle["known"], settle["usd"]), ("settle", False, reserve["usd"]))
 
     def test_no_request_that_could_pass_the_cap(self) -> None:
         client = self.client(cap=40)

@@ -1,18 +1,13 @@
-"""The models that this project may call through OpenRouter, and a gate for benchmarks of others.
-
-    OPENAI_API_KEY=... python -m measurements.openrouter repo/run.py --config ...
-
-The gate replaces `openai.OpenAI` before the benchmark starts, so a model that is not listed is refused
-whatever a configuration file of the benchmark says. A new name needs the user's yes first (BENCH-083).
-"""
+"""A benchmark request must match both the allowed list and its own reserved budget."""
 
 from __future__ import annotations
 
-import os
-import runpy
-import sys
+import json
 from typing import Any
 from urllib.parse import urlsplit
+
+from measurements.responses_bridge import CapReached, Ledger
+from plotarmor.contract import ContractError, loads
 
 ALLOWED = frozenset(
     {
@@ -22,41 +17,59 @@ ALLOWED = frozenset(
         "qwen/qwen3.8-flash",
     }
 )
+_OUTPUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 
 
 class NotAllowed(BaseException):
     """Not an Exception: a benchmark would take that for a passing failure and try again."""
 
 
-def check(url: str, body: Any) -> None:
-    """Raises unless this request goes to OpenRouter for a listed model, and for no other as a fallback."""
+def check(url: str, body: Any, *, output_limit: int | None = None) -> None:
+    """Raise unless one pinned, listed model uses one OpenRouter completion."""
     address = urlsplit(url)
     if (address.scheme, address.hostname) != ("https", "openrouter.ai"):
         raise NotAllowed(f"this gate only leads to OpenRouter, not to {address.hostname}")
     given = body if isinstance(body, dict) else {}
-    wanted = [given.get("model"), *(given.get("models") or ())]
-    if refused := [name for name in wanted if name not in ALLOWED]:
-        raise NotAllowed(f"not allowed through OpenRouter without the user's yes: {refused}")
+    model = given.get("model")
+    if not isinstance(model, str) or model not in ALLOWED:
+        raise NotAllowed(f"not allowed through OpenRouter without the user's yes: {[model]}")
+    if "models" in given:
+        raise NotAllowed("fallback models are not allowed")
+    if "n" in given and (isinstance(given["n"], bool) or not isinstance(given["n"], int) or given["n"] != 1):
+        raise NotAllowed("only one completion is allowed")
+    fields = [name for name in _OUTPUT_FIELDS if name in given]
+    if output_limit is not None:
+        if isinstance(output_limit, bool) or not isinstance(output_limit, int) or output_limit <= 0:
+            raise NotAllowed("the pinned output limit is invalid")
+        if len(fields) != 1:
+            raise NotAllowed("the request has no single pinned output limit")
+        value = given[fields[0]]
+        if isinstance(value, bool) or not isinstance(value, int) or value != output_limit:
+            raise NotAllowed("the request output limit is not the single pinned cap")
+    elif fields:
+        raise NotAllowed("the request has no pinned output limit")
 
 
-def main() -> None:
-    import openai  # the benchmark's own dependency, not one of PlotArmor
+def reserve(ledger: Ledger, body: dict[str, Any]) -> tuple[bytes, float]:
+    """Reserve for the exact bytes that the gate will send."""
+    check("https://openrouter.ai/api/v1/chat/completions", body, output_limit=ledger.output_limit)
+    ledger.check_model(body["model"])
+    data = json.dumps(body, allow_nan=False).encode()
+    return data, ledger.hold(len(data))
 
-    def gated(real: Any) -> Any:
-        class Gated(real):  # type: ignore[misc]
-            def _build_request(self, options: Any, **more: Any) -> Any:
-                body = {**(options.json_data or {}), **(options.extra_json or {})}
-                check(str(self._prepare_url(options.url)), body)
-                return super()._build_request(options, **more)
 
-        return Gated
-
-    openai.OpenAI, openai.AsyncOpenAI = gated(openai.OpenAI), gated(openai.AsyncOpenAI)  # type: ignore[misc]
-    script = sys.argv[1]
-    sys.argv = sys.argv[1:]
-    sys.path.insert(0, os.path.dirname(os.path.abspath(script)))
-    runpy.run_path(script, run_name="__main__")
+def read_answer(ledger: Ledger, held: float, raw: bytes) -> dict[str, Any]:
+    """Ambiguous usage is not evidence that a provider charged less than the hold."""
+    try:
+        answer = loads(raw)
+        if not isinstance(answer, dict):
+            raise CapReached("missing response object")
+        ledger.check_model(answer.get("model"))
+        return answer
+    except (ContractError, CapReached):
+        ledger.settle(held, None, "invalid response or wrong model")
+        raise CapReached("the response does not establish one model and unambiguous usage") from None
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit("No budget applies to a standalone script. Use a benchmark gate with a model and a cap.")
