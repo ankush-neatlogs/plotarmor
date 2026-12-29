@@ -45,16 +45,11 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
     --price-in 8 --price-out 40 --max-output 128000 $RUN --repo $BENCH --guard --config models.json --out guard.jsonl
 ```
 
-<<<<<<< HEAD
 - Here the ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
 
 **For every run with PlotArmor:**
 
-- The runner stops if the checkout is another commit, was changed or holds any other file, also one that git ignores. Only `__pycache__/*.pyc` and `.pytest_cache/` may be there, and those compiled files are not read. `--out` must be outside the checkout.
-=======
-- The ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
 - The runner stops if the checkout is another commit, was changed or holds any other file, also one that git ignores. Only `__pycache__/*.pyc` and `.pytest_cache/` may be there, and those compiled files are never read, also not by a process that the benchmark starts. `--out` must be outside the checkout.
->>>>>>> t3/bench-088-saferetry-runner
 - It also stops if PlotArmor was loaded from another folder than this repository, or if the file already holds runs without PlotArmor or of another PlotArmor.
 - Each record with PlotArmor has `plotarmor`: our commit, the git trees of the Shield, the runtime and all of `src/plotarmor` as they were on the disk, the hash of the declarations, and for each write whether it was `passed`, `answered` or `refused`, why, how many lookups PlotArmor made and how long it waited.
 - Two runs had the same Shield if `trees` is the same, whatever the commit. Records from before 29 December 2026, 11:00 IST have only the commit; `git rev-parse COMMIT:src/plotarmor/shield` gives the tree. For all guarded runs of that time, `196bbb6`, `3b48b93` and `0583ecf`, it is `4c74022a`, the first Shield.
