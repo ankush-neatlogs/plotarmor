@@ -2,11 +2,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
-import { actionOf, idText, type Made, readBefore, readEffects, Work } from "./effects.ts";
+import { actionOf, idText, type Made, readBacks, readBefore, readEffects, Work } from "./effects.ts";
 import type { EffectsRead, ModelUsage, RunContext, RunEnded } from "./contract.ts";
 import type { EventSink } from "./files.ts";
 import { type Body, RunLog, tell, type Warn } from "./log.ts";
-import { errorInfo, errorName, fieldOf, isPlain, payload } from "./payload.ts";
+import { errorInfo, errorName, fieldOf, isPlain, parsed, payload } from "./payload.ts";
+import { holdsSecret } from "./secrets.ts";
 import type { Receipts, Sampler } from "./sampling.ts";
 import type { Tool } from "./tool.ts";
 
@@ -55,12 +56,7 @@ export class Run {
     this.#setup = setup;
     this.#parent = parent;
     const tools = [...setup.tools.values()];
-    // A request repeats the arguments of its tool, so the same fields are taken out.
-    const requests = context.requests?.map((request) => {
-      const redact = setup.tools.get(request.tool)?.definition.redact;
-      return { ...request, fields: (payload(request.fields, redact).value ?? {}) as Record<string, unknown> };
-    });
-    this.context = { ...context, requests: requests ?? null };
+    this.context = context.requests === parent?.context.requests ? context : withoutSecrets(context, setup);
     this.#work = parent ? parent.#work : new Work(this.context);
     for (const tool of tools) this.#define(tool);
     this.#log = new RunLog(setup.sink, this.context, tools.map((tool) => tool.definition), setup.warn);
@@ -144,9 +140,10 @@ export class Run {
     this.startNow();
     if (!readBeforeRun || this.#parent) return;
     try {
-      for (const body of await readBefore(this.#work, this.#setup.readTimeoutMs)) {
+      for (const { body, readBack } of await readBefore(this.#work, this.#setup.readTimeoutMs)) {
         // What is not on record must not be relied on.
-        if (this.#log.record(body)) this.#work.before.set(body.tools[0]!, new Set(body.effects.map((effect) => effect.id)));
+        if (!this.#log.record(body)) continue;
+        this.#work.before.set(body.tools[0]!, { readBack, ids: new Set(body.effects.map((effect) => effect.id)) });
       }
     } catch (error) {
       this.#log.lose(error);
@@ -177,9 +174,10 @@ export class Run {
   call(tool: Tool, args: readonly unknown[], execute: () => unknown, done: (error?: { readonly thrown: unknown }) => void): unknown {
     const id = newId("call");
     const made = this.#begin(tool, id, args);
+    const hide = holdsSecret(args, tool.definition.redact, parsed);
     const started = performance.now();
     const failed = (thrown: unknown) => {
-      this.#failed(tool, id, made, args, thrown, performance.now() - started);
+      this.#failed(tool, id, made, hide, thrown, performance.now() - started);
       done({ thrown });
     };
     const ended = (result: unknown) => {
@@ -218,17 +216,22 @@ export class Run {
       const { definition } = tool;
       this.#calls(definition.name);
       this.#define(tool, true);
-      const { about = {} } = places.getStore() ?? {};
+      const about = places.getStore()?.about ?? {};
       // Frameworks pass one object with the arguments first. Anything else has no names.
       const sent = isPlain(args[0]) ? args[0] : Object.fromEntries(args.map((value, i) => [`argument_${i + 1}`, value]));
       const stored = payload(sent, definition.redact);
       const given = definition.key_argument === null ? undefined : fieldOf(sent, definition.key_argument);
       const key = definition.redact.includes(definition.key_argument ?? "") ? null : idText(given);
       const made: Made = {
-        tool: definition.name, call_id: id, action: actionOf(this.context, definition, stored), idempotency_key: key,
+        tool: definition.name, through: tool, call_id: id, action: actionOf(this.context, definition, stored), idempotency_key: key,
         started_ms: Date.now(), ended_ms: null, effect_id: null, mayHaveWritten: true,
       };
+      const others = this.#work.calls.filter((call) => call.tool === definition.name);
       this.#work.calls.push(made);
+      if (readBacks(others).size === 1 && readBacks([...others, made]).size === 2) {
+        tell(this.#setup.warn, `${definition.name} was wrapped again during run ${this.id}, and both were called with a ` +
+          "read_back of their own. Nobody can tell what each of them did, so it is not read back. Wrap it once for each run");
+      }
       this.#log.record({
         kind: "tool_call", call_id: id, tool: definition.name, tool_version: definition.version, arguments: stored,
         idempotency_key: key,
@@ -256,9 +259,9 @@ export class Run {
     }, true);
   }
 
-  #failed(tool: Tool, id: string, made: Made | null, args: readonly unknown[], thrown: unknown, ms: number): void {
+  #failed(tool: Tool, id: string, made: Made | null, hide: boolean, thrown: unknown, ms: number): void {
     this.#note(() => {
-      const { status, error } = errorInfo(thrown, args, tool.definition.redact, tool.definition.errors);
+      const { status, error } = errorInfo(thrown, hide, tool.definition.errors);
       if (made) [made.ended_ms, made.mayHaveWritten] = [Date.now(), tool.definition.errors[error.code] !== "no_effect"];
       return {
         kind: "tool_result", call_id: id, status, duration_ms: Math.floor(ms), result: null, error, effect_id: null,
@@ -315,7 +318,7 @@ export function microusd(dollars: number): number {
 }
 
 export function outcomeOf(error: unknown): [RunEnded["outcome"], string] {
-  const name = errorName(error);
+  const name = errorName(error); // and not what `error.name` says, which can hold data
   return [name === "AbortError" ? "cancelled" : "failed", name];
 }
 
@@ -330,5 +333,27 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 /** It gives its result in parts, later. */
 function isUnfinished(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
-  return Symbol.asyncIterator in value || Object.prototype.toString.call(value) === "[object Generator]";
+  try {
+    return Symbol.asyncIterator in value || Object.prototype.toString.call(value) === "[object Generator]";
+  } catch {
+    return false; // a proxy that throws when somebody looks at it. It is the result all the same
+  }
+}
+
+/**
+ * For storage. A request repeats the arguments of its tool, so the same fields are taken out. If the
+ * tool is not wrapped yet, nobody knows which, and the request is stored without any field.
+ */
+function withoutSecrets(context: RunContext, { tools, warn }: Setup): RunContext {
+  const unknown = new Set<string>();
+  const requests = context.requests?.map((request) => {
+    const redact = tools.get(request.tool)?.definition.redact;
+    if (!redact) unknown.add(request.tool);
+    return { ...request, fields: (redact ? payload(request.fields, redact).value ?? {} : {}) as Record<string, unknown> };
+  });
+  if (unknown.size) {
+    tell(warn, `The requests for ${[...unknown].join(", ")} are recorded without their fields, because no tool of that name ` +
+      "is wrapped yet. Wrap the tools before the run starts");
+  }
+  return { ...context, requests: requests ?? null };
 }

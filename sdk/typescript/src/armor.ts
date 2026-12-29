@@ -89,8 +89,10 @@ export class Armor {
    * Wrap one tool: a function that takes an object with its arguments. It keeps its `this`, its further
    * arguments, what it returns and what it throws. If it returns a promise, or something else with a
    * `then`, the agent gets a promise with the same result.
+   *
+   * `any` in the type lets `({ order_id }) => ...` stand without types of its own.
    */
-  tool<F extends (...args: never[]) => unknown>(settings: ToolSettings, execute: F): F {
+  tool<F extends (...args: any[]) => unknown>(settings: ToolSettings, execute: F): F {
     if (typeof execute !== "function") throw new TypeError("give the function that runs the tool");
     if (wrapped.has(execute)) throw new TypeError("this function is wrapped already, and would be recorded twice");
     const tool = describe(settings, execute.name);
@@ -99,7 +101,7 @@ export class Armor {
     if (known && canonical(known.definition) !== canonical(tool.definition)) {
       throw new TypeError(`two different tools are called ${JSON.stringify(name)}. Give one of them another name`);
     }
-    if (!known) this.#tools.set(name, tool);
+    this.#tools.set(name, tool); // the new one: a test may wrap a tool again for a fresh fake system
     const armor = this;
     const wrapper = function (this: unknown, ...args: unknown[]): unknown {
       const run = currentRun();
@@ -115,10 +117,9 @@ export class Armor {
    * One run of the agent. It ends when `agent` does, with its result or its error. Inside another run
    * of the same project this is a sub-agent, which carries on the same work.
    */
-  async run<T>(settings: RunSettings, agent: (run: Run) => T | PromiseLike<T>): Promise<T> {
-    const run = this.#open(settings);
+  async run<T>(settings: RunSettings | undefined, agent: (run: Run) => T | PromiseLike<T>): Promise<T> {
+    const [run, reads] = this.#open(settings);
     this.#tellUnknown();
-    const reads = settings.read_back ?? this.#template.plane === "build";
     await run.start(reads);
     try {
       const result = await run.inside(() => agent(run));
@@ -132,17 +133,20 @@ export class Armor {
     }
   }
 
-  #open(settings: RunSettings): Run {
+  /** The run, and whether to read the target system around it. */
+  #open(settings: RunSettings | null | undefined): [Run, boolean] {
     const outer = currentRun();
     const { org_id, project_id } = this.#template;
     const parent = outer?.context.org_id === org_id && outer.context.project_id === project_id ? outer : null;
+    const byDefault = this.#template.plane === "build";
     try {
-      return new Run(this.#setup, this.#context(settings, parent), parent);
+      const given = settings ?? {}; // JavaScript may leave them out
+      return [new Run(this.#setup, this.#context(given, parent), parent), given.read_back ?? byDefault];
     } catch (error) {
       // What the program said about this run is not valid. The agent runs, and the record says so.
       const run = new Run(this.#setup, this.#context({}, parent), parent);
-      run.lose(error instanceof Error ? error : new Invalid("the settings of the run are not valid"));
-      return run;
+      run.lose(error instanceof Invalid ? error : new Invalid("the settings of the run are not valid"));
+      return [run, byDefault];
     }
   }
 

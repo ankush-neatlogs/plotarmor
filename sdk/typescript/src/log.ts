@@ -18,9 +18,10 @@ export class RunLog {
   readonly #context: RunContext;
   readonly #tools: readonly ToolDef[];
   readonly #warn: Warn;
+  readonly #told = new Set<string>();
   #seq = 0;
   #lost = 0;
-  #warned = false;
+  #notStarted: unknown;
 
   constructor(sink: EventSink, context: RunContext, tools: readonly ToolDef[], warn: Warn) {
     this.#sink = sink;
@@ -40,7 +41,8 @@ export class RunLog {
       this.#append({ kind: "run_started", context: this.#context, tools: this.#tools });
       return true;
     } catch (error) {
-      this.#tell(error);
+      this.#notStarted = error;
+      this.#tell("could not store the start of a run yet, and tries again before the next event", error);
       return false;
     }
   }
@@ -51,7 +53,7 @@ export class RunLog {
         this.#append(body);
         return true;
       }
-      this.#lost++;
+      this.lose(this.#notStarted);
     } catch (error) {
       this.lose(error);
     }
@@ -66,7 +68,7 @@ export class RunLog {
   /** Count an event that could not even be made. */
   lose(why: unknown): void {
     this.#lost++;
-    this.#tell(why);
+    this.#tell("could not record an event, so this run cannot get a PASS", why);
   }
 
   #append(body: Body): void {
@@ -83,20 +85,31 @@ export class RunLog {
     this.#seq = seq;
   }
 
-  /** Once for each run. The text of an error may hold data, so only its kind is told. */
-  #tell(why: unknown): void {
-    if (this.#warned) return;
-    this.#warned = true;
-    const code = (why as { code?: unknown } | null)?.code;
-    const what = why instanceof Invalid ? why.message : typeof code === "string" ? code : errorName(why);
-    tell(this.#warn, `PlotArmor could not record an event of run ${this.#context.run_id}, so this run cannot get a PASS: ${what}`);
+  /** Each thing once for a run. The text of an error may hold data, so only its kind is told. */
+  #tell(what: string, why: unknown): void {
+    if (this.#told.has(what)) return;
+    this.#told.add(what);
+    const code = codeOf(why);
+    tell(this.#warn, `PlotArmor ${what}. Run ${this.#context.run_id}: ${why instanceof Invalid ? why.message : (code ?? errorName(why))}`);
   }
 }
 
+/** Such as ENOSPC. Anything else in this place may be data. */
+function codeOf(error: unknown): string | null {
+  try {
+    const code = (error as { code?: unknown } | null)?.code;
+    return typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code) ? code : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A logger that fails must not stop the agent, also if it is async. The count in the record stays. */
 export function tell(warn: Warn, text: string): void {
   try {
-    warn(text);
+    const answer: unknown = warn(text);
+    Promise.resolve(answer).catch(() => {});
   } catch {
-    // A logger that fails must not stop the agent. The count in the record stays.
+    // See above.
   }
 }

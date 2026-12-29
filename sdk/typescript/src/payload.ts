@@ -2,29 +2,20 @@
 // The rules are those of `plotarmor.runtime.payloads`, so a check finds the same in both records.
 import { canonical, sha256 } from "./canonical.ts";
 import type { ErrorInfo, Payload } from "./contract.ts";
+import { isSecret, REDACTED, withoutTokens } from "./secrets.ts";
 
 const MAX_NUMBER = Number.MAX_SAFE_INTEGER;
 const MAX_DEPTH = 100;
 const MAX_ITEMS = 1_000;
 const MAX_INLINE_BYTES = 256 * 1024;
 const MAX_ERROR_CHARACTERS = 4_000;
-const REDACTED = "[redacted]";
+const MAX_PARTS = 1_000_000;
 const NOT_BLANK = /[^\s\u001c-\u001f\u0085\ufeff]/u;
-const SECRET = new RegExp(
-  "^(x?(api|access|private|secret|client|auth|session|refresh|id|bearer)?" +
-    "(password|passwd|passphrase|secret|secretkey|token|apikey|accesskey|privatekey|authorization" +
-    "|credentials?|cookie|setcookie))$",
-);
 
 export type Fields = Record<string, unknown>;
 
 class TooDeep extends Error {}
 class NoJson extends Error {}
-
-/** `Api-Key`, `api_key` and `apiKey` are one name. `next_page_token` is not a secret. */
-export function isSecret(name: string): boolean {
-  return SECRET.test(name.replace(/[-_ ]/g, "").toLowerCase());
-}
 
 /**
  * Copy `value` without the fields in `redact` and without secrets, at any depth, also inside JSON
@@ -56,7 +47,12 @@ export function has(stored: Payload, name: string): boolean {
 
 export function isPlain(value: unknown): value is Fields {
   if (typeof value !== "object" || value === null) return false;
-  const parent: object | null = Object.getPrototypeOf(value);
+  let parent: object | null;
+  try {
+    parent = Object.getPrototypeOf(value);
+  } catch {
+    return false; // a proxy that was revoked
+  }
   // An object from another realm, such as a vm, has another Object.prototype, which has no parent.
   return parent === null || (Object.getPrototypeOf(parent) === null && Object.hasOwn(parent, "hasOwnProperty"));
 }
@@ -83,12 +79,15 @@ class Parts {
   readonly redacted: string[] = [];
   readonly lost: string[] = [];
   readonly #redact: ReadonlySet<string>;
+  #count = 0;
 
   constructor(redact: Iterable<string>) {
     this.#redact = new Set(redact);
   }
 
   copy(value: unknown, path: string, depth: number): unknown {
+    // One object that is in many places is copied to each, which can take for ever.
+    if (++this.#count > MAX_PARTS) throw new TooDeep();
     if (value === null || typeof value === "boolean") return value;
     if (typeof value === "string") {
       if (!value.isWellFormed()) throw new NoJson();
@@ -143,8 +142,12 @@ class Parts {
 
   /** A text that holds JSON with a secret is written anew without it. Any other text stays as it is. */
   #text(value: string, path: string, depth: number): string {
-    const record = parsed(value);
-    if (record === undefined || typeof record === "number") return value;
+    const [record, isExact] = read(value);
+    if (record === undefined) {
+      const safe = withoutTokens(value);
+      if (safe !== value) this.redacted.push(path.slice(0, -1) || "text");
+      return safe;
+    }
     const inside = new Parts(this.#redact);
     let cleaned: unknown;
     try {
@@ -153,66 +156,63 @@ class Parts {
       throw new NoJson(); // nobody looked at all of it, so it may hold a secret
     }
     if (!inside.redacted.length) return value;
-    if (inside.lost.length) throw new NoJson(); // it cannot be written again as it was
+    if (inside.lost.length || !isExact) throw new NoJson(); // it cannot be written again as it was
     this.redacted.push(...inside.redacted);
     return JSON.stringify(cleaned);
   }
 }
 
-function parsed(text: string): unknown {
-  if (!/^\s*[[{"]/.test(text)) return undefined;
+/** The object, list or text in a JSON text, and whether it is exactly what the text says. */
+function read(text: string): [unknown, boolean] {
+  if (!/^\s*[[{"]/.test(text)) return [undefined, false];
   try {
-    return JSON.parse(text);
+    return [JSON.parse(text), true];
   } catch {
-    return undefined;
-  }
-}
-
-/** Whether something in the arguments of a call must not show up in the text of an error. */
-function hides(args: readonly unknown[], redact: readonly string[]): boolean {
-  const all = args.map((value) => {
-    const parts = new Parts(redact);
+    // Python writes NaN and Infinity, which are no JSON. The rest of the text may still hold a secret.
+    const strict = text.replace(/"(?:[^"\\]|\\[^])*(?:"|$)|-?\bInfinity\b|\bNaN\b/g, (part) => (part[0] === '"' ? part : "null"));
     try {
-      parts.copy(value, "", 0);
+      return strict === text ? [undefined, false] : [JSON.parse(strict), false];
     } catch {
-      return { redacted: 0, lost: 1 };
-    }
-    return { redacted: parts.redacted.length, lost: parts.lost.length };
-  });
-  // Later arguments, such as the options of a framework, often have no JSON form and are not recorded.
-  return all.some(({ redacted }) => redacted > 0) || (all[0]?.lost ?? 0) > 0;
-}
-
-/** How a call failed. An error text often repeats what was sent, so with a redacted argument it goes. */
-export function errorInfo(
-  error: unknown, args: readonly unknown[], redact: readonly string[], known: Readonly<Record<string, unknown>>,
-): { status: "error" | "timeout" | "cancelled"; error: ErrorInfo } {
-  const [name, code, text] = describe(error);
-  let status: "error" | "timeout" | "cancelled" = "error";
-  let said = code;
-  if (!Object.hasOwn(known, code)) {
-    if (name === "AbortError") status = "cancelled";
-    else if (name === "TimeoutError" || /TIMEDOUT$|_TIMEOUT$/.test(code) || code === "timeout") {
-      [status, said] = ["timeout", "timeout"];
+      return [undefined, false];
     }
   }
-  const hide = hides(args, redact);
-  if (hide && said !== name && said !== "timeout" && !Object.hasOwn(known, said)) said = name;
-  let message = hide ? REDACTED : text.slice(0, MAX_ERROR_CHARACTERS).toWellFormed();
+}
+
+/** The object, list or text in a JSON text, or undefined. */
+export const parsed = (text: string): unknown => read(text)[0];
+
+type Status = "error" | "timeout" | "cancelled";
+
+/**
+ * How a call failed. An error text often repeats what was sent. So if the arguments held a secret, or
+ * something in `redact`, `hide` is set and the text goes, with every name that the call may have made.
+ */
+export function errorInfo(
+  error: unknown, hide: boolean, known: Readonly<Record<string, unknown>>,
+): { status: Status; error: ErrorInfo } {
+  const { name, code, text } = describe(error);
+  const isKnown = Object.hasOwn(known, code);
+  let [status, said]: [Status, string] = ["error", code];
+  if (!isKnown && name === "AbortError") status = "cancelled";
+  else if (!isKnown && (name === "TimeoutError" || /TIMEDOUT$|_TIMEOUT$/.test(code) || code === "timeout")) {
+    [status, said] = ["timeout", "timeout"];
+  }
+  if (hide) said = isKnown || status === "timeout" ? said : errorName(error);
+  let message = hide ? REDACTED : withoutTokens(text.slice(0, MAX_ERROR_CHARACTERS));
   if (!hide && text.length > MAX_ERROR_CHARACTERS) message += `... (${text.length} characters)`;
-  return { status, error: { code: said.toWellFormed(), message } };
+  return { status, error: { code: withoutTokens(said).toWellFormed(), message: message.toWellFormed() } };
 }
 
 /** The name, the code and the text of whatever was thrown. `fetch` puts the real error in `cause`. */
-function describe(error: unknown): [string, string, string] {
+function describe(error: unknown): { name: string; code: string; text: string } {
   try {
-    if (typeof error !== "object" || error === null) return ["Error", "Error", String(error)];
+    if (typeof error !== "object" || error === null) return { name: "Error", code: "Error", text: String(error) };
     const { name, code, message, cause } = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown };
     const own = isText(name) ? name : "Error";
     const inner = typeof cause === "object" && cause !== null ? (cause as { code?: unknown }).code : undefined;
-    return [own, isText(code) ? code : isText(inner) ? inner : own, typeof message === "string" ? message : ""];
+    return { name: own, code: isText(code) ? code : isText(inner) ? inner : own, text: typeof message === "string" ? message : "" };
   } catch {
-    return ["Error", "Error", ""];
+    return { name: "Error", code: "Error", text: "" };
   }
 }
 
@@ -220,6 +220,14 @@ function isText(value: unknown): value is string {
   return typeof value === "string" && NOT_BLANK.test(value);
 }
 
+/** The kind of an error, for a place where no data may show up. Anyone can set `error.name` to a text. */
 export function errorName(error: unknown): string {
-  return describe(error)[0].toWellFormed();
+  try {
+    const { name } = error as { name?: unknown };
+    if (name === "AbortError" || name === "TimeoutError") return name;
+    const kind: unknown = Object.getPrototypeOf(error)?.constructor?.name;
+    return typeof kind === "string" && /^[\w$]{1,100}$/.test(kind) ? kind : "Error";
+  } catch {
+    return "Error";
+  }
 }

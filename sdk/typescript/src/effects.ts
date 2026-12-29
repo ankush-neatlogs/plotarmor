@@ -4,12 +4,14 @@
 // out: that is missing evidence, and not "no effects".
 import { canonical } from "./canonical.ts";
 import type { Effect, EffectsBefore, EffectsRead, Payload, Request, RunContext } from "./contract.ts";
-import { type Fields, has, isPlain, isSecret, payload } from "./payload.ts";
-import type { Definition, Tool } from "./tool.ts";
+import { type Fields, has, isPlain, payload } from "./payload.ts";
+import { isSecret } from "./secrets.ts";
+import type { Definition, ReadBack, Tool } from "./tool.ts";
 
-/** One call as it is on record. */
+/** One call as it is on record. `through` is the tool that was really called. */
 export type Made = {
   readonly tool: string;
+  readonly through: Tool;
   readonly call_id: string;
   readonly action: Action | null;
   readonly idempotency_key: string | null;
@@ -27,8 +29,8 @@ type Action = { readonly key: string; readonly content: string; readonly identit
 export class Work {
   readonly calls: Made[] = [];
   readonly tools = new Map<string, Tool | null>(); // null: two tools have this name
-  /** By tool, the ids of the effects that were there before its first call. */
-  readonly before = new Map<string, ReadonlySet<string>>();
+  /** By tool, the ids of the effects that were there before its first call, and who read them. */
+  readonly before = new Map<string, { readonly readBack: ReadBack; readonly ids: ReadonlySet<string> }>();
   readonly context: RunContext;
 
   constructor(context: RunContext) {
@@ -71,16 +73,26 @@ function pick(names: readonly string[], fields: Readonly<Fields>): Fields {
   return Object.fromEntries(names.map((name) => [name, fields[name] ?? null]));
 }
 
+type Look = { readonly body: EffectsBefore; readonly readBack: ReadBack };
+
 /** What the target system holds now for the things that were asked for. */
-export async function readBefore(work: Work, limitMs: number): Promise<EffectsBefore[]> {
-  const read = [...work.tools.values()].map(async (tool): Promise<EffectsBefore | null> => {
+export async function readBefore(work: Work, limitMs: number): Promise<Look[]> {
+  const read = [...work.tools.values()].map(async (tool): Promise<Look | null> => {
     const wanted = tool?.readBack ? requested(work, tool.definition).map((one) => one.identity) : [];
     if (!tool || !wanted.length) return null;
     const found = await find(tool, wanted, limitMs);
     const effects = found && [...found.values()].map(({ effect }) => effect);
-    return effects && { kind: "effects_before", tools: [tool.definition.name], effects };
+    return effects && { body: { kind: "effects_before", tools: [tool.definition.name], effects }, readBack: tool.readBack! };
   });
-  return (await Promise.all(read)).filter((body) => body !== null);
+  return (await Promise.all(read)).filter((look) => look !== null);
+}
+
+/**
+ * The functions that read back what these calls did. An agent may wrap a tool again during the run,
+ * such as for a fresh fake system. With two functions nobody can tell the effects of the calls apart.
+ */
+export function readBacks(calls: readonly Made[]): Set<ReadBack | null> {
+  return new Set(calls.map((call) => call.through.readBack));
 }
 
 /** Every write tool that the run called, read after its last call must be visible. */
@@ -88,9 +100,9 @@ export async function readEffects(work: Work, limitMs: number): Promise<EffectsR
   const tools: string[] = [];
   const effects: Effect[] = [];
   for (const name of new Set(work.calls.map((call) => call.tool))) {
-    const tool = work.tools.get(name);
-    if (!tool?.readBack) continue;
     const mine = work.calls.filter((call) => call.tool === name);
+    const tool = work.tools.get(name) && mine[0]!.through; // and not the one of the start of the run
+    if (!tool?.readBack || readBacks(mine).size > 1) continue;
     const actions = new Map<string, Action>();
     for (const call of mine) if (call.action) actions.set(call.action.key, call.action);
     if (mine.some((call) => !call.action)) continue; // nobody knows where to look
@@ -182,7 +194,8 @@ function attribute(work: Work, tool: Definition, calls: readonly Made[], effects
     let maker = byId.get(effect.id) ?? byKey.get(effect.idempotency_key ?? "");
     if (maker === undefined) {
       const mine = action(work.context, tool, effect.fields);
-      const before = work.before.get(tool.name);
+      const look = work.before.get(tool.name);
+      const before = look?.readBack === calls[0]!.through.readBack ? look.ids : null; // else it looked elsewhere
       if (!mine || !before || !requested(work, tool).some((one) => one.key === mine.key)) return null;
       if (before.has(effect.id)) {
         // An earlier run of the same task may have made it.
