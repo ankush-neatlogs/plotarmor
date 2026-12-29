@@ -17,6 +17,7 @@ from plotarmor.contract import (
     Run,
     RunResult,
     Source,
+    Status,
     canonical_json,
 )
 from plotarmor.engine import check_run
@@ -395,6 +396,29 @@ class ToolCertTest(EngineTest):
         data = run_dict()
         data["calls"][0]["duration_ms"] = None
         self.toolcert(data, "timeout", "not_assessed", "how long call-1")
+
+    def test_readback_matches_one_effect_by_call_content_when_result_has_no_id(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        result = self.check(data)
+        finding = next(item for item in result.findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.MET)
+
+    def test_readback_does_not_guess_two_matching_effects(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        data["effects"].append(effect(2, "call-1"))
+        result = self.check(data)
+        finding = next(item for item in result.findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.INCONCLUSIVE)
+
+    def test_readback_does_not_match_an_effect_with_a_different_field(self) -> None:
+        data = run_dict()
+        data["calls"][0]["result"] = dict(REFUND)
+        data["effects"][0]["fields"]["amount_minor"] = 4900
+        result = self.check(data)
+        finding = next(item for item in result.findings if item.check == READBACK)
+        self.assertEqual(finding.status, Status.INCONCLUSIVE)
 
     def test_idempotency(self) -> None:
         data = run_dict()
