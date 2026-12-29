@@ -233,9 +233,9 @@ class StartingARun(Case):
         self.assertIn("not allowed through OpenRouter without the user's yes", errors)
         self.assertFalse(self.providers)
 
-    def test_a_plan_with_more_than_eight_trials_at_a_time_or_no_cap_is_refused(self) -> None:
-        many = {"models": {"deepseek-1214": {**STOP, "jobs": 20, "cap_usd": 1}}}
-        self.assertIn("At most 8 trials run at a time", self.rehearse("deepseek-1214", "a", **many)[2])
+    def test_a_plan_with_more_than_four_trials_at_a_time_or_no_cap_is_refused(self) -> None:
+        many = {"models": {"deepseek-1214": {**STOP, "jobs": 5, "cap_usd": 1}}}
+        self.assertIn("At most 4 trials run at a time", self.rehearse("deepseek-1214", "a", **many)[2])
         alone = {"models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 1}}}
         self.assertIn("The plan has no cap for astra", self.rehearse("astra", "b", **alone)[2])
         no_stop = {"models": {"deepseek-1214": {"jobs": 1, "cap_usd": 1}}}
@@ -269,7 +269,7 @@ class TheCommittedPlan(unittest.TestCase):
         self.assertEqual(models["astra"]["route"], "responses")  # never through OpenRouter
         # One refused request of the gateway model is charged at more than five dollars, so few at a time.
         astra = plan["models"]["astra"]
-        self.assertLessEqual(astra["jobs"], 4)
+        self.assertEqual({model["jobs"] for model in plan["models"].values()}, {4})
         # At most 12 refused and those on their way, each at $5.12 or a little more, fit the cap four times over.
         self.assertLessEqual((astra["failures_in_all"] + astra["jobs"] - 1) * 5.2 * 4, astra["cap_usd"])
         # The benchmark waits longer for an answer than the relay waits for the provider, or a request would be sent twice.

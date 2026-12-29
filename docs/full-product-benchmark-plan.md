@@ -40,7 +40,7 @@ The suite `first` of [`scenarios/suites.json`](../scenarios/suites.json) at the 
 
 | Name in the command | Model | Route | Settings | Trials at a time |
 |---|---|---|---|---|
-| `deepseek-1214` | DeepSeek V4.1 Flash 1214, `deepseek/deepseek-v4.1-flash-1214` | OpenRouter, provider DeepSeek, no fallback | reasoning off, at most 4,096 output tokens | 8 |
+| `deepseek-1214` | DeepSeek V4.1 Flash 1214, `deepseek/deepseek-v4.1-flash-1214` | OpenRouter, provider DeepSeek, no fallback | reasoning off, at most 4,096 output tokens | 4 |
 | `astra` | GPT-6.3 Astra, `gpt-6.3-astra`, as served by a third-party gateway | the third-party gateway, Responses API. Never OpenRouter | its normal reasoning. The gateway ignores an output limit | 4 |
 
 The agent is the reference support agent of `plotarmor.reference`, with its one prompt, at most 12 model requests in a trial. No temperature is set. It has no protection of its own against a repeated write. Through the gateway, as in the chat API, the model does not get its reasoning of earlier turns back. The benchmark waits 960 seconds for one answer, which is longer than the relay waits for the provider, so that no request is sent a second time because the benchmark gave up first. A trial may take 1,800 seconds.
@@ -53,12 +53,12 @@ Each model gets a new ledger file for this benchmark, at list prices. The ledger
 
 | Model | Cap of this ledger | Set aside for one request | Answered requests, expected | Refused requests, at most | Held while it runs |
 |---|---|---|---|---|---|
-| DeepSeek 1214 | $10 | about $0.003 | $1 to $2 | 107 x $0.003 = $0.32 | $0.02 |
+| DeepSeek 1214 | $10 | about $0.003 | $1 to $2 | 103 x $0.003 = $0.31 | $0.01 |
 | GPT-6.3 Astra | $400 | about $5.15: the longest answer, 128,000 tokens at $40 a million, and the request | $50 to $170 | 15 x $5.15 = $77 | $21 |
 
 - Before a request, all that it could cost is set aside: every byte of the request as one input token, and the longest answer. If that is not there, the request is not sent and the run ends.
-- **A request that the provider or the gateway refuses is charged at all that was set aside for it,** because nobody knows what was billed. For Astra that is about $5.15 each, whether the gateway refused it at once or not. The stop rules end an Astra run after 12 such requests, and a DeepSeek run, where one costs less than a cent, after 100. Those that are on their way at that moment can fail too: at most 12 + 3 for Astra and 100 + 7 for DeepSeek.
-- So few requests run at a time. On this gateway 8 at a time worked and 20 did not. This plan takes 4 for Astra and 8 for DeepSeek.
+- **A request that the provider or the gateway refuses is charged at all that was set aside for it,** because nobody knows what was billed. For Astra that is about $5.15 each, whether the gateway refused it at once or not. The stop rules end an Astra run after 12 such requests, and a DeepSeek run, where one costs less than a cent, after 100. Those that are on their way at that moment can fail too: at most 12 + 3 for Astra and 100 + 3 for DeepSeek.
+- So few requests run at a time. On this gateway 8 at a time worked and 20 did not. This plan takes 4 for each model, and the command refuses a plan with more.
 - For Astra the worst that the plan foresees is $170 + $77 + $21 = $268 of the $400. What is beyond that is stopped by the cap and not by an estimate.
 - The user's limits are $200 for DeepSeek and $2,500 for Astra over all benchmarks (BENCH-083). This page cannot see the other ledgers. **Before the start the coordinator checks that these caps fit into what is left.** If not, lower the cap in `plan.json` in a commit.
 - The benchmark also has its own budget, which is the room left in the ledger at the start. It sets two attempts aside for each request, so it ends the run cleanly a little before the ledger would.

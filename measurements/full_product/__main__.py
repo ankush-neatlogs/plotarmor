@@ -46,6 +46,7 @@ PLAN = Path(__file__).with_name("plan.json")
 MODELS = Path(__file__).with_name("models.json")
 WORD = "PLOTARMOR_BENCH_RELAY_WORD"  # the benchmark's key, which is worth nothing outside this run
 MAX_STEPS = 12  # model requests in one trial at most, fixed in plotarmor.bench.live
+MOST_AT_A_TIME = 4  # more trials of a model at a time make a provider fail more often, and each failure is charged
 SUMMARY = "full-product.json"
 
 
@@ -359,12 +360,12 @@ def _plan(path: Path) -> dict[str, Any]:
             and isinstance(subjects, list)
             and all(type(plan[name]) is int and plan[name] >= 1 for name in ("repeats", "deadline_s", "model_timeout_s"))
             and all(type(m[name]) is int and m[name] >= 1 for m in models for name in ("jobs", "failures_in_a_row", "failures_in_all"))
-            and all(m["jobs"] <= 8 and m["cap_usd"] > 0 for m in models)
+            and all(m["jobs"] <= MOST_AT_A_TIME and m["cap_usd"] > 0 for m in models)
         )
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise Refused(f"{path} is not a plan: {type(error).__name__}: {error}") from None
     if not ok:
-        raise Refused(f"{path} is not a plan: a number is missing or out of range. At most 8 trials run at a time.")
+        raise Refused(f"{path} is not a plan: a number is missing or out of range. At most {MOST_AT_A_TIME} trials run at a time.")
     return plan
 
 
