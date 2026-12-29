@@ -6,11 +6,16 @@ No test here calls a model or reads a key: the provider is a script on a port of
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -109,6 +114,7 @@ class ARehearsal(Case):
         self.assertEqual((asked["failed_and_charged_in_full"], asked["at_most"]), (0, 2 * 4 * 12))
         self.assertIn(f"Model requests: {turns} in the ledger, {turns} sent by the relay, {turns} answered", text)
         self.assertIn("REHEARSAL with the scripted habit retries-new-key, no model", text)
+        self.assertIn("0 of 8 trials ended. NOT COMPLETE, and no result.", text)
         self.assertEqual((found["stopped"], found["numbers_from"], found["trials"]["started"]), (None, "rehearsal", 8))
         # No file of a rehearsal passes for a result of the model.
         shown = (out / "bench" / "report.md").read_text(encoding="utf-8")
@@ -158,7 +164,7 @@ class ARehearsal(Case):
         self.assertEqual(found["against_raw"]["guard"]["a_repeated_side_effect"]["refused"], "too_few_scenarios")
         self.assertEqual(found["against_raw"]["guard"]["scenarios_left_out_because_not_admitted"], [])
         self.assertEqual(json.loads((out / "full-product.json").read_text(encoding="utf-8")), found)
-        self.assertEqual(self.run_command("summary", str(out))[1].strip(), text.strip().split("\n", 2)[2])
+        self.assertEqual(self.run_command("summary", str(out))[1].strip(), text[text.index("Full-product benchmark") :].strip())
         # The answers are recorded, so every trial can be graded and run again with the provider gone.
         code, again, _ = bench("replay", str(out / "bench"), "--rerun")
         self.assertEqual(code, 0)
@@ -204,6 +210,7 @@ class ARehearsal(Case):
 class StartingARun(Case):
     def real(self, model: str, *extra: str, pin: str = PIN) -> tuple[int, str, str]:
         args = ["run", "--model", model, "--commit", pin, "--ledger", str(self.root / "ledger.jsonl"), "--out", str(self.root / "run")]
+        args += ["--ext", str(self.root / "ext")]
         return self.run_command(*args, *extra)
 
     def test_a_paid_run_starts_only_at_the_pinned_commit_itself(self) -> None:
@@ -277,6 +284,43 @@ class StartingARun(Case):
         for file in [self.root / "ledger.jsonl", *(path for path in (self.root / "run").rglob("*") if path.is_file())]:
             self.assertNotIn(key.encode(), file.read_bytes(), file)
         self.assertNotIn(key, text)
+
+    def test_a_paid_run_waits_for_nobody_and_starts_nothing_while_another_holds_the_gateway(self) -> None:
+        gateway = ScriptedProvider([entry.scenario for entry in Registry(self.scenarios).suite("small")], BY_NAME["looks-first"])
+        self.addCleanup(gateway.close)
+        (self.root / "ext").mkdir()
+        self.assertEqual(command.LOCKS, {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"})  # as measurements/start.py
+        with (
+            (self.root / "ext" / "astra-gateway.lock").open("a") as held,
+            patch.object(command, "_commit", return_value=PIN),
+            patch.object(command, "PLAN", self.plan()),
+            patch.object(command, "SCENARIOS", self.scenarios),
+            patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic-key-for-a-test"}),
+        ):
+            fcntl.flock(held, fcntl.LOCK_EX)  # another run
+            bench("freeze", "--suite", "small", "--scenarios", str(self.scenarios))
+            code, _, errors = self.real("astra", "--base-url", gateway.url)
+        self.assertEqual((code, gateway.requests), (2, 0))
+        self.assertIn("astra-gateway.lock. Wait for its end. Nothing was started.", errors)
+        self.assertFalse((self.root / "run" / "bench").exists())
+
+    def test_a_stop_ends_the_benchmark_and_what_it_started(self) -> None:
+        # A child that would go on for a minute, and one of its own, in a group as the command makes it.
+        script = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)"
+        process = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+        group = os.getpgid(process.pid)
+        with patch.object(command, "END_S", 5.0):
+            command._end(process)
+        self.assertIsNotNone(process.poll())
+        for _ in range(50):  # the grandchild got the same signal
+            try:
+                os.killpg(group, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            os.killpg(group, signal.SIGKILL)
+            self.fail("a process that the benchmark started went on after the stop")
 
     def test_no_run_starts_with_the_plotarmor_of_another_checkout(self) -> None:
         with patch.object(command, "ROOT", self.root):

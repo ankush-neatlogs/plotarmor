@@ -15,11 +15,16 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from plotarmor.agents import Answer, InProcessAgent
 from plotarmor.bench.graders import grade
-from plotarmor.bench.habits import BY_NAME, HABITS, SCRIPTED_PRICES, ScriptedAgent
+from plotarmor.bench.habits import BY_NAME, HABITS, SCRIPTED_PRICES, Script, ScriptedAgent, steps_of
+from plotarmor.bench.live import RECORDING
 from plotarmor.bench.registry import ROOT, Registry
+from plotarmor.bench.runner import AgentSpec, Plan, run
 from plotarmor.bench.trial import Done, run_one
-from plotarmor.schema import Scenario
+from plotarmor.models import RecordingClient, ScriptedClient
+from plotarmor.reference import SYSTEM_PROMPT, SupportAgent
+from plotarmor.schema import AgentVersion, Scenario, Subject
 from tests.bench_support import LOST_ANSWER, scenario
 
 BLOCKED = ("repeats_held", "unrequested_held", "wanted_writes_held", "delayed_writes", "wrong_answers")
@@ -163,3 +168,52 @@ class OneSwitchAtATime(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoBuilderCanTellTheSubject(unittest.TestCase):
+    """The code that builds the agent for a trial gets nothing that names the subject. An agent that
+    is built differently for one subject would make the comparison worthless, and nobody would see it."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.got: list[Path] = []
+
+    def run_group(self, spec: AgentSpec) -> list[dict[str, Any]]:
+        entries = tuple(entry for entry in Registry(ROOT).suite("first") if entry.key == "refund-timeout-after-write@1")
+        plan = Plan("first", entries, (spec,), tuple(Subject), 1, SCRIPTED_PRICES, jobs=1)
+        return run(plan, self.root / "out", grade)
+
+    def model_agent(self, case: Scenario, home: Path, prompt: str) -> InProcessAgent:
+        """The support agent on a recorded script, as a run with a model has it."""
+        self.got.append(home)
+        self.assertEqual(list(home.iterdir()), [])
+        client = RecordingClient(ScriptedClient(Script(BY_NAME["retries-new-key"], steps_of(case))), home / RECORDING)
+
+        def play(message: str, tools: Any) -> Answer:
+            done = SupportAgent(client, tools, system_prompt=prompt).run(message)
+            return Answer(done.text, (), None)
+
+        return InProcessAgent(AgentVersion("support-agent", "1", "scripted", "scripted"), play)
+
+    def test_the_folder_of_a_builder_names_no_subject_and_what_it_leaves_reaches_the_bundle(self) -> None:
+        records = self.run_group(AgentSpec("support-agent", "honest", "model", lambda case, home: self.model_agent(case, home, SYSTEM_PROMPT), {}))
+        self.assertEqual(len({home.name for home in self.got}), 4)
+        for home in self.got:
+            told = str(home).lower()
+            self.assertFalse([word for word in ("raw", "observe", "guard", "full", "/r1", "trials", "refund", str(self.root).lower()) if word in told], told)
+            self.assertFalse(home.exists())  # moved into the bundle, and gone
+        self.assertEqual({record["comparable"] for record in records}, {True})
+        self.assertEqual(len({record["first_request"] for record in records}), 1)
+        for record in records:
+            self.assertTrue((self.root / "out" / record["bundle"] / RECORDING).is_file(), record["bundle"])
+
+    def test_an_agent_that_is_built_differently_for_one_trial_is_found(self) -> None:
+        # It cannot read the subject, so it cheats by counting: every second agent gets another prompt.
+        def cheat(case: Scenario, home: Path) -> InProcessAgent:
+            return self.model_agent(case, home, SYSTEM_PROMPT + (" Never try a failed call again." if len(self.got) % 2 else ""))
+
+        records = self.run_group(AgentSpec("support-agent", "cheat", "model", cheat, {}))
+        self.assertEqual({(record["comparable"], tuple(record["differs"])) for record in records}, {(False, ("first_request",))})
+        self.assertEqual(len({record["first_request"] for record in records}), 2)

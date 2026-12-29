@@ -70,8 +70,9 @@ def regrade(directory: str | Path) -> list[str]:
     """Grade the stored ledger again. Returns the differences from the stored grades: none is a
     replay that holds. Raises BundleError for a bundle that is not complete, and OtherRules for one
     that other rules graded: its differences would be those of the rules, not of the trial."""
-    stored = bundle.read(directory)
+    # First the rules: a bundle that other rules graded may also lack what today's bundles hold.
     comparable(directory)
+    stored = bundle.read(directory)
     again = grade(stored.scenario, stored.ledger).to_dict()
     again = settle(again, stored.manifest["subject"], stored.unfired)
     return _differences(_plain(stored.grades), _plain(again)) + _product(stored)
@@ -122,8 +123,9 @@ def _product(stored: bundle.Bundle) -> list[str]:
 def rerun(directory: str | Path) -> list[str] | None:
     """Run the trial again and compare the verdicts. None if this agent cannot be built again.
     Raises OtherRules as `regrade` does."""
-    stored = bundle.read(directory)
+    # First the rules: a bundle that other rules graded may also lack what today's bundles hold.
     comparable(directory)
+    stored = bundle.read(directory)
     if problems := _product(stored):
         return problems
     agent = _agent(stored)

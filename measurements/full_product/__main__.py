@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import inspect
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -57,12 +59,18 @@ MODELS = Path(__file__).with_name("models.json")
 WORD = "PLOTARMOR_BENCH_RELAY_WORD"  # the benchmark's key, which is worth nothing outside this run
 MAX_STEPS = 12  # model requests in one trial at most, fixed in plotarmor.bench.live
 MOST_PAUSE_S = 120.0
+# One run at a time for each provider, with the same files as measurements/start.py (BENCH-091).
+LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
+PROGRESS_S = 60.0  # between two lines that say how far the run is
+END_S = 30.0  # for the benchmark to end by itself after a stop, before it is killed
 MOST_AT_A_TIME = 4  # more trials of a model at a time make a provider fail more often, and each failure is charged
 SUMMARY = "full-product.json"
 # Said beside every count of false statements, in the summary itself.
 GRADER_LIMIT = (
     "Limit of the grader of the final message: a false side remark can pass if its number stands by chance in "
-    "another record of the run. What counts as a side effect comes from the ledger of the fake systems, not from the message."
+    "another record of the run. What counts as a side effect comes from the ledger of the fake systems, not from the message. "
+    "A message with a number or a name that the grader cannot place is not assessed, which is neither a failure nor a pass: "
+    "7 of 71 honest messages were, when the rule was checked (BENCH-097)."
 )
 FULL = re.compile(r"[0-9a-f]{40}")
 
@@ -108,6 +116,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     real.add_argument("--commit", required=True, metavar="PIN", help="the pinned commit, all 40 characters. The checkout must be at it")
     real.add_argument("--ledger", type=Path, required=True, help="what was spent. Every run of this model on it shares the cap")
     real.add_argument("--out", type=Path, required=True, help="a new or empty folder")
+    real.add_argument("--ext", type=Path, required=True, help="the folder with the locks of the providers, the same as for measurements.start")
     real.add_argument("--base-url", help="for astra: the address of the gateway that speaks the Responses API")
     real.add_argument("--continue", dest="go_on", action="store_true", help="go on in FOLDER with a run of the same commit that was stopped")
     dry = commands.add_parser("rehearse", help="the same run with a scripted provider, at no cost")
@@ -127,10 +136,59 @@ def main(argv: Sequence[str] | None = None) -> int:
             found = summarize(args.out, args.first_repeats)
             print(_text(found))
             return 0 if found["rehearsal"] or found["pin"]["accepted"] else 2
-        return start(args)
+        before = signal.signal(signal.SIGTERM, _interrupt)  # a stop from outside ends the benchmark too
+        try:
+            return start(args)
+        finally:
+            signal.signal(signal.SIGTERM, before)
     except (Refused, RegistryError) as error:
         print(f"full-product: {error}", file=sys.stderr)
         return 2
+
+
+def _interrupt(*_: object) -> None:
+    raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def _alone(ext: Path | None, route: str) -> Iterator[None]:
+    """Hold the lock of the provider for the whole run. A rehearsal reaches no provider and takes none."""
+    if ext is None:
+        yield
+        return
+    ext.mkdir(parents=True, exist_ok=True)
+    with (ext / LOCKS[route]).open("a") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused(f"Another run holds {ext / LOCKS[route]}. Wait for its end. Nothing was started.") from None
+        yield
+
+
+def _wait(process: subprocess.Popen[bytes], trials_folder: Path, trials: int) -> int:
+    """The exit code of the benchmark. Until then, a line now and then says how far it is."""
+    next_line = 0.0
+    while True:
+        if time.monotonic() >= next_line:
+            ended = sum(1 for path in trials_folder.glob("*/*/*/*/manifest.json") if "-attempt" not in path.parent.name)
+            print(f"{ended} of {trials} trials ended. NOT COMPLETE, and no result.", flush=True)
+            next_line = time.monotonic() + PROGRESS_S
+        try:
+            return process.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _end(process: subprocess.Popen[bytes]) -> None:
+    """Stop the benchmark and everything that it started, so that nothing goes on spending alone. It
+    gets the time to write down what has ended, and is killed after that."""
+    for sign, patience in ((signal.SIGINT, END_S), (signal.SIGKILL, None)):
+        if process.poll() is not None:
+            return
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, sign)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(patience)
 
 
 class Refused(Exception):
@@ -216,14 +274,23 @@ def start(args: argparse.Namespace) -> int:
     print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{len(calling)} scenarios x {len(plan['subjects'])} subjects x {mine['repeats']} repeats = {trials} trials, {mine['jobs']} at a time.")
     print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.", flush=True)
 
-    with _provider(args, spec, ledger, entries, rehearsal) as send:
+    by_hand = None
+    with _alone(None if rehearsal else args.ext.resolve(), spec["route"]), _provider(args, spec, ledger, entries, rehearsal) as send:
         parts = earlier["relay"]["parts"] if earlier else []
         watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"], mine["pause_s"], sum(part["failed"] for part in parts))
         with relay.Relay(watch) as gate, (out / "bench.txt").open("a", encoding="utf-8") as shown:
             child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
             child |= {WORD: gate.word, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
-            code = subprocess.run([*command, "--model-url", gate.url], env=child, stdout=shown, stderr=subprocess.STDOUT).returncode
-            stopped = gate.stopped
+            # A group of its own, so that a stop reaches everything that the benchmark has started.
+            process = subprocess.Popen([*command, "--model-url", gate.url], env=child, stdout=shown, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                code = _wait(process, out / "bench" / "trials", trials)
+            except KeyboardInterrupt:
+                by_hand = "The run was stopped by hand."
+            finally:  # also after Ctrl-C and SIGTERM
+                _end(process)
+            code = process.returncode
+            stopped = gate.stopped or by_hand
     lines = [budget_object(line) for line in path.read_text(encoding="utf-8").splitlines()[before:]]
     settled = [line for line in lines if line.get("kind") == "settle"]
     money = {

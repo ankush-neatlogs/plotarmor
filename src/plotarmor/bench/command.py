@@ -20,7 +20,6 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import sys
 import tempfile
 import time
@@ -390,13 +389,12 @@ def _recorded(earlier: Path) -> tuple[tuple[AgentSpec, ...], PriceTable | None, 
     prices = None if first is None else json.loads(first.read_text(encoding="utf-8"))["prices"]
 
     def build(scenario: Any, directory: Path) -> Any:
-        recording = earlier / directory.relative_to(directory.parents[4]) / RECORDING
-        if not recording.is_file():
-            raise Refused(f"{recording} is missing: the earlier run has no recording for this trial.")
-        shutil.copyfile(recording, directory / RECORDING)  # so that the new bundle replays by itself
+        # The runner put the recording of the same trial here. It stays, so that the new bundle replays by itself.
+        if not (directory / RECORDING).is_file():
+            raise Refused(f"The earlier run in {earlier} has no recording for this trial.")
         return replayed_agent(directory / RECORDING)
 
-    agents = tuple(AgentSpec(a["name"], a["title"], "replay", build, {"recorded_in": str(earlier)}) for a in manifest["agents"])
+    agents = tuple(AgentSpec(a["name"], a["title"], "replay", build, {"recorded_in": str(earlier)}, earlier) for a in manifest["agents"])
     return agents, None if prices is None else PriceTable.from_dict(prices), manifest["model"]
 
 

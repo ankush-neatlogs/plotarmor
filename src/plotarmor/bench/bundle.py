@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from plotarmor.bench.graders import RULES_VERSION
 from plotarmor.bench.trial import Done
 from plotarmor.schema import Scenario, Subject
 
@@ -123,7 +124,9 @@ def problems(directory: Path) -> list[str]:
         return ["manifest.json is missing or cannot be read"]
     found = [f"the manifest does not list {name}" for name in FILES if name not in files]
     guarded = manifest.get("subject") in (Subject.GUARD, Subject.FULL)
-    if guarded and "plotarmor.json" not in files:
+    # A trial that other rules graded was made before the product evidence was kept. It is whole as it
+    # is, and replay never compares it with a grading of today.
+    if guarded and "plotarmor.json" not in files and _rules_of(directory) == RULES_VERSION:
         found.append("the manifest does not list plotarmor.json")
     if not guarded and "plotarmor.json" in files:
         found.append("this subject must not have plotarmor.json")
@@ -136,6 +139,14 @@ def problems(directory: Path) -> list[str]:
         elif _sha256(path.read_text(encoding="utf-8")) != sha256:
             found.append(f"{name} was changed after the run")
     return found
+
+
+def _rules_of(directory: Path) -> Any:
+    try:
+        grades = _load(directory / "grades.json")
+    except (OSError, ValueError):
+        return None
+    return grades.get("rules_version") if isinstance(grades, dict) else None
 
 
 def read(directory: str | Path) -> Bundle:

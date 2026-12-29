@@ -137,12 +137,18 @@ def run_one(
     deadline_ms: int = 30_000,
     wrap: Wrap | None = None,
     clock: Callable[[], float] = time.perf_counter,
+    without_admission: bool = False,
 ) -> Done:
     """Run `agent` once on `scenario`, in a new world, and return the ledger.
 
     `directory` must be new for every trial. `prices` turns the model turns into a cost; a model that
     it does not list has an unknown cost. `wrap` plants a layer around every tool, for tests of the
     graders.
+
+    `without_admission` lets guard and full run a tool that ToolCert did not admit. That is not what
+    the product does, and no run of the benchmark sets it: it is for tests of the graders and of the
+    Shield, and for an unpaid view of the Shield alone. ToolCert still tests the tools, and the
+    product evidence of the trial says what it found and that the trial ran all the same.
     """
     subject = Subject(subject)
     parts = _Parts()
@@ -170,7 +176,9 @@ def run_one(
                     "toolcert": [r.to_dict() for r in tested],
                     "receipts": None,
                 }
-                if status is not Status.MET:
+                if without_admission:
+                    parts.plotarmor["without_admission"] = True
+                elif status is not Status.MET:
                     parts.trial_inputs = trial_inputs(parts.tap, version, scenario, tools, packs, task_id, deadline_ms)
                     parts.unfired = tuple(spec.fault_id for spec in scenario.fault_plan.faults)
                     parts.error = "The trial could not start. Check the separate product evidence."
