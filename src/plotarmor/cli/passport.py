@@ -12,7 +12,7 @@ from plotarmor import passport as passports
 from plotarmor.contract import ContractError, RunResult, Status, canonical_json
 from plotarmor.engine import check_run
 from plotarmor.runtime import SqliteEventStore, read_work, to_run
-from plotarmor.schema import EffectsRead, Event, Message, Passport, RunStarted, ToolCall
+from plotarmor.schema import Delegation, EffectsRead, Event, Message, Passport, RunStarted, ToolCall
 
 
 class CannotShow(Exception):
@@ -87,7 +87,6 @@ def _text(found: Passport, work: tuple[Event, ...], result: RunResult | None) ->
     start = next(event.body for event in work if isinstance(event.body, RunStarted))
     assert isinstance(start, RunStarted)
     requests = start.context.requests
-    calls = [event.body for event in work if isinstance(event.body, ToolCall)]
     reads = [event.body for event in work if isinstance(event.body, EffectsRead)]
     lines = [
         f"Passport: {found.run_id}",
@@ -97,7 +96,7 @@ def _text(found: Passport, work: tuple[Event, ...], result: RunResult | None) ->
         _asked(requests),
         "",
         "What the agent did",
-        _did(calls, work),
+        _did(found.run_id, start.context.agent.name, work),
     ]
     if result is not None:
         findings = getattr(result, "findings", ())
@@ -126,13 +125,29 @@ def _asked(requests: tuple[Any, ...] | None) -> str:
     )
 
 
-def _did(calls: list[ToolCall], work: tuple[Event, ...]) -> str:
-    final = next((event.body for event in reversed(work) if isinstance(event.body, Message) and event.body.final), None)
-    names = ", ".join(call.tool for call in calls) or "no tool calls"
-    said = ""
+def _did(root_run_id: str, agent_name: str, work: tuple[Event, ...]) -> str:
+    own = [event.body for event in work if event.run_id == root_run_id and isinstance(event.body, ToolCall)]
+    lines = [f"{agent_name} made {_calls(len(own))}."]
+    for event in work:
+        if event.run_id != root_run_id or not isinstance(event.body, Delegation):
+            continue
+        child = [item for item in work if item.run_id == event.body.child_run_id]
+        if not child:
+            lines.append(f"Its helper {event.body.child_agent} has no record; nothing is on record for it.")
+            continue
+        count = sum(isinstance(item.body, ToolCall) for item in child)
+        lines.append(f"Its helper {event.body.child_agent} made {_calls(count)}.")
+    final = next(
+        (event.body for event in reversed(work) if event.run_id == root_run_id and isinstance(event.body, Message) and event.body.final),
+        None,
+    )
     if isinstance(final, Message) and final.content.has() and isinstance(final.content.value, str):
-        said = f" The final message was: {final.content.value}"
-    return f"The agent made {len(calls)} tool call(s): {names}.{said}"
+        lines[-1] += f" The final message was: {final.content.value}"
+    return " ".join(lines)
+
+
+def _calls(count: int) -> str:
+    return f"{count} tool call" if count == 1 else f"{count} tool calls"
 
 
 __all__ = ["CannotShow", "main"]
