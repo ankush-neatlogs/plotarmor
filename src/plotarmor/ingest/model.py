@@ -10,11 +10,12 @@ from datetime import datetime
 from typing import Any, TypeVar
 
 from plotarmor.contract import MAX_DEPTH, MAX_INT, MAX_RECORDS, ContractError, Effect, Request, canonical_json, loads
+from plotarmor.runtime.payloads import payload as without_secrets
+from plotarmor.runtime.payloads import safe_error
 from plotarmor.schema import (
     Body,
     Delegation,
     EffectsRead,
-    ErrorInfo,
     Event,
     Message,
     ModelUsage,
@@ -531,7 +532,8 @@ def maybe_embedded_json(value: Any, field_name: str, ref: Ref, col: Collector) -
 
 
 def payload(value: Any, clipped: bool = False, redacted: tuple[str, ...] = ()) -> Payload:
-    stored = Payload.clipped(value) if clipped else Payload.of(value)
+    """What the recorder would store of it: an import is no way around the redaction."""
+    stored = without_secrets(value, clipped=clipped)
     if not redacted or stored.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON):
         return stored
     if stored.state is PayloadState.CLIPPED:
@@ -958,7 +960,7 @@ def _build_drafts(
                     call_entry.resolved_id,
                     raw.status,
                     duration,
-                    error=ErrorInfo(error_code, error_message),
+                    error=safe_error(error_code, error_message, call_entry.raw.arguments),
                 )
         except ContractError as exc:
             col.problem(
@@ -1053,7 +1055,7 @@ def _build_drafts(
             else:
                 kept_effect = unique_effects[0]
             resolved_effects.append(kept_effect)
-        effects = tuple(resolved_effects)
+        effects = tuple(replace(e, fields=payload(e.fields).value or {}) for e in resolved_effects)
         if effect_raw.effects and not effects:
             col.problem("missing_effects", "effects record has no valid effects; not imported", effect_raw.ref)
             continue
@@ -1544,6 +1546,10 @@ def build(
                 col.whole_ref,
             )
             run_context = context.run
+
+    if run_context.requests is not None:
+        asked = tuple(replace(r, fields=payload(r.fields).value or {}) for r in run_context.requests)
+        run_context = replace(run_context, requests=asked)
 
     if not drafts and not col.requests_seen:
         if not col.problems:

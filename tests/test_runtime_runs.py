@@ -8,6 +8,7 @@ import logging
 import sys
 import threading
 import warnings
+from dataclasses import replace
 from typing import Any
 
 from plotarmor.adapters import anthropic, langgraph, openai_agents
@@ -57,6 +58,7 @@ class ContextTest(RuntimeCase):
         armor = self.make(
             organization="org-demo", project="support", plane="build", synthetic=True, certificate_id="cert-1"
         )
+        armor.tool(lambda order_id: "refunded", name="create_refund")
         with armor.run(task_id="ticket-1", requests=[REQUEST], run_id="run-1") as run:
             self.assertIs(current_run(), run)
         self.assertIsNone(current_run())
@@ -69,6 +71,16 @@ class ContextTest(RuntimeCase):
         self.assertEqual(
             (context.plane, context.synthetic, context.certificate_id), ("build", True, "cert-1")
         )
+
+    def test_a_request_is_stored_without_its_fields_if_nobody_has_wrapped_its_tool(self) -> None:
+        """Nobody can know then which of them must never be stored. The program and the Shield keep them."""
+        armor = self.make(organization="org-demo", project="nothing-wrapped")
+        with self.assertLogs("plotarmor", logging.WARNING) as logged:
+            with armor.run(requests=[REQUEST]) as run:
+                pass
+        self.assertIn("Wrap the tools before the run starts", logged.output[0])
+        self.assertEqual(run.context.requests, (REQUEST,))
+        self.assertEqual(self.bodies("run_started")[0].context.requests, (replace(REQUEST, fields={}),))
 
     def test_an_invalid_context_is_refused(self) -> None:
         for settings in ({"task_id": " "}, {"run_id": ""}, {"requests": [{"id": "request-1"}]}):
