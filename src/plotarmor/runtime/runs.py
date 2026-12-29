@@ -23,7 +23,15 @@ from weakref import WeakSet, WeakValueDictionary
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Layer, Tool
-from plotarmor.runtime.effects import adrive, attributed, drive, reading, reading_before, requested
+from plotarmor.runtime.effects import (
+    adrive,
+    attributed,
+    drive,
+    read_since_the_last_call,
+    reading,
+    reading_before,
+    requested,
+)
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
@@ -356,6 +364,9 @@ class Run:
         before = self._looked
         unseen = {n for n, mine in called.items() if n in before and not all(same_system(before[n], t) for t in mine)}
         return tools, unseen
+
+    def _was_read_async(self, events: list[Event], tools: Iterable[str]) -> bool:
+        return self._read_async and read_since_the_last_call(events, tools)
 
     def _must_have_ended(self) -> None:
         if self._state == "new":
