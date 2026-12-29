@@ -112,10 +112,12 @@ class PlansTest(unittest.TestCase):
         """The limits of the plan (BENCH-083), with what the ledgers held before it and the caps of BENCH-034."""
         limits = json.loads(plans.FILE.read_text(encoding="utf-8"))["limits_usd"]
         self.assertEqual((limits["astra"], limits["deepseek-1214"], limits["haiku"]), (25_000, 200, 30))
-        held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0, "haiku": 0.56}
-        for name, whole_product in (("astra", 2500), ("deepseek-1214", 20), ("haiku", 5)):
+        held = {"astra": 299.13 + 27.65 + 24.06 + 7.59, "deepseek-1214": 25.0, "haiku": 0.56 + 0.16}  # and ACID, stopped
+        for name, whole_product in (("astra", 2500), ("deepseek-1214", 20), ("haiku", 3)):
             # Both versions of the declarations write to the ledger of their folder, which has one cap.
             by_ledger = {(plan.benchmark, plan.model, plan.first): plan.own.get("caps_usd", {}) for plan in plans.load()}
+            # What has ended counts with what it cost, and no longer with its cap.
+            by_ledger |= {(run["benchmark"], run["model"], False): run["cost_usd"] for run in limits["finished"]}
             caps = sum(caps_of.get(name, 0) for caps_of in by_ledger.values())
             trials = sum(start.TRY_CAPS[name] for plan in plans.load() if plan.benchmark == "tau2" and name in plan.own.get("caps_usd", {}))
             self.assertLess(held[name] + caps + trials + whole_product, limits[name])
