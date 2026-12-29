@@ -59,6 +59,8 @@ def _run(given: Sequence[str]) -> int:
             return _verify(args)
         if args.command == "drift":
             return _drift(args)
+        if args.command == "passport":
+            return _passport(args.file, args.run)
         if args.command == "show":
             return _show(args.dir, args.port, sys.stdout)
     except _InputError as exc:
@@ -232,6 +234,12 @@ def _parser() -> argparse.ArgumentParser:
     drift.add_argument("events", metavar="EVENTS", help="the file that Armor gets as `events` in production")
     drift.add_argument("--days", type=_days, default=7, metavar="N", help="runs of the last N days; default: %(default)s")
     drift.add_argument("--json", action="store_true", help="print the full reports as JSON")
+
+    passport = commands.add_parser(
+        "passport", help="say what one recorded run shows in plain words"
+    )
+    passport.add_argument("file", metavar="FILE", help="the event file that Armor gets")
+    passport.add_argument("run", nargs="?", metavar="RUN", help="the run id; default: the newest run")
 
     show = commands.add_parser("show", help="show the records of an assessment or a demo as web pages")
     show.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` or `plotarmor demo` filled")
@@ -488,6 +496,17 @@ def _drift(args: argparse.Namespace) -> int:
 
 
 _NO_PAGES = "the web pages are not built yet. Run once: cd web && npm ci && npm run build"
+
+
+def _passport(file: str, run_id: str | None) -> int:
+    from plotarmor.cli import passport
+
+    try:
+        return passport.main(file, run_id)
+    except (passport.CannotShow, ContractError) as exc:
+        raise _InputError(f"passport: {exc}") from exc
+    except OSError as exc:
+        raise _InputError(f"passport: {file}: {exc.strerror or exc}") from exc
 
 
 def _show(directory: str, port: int, out: TextIO, page: str = "") -> int:

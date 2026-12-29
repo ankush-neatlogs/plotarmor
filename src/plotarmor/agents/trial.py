@@ -25,7 +25,7 @@ from plotarmor.chain import Chain
 from plotarmor.contract import Effect
 from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import AgentAdapter, AgentTool, Invocation, Tool, ToolPack
-from plotarmor.runtime import Armor, SqliteEventStore
+from plotarmor.runtime import DEFAULT_PROJECT, Armor, SqliteEventStore
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
     AgentResult,
@@ -46,7 +46,8 @@ from plotarmor.schema import (
 )
 from plotarmor.shield import SqliteActionStore
 
-ORGANIZATION, PROJECT = "local", "trials"
+ORGANIZATION, PROJECT = "local", DEFAULT_PROJECT
+LEGACY_PROJECT = "trials"
 
 
 @dataclass(frozen=True, slots=True)

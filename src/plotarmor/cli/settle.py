@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Callable
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 from plotarmor.cli.snapshot import snapshot
@@ -27,7 +30,7 @@ def main(
     if write is None:
         if happened is not None or person or reason or effect_id:
             raise CannotSettle("name the write that you settle. Without any option, you get the list")
-        out("\n".join(_line(record, age_ms) for record, age_ms in _in_doubt(file)) or "No write is in doubt.")
+        out("\n".join(_line(record, age_ms, wait_ms) for record, age_ms, wait_ms in _pending(file)) or "No write is in doubt.")
         return 0
     store = SqliteActionStore(file)
     try:
@@ -54,17 +57,36 @@ def main(
     return 0
 
 
-def _in_doubt(file: str) -> list[tuple[ActionRecord, int]]:
-    """A list is no reason to write to the file."""
+def _pending(file: str) -> list[tuple[ActionRecord, int, int]]:
+    """List unclear writes, including those that still need time before settlement."""
     try:
         with snapshot(file) as copy:
             store = SqliteActionStore(copy)
             try:
-                return list(store.in_doubt())
+                with closing(sqlite3.connect(copy)) as db:
+                    places = db.execute("SELECT org_id, project_id, action_key FROM slots").fetchall()
+                now = store.now_ms()
+                found: dict[tuple[str, str, str, int], ActionRecord] = {}
+                for org_id, project_id, action_key in places:
+                    for record in store.find(org_id, project_id, action_key):
+                        if record.state.value in ("claimed", "uncertain"):
+                            found[(org_id, project_id, action_key, record.slot)] = record
+                return sorted(
+                    (
+                        (record, now - (record.finished_at_ms or record.attempt.at_ms), record.attempt.over_at_ms - now)
+                        for record in found.values()
+                    ),
+                    key=lambda item: (item[2] > 0, -item[1]),
+                )
             finally:
                 store.close()
     except (sqlite3.Error, ActionStoreError) as exc:
         raise CannotSettle(f"{file} cannot be read as a file with claims: {exc}") from exc
+
+
+def _in_doubt(file: str) -> list[tuple[ActionRecord, int]]:
+    """A list of writes that are old enough for a person to settle."""
+    return [(record, age_ms) for record, age_ms, wait_ms in _pending(file) if wait_ms <= 0]
 
 
 def _named(write: str, records: list[ActionRecord]) -> ActionRecord:
@@ -77,9 +99,13 @@ def _named(write: str, records: list[ActionRecord]) -> ActionRecord:
     return found[0]
 
 
-def _line(record: ActionRecord, age_ms: int) -> str:
+def _line(record: ActionRecord, age_ms: int, wait_ms: int = 0) -> str:
     call = f"{record.attempt.call_id} in {record.attempt.run_id}"
-    return f"{write_name(record)}  {record.tool}  {record.org_id}/{record.project_id}  {call}  {_age(age_ms)} ago"
+    line = f"{write_name(record)}  {record.tool}  {record.org_id}/{record.project_id}  {call}  {_age(age_ms)} ago"
+    if wait_ms > 0:
+        when = datetime.fromtimestamp((time.time() * 1000 + wait_ms) / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        line += f"  can be settled from {when}"
+    return line
 
 
 def _age(ms: int) -> str:

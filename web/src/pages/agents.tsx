@@ -1,7 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { isUnreadable } from "../api/client.ts";
 import { queries } from "../api/queries.ts";
-import type { Assessment, Verification } from "../api/types.ts";
+import type { Assessment, Certificate, Passport, Verification } from "../api/types.ts";
 import { date, plural } from "../lib/format.ts";
 import { agentStates, byNeed, cause, certificateMark, needOf, summary, verdictMark, type AgentState } from "../lib/results.ts";
 import { Async, Empty, Loading, MarkView, Missing, Problem, Text, useTitle } from "../ui/parts.ts";
@@ -21,12 +22,21 @@ export function AgentsPage() {
       <Async query={assessments} what="the results">
         {(results) => {
           if (certificates.isPending || passports.isPending) return <Loading what="the certificates and runs" />;
-          const states = agentStates(results.records, certificates.data?.records ?? [], passports.data?.records ?? []);
+          const damaged = [
+            ...results.records.filter(isUnreadable),
+            ...(certificates.data?.records.filter(isUnreadable) ?? []),
+            ...(passports.data?.records.filter(isUnreadable) ?? []),
+          ];
+          const resultRecords = results.records.filter((item): item is Assessment => !isUnreadable(item));
+          const certificateRecords = certificates.data?.records.filter((item): item is Certificate => !isUnreadable(item)) ?? [];
+          const passportRecords = passports.data?.records.filter((item): item is Passport => !isUnreadable(item)) ?? [];
+          const states = agentStates(resultRecords, certificateRecords, passportRecords);
           const cut = results.next_cursor ?? certificates.data?.next_cursor;
           return (
             <>
               {certificates.isError && <Problem error={certificates.error} what="the certificates" again={() => void certificates.refetch()} />}
               {passports.isError && <Problem error={passports.error} what="the newest runs" again={() => void passports.refetch()} />}
+              {damaged.length > 0 && <UnreadableList items={damaged} />}
               {states.length === 0
                 ? <Empty title="No agent has reported yet"><p>Wrap the tools of an agent with PlotArmor and run it once. It appears here with its first run.</p><p><code>plotarmor assess FILE</code> tests your agent. The page docs/assess.md shows how. To see one that is ready, run <code>plotarmor demo --serve</code>.</p></Empty>
                 : <AgentList states={states} noCertificates={certificates.isError} now={now} />}
@@ -37,6 +47,10 @@ export function AgentsPage() {
       </Async>
     </>
   );
+}
+
+function UnreadableList({ items }: { items: readonly { readonly file: string; readonly message: string }[] }) {
+  return <ul className="results unreadable-list">{items.map((item) => <li key={item.file}><MarkView mark={{ text: "Could not be read", icon: "missing", tone: "missing" }} /><div><Text>{item.file}</Text><p><Text>{item.message}</Text></p></div></li>)}</ul>;
 }
 
 function AgentList({ states, noCertificates, now }: { states: readonly AgentState[]; noCertificates: boolean; now: number }) {

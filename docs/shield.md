@@ -392,7 +392,7 @@ List the writes in doubt. The file is the one that `Armor` gets as `actions`:
 
 The first word names the write, as in the text that the agent got. The ids of the call and the run differ each time. The list holds no values, because the file has only their hashes: find them in the record of the run.
 
-**`No write is in doubt.` right after the timeout is no all-clear.** A write is listed only when the tool can no longer be working on it: the sum of `timeout_ms`, `settle_ms` and 2 seconds after its start. Here that is 3 seconds.
+**`No write is in doubt.` right after the timeout is no all-clear.** A write that is unclear is listed at once, with the time from which it can be settled. The sum of `timeout_ms`, `settle_ms` and 2 seconds after its start gives that time. Here that is 3 seconds. A write past that time is ready for the commands below.
 
 Look in the target system, and then say what you found, with one of these commands:
 

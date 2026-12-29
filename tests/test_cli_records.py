@@ -344,6 +344,15 @@ class ReaderTest(SignedCase):
             found, cursor = [*found, *(item["receipt_id"] for item in page["records"])], page["next_cursor"]
         self.assertEqual(sorted(found), sorted(f"receipt-{n}" for n in range(201)))
 
+    def test_a_damaged_record_has_its_own_list_row(self) -> None:
+        (file,) = (self.folder / "records" / "Assessment").iterdir()
+        (file.parent / "damaged.json").write_text("{", encoding="utf-8")
+        page = show.Shown(self.folder).answer("GET", "/v1/assessments", {})
+        self.assertEqual(len(page["records"]), 2)
+        self.assertEqual(sum(item.get("unreadable", False) for item in page["records"]), 1)
+        self.assertIn("damaged.json", next(item["file"] for item in page["records"] if item.get("unreadable")))
+        self.assertTrue(any("assessment_id" in item for item in page["records"]))
+
     def test_a_list_holds_only_the_project_that_asks(self) -> None:
         for kind in (Assessment, ClaimReport, UnverifiedCertificate):
             self.assertTrue(self.records.list(*SCOPE, kind).records, kind)
