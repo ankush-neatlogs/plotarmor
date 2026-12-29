@@ -45,7 +45,7 @@ from threading import Lock
 from typing import Any
 
 import plotarmor
-from measurements import openrouter
+from measurements import google, openrouter
 from measurements.acid_bench import relay
 from measurements.benchmark import (
     FULL,
@@ -164,6 +164,8 @@ def _interrupt(*_: object) -> None:
 
 
 def _health_url(route: str, base_url: str | None) -> str:
+    if route == "google":
+        return "https://generativelanguage.googleapis.com/v1beta/openai/models"
     if route == "openrouter":
         return "https://openrouter.ai/api/v1/models"
     if not base_url:
@@ -175,7 +177,8 @@ def _provider_health(route: str, base_url: str | None, key: str) -> None:
     """Require a healthy provider endpoint before any run file or ledger is created."""
     request = urllib.request.Request(_health_url(route, base_url), headers={"Authorization": f"Bearer {key}"}, method="GET")
     try:
-        with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT_S) as response:
+        opener = relay._direct.open if route == "google" else urllib.request.urlopen
+        with opener(request, timeout=HEALTH_TIMEOUT_S) as response:
             if not 200 <= response.status < 300:
                 raise Refused(f"The {route} provider health check returned HTTP {response.status}. Nothing was sent.")
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as error:
@@ -224,6 +227,11 @@ def start(
         plan = _plan(args.plan)
     args.checkout = checkout or PLAN
     spec, mine = _models()[args.model], plan["models"].get(args.model)
+    pilot = getattr(args, "trials", None)
+    if pilot is not None and not 1 <= pilot <= 100:
+        raise Refused("Give --trials between 1 and 100. Nothing was sent.")
+    if spec["route"] == "google" and (mine is not None and mine["limit_usd"] != google.LIMIT_USD):
+        raise Refused("Google shares one $24.00 limit across both models. Nothing was sent.")
     if mine is None:
         raise Refused(f"The plan has no cap for {args.model}. Nothing was sent.")
     if mine["cap_usd"] > mine["limit_usd"]:
@@ -271,14 +279,16 @@ def start(
             f"A model would see {len(bare)} tools with their name as their only description, such as {bare[0]}, "
             "and would have to guess what they do. Nothing was sent."
         )
-    if spec["route"] == "openrouter":
+    if spec["route"] in ("openrouter", "google"):
+        gate = google if spec["route"] == "google" else openrouter
         try:
-            address, asked = relay.OPENROUTER, {"model": spec["model"], **spec["fixed"]}
-            openrouter.check(address, asked, output_limit=spec["max_output"])
+            address = google.URL if spec["route"] == "google" else relay.OPENROUTER
+            asked = {"model": spec["model"], **spec["fixed"]}
+            gate.check(address, asked, output_limit=spec["max_output"])
         except openrouter.NotAllowed as error:
             raise Refused(f"{error}. Nothing was sent.") from None
     if not rehearsal:
-        key = "OPENROUTER_API_KEY" if spec["route"] == "openrouter" else "OPENAI_API_KEY"
+        key = {"openrouter": "OPENROUTER_API_KEY", "google": "GEMINI_API_KEY", "responses": "OPENAI_API_KEY"}[spec["route"]]
         if not os.environ.get(key, "").strip():
             raise Refused(f"Set the environment variable {key} to the API key. Nothing was sent.")
         if spec["route"] == "responses" and not args.base_url:
@@ -295,6 +305,7 @@ def start(
             same = same and earlier["scenarios_sha256"] == args.scenarios_sha256
             if rehearsal:
                 same = same and earlier["rehearsal"]["habit"] == args.habit
+        same = same and earlier.get("pilot_trials") == pilot
         if not same:
             raise Refused(f"{out} holds a run of another model, commit or plan. A run goes on only as it was started. Nothing was sent.")
     elif out.exists() and (not out.is_dir() or any(out.iterdir())):
@@ -342,11 +353,13 @@ def _run_locked(
     """One part of a run, in a folder that this command holds alone."""
     rehearsal = args.command == "rehearse"
     path = out / "rehearsal-ledger.jsonl" if rehearsal else args.ledger.resolve()
+    if not rehearsal and spec["route"] == "google" and (path.suffix != ".jsonl" or path.name.startswith("rehearsal-")):
+        raise Refused("Google needs a .jsonl ledger without the rehearsal- prefix in the shared Google ledger folder.")
     if earlier and earlier["money"]["ledger"] != str(path):
         raise Refused(f"This run counts in {earlier['money']['ledger']}. Go on with that ledger. Nothing was sent.")
     try:
         ledger_paths = _ledger_paths(path)
-        used_all = _ledger_total(ledger_paths, spec["model"]) if not rehearsal else 0.0
+        used_all = _ledger_total(ledger_paths, spec["model"], route="google" if spec["route"] == "google" else None) if not rehearsal else 0.0
         if not rehearsal and used_all >= mine["limit_usd"]:
             raise Refused(
                 f"The ledgers already use ${used_all:.2f} of the all-run limit ${mine['limit_usd']:.2f} for {args.model}. Nothing was sent."
@@ -360,6 +373,7 @@ def _run_locked(
             model=spec["model"],
             all_limit_usd=None if rehearsal else mine["limit_usd"],
             all_ledger_paths=ledger_paths,
+            route="google" if spec["route"] == "google" else None,
         )
         bind_run(out / "budget", [ledger])
     except (CapReached, OSError, ValueError) as error:
@@ -373,7 +387,10 @@ def _run_locked(
     )
     (out / "prices.json").write_text(json.dumps(prices.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     command = [sys.executable, "-m", "plotarmor", "bench", "run", "--suite", plan["suite"], "--scenarios", str(scenarios)]
-    command += ["--subjects", ",".join(plan["subjects"]), "--repeats", str(mine["repeats"]), "--jobs", str(mine["jobs"])]
+    pilot = getattr(args, "trials", None)
+    command += ["--subjects", "observe" if pilot else ",".join(plan["subjects"]), "--repeats", str(pilot or mine["repeats"]), "--jobs", str(mine["jobs"])]
+    if pilot:
+        command += ["--first", "1"]
     wait = str(plan["model_timeout_s"])
     command += ["--deadline-s", str(plan["deadline_s"]), "--timeout-s", wait, "--total-timeout-s", wait]
     command += ["--retries", str(mine.get("retries", 1))]
@@ -382,8 +399,11 @@ def _run_locked(
     command += ["--continue" if earlier else "--out", str(out / "bench")]
     command += ["--rehearsal"] if rehearsal else []
     calling = [entry.key for entry in entries]
-    trials = len(calling) * len(plan["subjects"]) * mine["repeats"]
-    print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{len(calling)} scenarios x {len(plan['subjects'])} subjects x {mine['repeats']} repeats = {trials} trials, {mine['jobs']} at a time.")
+    trials = pilot or len(calling) * len(plan["subjects"]) * mine["repeats"]
+    if pilot:
+        print(f"PILOT ONLY: {pilot} observe trials of the first scenario. Never a benchmark result.")
+    scenario_count, subject_count, repeats = (1, 1, pilot) if pilot else (len(calling), len(plan["subjects"]), mine["repeats"])
+    print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{scenario_count} scenarios x {subject_count} subjects x {repeats} repeats = {trials} trials, {mine['jobs']} at a time.")
     print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.")
     print(f"The user's limit for {args.model} over all runs is ${mine['limit_usd']:,}, set on {mine['limit_set_on']}.", flush=True)
 
@@ -392,6 +412,7 @@ def _run_locked(
     lost = previous_killed + sum(1 for part in earlier["relay"]["parts"] if part["stopped"] == NOT_ENDED) if earlier else 0
     run: dict[str, Any] = {
         "model": args.model,
+        "pilot_trials": pilot,
         "sent_as": dict(spec),
         "rehearsal": {"habit": args.habit} if rehearsal else None,
         "plan": plan,
@@ -442,6 +463,7 @@ def _run_locked(
             code = process.returncode
             stopped = gate.stopped or by_hand
     run["money"] |= _counted(path, before)
+    run["money"]["usd_per_planned_trial"] = run["money"]["charged_usd"] / trials
     ended = [*parts, {"sent": watch.sent, "failed": watch.failed, "stopped": stopped}]
     run["relay"] = {"sent": run["money"]["requests"], "stopped": stopped, "parts_that_were_killed": lost, "parts": ended}
     run["bench_exit_code"] = code
@@ -474,10 +496,13 @@ def _provider(
             # and an answer that holds the key ends a run. The client for the Responses API reads its key here.
             word = secrets.token_hex(16)
             os.environ["OPENAI_API_KEY"] = word
-        if spec["route"] == "openrouter":
-            key = word if scripted else os.environ["OPENROUTER_API_KEY"]
-            address = f"{scripted.url}/chat/completions" if scripted else relay.OPENROUTER
-            yield relay.openrouter(spec["model"], spec["fixed"], key, ledger, address)
+        if spec["route"] in ("openrouter", "google"):
+            is_google = spec["route"] == "google"
+            if scripted:
+                scripted.google = is_google
+            key = word if scripted else os.environ["GEMINI_API_KEY" if is_google else "OPENROUTER_API_KEY"]
+            address = f"{scripted.url}/chat/completions" if scripted else google.URL if is_google else relay.OPENROUTER
+            yield relay.openrouter(spec["model"], spec["fixed"], key, ledger, address, google=is_google, rehearsal=rehearsal)
         else:
             yield relay.responses(spec["model"], spec.get("reasoning"), scripted.url if scripted else args.base_url, ledger)
     finally:
@@ -592,6 +617,7 @@ def summarize(out: Path, first_repeats: int | None = None, *, plan_path: Path | 
         "schema_version": "plotarmor.broad-run/v1" if "half" in run else "plotarmor.full-product-run/v1",
         **({"half": run["half"], "scenarios_sha256": run["scenarios_sha256"]} if "half" in run else {}),
         "model": run["model"],
+        "pilot_trials": run.get("pilot_trials"),
         "rehearsal": run["rehearsal"],
         "commit": run["commit"],
         "pin": _pin(run, plan_path),
@@ -690,7 +716,7 @@ def _pin(run: Mapping[str, Any], plan_path: Path | None = None) -> dict[str, Any
         "run": run["commit"],
         "shield_tree_plan": tree,
         "shield_tree_run": run.get("shield_tree"),
-        "accepted": matches and pinned is not None and pinned == run["commit"] and tree is not None and tree == run.get("shield_tree"),
+        "accepted": not run.get("pilot_trials") and matches and pinned is not None and pinned == run["commit"] and tree is not None and tree == run.get("shield_tree"),
     }
 
 
@@ -785,7 +811,14 @@ def _text(found: Mapping[str, Any]) -> str:
         lines += ["", f"The run was stopped later. These are its first {found['only_the_first_repeats']} repeats, which are complete. {found['stopped']}"]
     elif found["stopped"]:
         lines += ["", f"STOPPED, and what ran is not a result. If its first repeats are complete, `summary --first-repeats N` counts them. {found['stopped']}"]
-    if not found["rehearsal"] and not found["pin"]["accepted"]:
+    if found.get("pilot_trials"):
+        money = found["money"]
+        lines += [
+            "", "PILOT ONLY. These trials never count as a benchmark result.",
+            f"Tokens: input {money['input_tokens']}, output {money['output_tokens']}, thinking {money['thinking_tokens']}.",
+            f"Cost per planned trial: ${money.get('usd_per_planned_trial', 0):.6f}. Failed requests charged in full: {money['requests_failed_and_charged_in_full']}.",
+        ]
+    elif not found["rehearsal"] and not found["pin"]["accepted"]:
         pinned = found["pin"]["plan"]
         why = "The plan of this checkout is open" if pinned is None else f"The plan of this checkout pins {pinned}"
         lines += ["", f"NOT A RESULT HERE. {why}, and the run recorded {found['pin']['run']}. Count it from a checkout whose plan pins that commit."]

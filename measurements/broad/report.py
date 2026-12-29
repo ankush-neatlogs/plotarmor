@@ -94,6 +94,8 @@ def analyze_run(run: str | Path) -> dict[str, Any]:
     run = Path(run)
     manifest = json.loads((run / "bench" / "manifest.json").read_text(encoding="utf-8"))
     run_info = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    if run_info.get("pilot_trials"):
+        raise ValueError("A pilot is not a benchmark result. Use its run.json for token and cost data.")
     rows = _new_rows()
     prices = _prices(run)
     excluded = Counter()

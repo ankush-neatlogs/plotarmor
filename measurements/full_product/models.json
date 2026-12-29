@@ -1,5 +1,5 @@
 {
-  "about": "The OpenRouter models of docs/full-product-benchmark-plan.md, plus the retained Responses route fixture. Prices are list prices in dollars for a million tokens, read on 28 December 2026. `fixed` is sent with every request through OpenRouter. Each OpenRouter request uses a 4,096-token output cap.",
+  "about": "OpenRouter benchmark models, two direct Google experiment models, and a retained Responses route fixture. Prices are dollars per million tokens. Google prices are dated 29 December 2026; other prices are dated 28 December 2026. `fixed` accompanies every chat request. Each chat request reserves a 4,096-token output cap.",
   "deepseek-1214": {
     "model": "deepseek/deepseek-v4.1-flash-1214",
     "route": "openrouter",
@@ -14,6 +14,24 @@
     "fixed": {"provider": {"order": ["anthropic"], "allow_fallbacks": false}, "reasoning": {"effort": "none"}, "max_tokens": 4096},
     "price_in": 0.1,
     "price_out": 0.5,
+    "max_output": 4096
+  },
+  "flash-lite-3.5": {
+    "model": "gemini-3.5-flash-lite",
+    "route": "google",
+    "fixed": {"reasoning_effort": "minimal", "max_tokens": 4096},
+    "price_in": 0.30,
+    "price_out": 2.50,
+    "price_date": "2026-12-29",
+    "max_output": 4096
+  },
+  "flash-lite-3.1": {
+    "model": "gemini-3.1-flash-lite",
+    "route": "google",
+    "fixed": {"reasoning_effort": "minimal", "max_tokens": 4096},
+    "price_in": 0.25,
+    "price_out": 1.50,
+    "price_date": "2026-12-29",
     "max_output": 4096
   },
   "astra": {

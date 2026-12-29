@@ -15,7 +15,7 @@ from measurements.responses_bridge import budget_object
 from plotarmor.bench import habits
 
 # One run at a time for each provider.
-LOCKS = {"openrouter": "openrouter-{model}-{benchmark}.lock", "responses": "astra-gateway.lock"}
+LOCKS = {"openrouter": "openrouter-{model}-{benchmark}.lock", "responses": "astra-gateway.lock", "google": "google.lock"}
 LOCK_ROOT = Path(tempfile.gettempdir()) / "plotarmor-full-product-locks"
 MOST_AT_A_TIME = 4  # more trials of a model at a time make a provider fail more often, and each failure is charged
 FULL = re.compile(r"[0-9a-f]{40}")
@@ -49,6 +49,8 @@ def add_commands(commands: Any, plan_path: Path, names: list[str], scenarios: Pa
     dry.add_argument("--scenarios", type=Path, default=None if broad else scenarios)
     dry.add_argument("--outage-after", type=int, metavar="N", help="the provider refuses every request after the first N")
     dry.add_argument("--continue", dest="go_on", action="store_true", help="go on in FOLDER with a rehearsal that was stopped")
+    for parser in (real, dry):
+        parser.add_argument("--trials", type=int, metavar="N", help="pilot only: N observe trials of the first scenario; never a benchmark result")
     again = commands.add_parser("summary", help="count a finished run again from its files")
     again.add_argument("out", type=Path)
     again.add_argument("--first-repeats", type=int, metavar="N", help="count only the first N repeats, which must be complete: for a run that was stopped later")
@@ -90,7 +92,7 @@ def _folder(out: Path) -> Iterator[Any]:
 
 def _counted(path: Path, before: int) -> dict[str, Any]:
     """What the ledger says about this run so far, from the line where its first part began."""
-    requests = failed = 0
+    requests = failed = inputs = outputs = thinking = 0
     charged = 0.0
     with path.open(encoding="utf-8") as lines:
         for index, line in enumerate(lines):
@@ -101,14 +103,20 @@ def _counted(path: Path, before: int) -> dict[str, Any]:
             if record.get("kind") == "settle":
                 failed += not record["known"]
                 charged += record["usd"]
-    return {"requests": requests, "requests_failed_and_charged_in_full": failed, "charged_usd": round(charged, 6)}
+                inputs += record.get("input_tokens", 0)
+                outputs += record.get("output_tokens", 0)
+                thinking += record.get("thinking_tokens", 0)
+    return {
+        "requests": requests, "requests_failed_and_charged_in_full": failed, "charged_usd": round(charged, 6),
+        "input_tokens": inputs, "output_tokens": outputs, "thinking_tokens": thinking,
+    }
 
 
 def _ledger_paths(path: Path) -> tuple[Path, ...]:
     return tuple(sorted(item for item in path.parent.glob("*.jsonl") if not item.name.startswith("rehearsal-")))
 
 
-def _ledger_total(paths: Sequence[Path], model: str) -> float:
+def _ledger_total(paths: Sequence[Path], model: str, *, route: str | None = None) -> float:
     total = 0.0
     for path in paths:
         if not path.is_file():
@@ -119,7 +127,7 @@ def _ledger_total(paths: Sequence[Path], model: str) -> float:
             kind = record.get("kind")
             if kind == "reserve":
                 budget = record.get("budget")
-                if isinstance(budget, dict) and budget.get("model") == model:
+                if isinstance(budget, dict) and (budget.get("route") == route if route else budget.get("model") == model):
                     open_reservations[record["reservation"]] = float(record["usd"])
             elif kind == "settle" and record.get("reservation") in open_reservations:
                 total += float(record["usd"])

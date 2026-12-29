@@ -118,6 +118,7 @@ class Ledger:
         model: str,
         all_limit_usd: float | None = None,
         all_ledger_paths: Sequence[Path] = (),
+        route: str | None = None,
     ) -> None:
         if not isinstance(model, str) or not model or model != model.strip():
             raise ValueError("give the exact model name")
@@ -130,6 +131,9 @@ class Ledger:
         self._max = max_output
         self._input_price, self._output_price = Fraction(str(self._in)), Fraction(str(self._out))
         self._budget = {"model": model, "cap": self._cap, "in": self._in, "out": self._out, "max": self._max}
+        self._route = route
+        if route is not None:
+            self._budget["route"] = route
         self._all_limit = None if all_limit_usd is None else _amount(all_limit_usd, "all_limit_usd")
         self._all_paths = tuple(item.resolve() for item in all_ledger_paths)
         if self._all_limit is not None and self._path not in self._all_paths:
@@ -150,7 +154,10 @@ class Ledger:
         if self._all_limit is None:
             return current
         used = current
-        for path in self._all_paths:
+        paths = self._all_paths
+        if self._route is not None:
+            paths = tuple(set(paths) | set(self._path.parent.glob("*.jsonl")))
+        for path in paths:
             if path == self._path or path.name.startswith("rehearsal-") or not path.is_file():
                 continue
             open_reservations: dict[str, Fraction] = {}
@@ -160,7 +167,10 @@ class Ledger:
                     kind = record.get("kind")
                     if kind == "reserve":
                         budget = record.get("budget")
-                        if not isinstance(budget, dict) or budget.get("model") != self._budget["model"]:
+                        if not isinstance(budget, dict) or (
+                            budget.get("route") != self._route if self._route is not None
+                            else budget.get("model") != self._budget["model"]
+                        ):
                             continue
                         reservation = record.get("reservation")
                         if not isinstance(reservation, str) or not reservation:
@@ -185,8 +195,21 @@ class Ledger:
             raise CapReached("the model does not match the reserved budget")
 
     @contextmanager
+    def _route_locked(self) -> Iterator[None]:
+        if self._route is None:
+            yield
+            return
+        path = self._path.parent / f".plotarmor-{self._route}-budget.lock"
+        with _lock_for(path), path.open("a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(file, fcntl.LOCK_UN)
+
+    @contextmanager
     def _locked(self) -> Iterator[Any]:
-        with self._lock, self._path.open("a+", encoding="utf-8", newline="\n") as file:
+        with self._route_locked(), self._lock, self._path.open("a+", encoding="utf-8", newline="\n") as file:
             fcntl.flock(file.fileno(), fcntl.LOCK_EX)
             try:
                 if self._binding is not None:
@@ -324,6 +347,9 @@ class Ledger:
             }
             if known:
                 record.update(input_tokens=inputs, output_tokens=outputs)
+                thinking = getattr(usage, "reasoning_tokens", None)
+                if type(thinking) is int and 0 <= thinking <= outputs:
+                    record["thinking_tokens"] = thinking
             self._append(file, record)
             self._pending.pop(reservation, None)
             self.spent = float(spent + reserved - reservations[reservation]) + usd

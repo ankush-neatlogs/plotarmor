@@ -19,7 +19,7 @@ from .checker import _agents, explicit_script
 from .hashing import folder_hash
 
 PLAN = Path(__file__).with_name("plan.json")
-MODELS = ["haiku", "deepseek-1214"]
+MODELS = ["haiku", "deepseek-1214", "flash-lite-3.5", "flash-lite-3.1"]
 
 
 def situations(half: str) -> set[str]:
