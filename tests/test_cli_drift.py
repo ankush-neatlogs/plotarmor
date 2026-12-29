@@ -15,8 +15,9 @@ from typing import Any
 from unittest import mock
 
 from plotarmor import certificate, cli
-from plotarmor.cli import drift as drift_module, show
 from plotarmor.agents.trial import LEGACY_PROJECT, ORGANIZATION, PROJECT
+from plotarmor.cli import drift as drift_module
+from plotarmor.cli import show
 from plotarmor.cli.records import DirectoryRecords
 from plotarmor.contract import Verdict
 from plotarmor.runtime import SqliteEventStore
