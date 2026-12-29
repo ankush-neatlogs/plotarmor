@@ -219,6 +219,32 @@ class CallerTest(ScopedCase):
         self.assertEqual(again.settlements, (self.SAID,))
         return again
 
+    def test_an_ingest_finish_keeps_a_shared_accepted_job(self) -> None:
+        job = AcceptedJob("job-1", Payload.of(None))
+        second = self.agent.claim(action("order-2"), attempt("call-2", lasts=0), NOW).record
+        self.assertTrue(self.agent.finish(self.first, ActionState.ACCEPTED, NOW, job=job))
+        self.assertTrue(self.agent.finish(second, ActionState.ACCEPTED, NOW, job=job))
+        accepted = self.stored()
+        self.assertTrue(accepted.job.shared)
+
+        ended = AcceptedJob("job-2", Payload.of(None))
+        self.assertTrue(
+            self.agent.finish(
+                self.forged(accepted),
+                ActionState.DONE,
+                NOW,
+                effect_id="refund-1",
+                result=Payload.of({"ok": True}),
+                confirmed_by=ConfirmedBy.RESPONSE,
+                job=ended,
+            )
+        )
+        stored = self.stored()
+        other = self.agent.find("org-1", "project-1", second.action_key)[0]
+        self.assertEqual((stored.job.job_id, stored.job.shared), ("job-1", True))
+        self.assertEqual((other.job.job_id, other.job.shared), ("job-1", True))
+        self.assertEqual((stored.effect_id, stored.result), ("refund-1", Payload.of({"ok": True})))
+
     def test_an_end_keeps_what_is_stored_whatever_the_caller_sends(self) -> None:
         for state, by in (
             (ActionState.DONE, ConfirmedBy.RESPONSE),

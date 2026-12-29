@@ -156,29 +156,30 @@ class MemoryActionStore:
             raise ValueError("ended")
         with self.lock:
             now = self.now()
-            settles = record.attempt.settles_at_ms
+            row = self._row(record)
+            if row is None:
+                return False
+            settles = row.attempt.settles_at_ms
             if settles_at_ms is not None and settles_at_ms - now_ms + now > settles:
                 settles = settles_at_ms - now_ms + now
+            existing_job = row.job or job
             ended = replace(
-                record,
+                row,
                 state=state,
-                attempt=replace(record.attempt, settles_at_ms=settles),
+                attempt=replace(row.attempt, settles_at_ms=settles),
                 finished_at_ms=now,
                 effect_id=effect_id,
                 extra_effect_ids=extra_effect_ids,
                 result=result,
                 confirmed_by=confirmed_by,
-                job=job if job else record.job,
+                job=existing_job,
             )
             if settlement is not None:
                 over_at = settles - NEVER_MS if settles >= NEVER_MS else settles
                 if now < over_at:
                     raise ValueError("The write may still be running")
                 known = replace(ended.attempt, settles_at_ms=over_at)
-                ended = replace(ended, attempt=known, settlements=(*record.settlements, settlement))
-            row = self._row(record)
-            if row is None:
-                return False
+                ended = replace(ended, attempt=known, settlements=(*row.settlements, settlement))
             if state is FAILED and settlement is None and row.attempt.settles_at_ms >= NEVER_MS:
                 raise ValueError("Only a person can say")
             for other in self._others(record) if effect_id else ():
@@ -191,12 +192,12 @@ class MemoryActionStore:
                 else:
                     nothing: dict[str, Any] = {"effect_id": None, "result": None, "confirmed_by": None}
                     self._put(replace(other, state=UNCERTAIN, extra_effect_ids=(), **nothing))
-            if job is not None:
+            if row.job is None and job is not None:
                 for place, slots in self.rows.items():
                     if place[:2] != (record.org_id, record.project_id):
                         continue
                     for other in slots:
-                        if other == record or other.tool != record.tool:
+                        if (other.action_key, other.slot) == (record.action_key, record.slot) or other.tool != record.tool:
                             continue
                         if other.job and other.job.job_id == job.job_id:
                             self._put(replace(other, job=replace(other.job, shared=True)))

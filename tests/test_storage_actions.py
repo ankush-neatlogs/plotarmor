@@ -66,6 +66,31 @@ class PostgresActionStoreTest(ActionStoreConformance, PostgresCase):
         self.assertTrue(self.store.finish(self.claim(action()).record, ActionState.ACCEPTED, NOW, job=told))
         self.assertFalse(self.slots(action())[0].job.shared)
 
+    def test_an_ingest_finish_keeps_a_shared_accepted_job(self) -> None:
+        job = AcceptedJob("job-1", Payload.of(None))
+        first = self.claim(action()).record
+        second = self.claim(action("order-2")).record
+        self.assertTrue(self.store.finish(first, ActionState.ACCEPTED, NOW, job=job))
+        self.assertTrue(self.store.finish(second, ActionState.ACCEPTED, NOW, job=job))
+        accepted = self.slots(action())[0]
+        self.assertTrue(accepted.job.shared)
+
+        ended = AcceptedJob("job-2", Payload.of(None))
+        self.assertTrue(
+            self.store.finish(
+                accepted,
+                ActionState.DONE,
+                NOW,
+                effect_id="refund-1",
+                result=Payload.of({"ok": True}),
+                confirmed_by=ConfirmedBy.RESPONSE,
+                job=ended,
+            )
+        )
+        stored = self.slots(action())[0]
+        self.assertEqual((stored.job.job_id, stored.job.shared), ("job-1", True))
+        self.assertEqual((stored.effect_id, stored.result), ("refund-1", Payload.of({"ok": True})))
+
     def test_a_record_that_cannot_be_read_stops_the_store(self) -> None:
         self.claim(action())
         with psycopg.connect(self.admin_url) as connection:

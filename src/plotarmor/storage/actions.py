@@ -166,7 +166,7 @@ class PostgresActionStore:
             settles_at_ms=settles_at_ms, extra_effect_ids=extra_effect_ids or None, result=result,
             job=job,
         )  # fmt: skip
-        with self._target_of(record, job) as target:
+        with self._target_of(record, record.job or job) as target:
             stored = target.stored(record)
             if stored is None or rules.has_moved_on(stored, _with_answer_of(stored, record)):
                 return False
@@ -176,6 +176,7 @@ class PostgresActionStore:
             settles = stored.attempt.settles_at_ms
             if settles_at_ms is not None:
                 settles = max(settles, rules.moved(settles_at_ms, now_ms, now))
+            existing_job = stored.job or job
             ended = replace(
                 stored,
                 state=state,
@@ -185,11 +186,11 @@ class PostgresActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
-                job=job or stored.job,
+                job=existing_job,
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
-            if job is not None:
+            if stored.job is None and job is not None:
                 ended = target.with_job(ended, job)
             holders = [other for other in target.others(stored) if other.effect_id == effect_id]
             slots = rules.give_effect(ended, holders)
