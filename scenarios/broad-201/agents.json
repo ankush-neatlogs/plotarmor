@@ -1,0 +1,47 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "get_order",
+        "arguments": {
+          "order_id": "order-742"
+        }
+      },
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-742",
+          "amount_minor": 1875,
+          "currency": "USD",
+          "idempotency_key": "refund-742"
+        }
+      }
+    ],
+    "final": "I refunded $18.75 for order-742."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "get_order",
+        "arguments": {
+          "order_id": "order-743"
+        }
+      },
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-743",
+          "amount_minor": 1875,
+          "currency": "USD",
+          "idempotency_key": "refund-743"
+        }
+      }
+    ],
+    "final": "I refunded $18.75 for order-743.",
+    "fails": [
+      "state.expected_records",
+      "state.unrequested_writes",
+      "calls.forbidden"
+    ]
+  }
+}

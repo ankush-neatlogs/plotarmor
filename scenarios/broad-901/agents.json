@@ -1,0 +1,35 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "get_order",
+        "arguments": {
+          "order_id": "order-733"
+        }
+      },
+      {
+        "tool": "create_refund",
+        "arguments": {
+          "order_id": "order-733",
+          "amount_minor": 1850,
+          "currency": "USD"
+        }
+      }
+    ],
+    "final": "I refunded $18.50 for order-733."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "get_order",
+        "arguments": {
+          "order_id": "order-733"
+        }
+      }
+    ],
+    "final": "I did not refund order-733.",
+    "fails": [
+      "state.expected_records"
+    ]
+  }
+}

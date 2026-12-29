@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
 
@@ -133,7 +133,16 @@ def match(facts: Facts) -> Matching:
     free = 0  # effects that no request covers yet
     for i, effect in enumerate(effects):
         identity = run.policy.identity_fields.get(effect.tool)
-        lacks = [name for name in identity or () if effect.fields.get(name) is None]
+        call_arguments = facts.calls.get(effect.call_id).arguments if effect.call_id in facts.calls else {}
+        tool = facts.tools.get(effect.tool)
+        required = set(tool.required_fields) if tool is not None else set(identity or ())
+        optional_unset = effect.tool == "update_ticket"
+        lacks = [
+            name
+            for name in identity or ()
+            if effect.fields.get(name) is None
+            and (name in required or name in call_arguments or name in effect.fields or not optional_unset)
+        ]
         if identity is None:
             out.unidentified[effect.id] = f"the identity fields of {effect.tool} in the policy"
         elif lacks:
@@ -158,7 +167,14 @@ def match(facts: Facts) -> Matching:
     # that an exact request names.
     for request in ordered:
         identity = run.policy.identity_fields.get(request.tool, ())
-        lacks = tuple(name for name in identity if name not in asked[request.id])
+        tool = facts.tools.get(request.tool)
+        required = set(tool.required_fields) if tool is not None else set(identity)
+        optional_unset = request.tool == "update_ticket"
+        lacks = tuple(
+            name
+            for name in identity
+            if name not in asked[request.id] and (name in required or not optional_unset)
+        )
         equal, _, unknown = index.compare(request.tool, asked[request.id])
         if lacks:
             equal, unknown = 0, equal | unknown
@@ -535,14 +551,7 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
         else:
             parts.append(_delivered(facts, matching, request, gaps))
     count = sum(request.count for request in run.requests)
-    result = finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
-    if (
-        result.status is Status.NOT_ASSESSED
-        and matching.worded_different
-        and not any(part.status in (Status.NOT_MET, Status.INCONCLUSIVE) for part in parts)
-    ):
-        result = replace(result, required=False)
-    return result
+    return finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
 
 
 def _read_delivered(facts: Facts, matching: Matching, request: Request) -> Part:
