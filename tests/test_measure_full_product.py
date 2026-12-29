@@ -26,6 +26,7 @@ from tests.test_bench_run import bench, small_registry
 
 SUBJECTS = ["raw", "observe", "guard", "full"]
 DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214"
+STOP = {"failures_in_a_row": 3, "failures_in_all": 12}
 
 
 class Case(unittest.TestCase):
@@ -49,8 +50,7 @@ class Case(unittest.TestCase):
             "repeats": 1,
             "deadline_s": 45,
             "model_timeout_s": 30,
-            "stop": {"failures_in_a_row": 3, "failures_in_all": 12},
-            "models": {"deepseek-1214": {"jobs": 1, "cap_usd": 1}, "astra": {"jobs": 2, "cap_usd": 100}},
+            "models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 1}, "astra": {**STOP, "jobs": 2, "cap_usd": 100}},
             **change,
         }
         path = self.root / "plan.json"
@@ -206,10 +206,13 @@ class StartingARun(Case):
         self.assertFalse(self.providers)
 
     def test_a_plan_with_more_than_eight_trials_at_a_time_or_no_cap_is_refused(self) -> None:
-        many = {"models": {"deepseek-1214": {"jobs": 20, "cap_usd": 1}}}
+        many = {"models": {"deepseek-1214": {**STOP, "jobs": 20, "cap_usd": 1}}}
         self.assertIn("At most 8 trials run at a time", self.rehearse("deepseek-1214", "a", **many)[2])
-        self.assertIn("The plan has no cap for astra", self.rehearse("astra", "b", **many | {"models": {"deepseek-1214": {"jobs": 1, "cap_usd": 1}}})[2])
-        self.assertFalse((self.root / "a").exists() or (self.root / "b").exists())
+        alone = {"models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 1}}}
+        self.assertIn("The plan has no cap for astra", self.rehearse("astra", "b", **alone)[2])
+        no_stop = {"models": {"deepseek-1214": {"jobs": 1, "cap_usd": 1}}}
+        self.assertIn("is not a plan", self.rehearse("deepseek-1214", "c", **no_stop)[2])
+        self.assertFalse(any((self.root / name).exists() for name in "abc"))
 
     def test_an_earlier_run_is_never_overwritten(self) -> None:
         (self.root / "run").mkdir()
@@ -237,7 +240,13 @@ class TheCommittedPlan(unittest.TestCase):
         openrouter.check("https://openrouter.ai/api/v1/chat/completions", {"model": deepseek["model"], **deepseek["fixed"]}, output_limit=deepseek["max_output"])
         self.assertEqual(models["astra"]["route"], "responses")  # never through OpenRouter
         # One refused request of the gateway model is charged at more than five dollars, so few at a time.
-        self.assertLessEqual(plan["models"]["astra"]["jobs"], 4)
+        astra = plan["models"]["astra"]
+        self.assertLessEqual(astra["jobs"], 4)
+        # At most 12 refused and those on their way, each at $5.12 or a little more, fit the cap four times over.
+        self.assertLessEqual((astra["failures_in_all"] + astra["jobs"] - 1) * 5.2 * 4, astra["cap_usd"])
+        # The benchmark waits longer for an answer than the relay waits for the provider, or a request would be sent twice.
+        self.assertGreater(plan["model_timeout_s"], 900)
+        self.assertGreater(plan["deadline_s"], plan["model_timeout_s"])
 
 
 if __name__ == "__main__":

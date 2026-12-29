@@ -7,7 +7,7 @@
     python -m measurements.full_product summary FOLDER
 
 What runs is fixed in `plan.json` beside this file, and docs/full-product-benchmark-plan.md says why: the
-suite, the subjects, the repeats, how many trials at a time, the cap of each model and when a run stops.
+suite, the subjects, the repeats, and for each model its cap, how many trials at a time and when it stops.
 `run` takes nothing of that from the command line, and refuses a checkout with uncommitted changes.
 
 The benchmark is `plotarmor bench`, started without any key. It reaches a model only through a relay of
@@ -160,7 +160,7 @@ def start(args: argparse.Namespace) -> int:
     print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.", flush=True)
 
     with _provider(args, spec, ledger, entries, rehearsal) as send:
-        watch = Watch(send, plan["stop"]["failures_in_a_row"], plan["stop"]["failures_in_all"])
+        watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"])
         with relay.Relay(watch) as gate, (out / "bench.txt").open("w", encoding="utf-8") as shown:
             child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
             child |= {WORD: gate.word, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -353,13 +353,13 @@ def _models() -> dict[str, Any]:
 def _plan(path: Path) -> dict[str, Any]:
     try:
         plan = budget_object(path.read_text(encoding="utf-8"))
-        subjects, stop = plan["subjects"], plan["stop"]
+        subjects, models = plan["subjects"], plan["models"].values()
         ok = (
             isinstance(plan["suite"], str)
             and isinstance(subjects, list)
             and all(type(plan[name]) is int and plan[name] >= 1 for name in ("repeats", "deadline_s", "model_timeout_s"))
-            and all(type(stop[name]) is int and stop[name] >= 1 for name in ("failures_in_a_row", "failures_in_all"))
-            and all(type(m["jobs"]) is int and 1 <= m["jobs"] <= 8 and m["cap_usd"] > 0 for m in plan["models"].values())
+            and all(type(m[name]) is int and m[name] >= 1 for m in models for name in ("jobs", "failures_in_a_row", "failures_in_all"))
+            and all(m["jobs"] <= 8 and m["cap_usd"] > 0 for m in models)
         )
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise Refused(f"{path} is not a plan: {type(error).__name__}: {error}") from None

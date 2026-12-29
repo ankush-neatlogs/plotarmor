@@ -3,11 +3,10 @@
   "suite": "first",
   "subjects": ["raw", "observe", "guard", "full"],
   "repeats": 4,
-  "deadline_s": 600,
+  "deadline_s": 1800,
   "model_timeout_s": 960,
-  "stop": {"failures_in_a_row": 3, "failures_in_all": 12},
   "models": {
-    "deepseek-1214": {"jobs": 8, "cap_usd": 10},
-    "astra": {"jobs": 4, "cap_usd": 400}
+    "deepseek-1214": {"jobs": 8, "cap_usd": 10, "failures_in_a_row": 5, "failures_in_all": 100},
+    "astra": {"jobs": 4, "cap_usd": 400, "failures_in_a_row": 3, "failures_in_all": 12}
   }
 }
