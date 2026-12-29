@@ -586,7 +586,7 @@ class ReportTest(unittest.TestCase):
                 "plotarmor": {
                     "commit": "c" * 40,
                     "declarations": "2",
-                    "declarations_sha256": "103784cae33298e7d67a01714e146e83f695c1b4482ec4feb71bdfb6841934cc",
+                    "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d",
                     "trees": about["trees"],
                 },
             }) + "\n")
