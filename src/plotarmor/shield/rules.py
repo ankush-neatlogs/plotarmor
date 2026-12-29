@@ -507,11 +507,9 @@ class Ending:
     job: AcceptedJob | None = None
 
 
-def after_answer(tool: ToolDef, result: Any, identity: Mapping[str, Any] | None = None) -> Ending:
+def after_answer(tool: ToolDef, result: Any) -> Ending:
     """Only an answer that looks like the tool's own proves the write. One of a tool with a job proves no
     more than that the job has started."""
-    if identity is not None and not _answer_identity_matches(tool, result, identity):
-        return Ending(ActionState.UNCERTAIN)
     if tool.job is not None:
         job_id = _effect_id(result, tool.job.id_field)
         if job_id is None or not _fits(tool, result):
@@ -535,6 +533,11 @@ def _answer_identity_matches(tool: ToolDef, result: Any, identity: Mapping[str, 
         except (ContractError, KeyError):
             return False
     return True
+
+def after_answer_for_action(tool: ToolDef, result: Any, identity: Mapping[str, Any]) -> Ending:
+    if not _answer_identity_matches(tool, result, identity):
+        return Ending(ActionState.UNCERTAIN)
+    return after_answer(tool, result)
 
 def after_error(tool: ToolDef, error: BaseException) -> Ending:
     no_effect = tool.errors.get(error_code(error)) is ErrorMeaning.NO_EFFECT

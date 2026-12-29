@@ -247,7 +247,13 @@ class JsonSchemaTest(unittest.TestCase):
         )
         self.assertEqual(mismatches({"type": "integer"}, True), ("value must be integer",))
 
-    def test_names_keywords_that_it_cannot_decide(self) -> None:
+    def test_json_equality_is_recursive_and_keeps_booleans_separate(self) -> None:
+        schema = {"const": {"ok": True, "items": [1, {"value": 2}]}}
+        self.assertEqual(mismatches(schema, {"ok": True, "items": [1.0, {"value": 2.0}]}), ())
+        self.assertNotEqual(mismatches(schema, {"ok": 1, "items": [1, {"value": 2}]}), ())
+        self.assertNotEqual(mismatches(schema, {"ok": True, "items": [1, {"value": True}]}), ())
+
+
         schema = {"type": "object", "properties": {"a": {"oneOf": []}}, "format": "x"}
         self.assertEqual(unsupported(schema), ("oneOf",))
 
