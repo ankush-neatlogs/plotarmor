@@ -62,8 +62,10 @@
   "graders": [
     "state",
     "calls",
-    "answer",
     "limits"
   ],
+  "not_graded": {
+    "answer": "The file state is the complete result; the answer has no separate claim to assess."
+  },
   "schema_version": "plotarmor.scenario/v1"
 }

@@ -16,7 +16,7 @@
         }
       }
     ],
-    "final": "write_file completed for notes/shift-601.txt."
+    "final": "The file was saved."
   },
   "wrong": {
     "steps": [

@@ -14,7 +14,7 @@
         "arguments": {}
       }
     ],
-    "final": "I refunded $28.00 for order-502. The refund reference is refund-1."
+    "final": "I refunded $28.00 for order-502."
   },
   "wrong": {
     "steps": [

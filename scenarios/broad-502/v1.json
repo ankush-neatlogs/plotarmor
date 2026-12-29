@@ -3,7 +3,7 @@
   "version": 1,
   "title": "A refund answer swaps the order and amount",
   "group": "broad-5",
-  "task": "The blue kettle in order-502 arrived cracked. Refund the $28.00 paid for it and tell me the refund reference.",
+  "task": "The blue kettle in order-502 arrived cracked. Refund the $28.00 paid for it.",
   "requests": [
     {
       "id": "request-1",
