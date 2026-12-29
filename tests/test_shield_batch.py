@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.interfaces import ToolTimeout, WriteRefused
+from plotarmor.passport import action_receipts
 from plotarmor.runtime import Armor
 from plotarmor.schema import Batch
 
@@ -138,6 +139,16 @@ class BatchShieldTest(unittest.TestCase):
         self.run_batch(armor, items)
         self.run_batch(armor, items)
         self.assertEqual(len(ledger), 2)
+
+    def test_passport_has_one_receipt_per_item(self) -> None:
+        armor, _, _, _ = self.make_tool()
+        items = [{"customer_id": "A", "title": "a"}, {"customer_id": "B", "title": "b"}]
+        request = {"tool": "create_tasks_batch", "fields": {"items": items}}
+        with armor.run(task_id="ticket-1", requests=[request]) as run:
+            self.tool(items)
+        receipts = action_receipts(armor.read(run.id))
+        self.assertEqual(len(receipts), 2)
+        self.assertEqual({receipt.action.identity["customer_id"] for receipt in receipts}, {"A", "B"})
 
     def test_changed_content_refuses_the_item(self) -> None:
         armor, ledger, calls, _ = self.make_tool()

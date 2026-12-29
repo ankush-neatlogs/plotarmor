@@ -86,6 +86,15 @@ class ExternalAction(Record):
         return cls._of_values(context, tool, arguments, tool.item_identity_fields, tool.item_content_fields)
 
     @classmethod
+    def items_of(cls, context: RunContext, tool: ToolDef, arguments: Mapping[str, Any]) -> tuple[ExternalAction, ...]:
+        if tool.batch is None:
+            return (cls.of(context, tool, dict(arguments)),)
+        items = arguments.get(tool.batch.items_field)
+        if not isinstance(items, list) or any(not isinstance(item, Mapping) for item in items):
+            raise NoIdentity(f"the call to {tool.name} has no list of item objects")
+        return tuple(cls.item_of(context, tool, item, items) for item in items)
+
+    @classmethod
     def item_of(
         cls,
         context: RunContext,

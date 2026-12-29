@@ -68,8 +68,18 @@ class MetricsTest(unittest.TestCase):
         metrics = shield_metrics(run("org-1", "run-1", call("1"), decided("1", Decision.RUN), again))
         self.assertEqual([count.count for count in metrics.decisions], [1])
 
+    def test_batch_items_count_as_separate_decisions(self) -> None:
+        one = decided("1", Decision.RUN)
+        two = replace(one, action_key="b" * 64, slot=1)
+        metrics = shield_metrics(run("org-1", "run-1", call("1"), one, two))
+        self.assertEqual(sum(item.count for item in metrics.decisions), 2)
+
     def test_says_when_the_record_is_incomplete(self) -> None:
         events = run("org-1", "run-1", decided("1", Decision.RUN), lost=1)
+        metrics = shield_metrics([*events, *run("org-1", "run-2", ended=False)])
+        self.assertEqual((metrics.runs, metrics.open_runs, metrics.lost_events), (2, 1, 1))
+        self.assertIsNone(metrics.decisions[0].tool)  # its tool_call was lost, and it still counts
+
         metrics = shield_metrics([*events, *run("org-1", "run-2", ended=False)])
         self.assertEqual((metrics.runs, metrics.open_runs, metrics.lost_events), (2, 1, 1))
         self.assertIsNone(metrics.decisions[0].tool)  # its tool_call was lost, and it still counts

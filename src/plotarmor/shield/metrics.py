@@ -37,7 +37,7 @@ def shield_metrics(events: Iterable[Event]) -> ShieldMetrics:
     """The events of any number of runs, each run in its own order. A call counts once: a claim that is
     made again gives it a second decision, and the last one is what happened."""
     tools: dict[tuple[str, str, str, str], str] = {}
-    last: dict[tuple[str, str, str, str], ShieldDecision] = {}
+    last: dict[tuple[str, str, str, str, str | None, int | None], ShieldDecision] = {}
     lost: dict[tuple[str, str, str], int | None] = {}
     for event in events:
         run, body = (event.org_id, event.project_id, event.run_id), event.body
@@ -45,11 +45,11 @@ def shield_metrics(events: Iterable[Event]) -> ShieldMetrics:
         if isinstance(body, ToolCall):
             tools[(*run, body.call_id)] = body.tool
         elif isinstance(body, ShieldDecision):
-            last[(*run, body.call_id)] = body
+            last[(*run, body.call_id, body.action_key, body.slot)] = body
         elif isinstance(body, RunEnded):
             lost[run] = body.lost_events
     counts = Counter(
-        (call[0], call[1], tools.get(call), decision.decision, decision.enforced)
+        (call[0], call[1], tools.get(call[:4]), decision.decision, decision.enforced)
         for call, decision in last.items()
     )
     return ShieldMetrics(

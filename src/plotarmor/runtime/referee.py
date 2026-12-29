@@ -68,7 +68,7 @@ def to_run(
     _add_retries(calls, made)
     cut = {call["tool"] for call in made if _not_stored(calls, call["id"], effects) is not None}
     tools = [_tool(tool) for tool in calls.tools.values() if tool.name not in cut]
-    protected = [tool for tool in calls.tools.values() if tool.identity_fields]
+    protected = [tool for tool in calls.tools.values() if tool.item_identity_fields]
     return Run.from_dict(
         {
             "schema_version": RUN_SCHEMA,
@@ -78,7 +78,7 @@ def to_run(
             "scope": {"org_id": context.org_id, "project_id": context.project_id},
             "agent": {"name": context.agent.name, "version": context.agent.version},
             "policy": {
-                "identity_fields": {t.name: [*t.identity_fields, *t.content_fields] for t in protected},
+                "identity_fields": {t.name: [*t.item_identity_fields, *t.item_content_fields] for t in protected},
                 "declared_claim_types": list(claim_types),
                 "max_cost_per_success_microusd": max_cost_per_success_microusd,
             },

@@ -92,7 +92,8 @@ class Calls:
         for request in self.context.requests or ():
             if request.tool in self.tools:
                 try:
-                    keys.add(ExternalAction.of(self.context, self.tools[request.tool], request.fields).key)
+                    for action in ExternalAction.items_of(self.context, self.tools[request.tool], request.fields):
+                        keys.add(action.key)
                 except NoIdentity:
                     continue
         return frozenset(keys)
@@ -193,13 +194,14 @@ class Calls:
         arguments = call.arguments.value
         if tool is None or not isinstance(arguments, dict):
             return None
-        needed = {*tool.identity_fields, *tool.content_fields}
+        needed = {*tool.item_identity_fields, *tool.item_content_fields}
         if not all(call.arguments.has(name) for name in needed):
             return None
         try:
-            return ExternalAction.of(context, tool, arguments)
+            actions = ExternalAction.items_of(context, tool, arguments)
         except NoIdentity:
             return None
+        return actions[0] if actions else None
 
 
 def _definitions(events: Iterable[Event]) -> dict[str, ToolDef]:

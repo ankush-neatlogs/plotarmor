@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 
 from plotarmor.contract import Effect
 from plotarmor.schema import (
@@ -16,6 +17,7 @@ from plotarmor.schema import (
     EvidenceRef,
     ExternalAction,
     NoIdentity,
+    Payload,
     PayloadState,
     RecordType,
     ResultStatus,
@@ -42,7 +44,7 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
     tools: dict[str, ToolDef] = {tool.name: tool for tool in events[0].body.tools}
     calls: dict[str, ToolCall] = {}
     results: dict[str, tuple[Event, ToolResult]] = {}
-    effects: dict[str, tuple[Event, int, Effect]] = {}  # by the call that made it
+    effects: dict[str, list[tuple[Event, int, Effect]]] = {}  # by the call that made it
     slots: dict[tuple[str, int], list[tuple[Event, ShieldDecision]]] = {}
     for event in events:
         body = event.body
@@ -53,7 +55,9 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
         elif isinstance(body, ToolResult):
             results[body.call_id] = (event, body)
         elif isinstance(body, EffectsRead):
-            effects |= {e.call_id: (event, i, e) for i, e in enumerate(body.effects) if e.call_id is not None}
+            for i, effect in enumerate(body.effects):
+                if effect.call_id is not None:
+                    effects.setdefault(effect.call_id, []).append((event, i, effect))
         elif isinstance(body, ShieldDecision) and body.action_key is not None and body.slot is not None:
             slots.setdefault((body.action_key, body.slot), []).append((event, body))
 
@@ -68,16 +72,19 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
         if not isinstance(arguments, dict):
             continue
         try:
-            action = ExternalAction.of(context, tools[call.tool], arguments)
-        except NoIdentity:
+            action = next(
+                item for item in ExternalAction.items_of(context, tools[call.tool], arguments) if item.key == key
+            )
+        except (NoIdentity, StopIteration):
             continue  # the identity was redacted, so nothing can be said about it
         stopped = tuple(b.call_id for _, b in decisions if b.enforced and b.decision in _STOPPED)
         state, effect_id, confirmed = ActionState.UNCERTAIN, None, None
         refs = [_cite(event, "body") for event, _ in decisions]
         for call_id in ran:
-            if call_id in effects:
-                event, i, effect = effects[call_id]
-                state, effect_id, confirmed = ActionState.DONE, effect.id, ConfirmedBy.READ_BACK
+            effect = _effect_for(action, effects.get(call_id, ()))
+            if effect is not None:
+                event, i, found_effect = effect
+                state, effect_id, confirmed = ActionState.DONE, found_effect.id, ConfirmedBy.READ_BACK
                 refs.append(_cite(event, f"body.effects.{i}"))
             elif state is not ActionState.DONE and (found := results.get(call_id)) is not None:
                 if _says_so(action, tools[call.tool], found[1]):
@@ -92,9 +99,35 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
     return tuple(out)
 
 
+def _effect_for(
+    action: ExternalAction, effects: Iterable[tuple[Event, int, Effect]]
+) -> tuple[Event, int, Effect] | None:
+    for event, index, effect in effects:
+        if all(name in effect.fields and action.fits_answer(effect.fields) for name in action.identity):
+            return event, index, effect
+    return None
+
+
+def _item_result(action: ExternalAction, tool: ToolDef, result: ToolResult) -> ToolResult:
+    if tool.batch is None or result.result is None or not isinstance(result.result.value, dict):
+        return result
+    items = result.result.value.get(tool.batch.results_field)
+    if not isinstance(items, list):
+        return result
+    found = next(
+        (
+            item
+            for item in items
+            if isinstance(item, dict)
+            and all(name in item and action.fits_answer({name: item[name]}) for name in action.identity)
+        ),
+        None,
+    )
+    return result if found is None else replace(result, result=Payload.of(found, tool.redact))
 def _says_so(action: ExternalAction, tool: ToolDef, result: ToolResult) -> bool:
     """As the Shield sees it: an answer about another thing proves no write, nor does one without the id that
     the tool promises, or one that only accepts a job. What was not recorded may name another thing."""
+    result = _item_result(action, tool, result)
     if tool.job is not None or result.status is not ResultStatus.OK:
         return False
     schema, answer = tool.output_schema, result.result

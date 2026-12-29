@@ -174,7 +174,7 @@ def _gaps(tool: Tool) -> str:
             ("output_schema", definition.output_schema is None),
             ("timeout_ms", definition.timeout_ms is None),
             ("idempotency", definition.writes and definition.idempotency == "unknown"),
-            ("identity_fields", definition.writes and not definition.identity_fields),
+            ("identity_fields", definition.writes and not definition.item_identity_fields),
             ("read_back", definition.writes and definition.read_back is None),
         )
         if missing
