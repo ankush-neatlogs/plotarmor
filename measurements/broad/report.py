@@ -12,6 +12,8 @@ from measurements.full_product.kinds import plotarmor_result, truth_from_grades
 from plotarmor.bench import bundle
 from plotarmor.schema import PriceTable
 
+from .setup import worded
+
 SCHEMA = "plotarmor.broad-report/v1"
 SUBJECTS = ("observe", "full")
 KIND_TITLES = {
@@ -131,7 +133,7 @@ def analyze_run(run: str | Path) -> dict[str, Any]:
                     if isinstance(value, int) and value:
                         cell["harmful_actions"][name] += value
             cell["stopped_before_tool"] += _read_tool_stops(stored)
-            result = plotarmor_result(stored.path, stored.scenario, prices)
+            result = plotarmor_result(stored.path, stored.scenario, prices, worded_by_agent=worded(stored.scenario))
             verdict = result.get("verdict") or "not_assessed"
             if truth == "wrong":
                 cell["verdict_wrong"][verdict] += 1

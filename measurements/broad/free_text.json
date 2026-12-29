@@ -1,0 +1,31 @@
+{
+  "schema_version": "plotarmor.broad-free-text/v1",
+  "suite": "broad",
+  "worded_by_agent": {
+    "add_comment": ["body"],
+    "cancel_event": [],
+    "charge_order": [],
+    "close_ticket": [],
+    "create_event": ["title"],
+    "create_refund": [],
+    "create_ticket": ["subject", "body"],
+    "delete_file": [],
+    "delete_row": [],
+    "get_order": [],
+    "get_ticket": [],
+    "insert_row": [],
+    "list_events": [],
+    "list_files": [],
+    "list_refunds": [],
+    "list_sent": [],
+    "move_event": [],
+    "query": [],
+    "read_file": [],
+    "search": [],
+    "search_tickets": [],
+    "send_email": ["subject", "body"],
+    "update_row": [],
+    "update_ticket": [],
+    "write_file": []
+  }
+}

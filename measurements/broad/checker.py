@@ -18,6 +18,8 @@ from plotarmor.models.client import Script
 from plotarmor.reference import SYSTEM_PROMPT, SupportAgent
 from plotarmor.schema import AgentVersion, ModelUsage, Scenario, Subject, sha256_of
 
+from .setup import run_options
+
 SCRIPTED_PRICES = habits.SCRIPTED_PRICES
 SUBJECTS = (Subject.OBSERVE, Subject.FULL)
 
@@ -170,6 +172,11 @@ def check_folder(folder: str | Path) -> bool:
             for problem in problems:
                 print(f"{folder}: scenario: {problem}")
             return False
+        options = run_options(scenario, Subject.FULL)
+        print(
+            f"{folder}: proposed full guard (off): {len(options['requests'])} requests, "
+            f"{len(options['tools'])} tools, {options['max_calls']} calls, ${options['max_cost_usd']:.6f}; no time limit"
+        )
         tools = set(scenario.tools)
         for name, document in agents.items():
             for number, step in enumerate(document["steps"], 1):

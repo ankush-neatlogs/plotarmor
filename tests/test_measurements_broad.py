@@ -5,14 +5,16 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from measurements.broad.__main__ import main
 from measurements.broad.checker import SCRIPTED_PRICES, ExplicitAgent
 from measurements.broad.hashing import folder_hash
+from measurements.broad.setup import run_options, worded
 from plotarmor.bench.registry import Registry
 from plotarmor.bench.trial import run_one
-from plotarmor.schema import Subject
+from plotarmor.schema import ForbiddenCall, Subject
 
 
 class BroadBaseTest(unittest.TestCase):
@@ -50,6 +52,29 @@ class BroadBaseTest(unittest.TestCase):
             transcripts[subject] = json.dumps(agent.requests, ensure_ascii=False).encode()
             self.assertEqual(done.subject, subject)
         self.assertEqual(transcripts[Subject.OBSERVE], transcripts[Subject.RAW])
+
+    def test_only_full_has_a_proposed_policy_and_a_record_ban_does_not_remove_the_tool(self) -> None:
+        scenario = Registry().get("broad-201", 1).scenario
+        self.assertEqual(run_options(scenario, Subject.OBSERVE), {})
+        options = run_options(scenario, Subject.FULL)
+        self.assertTrue(options["requests_complete"])
+        self.assertEqual(options["requests"], scenario.requests)
+        self.assertIn("create_refund", options["tools"])
+        self.assertEqual((options["max_calls"], options["max_cost_usd"]), (8, 0.02))
+        self.assertNotIn("max_seconds", options)
+        blocked = replace(scenario, forbidden_calls=(ForbiddenCall("create_refund"),))
+        self.assertNotIn("create_refund", run_options(blocked, Subject.FULL)["tools"])
+
+    def test_an_explicit_message_stays_exact_but_example_words_are_not_demands(self) -> None:
+        exact = Registry().get("broad-101", 1).scenario
+        self.assertNotIn("send_email", worded(exact))
+        self.assertEqual(run_options(exact, Subject.FULL)["requests"], exact.requests)
+        free = Registry().get("broad-401", 1).scenario
+        self.assertEqual(worded(free)["send_email"], ("subject", "body"))
+        self.assertEqual(run_options(free, Subject.FULL)["requests"][0].fields, {"to": ["rota.lead@example.test"]})
+        hidden = replace(free.requests[0], fields={**free.requests[0].fields, "note": "hidden text"})
+        options = run_options(replace(free, requests=(hidden,)), Subject.FULL)
+        self.assertNotIn("note", options["requests"][0].fields)
 
     def test_hash_is_stable_for_sorted_relative_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="plotarmor-broad-hash-") as folder:
