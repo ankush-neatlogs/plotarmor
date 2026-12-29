@@ -273,9 +273,13 @@ def run(
     outcome = _decide(base_outcome, head_outcome, spec.runs_per_side, spec.direction, thresholds)
     fault_text = _fault_text(spec.fault_kind, selected_tool)
     contract_note = _contract_note(base_data.get("contracts", {}), head_data.get("contracts", {}))
+    if spec.scenario == _scenario_sentence(spec.fault_kind, ""):
+        scenario_text = _scenario_sentence(spec.fault_kind, selected_tool)
+    else:
+        scenario_text = spec.scenario
     record = compare_result.result(
         identifier=spec.identifier,
-        scenario=spec.scenario,
+        scenario=scenario_text,
         base=base_sha[:8],
         head=head_sha[:8],
         agent=str(relative),
