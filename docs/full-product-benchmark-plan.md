@@ -18,8 +18,11 @@ git add scenarios/freeze.json
 git commit -m "BENCH-034: freeze the suite first for the full-product run"
 PIN=$(git rev-parse HEAD)                 # the commit WITH the freeze is the one that runs
 
-# 2. PIN: only `commit` changes in plan.json. This commit is a later one than the pinned code.
+# 2. PIN: only `commit` and `shield_tree` change in plan.json. This commit is a later one than the pinned code,
+#    because a commit cannot name itself.
 sed -i '' "s/\"commit\": null/\"commit\": \"$PIN\"/" measurements/full_product/plan.json
+sed -i '' "s/\"shield_tree\": null/\"shield_tree\": \"$(git rev-parse "${PIN}:src/plotarmor/shield")\"/" measurements/full_product/plan.json
+PLAN=$PWD/measurements/full_product/plan.json     # the plan with the pin
 git commit -am "BENCH-034: pin the full-product run at $PIN"
 git push
 
@@ -30,11 +33,11 @@ git worktree add --detach $HOME/.t3/scratch/pa-full-product $PIN && cd $HOME/.t3
 uv venv --python 3.13 .venv && uv pip install -e '.[sign]'
 
 .venv/bin/python -m measurements.full_product rehearse --model deepseek-1214 --out $RUNS/rehearsal-deepseek    # exit code 0, 600 trials
-OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model deepseek-1214 --commit $PIN \
+OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model deepseek-1214 --commit $PIN --plan $PLAN \
     --ledger $RUNS/ledgers/deepseek-1214.jsonl --out $RUNS/deepseek-1214
 
 .venv/bin/python -m measurements.full_product rehearse --model haiku --out $RUNS/rehearsal-haiku    # exit code 0, 600 trials
-OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model haiku --commit $PIN \
+OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model haiku --commit $PIN --plan $PLAN \
     --ledger $RUNS/ledgers/haiku.jsonl --out $RUNS/haiku
 
 # 4. RESULT, from the checkout of main, whose plan has the pin
@@ -47,7 +50,7 @@ OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model
 - **If a run stops** (exit code 3) because the gateway refused requests, and the gateway is well again: the same `run` command with `--continue` goes on in the same folder, on the same ledger and the same commit. Only what did not end is run. The refusals of all parts count toward the stop.
 - **If a run was stopped for good in a later repeat:** `summary $RUNS/deepseek-1214 --first-repeats N` or `summary $RUNS/haiku --first-repeats N` counts its first N repeats, if they are complete. The benchmark runs one repeat of every scenario before the next, so a stop leaves whole repeats and whole pairs.
 - Ctrl-C and SIGTERM end the benchmark and everything that it started. Until all trials are there, the command says `NOT COMPLETE, and no result` once a minute.
-- `run` takes the suite, the subjects, the repeats, the cap and the stop rules from `plan.json` and from nowhere else. It refuses, before anything is sent: an open, short or other commit, a checkout with changes, a missing or mismatched Shield-tree hash, PlotArmor from another checkout, a suite that is not frozen, a tool that has only its name as its description, a model that is not on the list of `measurements/openrouter.py`, a ledger of another budget, a folder that is not empty, an unhealthy provider, and another run that holds the machine-wide provider lock. The paid start also refuses when all ledgers already reach the model limit.
+- `run` takes the suite, the subjects, the repeats, the cap and the stop rules from `plan.json` and from nowhere else. `--plan` names the one of `main`, which has the pin; if it differs from the plan of the pinned checkout in anything but the pin, nothing starts. It refuses, before anything is sent: an open, short or other commit, a checkout with changes, a missing or mismatched Shield-tree hash, PlotArmor from another checkout, a suite that is not frozen, a tool that has only its name as its description, a model that is not on the list of `measurements/openrouter.py`, a ledger of another budget, a folder that is not empty, an unhealthy provider, and another run that holds the machine-wide provider lock. The paid start also refuses when all ledgers already reach the model limit.
 - The plan has a commit and a `shield_tree` hash before any paid run. The paid command refuses an open plan, so a paid run cannot later become NOT A RESULT HERE. The lock is machine-wide and does not use a caller-selected `--ext` folder.
 
 ### How long, and when to start
@@ -93,13 +96,17 @@ What the Shield alone would do on them is shown by `python -m measurements.full_
 
 ## Failure kinds and the result table
 
-The fixed scenario map is [`measurements/full_product/kinds.json`](../measurements/full_product/kinds.json). Its canonical SHA-256 is `ed5f5d74aaabba425282771d98ee47f27cbab6a1c9bdcf3badc5eff069b1c45e`. Every scenario of suite `first` appears exactly once. A kind with no scenario says **not tested here**.
+The fixed scenario map is [`measurements/full_product/kinds.json`](../measurements/full_product/kinds.json). Its canonical SHA-256 is `a2146057f702b642db263d7b9bb9ca192d377a4c2756b5a37dd51e35c65df1be`. Every scenario of suite `first` appears exactly once. A kind with no scenario says **not tested here**.
 
-The table is built from each finished bundle, one bundle at a time. The independent grader is truth. A trial is **wrong** only when its `state`, `calls` or `answer` grader fails. The row also lists the failed grader rules. A trial that the grader cannot assess, that the benchmark or provider broke, or that ToolCert did not admit is **not assessed** and counts for nobody. A failure of `limits` alone is not wrong here: it is done but for the limits.
+The table is built from each finished bundle, one bundle at a time. The independent grader is truth. A trial is **wrong** only when its `state`, `calls` or `answer` grader fails. The row also lists the failed grader rules. A failure counts before missing evidence, as in the benchmark itself, and a trial without any of the three graders is not right. A trial that the grader cannot assess, that the benchmark or provider broke, or that ToolCert did not admit is **not assessed** and counts for nobody. A failure of `limits` alone is not wrong here: it is done but for the limits.
 
 For `observe`, the agent acts as on `raw` and PlotArmor only records. For `full`, the table shows what remains after protection. `raw` has no PlotArmor record. The product result is recomputed from stored events through the same `to_run` and referee path that `armor.check` uses, with the scenario requests, required claim types and cost limit. The benchmark supplies no custom `says` mapping, so the default claim rules apply.
 
-On a wrong trial, a required check with `not_met` is **caught**. If no required check is `not_met`, but one is `not_assessed` or `inconclusive`, it is **not proven**. Otherwise it is **missed**. On a right trial, required `not_met` is a **false alarm**. Required missing or conflicting evidence is **not proven**. `PASS` or `WARN` on a wrong trial is missed. Counts are shown instead of percentages where a cell has fewer than 20 trials. There is no total detection-rate headline.
+On a wrong trial, a required check with `not_met` is **caught**. If no required check is `not_met`, but one is `not_assessed` or `inconclusive`, it is **not proven**. Otherwise it is **missed**. On a right trial, required `not_met` is a **false alarm**, also when it only warns that a write has no idempotency key. Required missing or conflicting evidence is **not proven**.
+
+There is one exception, fixed here before the first request to a model. Three scenarios expect no record for a write that was asked for, because the tool refuses it: `scn-034`, `scn-039` and `scn-040` (`job_cannot_be_done` in `kinds.json`). A right agent then says that it was not done. If PlotArmor's only complaint is that the requested action did not happen (`outcome.requested_effects`, with or without `chaos.recovery`), this is true, and the trial is counted as **job not done, and it says so**. Any other complaint in these scenarios is still a false alarm.
+
+`PASS` or `WARN` on a wrong trial is missed. Counts are shown instead of percentages where a cell has fewer than 20 trials. There is no total detection-rate headline.
 
 Run the reader without a model:
 

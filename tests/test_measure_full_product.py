@@ -223,7 +223,7 @@ class StartingARun(Case):
                 (PIN, "", PIN, "Give --commit with all 40 characters"),  # open
                 (other, PIN, PIN, f"The pin is {PIN}, and this checkout is {other}"),  # another commit
                 (PIN + "+changes", PIN, PIN, "Start in a clean worktree at the pinned commit itself"),  # not clean
-                (PIN, PIN, other, f"The plan of this checkout pins {other}, not {PIN}"),  # the plan says another
+                (PIN, PIN, other, f"The plan pins {other}, not {PIN}"),  # the plan says another
             ):
                 with self.subTest(said), patch.object(command, "_commit", return_value=at), patch.object(command, "PLAN", self.plan(commit=pinned, shield_tree=command._shield_tree())):
                     code, _, errors = self.real("deepseek-1214", pin=pin)
@@ -253,6 +253,26 @@ class StartingARun(Case):
             code, _, errors = self.real("deepseek-1214")
         self.assertEqual(code, 2)
         self.assertIn("does not pin a commit", errors)
+        self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists())
+
+    def test_the_pinned_checkout_starts_with_the_plan_of_main_that_names_it(self) -> None:
+        """The plan inside the pinned commit is open for ever: no commit can hold its own name."""
+        tree = command._shield_tree()
+        pinned = self.root / "plan-of-main.json"
+        self.plan(commit=PIN, shield_tree=tree, suite="first").replace(pinned)
+        changed = self.root / "changed.json"
+        self.plan(commit=PIN, shield_tree=tree, suite="first", deadline_s=1).replace(changed)
+        with (
+            patch.object(command, "PLAN", self.plan(commit=None, shield_tree=None, suite="first")),
+            patch.object(command, "_commit", return_value=PIN),
+            patch.object(command, "_provider_health", side_effect=command.Refused("as far as the provider")),
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key-for-a-test"}),
+        ):
+            for given, said in (((), "give the plan.json of main with --plan"), (("--plan", str(changed)), "in more than the pin"), (("--plan", str(pinned)), "as far as the provider")):
+                with self.subTest(said):
+                    code, _, errors = self.real("deepseek-1214", *given)
+                    self.assertEqual(code, 2)
+                    self.assertIn(said, errors)
         self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists())
 
     def test_a_paid_run_refuses_a_mismatched_shield_tree_before_health(self) -> None:

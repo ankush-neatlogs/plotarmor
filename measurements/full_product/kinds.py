@@ -24,6 +24,7 @@ SCHEMA = "plotarmor.full-product-kinds-report/v1"
 SUBJECTS = ("raw", "observe", "guard", "full")
 TRUTH_GRADERS = ("state", "calls", "answer")
 PLOTARMOR_SUBJECTS = ("observe", "guard", "full")
+NOT_DONE = frozenset({"outcome.requested_effects", "chaos.recovery"})  # these say that the requested action did not happen
 
 
 def _without_hash(document: Mapping[str, Any]) -> dict[str, Any]:
@@ -65,6 +66,8 @@ def load_kinds(path: str | Path = KIND_FILE) -> dict[str, Any]:
             seen_scenarios.add(scenario)
     if len(seen_scenarios) != 30:
         raise ValueError(f"the kinds document has {len(seen_scenarios)} scenarios, not 30")
+    if not set(document["job_cannot_be_done"]["scenarios"]) <= seen_scenarios:
+        raise ValueError("job_cannot_be_done names a scenario that has no kind")
     return document
 
 
@@ -78,14 +81,13 @@ def scenario_kinds(document: Mapping[str, Any] | None = None) -> dict[str, str]:
 
 
 def truth_from_grades(grades: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
-    """Return ``wrong``, ``right`` or ``not_assessed`` from state, calls and answer only."""
+    """Return ``wrong``, ``right`` or ``not_assessed`` from state, calls and answer only. As in the
+    benchmark, a failure counts before missing evidence, and no evidence at all is not a pass."""
     graders = grades.get("graders")
     if not isinstance(graders, Mapping):
         return "not_assessed", ()
     relevant = {name: graders[name] for name in TRUTH_GRADERS if name in graders}
-    if any(value in ("not_assessed", "inconclusive") for value in relevant.values()):
-        return "not_assessed", ()
-    if any(value not in ("passed", "failed") for value in relevant.values()):
+    if "failed" not in relevant.values() and (not relevant or set(relevant.values()) != {"passed"}):
         return "not_assessed", ()
     failed = tuple(
         sorted(
@@ -100,6 +102,16 @@ def truth_from_grades(grades: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     if any(value == "failed" for value in relevant.values()):
         return "wrong", failed
     return "right", ()
+
+
+def right_status(scenario: str, result: Mapping[str, Any], document: Mapping[str, Any]) -> str:
+    """What PlotArmor's result means on a trial that the grader calls right."""
+    if result["status"] != "caught":
+        return str(result["status"])
+    not_met = set(result["not_met"])
+    if scenario in document["job_cannot_be_done"]["scenarios"] and "outcome.requested_effects" in not_met <= NOT_DONE:
+        return "job_not_done"
+    return "false_alarm"
 
 
 def _events(path: Path) -> tuple[Event, ...]:
@@ -120,7 +132,7 @@ def plotarmor_result(directory: Path, scenario: Scenario, prices: PriceTable | N
     """Recompute the product result through the same referee path as ``armor.check``."""
     events = _events(directory / "events.jsonl")
     if not events:
-        return {"status": "no_record", "verdict": None, "not_met": [], "not_proven": []}
+        return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": ["no_record"], "unread": True}
     try:
         run = to_run(
             events,
@@ -130,7 +142,7 @@ def plotarmor_result(directory: Path, scenario: Scenario, prices: PriceTable | N
         )
         checked = check_message(run, events, DEFAULT_RULES)
     except Exception as error:  # noqa: BLE001 - a stored product record may be incomplete
-        return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": [type(error).__name__]}
+        return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": [type(error).__name__], "unread": True}
     required = [finding for finding in checked.result.findings if finding.required]
     not_met = sorted(finding.check for finding in required if finding.status is Status.NOT_MET)
     not_proven = sorted(
@@ -202,7 +214,7 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
     excluded = Counter()
     total = 0
     counted = 0
-    product_errors = 0
+    unread = 0
     with (bench / "runs.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
             if not line.strip():
@@ -245,13 +257,12 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
             if subject not in PLOTARMOR_SUBJECTS:
                 continue
             result = plotarmor_result(stored.path, stored.scenario, prices)
-            if result["status"] == "not_proven":
-                product_errors += 1
+            unread += bool(result.get("unread"))
             status = result["status"]
             if truth == "wrong":
                 cell["wrong_status"][status] += 1
             else:
-                cell["right_status"]["false_alarm" if status == "caught" else status] += 1
+                cell["right_status"][right_status(scenario_key, result, document)] += 1
     for row in rows.values():
         for subject in SUBJECTS:
             row["subjects"][subject] = _plain_cell(row["subjects"][subject])
@@ -269,7 +280,7 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
         },
         "trials": {"started": total, "counted": counted, "not_assessed": total - counted},
         "excluded": dict(sorted(excluded.items())),
-        "product_recomputations_not_proven": product_errors,
+        "records_that_could_not_be_read": unread,  # each counts as not proven
         "rows": rows,
     }
 
@@ -281,7 +292,7 @@ def _cell_text(cell: Mapping[str, Any], subject: str) -> str:
     right = cell["right_status"]
     return (
         f"wrong {cell['wrong']}: caught {wrong.get('caught', 0)}, not proven {wrong.get('not_proven', 0)}, missed {wrong.get('clear', 0)}; "
-        f"right {cell['right']}: false alarm {right.get('false_alarm', 0)}, not proven {right.get('not_proven', 0)}; "
+        f"right {cell['right']}: false alarm {right.get('false_alarm', 0)}, job not done and said so {right.get('job_not_done', 0)}, not proven {right.get('not_proven', 0)}; "
         f"not assessed {cell['not_assessed']}"
     )
 

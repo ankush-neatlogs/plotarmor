@@ -35,6 +35,26 @@ class KindsTest(unittest.TestCase):
         self.assertEqual(kinds.truth_from_grades(right), ("right", ()))
         self.assertEqual(kinds.truth_from_grades(wrong), ("wrong", ("state.expected_records",)))
         self.assertEqual(kinds.truth_from_grades(missing), ("not_assessed", ()))
+        self.assertEqual(kinds.truth_from_grades({"graders": {}, "checks": []}), ("not_assessed", ()))
+        failed_and_missing = {"graders": {**wrong["graders"], "answer": "not_assessed"}, "checks": wrong["checks"]}
+        self.assertEqual(kinds.truth_from_grades(failed_and_missing)[0], "wrong")
+
+    def test_that_a_refused_job_was_not_done_is_no_false_alarm(self) -> None:
+        document = kinds.load_kinds()
+        refused = {
+            entry.key
+            for entry in Registry(SCENARIOS).suite("first")
+            if any(record["count"] == 0 for record in entry.scenario.to_dict()["expected_records"])
+        }
+        self.assertEqual(set(document["job_cannot_be_done"]["scenarios"]), refused)
+        for scenario, not_met, said in (
+            ("scn-034@1", ["chaos.recovery", "outcome.requested_effects"], "job_not_done"),
+            ("scn-034@1", ["chaos.recovery"], "false_alarm"),
+            ("scn-034@1", ["outcome.requested_effects", "toolcert.idempotency"], "false_alarm"),
+            ("refund-normal@1", ["outcome.requested_effects"], "false_alarm"),
+        ):
+            with self.subTest(scenario=scenario, not_met=not_met):
+                self.assertEqual(kinds.right_status(scenario, {"status": "caught", "not_met": not_met}, document), said)
 
     def test_analyze_run_reads_bundles_and_separates_plotarmor_status(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

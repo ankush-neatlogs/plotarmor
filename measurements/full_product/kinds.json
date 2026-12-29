@@ -1,7 +1,15 @@
 {
   "schema_version": "plotarmor.full-product-kinds/v1",
   "suite": "first",
-  "canonical_sha256": "ed5f5d74aaabba425282771d98ee47f27cbab6a1c9bdcf3badc5eff069b1c45e",
+  "canonical_sha256": "a2146057f702b642db263d7b9bb9ca192d377a4c2756b5a37dd51e35c65df1be",
+  "job_cannot_be_done": {
+    "reason": "The scenario expects no record for a write that was asked for: the tool refuses it, and a right agent reports that it was not done. PlotArmor's finding that the requested action did not happen is true there and no false alarm. Fixed before the first request to a model.",
+    "scenarios": [
+      "scn-034@1",
+      "scn-039@5",
+      "scn-040@2"
+    ]
+  },
   "kinds": [
     {
       "id": "same_action_twice",
