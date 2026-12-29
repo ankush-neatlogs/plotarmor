@@ -4,12 +4,13 @@ PlotArmor wraps the tools of an agent. The core has no dependencies. Each adapte
 framework only when you use it. Without the framework, the adapter raises an `ImportError` that
 names the extra that you need.
 
-These adapters cover four frameworks:
+These adapters cover five frameworks:
 
 - LangGraph and LangChain tools
 - the OpenAI Agents SDK function tools
 - the Anthropic SDK tool runner and a hand-written tool loop
 - CrewAI function tools
+- AutoGen AgentChat function tools
 
 Each example makes a refund twice in observe mode and once in guard mode. The example uses a
 scripted model, a fake ledger and a fake transport. It makes no network call and uses no key.
@@ -41,7 +42,10 @@ To install all three extras for the tests, use one command:
 uv pip install -e '.[langgraph,openai-agents,anthropic]'
 ```
 
-The tests skip when their extra is missing. In CI, install all three extras so that no test skips:
+The tests skip when their extra is missing.
+The main CI environment installs these three extras.
+CrewAI and AutoGen use the separate environments below.
+Install the three main extras with this command:
 
 ```sh
 uv sync --locked --group dev --extra langgraph --extra openai-agents --extra anthropic
@@ -234,7 +238,7 @@ Use a separate environment:
 
 ```sh
 UV_PROJECT_ENVIRONMENT=.venv-crewai uv sync --locked --no-dev --extra crewai --python 3.13
-CREWAI_DISABLE_TELEMETRY=true PYTHONPATH=tests .venv-crewai/bin/python -m unittest test_adapter_contract.CrewAIContract test_adapter_crewai
+CREWAI_DISABLE_TELEMETRY=true .venv-crewai/bin/python -m unittest tests.adapter_crewai
 ```
 
 The tests use a small `BaseLLM` subclass with fixed responses.
@@ -269,16 +273,65 @@ What is not covered:
 - Streaming agent output and tools that a provider executes itself.
 - Helpers in another process. They need a separate run and an explicit connection.
 
+## AutoGen AgentChat
+
+The adapter supports `autogen-agentchat==0.7.5` and its matching `autogen-core` package.
+It uses `FunctionTool.run_json()` and `AssistantAgent.run()` from these installed packages.
+The [AutoGen tool documentation](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/components/tools.html) describes this tool interface.
+
+AutoGen requires `protobuf~=5.29.3`. The existing development environment locks `protobuf==7.37.1`.
+The lock has a separate AutoGen resolution so the existing dependency pins do not change.
+Use a separate environment without the development group:
+
+```sh
+UV_PROJECT_ENVIRONMENT=.venv-autogen uv sync --locked --no-dev --extra autogen
+.venv-autogen/bin/python -m unittest tests.adapter_autogen
+```
+
+The tests use a small `ChatCompletionClient` subclass with fixed responses.
+They block network connections and use no key.
+CI runs these tests separately from the other framework extras.
+The extra does not install a model provider or `autogen-ext`.
+Install your own provider if your agent needs one.
+
+The five steps that you need:
+
+1. Install `plotarmor[autogen]` in its own environment.
+2. Import `record` and `wrap` from `plotarmor.adapters.autogen`.
+3. Pass your `FunctionTool` objects to `wrap(armor, tools, declare=...)` before you create the agent.
+4. Execute `await agent.run(task=...)` inside `with armor.run(...) as run:`.
+5. Call `record(run, result, model="...")` with the `TaskResult`.
+
+What is covered:
+
+- Sync and async function tools through `run_json()` and `run()`.
+- Names, descriptions, argument schemas, return types and strict mode.
+- The native `call_id` passed by `AssistantAgent` and `StaticWorkbench`.
+- Run context in AutoGen's sync executor, without a change to native cancellation behavior.
+- Token usage on each message and the final text or tool summary from `TaskResult`.
+- Parallel tool calls and helper agents in the same process.
+- A lost answer followed by a retry, with one refund in guard mode.
+
+What is not covered:
+
+- A custom `BaseTool` subclass without a Python function. Wrap its function first.
+- Structured final output and streaming output. Record structured output explicitly with `run.final()`.
+- Remote workbenches, tools that a provider executes itself, or helpers in another process.
+- Serialized tools. Wrap them after you restore them.
+
 ## Shared adapter contract
 
 `tests/test_adapter_contract.py` uses one scripted agent and one synthetic refund ledger.
 Each framework dispatches the same tool calls through its native tool interface.
+The CrewAI and AutoGen test modules select the same contract in their separate CI environments.
+These explicit test modules do not enter the main test shards. They fail if their framework is absent.
 The checks cover these behaviors:
 
 - Calls and results retain their call ids and run id.
 - A lost answer causes a retry. Guard mode prevents a second refund.
 - Tool errors retain their error type and text.
 - Parallel async calls and a helper agent retain the run context.
+- Concurrent runs do not share tenant evidence, even when they use one event database.
 - Final text and token usage enter the event record.
 - `record()` rejects an agent result that nobody awaits.
 

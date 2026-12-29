@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from plotarmor.interfaces import FoundEffect
 from plotarmor.runtime import Armor
@@ -179,7 +180,6 @@ class AnthropicDriver:
 class CrewAIDriver:
     def __init__(self) -> None:
         import os
-        from unittest import mock
 
         with mock.patch.dict(os.environ, {"CREWAI_DISABLE_TELEMETRY": "true"}):
             import crewai.tools  # noqa: F401
@@ -205,17 +205,53 @@ class CrewAIDriver:
         )
 
 
+class AutoGenDriver:
+    def __init__(self) -> None:
+        from plotarmor.adapters import autogen
+
+        self.adapter = autogen
+
+    def make(self, function: Any, name: str) -> Any:
+        from autogen_core.tools import FunctionTool
+
+        return FunctionTool(function, name=name, description=function.__doc__ or name)
+
+    async def invoke(self, run: Any, tool: Any, call: Call) -> Any:
+        from autogen_core import CancellationToken
+
+        return await tool.run_json(call.arguments, CancellationToken(), call_id=call.id)
+
+    def result(self, text: str) -> Any:
+        from autogen_agentchat.base import TaskResult
+        from autogen_agentchat.messages import TextMessage
+        from autogen_core.models import RequestUsage
+
+        return TaskResult(messages=[TextMessage(
+            content=text, source="support", models_usage=RequestUsage(prompt_tokens=10, completion_tokens=2),
+        )])
+
+
 class AdapterContract:
     driver_type: Any
 
     def setUp(self) -> None:
+        network = mock.patch("socket.socket.connect", side_effect=AssertionError("This test must not use a network"))
+        network.start()
+        self.addCleanup(network.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.driver = self.driver_type()
 
     def armor(self, mode: str = "observe") -> Armor:
-        armor = Armor.local("scripted-support", mode=mode, folder=self.folder / f"{mode}-{len(self._cleanups)}")
+        settings: dict[str, Any] = {}
+        if mode == "guard":
+            from plotarmor.shield import SqliteActionStore
+
+            actions = SqliteActionStore(self.folder / f"claims-{len(self._cleanups)}.db")
+            self.addCleanup(actions.close)
+            settings["actions"] = actions
+        armor = Armor.local("scripted-support", mode=mode, folder=self.folder / f"{mode}-{len(self._cleanups)}", **settings)
         self.addCleanup(armor.events.close)
         return armor
 
@@ -329,6 +365,53 @@ class AdapterContract:
         kinds = [event.body.kind for event in events]
         self.assertLess(kinds.index("tool_call", kinds.index("tool_call") + 1), kinds.index("tool_result"))
 
+    def test_parallel_runs_do_not_share_tenant_evidence(self) -> None:
+        arrived: set[str] = set()
+        both = asyncio.Event()
+        armors = {}
+        tools = {}
+        for tenant in ("tenant-a", "tenant-b"):
+            armor = Armor.local(
+                "scripted-support", folder=self.folder / tenant, events=self.folder / "shared-events.db",
+                organization=tenant, project="synthetic-support",
+            )
+            self.addCleanup(armor.events.close)
+            armors[tenant] = armor
+
+            async def lookup(order_id: str) -> str:
+                """Look up one synthetic tenant order."""
+                arrived.add(order_id)
+                if len(arrived) == 2:
+                    both.set()
+                await both.wait()
+                return order_id
+
+            tools[tenant] = self.driver.adapter.wrap(armor, self.driver.make(lookup, "lookup"))
+
+        async def execute(tenant: str) -> Any:
+            armor = armors[tenant]
+            with armor.run() as run:
+                agent = ScriptedAgent(self.driver, run, {"lookup": tools[tenant]}, [
+                    [Call(tenant, "lookup", {"order_id": tenant})],
+                ])
+                await agent.execute()
+                self.assertEqual(agent.outputs[tenant], tenant)
+            return run
+
+        async def parallel() -> Any:
+            return await asyncio.gather(execute("tenant-a"), execute("tenant-b"))
+
+        runs = asyncio.run(parallel())
+        for tenant, other, run, other_run in (
+            ("tenant-a", "tenant-b", runs[0], runs[1]),
+            ("tenant-b", "tenant-a", runs[1], runs[0]),
+        ):
+            events = self.assert_pairs(armors[tenant], run, {tenant: "lookup"})
+            self.assertEqual({event.org_id for event in events}, {tenant})
+            self.assertEqual({event.project_id for event in events}, {"synthetic-support"})
+            self.assertEqual(armors[tenant].read(other_run.id), [])
+            self.assertEqual(armors[other].read(run.id), [])
+
     def test_an_unawaited_agent_is_not_recorded_as_a_success(self) -> None:
         armor = self.armor()
         with armor.run() as run:
@@ -347,11 +430,6 @@ class LangGraphContract(AdapterContract, unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("agents"), "the openai-agents extra is not installed")
 class OpenAIAgentsContract(AdapterContract, unittest.TestCase):
     driver_type = OpenAIAgentsDriver
-
-
-@unittest.skipUnless(importlib.util.find_spec("crewai"), "the crewai extra is not installed")
-class CrewAIContract(AdapterContract, unittest.TestCase):
-    driver_type = CrewAIDriver
 
 
 @unittest.skipUnless(importlib.util.find_spec("anthropic"), "the anthropic extra is not installed")

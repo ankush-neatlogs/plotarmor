@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import os
 import sys
 import tempfile
@@ -12,12 +11,9 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from test_adapter_contract import ARGUMENTS, FINAL, Ledger
-
 from plotarmor.adapters import crewai as adapter
 from plotarmor.runtime import Armor
-
-HAS_CREWAI = importlib.util.find_spec("crewai") is not None
+from tests.test_adapter_contract import ARGUMENTS, FINAL, AdapterContract, CrewAIDriver, Ledger
 
 
 def scripted_model(responses: list[str]) -> Any:
@@ -39,7 +35,10 @@ def scripted_model(responses: list[str]) -> Any:
     return ScriptedModel(model="scripted", responses=responses)
 
 
-@unittest.skipUnless(HAS_CREWAI, "the crewai extra is not installed")
+class CrewAIContract(AdapterContract, unittest.TestCase):
+    driver_type = CrewAIDriver
+
+
 class CrewAIAdapterTest(unittest.TestCase):
     def setUp(self) -> None:
         environment = mock.patch.dict(os.environ, {"CREWAI_DISABLE_TELEMETRY": "true"})
@@ -53,7 +52,14 @@ class CrewAIAdapterTest(unittest.TestCase):
         self.folder = Path(folder.name)
 
     def armor(self, mode: str = "observe") -> Armor:
-        armor = Armor.local("crewai-support", mode=mode, folder=self.folder / f"{mode}-{len(self._cleanups)}")
+        settings: dict[str, Any] = {}
+        if mode == "guard":
+            from plotarmor.shield import SqliteActionStore
+
+            actions = SqliteActionStore(self.folder / f"claims-{len(self._cleanups)}.db")
+            self.addCleanup(actions.close)
+            settings["actions"] = actions
+        armor = Armor.local("crewai-support", mode=mode, folder=self.folder / f"{mode}-{len(self._cleanups)}", **settings)
         self.addCleanup(armor.events.close)
         return armor
 
