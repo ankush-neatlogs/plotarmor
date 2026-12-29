@@ -18,8 +18,8 @@
     },
     "second-acid": {
       "about": "The same Shield again. ACID-Bench with Haiku had been started at second-later with a cap of 7 dollars, and was stopped on 29 December 2026 at 15:33 IST after 0.11 dollars, before a conversation of its comparison was finished: its trial showed that it needs about 11 dollars. The cap is 12 now. Nothing else changed.",
-      "commit": null,
-      "shield_tree": null,
+      "commit": "62f0e6d09496b9639ae8b8b610479e8b6a536951",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
     }
   },
