@@ -8,10 +8,10 @@ It is for developers whose agents do things that cannot be undone: payments, ema
 
 ## See it in two minutes
 
-You need macOS or Linux, [`gh`](https://cli.github.com) (the command line of GitHub), and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. The repository is private for now: ask the GitHub user `ankush-neatlogs` for access, and run `gh auth login` with the account that got it.
+You need macOS or Linux, `git`, and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python.
 
 ```sh
-gh repo clone ankush-neatlogs/plotarmor
+git clone https://github.com/ankush-neatlogs/plotarmor
 cd plotarmor
 uv sync --python 3.13 --no-dev --extra sign
 ```

@@ -20,10 +20,10 @@ The show uses a tag and not `main`, which moves. The tags are `jury-1`, `jury-2`
 
 ## Install it once
 
-Do this an hour before, and not ten minutes. You need macOS or Linux, [`gh`](https://cli.github.com), [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The GitHub account in `gh auth status` must have access to the repository.
+Do this an hour before, and not ten minutes. You need macOS or Linux, `git`, [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The repository is public, so no account is needed.
 
 ```sh
-gh repo clone ankush-neatlogs/plotarmor jury-1 -- --branch jury-1
+git clone --branch jury-1 https://github.com/ankush-neatlogs/plotarmor jury-1
 cd jury-1
 uv sync --python 3.13 --no-dev --extra sign
 ```
@@ -212,8 +212,8 @@ On a quiet machine the commands need about 20 of the 300 seconds. The rest is yo
 
 | What happens | What to do |
 |---|---|
-| `Could not resolve to a Repository` or "Not found" when you clone | `gh` uses an account without access. Run `gh auth status`, and `gh auth switch` or `gh auth login` |
-| `Remote branch jury-1 not found` | There is no such tag. `gh api repos/ankush-neatlogs/plotarmor/tags --jq ".[].name"` lists those that there are |
+| Git asks for a user name when you clone | The address has a typing mistake: GitHub asks that for a repository that does not exist. Copy the command from above |
+| `Remote branch jury-1 not found` | There is no such tag. `git ls-remote --tags https://github.com/ankush-neatlogs/plotarmor` lists those that there are |
 | `uv: command not found` | Install it with the one line on [its page](https://docs.astral.sh/uv/getting-started/installation/), and open a new terminal |
 | `No such file or directory: .venv/bin/plotarmor` | You are in another folder, or the install did not end. `cd jury-1`, then `uv sync --python 3.13 --no-dev --extra sign` |
 | The browser does not open the address | Is the command still running? Ctrl-C ends the page too. Start it again: the address is new each time |

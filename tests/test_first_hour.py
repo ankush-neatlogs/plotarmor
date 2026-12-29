@@ -41,15 +41,12 @@ class FirstHourTest(unittest.TestCase):
                 (origin / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, origin / name)
         self.env = {name: value for name, value in os.environ.items() if name in ("PATH", "HOME", "TMPDIR", "LANG")}
-        gh = self.home / "bin" / "gh"
-        gh.parent.mkdir()
-        gh.write_text(
-            '#!/bin/sh\n[ "$1 $2 $3" = "repo clone ankush-neatlogs/plotarmor" ] || exit 1\nshift 3\n'
-            'folder=plotarmor\nif [ $# -gt 0 ] && [ "$1" != "--" ]; then folder=$1; shift; fi\n[ "$1" = "--" ] && shift\n'
-            f'exec git clone -q "$@" file://{origin} "$folder"\n'
-        )
-        gh.chmod(0o755)
-        self.env["PATH"] = f"{gh.parent}{os.pathsep}{self.env['PATH']}"
+        # The address on the pages leads to this copy, so their command runs as it stands and nothing is fetched.
+        self.env |= {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.file://{origin}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/ankush-neatlogs/plotarmor",
+        }
         who = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
         for command in (["init", "-q"], ["add", "-A"], [*who, "commit", "-q", "-m", "clean"]):
             subprocess.run(["git", *command], cwd=origin, check=True, env=self.env, capture_output=True)
