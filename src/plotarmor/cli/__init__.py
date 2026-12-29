@@ -7,6 +7,7 @@ import errno
 import json
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
@@ -21,6 +22,16 @@ class _InputError(Exception):
 
 def main(argv: Sequence[str] | None = None) -> int:
     given = list(sys.argv[1:] if argv is None else argv)
+    try:
+        return _run(given)
+    except Exception as exc:
+        # A traceback would exit with 1, and 1 always means that something was judged and is not good.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        print(f"plotarmor: {given[0]}: internal error, nothing is decided: {detail}", file=sys.stderr)
+        return 2
+
+
+def _run(given: Sequence[str]) -> int:
     if given[:1] == ["bench"]:
         # The benchmark has its own commands and options. Imported here: `check` does not need it.
         from plotarmor.bench import command
@@ -40,6 +51,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _settle(args)
         if args.command == "assess":
             return _assess(args)
+        if args.command in ("chaosbench", "stability", "receipts"):
+            return _claim(args)
+        if args.command == "verify":
+            return _verify(args)
+        if args.command == "drift":
+            return _drift(args)
         if args.command == "show":
             return _show(args.dir, args.port, sys.stdout)
     except _InputError as exc:
@@ -151,6 +168,50 @@ def _parser() -> argparse.ArgumentParser:
     assess.add_argument("--serve", action="store_true", help="then show the report as web pages")
     assess.add_argument("--port", type=_port, default=0, help="for --serve; default: a free one")
 
+    for name, help_text in (
+        ("chaosbench", "break the built-in agent's tools and show the fault report"),
+        ("stability", "repeat the built-in task and show the stability report"),
+        ("receipts", "check the built-in agent's final claims and show the receipts report"),
+    ):
+        claim = commands.add_parser(
+            name,
+            help=help_text,
+            description=f"Run the built-in synthetic assessment and show only its {name} report. No network or real system is used.",
+            epilog="Exit codes: 0 for PASS, 1 for BLOCK, 2 when the assessment could not run.",
+        )
+        claim.add_argument("--task", choices=("refund", "email"), default="refund", help="a built-in task; default: %(default)s")
+        claim.add_argument("--guard", action="store_true", help="run the built-in agent with PlotArmor's guard switched on")
+        claim.add_argument("--repeats", type=_repeats, default=5, metavar="N", help="default: %(default)s, at least 2")
+        claim.add_argument(
+            "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
+        )
+        claim.add_argument("--json", action="store_true", help="print the selected claim report as JSON")
+    verify = commands.add_parser(
+        "verify",
+        help="verify a signed certificate in a directory that you own",
+        description="Check one signed certificate with the keys and records in one directory. It is for the "
+        "owner of that directory: whoever can change the certificate can also change its keys.json. For a "
+        "certificate from somebody else, get their keys from them and use verify in the certificate API.",
+        epilog="Exit codes: 0 for valid and not_certified, 1 for another answer, 2 when the certificate was "
+        "not found or could not be checked.",
+    )
+    verify.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` filled")
+    verify.add_argument("certificate_id", metavar="CERTIFICATE_ID", help="the id of the certificate to verify")
+
+    drift = commands.add_parser(
+        "drift",
+        help="compare what runs in production with its certificate",
+        description="Compare the production runs in an event file with the signed certificate in a directory: "
+        "version, model, prompt, configuration, tools, side effects, and each behavior with a limit. It reads "
+        "both and changes nothing.",
+        epilog="Exit codes: 0 if everything is as it was tested, 1 if something drifted, is not known, or has no "
+        "usable certificate, 2 when nothing could be compared.",
+    )
+    drift.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess --key FILE` filled")
+    drift.add_argument("events", metavar="EVENTS", help="the file that Armor gets as `events` in production")
+    drift.add_argument("--days", type=_days, default=7, metavar="N", help="runs of the last N days; default: %(default)s")
+    drift.add_argument("--json", action="store_true", help="print the full reports as JSON")
+
     show = commands.add_parser("show", help="show the records of an assessment as web pages")
     show.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` filled")
     show.add_argument("--port", type=_port, default=0, help="default: a free one")
@@ -173,6 +234,12 @@ def _port(text: str) -> int:
 def _repeats(text: str) -> int:
     if not (text.isascii() and text.isdigit() and 2 <= int(text) <= 1000):
         raise argparse.ArgumentTypeError("must be a whole number from 2 to 1000")
+    return int(text)
+
+
+def _days(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 3650):
+        raise argparse.ArgumentTypeError("must be a whole number from 1 to 3650")
     return int(text)
 
 
@@ -248,6 +315,8 @@ def _settle(args: argparse.Namespace) -> int:
         )
     except (ActionStoreError, CannotSettle) as exc:
         raise _InputError(f"settle: {exc}") from exc
+    except OSError as exc:
+        raise _InputError(f"settle: {args.file}: {exc.strerror or exc}") from exc
 
 
 def _assess(args: argparse.Namespace) -> int:
@@ -284,6 +353,77 @@ def _assess(args: argparse.Namespace) -> int:
         # With --json, stdout holds the report and nothing else.
         _show(str(done.directory), args.port, sys.stderr, f"results/{done.assessment.assessment_id}")
     return assess.exit_code(done)
+
+
+def _claim(args: argparse.Namespace) -> int:
+    from plotarmor.cli import claims
+
+    try:
+        return claims.main(
+            args.command,
+            directory=args.dir,
+            task=args.task,
+            guard=args.guard,
+            repeats=args.repeats,
+            as_json=args.json,
+            tell=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    except OSError as exc:
+        raise _InputError(f"{args.command}: {exc.filename or args.dir}: {exc.strerror or exc}") from exc
+    except (claims.ClaimCommandError, ContractError, ValueError, TypeError) as exc:
+        raise _InputError(f"{args.command}: {exc}") from exc
+    except Exception as exc:
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"{args.command}: internal error, nothing is decided: {detail}") from exc
+
+
+def _verify(args: argparse.Namespace) -> int:
+    from plotarmor.cli import assess
+    from plotarmor.schema import VerificationState
+
+    if not Path(args.dir).is_dir():
+        raise _InputError(
+            f"verify: {args.dir}: no such directory. Give the directory that `plotarmor assess --dir DIR` filled"
+        )
+    try:
+        answer = assess.verify(args.dir, args.certificate_id)
+    except OSError as exc:
+        raise _InputError(f"verify: {exc.filename or args.dir}: {exc.strerror or exc}") from exc
+    except ContractError as exc:
+        raise _InputError(f"verify: {exc}") from exc
+    except Exception as exc:
+        # A traceback would exit with 1, which says that the certificate was checked and is not valid.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"verify: internal error, the certificate was not checked: {detail}") from exc
+    if answer is None:
+        raise _InputError(
+            f"verify: {args.dir}: there is no certificate {args.certificate_id}. Check the directory and the id"
+        )
+    if answer.state is VerificationState.NOT_CHECKED:
+        raise _InputError(f"verify: {answer.state.value}: {answer.reason}")
+    print(f"{answer.state.value}: {answer.reason}")
+    return 0 if answer.usable else 1
+
+
+def _drift(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from plotarmor.cli import drift
+    from plotarmor.cli.records import Unreadable
+
+    try:
+        now_ms = time.time_ns() // 1_000_000
+        return drift.main(args.dir, args.events, days=args.days, as_json=args.json, now_ms=now_ms)
+    except (drift.CannotCompare, Unreadable, ContractError) as exc:
+        raise _InputError(f"drift: {exc}") from exc
+    except OSError as exc:
+        raise _InputError(f"drift: {exc.filename or args.events}: {exc.strerror or exc}") from exc
+    except sqlite3.Error as exc:
+        raise _InputError(f"drift: {args.events} cannot be read as an event file of PlotArmor: {exc}") from exc
+    except Exception as exc:
+        # A traceback would exit with 1, which says that something drifted.
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"drift: internal error, nothing was compared: {detail}") from exc
 
 
 _NO_PAGES = "the web pages are not built yet. Run once: cd web && npm ci && npm run build"

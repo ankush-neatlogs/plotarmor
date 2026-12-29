@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import signal
 import socket
 import subprocess
@@ -133,6 +134,33 @@ class CliTest(unittest.TestCase):
             outcome = self.run_cli("check", "--sample", "refund-recovered")
         self.assert_input_error(outcome, "internal error", "too large")
 
+    def test_no_command_ends_with_1_because_plotarmor_itself_failed(self) -> None:
+        """1 says that something was judged. A CI job must not take a bug of PlotArmor for that."""
+        file = self.write("{}")
+        bug = RuntimeError("first\nsecond")
+        for target, *argv in (
+            ("plotarmor.bench.command.main", "bench"),
+            ("plotarmor.cli.assess.assess", "assess", "--dir", str(self.folder / "a")),
+            ("plotarmor.cli.assess.assess", "chaosbench", "--dir", str(self.folder / "b")),
+            ("plotarmor.cli.assess.verify", "verify", str(self.folder), "certificate-1"),
+            ("plotarmor.cli.demo.main", "demo", "--dir", str(self.folder / "c")),
+            ("plotarmor.cli.drift.main", "drift", str(self.folder), file),
+            ("plotarmor.cli.settle.main", "settle", file),
+            ("plotarmor.cli._show", "show", str(self.folder)),
+            ("plotarmor.cli._serve", "serve"),
+            ("plotarmor.cli.toolcert.main", "toolcert", "--sandbox", "payments"),
+        ):
+            with self.subTest(argv[0]), mock.patch(target, side_effect=bug):
+                self.assert_input_error(self.run_cli(*argv), "internal error", "RuntimeError: first second")
+
+    def test_every_command_is_in_the_contract(self) -> None:
+        _, out, _ = self.run_cli("--help")
+        commands = re.findall(r"^    ([a-z]+) ", out, re.MULTILINE)
+        self.assertLessEqual({"check", "assess", "verify", "drift", "bench"}, set(commands))
+        contract = (Path(__file__).parent.parent / "docs" / "contract.md").read_text(encoding="utf-8")
+        for command in commands:
+            self.assertRegex(contract, rf"(?m)^\| `plotarmor {command}\b", command)
+
     def test_usage_errors_exit_2_and_leave_stdout_empty(self) -> None:
         for argv in (
             (),
@@ -213,6 +241,55 @@ class RealCommandTest(unittest.TestCase):
                         self.assertEqual((verdict, done.returncode, done.stderr), (*outcome, ""))
                     outputs.add(done.stdout)
             self.assertEqual(len(outputs), 1)
+
+
+class ClaimCommandTest(unittest.TestCase):
+    def run_cli(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code: Any = cli.main(argv)
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_claim_commands_show_the_selected_synthetic_report(self) -> None:
+        expected = {
+            "chaosbench": ("chaosbench", "BLOCK", 1),
+            "stability": ("stability", "PASS", 0),
+            "receipts": ("receipts", "PASS", 0),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            for command, (claim, verdict, code) in expected.items():
+                with self.subTest(command):
+                    directory = Path(folder) / command
+                    done, out, err = self.run_cli(
+                        command, "--repeats", "2", "--json", "--dir", str(directory)
+                    )
+                    self.assertEqual(done, code)
+                    report = json.loads(out)
+                    self.assertEqual((report["claim"], report["verdict"]), (claim, verdict))
+                    self.assertEqual(report["directory"], str(directory))
+                    self.assertIn("checks", report)
+                    self.assertNotIn("Traceback", err)
+
+    def test_claim_command_rejects_a_used_directory_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "used"
+            directory.mkdir()
+            (directory / "old.txt").write_text("old", encoding="utf-8")
+            code, out, err = self.run_cli("stability", "--dir", str(directory))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("is not empty", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_receipts_text_uses_the_stored_claim_headline(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            code, out, err = self.run_cli("receipts", "--repeats", "2", "--dir", str(Path(folder) / "receipts"))
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("PASS: receipts\n"))
+        self.assertIn("All records:", out)
+        self.assertNotIn("Traceback", err)
 
 
 if __name__ == "__main__":
