@@ -242,27 +242,50 @@ def test():
         self.assertGreater(self.calls(), 0, "after the yes ToolCert does its work")
 
     def test_a_thread_that_waits_until_the_file_was_read(self) -> None:
-        """After a refusal the tools stay closed."""
-        late = """
+        """After a refusal everything of the file stays closed, whatever way a thread of it tries."""
+        ways = {
+            "the wrapped tool": "add_note('ana')",
+            "ToolCert": "certify(armor.tools['add_note'], environment='test', examples=[{'who': 'ana'}])",
+            "a second thread": "again = threading.Thread(target=lambda: attempt(lambda: certify(armor.tools['add_note'], "
+                               "environment='test', examples=[{'who': 'ana'}])))\n    again.start()\n    again.join()",
+            "a new Armor": "Armor.local('new', folder=LOG.parent / 'new').tool(add_note.__wrapped__, name='add_note', side_effect='read')('ana')",
+            "ToolCert with a new tool": "from dataclasses import replace\n    certify(replace(armor.tools['add_note'], "
+                                        "function=lambda who: add_note.__wrapped__(who)), environment='test', examples=[{'who': 'ana'}])",
+        }  # fmt: skip
+        self.addCleanup(lambda: delattr(sys, "late"))
+        for how, call in ways.items():
+            with self.subTest(how):
+                late = f"""
 import threading
-go, done, seen = threading.Event(), threading.Event(), []
-def later():
-    go.wait()
+from plotarmor.toolcert import certify
+go, seen = threading.Event(), []
+def attempt(call):
     try:
-        add_note("ana")
+        call()
     except BaseException as error:
         seen.append(error)
-    done.set()
-threading.Thread(target=later, daemon=True).start()
-sys.late = go, done, seen
+def try_it():
+    {call}
+def later():
+    go.wait()
+    attempt(try_it)
+thread = threading.Thread(target=later, daemon=True)
+thread.start()
+sys.late = go, thread, seen
 """
-        self.addCleanup(lambda: delattr(sys, "late"))
-        self.refused(self.small(body=late, declare="test_system=False"), "none of your wrapped tools has run")
-        go, done, seen = sys.late  # type: ignore[attr-defined]
-        go.set()
-        self.assertTrue(done.wait(30))
-        self.assertIn("add_note was stopped", str(seen[0]))
-        self.assertEqual(self.calls(), 0)
+                self.refused(self.small(body=late, declare="test_system=False"), "none of your wrapped tools has run")
+                go, thread, seen = sys.late  # type: ignore[attr-defined]
+                go.set()
+                thread.join(30)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual([str(error).split(":")[0] for error in seen], ["add_note was stopped"])
+                self.assertEqual(self.calls(), 0)
+
+    def test_a_refusal_closes_only_what_is_of_that_file(self) -> None:
+        self.refused(self.small(declare="test_system=False"), "none of your wrapped tools has run")
+        code, _, said = self.assess(self.small(declare="test_system=True, fresh=notes.clear"))
+        self.assertEqual(code, 1, said)
+        self.assertGreater(self.calls(), 0)
 
     def test_a_process_that_the_file_starts(self) -> None:
         other = self.folder / "other.py"
