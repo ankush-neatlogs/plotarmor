@@ -96,4 +96,32 @@ jobs:
       - name: Run the browser tests
         working-directory: web
         run: npx playwright test
-  # Add the TypeScript SDK job here when that lane lands.
+  typescript:
+    name: TypeScript client
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Install plotarmor, which checks the records
+        run: uv sync --locked
+      - name: Install the client
+        working-directory: sdk/typescript
+        run: npm ci
+      - name: Check the types
+        working-directory: sdk/typescript
+        run: npm run check
+      - name: Run the tests, which also build the package
+        working-directory: sdk/typescript
+        run: npm test
