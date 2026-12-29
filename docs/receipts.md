@@ -15,8 +15,8 @@ An agent ends with "Your refund of $50 for order-1042 is complete." A receipt sa
 
 ## Prerequisites
 
-- Start in a clean checkout of this repository, on macOS or Linux with [`uv`](https://docs.astral.sh/uv/). Python 3.11 or later works.
-- Keep the repository root as the current directory.
+- Get a checkout with `git clone https://github.com/ankush-neatlogs/plotarmor`. No account is needed. Use macOS or Linux with [`uv`](https://docs.astral.sh/uv/). Python 3.11 or later works.
+- Stay in the folder `plotarmor`. All commands start there.
 - For your own agent: tools that are [wrapped](wrapping-tools.md) and have a `read_back`, and the final message of the run.
 - The examples need no key, account, network or model.
 

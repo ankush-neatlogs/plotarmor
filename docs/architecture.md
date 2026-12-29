@@ -24,8 +24,8 @@ PlotArmor sits between an agent and its tools. It records what happens as events
 
 ### Prerequisites
 
-- Start in a clean checkout of this repository, on macOS or Linux with [`uv`](https://docs.astral.sh/uv/). Python 3.11 or later works.
-- Keep the repository root as the current directory.
+- Get a checkout with `git clone https://github.com/ankush-neatlogs/plotarmor`. No account is needed. Use macOS or Linux with [`uv`](https://docs.astral.sh/uv/). Python 3.11 or later works.
+- Stay in the folder `plotarmor`. All commands start there.
 - The example needs no key, account, network or model.
 
 ```sh
