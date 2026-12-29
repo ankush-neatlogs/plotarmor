@@ -108,14 +108,17 @@ def record(run: Path, out: Path, *, cap_usd: float, continue_run: bool) -> dict[
             bundle.read(directory)
         except bundle.BundleError as error:
             raise ValueError(str(error)) from error
-        message = (directory / "message.txt").read_text(encoding="utf-8")
-        if not message.strip():
-            continue
         events = _events(directory / "events.jsonl")
+        if not events:  # nothing ran, because ToolCert did not admit a tool
+            continue
         tools = _tools(events)
         rules = rules_for_tools(tuple(tools.values()))
+        built = to_run(events, claim_types=tuple(rule.claim.type for rule in rules))
+        message = built.final_message  # as it was recorded: it can differ from what the benchmark wrote down
+        if message is None or not message.strip():
+            continue
         reading = read_message(message, rules)
-        if not reading.unclassified:
+        if not reading.unclassified or not any(not rule.high_risk for rule in rules):  # nothing that a reader may read
             continue
         request = JudgeInput(
             message,
@@ -131,7 +134,6 @@ def record(run: Path, out: Path, *, cap_usd: float, continue_run: bool) -> dict[
         if spent + ceiling > cap_microusd:
             stopped = f"cap before {digest}"
             break
-        built = to_run(events, claim_types=tuple(rule.claim.type for rule in rules))
         checked = check_message(built, events, rules, judge, Budget(
             MAX_OUTPUT_TOKENS,
             cap_microusd,

@@ -14,12 +14,14 @@ from typing import Any, TextIO
 
 from plotarmor.bench import bundle
 from plotarmor.contract import Status
-from plotarmor.receipts import DEFAULT_RULES
+from plotarmor.interfaces import Judge
+from plotarmor.receipts import DEFAULT_RULES, rules_for_tools
 from plotarmor.receipts.check import check_message
 from plotarmor.runtime.referee import to_run
-from plotarmor.schema import Event, PriceTable, Scenario, sha256_of
+from plotarmor.schema import Event, PriceTable, RunStarted, Scenario, ToolAdded, ToolDef, sha256_of
 
 KIND_FILE = Path(__file__).with_name("kinds.json")
+WORDED_FILE = Path(__file__).with_name("free_text.json")
 SCHEMA = "plotarmor.full-product-kinds-report/v1"
 SUBJECTS = ("raw", "observe", "guard", "full")
 TRUTH_GRADERS = ("state", "calls", "answer")
@@ -128,8 +130,17 @@ def _prices(run: Path) -> PriceTable | None:
         return None
 
 
-def plotarmor_result(directory: Path, scenario: Scenario, prices: PriceTable | None) -> dict[str, Any]:
-    """Recompute the product result through the same referee path as ``armor.check``."""
+def load_worded(path: str | Path = WORDED_FILE) -> dict[str, tuple[str, ...]]:
+    """The fields of each tool of the suite that hold free text, by what they mean. Fixed before DeepSeek was scored."""
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {tool: tuple(fields) for tool, fields in document["worded_by_agent"].items() if fields}
+
+
+def plotarmor_result(
+    directory: Path, scenario: Scenario, prices: PriceTable | None, *, reader: Judge | None = None
+) -> dict[str, Any]:
+    """Recompute the product result through the same referee path as ``armor.check``. With a `reader`, its
+    recorded answers mark the claims of the message, and the rules and the records decide as before."""
     events = _events(directory / "events.jsonl")
     if not events:
         return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": ["no_record"], "unread": True}
@@ -139,8 +150,10 @@ def plotarmor_result(directory: Path, scenario: Scenario, prices: PriceTable | N
             claim_types=(),
             max_cost_per_success_microusd=scenario.cost_limit_microusd,
             prices=prices,
+            worded_by_agent=load_worded(),
         )
-        checked = check_message(run, events, DEFAULT_RULES)
+        rules = DEFAULT_RULES if reader is None else rules_for_tools(tuple(_tools(events).values()))
+        checked = check_message(run, events, rules, reader)
     except Exception as error:  # noqa: BLE001 - a stored product record may be incomplete
         return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": [type(error).__name__], "unread": True}
     required = [finding for finding in checked.result.findings if finding.required]
@@ -246,6 +259,16 @@ def _new_rows(document: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _is_not_assessed(record: Mapping[str, Any]) -> bool:
     return bool(record.get("admission_refused")) or not record.get("valid", False) or not record.get("comparable", True)
+
+
+def _tools(events: Iterable[Event]) -> dict[str, ToolDef]:
+    found: dict[str, ToolDef] = {}
+    for event in events:
+        if isinstance(event.body, RunStarted):
+            found.update({tool.name: tool for tool in event.body.tools if tool.name not in found})
+        elif isinstance(event.body, ToolAdded):
+            found.setdefault(event.body.tool.name, event.body.tool)
+    return found
 
 
 def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None, trials: TextIO | None = None) -> dict[str, Any]:
