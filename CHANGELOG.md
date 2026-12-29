@@ -12,6 +12,8 @@ This release comes from the repository checkout. The Python package is not on Py
 
 - Wrap ordinary Python functions with `Armor`. The wrapper records the arguments, the result or the error, the final message, model usage, read-back effects and sub-agent calls. It keeps the tool's signature, return value and exception. [Wrapping tools](docs/wrapping-tools.md)
 - Run in observe mode, or in guard mode with the Idempotency Shield. Guard mode stores a claim before each write. It answers a repeat with the first result, refuses a write with other content, and leaves an unclear write for a person. It reads back the target system, and it follows tools that move a total or start a job. [The Shield](docs/shield.md)
+- Give a complete list of what was asked for, the tools that are allowed, and limits for calls, time and cost. Guard mode refuses what goes beyond them. [Limits and lists](docs/shield.md)
+- Ask a decision model before a write whether the user asked for it, and hold a write that clearly nobody asked for. Off by default. It is a net and no lock. [Ask before a write](docs/ask-before.md)
 - Declare `identity_fields`, `content_fields`, `timeout_ms`, `effect_id_field`, `read_back`, `total`, `job`, `errors` and `redact` on each tool. The Shield uses these declarations. [The Shield guide](docs/shield.md#what-you-need)
 - Turn on guard mode for several machines with the service. The service gives one memory of writes to agents on many machines, with an API key for each project. [The service](docs/service.md)
 - Settle a write in doubt in a local claims file with `plotarmor settle`, or with the Python `settle` function. A person says what became of the write, with a reason and an effect ID. [Settling a write](docs/shield.md#settling-a-write-in-doubt)
@@ -28,6 +30,7 @@ This release comes from the repository checkout. The Python package is not on Py
 - Break a tool on purpose with the deterministic fault layer, and read the fault report with `plotarmor chaosbench`. [Faults](docs/faults.md), [ChaosBench](docs/chaosbench.md)
 - Repeat one task and read the stability report with `plotarmor stability`. [Stability](docs/statistics.md)
 - Read the claims of a final message with `plotarmor receipts`. Fixed rules label each claim as proven, contradicted or unproven. An optional model judge reads text that no rule knows, within a budget. [Receipts](docs/receipts.md)
+- Let a decision model judge what no rule can: what the user asked for, and whether a free sentence is true. The rules go first and always win. Off by default. [Decision model](docs/decide.md), and [how often the verdict is right](docs/verdict-numbers.md)
 - Put cost into useful, retry, duplicate and fallback groups, hold it against limits and export it. Missing cost stays unknown. [Economics](docs/economics.md)
 - Get a signed Ed25519 certificate for a PASS, or a signed baseline for a WARN. Verify it with `plotarmor verify`, revoke it, or collect the evidence in a bundle. [Certificates](docs/certificates.md)
 - Open the stored records as web pages with `plotarmor show DIR` or `plotarmor assess --serve`. The local page serves records of one directory on this machine. [Assess an agent](docs/assess.md)
