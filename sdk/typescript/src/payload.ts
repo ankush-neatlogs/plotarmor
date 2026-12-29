@@ -56,7 +56,7 @@ export function has(stored: Payload, name: string): boolean {
 
 export function isPlain(value: unknown): value is Fields {
   if (typeof value !== "object" || value === null) return false;
-  const parent: unknown = Object.getPrototypeOf(value);
+  const parent: object | null = Object.getPrototypeOf(value);
   // An object from another realm, such as a vm, has another Object.prototype, which has no parent.
   return parent === null || (Object.getPrototypeOf(parent) === null && Object.hasOwn(parent, "hasOwnProperty"));
 }
