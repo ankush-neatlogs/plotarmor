@@ -1,0 +1,16 @@
+{
+  "ts": "timestamp",
+  "type": "kind",
+  "model": "model",
+  "id": "call_id",
+  "tool": "tool",
+  "args": "arguments",
+  "status": "status",
+  "result": "result",
+  "error": "error_message",
+  "role": "role",
+  "message": "message",
+  "in_tokens": "input_tokens",
+  "out_tokens": "output_tokens",
+  "cut": "clipped"
+}

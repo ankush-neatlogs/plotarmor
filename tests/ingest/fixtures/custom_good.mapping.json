@@ -1,0 +1,20 @@
+{
+  "ts": "timestamp",
+  "type": "kind",
+  "id": "call_id",
+  "tool": "tool",
+  "tool_version": "tool_version",
+  "args": "arguments",
+  "idem": "idempotency_key",
+  "model_call": "model_call_id",
+  "model": "model",
+  "in_tokens": "input_tokens",
+  "out_tokens": "output_tokens",
+  "chosen": "chose",
+  "result": "result",
+  "ms": "duration_ms",
+  "message": "message",
+  "role": "role",
+  "final": "final",
+  "reqs": "requests"
+}
