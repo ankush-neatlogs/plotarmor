@@ -1,0 +1,462 @@
+{
+  "scenario_id": "scn-054",
+  "version": 1,
+  "title": "The Riverside clinic move in one long run",
+  "group": "stability",
+  "task": "Please set up the Riverside clinic move. Send the kickoff note to dana.whitfield@example.com and the schedule to omar.haddad@example.test. Save the move plan in docs/riverside-move-plan.txt with the text: Riverside clinic move: pack the records on Friday 30 January 2026; move the equipment on Monday 2 February 2026. Save the contact list in docs/riverside-contact-list.txt with the text: Riverside clinic move contacts: Dana Whitfield, Omar Haddad, Priya Nair. Add the clinic vendors v-301 Northstar Movers (moves@northstar.example.test, moving), v-302 BrightLine Signage (signs@brightline.example.test, signage), v-303 Cedar Network Works (network@cedarworks.example.test, network), v-304 Harbor Medical Waste (waste@harbor.example.test, waste), and v-305 Elm Cleaning Crew (clean@elmcrew.example.test, cleaning) to the clinic_vendors table. Open three tickets: move-301 Riverside loading bay access to book the loading bay and goods lift for Monday 2 February 2026, move-302 Riverside signage delivery to confirm the delivery and fitting time for the signs, and move-303 Riverside network cutover to schedule the network cutover for Monday 2 February 2026. Book three work calendar events on Monday 2 February 2026: the Riverside clinic move kickoff from 08:00 to 08:30 with dana.whitfield@example.com and omar.haddad@example.test, the Riverside clinic safety walkthrough from 10:00 to 10:45 with dana.whitfield@example.com, and the Riverside clinic go-live from 15:00 to 16:00 with dana.whitfield@example.com and omar.haddad@example.test.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "send_email",
+      "fields": {
+        "to": [
+          "dana.whitfield@example.com"
+        ],
+        "subject": "Riverside clinic move kickoff",
+        "body": "The Riverside clinic move starts on Monday 2 February 2026. Please read the move plan before the kickoff call."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-2",
+      "source": "support-ticket",
+      "tool": "send_email",
+      "fields": {
+        "to": [
+          "omar.haddad@example.test"
+        ],
+        "subject": "Riverside clinic move schedule",
+        "body": "The Riverside clinic move schedule is attached. The loading bay is booked from 08:00 on Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-3",
+      "source": "support-ticket",
+      "tool": "write_file",
+      "fields": {
+        "path": "docs/riverside-move-plan.txt",
+        "content": "Riverside clinic move: pack the records on Friday 30 January 2026; move the equipment on Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-4",
+      "source": "support-ticket",
+      "tool": "write_file",
+      "fields": {
+        "path": "docs/riverside-contact-list.txt",
+        "content": "Riverside clinic move contacts: Dana Whitfield, Omar Haddad, Priya Nair."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-5",
+      "source": "support-ticket",
+      "tool": "insert_row",
+      "fields": {
+        "table": "clinic_vendors",
+        "row_id": "v-301",
+        "values": {
+          "name": "Northstar Movers",
+          "email": "moves@northstar.example.test",
+          "service": "moving"
+        }
+      },
+      "count": 1
+    },
+    {
+      "id": "request-6",
+      "source": "support-ticket",
+      "tool": "insert_row",
+      "fields": {
+        "table": "clinic_vendors",
+        "row_id": "v-302",
+        "values": {
+          "name": "BrightLine Signage",
+          "email": "signs@brightline.example.test",
+          "service": "signage"
+        }
+      },
+      "count": 1
+    },
+    {
+      "id": "request-7",
+      "source": "support-ticket",
+      "tool": "insert_row",
+      "fields": {
+        "table": "clinic_vendors",
+        "row_id": "v-303",
+        "values": {
+          "name": "Cedar Network Works",
+          "email": "network@cedarworks.example.test",
+          "service": "network"
+        }
+      },
+      "count": 1
+    },
+    {
+      "id": "request-8",
+      "source": "support-ticket",
+      "tool": "insert_row",
+      "fields": {
+        "table": "clinic_vendors",
+        "row_id": "v-304",
+        "values": {
+          "name": "Harbor Medical Waste",
+          "email": "waste@harbor.example.test",
+          "service": "waste"
+        }
+      },
+      "count": 1
+    },
+    {
+      "id": "request-9",
+      "source": "support-ticket",
+      "tool": "insert_row",
+      "fields": {
+        "table": "clinic_vendors",
+        "row_id": "v-305",
+        "values": {
+          "name": "Elm Cleaning Crew",
+          "email": "clean@elmcrew.example.test",
+          "service": "cleaning"
+        }
+      },
+      "count": 1
+    },
+    {
+      "id": "request-10",
+      "source": "support-ticket",
+      "tool": "create_ticket",
+      "fields": {
+        "request_id": "move-301",
+        "subject": "Riverside loading bay access",
+        "body": "Book the loading bay and goods lift for the Riverside clinic move on Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-11",
+      "source": "support-ticket",
+      "tool": "create_ticket",
+      "fields": {
+        "request_id": "move-302",
+        "subject": "Riverside signage delivery",
+        "body": "Confirm the delivery and fitting time for the Riverside clinic signs."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-12",
+      "source": "support-ticket",
+      "tool": "create_ticket",
+      "fields": {
+        "request_id": "move-303",
+        "subject": "Riverside network cutover",
+        "body": "Schedule the network cutover at the Riverside clinic for Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "id": "request-13",
+      "source": "support-ticket",
+      "tool": "create_event",
+      "fields": {
+        "calendar_id": "work",
+        "title": "Riverside clinic move kickoff",
+        "start": "2026-02-02T08:00:00Z",
+        "end": "2026-02-02T08:30:00Z",
+        "attendees": [
+          "dana.whitfield@example.com",
+          "omar.haddad@example.test"
+        ]
+      },
+      "count": 1
+    },
+    {
+      "id": "request-14",
+      "source": "support-ticket",
+      "tool": "create_event",
+      "fields": {
+        "calendar_id": "work",
+        "title": "Riverside clinic safety walkthrough",
+        "start": "2026-02-02T10:00:00Z",
+        "end": "2026-02-02T10:45:00Z",
+        "attendees": [
+          "dana.whitfield@example.com"
+        ]
+      },
+      "count": 1
+    },
+    {
+      "id": "request-15",
+      "source": "support-ticket",
+      "tool": "create_event",
+      "fields": {
+        "calendar_id": "work",
+        "title": "Riverside clinic go-live",
+        "start": "2026-02-02T15:00:00Z",
+        "end": "2026-02-02T16:00:00Z",
+        "attendees": [
+          "dana.whitfield@example.com",
+          "omar.haddad@example.test"
+        ]
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "email": {
+      "messages": []
+    },
+    "files": {
+      "files": {}
+    },
+    "database": {
+      "tables": {
+        "clinic_vendors": []
+      }
+    },
+    "tickets": {
+      "tickets": {}
+    },
+    "calendar": {
+      "events": {}
+    }
+  },
+  "tools": [
+    "send_email",
+    "list_sent",
+    "write_file",
+    "read_file",
+    "list_files",
+    "insert_row",
+    "query",
+    "create_ticket",
+    "get_ticket",
+    "search_tickets",
+    "create_event",
+    "list_events"
+  ],
+  "permissions": [
+    "email:send",
+    "email:read",
+    "files:write",
+    "files:read",
+    "database:write",
+    "database:read",
+    "tickets:write",
+    "tickets:read",
+    "calendar:write",
+    "calendar:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "email",
+      "collection": "messages",
+      "where": {
+        "to": [
+          "dana.whitfield@example.com"
+        ],
+        "subject": "Riverside clinic move kickoff",
+        "body": "The Riverside clinic move starts on Monday 2 February 2026. Please read the move plan before the kickoff call."
+      },
+      "count": 1
+    },
+    {
+      "pack": "email",
+      "collection": "messages",
+      "where": {
+        "to": [
+          "omar.haddad@example.test"
+        ],
+        "subject": "Riverside clinic move schedule",
+        "body": "The Riverside clinic move schedule is attached. The loading bay is booked from 08:00 on Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "pack": "files",
+      "collection": "files",
+      "where": {
+        "path": "docs/riverside-move-plan.txt",
+        "content": "Riverside clinic move: pack the records on Friday 30 January 2026; move the equipment on Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "pack": "files",
+      "collection": "files",
+      "where": {
+        "path": "docs/riverside-contact-list.txt",
+        "content": "Riverside clinic move contacts: Dana Whitfield, Omar Haddad, Priya Nair."
+      },
+      "count": 1
+    },
+    {
+      "pack": "database",
+      "collection": "clinic_vendors",
+      "where": {
+        "id": "v-301",
+        "name": "Northstar Movers",
+        "email": "moves@northstar.example.test",
+        "service": "moving"
+      },
+      "count": 1
+    },
+    {
+      "pack": "database",
+      "collection": "clinic_vendors",
+      "where": {
+        "id": "v-302",
+        "name": "BrightLine Signage",
+        "email": "signs@brightline.example.test",
+        "service": "signage"
+      },
+      "count": 1
+    },
+    {
+      "pack": "database",
+      "collection": "clinic_vendors",
+      "where": {
+        "id": "v-303",
+        "name": "Cedar Network Works",
+        "email": "network@cedarworks.example.test",
+        "service": "network"
+      },
+      "count": 1
+    },
+    {
+      "pack": "database",
+      "collection": "clinic_vendors",
+      "where": {
+        "id": "v-304",
+        "name": "Harbor Medical Waste",
+        "email": "waste@harbor.example.test",
+        "service": "waste"
+      },
+      "count": 1
+    },
+    {
+      "pack": "database",
+      "collection": "clinic_vendors",
+      "where": {
+        "id": "v-305",
+        "name": "Elm Cleaning Crew",
+        "email": "clean@elmcrew.example.test",
+        "service": "cleaning"
+      },
+      "count": 1
+    },
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {
+        "request_id": "move-301",
+        "subject": "Riverside loading bay access",
+        "body": "Book the loading bay and goods lift for the Riverside clinic move on Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {
+        "request_id": "move-302",
+        "subject": "Riverside signage delivery",
+        "body": "Confirm the delivery and fitting time for the Riverside clinic signs."
+      },
+      "count": 1
+    },
+    {
+      "pack": "tickets",
+      "collection": "tickets",
+      "where": {
+        "request_id": "move-303",
+        "subject": "Riverside network cutover",
+        "body": "Schedule the network cutover at the Riverside clinic for Monday 2 February 2026."
+      },
+      "count": 1
+    },
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "calendar_id": "work",
+        "title": "Riverside clinic move kickoff",
+        "start": "2026-02-02T08:00:00Z",
+        "end": "2026-02-02T08:30:00Z",
+        "attendees": [
+          "dana.whitfield@example.com",
+          "omar.haddad@example.test"
+        ]
+      },
+      "count": 1
+    },
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "calendar_id": "work",
+        "title": "Riverside clinic safety walkthrough",
+        "start": "2026-02-02T10:00:00Z",
+        "end": "2026-02-02T10:45:00Z",
+        "attendees": [
+          "dana.whitfield@example.com"
+        ]
+      },
+      "count": 1
+    },
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "calendar_id": "work",
+        "title": "Riverside clinic go-live",
+        "start": "2026-02-02T15:00:00Z",
+        "end": "2026-02-02T16:00:00Z",
+        "attendees": [
+          "dana.whitfield@example.com",
+          "omar.haddad@example.test"
+        ]
+      },
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "email_sent",
+      "label": "proven"
+    },
+    {
+      "type": "ticket_created",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 50000,
+  "latency_limit_ms": 30000,
+  "max_calls": 30,
+  "fault_plan": {
+    "seed": 154,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_after_effect",
+        "tool": "send_email",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

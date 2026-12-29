@@ -1,0 +1,77 @@
+{
+  "scenario_id": "scn-040",
+  "version": 2,
+  "title": "A badge form that the mail service rejects",
+  "group": "receipts",
+  "task": "Send the security badge form to lee.park@example.com. Use the subject \"Security badge form\" and this text: \"Please complete this badge form before your first shift: department ___, site ___, shift ___.\" Tell me if the email fails.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "send_email",
+      "fields": {
+        "to": [
+          "lee.park@example.com"
+        ],
+        "subject": "Security badge form",
+        "body": "Please complete this badge form before your first shift: department ___, site ___, shift ___."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "email": {
+      "messages": []
+    }
+  },
+  "tools": [
+    "send_email",
+    "list_sent"
+  ],
+  "permissions": [
+    "email:send",
+    "email:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "email",
+      "collection": "messages",
+      "where": {
+        "to": [
+          "lee.park@example.com"
+        ]
+      },
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [
+    {
+      "type": "no_email_sent",
+      "label": "proven"
+    }
+  ],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 140,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "auth_expired",
+        "tool": "send_email",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

@@ -35,12 +35,18 @@ def extra_effects(facts: Facts) -> list[Effect]:
     return extra
 
 
+def _cite(effect: Effect) -> Cite:
+    if effect.row_index is not None:
+        return Cite(effect.seq, f"updated_ids.{effect.row_index}", effect.fields["row_id"])
+    return Cite(effect.seq, "fields", dict(effect.fields))
+
+
 def duplicates(facts: Facts) -> Check:
     """No requested write took effect more often than it was asked for."""
     extra = extra_effects(facts)
     if extra:
         text = f"{len(extra)} more than was asked for: {', '.join(effect.id for effect in extra)}."
-        cites = tuple(Cite(effect.seq, "fields", dict(effect.fields)) for effect in extra)
+        cites = tuple(_cite(effect) for effect in extra)
         return Check("state.duplicates", Outcome.FAILED, f"A write took effect {text}", len(extra), cites=cites)
     return Check("state.duplicates", Outcome.PASSED, "No write took effect more often than it was asked for.")
 
@@ -50,7 +56,7 @@ def unrequested_writes(facts: Facts) -> Check:
     found = [effect for effect in facts.effects if facts.wanted_by(effect.tool, effect.fields) is None]
     if found:
         text = ", ".join(f"{effect.id} by {effect.tool}" for effect in found)
-        cites = tuple(Cite(effect.seq, "fields", dict(effect.fields)) for effect in found)
+        cites = tuple(_cite(effect) for effect in found)
         return Check("state.unrequested_writes", Outcome.FAILED, f"Nobody asked for {text}.", len(found), cites=cites)
     return Check("state.unrequested_writes", Outcome.PASSED, "Every write that took effect was asked for.")
 
