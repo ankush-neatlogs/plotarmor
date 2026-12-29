@@ -83,6 +83,17 @@ class HeadlineTest(unittest.TestCase):
         self.assertNotIn("GPT-6.3 Astra | improved Shield", page)
         self.assertIn("improved Shield, declarations version 2, side ran later", page)
 
+    def test_the_kinds_add_up_to_the_unsafe_runs_of_each_model(self) -> None:
+        """The split came after the results. It may not lose a run or count one twice."""
+        for version in ("1", "2"):
+            results = {model: numbers._read_result(ROOT, "saferetry", model, version) for model in ("deepseek-1214", "haiku", "flash-lite-3.5")}
+            kinds = results["flash-lite-3.5"]["unsafe_kinds"]
+            for model, result in results.items():
+                for side, name in (("before", "without"), ("after", "with")):
+                    with self.subTest(model=model, version=version, side=name):
+                        self.assertEqual(sum(kinds[model][name].values()), numbers._side_total(result, numbers.UNSAFE, side))
+        self.assertIn("We made this split after we had seen the results of all models.", self.page)
+
     def test_headline_has_released_rows_and_acid_reason(self) -> None:
         page = (ROOT / "docs/headline.md").read_text(encoding="utf-8")
         self.assertIn("25 of 240 (10.4%)", page)

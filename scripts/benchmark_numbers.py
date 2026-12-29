@@ -52,6 +52,8 @@ SAFERETRY = (
     ("qwen", "Qwen3.8 Flash", "[S]", None),
     ("astra", "GPT-6.3 Astra", "[S] [P]", "astra-ledgers.json"),
 )
+LATER_MODELS = {"flash-lite-3.5": "Gemini 3.5 Flash Lite"}  # never ran with the first Shield
+KINDS = ("one write made twice", "a batch sent again", "the next step before the job had ended")
 FREE = "$0, no model"
 BILLING_EVIDENCE = (
     ("reservation identity", "reservation_identity"),
@@ -532,6 +534,8 @@ def _model_title(model: str) -> str:
     for name, title, _, _ in SAFERETRY:
         if name == model:
             return title
+    if model in LATER_MODELS:
+        return LATER_MODELS[model]
     return plans.models()[model]["model"].replace("/", " ")
 
 
@@ -548,7 +552,7 @@ def _second_specs(root: Path, benchmark: str | None = None) -> tuple[tuple[str, 
         seen.add(plan.model)
         limits = {"saferetry": "[S]", "acid_bench": "[A]", "tau2": "[T]"}.get(plan.benchmark, "")
         found.append((plan.model, _model_title(plan.model), limits))
-    return tuple(found)
+    return tuple(sorted(found, key=lambda one: one[0] in LATER_MODELS))  # in the order in which they were measured
 
 
 def _read_result(root: Path, benchmark: str, model: str, version: str = "1") -> Record | None:
@@ -882,24 +886,75 @@ def _first_metric(model: Pairs, measure: str, label: str) -> tuple[str, str, str
 
 
 def _headline_sentence(root: Path) -> str:
-    results = [_read_result(root, "saferetry", model) for model, _, _ in _second_specs(root)]
-    results = [result for result in results if result is not None]
-    unsafe = {result["model_title"]: _result_metric(result, UNSAFE) for result in results}
-    solved = {result["model_title"]: _result_metric(result, SUCCESS) for result in results}
-    unsafe_directions = [value[2] for value in unsafe.values()]
-    unsafe_word = unsafe_directions[0] if unsafe_directions and len(set(unsafe_directions)) == 1 else "different numbers of"
-    order = ["DeepSeek V4.1 Flash 1214", "Claude Haiku 5.5"]
-    counts = " and ".join(f"{name.split()[0]} {unsafe[name][0]}" for name in order if name in unsafe)
-    solved_effects = []
-    for name in order:
-        if name in solved:
-            before, after = solved[name][0].split(" → ")
-            estimate = _measurements_from_data(next(row for row in results if row["model_title"] == name)["rows"][1], "after")
-            baseline = _measurements_from_data(next(row for row in results if row["model_title"] == name)["rows"][1], "before")
-            found = paired_difference(baseline, estimate)
-            solved_effects.append(found.interval.estimate if not isinstance(found, NotEnoughData) else 0.0)
-    solved_word = "solved a few tasks less" if solved_effects and all(effect < 0 for effect in solved_effects) else "solved more tasks" if solved_effects and all(effect > 0 for effect in solved_effects) else "changed the number of solved tasks"
-    return f"**With PlotArmor, both models made {unsafe_word} unsafe runs on SafeRetry-Bench: {counts}. Both also {solved_word}, and that difference may be chance.**"
+    results = [result for model, _, _ in _second_specs(root) if (result := _read_result(root, "saferetry", model)) is not None]
+    unsafe = [_result_metric(result, UNSAFE) for result in results]
+    words = {direction for _, _, direction in unsafe}
+    word = words.pop() if len(words) == 1 else "different numbers of"
+    counts = _joined([f"{_short(result)} {metric[0]}" for result, metric in zip(results, unsafe, strict=True)])
+    solved = [sum(_side_total(result, SUCCESS, side) for result in results) for side in ("before", "after")]
+    clear = [_short(result) for result in results if _result_metric(result, SUCCESS)[2] != "no clear difference"]
+    chance = f"For {_joined(clear)} that is more than chance." if clear else "That may be chance."
+    if len(clear) < len(results) and clear:
+        chance = chance[:-1] + ", for the others it may be chance."
+    who = {1: "one model", 2: "both models", 3: "all three models"}.get(len(results), f"all {len(results)} models")
+    twice = _kind_totals(results)
+    all_unsafe = [sum(_side_total(result, UNSAFE, side) for result in results) for side in ("before", "after")]
+    first = f" Together {all_unsafe[0]} → {all_unsafe[1]}, and one write made twice: {twice[KINDS[0]][0]} → {twice[KINDS[0]][1]}." if twice else ""
+    return (
+        f"**With PlotArmor, {who} made {word} unsafe runs on SafeRetry-Bench: {counts}.{first} "
+        f"Solved tasks changed from {solved[0]} to {solved[1]} of {sum(len(_row(result, SUCCESS)['before']) for result in results)}. {chance}**"
+    )
+
+
+def _short(result: Record) -> str:
+    return str(result["model_title"]).split()[0]
+
+
+def _joined(parts: Sequence[str]) -> str:
+    return " and ".join(parts) if len(parts) < 3 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _row(result: Record, measure: str) -> Record:
+    return next(row for row in result["rows"] if row["measure"] == measure)
+
+
+def _side_total(result: Record, measure: str, side: str) -> int:
+    return int(sum(_measurement_value(item) for item in _row(result, measure)[side]))
+
+
+def _kind_totals(results: Sequence[Record]) -> dict[str, tuple[int, int]]:
+    """The unsafe runs of all models by kind. The newest result holds the split for all of them."""
+    kinds = next((result["unsafe_kinds"] for result in results if "unsafe_kinds" in result), None)
+    if kinds is None or set(kinds) != {result["model"] for result in results}:
+        return {}
+    return {kind: (sum(one["without"][kind] for one in kinds.values()), sum(one["with"][kind] for one in kinds.values())) for kind in KINDS}
+
+
+def _declared_sentence(root: Path) -> str:
+    """What changed with declarations version 2, for as many models as have a result."""
+    results = [result for model, _, _ in _second_specs(root) if (result := _read_result(root, "saferetry", model, "2")) is not None]
+    before, after = (sum(_side_total(result, SUCCESS, side) for result in results) for side in ("before", "after"))
+    of = sum(len(_row(result, SUCCESS)["before"]) for result in results)
+    more = [_short(result) for result in results if _result_metric(result, SUCCESS)[2] == "more"]
+    if len(more) == len(results) and results:
+        return f"With these declarations {_joined(more)} each solved more tasks with PlotArmor than without it, together {before} → {after} of {of}, and that is more than chance for each:"
+    return f"With these declarations the solved tasks went from {before} to {after} of {of}:"
+
+
+def _kind_table(root: Path) -> list[str]:
+    results = [result for model, _, _ in _second_specs(root) if (result := _read_result(root, "saferetry", model)) is not None]
+    totals = _kind_totals(results)
+    if not totals:
+        return []
+    kinds = next(result["unsafe_kinds"] for result in results if "unsafe_kinds" in result)
+    lines = [
+        f"| Unsafe runs, without → with | {' | '.join(_short(result) for result in results)} | Together |",
+        "|---|" + "---|" * (len(results) + 1),
+    ]
+    for kind in KINDS:
+        cells = [f"{kinds[result['model']]['without'][kind]} → {kinds[result['model']]['with'][kind]}" for result in results]
+        lines.append(f"| {kind[0].upper()}{kind[1:]} | {' | '.join(cells)} | {totals[kind][0]} → {totals[kind][1]} |")
+    return lines
 
 
 def improved_summary(root: Path) -> str:
@@ -969,26 +1024,6 @@ def _cost_group_lines(root: Path) -> list[str]:
     return lines
 
 
-def _batch_lines(root: Path) -> list[str]:
-    lines = []
-    for model, title, _ in _second_specs(root):
-        result = _read_result(root, "saferetry", model)
-        if result is None:
-            continue
-        categories = result.get("category_unsafe", {})
-        if not categories:
-            continue
-        total_with = sum(item["with"] for item in categories.values())
-        c = categories.get("C", {"without": 0, "with": 0})
-        ab_without = sum(categories.get(name, {"without": 0})["without"] for name in ("A", "B"))
-        ab_with = sum(categories.get(name, {"with": 0})["with"] for name in ("A", "B"))
-        if title == "Claude Haiku 5.5":
-            lines.append(f"With Haiku, all {total_with} unsafe runs that are left are batches: {c['without']} → {c['with']} there, and {ab_without} → {ab_with} in all other tasks.")
-        else:
-            lines.append(f"With {title.split()[0]}, {c['with']} of {total_with} unsafe runs that are left are batches.")
-    return lines
-
-
 def _acid_headline(root: Path) -> str:
     results = {model: _read_result(root, "acid_bench", model) for model, _, _ in _second_specs(root, "acid_bench")}
     deepseek = results.get("deepseek-1214")
@@ -1054,11 +1089,19 @@ def headline_document(root: Path) -> str:
     lines += _version_table(root, "1")
     lines += ["", "If an interval contains 0, the difference may be chance.", "", "## Where it costs", "", "Most of the lost tasks are in one group: the system shows only a total, such as \"3 refunds\", and the write had not happened. PlotArmor then cannot tell and refuses to write again."]
     lines += [f"{line}." for line in _cost_group_lines(root)]
-    lines += ["", "## When PlotArmor is told how to read totals and jobs", "", "The owner of a tool can declare which total a write moves, and how to ask for the state of a job. With these declarations both models solved more tasks with PlotArmor than without it:", ""]
+    lines += ["", "## When PlotArmor is told how to read totals and jobs", "", "The owner of a tool can declare which total a write moves, and how to ask for the state of a job. " + _declared_sentence(root), ""]
     lines += _version_table(root, "2")
-    lines += ["", "Read it with these limits:", "- We wrote the declarations after we had seen the first results.", "- The side with PlotArmor ran some minutes after the side without it.", "- They assume that nobody else changes the same total at that moment. In real systems somebody often does.", "- With DeepSeek, 8 unsafe runs are left, and it was 5 without these declarations.", "", "## What it does not stop yet: batches", "", "A batch is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work."]
-    lines += _batch_lines(root)
-    lines += ["", "## Other benchmarks", "", _acid_headline(root), "", _tau_headline(root), "", "**Whole-product suite:** still running.", "", "## What else to know", "", "- The author of the declarations had read the source of SafeRetry-Bench. We ran one of its four conditions.", "- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. A run of Astra on the improved Shield was stopped after 59 and 58 of 300 runs and gives no number.", "- The first Shield and the improved one ran on different days. We claim no difference between them.", "- Costs are list prices computed from tokens, not bills.", "", "## First Shield baseline", "", "The first Shield remains the stored baseline.", ""]
+    lines += ["", "Read it with these limits:", "- We wrote the declarations after we had seen the first results.", "- The side with PlotArmor ran some minutes after the side without it.", "- They assume that nobody else changes the same total at that moment. In real systems somebody often does.", "- With DeepSeek, 8 unsafe runs are left, and it was 5 without these declarations.", "- Gemini 3.5 Flash Lite had not run when the declarations were written.", "", "## What it stops, and what not yet", ""]
+    lines += _kind_table(root)
+    lines += [
+        "",
+        "- **One write made twice** is what the guard is made for.",
+        "- **A batch** is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work.",
+        "- **The next step too early:** the agent starts a job, does not wait for its end, and goes on. PlotArmor does not know that one call has to wait for another.",
+        "",
+        "We made this split after we had seen the results of all models. The rule is the same for each: the benchmark says what an unsafe run was, and which tasks are batches.",
+    ]
+    lines += ["", "## Other benchmarks", "", _acid_headline(root), "", _tau_headline(root), "", "**Our own suites:** [how often the verdict is right](verdict-numbers.md), and [42 situations in which agents go wrong](broad.md).", "", "## What else to know", "", "- The author of the declarations had read the source of SafeRetry-Bench. We ran one of its four conditions.", "- GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. A run of Astra on the improved Shield was stopped after 59 and 58 of 300 runs and gives no number.", "- The first Shield and the improved one ran on different days. We claim no difference between them.", "- Gemini 3.5 Flash Lite came last, in the evening of 29 December 2026, straight from Google. We took it because it had done best on our own suites. It ran once, with the same product as Claude Haiku, 4 requests at a time on each side in place of 8, and with the smallest setting for reasoning.", "- Costs are list prices computed from tokens, not bills.", "", "## First Shield baseline", "", "The first Shield remains the stored baseline.", ""]
     lines += _first_table(root)
     lines += ["", "[Every number](benchmark-numbers.md), with commit, date and limits."]
     return "\n".join(lines) + "\n"

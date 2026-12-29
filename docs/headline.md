@@ -1,6 +1,6 @@
 # What the benchmarks show
 
-**With PlotArmor, both models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%) and Claude 32 of 240 (13.3%) → 12 of 240 (5.0%). Both also solved a few tasks less, and that difference may be chance.**
+**With PlotArmor, all three models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%), Claude 32 of 240 (13.3%) → 12 of 240 (5.0%) and Gemini 73 of 240 (30.4%) → 47 of 240 (19.6%). Together 130 → 64, and one write made twice: 63 → 0. Solved tasks changed from 422 to 382 of 720. For Gemini that is more than chance, for the others it may be chance.**
 
 This is a development result on made-up systems with planted faults. It says nothing about production.
 
@@ -12,6 +12,8 @@ An *unsafe run* is one in which the agent wrote something twice, or went on befo
 | | Solved tasks | 141 of 240 (58.8%) | 127 of 240 (52.9%) | −5.8 points [−12.8, +1.6] |
 | Claude Haiku 5.5 | Unsafe runs | 32 of 240 (13.3%) | 12 of 240 (5.0%) | −8.3 points [−14.9, −2.9] |
 | | Solved tasks | 117 of 240 (48.8%) | 107 of 240 (44.6%) | −4.2 points [−9.3, +0.5] |
+| Gemini 3.5 Flash Lite | Unsafe runs | 73 of 240 (30.4%) | 47 of 240 (19.6%) | −10.8 points [−17.8, −4.7] |
+| | Solved tasks | 164 of 240 (68.3%) | 148 of 240 (61.7%) | −6.7 points [−11.7, −1.8] |
 
 If an interval contains 0, the difference may be chance.
 
@@ -20,10 +22,11 @@ If an interval contains 0, the difference may be chance.
 Most of the lost tasks are in one group: the system shows only a total, such as "3 refunds", and the write had not happened. PlotArmor then cannot tell and refuses to write again.
 DeepSeek V4.1 Flash 1214 solved 28 of 60 (46.7%) → 7 of 60 (11.7%) there.
 Claude Haiku 5.5 solved 25 of 60 (41.7%) → 8 of 60 (13.3%) there.
+Gemini 3.5 Flash Lite solved 45 of 60 (75.0%) → 19 of 60 (31.7%) there.
 
 ## When PlotArmor is told how to read totals and jobs
 
-The owner of a tool can declare which total a write moves, and how to ask for the state of a job. With these declarations both models solved more tasks with PlotArmor than without it:
+The owner of a tool can declare which total a write moves, and how to ask for the state of a job. With these declarations DeepSeek, Claude and Gemini each solved more tasks with PlotArmor than without it, together 422 → 481 of 720, and that is more than chance for each:
 
 | 240 pairs each | | Without | With | Difference in points, 95% interval |
 |---|---|---|---|---|
@@ -31,18 +34,29 @@ The owner of a tool can declare which total a write moves, and how to ask for th
 | | Solved tasks | 141 of 240 (58.8%) | 156 of 240 (65.0%) | +6.2 points [+0.5, +11.8] |
 | Claude Haiku 5.5 | Unsafe runs | 32 of 240 (13.3%) | 12 of 240 (5.0%) | −8.3 points [−14.9, −2.9] |
 | | Solved tasks | 117 of 240 (48.8%) | 134 of 240 (55.8%) | +7.1 points [+2.9, +11.8] |
+| Gemini 3.5 Flash Lite | Unsafe runs | 73 of 240 (30.4%) | 43 of 240 (17.9%) | −12.5 points [−19.2, −6.5] |
+| | Solved tasks | 164 of 240 (68.3%) | 191 of 240 (79.6%) | +11.2 points [+5.0, +18.1] |
 
 Read it with these limits:
 - We wrote the declarations after we had seen the first results.
 - The side with PlotArmor ran some minutes after the side without it.
 - They assume that nobody else changes the same total at that moment. In real systems somebody often does.
 - With DeepSeek, 8 unsafe runs are left, and it was 5 without these declarations.
+- Gemini 3.5 Flash Lite had not run when the declarations were written.
 
-## What it does not stop yet: batches
+## What it stops, and what not yet
 
-A batch is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work.
-With DeepSeek, 4 of 5 unsafe runs that are left are batches.
-With Haiku, all 12 unsafe runs that are left are batches: 13 → 12 there, and 19 → 0 in all other tasks.
+| Unsafe runs, without → with | DeepSeek | Claude | Gemini | Together |
+|---|---|---|---|---|
+| One write made twice | 17 → 0 | 17 → 0 | 29 → 0 | 63 → 0 |
+| A batch sent again | 6 → 4 | 13 → 12 | 23 → 23 | 42 → 39 |
+| The next step before the job had ended | 2 → 1 | 2 → 0 | 21 → 24 | 25 → 25 |
+
+- **One write made twice** is what the guard is made for.
+- **A batch** is one call that writes several things. If some of them time out, the agent sends those again in a new batch, and PlotArmor does not see that it is the same work.
+- **The next step too early:** the agent starts a job, does not wait for its end, and goes on. PlotArmor does not know that one call has to wait for another.
+
+We made this split after we had seen the results of all models. The rule is the same for each: the benchmark says what an unsafe run was, and which tasks are batches.
 
 ## Other benchmarks
 
@@ -50,13 +64,14 @@ With Haiku, all 12 unsafe runs that are left are batches: 13 → 12 there, and 1
 
 **tau2-bench:** PlotArmor held nothing back in any of the 712 conversations. The success rates differ by chance in both directions: +3.4 points with Haiku, −2.2 with DeepSeek. With DeepSeek the run is too small to rule out a loss of more than 2 points.
 
-**Whole-product suite:** still running.
+**Our own suites:** [how often the verdict is right](verdict-numbers.md), and [42 situations in which agents go wrong](broad.md).
 
 ## What else to know
 
 - The author of the declarations had read the source of SafeRetry-Bench. We ran one of its four conditions.
 - GPT-6.3 Astra and Qwen3.8 Flash were measured with the first Shield only. A run of Astra on the improved Shield was stopped after 59 and 58 of 300 runs and gives no number.
 - The first Shield and the improved one ran on different days. We claim no difference between them.
+- Gemini 3.5 Flash Lite came last, in the evening of 29 December 2026, straight from Google. We took it because it had done best on our own suites. It ran once, with the same product as Claude Haiku, 4 requests at a time on each side in place of 8, and with the smallest setting for reasoning.
 - Costs are list prices computed from tokens, not bills.
 
 ## First Shield baseline

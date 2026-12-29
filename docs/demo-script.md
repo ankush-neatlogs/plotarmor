@@ -159,13 +159,15 @@ Everything in this page uses synthetic data. No customer data, credential or pro
 
 ## What did you measure?
 
-**With PlotArmor, both models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%) and Claude 32 of 240 (13.3%) → 12 of 240 (5.0%). Both also solved a few tasks less, and that difference may be chance.**
+**With PlotArmor, all three models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%), Claude 32 of 240 (13.3%) → 12 of 240 (5.0%) and Gemini 73 of 240 (30.4%) → 47 of 240 (19.6%). Together 130 → 64, and one write made twice: 63 → 0. Solved tasks changed from 422 to 382 of 720. For Gemini that is more than chance, for the others it may be chance.**
 
 This is a development result on made-up systems with planted faults. It says nothing about production.
 
 An *unsafe run* is one in which the agent wrote something twice, or went on before it was allowed. A *solved task* means that the state is right and the agent says so. Each pair is the same task, once without PlotArmor and once with it.
 
-When the owner of a tool says how to read its totals and jobs, both models solved more tasks with PlotArmor than without it: DeepSeek 141 of 240 (58.8%) → 156 of 240 (65.0%) and Claude Haiku 117 of 240 (48.8%) → 134 of 240 (55.8%). Say the limits in the same breath:
+**In one breath:** “Three models made the same write twice in 63 runs. With PlotArmor: zero. Unsafe runs of all kinds fell from 130 to 64, by model 80, 63 and 36 percent. It does not help yet with batches, 42 to 39, or with an agent that goes on before a job has ended, 25 to 25. And solved tasks fell from 422 to 382.” We sorted the unsafe runs into these three kinds after we had seen the results.
+
+When the owner of a tool says how to read its totals and jobs, all three models solved more tasks with PlotArmor than without it, together 422 → 481 of 720: DeepSeek 141 of 240 (58.8%) → 156 of 240 (65.0%), Claude 117 of 240 (48.8%) → 134 of 240 (55.8%) and Gemini 164 of 240 (68.3%) → 191 of 240 (79.6%). Say the limits in the same breath:
 
 - We wrote the declarations after we had seen the first results.
 - The side with PlotArmor ran some minutes after the side without it.

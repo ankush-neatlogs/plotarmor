@@ -33,11 +33,25 @@ class DemoNumbersTest(unittest.TestCase):
     def test_every_count_of_the_answer_stands_on_the_headline_page(self) -> None:
         answer = self.script.split("## What did you measure?", 1)[1].split("**What have you not measured?**", 1)[0]
         counts = re.findall(r"\d+ of 240 \([\d.]+%\)", answer)
-        self.assertEqual(len(counts), 8)
+        self.assertEqual(len(counts), 12)
         for count in counts:
             with self.subTest(count):
                 self.assertIn(count, self.headline)
         self.assertIn("PlotArmor held nothing back in any of the 712 conversations", self.headline)
+
+    def test_the_sentence_in_one_breath_has_the_sums_of_the_headline_page(self) -> None:
+        said = self.script.split("**In one breath:**", 1)[1].split("”", 1)[0]
+        table = {line.split(" | ")[0].strip("| "): line.strip("| ").split(" | ")[-1] for line in self.headline.splitlines() if " → " in line and line.startswith("| ")}
+        for kind in ("A batch sent again", "The next step before the job had ended"):
+            before, after = table[kind].split(" → ")
+            with self.subTest(kind):
+                self.assertIn(f"{before} to {after}", said)
+        self.assertEqual(table["One write made twice"], "63 → 0")
+        unsafe, solved = ([int(n) for n in re.findall(rf"{measure} \| (\d+) of 240 \([\d.]+%\) \| (\d+) of 240", self.headline.split("## Where it costs")[0]) for n in n] for measure in ("Unsafe runs", "Solved tasks"))
+        self.assertIn(f"from {sum(unsafe[::2])} to {sum(unsafe[1::2])}", said)
+        self.assertIn(f"from {sum(solved[::2])} to {sum(solved[1::2])}", said)
+        shares = [int(100 * (before - after) / before + 0.5) for before, after in zip(unsafe[::2], unsafe[1::2], strict=True)]
+        self.assertIn(f"by model {shares[0]}, {shares[1]} and {shares[2]} percent", said)
 
     def test_the_questions_of_the_jury_have_an_answer(self) -> None:
         for question in ("What have you not measured?", "Is looking before a retry new?", "How is this different from observability?", "Does an AI decide the verdict?"):
