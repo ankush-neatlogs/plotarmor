@@ -628,7 +628,7 @@ class GradeTest(unittest.TestCase):
                         file.write_text(good.replace(commit, other))
                         with self.assertRaisesRegex(SystemExit, "no committed plan"):
                             report(runs, ["astra"])
-                    for value, says in (("7" * 40, "with the Shield 6666"), ("c" * 64, "not all started from one plan")):
+                    for value, says in (("7" * 40, "with the Shield 6666"), (STARTED["plan_sha256"], "immutable plan content")):
                         file.write_text(good.replace(value, "6" * len(value)))
                         with self.assertRaisesRegex(SystemExit, says):
                             report(runs, ["astra"])

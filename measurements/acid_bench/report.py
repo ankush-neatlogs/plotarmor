@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from measurements import checkout, plans
+from measurements import checkout, ledgers, plans
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.attempts import again, completed
 from measurements.acid_bench.grade import labels
@@ -202,6 +202,12 @@ def read(arm: Path, seen: set[str], plan: Plan | None) -> dict[tuple[str, int], 
 def _one(folder: Path, name: str) -> str:
     seen: set[str] = set()
     plan, file_sha256 = _plan(folder)
+    ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
+    try:
+        if plan and ledger.is_file():
+            ledgers.require_reconciled(ledger)
+    except ValueError as error:
+        raise SystemExit(f"NOT COMPARED: {error}") from error
     plain = read(folder / "plain", seen, plan)
     lines = [f"## {name}", ""]
     guards = sorted(folder.glob("guard-*"))

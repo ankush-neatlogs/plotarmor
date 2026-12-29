@@ -13,7 +13,7 @@ from measurements import plans
 
 SHIELD = "7" * 40
 TREES = {"src/plotarmor/shield": SHIELD, "src/plotarmor/runtime": "8" * 40, "src/plotarmor": "9" * 40}
-STARTED = {"trees": TREES, "plan_sha256": "c" * 64}  # what a run notes beside its commit and its side
+STARTED = {"trees": TREES, "plan_sha256": plans.content_sha256(plans.FILE.read_bytes())}  # what a run notes beside its commit and its side
 
 
 @contextmanager

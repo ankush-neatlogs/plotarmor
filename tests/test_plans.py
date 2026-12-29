@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
@@ -60,6 +59,28 @@ class PlansTest(unittest.TestCase):
             for recorded in ([], [None], [SECOND[:7]], [SECOND + "+changes"], [SECOND, "6" * 40]):
                 with self.subTest(recorded=recorded), self.assertRaisesRegex(plans.NoPlan, "no committed plan"):
                     plans.find("tau2", "astra", recorded)
+
+    def test_plan_hash_uses_immutable_content_and_rejects_tampering(self) -> None:
+        data = json.loads(plans.FILE.read_text(encoding="utf-8"))
+        data["shields"]["second"].update(commit=SECOND, shield_tree=SHIELD)
+        content = json.dumps(data).encode()
+        (plan,) = [item for item in plans.read(content) if item.shield == "second" and item.model == "astra" and item.benchmark == "tau2"]
+        record = {"commit": SECOND, "trees": {"src/plotarmor/shield": SHIELD}, "plan_sha256": plans.content_sha256(content)}
+        self.assertEqual(plans.check_start(plan, record), plan.plan_sha256)
+        data["plans"][-1]["caps_usd"]["astra"] = 9999
+        tampered = json.dumps(data).encode()
+        with self.assertRaisesRegex(ValueError, "immutable plan content"):
+            plans.check_start(plan, {**record, "plan_sha256": plans.content_sha256(tampered)})
+
+    def test_open_or_null_pins_cannot_support_a_start_record(self) -> None:
+        plan = next(item for item in plans.load() if item.benchmark == "tau2" and item.model == "astra" and not item.first)
+        record = {"commit": SECOND, "trees": {"src/plotarmor/shield": SHIELD}, "plan_sha256": "a" * 64}
+        with self.assertRaisesRegex(plans.NoPlan, "plan is open"):
+            plans.check_start(plan, record)
+        with pinned(SECOND):
+            plan = next(item for item in plans.load() if item.benchmark == "tau2" and item.model == "astra" and not item.first)
+            with self.assertRaisesRegex(ValueError, "valid plan hash"):
+                plans.check_start(plan, {**record, "plan_sha256": "0" * 64})
 
     def test_the_first_shield_keeps_its_own_plans(self) -> None:
         """Its results are not taken for those of the second one, and nobody can pin the second to its commit."""
@@ -333,7 +354,7 @@ class StartTest(unittest.TestCase):
         self.assertEqual(len(reads), 1)
         self.assertIn("1500", work.raw[0].arguments)
         self.assertNotIn("9999", work.raw[0].arguments)
-        self.assertEqual(sha256, hashlib.sha256(content).hexdigest())
+        self.assertEqual(sha256, plans.content_sha256(content))
 
     def test_the_hash_of_the_plan_reaches_the_runners(self) -> None:
         with tempfile.TemporaryDirectory() as name, mock.patch.object(start, "APART_S", 0), mock.patch("sys.stdout"):
@@ -481,7 +502,7 @@ class SafeRetryReportTest(unittest.TestCase):
         ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
         self.addCleanup(ledger.unlink, missing_ok=True)
         ledger.write_text('{"kind": "reserve"}\n{"kind": "settle", "known": false, "note": "rate_limit"}\n')
-        self.assertIn("requests: 1, of which 1 were refused or failed (1 rate_limit)", self.compare())
+        self.assertIn("NOT COMPARED: usage reconciliation failed", self.compare())
         self.assertIn(f"plan: deepseek-1214, second Shield. PlotArmor {SECOND}", said)
         self.assertIn("all core tasks: 240 pairs of 30 tasks\n  UNSAFE          120 ->    0   no interval: no_spread", said)
         self.assertIn("NOT COMPARED: no committed plan", report.compare(self.raw, self.guard))
@@ -521,7 +542,7 @@ class SafeRetryReportTest(unittest.TestCase):
             self.write()
             note = report.started(file)
             good = note.read_text()
-            for bad in (good.replace(SECOND, "6" * 40), good.replace("true", "0").replace("false", "true"), good.replace("7" * 40, "6" * 40), good.replace("c" * 64, "d" * 64), None):
+            for bad in (good.replace(SECOND, "6" * 40), good.replace("true", "0").replace("false", "true"), good.replace("7" * 40, "6" * 40), good.replace(STARTED["plan_sha256"], "d" * 64), None):
                 note.unlink() if bad is None else note.write_text(bad)
                 self.assertIn("NOT COMPARED", self.compare(), (file.name, bad))
 

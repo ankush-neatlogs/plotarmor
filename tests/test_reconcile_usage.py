@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from measurements import ledgers
 from measurements.reconcile_usage import main
 
 MODEL = "synthetic/model-a"
@@ -94,6 +95,29 @@ class ReconcileUsageTest(unittest.TestCase):
 
     def unknown_kinds(self, report: dict[str, Any]) -> set[str]:
         return {unknown["kind"] for unknown in report["unknowns"]}
+
+    def test_missing_usage_file_is_not_a_pass(self) -> None:
+        self.write(self.ledger, [reserve(), settle()])
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = main(["--ledger", str(self.ledger), "--usage", str(self.usage)])
+        report = json.loads(output.getvalue())
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_usage_file", self.codes(report))
+        with self.assertRaisesRegex(ledgers.LedgerEvidenceError, "invalid_usage_file"):
+            ledgers.require_reconciled(self.ledger, self.usage)
+
+    def test_open_or_unknown_reservation_blocks_report_evidence(self) -> None:
+        self.write(self.ledger, [reserve()])
+        self.write(self.usage, [])
+        with self.assertRaisesRegex(ledgers.LedgerEvidenceError, "open_reservation"):
+            ledgers.require_reconciled(self.ledger, self.usage)
+        unknown = settle(known=False, usd=HOLD)
+        unknown.pop("input_tokens")
+        unknown.pop("output_tokens")
+        self.write(self.ledger, [reserve(), unknown])
+        with self.assertRaisesRegex(ledgers.LedgerEvidenceError, "unknown_settlement"):
+            ledgers.require_reconciled(self.ledger, self.usage)
 
     def test_complete_usage_matches_ledger_and_exits_zero(self) -> None:
         code, report, _ = self.run_tool([reserve(), settle()], [usage()])

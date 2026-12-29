@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from measurements import plans
+from measurements import ledgers, plans
 from measurements.ledgers import requests
 from measurements.plans import Plan
 from plotarmor.stats import Comparison, Measurement, paired_difference
@@ -106,6 +106,9 @@ def _pairs(raw: Path, guard: Path) -> tuple[Plan, str | None, list[tuple[Run, Ru
         keys = hashlib.sha256(json.dumps(sorted(map(list, side))).encode()).hexdigest()
         if len(runs) != len(side) or len(side) != ours["runs_a_side"] or keys != ours["runs_sha256"]:
             raise ValueError("missing, double or other runs than those of the plan")
+    ledger = raw.resolve().parent.with_name(f"{raw.resolve().parent.name}.ledger.jsonl")
+    if ledger.is_file():
+        ledgers.require_reconciled(ledger)
     return plan, file_sha256, [(sides[0][key], sides[1][key]) for key in sorted(sides[0])]
 
 

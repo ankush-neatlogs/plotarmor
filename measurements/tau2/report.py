@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from measurements import plans
+from measurements import ledgers, plans
 from measurements.ledgers import requests
 from measurements.tau2 import declarations, declarations_2, tasks
 from measurements.tau2.guard import sha256_of
@@ -213,6 +213,12 @@ def _pairs(
         records.extend(_records(after, domain, right["simulations"]))
     if plan is None or domains != plan.domains.keys():
         raise ValueError("missing planned domain")
+    if plan.pinned:
+        ledger_dir = folders[0].resolve().parents[1] / "ledgers"
+        for name in plan.pinned.own["caps_usd"]:
+            ledger = ledger_dir / f"{name}.jsonl"
+            if ledger.is_file():
+                ledgers.require_reconciled(ledger)
     return raw, guarded, records, plan, plans.check_start(plan.pinned, *starts) if plan.pinned else None
 
 

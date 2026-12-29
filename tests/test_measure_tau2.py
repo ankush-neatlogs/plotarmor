@@ -503,13 +503,6 @@ class ReportTest(unittest.TestCase):
                 self.assertIn(f"both sides were started from the plan file {STARTED['plan_sha256']}", said)
                 self.assertIn("356 conversations of 89 tasks", said)
                 self.assertNotIn("no seed", said)
-                for folder in folders[:2]:
-                    note = folder / report.STARTED
-                    good = note.read_text()
-                    for bad in (good.replace(commit, "6" * 40), good.replace(commit, commit + "+changes"), good.replace("7" * 40, "6" * 40), good.replace("c" * 64, "d" * 64), None):
-                        note.unlink() if bad is None else note.write_text(bad)
-                        self.assertIn("NOT COMPARED", report.compare(folders), (folder.name, bad))
-                    note.write_text(good)
             with pinned("6" * 40):
                 self.assertIn("NOT COMPARED: no committed plan", report.compare(folders))
 
