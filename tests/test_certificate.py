@@ -57,7 +57,7 @@ def status_of(assessment: s.Assessment, name: N) -> Status:
 
 
 def none(at_ms: int = NOW) -> c.Revocations:
-    return c.Revocations(ORG, PROJECT, at_ms)
+    return c.Revocations(ORG, PROJECT, at_ms, project_wide=True)
 
 
 class AssessmentTest(unittest.TestCase):
@@ -508,7 +508,9 @@ class ResolveTest(unittest.TestCase):
     def find(self, *signed: s.UnverifiedCertificate, revoked: tuple[str, ...] = (), **changes: Any) -> Any:
         def ask(assessment_id: str) -> c.Revocations:
             items = [s.Revocation(ORG, PROJECT, assessment_id, None, NOW, "user-1", "x")]
-            return replace(none(), items=tuple(items if assessment_id in revoked else ()))
+            return c.Revocations(
+                ORG, PROJECT, NOW, tuple(items if assessment_id in revoked else ()), assessment_id=assessment_id
+            )
 
         given = {"org_id": ORG, "project_id": PROJECT, "agent": AGENT, **changes}
         return c.resolve(signed, self.keys, NOW, ask, **given)

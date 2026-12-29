@@ -27,6 +27,7 @@ from plotarmor.runtime.effects import (
     adrive,
     attributed,
     drive,
+    effect_names,
     read_since_the_last_call,
     reading,
     reading_before,
@@ -146,6 +147,7 @@ class Run:
         read_before: bool = False,
     ) -> None:
         self.context = context
+        self._effect_names = effect_names(context)
         self._parent = parent
         self._tools = tools
         self._actions = actions
@@ -295,7 +297,7 @@ class Run:
 
     def _look_at(self, name: str) -> bool:
         try:
-            self._keep(name, drive(reading_before(self._tools[name], self._to_read[name])))
+            self._keep(name, drive(reading_before(self._tools[name], self._to_read[name], self._effect_names)))
         except Exception as exc:  # noqa: BLE001 - then nobody knows what was there
             if not trying.get():
                 self._unseen(name, exc)
@@ -306,7 +308,7 @@ class Run:
         for name, identities in self._to_read.items():
             if inspect.iscoroutinefunction(self._tools[name].read_back):
                 try:
-                    self._keep(name, await adrive(reading_before(self._tools[name], identities)))
+                    self._keep(name, await adrive(reading_before(self._tools[name], identities, self._effect_names)))
                 except Exception as exc:  # noqa: BLE001 - see above
                     self._unseen(name, exc)
 
@@ -443,7 +445,7 @@ class Run:
         cannot be read back is left out.
         """
         try:
-            body = drive(reading(self._events(), *self._read_backs()))
+            body = drive(reading(self._events(), *self._read_backs(), names=self._effect_names))
         except Exception as exc:  # noqa: BLE001 - nothing was read back, and the agent goes on
             return self._not_read(exc)
         return self._read(body)
@@ -452,7 +454,7 @@ class Run:
         """The same for tools with an async `read_back`."""
         self._read_async = True
         try:
-            body = await adrive(reading(self._events(), *self._read_backs()))
+            body = await adrive(reading(self._events(), *self._read_backs(), names=self._effect_names))
         except Exception as exc:  # noqa: BLE001 - see above
             return self._not_read(exc)
         return self._read(body)
@@ -466,7 +468,7 @@ class Run:
         self, tools: Iterable[str], effects: Iterable[Effect], seen: Mapping[str, int] | None = None
     ) -> EffectsRead:
         """Record effects that someone else read. Without `seen`, cross-run order is unknown."""
-        return self._read(attributed(self._events(), tools, effects, seen))
+        return self._read(attributed(self._events(), tools, effects, seen, names=self._effect_names))
 
     def _read(self, body: EffectsRead) -> EffectsRead:
         if body.seen is not None:

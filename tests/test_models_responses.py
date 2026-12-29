@@ -195,6 +195,18 @@ class ResponsesTest(unittest.TestCase):
             },
         )
 
+    def test_a_key_split_across_output_parts_sets_the_stop_flag(self) -> None:
+        item = message("")
+        item["content"] = [
+            {"type": "output_text", "text": KEY[: len(KEY) // 2]},
+            {"type": "output_text", "text": KEY[len(KEY) // 2 :]},
+        ]
+        self.provider.answers[:] = [stream(wire(events(item)))]
+        model = self.model()
+        response = model.complete([user("Hi")])
+        self.assertEqual(response.text, "[redacted]")
+        self.assertTrue(model.key_came_back)
+
     def test_reasoning_goes_back_with_its_calls_and_no_more_of_it_than_needed(self) -> None:
         items = [THOUGHT, message("Let me see.", phase="commentary"), call("a", '{"id": 1}'), call("b", '{"id": ')]
         response = self.ask(stream(wire(events(*items))))

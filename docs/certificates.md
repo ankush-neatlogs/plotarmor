@@ -46,7 +46,7 @@ answer.certified, answer.state, answer.reason
 | `expired`, `not_yet_valid` | Outside its time: 90 days from the assessment, at most 365 |
 | `revocation_unknown` | Nobody could say whether it was revoked, or the answer is over a day old. Ask again |
 
-Everything but revocation works offline. Pass `None` for `revocations` if you could not ask. An empty `Revocations` says that you asked and there were none. An `UnverifiedCertificate` is only a file: never show it as a result.
+Everything but revocation works offline. Pass `None` for `revocations` if you cannot ask. Use `c.revocations_of(records, org_id, project_id, assessment_id, now)` for one assessment. An empty answer proves no revocation only when it names that assessment. A complete project list uses `c.Revocations(org_id, project_id, now, items, project_wide=True)`. An older answer without either scope gives `revocation_unknown`. An `UnverifiedCertificate` is only a file: never show it as a result.
 
 The signature is Ed25519 over the UTF-8 bytes of `payload`. `tests/contracts/signing.json` has cases with their answers for other languages.
 

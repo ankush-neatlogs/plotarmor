@@ -211,8 +211,8 @@ def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
     if result.status is ResultStatus.OK:
         assert result.result is not None
         fields = _fields(result.result)[0]
-        if result.effect_id is not None:
-            fields["effect_id"] = result.effect_id
+        if (effect_id := result.effect_id or calls.hidden_effect_id(call_id)) is not None:
+            fields["effect_id"] = effect_id
         out |= {"status": "ok", "result": fields}
         if calls.maker(call_id) not in calls.made:
             out["answered_from"] = others.write(calls.replay(call_id), call.tool)
