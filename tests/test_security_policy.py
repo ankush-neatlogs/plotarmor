@@ -259,6 +259,32 @@ class SecretTest(RuntimeCase):
         self.assertIn("order-1", text)
         self.assertNotIn(SECRET, text)
 
+    def test_a_seen_effect_id_is_removed_from_a_later_error(self) -> None:
+        previous = "abc-123"
+
+        def send(order_id: str, card_ref: str) -> str:
+            if card_ref == "new-card":
+                raise ValueError(f"card_ref {previous} exists already")
+            return card_ref
+
+        armor = self.make()
+        tool = armor.tool(
+            send,
+            side_effect="write",
+            identity_fields="order_id",
+            effect_id_field="card_ref",
+            redact="card_ref",
+            timeout_ms=1,
+            read_back=lambda _: [],
+        )
+        with armor.run():
+            self.assertEqual(tool("order-1", previous), previous)
+            with self.assertRaises(ValueError):
+                tool("order-1", "new-card")
+        result = [body for body in self.bodies("tool_result") if body.error is not None][-1]
+        self.assertNotIn(previous, result.error.message)
+        self.assertIn("[redacted]", result.error.message)
+
     def pay(self) -> Any:
         """A payment whose answer is lost. The owner keeps the reference of the card out of the record."""
         made: list[dict[str, str]] = []

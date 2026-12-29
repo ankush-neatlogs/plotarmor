@@ -46,6 +46,17 @@ class EffectNames:
         self._lock = threading.Lock()
         self._names: dict[tuple[str, str], str] = {}
         self._originals: dict[tuple[str, str], str] = {}
+        self._values: dict[str, set[str]] = {}
+
+    def remember(self, tool: ToolDef, value: Any) -> None:
+        if not _hidden_id(tool) or not isinstance(value, (str, int)) or isinstance(value, bool):
+            return
+        with self._lock:
+            self._values.setdefault(tool.name, set()).add(str(value))
+
+    def known(self, tool: ToolDef) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(self._values.get(tool.name, ()))
 
     def stored_id(self, tool: ToolDef, effect_id: str) -> str:
         if not _hidden_id(tool):

@@ -140,7 +140,7 @@ Hidden effect IDs become `hidden-1`, `hidden-2`, and so on, in first-appearance 
 - a secret under a name such as `pin`, `cvv`, `card_number`, `otp` or `dsn`, unless its text is one of the forms above;
 - a password in a sentence or after a name in free text, such as `password=...` or `?token=...`, and `user:password@host` without `scheme://`;
 - a bearer token of fewer than 20 letters without a digit, outside a header, and a key such as `sk-...` that stands alone in a text;
-- a secret that a tool returns under another name or in its own words;
+- a secret that a tool returns under another name or in its own words, such as `card_ref abc-123 exists already` when PlotArmor has never seen `abc-123`;
 - a redacted field of a request, if another tool of the same project has the same name, was wrapped before, and does not hide that field. Give each tool a name of its own.
 
 Where values can still be, on purpose:
