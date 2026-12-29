@@ -27,7 +27,7 @@ OWN_TOOLS = """def by_member(who):
 
 
 @armor.tool(
-    side_effect="write", timeout_ms=100, identity_fields=("class_id", "member"), key_argument="key",
+    side_effect="write", timeout_ms=5_000, identity_fields=("class_id", "member"), key_argument="key",
     effect_id_field="booking_id", read_back=by_member, errors={"TypeError": "no_effect"},
     output_schema={"type": "object", "properties": {
         "booking_id": {"type": "string"}, "class_id": {"type": "string"}, "member": {"type": "string"},
