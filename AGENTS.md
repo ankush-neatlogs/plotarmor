@@ -39,8 +39,9 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## This is somebody's laptop
 
-- At most **6 agents** work at one time, counting workers and reviewers. The coordinator starts a new one only when one of them has ended.
+- At most **10 agents** work at one time, counting workers and reviewers but not the coordinator. Until 13:30 IST on 29 December 2026: 16, of which at most 5 on Astra while a benchmark run uses the same gateway. The coordinator starts a new one only when one of them has ended.
 - While you work, run only the tests of your own module. Run the full suite once, before the handoff.
+- **Until the end of 29 December 2026** a worker does not run the full check before the handoff. The handoff says "full check not run" and lists what was run: the tests of the module and of every module that imports a changed one, Ruff, mypy on `src` with the extras installed, and `git diff --check`. Service and storage work also runs its Postgres and compose tests. The coordinator runs the full check on the exact merged tree before each push to `main`, for at most four branches that touch different files. The Shield, and TOOL-016 with BENCH-034, land alone. A branch that breaks a group is taken out and goes back to its author; nobody repairs on `main`. After the last landing before 15:00 IST, the full check and the README steps run once from a fresh clone.
 - No parallel test runners, and no mutation, fuzz, simulation or load runs in the background. Something heavy runs alone, after the coordinator agrees, on at most 4 cores.
 - At most one browser runs at a time across all workers. Close it when the check is done.
 - Before the handoff, stop every server, browser, container and test process that you started, and check that none is left.
@@ -55,6 +56,8 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## Models
 
+**29 December 2026:** Claude works again, on `claudeAgent-neatlogs`, as much as possible until 13:30 IST and then only if the user says so. GPT-6.3 Astra works beside it. Where both are free, Claude reviews what Astra wrote and Astra reviews what Claude wrote. No Claude model is a model under test.
+
 | Model | Target | Effort | Used for |
 |---|---|---|---|
 | Claude Fable 5.2 | `claudeAgent-neatlogs` / `claude-fable-5-2`, never through another provider | high | The hardest and longest work: joining modules, crash safety, the benchmark runner and graders, certificates. At most two at a time |
@@ -63,7 +66,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 | GPT-6.1 Sol | `pi-neatlogs` / `gateway/gpt-6.1-sol`, or `codex` | chosen for the task | Most module work, reviews |
 | DeepSeek 1214 | `pi-neatlogs` / `openrouter/deepseek/deepseek-v4.1-flash-1214` | max | Fixtures, adapters, scenarios, guides. It never reviews |
 
-No other model is used. Fable and Opus are one family, so neither reviews the other. Reviews go to Astra or Sol through `gateway/`, one reviewer at a time while a benchmark run uses the same gateway, and none while a run of Astra goes on. If the gateway is slow, the review waits. Where two reviews are due, one is enough to go on, and the card says that the second is still owed.
+No other model is used. Reviews go to Astra or Sol through `gateway/`. Workers and reviewers go on while a benchmark run uses the same gateway. If the gateway slows down or fails, start no new ones until it recovers, and never count an error of the gateway as a result of the agent under test. Where two reviews are due, one is enough to go on, and the card says that the second is still owed.
 
 **OpenRouter: only small models from a fixed list.** For workers, reviewers and benchmarks alike: `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-v4.1-flash`, `anthropic/claude-haiku-5.5`, `qwen/qwen3.8-flash`. A Claude login is never used in place of an API key. No other model without the user's yes to that model, asked with its price and an estimate; never Gemini or an OpenAI model. The one exception is Muse Wonder (`meta/muse-wonder`, max) for reviews, and only when the gateway is down or slow: the coordinator starts it and reports the cost. It is never a model under test. The list in code is `measurements/openrouter.py`, and every benchmark that uses OpenRouter starts through it: a configuration file of somebody else may name other models.
 
@@ -71,7 +74,7 @@ Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repo
 
 ## Review
 
-- A pack is reviewed once, at an exact commit, by a different model family from its author. Contracts, security, tenancy, the Shield, certificates and releases get two reviewers.
+- A pack is reviewed once, at an exact commit, by a fresh session that did not write it. Until the user says otherwise (29 December 2026), the reviewer may be the same model or family as the author; the card then says so. Contracts, security, tenancy, the Shield, certificates and releases get two reviewers.
 - A wrong verdict, evidence that points at the wrong record, a lost or repeated side effect, a leak between tenants, or something that does not work as documented blocks the merge. Everything else becomes a card.
 - Disagreements are settled by reproducing the problem.
 

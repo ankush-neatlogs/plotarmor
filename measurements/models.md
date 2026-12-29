@@ -1,6 +1,8 @@
 # Models under test
 
-Chosen on 28 December 2026 by how much they are used, before any of them ran with PlotArmor. All of them are run and all are reported, also where PlotArmor changes little. No model is added or left out after its result is known.
+Chosen on 28 December 2026 by how much they are used, before any of them ran with PlotArmor. The plan was to run all of them and to report all of them, also where PlotArmor changes little.
+
+**Models that run without and with PlotArmor:** DeepSeek V4.1 Flash 1214, Claude Haiku 5.5, Qwen3.8 Flash, and GPT-6.3 Astra as the frontier comparison. Three models of the list below do not, and the next section says why. Of the three leading models at [1], only Haiku is left. So these results do not speak for the models that most support agents use.
 
 | Model | Why | Route and provider | Reasoning |
 |---|---|---|---|
@@ -12,7 +14,29 @@ Chosen on 28 December 2026 by how much they are used, before any of them ran wit
 | Qwen3.8 Flash, `qwen/qwen3.8-flash` | The same | OpenRouter, Alibaba, as published | off, as published |
 | GPT-6.3 Astra, `gpt-6.3-astra` | The contrast: a frontier model | A third-party gateway | its normal default |
 
-**Not run: Gemini 3 Flash and Gemini 3.8 Flash.** On 28 December 2026, before any run of theirs, the provider refused both: "The request is prohibited due to a violation of provider Terms Of Service." We did not look for a way around that. Their rows stay in the report as not run, and no other model takes their place.
+## Changes to the list
+
+**28 December 2026, 22:52 IST: GPT-6 Luna dropped,** after runs without PlotArmor and before any run with PlotArmor.
+
+- Reason: we cannot tell which model the gateway serves under this name, and it behaves differently from the published one. With a visible record, and the write done, 28% of its runs were unsafe (17 of 60), against 3% (2 of 60) in the published data. Of 177 pairs of runs with the same input, 152 had the same number of input tokens and 25 had not. So most of what the model got was the same as published, but we cannot rule out a small difference in how the input reached it. (Corrected on 28 December after a review: an earlier version of this page said that all were equal.)
+- What there is: 479 runs of SafeRetry-Bench without PlotArmor. Condition C0 is complete with 300; C1, C2 and C3 have 57, 61 and 61 of 280 each. Every label is in `saferetry/results/luna-raw.jsonl`. The report names them.
+- It is left out of every other benchmark as well.
+
+GPT-6.3 Astra comes through the same gateway, so the same doubt applies. Its row says "as served by a third-party gateway". It is there for the contrast and not for the headline.
+
+**28 December 2026: Gemini 3 Flash and Gemini 3.8 Flash not run.** Before any run of theirs, the provider refused both: "The request is prohibited due to a violation of provider Terms Of Service." We did not look for a way around that. No run was saved, so the only evidence is this message, which the coordinator read during the test and did not store. Their rows stay in the report as not run.
+
+No other model takes the place of these three. From here on, no model leaves the list because of its result.
+
+## Which model runs which benchmark
+
+Decided on 28 December 2026 at 23:09 IST, while the first run of ACID-Bench was still going and before we had looked at any result of it:
+
+- **SafeRetry-Bench:** all four models.
+- **ACID-Bench:** DeepSeek 1214 first. Its author's data leaves little room for a guard: in 780 published runs a write took effect twice 15 times, because the shops refuse most repeats themselves. If DeepSeek shows nothing that a second model could teach us, Haiku and Qwen do not run it, to save money, and the report says so.
+- **tau2-bench,** normal work without faults: DeepSeek 1214 first, then Haiku on a part of the tasks that is chosen before the run.
+
+## Settings
 
 Extra, only to check our setup: `deepseek/deepseek-v4.1-flash`, the older build with published results, at Alibaba with reasoning off, as published. It started before this list was written, without PlotArmor.
 

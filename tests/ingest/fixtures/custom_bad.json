@@ -1,0 +1,13 @@
+[
+  {"ts": 1700000000000, "tool": "refund", "id": "cx", "args": {"order": "ox"}},
+  {"ts": 1700000000000, "type": "tool_call", "id": "c1", "tool": "refund", "args": {"order": "o1"}},
+  {"ts": 1700000000000, "type": "tool_call", "id": "c1", "tool": "refund", "args": {"order": "o1"}},
+  {"ts": 1700000000010, "type": "tool_call", "id": "c2", "tool": "bad tool!", "args": {}},
+  {"ts": 1700000000020, "type": "tool_result", "id": "c1", "status": "ok"},
+  {"ts": 1700000000030, "type": "tool_result", "id": "cX", "error": "boom"},
+  {"ts": 1700000000040, "type": "message", "role": "alien", "message": "hello"},
+  {"ts": 1700000000050, "type": "model_usage", "model": "gpt-bad", "in_tokens": "nan", "out_tokens": 2},
+  {"ts": "not-a-date", "type": "tool_call", "id": "c3", "tool": "refund", "args": {}},
+  {"ts": 1700000000060, "type": "weird", "detail": "unknown"},
+  {"ts": 1700000000070, "type": "tool_call", "id": "c4", "tool": "refund", "args": {"order": "o4"}, "cut": true}
+]

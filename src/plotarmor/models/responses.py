@@ -11,6 +11,8 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
+from plotarmor.contract import loads
+
 from .client import Message, ModelResponse, TokenUsage, ToolCall, ToolSchema
 from .fields import arguments, count, text
 
@@ -113,7 +115,9 @@ def read_stream(stream: http.client.HTTPResponse, timeout_s: float) -> dict[str,
                 failed = event.get("response")
                 raise _failure(failed.get("error") if isinstance(failed, dict) else None)
             elif kind in ("response.completed", "response.incomplete"):
-                response = dict(event["response"])
+                response = event["response"]
+                if not isinstance(response, dict):
+                    raise TypeError("response must be a JSON object")
                 # The last event may leave the items out. The reference says to use those that were done.
                 if len(done) >= len(response.get("output") or ()):
                     response["output"] = [done[index] for index in sorted(done)]
@@ -154,7 +158,7 @@ def _events(stream: http.client.HTTPResponse) -> Iterator[dict[str, Any]]:
             whole, data = b"\n".join(data), []
             if whole == b"[DONE]":
                 return
-            event = json.loads(whole)
+            event = loads(whole)
             if not isinstance(event, dict):
                 raise TypeError("an event is an object")
             yield event
