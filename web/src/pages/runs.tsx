@@ -2,7 +2,7 @@ import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query
 import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import type { FormEvent } from "react";
 import type { RunFilter } from "../api/client.ts";
-import { ApiError } from "../api/client.ts";
+import { ApiError, isUnreadable } from "../api/client.ts";
 import { queries } from "../api/queries.ts";
 import type { Passport, RunResult } from "../api/types.ts";
 import { duration } from "../lib/format.ts";
@@ -29,10 +29,16 @@ export function RunsPage() {
           ? filtered || cursor
             ? <Empty title="No run fits"><p>Change the filter, or <Link to="/runs">show all runs</Link>.</p></Empty>
             : <Empty title="No runs yet"><p>Wrap the tools of an agent with PlotArmor and run it once.</p></Empty>
-          : <><RunTable runs={records} /><Pager from="/runs" next={next_cursor} cursor={cursor} shown={records.length} what="run" /></>}
+          : <><UnreadableRows records={records} /><RunTable runs={records.filter((item): item is Passport => !isUnreadable(item))} /><Pager from="/runs" next={next_cursor} cursor={cursor} shown={records.length} what="run" /></>}
       </Async>
     </>
   );
+}
+
+function UnreadableRows({ records }: { records: readonly (Passport | { readonly unreadable: true; readonly file: string; readonly message: string })[] }) {
+  const damaged = records.filter(isUnreadable);
+  if (damaged.length === 0) return null;
+  return <ul className="results unreadable-list">{damaged.map((item) => <li key={item.file}><MarkView mark={{ text: "Could not be read", icon: "missing", tone: "missing" }} /><div><h2><Text>{item.file}</Text></h2><p><Text>{item.message}</Text></p></div></li>)}</ul>;
 }
 
 function Filters({ filter, filtered }: { filter: RunFilter; filtered: boolean }) {

@@ -18,7 +18,16 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli.assess import TOOL_TESTER, as_json, given, load, title, verify
 from plotarmor.cli.demo import DOCUMENT
-from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, scope_for
+from plotarmor.cli.records import (
+    DirectoryEvents,
+    DirectoryRecords,
+    Unreadable,
+    _belongs,
+    _made_at,
+    _read,
+    id_of,
+    scope_for,
+)
 from plotarmor.contract import ContractError, RunResult, loads
 from plotarmor.schema import (
     ActionReceipt,
@@ -76,13 +85,7 @@ class Shown:
             case ["runs", run_id, part] if part in _ONE:
                 return self._one(_ONE[part], run_id)
             case [name] if name in _LISTS:
-                found = self.records.every(*self.scope, _LISTS[name])
-                # The test of a tool is no run of an agent. Its record can be opened, but it is not listed.
-                found = [r for r in found if not (isinstance(r, Passport) and r.agent.name == TOOL_TESTER)]
-                held = [self._held(r) if isinstance(r, Assessment) else r for r in found]
-                records = [record.to_dict() for record in held]
-                wanted = {k: v for k, v in query.items() if k not in ("cursor", "limit")}
-                return _page([r for r in records if all(_at(r, k) == v for k, v in wanted.items())], query)
+                return self._listed(name, query)
             case ["assessments", assessment_id, "report"]:
                 if (done := load(self.directory, assessment_id)) is None:
                     raise NotThere
@@ -90,6 +93,32 @@ class Shown:
             case [name, record_id] if name in ("assessments", "certificates"):
                 return self._one(_LISTS[name], record_id)
         raise NotThere
+
+    def _listed(self, name: str, query: Mapping[str, str]) -> dict[str, Any]:
+        kind = _LISTS[name]
+        records: list[Any] = []
+        damaged: list[dict[str, Any]] = []
+        try:
+            entries = self.records._entries(kind)
+        except Unreadable as exc:
+            entries = []
+            damaged.append(_damaged(self.directory, self.directory / "records" / kind.__name__, exc))
+        for path in entries:
+            if path.suffix != ".json":
+                continue
+            try:
+                found = _read(path, kind)
+            except Unreadable as exc:
+                damaged.append(_damaged(self.directory, path, exc))
+                continue
+            if found is not None and _belongs(*self.scope, found):
+                if isinstance(found, Passport) and found.agent.name == TOOL_TESTER:
+                    continue
+                records.append(self._held(found) if isinstance(found, Assessment) else found)
+        records.sort(key=lambda record: (_made_at(record), id_of(record)), reverse=True)
+        values = [_damaged_value(item) for item in damaged] + [record.to_dict() for record in records]
+        wanted = {k: v for k, v in query.items() if k not in ("cursor", "limit")}
+        return _page([item for item in values if _unreadable(item) or all(_at(item, k) == v for k, v in wanted.items())], query)
 
     def _demo(self) -> Any:
         try:
@@ -104,14 +133,32 @@ class Shown:
         return (self._held(found) if isinstance(found, Assessment) else found).to_dict()
 
     def _held(self, assessment: Assessment) -> Assessment:
-        done = load(self.directory, assessment.assessment_id)
-        assert done is not None
-        return done.assessment
+        try:
+            done = load(self.directory, assessment.assessment_id)
+        except (ContractError, KeyError, Unreadable):
+            return assessment
+        return assessment if done is None else done.assessment
 
     def _verify(self, certificate_id: str) -> Any:
         if (answer := verify(self.directory, certificate_id)) is None:
             raise NotThere
         return answer.to_dict()
+
+
+def _damaged(directory: Path, path: Path, exc: Unreadable) -> dict[str, str]:
+    try:
+        name = path.relative_to(directory).as_posix()
+    except ValueError:
+        name = path.name
+    return {"file": name, "message": "The record file cannot be read. Restore it from a backup or assess again."}
+
+
+def _damaged_value(item: Mapping[str, str]) -> dict[str, Any]:
+    return {"unreadable": True, **item}
+
+
+def _unreadable(record: Any) -> bool:
+    return isinstance(record, dict) and record.get("unreadable") is True
 
 
 def _page(records: Sequence[Any], query: Mapping[str, str]) -> dict[str, Any]:
@@ -213,13 +260,15 @@ def newest_page(directory: str | os.PathLike[str]) -> str:
     start page."""
     if (Path(directory) / DOCUMENT).is_file():
         return "demo"
-    found = DirectoryRecords(directory).list(*scope_for(directory), Assessment, limit=1).records
+    page = Shown(directory).answer("GET", "/v1/assessments", {"limit": "200"})
+    found = [Assessment.from_dict(item) for item in page["records"] if not _unreadable(item)]
     return f"results/{found[0].assessment_id}" if found else ""
 
 
 def newest_text(directory: str | os.PathLike[str]) -> str:
     """What the page at `newest_page` says first, and what its certificate is worth now."""
-    found = DirectoryRecords(directory).list(*scope_for(directory), Assessment, limit=1).records
+    page = Shown(directory).answer("GET", "/v1/assessments", {"limit": "200"})
+    found = [Assessment.from_dict(item) for item in page["records"] if not _unreadable(item)]
     done = load(directory, found[0].assessment_id) if found else None
     return "" if done is None else f"{done.assessment.verdict}: {title(done)}\n{given(done)}\n"
 
