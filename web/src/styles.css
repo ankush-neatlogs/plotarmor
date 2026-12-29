@@ -558,11 +558,12 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 .demo-story-head { display: grid; gap: 0.3rem; }
 .demo-story-head h2 { display: flex; gap: 0.65rem; font-size: clamp(1.45rem, 3vw, 2.1rem); line-height: 1.15; }
 .demo-story-number { color: var(--quiet); font-variant-numeric: tabular-nums; }
-.demo-story-context { max-width: 78ch; margin: 0; font-size: 1.05rem; }
+.demo-story-context { max-width: 110ch; margin: 0; font-size: 1.05rem; }
 .demo-retry-count { margin: 0; font-weight: 650; }
 .demo-columns { display: grid; gap: 0.9rem; }
 .demo-column { display: grid; gap: 0.55rem; align-content: start; min-width: 0; padding: 0.9rem clamp(0.8rem, 2vw, 1.2rem) 1rem; background: var(--sheet); border-radius: var(--radius); }
-.demo-column h3, .demo-run h3, .demo-run h4 { color: var(--quiet); font-size: 0.95rem; font-weight: 400; }
+.demo-column h3, .demo-run h3 { font-size: 1.05rem; font-weight: 650; }
+.demo-run h4 { color: var(--quiet); font-size: 0.95rem; font-weight: 400; }
 .demo-column-value { display: grid; min-height: 3.2rem; align-content: center; padding: 0.55rem 0.75rem; border: 2px solid var(--ink); border-radius: 4px; }
 .demo-column-value strong { font-size: 1.25rem; }
 #worse .demo-column-value strong { font-size: clamp(2.2rem, 5vw, 3.4rem); line-height: 1.1; font-variant-numeric: tabular-nums; }
