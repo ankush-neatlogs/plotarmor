@@ -16,7 +16,6 @@ from plotarmor._common import (
     finding,
     names,
     positions,
-    same,
     show,
     times,
 )
@@ -48,7 +47,6 @@ class Matching:
     covered: dict[str, Request] = field(default_factory=dict)  # by effect id
     unclear: dict[str, str] = field(default_factory=dict)
     unidentified: dict[str, str] = field(default_factory=dict)
-    failed: dict[str, list[str]] = field(default_factory=dict)  # request id -> declared no-effect records
 
     def is_unsupported(self, effect: Effect) -> bool:
         return not any(effect.id in x for x in (self.covered, self.unclear, self.unidentified))
@@ -83,14 +81,6 @@ def match(facts: Facts) -> Matching:
     for request in sorted(run.requests or (), key=most_fields_first):
         identity = run.policy.identity_fields.get(request.tool, ())
         lacks = [name for name in identity if name not in asked[request.id]]
-        out.failed[request.id] = [
-            effect.id
-            for effect in effects
-            if facts.status_state(effect.tool, effect.fields) == "failed"
-            and effect.tool == request.tool
-            and not lacks
-            and all(same(effect.fields.get(name), value) for name, value in asked[request.id].items())
-        ]
         equal, _, unknown = index.compare(request.tool, asked[request.id])
         mine = out.supported[request.id] = []
         if lacks:
@@ -333,7 +323,17 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
             parts.append(_status_part(facts, effect))
             continue
         if facts.legacy_failed(effect.tool, effect.fields) is not None:
-            parts.append(_status_part(facts, effect, legacy=True))
+            legacy = _status_part(facts, effect, legacy=True)
+            if len(run.effects) > 1:
+                parts.append(
+                    Part(
+                        Status.NOT_MET,
+                        f"{legacy.summary} The record remains an extra write without this declaration.",
+                        legacy.evidence,
+                    )
+                )
+            else:
+                parts.append(legacy)
             continue
         gap = matching.unidentified.get(effect.id) or matching.unclear.get(effect.id)
         evidence = facts.cite(Source.EFFECTS, effect.id, "fields")
@@ -358,18 +358,12 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
 
 def _delivered(facts: Facts, matching: Matching, request: Request, gaps: tuple[str, ...]) -> Part:
     found = matching.supported[request.id]
-    failed = matching.failed.get(request.id, ())
     unknown = [effect_id for effect_id in found if facts.status_state(facts.effects[effect_id].tool, facts.effects[effect_id].fields) == "unknown"]
     legacy = [effect_id for effect_id in found if facts.legacy_failed(facts.effects[effect_id].tool, facts.effects[effect_id].fields)]
     done = [effect_id for effect_id in found if effect_id not in {*unknown, *legacy}]
     evidence = facts.cite(Source.REQUESTS, request.id, "count", "fields")
-    for effect_id in (*failed, *found):
+    for effect_id in found:
         evidence += facts.cite(Source.EFFECTS, effect_id, "fields")
-    if failed:
-        effect = facts.effects[failed[0]]
-        field = facts.status_detail(effect.tool)[0] if facts.status_detail(effect.tool) else "status"
-        summary = f"{show(request.id)} has a record with {field} failed, so the requested write did not happen."
-        return Part(Status.NOT_MET, summary, evidence)
     if unknown:
         return _status_part(facts, facts.effects[unknown[0]])
     if legacy:

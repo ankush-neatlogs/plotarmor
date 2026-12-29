@@ -61,7 +61,7 @@ def find_refunds(identity):
     redact="note",                   # never stored in events
 )
 def create_refund(order_id: str, amount: int, note: str = "") -> dict:
-    refunds.append({"refund_id": f"refund-{len(refunds) + 1}", "order_id": order_id, "amount": amount})
+    refunds.append({"refund_id": f"refund-{len(refunds) + 1}", "order_id": order_id, "amount": amount, "status": "paid"})
     return refunds[-1]
 ```
 
@@ -86,7 +86,7 @@ def send_letter(to: str) -> str:
 **Record status.** If a returned record has a status field, the owner can declare which values settle the write:
 `status=RecordStatus("status", done=("paid", "open"), failed=("failed", "canceled"))`. A declared failed value is no effect. A value in neither list is inconclusive. The outcome and duplicate checks use this declaration, and an action receipt is failed or uncertain instead of done. A declared done value overrides the generic word rule, so an honest draft invoice can be proven when `draft` is declared done.
 
-Without this declaration, the Shield keeps its current behavior. In guard mode it may answer a retry with a failed refund, because the Shield tree is frozen. Claims keep the RCPT-005 word rule. The outcome report names the missing status declaration when a record says `failed`, so missing evidence cannot pass.
+Without this declaration, the Shield keeps its current behavior. In guard mode it may answer a retry with a failed refund, because the Shield tree is frozen. Claims keep the RCPT-005 word rule. A failed record remains a record beside a good record, so outcome and duplicate checks can be `not_met`; the outcome report names the missing status declaration when a record says `failed`, so missing evidence cannot pass.
 
 
 | The record in the target system | Return it? |

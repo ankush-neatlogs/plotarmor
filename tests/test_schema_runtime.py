@@ -77,6 +77,12 @@ class ToolDefTest(unittest.TestCase):
         status = s.RecordStatus("status", done=("draft", "paid"), failed=("failed",))
         tool = replace(REFUND, status=status)
         self.assertEqual(s.ToolDef.from_dict(tool.to_dict()), tool)
+        with self.assertRaisesRegex(s.ContractError, "does not define 'status'"):
+            replace(
+                REFUND,
+                output_schema={"type": "object", "properties": {"refund_id": {"type": "string"}}},
+                status=status,
+            )
         with self.assertRaisesRegex(s.ContractError, "must not repeat"):
             s.RecordStatus("status", done=("draft",), failed=("draft",))
 

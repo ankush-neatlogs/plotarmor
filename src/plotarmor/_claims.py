@@ -367,8 +367,11 @@ class _Judge:
     def may_not_be_done(self, found: int) -> _Label:
         effect = self.records.first(found)[0]
         name = self.state(effect) or ""
-        reason = f"The record {show(effect.id)} has the {name} {show(effect.fields[name])}: {_NOT_SHOWN}"
-        return self.unproven(reason, self.facts.cite(Source.EFFECTS, effect.id, "id", f"fields.{name}"))
+        value = effect.fields.get(name, "missing")
+        reason = f"The record {show(effect.id)} has the {name} {show(value)}: {_NOT_SHOWN}"
+        unknown = self.facts.status_state(effect.tool, effect.fields) == "unknown"
+        paths = ("id", f"fields.{name}") if name in effect.fields else ("id", "fields")
+        return self.unproven(reason, self.facts.cite(Source.EFFECTS, effect.id, *paths), unknown)
 
     def sum_of_all(self, alike: int, unclear: int, names_: list[str]) -> _Label:
         """Whether the fields add up to the claim over these records. `unclear` may belong to them."""
@@ -411,8 +414,8 @@ class _Judge:
         reason = f"{names(absent or partly)} cannot be compared between the claim and {show(effect.id)}."
         return self.unproven(reason, self.compared([effect], fields))
 
-    def unproven(self, reason: str, evidence: tuple[Evidence, ...]) -> _Label:
-        return Label.UNPROVEN, reason, evidence, False
+    def unproven(self, reason: str, evidence: tuple[Evidence, ...], conflict: bool = False) -> _Label:
+        return Label.UNPROVEN, reason, evidence, conflict
 
     def cited(self, *paths: str) -> tuple[Evidence, ...]:
         return self.facts.cite(Source.CLAIMS, self.claim.id, *paths)

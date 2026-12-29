@@ -170,6 +170,12 @@ class ToolDef(Record):
         if not isinstance(properties, dict):
             raise ContractError("input_schema.properties", "must be an object")
         named = (*self.identity_fields, *self.content_fields)
+        if self.status is not None and self.output_schema is not None:
+            output_properties = self.output_schema.get("properties")
+            if not isinstance(output_properties, dict) or self.status.field not in output_properties:
+                raise ContractError(
+                    "status.field", f"output_schema.properties does not define {self.status.field!r}"
+                )
         if len(set(named)) != len(named):
             raise ContractError("content_fields", "a field may appear once in identity and content")
         for name in (*named, *filter(None, [self.key_argument])):
