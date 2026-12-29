@@ -146,7 +146,10 @@ It prints `met`. `print(report)` shows the verdict, the reasons in plain words a
 | The last message of the agent | `run.final(text)`, or `run.final(await agent())`. Something that is still to be awaited is refused with a `TypeError`: the agent has not run | Its claims are not proven: BLOCK |
 | How the agent words what a tool did | `armor.check(run, says={...})`. Sentences about refunds, charges, emails and tickets of the sandbox tools [are known](receipts.md) | The same |
 | Which input text the agent may choose | `worded_by_agent=("body",)` in `armor.tool(...)` | A named field may differ only when both values are ordinary free text; an unnamed field stays exact |
-| What it cost, and your limit | `run.usage("model", cost_usd=0.002)`, `armor.check(run, tool_cost_usd=0, max_cost_usd=0.05)` | Not known: WARN |
+| What it cost, and your limit | `run.usage("model", cost_usd=0.002)`, `armor.check(run, tool_cost_usd=0, max_cost_usd=0.05)` | No limit: no cost comparison. A limit without prices or usage gives WARN |
+| How many consecutive identical lookups to allow | `armor.check(run, max_identical_reads=12)` | More than eight with the same answer give WARN, even without a cost limit |
+
+A different answer can show progress, for example when a job finishes. A write interrupts the sequence. [Cost and waste](contract.md#cost-and-waste-economicscost_per_success) explains how PlotArmor counts the calls.
 
 A sentence in `says` must state plainly that the thing was done. One with "not", "will", "tried" or the like is refused, but only in English: in another language you have to take care yourself. It fits only as a whole, so "I almost refunded 50 for order-1." is not read as a refund. Whatever is left over is not proven.
 

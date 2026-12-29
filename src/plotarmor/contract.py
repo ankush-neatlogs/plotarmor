@@ -175,6 +175,7 @@ class Policy:
     declared_claim_types: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)]
     max_cost_per_success_microusd: int | None
     worded_by_agent: dict[str, tuple[Name, ...]] | None = added(None)
+    max_identical_reads: Positive | None = added(None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +234,7 @@ class Call:
     extra_effect_ids: tuple[str, ...] = added(())  # effects that the Shield found and cannot explain
     shield_ms: int | None = added(None)  # the part of duration_ms in which the Shield held the call
     action_key: str | None = added(None)  # the action for which the Shield let this write run
+    incomplete_read: bool = added(False)  # two partial answers cannot prove that the answers were the same
 
 
 @dataclass(frozen=True, slots=True)
@@ -721,6 +723,7 @@ def _parse_policy(value: Any, where: str) -> Policy:
         _list(d["declared_claim_types"], f"{where}.declared_claim_types", _name),
         _opt(_int, d["max_cost_per_success_microusd"], f"{where}.max_cost_per_success_microusd"),
         _opt(lambda item, at: _map(item, at, names), d["worded_by_agent"], f"{where}.worded_by_agent"),
+        _opt(lambda item, at: _int(item, at, 1), d["max_identical_reads"], f"{where}.max_identical_reads"),
     )
 
 
@@ -820,6 +823,7 @@ def _parse_call(value: Any, where: str) -> Call:
         _list(d["extra_effect_ids"], f"{where}.extra_effect_ids", _text),
         _opt(_int, d["shield_ms"], f"{where}.shield_ms"),
         _opt(_text, d["action_key"], f"{where}.action_key"),
+        _bool(d["incomplete_read"], f"{where}.incomplete_read"),
     )
     if call.status is CallStatus.OK and (call.result is None or call.error is not None):
         raise ContractError(where, "an ok call has a result and no error")

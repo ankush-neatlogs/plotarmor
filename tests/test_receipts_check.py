@@ -12,13 +12,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from plotarmor.contract import ContractError, Label, Run, Status
+from plotarmor.contract import ContractError, Label, Run, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.receipts import DEFAULT_RULES, REFUND, ClaimRule, MessageCheck, PartKind, check_message, read_message
 from plotarmor.runtime import Armor
 from plotarmor.schema import ClaimType, EffectsRead, Message, sha256_of
 from tests.measure_receipts import load
 from tests.receipts_support import R50, recorded, refund
+from tests.runtime_support import MemoryEvents
 
 GOOD = "Your refund of $50.00 for order-1042 is complete."
 
@@ -306,7 +307,7 @@ class CheckMessageTest(unittest.TestCase):
         self.assertEqual(go("failed", returned=False, lost=False)[0], 1)
 
     def test_the_stored_examples_are_judged_as_before(self) -> None:
-        """The digests of their results before 29 December 2026, when a status began to count."""
+        """The results of engine 0.1.1, apart from the engine version itself."""
         before = {
             "refund-recovered": "947ae33c843972bebeb9532af8e3936a98f3f3b776ce2fd6687fc6f70108c971",
             "refund-duplicate": "0b2e7d87a47ad811789fa8750ff98c00d9bfe48e531a7fd1522a9cd722839bd7",
@@ -315,7 +316,10 @@ class CheckMessageTest(unittest.TestCase):
         }
         examples = Path(__file__).parent.parent / "examples"
         stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json") if not path.name.endswith(".scenario.json")}
-        found = {name: sha256_of(check_run(Run.from_dict(run)).to_dict()) for name, run in stored.items()}
+        found = {
+            name: sha256_of(replace(check_run(Run.from_dict(run)), engine_version="0.1.1").to_dict())
+            for name, run in stored.items()
+        }
         self.assertEqual(found, before)
 
     def test_a_denial_beside_a_claim_must_be_proven_too(self) -> None:
@@ -376,6 +380,36 @@ class CheckMessageTest(unittest.TestCase):
             with self.subTest(same):
                 self.assertEqual(status(same, "order-200"), ("not_assessed", ["proven", "unproven"]))
                 self.assertEqual(status(same, "order-200", "order-200"), ("not_assessed", ["proven", "unproven"]))
+
+    def test_a_false_denial_names_the_sentence_with_and_without_owner_rules(self) -> None:
+        armor = Armor("agent", "1", plane="build", events=MemoryEvents())
+        ledger: list[dict[str, str]] = []
+
+        @armor.tool(
+            side_effect="write", identity_fields="order_id", timeout_ms=1000, key_argument="key",
+            effect_id_field="refund_id", read_back=lambda who: list(ledger),
+        )
+        def create_refund(order_id: str, key: str) -> dict[str, str]:
+            ledger.append({"refund_id": "refund-1", "order_id": order_id})
+            return ledger[-1]
+
+        @armor.tool(side_effect="write", identity_fields="ticket_id", timeout_ms=1000)
+        def close_ticket(ticket_id: str) -> str:
+            return ticket_id
+
+        denial = "I could not refund order-200."
+        with armor.run(requests=[{"tool": "create_refund", "fields": {"order_id": "order-200"}}]) as run:
+            create_refund("order-200", "key-1")
+            run.final(denial)
+        for says in ({"create_refund": "I refunded {order_id}."}, {}, {"close_ticket": "I closed {ticket_id}."}):
+            with self.subTest(says=says):
+                report = armor.check(run, says=says)
+                self.assertIs(report.verdict, Verdict.BLOCK, str(report))
+                self.assertIn(denial, " ".join(str(report).split()))
+                (receipt,) = report.result.receipts
+                self.assertIs(receipt.label, Label.CONTRADICTED)
+                self.assertEqual(receipt.required, "create_refund" in says)
+                self.assertEqual("refund_completed" in report.run.policy.declared_claim_types, "create_refund" in says)
 
     def test_two_recipients(self) -> None:
         def mail(*to: str) -> dict[str, Any]:

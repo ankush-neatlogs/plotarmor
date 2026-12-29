@@ -23,7 +23,7 @@ from plotarmor.contract import (
 )
 from plotarmor.interfaces import Judge
 from plotarmor.receipts import MessageCheck, PartKind, Reading, check_message
-from plotarmor.receipts.reading import build, doubt
+from plotarmor.receipts.reading import DENIED, build, doubt
 from plotarmor.receipts.rules import rules_for_tools
 from plotarmor.runtime.referee import Gap, GapKind, find_gaps, to_run
 from plotarmor.runtime.runs import microusd
@@ -119,12 +119,14 @@ def review(
     max_cost_usd: float | None = None,
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
+    max_identical_reads: int | None = None,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
 ) -> Report:
     """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
         events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
+        max_identical_reads=max_identical_reads,
         worded_by_agent=worded_by_agent,
         reader=reader,
     )
@@ -146,6 +148,7 @@ def judge(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
+    max_identical_reads: int | None = None,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
 ) -> tuple[MessageCheck, dict[str, ToolDef], bool]:
@@ -155,13 +158,17 @@ def judge(
     sentences = [_Sentence(tools, tool, text) for tool, texts in (says or {}).items() for text in _list(texts)]
     # A rule for the refunds of another tool would find no record, and call a true sentence false.
     rules = list(rules_for_tools(tuple(tools.values())))
+    # The owner's sentence and the built-in rule can name the same action in different ways.
+    named = tuple(dict.fromkeys(s.tool for s in sentences))
+    aliases = [rule.claim.type for rule in rules if rule.claim.tool in named]
     run = to_run(
         events,
         earlier=earlier,
-        claim_types=tuple(dict.fromkeys(s.tool for s in sentences)),
+        claim_types=(*named, *aliases, *(kind + DENIED for kind in aliases)),
         max_cost_per_success_microusd=None if max_cost_usd is None else microusd(max_cost_usd),
         prices=price_tables(prices, tool_cost_usd, tools),
         title=title,
+        max_identical_reads=max_identical_reads,
         worded_by_agent=worded_by_agent,
     )
     checked = check_message(
@@ -316,6 +323,8 @@ class _Context:
         )
 
     def answer(self, finding: Finding) -> Answer:
+        if finding.check == COST and finding.status in (Status.NOT_MET, Status.NOT_APPLICABLE):
+            return Answer(finding.check, None, finding.status, finding.required, finding.summary)
         why, todo = "", tuple[str, ...]()
         if finding.status in (Status.NOT_MET, Status.INCONCLUSIVE):
             why, todo = self._wrong(finding), self._repair(finding)

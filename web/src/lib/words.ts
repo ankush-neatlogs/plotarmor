@@ -130,7 +130,7 @@ const CHECKS: Readonly<Record<string, string>> = {
   "stability.side_effects": "Same changes",
   "stability.cost": "Same cost",
   "outcome.requested_effects": "What was asked for happened",
-  "economics.cost_per_success": "Cost of one success",
+  "economics.cost_per_success": "Cost and waste",
   "passport.final": "Complete records",
   "drift.version": "Version",
   "drift.model": "Model",
@@ -144,6 +144,8 @@ export const checkTitle = (name: string) => (Object.hasOwn(CHECKS, name) ? CHECK
 
 /** The answer of a finding about one run as a plain sentence, like `in_words` in plotarmor/words.py. */
 export function inWords(check: string, status: string, tool: string | null): string {
+  if (check === "economics.cost_per_success" && status === "not_met") return checkTitle(check);
+  if (check === "economics.cost_per_success" && status === "not_applicable") return "Nobody set a cost limit.";
   if (!Object.hasOwn(WORDS, check)) return checkTitle(check);
   const words = WORDS[check as keyof typeof WORDS];
   const text = {

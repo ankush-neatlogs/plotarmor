@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import plotarmor
@@ -166,11 +167,14 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(canonical_json(result.to_dict()), canonical_json(result_dict()))
 
     def test_an_old_result_version_still_verifies(self) -> None:
-        run = Run.from_dict(run_dict())
-        data = result_dict()
-        data["engine_version"] = "0.1.0"
-        RunResult.from_dict(data).verify_against(run)
+        folder = Path(__file__).parent / "contracts" / "valid"
+        run = Run.from_dict(loads((folder / "run.json").read_bytes()))
+        data = loads((folder / "run-result.json").read_bytes())
+        result = RunResult.from_dict(data)
+        result.verify_against(run)
+        self.assertEqual(result.to_dict(), data)
 
+    def test_each_status_gives_its_verdict(self) -> None:
         required, optional = "outcome.requested_effects", "economics.cost_per_success"
         for status in (Status.NOT_MET, Status.NOT_ASSESSED, Status.INCONCLUSIVE):
             for check, verdict in ((required, "BLOCK"), (optional, "WARN")):
