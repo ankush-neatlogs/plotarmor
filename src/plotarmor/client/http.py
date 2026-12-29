@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import sys
 import threading
 import time
 from typing import Any
@@ -125,7 +126,7 @@ class Client:
     def _once(
         self, connection: http.client.HTTPConnection, method: str, path: str, body: bytes | None
     ) -> tuple[int, bytes]:
-        connection.request(method, path, body=body, headers=self._headers)
+        connection.request(method, path, body=body, headers={**self._headers, **_trace_header()})
         response = connection.getresponse()
         return response.status, response.read()
 
@@ -153,3 +154,16 @@ class Client:
             kept.close()
             if kept in self._open:
                 self._open.remove(kept)
+
+
+def _trace_header() -> dict[str, str]:
+    """The span that the program is in, so that the spans of the service belong to the same trace. Only a
+    program that has loaded OpenTelemetry itself has one: it is never imported here."""
+    trace = sys.modules.get("opentelemetry.trace")
+    if trace is None:
+        return {}
+    try:
+        now = trace.get_current_span().get_span_context()
+        return {"traceparent": f"00-{now.trace_id:032x}-{now.span_id:016x}-{now.trace_flags:02x}"} if now.is_valid else {}
+    except Exception:  # noqa: BLE001 - a trace is never worth a failed call
+        return {}
