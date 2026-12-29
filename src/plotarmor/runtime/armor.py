@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, TypeVar, Unpack, overload
 
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
-from plotarmor.runtime.assessment import OwnAssessment, not_while_reading
+from plotarmor.runtime.assessment import OwnAssessment, being_read, must_be_allowed
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.referee import GapKind, find_gaps
@@ -113,6 +113,7 @@ class Armor:
         self._tools: dict[str, Tool] = {}
         self._told: set[str] = set()
         self._assessment: OwnAssessment | None = None
+        self._consent = being_read()
 
     @classmethod
     def local(
@@ -241,7 +242,7 @@ class Armor:
         return wrapper
 
     def _prepare(self, tool: Tool, binder: Binder, args: tuple[Any, ...], kwargs: dict[str, Any]) -> OneCall:
-        not_while_reading(f"calls {tool.definition.name}")
+        must_be_allowed(self._consent, tool.definition.name)
         run = current_run()
         own = run is None or run._pid != os.getpid()
         if own:
@@ -287,7 +288,7 @@ class Armor:
         plane, where the run waits for it, for at most `store_timeout`. In production it is off, and
         if you turn it on, the agent does not wait: an answer after the first call is not used.
         """
-        not_while_reading("starts a run")
+        must_be_allowed(self._consent, "armor.run")
         plan = FaultPlan(1, _first_calls(faults)) if isinstance(faults, Mapping) else faults
         asked = None if requests is None else [_request(r, i) for i, r in enumerate(requests, 1)]
         parent = current_run()

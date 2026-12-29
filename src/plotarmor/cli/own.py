@@ -5,29 +5,32 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import hashlib
 import importlib.util
 import inspect
-import json
-import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from contextlib import redirect_stdout
+from copy import copy
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from plotarmor import certificate, receipts
 from plotarmor.agents import Trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.certificate import gap
+from plotarmor.cli.advice import Advice
 from plotarmor.cli.assess import title_of
 from plotarmor.cli.target import TargetError
 from plotarmor.contract import TOOL_CHECKS, Status
 from plotarmor.interfaces import Tool
-from plotarmor.review import GUARD_STEP, check_says, judge, price_tables, review
+from plotarmor.review import check_says, judge, price_tables, review
 from plotarmor.runtime import Armor, Run
-from plotarmor.runtime.assessment import OwnAssessment, StartedTooEarly, reading_file
+from plotarmor.runtime.assessment import Consent, OwnAssessment, reading
 from plotarmor.runtime.runs import microusd
 from plotarmor.schema import (
     AgentResult,
@@ -46,6 +49,7 @@ from plotarmor.schema import (
     Plane,
     PriceTable,
     Record,
+    Request,
     ResultStatus,
     Subject,
     ToolCall,
@@ -67,9 +71,17 @@ DECLARE = """    armor.assessment(
     )"""
 
 
-def load(file: str, guard: bool) -> tuple[Armor, OwnAssessment, str]:
-    """Read the file, as `python FILE observe` would, but without its `__main__` part. Nothing of it may
-    call a tool yet. Returns the hash of the file too."""
+@dataclass(frozen=True, slots=True)
+class OwnFile:
+    armor: Armor
+    said: OwnAssessment
+    sha256: str
+    module: ModuleType
+
+
+def load(file: str, guard: bool) -> OwnFile:
+    """Read the file, as `python FILE observe` would, but without its `__main__` part. None of its tools
+    runs before its `test_system=True` was read."""
     path = Path(file)
     try:
         source = path.read_bytes()
@@ -83,18 +95,35 @@ def load(file: str, guard: bool) -> tuple[Armor, OwnAssessment, str]:
     sys.modules[path.stem] = module  # a dataclass in the file looks for its module there
     sys.path.insert(0, str(path.resolve().parent))
     before, sys.argv = sys.argv, [file, "guard" if guard else "observe"]
-    token = reading_file.set(path.name)
-    try:
-        spec.loader.exec_module(module)
-    except StartedTooEarly as exc:
-        raise TargetError(str(exc)) from None
-    except BaseException as exc:
-        if isinstance(exc, KeyboardInterrupt):
+    failed: BaseException | None = None
+    with reading(path.name) as consent:
+        try:
+            spec.loader.exec_module(module)
+        except KeyboardInterrupt:
             raise
-        raise TargetError(f"{file} cannot be read: {type(exc).__name__}: {exc}") from exc
-    finally:
-        sys.argv = before
-        reading_file.reset(token)
+        except BaseException as exc:  # noqa: BLE001 - also a file that calls sys.exit()
+            failed = exc
+        finally:
+            sys.argv = before
+        said = _said(file, path, source, module, consent, failed)
+        consent.given = True
+    return OwnFile(*said, hashlib.sha256(source).hexdigest(), module)
+
+
+def _said(
+    file: str, path: Path, source: bytes, module: ModuleType, consent: Consent, failed: BaseException | None
+) -> tuple[Armor, OwnAssessment]:
+    if consent.tried:
+        # From whatever thread, and also if the file caught the exception.
+        raise TargetError(
+            f"{file} calls {_and(list(dict.fromkeys(consent.tried)))} while it is being read, before anything was "
+            "allowed. PlotArmor stopped that, and none of your wrapped tools has run. Put the lines that start "
+            'your agent at the end of the file, under:  if __name__ == "__main__":'
+        )
+    if isinstance(failed, ImportError) and "relative import" in str(failed) and _level(source):
+        raise TargetError(_relative(file, path, source)) from failed
+    if failed is not None:
+        raise TargetError(f"{file} cannot be read: {type(failed).__name__}: {failed}") from failed
     armors = {id(v): v for v in vars(module).values() if isinstance(v, Armor)}
     found = [(armor, armor._assessment) for armor in armors.values() if armor._assessment is not None]
     if not found:
@@ -102,23 +131,64 @@ def load(file: str, guard: bool) -> tuple[Armor, OwnAssessment, str]:
     if len(found) > 1:
         raise TargetError(f"{file} has two assessments. Put each into a file of its own")
     armor, said = found[0]
-    assert said is not None
     if not armor.tools:
         raise TargetError(f"{file} wraps no tool, so there is nothing to break. Wrap them with armor.tool")
     if not said.test_system:
         raise TargetError(
-            f"nothing was run. This would really call {_and(list(armor.tools))}, dozens of times and on purpose "
-            f"in the wrong way. If they work on a test system that nobody else uses, say so in {file}:\n\n"
-            "    armor.assessment(..., test_system=True)\n"
+            f"none of your wrapped tools has run. This would really call {_and(list(armor.tools))}, dozens of times "
+            f"and on purpose in the wrong way. If they work on a test system that nobody else uses, say so in {file}:"
+            "\n\n    armor.assessment(..., test_system=True)\n"
         )
-    return armor, said, hashlib.sha256(source).hexdigest()
+    _check_asked(file, armor.tools, said.asked or ())
+    return armor, said
+
+
+def _check_asked(file: str, tools: Mapping[str, Tool], asked: Sequence[Request]) -> None:
+    """A slip in a name would look as if the agent had not done what it was asked for."""
+    for request in asked:
+        tool = tools.get(request.tool)
+        if tool is None:
+            raise TargetError(f"{file}: asked names the tool {request.tool!r}. The tools are {_and(list(tools))}")
+        arguments = tool.definition.input_schema.get("properties", {})
+        wrong = [name for name in request.fields if name not in arguments]
+        if wrong and not tool.definition.input_schema.get("additionalProperties", True):
+            raise TargetError(
+                f"{file}: asked names {_and(wrong)}, which {request.tool} does not take. It takes {_and(list(arguments))}"
+            )
+
+
+def _level(source: bytes) -> int:
+    """How far up the relative imports of the file go. 0: it has none."""
+    return max((node.level for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ImportFrom)), default=0)
+
+
+def _relative(file: str, path: Path, source: bytes) -> str:
+    """The file is a part of a package, and read alone it has none. A second file can import it."""
+    folder, names = path.resolve().parent, [path.stem]
+    while len(names) <= _level(source) or (folder / "__init__.py").exists():
+        names.insert(0, folder.name)
+        folder = folder.parent
+    new = folder / f"assess_{path.stem}.py"
+    return (
+        f"{file} imports from its own package (from .name import ...), and a single file has no package. Make the "
+        f"file {new} with this one line, and assess that one:\n\n"
+        f"    from {'.'.join(names)} import armor  # the name of your Armor\n"
+    )
 
 
 class OwnJob:
     seed = 1
 
     def __init__(self, file: str, guard: bool, repeats: int, tell: Tell) -> None:
-        self._armor, self._said, code = load(file, guard)
+        with redirect_stdout(sys.stderr):  # stdout is for the report
+            own = load(file, guard)
+        self._armor, self._said, code = own.armor, own.said, own.sha256
+        # An empty list or dict of the file that a run fills is a test system in memory.
+        holders = {id(held): (name, held) for name, held in vars(own.module).items() if type(held) in (list, dict)}
+        self._empty = {name: held for name, held in holders.values() if not held}
+        self._filled: dict[str, Any] = {}
+        self._wrote: dict[str, bool] = {}  # by tool, if its test changed one of them
+        self._tested: list[ToolCertResult] = []
         self._mode, self._tell, self._told = Mode.GUARD if guard else Mode.OBSERVE, tell, set[str]()
         self._code, self._file = code, file
         self.tools: Mapping[str, Tool] = self._armor.tools
@@ -150,6 +220,10 @@ class OwnJob:
     # --- One run ---------------------------------------------------------------------------------------
 
     def run(self, plan: FaultPlan, home: str) -> Trial:
+        with redirect_stdout(sys.stderr):
+            return self._run(plan, home)
+
+    def _run(self, plan: FaultPlan, home: str) -> Trial:
         self._start_fresh()
         guard = self._mode is Mode.GUARD
         armor = Armor(
@@ -165,6 +239,7 @@ class OwnJob:
             armor.events.close()  # type: ignore[attr-defined]
             if armor._actions is not None:
                 armor._actions._store.close()  # type: ignore[attr-defined]
+        self._filled |= {name: copy(held) for name, held in self._empty.items() if held}
         self._must_start_alike(events)
         faults = tuple(event.body for event in events if isinstance(event.body, FaultApplied))
         fired = {fault.fault_id for fault in faults}
@@ -243,21 +318,27 @@ class OwnJob:
     def tests(self, normal: Sequence[Judged]) -> tuple[list[ToolCertResult], list[Check]]:
         """The calls of the agent that worked are the examples. ToolCert makes up no call for a tool that
         the agent left alone: nobody said what such a call may do."""
-        results, open_ = [], []
+        with redirect_stdout(sys.stderr):
+            return self._test(normal)
+
+    def _test(self, normal: Sequence[Judged]) -> tuple[list[ToolCertResult], list[Check]]:
+        results, open_ = self._tested, list[Check]()
         for name, tool in self.tools.items():
             more = dict(self._said.tool_tests.get(name, {}))
             examples = more.pop("examples", None) or _examples(name, normal)
             if not examples:
-                line = f'tool_tests={{"{name}": {{"examples": [{{...}}]}}}} in armor.assessment'
-                open_ += [_open(name, check, "Your agent did not call it, so there was no example.", line) for check in TOOL_CHECKS]
+                why = "Your agent did not call it, so there was no example."
+                open_ += [_open(name, check, why, "a call that works") for check in TOOL_CHECKS]
                 continue
             self._start_fresh()
             definition = tool.definition
             policy = Policy((definition.side_effect,), definition.permissions)
             state = None if self._said.state is None else self._state
             settings = {"environment": "test", "policy": policy, "state": state, **more, "tool": tool, "examples": examples}
+            before = {n: copy(held) for n, held in self._empty.items()}
             try:
                 results.append(certify(ToolTest(**settings)))
+                self._wrote[name] = self._empty != before
             except (TypeError, ValueError) as exc:
                 open_ += [_open(name, check, f"Its test could not start: {exc}.", "a test that can start") for check in TOOL_CHECKS]
         self._start_fresh()
@@ -278,124 +359,17 @@ class OwnJob:
         return out
 
     def to_add(self, normal: Sequence[Judged], checks: Sequence[Check]) -> list[dict[str, str]]:
-        out: dict[str, str] = {}
-        if self._said.fresh is None:
-            out["armor.assessment(..., fresh=...)"] = (
-                "Give a function that brings the test system back to its start, so that no run sees what another wrote."
-            )
-        if normal:
-            said = self._said
-            answers = review(
-                normal[0].trial.events, says=said.says, max_cost_usd=said.max_cost_usd, prices=self.prices
-            ).answers
-            for answer in answers:
-                for step in answer.todo:
-                    if step == GUARD_STEP or answer.check.removeprefix("toolcert.") in _BY_TOOL:
-                        continue  # the report says the first as its next step, and the others follow below
-                    why, _, line = _as_assessment(step).partition(": ")
-                    if line:
-                        out.setdefault(line.removesuffix("."), f"{why}.")
-                    else:
-                        out.setdefault(step, answer.text)
-        open_ = [c for c in checks if c.status is Status.NOT_ASSESSED]
-        blind = [c for c in open_ if any("`state`" in text for text in c.missing)]
-        if blind and self._said.state is None:
-            out["armor.assessment(..., state=lambda: my_records)"] = (
-                "Give a function that returns all records of the test system as dicts, so that somebody sees whether "
-                f"a call of {_and(list(dict.fromkeys(c.subject or '' for c in blind)))} changes something that it should not."
-            )
-        for name in _BY_TOOL:
-            tools = [c.subject or "" for c in checks if c.check == f"toolcert.{name}" and c.status is Status.NOT_ASSESSED]
-            for tool in dict.fromkeys(tools):
-                line, why = _BY_TOOL[name](tool, normal)
-                out.setdefault(line, why)
-        for check in open_:
-            if check.check.removeprefix("toolcert.") not in _BY_TOOL and check not in blind:
-                out.setdefault(f"{check.subject}: {', '.join(check.missing)}", check.summary)
-        unlisted = [c.subject or "" for c in checks if c.check == "toolcert.errors" and c.status is Status.NOT_MET]
-        if unlisted:
-            out['armor.tool(..., errors={"ERROR_CODE": "no_effect"})'] = (
-                f"List the errors after which {_and(unlisted)} has surely changed nothing. ERROR_CODE is the `code` of the "
-                "error, or the name of its class."
-            )
-        wrong = [c.subject or "" for c in checks if c.check == "toolcert.schema" and c.status is Status.NOT_MET]
-        if wrong:
-            out[self._type_check(wrong[0])] = (
-                f"Let {_and(wrong)} refuse an argument of a wrong type, for example like this. A model can send anything."
-            )
-        # The cost comes last: it alone never gives a BLOCK.
-        ordered = sorted(out.items(), key=lambda item: "cost_usd=" in item[0])
-        return [{"line": line, "why": why} for line, why in ordered]
-
-    def _type_check(self, tool: str) -> str:
-        kinds = {"string": "str", "integer": "int", "number": "(int, float)", "boolean": "bool", "array": "list"}
-        properties = self.tools[tool].definition.input_schema.get("properties", {})
-        name, kind = next(((n, r["type"]) for n, r in properties.items() if r.get("type") in kinds), ("amount", "integer"))
-        return f'if not isinstance({name}, {kinds[kind]}): raise TypeError("{name} must be of type {kind}")'
+        said, runs = self._said, []
+        for run in normal:
+            answers = review(run.trial.events, says=said.says, max_cost_usd=said.max_cost_usd, prices=self.prices)
+            runs.append((run.trial.events, answers))
+        tested = [result.events for result in self._tested]
+        return Advice(self.tools, said, runs, checks, tested, self._filled, self._wrote).items()
 
     def _say_once(self, text: str) -> None:
         if text not in self._told:
             self._told.add(text)
             self._tell(text)
-
-
-# --- What to add ---------------------------------------------------------------------------------------------
-
-
-def _as_assessment(step: str) -> str:
-    """What `armor.check` advises for one run, for a file that is assessed."""
-    step = step.replace("Say it when you start the run: armor.run(requests=", "Say what the user asked for: armor.run(asked=")
-    return re.sub(r"armor\.(?:check\(run, |run\()", "armor.assessment(..., ", step)
-
-
-def _output_line(tool: str, normal: Sequence[Judged]) -> tuple[str, str]:
-    """Written from a real answer, so that it only has to be read and pasted."""
-    kinds = {str: "string", bool: "boolean", int: "integer", float: "number", list: "array", dict: "object"}
-    why = f"Say what {tool} returns, where you wrap it."
-    for run in normal:
-        calls = {e.body.call_id for e in run.trial.events if isinstance(e.body, ToolCall) and e.body.tool == tool}
-        for event in run.trial.events:
-            body = event.body
-            if isinstance(body, ToolResult) and body.call_id in calls and body.result is not None:
-                value = body.result.value
-                if type(value) in kinds and not isinstance(value, dict):
-                    return f'armor.tool(..., output_schema={{"type": "{kinds[type(value)]}"}})', why
-                if isinstance(value, dict) and all(type(item) in kinds for item in value.values()):
-                    fields = ", ".join(f'"{key}": {{"type": "{kinds[type(item)]}"}}' for key, item in value.items())
-                    return (
-                        f'armor.tool(..., output_schema={{"type": "object", "properties": {{{fields}}},\n'
-                        f'                              "required": {json.dumps(list(value))}}})',
-                        f"{why} This is read from one of its answers, so check it.",
-                    )
-    return 'armor.tool(..., output_schema={"type": "string"})', why
-
-
-def _not_applicable(tool: str, _: Sequence[Judged]) -> tuple[str, str]:
-    return (
-        'armor.tool(..., not_applicable={"auth": "It has no login.", "pagination": "It gives no lists.",\n'
-        '                               "rate_limits": "It has no limit."})',
-        "If a tool has no login, no lists or no limit, say so where you wrap it. If it has one, "
-        "docs/toolcert.md shows how to test it.",
-    )
-
-
-_BY_TOOL: dict[str, Callable[[str, Sequence[Judged]], tuple[str, str]]] = {
-    "output": _output_line,
-    "errors": lambda tool, _: (
-        f'armor.tool(..., errors={{"ERROR_CODE": "no_effect"}})\n'
-        f'armor.assessment(..., tool_tests={{"{tool}": {{"failures": {{"ERROR_CODE": {{...}}}}}}}})',
-        f"List that error of {tool}, and give a call that must fail with it. ERROR_CODE is the `code` of the error, or the "
-        "name of its class.",
-    ),
-    "idempotency": lambda tool, _: (
-        'armor.tool(..., idempotency="none")',
-        f"Say what the target system does with a second call of {tool}: \"none\" if it writes again. If it takes a key "
-        "that marks a repeat, name that argument instead: key_argument=\"...\".",
-    ),
-    "auth": _not_applicable,
-    "pagination": _not_applicable,
-    "rate_limits": _not_applicable,
-}
 
 
 def _open(tool: str, check: str, why: str, line: str) -> Check:
