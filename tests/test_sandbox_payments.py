@@ -402,6 +402,54 @@ class PaymentsPackTests(unittest.TestCase):
         self.assertEqual(fresh.snapshot(), reused.snapshot())
         self.assertNotIn("refund_read_back_unavailable", fresh.snapshot())
 
+    def test_rejected_snapshot_reset_preserves_existing_state_and_outage_flag(self) -> None:
+        source = PaymentsPack(state())
+        source_refund = source.create_refund("order-100", 1_200, "USD")
+        source_snapshot = source.snapshot()
+        target = PaymentsPack({**state(), "refund_read_back_unavailable": True})
+        target_refund = target.create_refund("order-100", 500, "USD")
+        target_snapshot = target.snapshot()
+        target_state = target.state()
+        target_effects = target.effects()
+
+        with self.assertRaisesRegex(ValueError, "refund_read_back_unavailable"):
+            target.reset({**source_snapshot, "refund_read_back_unavailable": "false"})
+
+        self.assertEqual(target.snapshot(), target_snapshot)
+        self.assertEqual(target.state(), target_state)
+        self.assertEqual(target.effects(), target_effects)
+        self.assertEqual(target.list_refunds(), {"refunds": [target_refund]})
+        self.assertEqual(target.ledger[0]["result"], target_refund)
+        self.assertNotIn(source_refund, target.list_refunds()["refunds"])
+        read_back = target.tools()["create_refund"].read_back
+        assert read_back is not None
+        with self.assertRaises(ToolError) as caught:
+            read_back({"order_id": "order-100"})
+        self.assertEqual(caught.exception.code, "read_back_unavailable")
+        self.assertEqual(source.snapshot(), source_snapshot)
+
+    def test_rejected_raw_reset_preserves_existing_state_and_outage_flag(self) -> None:
+        pack = PaymentsPack({**state(), "refund_read_back_unavailable": True})
+        refund = pack.create_refund("order-100", 500, "USD")
+        before_snapshot = pack.snapshot()
+        before_state = pack.state()
+        before_ledger = pack.ledger
+        before_effects = pack.effects()
+
+        with self.assertRaisesRegex(ValueError, "refund_read_back_unavailable"):
+            pack.reset({**state(), "refund_read_back_unavailable": "false"})
+
+        self.assertEqual(pack.snapshot(), before_snapshot)
+        self.assertEqual(pack.state(), before_state)
+        self.assertEqual(pack.ledger, before_ledger)
+        self.assertEqual(pack.effects(), before_effects)
+        self.assertEqual(pack.list_refunds(), {"refunds": [refund]})
+        read_back = pack.tools()["create_refund"].read_back
+        assert read_back is not None
+        with self.assertRaises(ToolError) as caught:
+            read_back({"order_id": "order-100"})
+        self.assertEqual(caught.exception.code, "read_back_unavailable")
+
     def test_refund_read_back_outage_setting_rejects_non_boolean_values(self) -> None:
         snapshot = PaymentsPack(state()).snapshot()
         for value in ("false", "true", 0, 1, None):

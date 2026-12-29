@@ -106,6 +106,8 @@ class PaymentsPack(Pack):
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
 
     def reset(self, state: Any = None) -> None:
+        if isinstance(state, Mapping) and "refund_read_back_unavailable" in state:
+            _check_bool("refund_read_back_unavailable", state["refund_read_back_unavailable"])
         with self._lock:
             self._refund_read_back_unavailable = False
             super().reset(state)
