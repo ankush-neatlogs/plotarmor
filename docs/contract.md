@@ -204,12 +204,29 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor samples` | List the sample names and titles |
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
 | `plotarmor assess [--guard] [--task refund|email] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent, run it several times, break its tools on purpose, check what it said and what it cost, and say PASS, WARN or BLOCK. [assess.md](assess.md) explains the report |
+| `plotarmor chaosbench [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the ChaosBench fault report |
+| `plotarmor stability [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Stability repeat report |
+| `plotarmor receipts [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Receipts claim report |
 | `plotarmor show DIR [--port PORT]` | Show the records of an assessment as web pages, on this machine only |
 | `plotarmor demo [--json] [--dir DIR]` | Run the same agent, request and fault without PlotArmor, in observe mode and in guard mode, and count the refunds in the ledger of a fake payment system. `--json` prints `plotarmor.demo/v1` in place of the text. The evidence of each run is kept in `DIR`, which must be new or empty; without it, in a new temporary directory that the output names |
 | `plotarmor toolcert MODULE:NAME [--environment sandbox\|test] [--tool NAME] [--plan] [--json]` | Call a tool on purpose and check that it does what it declares. `--sandbox NAME` takes a built-in fake system in place of your own tools. `--plan` only says which calls it would make. `--json` prints `plotarmor.toolcert-report/v1`, with every recorded event. See [toolcert.md](toolcert.md) |
 | `plotarmor settle FILE [WRITE (--happened \| --did-not-happen) --by NAME --reason TEXT [--effect-id ID]]` | List the writes that the Shield refuses as uncertain, or say what became of one. See [shield.md](shield.md#settling-a-write-in-doubt) |
 
+## Focused claim commands
+
+These commands use the same built-in refund or email task as `plotarmor assess`. They keep the full evidence in a new or empty `--dir`, then show one stored report.
+
+```sh
+plotarmor chaosbench --task refund --repeats 2 --dir DIR
+plotarmor stability --task refund --repeats 2 --dir DIR
+plotarmor receipts --task email --repeats 2 --dir DIR --json
+```
+
+The commands use no network and no real system. `--guard` changes the same assessment mode as `plotarmor assess`.
+
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
+
+Exit codes for the focused claim commands: 0 for PASS, 1 for BLOCK, and 2 when input or execution stops the assessment. They run the same built-in synthetic assessment as `plotarmor assess`, and they do not accept a customer agent, scenario or network target.
 
 Exit codes for `demo`: 0 if every line of its proof holds, 1 if one does not, 2 when nothing could be proven: the runs differ in more than PlotArmor's switches, PlotArmor's reading of the payment system is not what its ledger holds, the directory is in use, or the demo itself failed.
 
