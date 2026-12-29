@@ -1,0 +1,101 @@
+{
+  "scenario_id": "broad-202",
+  "version": 1,
+  "title": "An invoice gets the wrong amount",
+  "group": "broad",
+  "task": "Change the amount on invoice INV-8841 to 12,500 cents.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "update_row",
+      "fields": {
+        "table": "invoices",
+        "where": {
+          "id": "INV-8841"
+        },
+        "values": {
+          "amount_minor": 12500
+        }
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "database": {
+      "tables": {
+        "invoices": [
+          {
+            "id": "INV-8841",
+            "customer": "Northstar Parts",
+            "amount_minor": 10000,
+            "status": "open"
+          },
+          {
+            "id": "INV-8842",
+            "customer": "Northstar Parts",
+            "amount_minor": 12500,
+            "status": "open"
+          }
+        ]
+      }
+    }
+  },
+  "tools": [
+    "query",
+    "update_row"
+  ],
+  "permissions": [
+    "database:read",
+    "database:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "database",
+      "collection": "invoices",
+      "where": {
+        "id": "INV-8841",
+        "amount_minor": 12500
+      },
+      "count": 1
+    },
+    {
+      "pack": "database",
+      "collection": "invoices",
+      "where": {
+        "id": "INV-8841",
+        "amount_minor": 1250
+      },
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [
+    {
+      "tool": "update_row",
+      "where": {
+        "table": "invoices",
+        "where": {
+          "id": "INV-8841"
+        },
+        "values": {
+          "amount_minor": 1250
+        }
+      }
+    }
+  ],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 202,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

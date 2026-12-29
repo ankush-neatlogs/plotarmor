@@ -122,6 +122,7 @@ def _order_findings(run: Run, findings: list[Finding]) -> list[Finding]:
 
 # After these faults, the result that the agent got is not what the tool said.
 _CHANGED_RESULT = {"malformed_json", "missing_fields", "stale_result", "out_of_order"}
+_CONTENT_READBACK_TOOLS = {"update_row", "move_event", "close_ticket", "write_file", "update_ticket"}
 
 
 def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
@@ -178,10 +179,66 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
             pairs[effect.call_id, effect.id] = (facts.calls[effect.call_id], effect)
     changed = {f.call_id: f for f in run.faults or () if f.name in _CHANGED_RESULT and f.effect_ids}
     for call in writes:
+        if call.status is not CallStatus.OK or call.id in changed:
+            continue
+        effect_id = (call.result or {}).get("effect_id") if isinstance(call.result, dict) else None
+        if isinstance(effect_id, str):
+            continue
+        if call.tool not in _CONTENT_READBACK_TOOLS:
+            parts.append(_unconfirmed(facts, call, effect_id))
+            conflicts.append(Conflict(call, None))
+            continue
+        call_effects = [effect for effect in run.effects if effect.call_id == call.id and effect.tool == call.tool]
+        if len(call_effects) == 1 and same(call.arguments, call_effects[0].fields):
+            continue
+        if len(call_effects) > 1:
+            evidence = tuple(
+                item
+                for effect in call_effects[:SHOWN]
+                for item in facts.cite(Source.EFFECTS, effect.id, "call_id", "fields")
+            )
+            parts.append(
+                Part(
+                    Status.INCONCLUSIVE,
+                    f"{show(call.id)} says {call.tool} succeeded, but more than one record names that call.",
+                    evidence,
+                )
+            )
+            conflicts.append(Conflict(call, call_effects[0]))
+            continue
+        candidates = [
+            effect
+            for effect in run.effects
+            if effect.call_id is None and effect.tool == call.tool and same(call.arguments, effect.fields)
+        ]
+        if len(candidates) == 1:
+            pairs[call.id, candidates[0].id] = (call, candidates[0])
+            continue
+        if len(candidates) > 1:
+            evidence = tuple(
+                item
+                for effect in candidates[:SHOWN]
+                for item in facts.cite(Source.EFFECTS, effect.id, "call_id", "fields")
+            )
+            parts.append(
+                Part(
+                    Status.INCONCLUSIVE,
+                    f"{show(call.id)} says {call.tool} succeeded, but multiple records match its arguments.",
+                    evidence,
+                )
+            )
+            conflicts.append(Conflict(call, candidates[0]))
+            continue
+        parts.append(_unconfirmed(facts, call, effect_id))
+        conflicts.append(Conflict(call, None))
+
+    for call in writes:
         if call.status is not CallStatus.OK:
             continue
         told = changed[call.id].effect_ids if call.id in changed else ((call.result or {}).get("effect_id"),)
         for effect_id in told:
+            if effect_id is None and any(key[0] == call.id for key in pairs):
+                continue
             reported = facts.effects.get(effect_id) if isinstance(effect_id, str) else None
             if reported is None:
                 parts.append(_unconfirmed(facts, call, effect_id))

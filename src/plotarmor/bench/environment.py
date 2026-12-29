@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from plotarmor import __version__
+from plotarmor.bench.fixtures import fixture_tools
 from plotarmor.contract import Effect
 from plotarmor.interfaces import Tool, ToolPack
 from plotarmor.sandbox import PACKS
@@ -36,9 +37,15 @@ class World:
         unknown = sorted(set(scenario.initial_state) - PACKS.keys())
         if unknown:
             raise ValueError(f"There is no tool pack {', '.join(unknown)}. Packs: {', '.join(PACKS)}.")
-        self.packs: dict[str, _Sealed] = {
-            name: _Sealed(PACKS[name](state), wrap) for name, state in scenario.initial_state.items()  # type: ignore[abstract]
-        }
+        self.packs: dict[str, _Sealed] = {}
+        for name, state in scenario.initial_state.items():
+            settings = {}
+            if scenario.scenario_id.startswith("broad-") and isinstance(state, dict):
+                state = dict(state)
+                settings = state.pop("simulation", {})
+                if not isinstance(settings, dict):
+                    raise ValueError("simulation must be an object")
+            self.packs[name] = _Sealed(PACKS[name](state), wrap, settings)  # type: ignore[abstract]
         self.before = {name: pack.state() for name, pack in self.packs.items()}
         self.starting_hash = sha256_of({name: pack.snapshot() for name, pack in self.packs.items()})
 
@@ -58,13 +65,13 @@ class _Sealed:
     """A pack whose tools cannot reach the network. `wrap` puts something else around each tool too:
     a test uses it to plant a layer that misbehaves."""
 
-    def __init__(self, pack: Any, wrap: Wrap | None) -> None:
-        self._pack, self._wrap = pack, wrap
+    def __init__(self, pack: Any, wrap: Wrap | None, settings: dict[str, Any]) -> None:
+        self._pack, self._wrap, self.settings = pack, wrap, settings
         self.name: str = pack.name
         self.network_attempts: list[str] = []
 
     def tools(self) -> dict[str, Tool]:
-        sealed = {name: replace(tool, function=self._seal(tool.function)) for name, tool in self._pack.tools().items()}
+        sealed = {name: replace(tool, function=self._seal(tool.function)) for name, tool in fixture_tools(self._pack, self.settings).items()}
         if self._wrap is None:
             return sealed
         return {name: replace(tool, function=self._wrap(tool)) for name, tool in sealed.items()}
@@ -87,7 +94,8 @@ class _Sealed:
 
     def snapshot(self) -> Any:
         snapshot = getattr(self._pack, "snapshot", None)
-        return snapshot() if callable(snapshot) else self._pack.state()
+        state = snapshot() if callable(snapshot) else self._pack.state()
+        return {**state, "simulation": self.settings} if self.settings else state
 
     def effects(self) -> Sequence[Effect]:
         effects: Sequence[Effect] = self._pack.effects()
