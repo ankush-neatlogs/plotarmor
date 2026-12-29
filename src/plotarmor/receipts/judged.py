@@ -23,7 +23,7 @@ from plotarmor.receipts.reading import (
     to_claim,
     unread,
 )
-from plotarmor.receipts.rules import ClaimRule
+from plotarmor.receipts.rules import ClaimRule, asked
 from plotarmor.receipts.values import find
 from plotarmor.schema import JudgeInput, JudgeOutput, ModelUsage, Record, sha256_of
 from plotarmor.schema.base import FreeText
@@ -77,7 +77,7 @@ def ask_judge(
     full_message = bool(getattr(judge, "reads_full_message", False))
     request = JudgeInput(
         reading.message if full_message else "\n".join(part.quote.text for part in open_parts),
-        tuple(rule.claim for rule in allowed.values()),
+        tuple(asked(rule) for rule in allowed.values()),
         budget.max_output_tokens,
         budget.max_microusd,
         budget.timeout_ms,

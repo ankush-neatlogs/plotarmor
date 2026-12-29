@@ -94,7 +94,8 @@ class JudgeTest(unittest.TestCase):
         sent = json.loads(client.requests[0][1]["content"])
         self.assertEqual(sent["text"], ODD)
         self.assertEqual(set(sent), {"text", "claim_types"})
-        self.assertNotIn("effect", json.dumps(client.requests))
+        self.assertNotIn("effects", json.dumps(client.requests))
+        self.assertNotIn("refund-1", json.dumps(client.requests))
 
     def test_the_label_comes_from_the_records(self) -> None:
         for records, label in [

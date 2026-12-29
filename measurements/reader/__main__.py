@@ -20,11 +20,12 @@ from measurements import reader
 from plotarmor.bench import bundle
 from plotarmor.judge import Budget, OpenRouterJudge
 from plotarmor.receipts import check_message, read_message, rules_for_tools
+from plotarmor.receipts.rules import asked
 from plotarmor.runtime.referee import to_run
 from plotarmor.schema import Event, JudgeInput, ModelUsage, RunStarted, ToolAdded, sha256_of
 
-MAX_OUTPUT_TOKENS = 1_000
-TIMEOUT_MS = 20_000
+MAX_OUTPUT_TOKENS = 2_000
+TIMEOUT_MS = 40_000
 DEFAULT_CAP_USD = 2.0
 
 
@@ -118,7 +119,7 @@ def record(run: Path, out: Path, *, cap_usd: float, continue_run: bool) -> dict[
             continue
         request = JudgeInput(
             message,
-            tuple(rule.claim for rule in rules if not rule.high_risk),
+            tuple(asked(rule) for rule in rules if not rule.high_risk),
             MAX_OUTPUT_TOKENS,
             cap_microusd,
             TIMEOUT_MS,
@@ -136,8 +137,8 @@ def record(run: Path, out: Path, *, cap_usd: float, continue_run: bool) -> dict[
             cap_microusd,
             TIMEOUT_MS,
         ))
-        asked = checked.judge.request
-        if asked is None or asked.digest() != digest:
+        sent = checked.judge.request
+        if sent is None or sent.digest() != digest:
             raise ValueError("the reader request changed while it was checked")
         output = checked.judge.output
         item: dict[str, Any] = {"input_sha256": digest, "output": None}

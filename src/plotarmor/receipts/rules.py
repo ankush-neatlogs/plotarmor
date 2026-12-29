@@ -160,6 +160,13 @@ TICKET = ClaimRule(
 DEFAULT_RULES = (REFUND, CHARGE, EMAIL, TICKET)
 
 
+def asked(rule: ClaimRule) -> ClaimType:
+    """The claim type as a reader is asked for it, with the id of the record that the tool made."""
+    if rule.effect_id_field is None or "effect_id" in rule.claim.assert_fields:
+        return rule.claim
+    return replace(rule.claim, assert_fields=(*rule.claim.assert_fields, "effect_id"))
+
+
 def claim_type_name(tool: str) -> str:
     """Return the derived claim type for one tool name."""
     return f"{re.sub(r'[^A-Za-z0-9_-]+', '_', tool)}_completed"

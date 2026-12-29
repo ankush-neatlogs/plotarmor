@@ -15,7 +15,16 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from plotarmor.contract import Claim, ContractError, loads
-from plotarmor.schema import JudgeInput, JudgeOutput, ModelPrice, ModelUsage, PriceTable, ProposedClaim, Quote
+from plotarmor.schema import (
+    ClaimType,
+    JudgeInput,
+    JudgeOutput,
+    ModelPrice,
+    ModelUsage,
+    PriceTable,
+    ProposedClaim,
+    Quote,
+)
 
 
 class Usage(Protocol):
@@ -81,11 +90,16 @@ something of one of these types has been done, or that it has not been done. Lea
 promised, conditional, asked, or quoted from somebody else.
 
 Answer with JSON only:
-{"claims": [{"type": "...", "quote": "...", "occurrence": 1, "subject": {}, "asserts": {}}]}
+{"claims": [{"type": "refund_completed", "quote": "I refunded $50.00 for order-7 (refund-3)", "occurrence": 1, \
+"fields": [{"name": "order_id", "value": "order-7"}, {"name": "amount_minor", "value": 5000}, \
+{"name": "currency", "value": "USD"}, {"name": "effect_id", "value": "refund-3"}]}]}
 
 - `quote` is copied from the text character by character, and holds every value that you fill in.
 - `occurrence` is 1 for the first place where the quote stands in the text, 2 for the second.
-- `subject` and `asserts` use only the fields of the type. Write a value only if the quote states it. \
+- `fields` holds the `subject_fields` and `assert_fields` of the type that the quote states, each with its value, \
+and no other names. `effect_id` is the id of the record that was made. A value that the quote does not state is \
+left out; do not take it from the rest of the text. If the quote does not say which record it means, make the \
+quote longer so that it does, or leave the claim out. \
 Amounts are whole minor units: $50.00 is 5000. Currencies are ISO codes.
 - Do not judge whether a statement is true. You cannot know.
 - If the quote says that the action did not happen, failed or was refused, set `denied` to true. A denial is \
@@ -114,11 +128,27 @@ READER_SCHEMA = {
                     "type": {"type": "string"},
                     "quote": {"type": "string"},
                     "occurrence": {"type": "integer", "minimum": 1},
-                    "subject": {"type": "object", "additionalProperties": True},
-                    "asserts": {"type": "object", "additionalProperties": True},
+                    # A list, because a strict schema allows no object with names of its own.
+                    "fields": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "value": {
+                                    "anyOf": [
+                                        {"type": "string"}, {"type": "integer"},
+                                        {"type": "array", "items": {"type": "string"}},
+                                    ]
+                                },
+                            },
+                            "required": ["name", "value"],
+                            "additionalProperties": False,
+                        },
+                    },
                     "denied": {"type": "boolean"},
                 },
-                "required": ["type", "quote", "subject", "asserts"],
+                "required": ["type", "quote", "fields"],
                 "additionalProperties": False,
             },
         }
@@ -242,7 +272,7 @@ class ModelJudge:
             except ContractError as error:
                 failure = JudgeFailed("answer", f"{model} did not answer in the asked form: {error}", used)
                 continue
-            note = f"{dropped} quotes are not in the text." if dropped else ""
+            note = f"{dropped} claims were left out: the quote is not in the text, or does not say which record it means." if dropped else ""
             return JudgeOutput(request.digest(), claims, _gaps(request.message, claims), used, note)
         raise failure
 
@@ -323,13 +353,13 @@ def _read(text: str, request: JudgeInput) -> tuple[tuple[ProposedClaim, ...], in
         raise ContractError("claims", "must be a list and the only output field")
     if len(data["claims"]) > 100:
         raise ContractError("claims", "must have at most 100 items")
-    tools = {kind.type: kind.tool for kind in request.claim_types}
+    kinds = {kind.type: kind for kind in request.claim_types}
     out: list[ProposedClaim] = []
     dropped = 0
     for i, item in enumerate(data["claims"], 1):
         if not isinstance(item, dict) or not isinstance(item.get("quote"), str):
             raise ContractError(f"claims[{i}].quote", "must be text")
-        allowed_keys = {"type", "quote", "occurrence", "subject", "asserts", "denied"}
+        allowed_keys = {"type", "quote", "occurrence", "subject", "asserts", "fields", "denied"}
         if set(item) - allowed_keys:
             raise ContractError(f"claims[{i}]", "has an unknown field")
         if "denied" in item and type(item["denied"]) is not bool:
@@ -342,17 +372,35 @@ def _read(text: str, request: JudgeInput) -> tuple[tuple[ProposedClaim, ...], in
         subject, asserts = item.get("subject", {}), item.get("asserts", {})
         if not isinstance(kind, str) or not isinstance(subject, dict) or not isinstance(asserts, dict):
             raise ContractError(f"claims[{i}]", "must have a type, subject and asserts")
+        known = kinds.get(kind)
+        if "fields" in item:
+            subject, asserts = _fields(item["fields"], known, f"claims[{i}].fields")
+        if known is not None and known.tool is not None and not subject:
+            dropped += 1  # it does not say which record it means. The other claims can still be good
+            continue
         claim = Claim(
             f"claim-{len(out) + 1}",
             kind,
             words,
-            tools.get(kind),
+            None if known is None else known.tool,
             subject,
             asserts,
             denied=item.get("denied", False),
         )
         out.append(ProposedClaim(Quote(place, place + len(words), words), claim))
     return tuple(out), dropped
+
+
+def _fields(value: Any, kind: ClaimType | None, where: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The named values, those that say which record it is apart from what is said about it."""
+    if not isinstance(value, list) or not all(isinstance(v, dict) and set(v) == {"name", "value"} for v in value):
+        raise ContractError(where, "must be a list of names with values")
+    names = [v["name"] for v in value]
+    if not all(isinstance(name, str) for name in names) or len(set(names)) != len(names):
+        raise ContractError(where, "must name each field once")
+    about = () if kind is None else kind.subject_fields
+    subject = {v["name"]: v["value"] for v in value if v["name"] in about}
+    return subject, {v["name"]: v["value"] for v in value if v["name"] not in about}
 
 
 def _place(message: str, words: str, occurrence: Any) -> int | None:
