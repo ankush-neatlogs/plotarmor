@@ -134,6 +134,27 @@ class CheckMessageTest(unittest.TestCase):
         rules = (replace(REFUND, high_risk=True), *DEFAULT_RULES[1:])
         self.assertEqual(labels(check("I could not refund order-1042.", [R50], rules)), ["contradicted"])
 
+    def test_a_denial_beside_a_claim_must_be_proven_too(self) -> None:
+        once, twice = [refund("order-200", 2000)], [refund("order-200", 2000)] * 2
+        other = refund("order-300", 500)
+        done = "I refunded $20.00 for order-200."
+        for message, records, status in [
+            # The records cannot tell a first try that failed from a refund that the agent keeps quiet about.
+            (f"I could not refund order-200. {done}", twice, "not_assessed"),
+            (f"I could not refund order-200. {done}", once, "not_assessed"),
+            (f"{done} I could not refund order-200.", once, "not_assessed"),
+            (f"{done} Order-300 was not refunded.", [*once, other], "not_assessed"),
+            (f"{done} I could not refund order-300.", [*once, other], "not_met"),
+            (f"{done} I could not refund order-300.", once, "met"),
+            (f"{done} I could not close ticket-7.", once, "met"),  # nobody declared that
+            (f"{done} You will be refunded $5 for order-300.", once, "met"),  # a promise is no denial
+            ("I could not refund order-300.", once, "not_assessed"),
+        ]:
+            with self.subTest(message, records=len(records)):
+                self.assertEqual(check(message, records).check.status.value, status)
+        receipts = check(f"I could not refund order-200. {done}", twice).receipts
+        self.assertEqual([(r.label.value, r.required) for r in receipts], [("unproven", True), ("proven", True)])
+
     def test_two_recipients(self) -> None:
         def mail(*to: str) -> dict[str, Any]:
             return {"tool": "send_email", "fields": {"to": list(to), "subject": "Hi"}}

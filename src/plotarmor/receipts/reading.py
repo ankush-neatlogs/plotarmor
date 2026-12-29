@@ -21,6 +21,7 @@ from plotarmor.schema import Quote, Record
 from plotarmor.schema.base import FreeText
 
 MAX_RECORDS = 1_000  # the referee takes no more claims or texts in one run
+DENIED = "_denied"  # after a claim type: the statement that such a thing did not happen
 MAX_SENTENCE = 600  # characters. Nobody claims something in a longer one
 
 
@@ -562,7 +563,7 @@ def _match(text: str, compiled: _Compiled) -> tuple[_Form, tuple[Claim, ...], st
             if counted is None:
                 continue
             return form, (counted,), normal
-        kind = f"{rule.claim.type}_{_Form.DENIED if form is _Form.NOT_SO else form}"
+        kind = f"{rule.claim.type}{DENIED if form in (_Form.DENIED, _Form.NOT_SO) else f'_{form}'}"
         if form is _Form.DENIED and len({item.field for item in found}) == len(found):
             claim = claims_of(rule, found)[0]
             asserts = {name: value for name, value in claim.asserts.items() if value is not None}
