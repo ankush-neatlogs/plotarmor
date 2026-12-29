@@ -63,6 +63,7 @@ class HttpActionStore:
             "confirmed_by": None if confirmed_by is None else str(confirmed_by),
             "settlement": None if settlement is None else settlement.to_dict(),
         }
+        body = {name: value for name, value in body.items() if value not in (None, [])}
         return bool(self._client.post("/v1/actions:finish", body)["finished"])
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:

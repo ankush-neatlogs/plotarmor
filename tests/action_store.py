@@ -37,8 +37,8 @@ from plotarmor.schema import (
     Settlement,
     TotalRead,
 )
-from plotarmor.schema.action import NEVER_MS
 
+NEVER_MS = 2**52
 RUN, RESOLVE, WAIT, REPLAY, CONFLICT = ClaimOutcome
 CLAIMED, UNCERTAIN, ACCEPTED, DONE, FAILED = ActionState
 OPEN = (CLAIMED, UNCERTAIN, ACCEPTED)
@@ -122,8 +122,11 @@ class MemoryActionStore:
         if record.state not in OPEN:
             raise ValueError("ended")
         with self.lock:
-            if self._row(record) is None:
+            row = self._row(record)
+            if row is None:
                 return None
+            if row.attempt.settles_at_ms >= NEVER_MS:
+                raise ValueError("Only a person can say")
             again = replace(
                 record,
                 state=CLAIMED,
@@ -168,12 +171,16 @@ class MemoryActionStore:
                 job=job if job else record.job,
             )
             if settlement is not None:
-                if now < ended.attempt.over_at_ms:
+                over_at = settles - NEVER_MS if settles >= NEVER_MS else settles
+                if now < over_at:
                     raise ValueError("The write may still be running")
-                known = replace(ended.attempt, settles_at_ms=ended.attempt.over_at_ms)
+                known = replace(ended.attempt, settles_at_ms=over_at)
                 ended = replace(ended, attempt=known, settlements=(*record.settlements, settlement))
-            if self._row(record) is None:
+            row = self._row(record)
+            if row is None:
                 return False
+            if state is FAILED and settlement is None and row.attempt.settles_at_ms >= NEVER_MS:
+                raise ValueError("Only a person can say")
             for other in self._others(record) if effect_id else ():
                 if other.effect_id != effect_id:
                     continue
@@ -470,6 +477,29 @@ class ActionStoreConformance:
         by = {"confirmed_by": ConfirmedBy.PERSON, "effect_id": "e1", "settlement": done}
         self.assertTrue(self.store.finish(third, DONE, NOW, **by))
         self.assertEqual(self.slots(action())[0].settlements, (says, done))
+
+    def test_only_a_person_ends_a_write_that_never_settles_as_failed(self: Any) -> None:
+        """Both ways to make the write again are closed, also for a caller that hides the mark or has an
+        earlier time. An effect that is found ends it as well: then nothing is made again."""
+        for order in ("order-1", "order-2"):
+            first = self.claim(action(order), attempt(lasts=0)).record
+            self.assertTrue(self.store.finish(first, UNCERTAIN, NOW, settles_at_ms=NOW + NEVER_MS))
+            doubt = self.slots(action(order))[0]
+            self.assertTrue(doubt.attempt.never_settles)
+            hidden = replace(doubt, attempt=replace(doubt.attempt, settles_at_ms=0))
+            for record in (doubt, hidden):
+                with self.assertRaisesRegex(ValueError, "Only a person can say"):
+                    self.store.retry(record, attempt("call-2"), NOW)
+                with self.assertRaisesRegex(ValueError, "Only a person can say"):
+                    self.store.finish(record, FAILED, NOW, settles_at_ms=NOW)
+            self.assertEqual(self.slots(action(order)), [doubt])
+            self.assertIs(self.claim(action(order), attempt("call-2")).outcome, RESOLVE)
+        self.pass_time(5)
+        by = {"effect_id": "refund-1", "confirmed_by": ConfirmedBy.READ_BACK}
+        self.assertTrue(self.store.finish(doubt, DONE, NOW, **by))
+        doubt = self.slots(action())[0]
+        self.assertTrue(self.store.finish(doubt, FAILED, NOW, settlement=Settlement("Ana", "I looked", False, 1)))
+        self.assertIs(self.claim(action(), attempt("call-3")).outcome, RUN)
 
     # --- one effect, one slot ---
 

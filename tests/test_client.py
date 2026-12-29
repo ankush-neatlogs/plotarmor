@@ -101,11 +101,12 @@ class FakeService:
         if path == "/v1/actions:finish":
             from plotarmor.schema import ActionRecord, ConfirmedBy, Payload
 
-            by = body["confirmed_by"] and ConfirmedBy(body["confirmed_by"])
-            result = body["result"] and Payload.from_dict(body["result"])
+            by = body.get("confirmed_by") and ConfirmedBy(body["confirmed_by"])
+            result = body.get("result") and Payload.from_dict(body["result"])
             finished = self.actions.finish(
                 ActionRecord.from_dict(body["record"]), ActionState(body["state"]), body["now_ms"],
-                settles_at_ms=body["settles_at_ms"], effect_id=body["effect_id"], result=result, confirmed_by=by,
+                settles_at_ms=body.get("settles_at_ms"), effect_id=body.get("effect_id"), result=result,
+                confirmed_by=by,
             )  # fmt: skip
             return 200, {"finished": finished}
         if path.startswith("/v1/runs/") and path.endswith("/events"):

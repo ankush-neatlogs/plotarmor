@@ -259,7 +259,8 @@ class ActionStore(Protocol):
 
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
         """Claim the slot of `record` again after its write is known not to have happened. None if
-        the stored slot is no longer in the state and attempt of `record`: ask `claim` again."""
+        the stored slot is no longer in the state and attempt of `record`: ask `claim` again. Raises
+        ValueError if the attempt never settles: then only a person can know that."""
 
     def finish(
         self,
@@ -288,7 +289,8 @@ class ActionStore(Protocol):
           way, or had it before `attempt.at_ms` of this one, this slot is done without an `effect_id`.
 
         With `settlement` a person ends it, as done or as failed. Raises ValueError if the attempt is not
-        past its settle time. The settlement is added to those of the slot, which stay for good.
+        past its settle time. The settlement is added to those of the slot, which stay for good. An attempt
+        that never settles ends as failed in no other way: without a settlement this raises ValueError.
 
         With the state `accepted`, `job` is the job that the tool has started. The slot keeps it.
         If another slot of this tool in this project has the same job id, mark both jobs as shared.

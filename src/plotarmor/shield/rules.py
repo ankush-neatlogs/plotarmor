@@ -138,6 +138,17 @@ def check_open(record: ActionRecord) -> None:
         raise ValueError(f"the write has ended: it is {record.state}")
 
 
+def check_may_run_again(stored: ActionRecord) -> None:
+    """For `retry`, and for an end as `failed` without a settlement: both let the write be made again. The
+    write of a slot that never settles did happen, so no caller can know that it did not. `stored` is the
+    slot of the store, and not what the caller has sent."""
+    if stored.attempt.never_settles:
+        raise ValueError(
+            "The tool answered about something else, so this write may have happened. Only a person can say that "
+            "it did not, with `settle`. Over the service this needs a key with the scope `settle`."
+        )
+
+
 def add_settlement(ended: ActionRecord, settlement: Settlement, now_ms: int) -> ActionRecord:
     """A person can look too early as well: a write that is still running may land after that."""
     over_at = ended.attempt.over_at_ms

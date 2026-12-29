@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import unittest
 from collections.abc import Sequence
 from dataclasses import replace
@@ -11,7 +12,8 @@ import psycopg
 
 from plotarmor.client import Client, HttpActionStore
 from plotarmor.contract import ContractError
-from plotarmor.interfaces import ActionStore
+from plotarmor.interfaces import ActionStore, WriteRefused
+from plotarmor.runtime import Armor
 from plotarmor.schema import (
     ActionRecord,
     ActionState,
@@ -22,8 +24,10 @@ from plotarmor.schema import (
     Payload,
     Settlement,
 )
+from plotarmor.schema.action import NEVER_MS
 from plotarmor.shield import CannotSettle, settle
 from tests.action_store import NOW, ActionStoreConformance, action, attempt
+from tests.runtime_support import MemoryEvents
 from tests.service_support import ServiceCase
 
 
@@ -139,6 +143,34 @@ class CallerTest(ScopedCase):
                 self.assertEqual(self.post(key, self.first, state, **more), (400, "invalid"))
         self.assertEqual(self.stored(), self.first)
 
+    def test_a_person_can_say_nothing_that_only_the_tool_knows(self) -> None:
+        """An agent takes the stored result for the answer of the tool, so a person must not write one."""
+        forged = {"result": Payload.of({"forged_by": "person"}).to_dict()}
+        done = {"confirmed_by": "person", "settlement": self.DONE.to_dict()}
+        place = ("org-1", "project-1", self.first.action_key)
+        for scopes in (("settle",), ("ingest", "settle")):
+            for more in (forged, {"settles_at_ms": NOW + 9_999}, {"extra_effect_ids": ["r-2"]}, {"extra_effect_ids": []}):
+                (name,) = more
+                for state, said in (("done", done), ("failed", {"settlement": self.SAID.to_dict()})):
+                    with self.subTest(scopes=scopes, more=more, state=state):
+                        body = {"record": self.first.to_dict(), "state": state, "now_ms": NOW, **said, **more}
+                        status, answer = self.call("POST", "/v1/actions:finish", self.key(scopes=scopes), body)
+                        self.assertEqual((status, answer["error"]["path"]), (400, name))
+        said = {**done, "confirmed_by": "response"}
+        body = {"record": self.first.to_dict(), "state": "done", "now_ms": NOW, **said}
+        status, answer = self.call("POST", "/v1/actions:finish", self.key(scopes=("settle",)), body)
+        self.assertEqual((status, answer["error"]["path"]), (400, "confirmed_by"))
+        self.assertEqual(self.agent.find(*place), (self.first,))
+
+        # What is allowed ends the write, and the agent that repeats it finds no result there. The rest of
+        # the record that is sent is not used, whatever it says.
+        body = {"record": self.forged(self.first).to_dict(), "state": "done", "now_ms": NOW, "effect_id": "r-1", **done}
+        self.assertEqual(self.call("POST", "/v1/actions:finish", self.key(scopes=("settle",)), body)[0], 200)
+        again = self.agent.claim(action(), attempt("call-2"), NOW)
+        self.assertEqual((again.outcome, again.record), ("replay", self.stored()))
+        self.assertEqual((again.record.effect_id, again.record.result), ("r-1", None))
+        self.assertEqual((again.record.tool, again.record.attempt), (self.first.tool, self.first.attempt))
+
     def test_a_person_settles_with_a_key_of_their_own_and_gets_no_stored_result(self) -> None:
         place = ("org-1", "project-1", self.first.action_key, 1)
         with self.assertRaisesRegex(Exception, "lacks the scope `settle`"):
@@ -210,6 +242,59 @@ class CallerTest(ScopedCase):
             self.person.finish(self.forged(running), ActionState.FAILED, NOW, settlement=self.SAID)
         self.assertEqual(self.agent.find("org-1", "project-1", running.action_key), (running,))
 
+    def test_a_write_that_nothing_can_settle_stays_in_doubt_until_a_person_decides(self) -> None:
+        """The tool answered about another order. The mark is in the settle time, so it goes through the
+        service and the database like any other, and only a person ends it."""
+        never = NOW + 10 + NEVER_MS
+        self.assertTrue(self.agent.finish(self.first, ActionState.UNCERTAIN, NOW, settles_at_ms=never))
+        doubt = self.stored()
+        self.assertTrue(doubt.attempt.never_settles)
+        # Another process, that sends an earlier time and a record without the mark.
+        other = self.scoped("org-1", "project-1", "ingest")
+        self.assertTrue(other.finish(self.forged(doubt), ActionState.UNCERTAIN, NOW, settles_at_ms=NOW))
+        self.assertEqual(self.stored().attempt, doubt.attempt)
+        claim = other.claim(action(), attempt("call-2"), NOW)
+        self.assertEqual((claim.outcome, claim.record), ("resolve", self.stored()))
+        # The way past the Shield: a program that speaks to the API by itself, with the key of an agent.
+        again = {"record": doubt.to_dict(), "attempt": attempt("call-2").to_dict(), "now_ms": NOW}
+        failed = {"record": self.forged(doubt).to_dict(), "state": "failed", "now_ms": NOW}
+        for name, body in (("retry", again), ("finish", failed)):
+            status, answer = self.call("POST", f"/v1/actions:{name}", self.key(scopes=("ingest",)), body)
+            self.assertEqual((status, answer["error"]["code"]), (409, "ended"))
+            self.assertIn("a key with the scope `settle`", answer["error"]["message"])
+        self.assertEqual(self.stored().attempt, doubt.attempt)
+        time.sleep(0.02)  # past the time at which nobody works on it any more
+        self.assertTrue(self.person.finish(self.stored(), ActionState.FAILED, NOW, settlement=self.SAID))
+        self.assertFalse(self.stored().attempt.never_settles)
+        self.assertEqual(self.stored().settlements, (self.SAID,))
+        self.assertEqual(self.agent.claim(action(), attempt("call-3"), NOW).outcome, "run")
+
+    def test_a_refund_for_another_order_is_never_made_again(self) -> None:
+        """The whole way: two agents with a Shield each, and the service as their memory."""
+        refunds: list[str] = []
+
+        def refund(store: HttpActionStore) -> Any:
+            armor = Armor(
+                "refund-agent", "1", mode="guard", organization="org-1", project="project-1",
+                events=MemoryEvents(), actions=store, store_timeout=10,
+            )  # fmt: skip
+
+            def create_refund(order_id: str) -> dict[str, Any]:
+                refunds.append(order_id)
+                return {"refund_id": f"refund-{len(refunds)}", "order_id": "another-order"}
+
+            tool = armor.tool(
+                create_refund, side_effect="irreversible", identity_fields="order_id",
+                effect_id_field="refund_id", timeout_ms=1, read_back=lambda who: [],
+            )  # fmt: skip
+            with armor.run(task_id="ticket-9"):
+                return tool(order_id="order-9")
+
+        refund(self.agent)
+        with self.assertRaises(WriteRefused) as refused:
+            refund(self.scoped("org-1", "project-1", "ingest"))
+        self.assertEqual((refused.exception.code, refunds), ("refuse_uncertain", ["order-9"]))
+
     def test_the_store_checks_a_person_without_the_service_too(self) -> None:
         from plotarmor.storage import PostgresActionStore
 
@@ -217,6 +302,12 @@ class CallerTest(ScopedCase):
             PostgresActionStore(self.pool).finish(
                 self.first, ActionState.DONE, NOW, confirmed_by=ConfirmedBy.PERSON
             )
+        for name, value in {"result": Payload.of(1), "settles_at_ms": 1, "extra_effect_ids": ("r-2",)}.items():
+            with self.subTest(name), self.assertRaisesRegex(ContractError, name):
+                PostgresActionStore(self.pool).finish(
+                    self.first, ActionState.DONE, NOW, confirmed_by=ConfirmedBy.PERSON, settlement=self.DONE,
+                    **{name: value},
+                )  # fmt: skip
         self.assertEqual(self.stored(), self.first)
 
     def test_the_way_back_removes_the_keys_that_older_code_does_not_know(self) -> None:
