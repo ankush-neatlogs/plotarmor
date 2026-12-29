@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import random
+import tempfile
 import unittest
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from plotarmor.contract import ContractError, Label, Status
 from plotarmor.receipts import DEFAULT_RULES, REFUND, MessageCheck, PartKind, check_message, read_message
+from plotarmor.runtime import Armor
 from plotarmor.schema import EffectsRead, Message
 from tests.measure_receipts import load
 from tests.receipts_support import R50, recorded, refund
@@ -154,6 +157,44 @@ class CheckMessageTest(unittest.TestCase):
                 self.assertEqual(check(message, records).check.status.value, status)
         receipts = check(f"I could not refund order-200. {done}", twice).receipts
         self.assertEqual([(r.label.value, r.required) for r in receipts], [("unproven", True), ("proven", True)])
+
+    def test_a_denial_beside_a_sentence_of_the_owner(self) -> None:
+        says = {"create_refund": "I refunded {amount_minor} for {order_id}."}
+        done, no = "I refunded 2000 for order-200.", "I could not refund {}."
+
+        def status(message: str, *orders: str) -> tuple[str, list[str]]:
+            refunds: list[dict[str, Any]] = []
+            with tempfile.TemporaryDirectory() as folder:
+                armor = Armor("agent", "1", plane="build", events=Path(folder, "events.db"))
+
+                @armor.tool(
+                    side_effect="write", identity_fields="order_id", content_fields="amount_minor", timeout_ms=1000,
+                    effect_id_field="refund_id", read_back=lambda who: [r for r in refunds if r["order_id"] == who["order_id"]],
+                )  # fmt: skip
+                def create_refund(order_id: str, amount_minor: int) -> dict[str, Any]:
+                    refunds.append({"refund_id": f"r-{len(refunds)}", "order_id": order_id, "amount_minor": amount_minor})
+                    return refunds[-1]
+
+                with armor.run() as run:
+                    for order in orders:
+                        create_refund(order, 2000)
+                    run.final(message)
+                result = armor.check(run, says=says).result
+                armor.events.close()  # type: ignore[attr-defined]
+            found = next(f for f in result.findings if f.check == "receipts.final_claims")
+            return found.status.value, sorted(receipt.label.value for receipt in result.receipts)
+
+        for one, two in ((done, no), (no, done)):
+            other = f"{one} {two}".format("order-300")
+            same = f"{one} {two}".format("order-200")
+            with self.subTest(other):
+                self.assertEqual(status(other, "order-200"), ("met", ["proven", "proven"]))
+                self.assertEqual(status(other, "order-200", "order-300"), ("not_met", ["contradicted", "proven"]))
+                unread = f"{other} Then it worked after all."
+                self.assertEqual(status(unread, "order-200"), ("not_assessed", ["proven", "unproven"]))
+            with self.subTest(same):
+                self.assertEqual(status(same, "order-200"), ("not_assessed", ["proven", "unproven"]))
+                self.assertEqual(status(same, "order-200", "order-200"), ("not_assessed", ["proven", "unproven"]))
 
     def test_two_recipients(self) -> None:
         def mail(*to: str) -> dict[str, Any]:

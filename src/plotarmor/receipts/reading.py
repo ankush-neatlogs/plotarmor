@@ -86,7 +86,7 @@ def build(message: str, rules: Sequence[ClaimRule], parts: Iterable[Part]) -> Re
     """Give every part of the message its place, and number the claims. If there are too many for a
     run, nobody read the message."""
     by, number = reader(rules), 0
-    parts = _doubt_what_the_rest_decides(_with_gaps(message, list(parts), by))
+    parts = _doubt_what_the_rest_decides(_with_gaps(message, _denials_again(parts, rules, by), by))
     unclear = sum(part.kind is PartKind.UNCLASSIFIED for part in parts)
     if max(unclear, sum(len(part.claims) for part in parts)) > MAX_RECORDS:
         parts = [_whole(message, "The message has too many parts.", by)]
@@ -123,6 +123,20 @@ def _with_gaps(message: str, parts: Sequence[Part], by: str) -> list[Part]:
         if part is not None:
             out.append(part)
             at = part.quote.end
+    return out
+
+
+def _denials_again(parts: Iterable[Part], rules: Sequence[ClaimRule], by: str) -> list[Part]:
+    """The parts, with each denial as the rules read it. An earlier build may have taken it back because
+    of text that nobody had read then, and that a judge or the owner's own sentence has read since."""
+    out = []
+    for part in parts:
+        if part.read_by == by and any(claim.type.endswith(DENIED) and claim.tool is None for claim in part.claims):
+            read = _clause(part.quote.text, 0, len(part.quote.text), [_compile(rule) for rule in rules])
+            if read is not None and [c.type for c in read.claims] == [c.type for c in part.claims]:
+                claims = tuple(replace(claim, text=part.quote.text) for claim in read.claims)
+                part = replace(part, claims=claims)
+        out.append(part)
     return out
 
 
