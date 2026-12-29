@@ -171,6 +171,7 @@ class ResultTest(unittest.TestCase):
         data["engine_version"] = "0.1.0"
         RunResult.from_dict(data).verify_against(run)
 
+    def test_each_status_gives_its_verdict(self) -> None:
         required, optional = "outcome.requested_effects", "economics.cost_per_success"
         for status in (Status.NOT_MET, Status.NOT_ASSESSED, Status.INCONCLUSIVE):
             for check, verdict in ((required, "BLOCK"), (optional, "WARN")):
