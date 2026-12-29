@@ -15,10 +15,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, TypeVar, Unpack, overload
 
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
-from plotarmor.runtime.effects import read_since_the_last_call
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
-from plotarmor.runtime.referee import GapKind, find_gaps
+from plotarmor.runtime.referee import GapKind, find_gaps, read_since_the_last_call
 from plotarmor.runtime.runs import Handoff, OneCall, Run, current_run, new_id, why_no_run
 from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
 from plotarmor.runtime.tools import Binder, Declared, advice, check_function, describe

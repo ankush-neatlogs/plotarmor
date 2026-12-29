@@ -330,14 +330,6 @@ def reading(events: Iterable[Event], tools: Mapping[str, Tool], unseen: Iterable
     return EffectsRead(tuple(names), tuple(effects))
 
 
-def read_since_the_last_call(events: Iterable[Event], tools: Iterable[str]) -> bool:
-    """Somebody has tried to read these back after the last call to them, also one in another process.
-    What that reading had to leave out stays unknown, and a second one would find no more."""
-    calls = Calls(events)
-    last = next((event for event in reversed(calls.root) if isinstance(event.body, EffectsRead)), None)
-    return last is not None and not any(calls.called_after(name, last) for name in tools)
-
-
 def attributed(events: Iterable[Event], tools: Iterable[str], effects: Iterable[Effect]) -> EffectsRead:
     """The same for effects that all happened during this run, such as those of a sandbox."""
     calls, names, out = Calls(events), tuple(tools), []
