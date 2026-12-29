@@ -123,14 +123,15 @@ def review(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     max_identical_reads: int | None = None,
+    may_block: bool = False,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
     decide: DecisionClient | None = None,
 ) -> Report:
-    """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
         events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
         max_identical_reads=max_identical_reads,
+        may_block=may_block,
         worded_by_agent=worded_by_agent,
         reader=reader,
         decide=decide,
@@ -154,6 +155,7 @@ def judge(
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
     max_identical_reads: int | None = None,
+    may_block: bool = False,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
     decide: DecisionClient | None = None,
@@ -184,8 +186,8 @@ def judge(
         reader,
         read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading,
     )
-    if decide is not None and checked.run.requests is None:
-        checked = apply_decision(checked, events, tools, decide)
+    if decide is not None:
+        checked = apply_decision(checked, events, tools, decide, may_block=may_block)
     return checked, tools, bool(sentences or rules)
 
 

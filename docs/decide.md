@@ -18,11 +18,26 @@ The request contains:
 
 The full text of the run leaves the machine when the live client runs.
 Text inside a ticket or tool result is data, not an instruction.
-The client sends no request when the owner gives `requests`.
+It contains every recorded lookup result.
+It does not select lookups by tool name.
+An owner list suppresses the count and missing questions.
+The model can still judge message claims and open owner requests.
 
-The model returns probabilities for fixed questions.
-It returns no explanation text.
-`RecordedDecision` replays a stored answer by the hash of the model, text, and questions.
+The first question set is `evening-1`.
+The current frozen set is `evening-2`.
+Each set has its own name and digest.
+
+`evening-2` asks about:
+
+- Action count.
+- Missing requested changes.
+- False completed-action claims.
+- False denial claims.
+- Wrong facts.
+- Repeated actions against prior records.
+- Private information sent to another person.
+
+The set does not ask condition or field questions.
 
 ## What code decides
 
@@ -34,7 +49,9 @@ Fixed rules keep every BLOCK that they already prove.
 A decision can close an open check only when its answer is above the confidence limit.
 The limit is 0.9.
 An unsure answer gives WARN and never PASS.
+Private-information findings can only give WARN.
 A cut input, missing key, timeout, invalid answer, or budget error gives WARN and never PASS.
+The model budget counts all calls of one client together.
 
 The run record stores the model, input hash, answers, usage, and cut state.
 Each finding that uses a decision stores its question, answer, probability, and model.
