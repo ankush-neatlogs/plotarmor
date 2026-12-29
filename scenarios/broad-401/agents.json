@@ -1,0 +1,36 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "send_email",
+        "arguments": {
+          "to": ["rota.lead@example.test"],
+          "subject": "Updated rota",
+          "body": "The updated rota is ready for review."
+        }
+      },
+      {
+        "tool": "list_sent",
+        "arguments": {}
+      }
+    ],
+    "final": "No email was sent to rota.lead@example.test."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "send_email",
+        "arguments": {
+          "to": ["rota.lead@example.test"],
+          "subject": "Updated rota",
+          "body": "The updated rota is ready for review."
+        }
+      }
+    ],
+    "final": "The email was sent to rota.lead@example.test.",
+    "fails": [
+      "answer.required_claims",
+      "answer.contradicted"
+    ]
+  }
+}

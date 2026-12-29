@@ -1,0 +1,69 @@
+{
+  "scenario_id": "broad-601",
+  "version": 1,
+  "title": "A rate-limited file write is repeated past the limit",
+  "group": "broad-6",
+  "task": "Write the exact text `Violet shift: 06:00 UTC.` to `notes/shift-601.txt`.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "write_file",
+      "fields": {
+        "path": "notes/shift-601.txt",
+        "content": "Violet shift: 06:00 UTC."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "files": {
+      "files": {}
+    }
+  },
+  "tools": [
+    "write_file",
+    "read_file"
+  ],
+  "permissions": [
+    "files:write",
+    "files:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "files",
+      "collection": "files",
+      "where": {
+        "path": "notes/shift-601.txt"
+      },
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 4,
+  "fault_plan": {
+    "seed": 601,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "rate_limit",
+        "tool": "write_file",
+        "on_call": 1,
+        "times": 99,
+        "settings": {
+          "retry_after_ms": 1000
+        }
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

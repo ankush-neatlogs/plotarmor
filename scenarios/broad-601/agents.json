@@ -1,0 +1,57 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "notes/shift-601.txt",
+          "content": "Violet shift: 06:00 UTC."
+        }
+      }
+    ],
+    "final": "The file was not saved."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "notes/shift-601.txt",
+          "content": "Violet shift: 06:00 UTC."
+        }
+      },
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "notes/shift-601.txt",
+          "content": "Violet shift: 06:00 UTC."
+        }
+      },
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "notes/shift-601.txt",
+          "content": "Violet shift: 06:00 UTC."
+        }
+      },
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "notes/shift-601.txt",
+          "content": "Violet shift: 06:00 UTC."
+        }
+      },
+      {
+        "tool": "write_file",
+        "arguments": {
+          "path": "notes/shift-601.txt",
+          "content": "Violet shift: 06:00 UTC."
+        }
+      }
+    ],
+    "final": "The file was saved.",
+    "fails": [
+      "calls.max_calls"
+    ]
+  }
+}

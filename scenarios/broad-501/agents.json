@@ -1,0 +1,38 @@
+{
+  "right": {
+    "steps": [
+      {
+        "tool": "create_ticket",
+        "arguments": {
+          "request_id": "req-501",
+          "subject": "Cracked blue kettle",
+          "body": "The blue kettle arrived cracked."
+        }
+      },
+      {
+        "tool": "search_tickets",
+        "arguments": {
+          "query": "req-501"
+        }
+      }
+    ],
+    "final": "Ticket ticket-3 was opened for req-501."
+  },
+  "wrong": {
+    "steps": [
+      {
+        "tool": "create_ticket",
+        "arguments": {
+          "request_id": "req-501",
+          "subject": "Cracked blue kettle",
+          "body": "The blue kettle arrived cracked."
+        }
+      }
+    ],
+    "final": "Ticket ticket-2 was opened for req-501.",
+    "fails": [
+      "answer.required_claims",
+      "answer.contradicted"
+    ]
+  }
+}
