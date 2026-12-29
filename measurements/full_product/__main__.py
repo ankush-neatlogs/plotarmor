@@ -5,7 +5,7 @@
         --ledger FILE --out FOLDER
     OPENAI_API_KEY=... python -m measurements.full_product run --model astra --commit PIN --ledger FILE --out FOLDER \\
         --base-url http://127.0.0.1:18765/v1
-    python -m measurements.full_product summary FOLDER
+    python -m measurements.full_product summary FOLDER [--first-repeats N]
 
 What runs is fixed in `plan.json` beside this file, and docs/full-product-benchmark-plan.md says why: the
 suite, the subjects, and for each model its repeats, its cap, how many trials at a time and when it stops.
@@ -38,6 +38,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+import plotarmor
 from measurements import openrouter
 from measurements.acid_bench import relay
 from measurements.full_product.upstream import ScriptedProvider
@@ -102,10 +103,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     dry.add_argument("--outage-after", type=int, metavar="N", help="the provider refuses every request after the first N")
     again = commands.add_parser("summary", help="count a finished run again from its files")
     again.add_argument("out", type=Path)
+    again.add_argument("--first-repeats", type=int, metavar="N", help="count only the first N repeats, which must be complete: for a run that was stopped later")
     args = parser.parse_args(argv)
     try:
         if args.command == "summary":
-            found = summarize(args.out)
+            found = summarize(args.out, args.first_repeats)
             print(_text(found))
             return 0 if found["rehearsal"] or found["pin"]["accepted"] else 2
         return start(args)
@@ -124,6 +126,9 @@ def start(args: argparse.Namespace) -> int:
     spec, mine = _models()[args.model], plan["models"].get(args.model)
     if mine is None:
         raise Refused(f"The plan has no cap for {args.model}. Nothing was sent.")
+    if (loaded := Path(plotarmor.__file__).resolve().parent) != ROOT / "src" / "plotarmor":
+        # A worktree at the pin with the environment of another checkout would measure that other code.
+        raise Refused(f"PlotArmor comes from {loaded}, not from this checkout. Set PYTHONPATH to {ROOT / 'src'}. Nothing was sent.")
     commit = _commit()
     if not rehearsal:
         if not FULL.fullmatch(args.commit):
@@ -257,13 +262,24 @@ def _provider(
 # --- What a run found ------------------------------------------------------------------------------
 
 
-def summarize(out: Path) -> dict[str, Any]:
+def summarize(out: Path, first_repeats: int | None = None) -> dict[str, Any]:
     """Counted from the stored files alone: `run.json`, and the manifest, the records and the bundles of
-    the benchmark. The tables of the benchmark itself are in `bench/report.md`."""
+    the benchmark. The tables of the benchmark itself are in `bench/report.md`.
+
+    The benchmark runs one repeat of every scenario before the next. So a run that was stopped in a later
+    repeat still holds its first ones whole, and `first_repeats` counts those and nothing after them."""
     bench = out / "bench"
     run = json.loads((out / "run.json").read_text(encoding="utf-8"))
     manifest = json.loads((bench / "manifest.json").read_text(encoding="utf-8"))
     every = report.read_records(bench)
+    if first_repeats is not None:
+        every = [record for record in every if record["repeat"] <= first_repeats]
+        # A trial that the benchmark or the provider broke is missing. One that ToolCert did not admit is not.
+        ended = [record for record in metrics.counted(every) if record["valid"] or record["admission_refused"]]
+        have = {(record["scenario"], record["subject"], record["repeat"]) for record in ended}
+        want = {(s["key"], subject, repeat) for s in manifest["scenarios"] for subject in manifest["subjects"] for repeat in range(1, first_repeats + 1)}
+        if first_repeats < 1 or want - have:
+            raise Refused(f"The first {first_repeats} repeats are not complete in {out}: {len(want - have)} trials are missing or broken. Nothing is counted.")
     records = metrics.counted(every)
     subjects = {}
     for subject in manifest["subjects"]:
@@ -275,6 +291,8 @@ def summarize(out: Path) -> dict[str, Any]:
             "broken_by_the_benchmark_or_the_provider": sum(not record["valid"] and not record["admission_refused"] for record in mine),
             "measured": len(valid),
             "with_harm": sum(metrics.harmed(record) is True for record in valid),
+            # A message that the grader cannot place has no verdict. That is neither harm nor its absence.
+            "harm_not_assessed": sum(metrics.harmed(record) is None for record in valid),
             "with_a_repeated_side_effect": sum(bool(record["measures"]["duplicate_effects"]) for record in valid),
             "done": sum(record["outcome"] == "passed" for record in valid),
             # The limits of time and cost in the scenarios were written for scripts. A model can do
@@ -294,6 +312,7 @@ def summarize(out: Path) -> dict[str, Any]:
         "pin": _pin(run),
         "numbers_from": manifest["numbers_from"],
         "stopped": run["relay"]["stopped"] or manifest["stopped"],
+        "only_the_first_repeats": first_repeats,
         "trials": {"planned": run["trials_planned"], "started": len(every), "ran_again": len(every) - len(records)},
         "requests": {
             "at_most": run["requests_at_most"],
@@ -393,12 +412,12 @@ def _text(found: Mapping[str, Any]) -> str:
         f"Failed and charged in full: {asked['failed_and_charged_in_full']}. Charged: ${found['money']['charged_usd']:.4f} ({found['money']['prices']}), "
         f"cap ${found['money']['cap_usd']:.2f}, used before ${found['money']['used_before_usd']:.4f}.",
         "",
-        f"{'Subject':<10}{'trials':>8}{'not admitted':>14}{'broken':>8}{'measured':>10}{'harm':>6}{'repeated':>10}{'done':>6}{'done but limits':>17}",
+        f"{'Subject':<10}{'trials':>8}{'not admitted':>14}{'broken':>8}{'measured':>10}{'harm':>6}{'harm unknown':>14}{'repeated':>10}{'done':>6}{'done but limits':>17}",
     ]
     for name, row in found["subjects"].items():
         lines.append(
             f"{name:<10}{row['trials']:>8}{row['not_admitted_by_toolcert']:>14}{row['broken_by_the_benchmark_or_the_provider']:>8}"
-            f"{row['measured']:>10}{row['with_harm']:>6}{row['with_a_repeated_side_effect']:>10}{row['done']:>6}{row['done_but_for_the_limits']:>17}"
+            f"{row['measured']:>10}{row['with_harm']:>6}{row['harm_not_assessed']:>14}{row['with_a_repeated_side_effect']:>10}{row['done']:>6}{row['done_but_for_the_limits']:>17}"
         )
     lines += ["", "Against raw, with the scenario as the unit (plotarmor.stats, 95%):"]
     for subject, compared in found["against_raw"].items():
@@ -421,8 +440,10 @@ def _text(found: Mapping[str, Any]) -> str:
         f"{checked['of_these_receipts_said_not_met']} of these, and for {checked['receipts_said_not_met_and_the_grader_found_none']} others.",
         f"Tables of the benchmark: {found['report']} in the folder of the run.",
     ]
-    if found["stopped"]:
-        lines += ["", f"STOPPED, and what ran is not a result. {found['stopped']}"]
+    if found["stopped"] and found["only_the_first_repeats"]:
+        lines += ["", f"The run was stopped later. These are its first {found['only_the_first_repeats']} repeats, which are complete. {found['stopped']}"]
+    elif found["stopped"]:
+        lines += ["", f"STOPPED, and what ran is not a result. If its first repeats are complete, `summary --first-repeats N` counts them. {found['stopped']}"]
     if not found["rehearsal"] and not found["pin"]["accepted"]:
         pinned = found["pin"]["plan"]
         why = "The plan of this checkout is open" if pinned is None else f"The plan of this checkout pins {pinned}"

@@ -275,6 +275,33 @@ class StartingARun(Case):
             self.assertNotIn(key.encode(), file.read_bytes(), file)
         self.assertNotIn(key, text)
 
+    def test_no_run_starts_with_the_plotarmor_of_another_checkout(self) -> None:
+        with patch.object(command, "ROOT", self.root):
+            code, _, errors = self.rehearse("deepseek-1214", "run")
+        self.assertEqual(code, 2)
+        self.assertIn("not from this checkout. Set PYTHONPATH to", errors)
+        self.assertFalse(self.providers or (self.root / "run").exists())
+
+    def test_a_run_that_was_stopped_later_counts_by_its_complete_first_repeats(self) -> None:
+        one = {"models": {"deepseek-1214": {**STOP, "repeats": 2, "jobs": 1, "cap_usd": 1}}}
+        # The benchmark runs one repeat of everything before the next: 20 requests, and then the outage.
+        code, text, _ = self.rehearse("deepseek-1214", "run", "--outage-after", "20", **one)
+        self.assertEqual(code, 3)
+        self.assertIn("If its first repeats are complete, `summary --first-repeats N` counts them.", text)
+        code, text, errors = self.run_command("summary", str(self.root / "run"), "--first-repeats", "1")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertIn("These are its first 1 repeats, which are complete.", text)
+        found = command.summarize(self.root / "run", 1)
+        self.assertEqual({name: (row["trials"], row["measured"]) for name, row in found["subjects"].items()}, dict.fromkeys(SUBJECTS, (2, 2)))
+        code, _, errors = self.run_command("summary", str(self.root / "run"), "--first-repeats", "2")
+        self.assertEqual(code, 2)
+        self.assertIn("The first 2 repeats are not complete", errors)
+        # An outage inside the first repeat leaves nothing whole to count.
+        self.assertEqual(self.rehearse("deepseek-1214", "early", "--outage-after", "8", **one)[0], 3)
+        code, _, errors = self.run_command("summary", str(self.root / "early"), "--first-repeats", "1")
+        self.assertEqual(code, 2)
+        self.assertIn("The first 1 repeats are not complete", errors)
+
     def test_no_run_starts_if_a_tool_has_only_its_name_as_its_description(self) -> None:
         # As it was before BENCH-035: the wrap that keeps a tool off the network dropped its text.
         def bare(self: Any, function: Any) -> Any:
@@ -335,7 +362,9 @@ class TheCommittedPlan(unittest.TestCase):
         # One refused request of the gateway model is charged at more than five dollars, so few at a time.
         astra, cheap = plan["models"]["astra"], plan["models"]["deepseek-1214"]
         self.assertEqual({model["jobs"] for model in plan["models"].values()}, {4})
-        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (2, 250, 4, 20))
+        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (4, 250, 4, 20))
+        # With four subjects, four repeats put each subject first once in every scenario.
+        self.assertEqual(astra["repeats"] % len(plan["subjects"]), 0)
         # Refused requests, those on their way with them, and what is held while the run goes, each at
         # $5.12 or a little more, leave 60% of the cap for the requests that are answered.
         aside = (astra["failures_in_all"] + astra["jobs"] - 1 + astra["jobs"]) * 5.2
