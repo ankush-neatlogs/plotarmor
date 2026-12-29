@@ -72,6 +72,27 @@ class BillingEvidenceTest(unittest.TestCase):
         )
         self.assertIn("stale ledger", result)
 
+    def test_conflicting_status_fields_are_not_assessed(self) -> None:
+        for changes in (
+            {"ledger_status": "reconciled", "evidence_status": "stale"},
+            {"ledger_status": "reconciled", "status": "conflict"},
+        ):
+            with self.subTest(changes):
+                result = benchmark_numbers.spent(self.LEDGER, self.evidence(**changes))
+                self.assertTrue(result.startswith("not assessed:"))
+                self.assertTrue("stale ledger" in result or "conflicting ledger" in result)
+
+    def test_negative_ledger_amount_is_not_assessed(self) -> None:
+        result = benchmark_numbers.spent(
+            [{**self.LEDGER[0], "known_usd": -1.25}], self.evidence()
+        )
+        self.assertIn("invalid ledger rows", result)
+
+    def test_duplicate_ledger_digest_is_not_assessed(self) -> None:
+        row = {**self.LEDGER[0], "sha256": "same"}
+        result = benchmark_numbers.spent([row, dict(row)], self.evidence())
+        self.assertIn("duplicate ledger rows", result)
+
     def test_conflicting_ledger_rows_are_not_assessed(self) -> None:
         rows = [
             {"known_usd": 1.25, "without_reported_use": 0, "requests": 1, "sha256": "same"},

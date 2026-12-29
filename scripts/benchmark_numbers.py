@@ -193,11 +193,12 @@ def _billing_problems(ledgers: Sequence[Record], evidence: Record | None) -> tup
     if not isinstance(evidence, dict):
         return ("billing evidence",)
     problems = list(missing_billing_evidence(evidence))
-    status = evidence.get("ledger_status", evidence.get("evidence_status", evidence.get("status")))
-    if status != "reconciled":
-        if status in {"stale", "stale_rows"} or evidence.get("stale_ledger_rows"):
+    statuses = [evidence[field] for field in ("ledger_status", "evidence_status", "status") if field in evidence]
+    status = statuses[0] if statuses else None
+    if not statuses or any(value != "reconciled" for value in statuses) or any(value != status for value in statuses):
+        if any(isinstance(value, str) and value in {"stale", "stale_rows"} for value in statuses) or evidence.get("stale_ledger_rows"):
             problems.append("stale ledger rows")
-        elif status in {"conflict", "conflicting"} or evidence.get("conflicting_ledger_rows"):
+        elif any(isinstance(value, str) and value in {"conflict", "conflicting"} for value in statuses) or evidence.get("conflicting_ledger_rows"):
             problems.append("conflicting ledger rows")
         else:
             problems.append("billing evidence status is not reconciled")
@@ -225,13 +226,21 @@ def _billing_problems(ledgers: Sequence[Record], evidence: Record | None) -> tup
             and type(ledger.get("known_usd")) is not bool
         ):
             problems.append("invalid ledger rows")
-        elif not math.isfinite(float(ledger["known_usd"])) or ledger["without_reported_use"] > ledger["requests"]:
+        elif (
+            not math.isfinite(float(ledger["known_usd"]))
+            or ledger["known_usd"] < 0
+            or ledger["without_reported_use"] > ledger["requests"]
+        ):
             problems.append("invalid ledger rows")
         digest = ledger.get("sha256")
         if isinstance(digest, str) and digest:
-            old = digests.setdefault(digest, ledger)
-            if old != ledger:
-                problems.append("conflicting ledger rows")
+            if digest in digests:
+                if digests[digest] == ledger:
+                    problems.append("duplicate ledger rows")
+                else:
+                    problems.append("conflicting ledger rows")
+            else:
+                digests[digest] = ledger
 
     successes = evidence.get("successes")
     successful = _ids(evidence.get("successful_run_ids", evidence.get("success_run_ids")))
