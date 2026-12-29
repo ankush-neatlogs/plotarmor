@@ -4,11 +4,12 @@ PlotArmor wraps the tools of an agent. The core has no dependencies. Each adapte
 framework only when you use it. Without the framework, the adapter raises an `ImportError` that
 names the extra that you need.
 
-These adapters cover three frameworks:
+These adapters cover four frameworks:
 
 - LangGraph and LangChain tools
 - the OpenAI Agents SDK function tools
 - the Anthropic SDK tool runner and a hand-written tool loop
+- CrewAI function tools
 
 Each example makes a refund twice in observe mode and once in guard mode. The example uses a
 scripted model, a fake ledger and a fake transport. It makes no network call and uses no key.
@@ -218,6 +219,55 @@ What is not covered:
 - Toolsets. Wrap the tools of a toolset with `wrap()`.
 - The missing `effect_id_field` support for JSON text in `read_back`. This is a runtime gap, not an
   adapter gap.
+
+## CrewAI
+
+The adapter supports CrewAI 1.15.56 on Python 3.11 through 3.13.
+It uses the current `crewai.tools.Tool`, `Agent.kickoff()` and `Agent.kickoff_async()` interfaces.
+The [CrewAI tool documentation](https://docs.crewai.com/en/concepts/tools) describes function tools.
+
+CrewAI and the pinned OpenAI Agents SDK cannot share one environment.
+CrewAI requires `openai<3` and `httpx~=0.28.1`.
+The OpenAI Agents SDK requires `openai>=3.48`.
+The lock has separate dependency resolutions. The existing extra pins do not change.
+Use a separate environment:
+
+```sh
+UV_PROJECT_ENVIRONMENT=.venv-crewai uv sync --locked --no-dev --extra crewai --python 3.13
+CREWAI_DISABLE_TELEMETRY=true PYTHONPATH=tests .venv-crewai/bin/python -m unittest test_adapter_contract.CrewAIContract test_adapter_crewai
+```
+
+The tests use a small `BaseLLM` subclass with fixed responses.
+They block network connections and use no key.
+CI runs these tests separately from the other framework extras.
+The `crewai` extra installs no CrewAI package on Python 3.14 or later.
+Use Python 3.13 for this extra.
+
+The five steps that you need:
+
+1. Install `plotarmor[crewai]` in its own Python 3.13 environment.
+2. Import `record` and `wrap` from `plotarmor.adapters.crewai`.
+3. Pass your `@tool` objects to `wrap(armor, tools, declare=...)` before you create the agent or crew.
+4. Execute the agent or crew inside `with armor.run(...) as run:`.
+5. Call `record(run, result, model="...")` with the result of `kickoff()` or `await kickoff_async()`.
+
+What is covered:
+
+- Sync and async function tools, including CrewAI's conversion to `CrewStructuredTool`.
+- Names, descriptions, argument schemas, result schemas and execution settings.
+- Final text and token usage from `CrewOutput` and `LiteAgentOutput`.
+- Parallel tool dispatch and helper agents in the same process.
+- A lost answer followed by a retry, with one refund in guard mode.
+
+CrewAI's ReAct actions have no model tool call id. The adapter records `None`, not an invented id.
+Each call has a distinct PlotArmor call id, which connects its result to the call.
+A custom dispatcher with a model call id can use `with run.calling(id):` around tool dispatch.
+
+What is not covered:
+
+- A custom `BaseTool` subclass without a `func` attribute. Wrap its function first.
+- Streaming agent output and tools that a provider executes itself.
+- Helpers in another process. They need a separate run and an explicit connection.
 
 ## Shared adapter contract
 

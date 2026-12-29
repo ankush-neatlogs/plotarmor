@@ -61,6 +61,9 @@ jobs:
           # Without this the tests of the stores fail here. They are skipped only on a laptop without Docker.
           PLOTARMOR_TEST_POSTGRES: postgresql://postgres:only-for-this-job@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
         run: scripts/check.sh tests ${{ matrix.shard }}/4
+      - name: Test CrewAI in a separate environment
+        if: matrix.shard == 1 && matrix.python-version != '3.14'
+        run: UV_PROJECT_ENVIRONMENT=.venv-crewai uv sync --locked --no-dev --extra crewai && CREWAI_DISABLE_TELEMETRY=true PYTHONPATH=tests .venv-crewai/bin/python -m unittest test_adapter_contract.CrewAIContract test_adapter_crewai
 
   quality:
     name: Python checks

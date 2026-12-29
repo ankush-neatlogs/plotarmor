@@ -176,6 +176,35 @@ class AnthropicDriver:
         )
 
 
+class CrewAIDriver:
+    def __init__(self) -> None:
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"CREWAI_DISABLE_TELEMETRY": "true"}):
+            import crewai.tools  # noqa: F401
+
+        from plotarmor.adapters import crewai
+
+        self.adapter = crewai
+
+    def make(self, function: Any, name: str) -> Any:
+        from crewai.tools import tool
+
+        return tool(name)(function)
+
+    async def invoke(self, run: Any, tool: Any, call: Call) -> Any:
+        with run.calling(call.id):
+            return await tool.to_structured_tool().ainvoke(call.arguments)
+
+    def result(self, text: str) -> Any:
+        from crewai.lite_agent_output import LiteAgentOutput
+
+        return LiteAgentOutput(
+            raw=text, agent_role="support", usage_metrics={"prompt_tokens": 10, "completion_tokens": 2},
+        )
+
+
 class AdapterContract:
     driver_type: Any
 
@@ -318,6 +347,11 @@ class LangGraphContract(AdapterContract, unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("agents"), "the openai-agents extra is not installed")
 class OpenAIAgentsContract(AdapterContract, unittest.TestCase):
     driver_type = OpenAIAgentsDriver
+
+
+@unittest.skipUnless(importlib.util.find_spec("crewai"), "the crewai extra is not installed")
+class CrewAIContract(AdapterContract, unittest.TestCase):
+    driver_type = CrewAIDriver
 
 
 @unittest.skipUnless(importlib.util.find_spec("anthropic"), "the anthropic extra is not installed")
