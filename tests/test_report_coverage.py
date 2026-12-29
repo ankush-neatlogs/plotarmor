@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import report
+from plotarmor.bench.bundle import BundleError
 
 SCENARIO = "synthetic@1"
 HASH = "1" * 64
@@ -596,6 +597,163 @@ class PlannedOutcomesAndIdentities(unittest.TestCase):
         original["bundle"] = f"trials/{original['trial_id']}"
         built = self.assert_no_pass(given, records)
         self.assertIn("attempt", built["verdict"]["why"])
+
+
+class ReviewRepairs(unittest.TestCase):
+    def build(self, given: dict[str, Any], records: list[dict[str, Any]]) -> tuple[dict[str, Any], Path]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        out = write_run(Path(directory.name) / "run", given, records)
+        return report.build(out), out
+
+    def full_first(self, records: list[dict[str, Any]]) -> dict[str, Any]:
+        return next(item for item in records if item["subject"] == "full" and item["repeat"] == 1)
+
+    def test_an_attempt_one_suffix_is_not_a_canonical_trial_id(self) -> None:
+        given, records = clean_run()
+        changed = self.full_first(records)
+        changed["trial_id"] += "-attempt1"
+        changed["bundle"] = f"trials/{changed['trial_id']}"
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+        self.assertIn("attempt 1", built["verdict"]["why"])
+        row = next(item for item in built["trials"] if item["trial_id"] == changed["trial_id"])
+        self.assertFalse(row["valid"])
+
+    def test_failed_rules_that_contradict_passed_graders_prevent_a_pass(self) -> None:
+        given, records = clean_run()
+        changed = self.full_first(records)
+        changed["failed_rules"] = ["state.duplicates"]
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+        self.assertIn("failed_rules", built["verdict"]["why"])
+        self.assertEqual(built["metrics"]["subjects"]["full"]["trials"]["valid"], 1)
+        self.assertEqual(built["metrics"]["subjects"]["full"]["task"]["succeeded"]["count"], 1)
+        row = next(item for item in built["trials"] if item["trial_id"] == changed["trial_id"])
+        self.assertFalse(row["valid"])
+        self.assertEqual(row["outcome"], "not_assessed")
+
+    def test_a_missing_grader_does_not_count_its_trial_as_valid_or_successful(self) -> None:
+        given, records = clean_run()
+        changed = self.full_first(records)
+        del changed["graders"]["calls"]
+        built, out = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+        self.assertIn("calls", built["verdict"]["why"])
+        full = built["metrics"]["subjects"]["full"]
+        self.assertEqual((full["trials"]["valid"], full["trials"]["invalid"]), (1, 1))
+        self.assertEqual(full["task"]["succeeded"]["count"], 1)
+        row = next(item for item in built["trials"] if item["trial_id"] == changed["trial_id"])
+        self.assertFalse(row["valid"])
+        self.assertEqual(row["outcome"], "not_assessed")
+        failures = [json.loads(line) for line in (out / "failures.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertIn(changed["trial_id"], {failure["trial_id"] for failure in failures})
+        markdown = (out / "report.md").read_text(encoding="utf-8")
+        full_section = markdown.split("## Before and after: raw against full")[1].split("## Gates")[0]
+        self.assertNotIn("2 of 2", full_section)
+
+    def test_a_missing_grader_with_a_failed_other_grader_is_not_a_success(self) -> None:
+        given, records = clean_run()
+        changed = self.full_first(records)
+        del changed["graders"]["calls"]
+        changed["graders"]["state"] = "failed"
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        self.assertFalse([gate for gate in built["gates"] if gate["status"] == "passed"])
+        self.assertEqual(built["metrics"]["subjects"]["full"]["trials"]["valid"], 1)
+        self.assertEqual(built["metrics"]["subjects"]["full"]["task"]["succeeded"]["count"], 1)
+        row = next(item for item in built["trials"] if item["trial_id"] == changed["trial_id"])
+        self.assertFalse(row["valid"])
+        self.assertEqual(row["outcome"], "failed")
+
+    def test_a_paired_retry_after_one_subject_breaks_is_valid_evidence(self) -> None:
+        given, records = clean_run()
+        guard = next(item for item in records if item["subject"] == "guard" and item["repeat"] == 1)
+        guard.update(
+            superseded=True,
+            source="benchmark",
+            valid=False,
+            outcome="not_assessed",
+            reason="The benchmark failed",
+            graders={name: "not_assessed" for name in guard["graders"]},
+        )
+        retries = []
+        for original in [item for item in records if item["repeat"] == 1]:
+            original["superseded"] = True
+            retry = copy.deepcopy(original)
+            retry.update(
+                trial_id=f"{original['trial_id']}-attempt2",
+                bundle=f"{original['bundle']}-attempt2",
+                superseded=False,
+                valid=True,
+                outcome="passed",
+                source=None,
+                reason="",
+                graders={name: "passed" for name in retry["graders"]},
+            )
+            retries.append(retry)
+        records.extend(retries)
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+        self.assertEqual(sum(gate["status"] == "passed" for gate in built["gates"]), 12)
+
+    def test_a_raw_unfired_fault_with_passed_graders_stays_warn(self) -> None:
+        given, records = clean_run()
+        raw = next(item for item in records if item["subject"] == "raw" and item["repeat"] == 1)
+        raw.update(
+            source="benchmark",
+            valid=False,
+            outcome="not_assessed",
+            reason="The planned fault fault-late never came up, so this pass does not show what the scenario tests.",
+            unfired_faults=["fault-late"],
+        )
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+        self.assertEqual(sum(gate["status"] == "passed" for gate in built["gates"]), 12)
+        self.assertNotIn("not valid", built["verdict"]["why"])
+
+    def test_a_null_not_graded_field_is_refused_with_a_bundle_error(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["not_graded"] = None
+        with tempfile.TemporaryDirectory() as directory:
+            out = write_run(Path(directory) / "run", given, records)
+            with self.assertRaisesRegex(BundleError, "not_graded"):
+                report.build(out)
+            self.assertFalse((out / "report.html").exists())
+
+    def test_a_result_for_an_exempt_grader_prevents_a_pass(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["not_graded"] = {"limits": "No usage meter"}
+        for item in records:
+            del item["graders"]["limits"]
+        changed = self.full_first(records)
+        changed["graders"]["limits"] = "passed"
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        self.assertIn("limits", built["verdict"]["why"])
+        self.assertEqual(built["metrics"]["subjects"]["full"]["trials"]["valid"], 1)
+
+    def test_a_failed_rule_of_an_exempt_grader_does_not_contradict_the_graders(self) -> None:
+        given, records = clean_run()
+        given["scenarios"][0]["not_graded"] = {"limits": "No usage meter"}
+        for item in records:
+            del item["graders"]["limits"]
+        changed = self.full_first(records)
+        changed["failed_rules"] = ["limits.cost"]
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "WARN")
+        self.assertNotIn("not valid", built["verdict"]["why"])
+
+    def test_a_manifest_scenario_without_a_hash_does_not_count_its_trials_as_valid(self) -> None:
+        given, records = clean_run()
+        del given["scenarios"][0]["sha256"]
+        built, _ = self.build(given, records)
+        self.assertEqual(built["verdict"]["result"], "BLOCK")
+        self.assertIn("manifest hash", built["verdict"]["why"])
+        self.assertEqual(built["metrics"]["subjects"]["full"]["trials"]["valid"], 0)
 
 
 class ReportOutputIntegrity(unittest.TestCase):

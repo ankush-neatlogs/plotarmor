@@ -25,11 +25,13 @@ import os
 import re
 import tempfile
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import gates, html, metrics
 from plotarmor.bench.bundle import BundleError
+from plotarmor.bench.graders import rule_names
 from plotarmor.bench.graders.result import Outcome, Source, worst
 from plotarmor.contract import MAX_INT
 from plotarmor.schema import Grader, Subject
@@ -48,6 +50,7 @@ OUTCOME_RANK = {
 SOURCES = frozenset(source.value for source in Source)
 GRADERS = frozenset(grader.value for grader in Grader)
 SUBJECTS = frozenset(subject.value for subject in Subject)
+RULES = frozenset(rule_names())
 RECORD_FIELDS = (
     "trial_id",
     "bundle",
@@ -95,13 +98,25 @@ def read_records(out: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in (out / "runs.jsonl").read_text(encoding="utf-8").splitlines() if line]
 
 
+@dataclass(slots=True)
+class _Validation:
+    fatal: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    damaged: set[int] = field(default_factory=set)
+
+    def record_problem(self, index: int, message: str) -> None:
+        self.problems.append(message)
+        self.damaged.add(index)
+
+
 def build(out: Path) -> dict[str, Any]:
     """Write every derived file of the run in `out` again, and return the report."""
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     records = read_records(out)
-    fatal, problems = _input_problems(manifest, records)
-    if fatal:
-        raise BundleError(f"{out} is not a valid benchmark report input: {'; '.join(fatal)}.")
+    validation = _input_problems(manifest, records)
+    if validation.fatal:
+        raise BundleError(f"{out} is not a valid benchmark report input: {'; '.join(validation.fatal)}.")
+    _damage_records(records, validation)
     subjects = list(manifest["subjects"])
     measured = metrics.compute(records, subjects)
     for agent in manifest["agents"]:
@@ -110,8 +125,8 @@ def build(out: Path) -> dict[str, Any]:
         if subjects:
             measured["pairs_by_agent"].setdefault(name, {subject: metrics.pairs([], subjects[0], subject) for subject in subjects[1:]})
     judged = gates.apply(measured, records, subjects, manifest["suite"])
-    if problems:
-        judged = _not_assessed(judged, problems)
+    if validation.problems:
+        judged = _not_assessed(judged, validation.problems)
     failures = [
         {key: record[key] for key in ("trial_id", "bundle", "scenario", "agent", "subject", "repeat", "outcome", "source", "reason", "failed_rules", "superseded")}
         for record in records
@@ -132,8 +147,13 @@ def build(out: Path) -> dict[str, Any]:
     failures_text = "".join(json.dumps(failure, sort_keys=True) + "\n" for failure in failures)
     replay_text = _pretty(replay)
     report_text = _pretty(report)
-    markdown_text = markdown(report)
-    html_text = html.render(_renderable(report))
+    try:
+        markdown_text = markdown(report)
+        html_text = html.render(_renderable(report))
+    except BundleError:
+        raise
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise BundleError(f"{out} cannot be rendered as a report: {error}.") from None
     _write_outputs(
         (
             (out / "metrics.json", metrics_text),
@@ -147,11 +167,11 @@ def build(out: Path) -> dict[str, Any]:
     return report
 
 
-def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[list[str], list[str]]:
-    fatal: list[str] = []
-    problems: list[str] = []
+def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> _Validation:
+    validation = _Validation()
+    fatal, problems = validation.fatal, validation.problems
     if not isinstance(manifest, Mapping):
-        return ["the manifest is not an object"], []
+        return _Validation(fatal=["the manifest is not an object"])
     if not isinstance(manifest.get("suite"), str):
         fatal.append("the manifest has no suite")
     scenarios = manifest.get("scenarios")
@@ -171,6 +191,7 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
         fatal.append("the manifest has no positive number of repeats")
     scenario_hashes: dict[str, str | None] = {}
     scenario_graders: dict[str, frozenset[str]] = {}
+    bad_scenarios: set[str] = set()
     for index, scenario in enumerate(scenarios):
         where = f"scenario {index + 1}"
         if not isinstance(scenario, Mapping):
@@ -182,15 +203,19 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
             continue
         if key in scenario_hashes:
             problems.append(f"the manifest lists scenario {key} more than once")
+            bad_scenarios.add(key)
         if _scenario_id_version(key) is None:
             problems.append(f"scenario {key} does not name an id and a version")
+            bad_scenarios.add(key)
         sha = scenario.get("sha256")
         if not isinstance(sha, str) or not sha.strip():
             problems.append(f"scenario {key} has no manifest hash")
             scenario_hashes[key] = None
+            bad_scenarios.add(key)
         elif not SHA256.fullmatch(sha):
             problems.append(f"scenario {key} has a manifest hash that is not a sha256 in lower case hex")
             scenario_hashes[key] = None
+            bad_scenarios.add(key)
         else:
             scenario_hashes[key] = sha
         if not isinstance(scenario.get("title"), str):
@@ -199,15 +224,21 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
             if field not in scenario:
                 fatal.append(f"scenario {key} has no {field}")
         not_graded = scenario.get("not_graded", {})
-        if not isinstance(not_graded, Mapping) or any(
-            not isinstance(name, str) or name not in GRADERS or not isinstance(why, str) or not why.strip()
-            for name, why in not_graded.items()
-        ):
-            problems.append(f"scenario {key} has a not_graded field that is not a reason for a known grader")
-        elif Grader.STATE.value in not_graded:
-            problems.append(f"scenario {key} does not grade state")
+        if not isinstance(not_graded, Mapping):
+            fatal.append(f"scenario {key} has a not_graded field that is not an object")
+            scenario_graders[key] = frozenset(GRADERS)
+        elif any(not isinstance(name, str) or not isinstance(why, str) for name, why in not_graded.items()):
+            fatal.append(f"scenario {key} has a not_graded field that is not text")
+            scenario_graders[key] = frozenset(GRADERS)
         else:
-            scenario_graders[key] = frozenset(GRADERS - set(not_graded))
+            if any(name not in GRADERS or not why.strip() for name, why in not_graded.items()):
+                problems.append(f"scenario {key} has a not_graded field that is not a reason for a known grader")
+                bad_scenarios.add(key)
+            if Grader.STATE.value in not_graded:
+                problems.append(f"scenario {key} does not grade state")
+                bad_scenarios.add(key)
+            exempt = frozenset(name for name in not_graded if name in GRADERS and name != Grader.STATE.value)
+            scenario_graders[key] = frozenset(GRADERS - exempt)
     if scenarios and not scenario_hashes:
         problems.append("the manifest lists no usable scenario")
     agent_names: list[str] = []
@@ -250,9 +281,10 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
             for repeat in range(1, repeats + 1)
             for subject_name in subject_names
         }
-    active: dict[tuple[str, str, int, str], str] = {}
-    attempts: dict[tuple[str, str, int, str], dict[int, Mapping[str, Any]]] = {}
-    seen_trial_ids: set[str] = set()
+    active: dict[tuple[str, str, int, str], tuple[str, int]] = {}
+    attempts_by_identity: dict[tuple[str, str, int, str], dict[int, tuple[Mapping[str, Any], int]]] = {}
+    attempts_by_group: dict[tuple[str, str, int], dict[int, list[tuple[Mapping[str, Any], int]]]] = {}
+    seen_trial_ids: dict[str, int] = {}
     for index, record in enumerate(records):
         where = f"record {index + 1}"
         if not isinstance(record, Mapping):
@@ -270,7 +302,7 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
             fatal.append(f"the {where} has no outcome")
             continue
         if record["outcome"] not in OUTCOMES:
-            problems.append(f"trial {record['trial_id']} has an unknown outcome {record['outcome']!r}")
+            validation.record_problem(index, f"trial {record['trial_id']} has an unknown outcome {record['outcome']!r}")
         if isinstance(record["repeat"], bool) or not isinstance(record["repeat"], int):
             fatal.append(f"the {where} has no whole repeat number")
             continue
@@ -312,7 +344,7 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
             continue
         inputs = record.get("inputs")
         if "inputs" not in record:
-            problems.append(f"trial {record['trial_id']} has no inputs")
+            validation.record_problem(index, f"trial {record['trial_id']} has no inputs")
         elif not isinstance(inputs, Mapping) or any(not isinstance(name, str) or not name or not isinstance(value, str) for name, value in inputs.items()):
             fatal.append(f"the {where} field inputs is not an object of text values")
             continue
@@ -326,61 +358,79 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
         repeat = record["repeat"]
         blank = [name for name in ("trial_id", "bundle", "scenario", "scenario_title", "agent", "agent_title", "subject") if not record[name].strip()]
         if blank:
-            problems.append(f"the {where} has no {', '.join(blank)}")
+            validation.record_problem(index, f"the {where} has no {', '.join(blank)}")
+        if scenario_key in bad_scenarios:
+            validation.damaged.add(index)
         if scenario_key not in scenario_hashes:
-            problems.append(f"trial {trial_id} names scenario {scenario_key}, which is not in the manifest")
+            validation.record_problem(index, f"trial {trial_id} names scenario {scenario_key}, which is not in the manifest")
         record_sha = record.get("scenario_sha256")
         if not isinstance(record_sha, str) or not record_sha.strip():
-            problems.append(f"trial {trial_id} has no scenario hash")
+            validation.record_problem(index, f"trial {trial_id} has no scenario hash")
         elif not SHA256.fullmatch(record_sha):
-            problems.append(f"trial {trial_id} has a scenario hash that is not a sha256 in lower case hex")
+            validation.record_problem(index, f"trial {trial_id} has a scenario hash that is not a sha256 in lower case hex")
         elif scenario_key in scenario_hashes:
             manifest_sha = scenario_hashes[scenario_key]
             if manifest_sha is not None and record_sha != manifest_sha:
-                problems.append(f"the scenario hash of trial {trial_id} does not match the manifest")
+                validation.record_problem(index, f"the scenario hash of trial {trial_id} does not match the manifest")
         if agent not in agent_names:
-            problems.append(f"trial {trial_id} names agent {agent}, which is not in the manifest")
+            validation.record_problem(index, f"trial {trial_id} names agent {agent}, which is not in the manifest")
         if subject not in subject_names:
-            problems.append(f"trial {trial_id} names subject {subject}, which is not in the manifest")
+            validation.record_problem(index, f"trial {trial_id} names subject {subject}, which is not in the manifest")
         if trial_id in seen_trial_ids:
-            problems.append(f"the trial_id {trial_id} is used more than once")
+            validation.problems.append(f"the trial_id {trial_id} is used more than once")
+            validation.damaged.update((index, seen_trial_ids[trial_id]))
         else:
-            seen_trial_ids.add(trial_id)
+            seen_trial_ids[trial_id] = index
         identity = (scenario_key, agent, repeat, subject)
         if identity not in planned:
-            problems.append(f"trial {trial_id} is not a planned scenario, agent, repeat and subject")
+            validation.record_problem(index, f"trial {trial_id} is not a planned scenario, agent, repeat and subject")
         elif not record["superseded"]:
             if identity in active:
-                problems.append(f"more than one active outcome for trial {trial_id} and {active[identity]}")
+                other_id, other_index = active[identity]
+                validation.problems.append(f"more than one active outcome for trial {trial_id} and {other_id}")
+                validation.damaged.update((index, other_index))
             else:
-                active[identity] = trial_id
-        _trial_id_problems(trial_id, scenario_key, agent, repeat, subject, problems)
+                active[identity] = (trial_id, index)
+        for message in _trial_id_problems(trial_id, scenario_key, agent, repeat, subject):
+            validation.record_problem(index, message)
         attempt = _attempt_of(trial_id, subject)
         if attempt is not None:
-            found = attempts.setdefault(identity, {})
+            found = attempts_by_identity.setdefault(identity, {})
             if attempt in found:
-                problems.append(f"the trial {trial_id} repeats attempt {attempt} for the same scenario, agent, repeat and subject")
+                validation.problems.append(f"the trial {trial_id} repeats attempt {attempt} for the same scenario, agent, repeat and subject")
+                validation.damaged.update((index, found[attempt][1]))
             else:
-                found[attempt] = record
+                found[attempt] = (record, index)
+            attempts_by_group.setdefault((scenario_key, agent, repeat), {}).setdefault(attempt, []).append((record, index))
     if not fatal:
-        _consistent_records(records, problems, scenario_graders)
-    for by_attempt in attempts.values():
+        _consistent_records(records, validation, scenario_graders)
+    for by_attempt in attempts_by_identity.values():
         ordered = sorted(by_attempt)
-        latest = by_attempt[ordered[-1]]
+        latest, latest_index = by_attempt[ordered[-1]]
         if ordered != list(range(1, ordered[-1] + 1)):
-            problems.append(f"the trial {latest['trial_id']} has an attempt without the attempt before it")
+            validation.record_problem(latest_index, f"the trial {latest['trial_id']} has an attempt without the attempt before it")
         if ordered[-1] > 2:
-            problems.append(f"the trial {latest['trial_id']} is attempt {ordered[-1]}, and the benchmark retries at most once")
+            validation.record_problem(latest_index, f"the trial {latest['trial_id']} is attempt {ordered[-1]}, and the benchmark retries at most once")
         for attempt in ordered[:-1]:
-            earlier = by_attempt[attempt]
+            earlier, earlier_index = by_attempt[attempt]
             if not earlier["superseded"]:
-                problems.append(f"the trial {earlier['trial_id']} is active but must be superseded because a later attempt exists")
-            elif not _retryable(earlier):
-                problems.append(f"the trial {earlier['trial_id']} is superseded although the benchmark did not fail in it")
-        if latest["superseded"] and any(not by_attempt[attempt]["superseded"] for attempt in ordered[:-1]):
-            problems.append(f"the trial {latest['trial_id']} is superseded although it is the latest attempt")
+                validation.record_problem(
+                    earlier_index, f"the trial {earlier['trial_id']} is active but must be superseded because a later attempt exists"
+                )
+        if latest["superseded"]:
+            validation.record_problem(latest_index, f"the trial {latest['trial_id']} is superseded although it is the latest attempt")
+    for by_attempt in attempts_by_group.values():
+        for attempt_records in by_attempt.values():
+            retryable = any(_retryable(record) for record, _ in attempt_records)
+            if retryable:
+                continue
+            for record, index in attempt_records:
+                if record["superseded"]:
+                    validation.record_problem(
+                        index, f"the trial {record['trial_id']} is superseded although the benchmark did not fail in it"
+                    )
     if not fatal:
-        _fairness_problems(records, problems)
+        _fairness_problems(records, validation)
     missing = [identity for identity in sorted(planned) if identity not in active]
     if missing:
         labels = [f"{key} / {name} / repeat {repeat} / {subject}" for key, name, repeat, subject in missing[:3]]
@@ -391,66 +441,132 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> tuple[l
             )
         else:
             problems.append(f"{len(missing)} of {len(planned)} planned trials have no active outcome: {'; '.join(labels)}{more}")
-    return fatal, problems
+    return validation
 
 
 def _consistent_records(
-    records: Sequence[dict[str, Any]], problems: list[str], scenario_graders: Mapping[str, frozenset[str]]
+    records: Sequence[dict[str, Any]], validation: _Validation, scenario_graders: Mapping[str, frozenset[str]]
 ) -> None:
-    for record in records:
+    for index, record in enumerate(records):
         trial_id = record["trial_id"]
         expected_bundle = f"trials/{trial_id}"
         if record["bundle"] != expected_bundle:
-            problems.append(f"the bundle {record['bundle']} of trial {trial_id} is not {expected_bundle}")
+            validation.record_problem(index, f"the bundle {record['bundle']} of trial {trial_id} is not {expected_bundle}")
             if trial_id.strip():
                 record["bundle"] = expected_bundle
         source = record["source"]
         if source is not None and source not in SOURCES:
-            problems.append(f"trial {trial_id} has an unknown failure source {source!r}")
+            validation.record_problem(index, f"trial {trial_id} has an unknown failure source {source!r}")
         valid = source != Source.BENCHMARK.value
         if record["valid"] is not valid:
-            problems.append(f"the trial {trial_id} is marked valid {record['valid']} but its source is {source!r}")
+            validation.record_problem(index, f"the trial {trial_id} is marked valid {record['valid']} but its source is {source!r}")
             record["valid"] = valid
         graders = record["graders"]
         outcomes: list[Outcome] = []
-        known = bool(graders)
-        if not known:
-            problems.append(f"the trial {trial_id} has no grader outcomes")
+        dirty = False
+        if not graders:
+            validation.record_problem(index, f"the trial {trial_id} has no grader outcomes")
+            dirty = True
         expected = scenario_graders.get(record["scenario"])
-        if known and expected is not None:
+        missing: list[str] = []
+        if expected is not None:
             names = set(graders)
             missing = sorted(expected - names)
             if missing:
-                problems.append(f"the trial {trial_id} has no result for grader {', '.join(missing)}")
-                known = False
+                validation.record_problem(index, f"the trial {trial_id} has no result for grader {', '.join(missing)}")
+                dirty = True
             extra = sorted(names - expected)
             if extra:
-                problems.append(f"the trial {trial_id} has a result for grader {', '.join(extra)}, which the scenario does not grade")
-                known = False
+                validation.record_problem(
+                    index, f"the trial {trial_id} has a result for grader {', '.join(extra)}, which the scenario does not grade"
+                )
+                dirty = True
         for name, value in graders.items():
             if name not in GRADERS:
-                problems.append(f"the trial {trial_id} has a grader {name!r} that does not exist")
-                known = False
+                validation.record_problem(index, f"the trial {trial_id} has a grader {name!r} that does not exist")
+                dirty = True
             outcome = OUTCOME_BY_NAME.get(value) if isinstance(value, str) else None
             if outcome is None:
-                problems.append(f"the trial {trial_id} has grader {name} outcome {value!r}, which is not a result")
-                known = False
+                validation.record_problem(index, f"the trial {trial_id} has grader {name} outcome {value!r}, which is not a result")
+                dirty = True
             else:
                 outcomes.append(outcome)
-        if known and record["outcome"] in OUTCOME_RANK:
+        if missing:
+            outcomes.append(Outcome.NOT_ASSESSED)
+        seen_rules: set[str] = set()
+        for rule in record["failed_rules"]:
+            if rule in seen_rules:
+                validation.record_problem(index, f"the trial {trial_id} lists failed rule {rule} in failed_rules more than once")
+                dirty = True
+                continue
+            seen_rules.add(rule)
+            if rule not in RULES:
+                validation.record_problem(
+                    index, f"the trial {trial_id} lists failed rule {rule} in failed_rules, which is not a known rule"
+                )
+                dirty = True
+                continue
+            grader = rule.split(".", 1)[0]
+            if expected is not None and grader not in expected:
+                continue
+            if graders.get(grader) != Outcome.FAILED.value:
+                validation.record_problem(
+                    index,
+                    f"the trial {trial_id} lists failed rule {rule} in failed_rules, but grader {grader} has outcome {graders.get(grader)!r}",
+                )
+                dirty = True
+        if source == Source.BENCHMARK.value:
+            if record["outcome"] != Outcome.NOT_ASSESSED.value:
+                validation.record_problem(
+                    index, f"the trial {trial_id} has outcome {record['outcome']} but the benchmark made it invalid"
+                )
+                record["outcome"] = Outcome.NOT_ASSESSED.value
+            if dirty:
+                validation.damaged.add(index)
+            continue
+        if dirty or index in validation.damaged:
+            validation.damaged.add(index)
+            continue
+        if record["outcome"] in OUTCOME_RANK:
             worst_outcome = worst(outcomes).value
             if OUTCOME_RANK[worst_outcome] > OUTCOME_RANK[record["outcome"]]:
-                problems.append(f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}")
+                validation.problems.append(
+                    f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}"
+                )
                 record["outcome"] = worst_outcome
             elif OUTCOME_RANK[worst_outcome] < OUTCOME_RANK[record["outcome"]]:
-                problems.append(f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}")
+                validation.record_problem(
+                    index, f"the trial {trial_id} has outcome {record['outcome']} but its grader outcome is {worst_outcome}"
+                )
+        else:
+            validation.damaged.add(index)
+
+
+def _damage_records(records: Sequence[dict[str, Any]], validation: _Validation) -> None:
+    for index in sorted(validation.damaged):
+        record = records[index]
+        record["valid"] = False
+        if record["source"] == Source.BENCHMARK.value:
+            record["outcome"] = Outcome.NOT_ASSESSED.value
+            continue
+        outcomes: list[Outcome] = []
+        graders = record["graders"]
+        if isinstance(graders, Mapping):
+            for name, value in graders.items():
+                if name not in GRADERS or not isinstance(value, str):
+                    continue
+                outcome = OUTCOME_BY_NAME.get(value)
+                if outcome is not None:
+                    outcomes.append(outcome)
+        record["outcome"] = worst([*outcomes, Outcome.NOT_ASSESSED]).value
 
 
 def _retryable(record: Mapping[str, Any]) -> bool:
     return record["source"] == Source.BENCHMARK.value and record["valid"] is False and not record.get("unfired_faults")
 
 
-def _fairness_problems(records: Sequence[dict[str, Any]], problems: list[str]) -> None:
+def _fairness_problems(records: Sequence[dict[str, Any]], validation: _Validation) -> None:
+    index_of = {id(record): index for index, record in enumerate(records)}
     active: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
     attempts: dict[tuple[str, str, int, int], list[dict[str, Any]]] = {}
     for record in records:
@@ -464,12 +580,12 @@ def _fairness_problems(records: Sequence[dict[str, Any]], problems: list[str]) -
     expected: dict[int, list[str]] = {}
     for group in active.values():
         names = _input_differences(group)
-        _check_fairness(group, names, problems)
+        _check_fairness(group, names, validation, index_of)
         for record in group:
             expected[id(record)] = names
     for group in attempts.values():
         names = _input_differences(group)
-        _check_fairness(group, names, problems)
+        _check_fairness(group, names, validation, index_of)
         for record in group:
             expected.setdefault(id(record), names)
     for record in records:
@@ -490,20 +606,25 @@ def _input_differences(group: Sequence[dict[str, Any]]) -> list[str]:
     )
 
 
-def _check_fairness(group: Sequence[dict[str, Any]], names: list[str], problems: list[str]) -> None:
+def _check_fairness(
+    group: Sequence[dict[str, Any]], names: list[str], validation: _Validation, index_of: Mapping[int, int]
+) -> None:
     first = group[0]
     for record in group:
         comparable = not names
         if record["comparable"] is not comparable or record["differs"] != names:
-            problems.append(
+            validation.record_problem(
+                index_of[id(record)],
                 f"the trial {record['trial_id']} is marked comparable {record['comparable']} with differs {record['differs']!r}, "
-                f"but its inputs differ in {names or 'nothing'}"
+                f"but its inputs differ in {names or 'nothing'}",
             )
     seeds = {record.get("seed") for record in group}
     if len(seeds) > 1:
         for record in group:
             if record.get("seed") != first.get("seed"):
-                problems.append(f"the trial {record['trial_id']} has a seed that differs from the other trials of its group")
+                validation.record_problem(
+                    index_of[id(record)], f"the trial {record['trial_id']} has a seed that differs from the other trials of its group"
+                )
 
 
 def _is_count(value: Any) -> bool:
@@ -519,14 +640,15 @@ def _attempt_of(trial_id: str, subject: str) -> int | None:
         return 1 if parts[3] == subject else None
     if head != subject or re.fullmatch(r"[1-9][0-9]*", suffix) is None:
         return None
-    return int(suffix)
+    number = int(suffix)
+    return number if number > 1 else None
 
 
-def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int, subject: str, problems: list[str]) -> None:
+def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int, subject: str) -> list[str]:
+    problems: list[str] = []
     parts = trial_id.split("/")
     if len(parts) != 4 or any(not part for part in parts):
-        problems.append(f"the trial_id {trial_id!r} does not name a scenario, agent, repeat and subject")
-        return
+        return [f"the trial_id {trial_id!r} does not name a scenario, agent, repeat and subject"]
     scenario_part, agent_part, repeat_part, subject_part = parts
     parsed = _scenario_id_version(scenario_key)
     if parsed is not None:
@@ -541,10 +663,13 @@ def _trial_id_problems(trial_id: str, scenario_key: str, agent: str, repeat: int
     if marker:
         if re.fullmatch(r"[1-9][0-9]*", suffix) is None:
             problems.append(f"the trial_id {trial_id} has an invalid attempt number")
+        elif suffix == "1":
+            problems.append(f"the trial_id {trial_id} has an attempt suffix for attempt 1")
         elif head != subject:
             problems.append(f"the trial_id {trial_id} does not match subject {subject}")
     elif subject_part != subject:
         problems.append(f"the trial_id {trial_id} does not match subject {subject}")
+    return problems
 
 
 def _scenario_id_version(key: str) -> tuple[str, int] | None:
