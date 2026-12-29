@@ -1,11 +1,12 @@
 // The proof of this package: a run that was recorded in TypeScript gets the same verdict from Python,
 // for the same reasons, as the same run recorded in Python. And both records hold the same events.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
+import { canonical } from "../src/canonical.ts";
 import { Armor, type Event, EventFiles } from "../src/index.ts";
 import { Desk, type Scenario, TOOLS } from "./desk.ts";
 import { ask } from "./python.ts";
@@ -57,6 +58,19 @@ for (const plane of ["build", "production"] as const) {
   );
 }
 
+// Somebody makes a call while the agent reads back, after the ledger was read. The answer of the ledger does
+// not hold what that call wrote, and every clock says that the call came before the reading was recorded.
+const same = { ...refund, by: "sub-agent" } as const; // with the key of the first refund, so nothing is written
+const reading = { ...ticket, steps: [refund], plane: "production" } as const;
+SCENARIOS.push(
+  { name: "a sub-agent refunds again during the reading", expect: "BLOCK", ...reading, steps: [refund], while_reading: { ...again, by: "sub-agent", last: true } },
+  { name: "the agent itself refunds again during the reading", expect: "BLOCK", ...reading, steps: [refund], while_reading: { ...again, last: true } },
+  { name: "a second refund during the reading, which is read again", expect: "BLOCK", ...reading, steps: [refund], while_reading: { ...again, by: "sub-agent" } },
+  { name: "a repeat with the same key during the reading", expect: "BLOCK", ...reading, steps: [refund], while_reading: { ...same, last: true } },
+  { name: "a repeat with the same key during the reading, which is read again", expect: "PASS", ...reading, steps: [refund], while_reading: same },
+  { name: "a sub-agent looks something up during the reading", expect: "PASS", ...reading, steps: [refund], while_reading: { ...look, by: "sub-agent", last: true } },
+);
+
 type Judged = { verdict: string; answers: [string, string | null, string, boolean, string, string][]; events: Event[] };
 
 const folder = mkdtempSync(join(tmpdir(), "plotarmor-ts-"));
@@ -65,24 +79,57 @@ after(() => rmSync(folder, { recursive: true, force: true }));
 /** Ids by their order, and no times: that is all that may differ between two records of one run. */
 function comparable(events: readonly Event[]): unknown {
   const names = new Map<string, string>();
+  const named = (id: string) => {
+    if (!names.has(id)) names.set(id, `id ${names.size}`);
+    return names.get(id)!;
+  };
   return JSON.parse(JSON.stringify(events), (key, value: unknown) => {
     if (key === "at_ms" || key === "duration_ms") return typeof value;
-    if (typeof value !== "string" || !/^(run|call|message|usage)-[0-9a-f]{16,}$/.test(value)) return value;
-    if (!names.has(value)) names.set(value, `id ${names.size}`);
-    return names.get(value);
+    if (key === "seen" && value) return Object.fromEntries(Object.entries(value).map(([id, last]) => [named(id), last]));
+    return typeof value === "string" && /^(run|call|message|usage)-[0-9a-f]{16,}$/.test(value) ? named(value) : value;
   });
 }
 
-test("recorded in TypeScript, checked with Python: the same verdict as for a run recorded in Python", async (t) => {
-  const given: (Scenario & { run_id: string })[] = [];
+/** Records with a clock that stands still. Then it takes the help of the client away too, which gives two runs
+ *  different times: every event has the same millisecond, as with a recorder that only reads the clock. */
+async function standingStill(record: () => Promise<string[]>): Promise<string[]> {
+  const real = Date.now;
+  const now = real();
+  Date.now = () => now;
+  try {
+    const runs = await record();
+    for (const file of readdirSync(join(folder, "events"))) {
+      const path = join(folder, "events", file);
+      const lines = readFileSync(path, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as Event);
+      if (runs.includes(lines[0]!.run_id) || runs.includes(rootOf(lines[0]!))) {
+        writeFileSync(path, lines.map((event) => `${canonical({ ...event, at_ms: now })}\n`).join(""));
+      }
+    }
+    return runs;
+  } finally {
+    Date.now = real;
+  }
+}
+
+const rootOf = (start: Event) => (start.body.kind === "run_started" ? start.body.context.root_run_id : null) ?? "";
+
+async function recordAll(): Promise<string[]> {
+  const ids: string[] = [];
   for (const scenario of SCENARIOS) {
     const armor = new Armor({
       agent: { name: "desk-agent", version: "1" }, events: folder, synthetic: true, plane: scenario.plane ?? "build", warn: () => {},
     });
     const run = await new Desk(armor, scenario).run();
     assert.equal(run.lostEvents, 0);
-    given.push({ ...scenario, run_id: run.id });
+    ids.push(run.id);
   }
+  return ids;
+}
+
+for (const [clock, record] of [["", recordAll], [", with a clock that stands still", () => standingStill(recordAll)]] as const)
+test(`recorded in TypeScript, checked with Python: the same verdict as for a run recorded in Python${clock}`, async (t) => {
+  const ids = await record();
+  const given = SCENARIOS.map((scenario, i) => ({ ...scenario, run_id: ids[i]! }));
   const answers = ask<{ typescript: Judged; python: Judged }[]>("judge.py", [folder], { scenarios: given, tools: TOOLS });
   for (const [i, scenario] of given.entries()) {
     await t.test(scenario.name, () => {
