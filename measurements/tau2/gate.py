@@ -249,8 +249,8 @@ def without_keys(environ: Mapping[str, str], address: str, word: str) -> dict[st
     return child
 
 
-def run(gate: Gate, command: Sequence[str]) -> int:
-    rerun_manifest.require_bound("tau2")
+def run(gate: Gate, command: Sequence[str], invocation: Sequence[Any] | None = None) -> int:
+    rerun_manifest.require_bound("tau2", invocation or sys.argv)
     options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     options.add_argument("--out", type=Path, required=True)
     parsed, _ = options.parse_known_args(command)
@@ -341,11 +341,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("give the command of the benchmark after --")
+    rerun_manifest.require_bound("tau2", sys.argv if argv is None else [sys.argv[0], *argv])
     gate = Gate(models(args.models, args.ledgers, args.cap), args.responses_url)
     needed = {"OPENAI_API_KEY" if model.route == "responses" else "OPENROUTER_API_KEY" for model in gate.models.values()}
     if missing := sorted(name for name in needed if not os.environ.get(name)):
         parser.error(f"set {' and '.join(missing)}")
-    return run(gate, command)
+    return run(gate, command, sys.argv if argv is None else [sys.argv[0], *argv])
 
 
 if __name__ == "__main__":

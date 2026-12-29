@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -64,12 +64,15 @@ def main() -> None:
     if args.command == "report":
         print(report(args.bench / "runs", args.names))
     else:
-        rerun_manifest.require_bound("acid_bench")
-        run(args)
+        command = ["-m", "measurements.acid_bench", *sys.argv[1:]]
+        rerun_manifest.require_bound("acid_bench", command)
+        run(args, command)
 
 
-def run(args: argparse.Namespace) -> None:
-    rerun_manifest.require_bound("acid_bench")
+def run(args: argparse.Namespace, command: Sequence[Any] | None = None) -> None:
+    rerun_manifest.require_bound(
+        "acid_bench", command or ["-m", "measurements.acid_bench", *sys.argv[1:]]
+    )
     bench = args.bench.resolve()
     check_checkout(bench / "repo")
     checkout.read_no_caches()

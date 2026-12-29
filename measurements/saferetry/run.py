@@ -63,7 +63,7 @@ def main() -> int:
         result = report.compare(*ours.compare)
         print(result)
         return int(result.startswith("NOT COMPARED"))
-    rerun_manifest.require_bound("saferetry")
+    rerun_manifest.require_bound("saferetry", sys.argv)
     file = None if ours.recorded else out_file(theirs, ours.repo)
     run = load(ours.repo)
     here = product()

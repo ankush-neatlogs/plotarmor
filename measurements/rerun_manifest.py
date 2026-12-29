@@ -45,6 +45,16 @@ def sha256_json(value: Any) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def command_sha256(arguments: Sequence[Any]) -> str:
+    """Hash one dispatch command after removing its temporary model config path."""
+    normalized = list(arguments)
+    if "--config" in normalized:
+        index = normalized.index("--config")
+        if index + 1 < len(normalized):
+            normalized[index + 1] = "PINNED_MODEL_CONFIG"
+    return hashlib.sha256(json.dumps(normalized, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def _required_text(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value or value != value.strip():
         raise ManifestError(f"missing immutable evidence: {name}")
@@ -133,6 +143,10 @@ def _immutable(value: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _binding_units(units: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [{"id": unit["id"], "command_sha256": unit["command_sha256"], "status": "pending"} for unit in units]
+
+
 def _read(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -145,10 +159,25 @@ def _read(path: Path) -> dict[str, Any]:
         raise ManifestError(f"{path} has an invalid lifecycle state")
     units = data.get("units")
     if not isinstance(units, list) or not units or any(
-        not isinstance(unit, dict) or unit.get("status") not in {"pending", "running", "completed", "stopped"}
+        not isinstance(unit, dict)
+        or unit.get("status") not in {"pending", "running", "completed", "stopped"}
+        or not isinstance(unit.get("id"), str)
+        or not isinstance(unit.get("command_sha256"), str)
+        or len(unit["command_sha256"]) != _HASH
+        or any(char not in "0123456789abcdef" for char in unit["command_sha256"])
         for unit in units
     ):
         raise ManifestError(f"{path} has invalid dispatch units")
+    immutable = data.get("immutable")
+    if not isinstance(immutable, Mapping):
+        raise ManifestError(f"{path} has invalid immutable evidence")
+    try:
+        _immutable(immutable)
+    except ManifestError as error:
+        raise ManifestError(f"{path} has invalid immutable evidence: {error}") from error
+    resume_binding = data.get("resume_binding")
+    if resume_binding != sha256_json({"immutable": immutable, "units": _binding_units(units)}):
+        raise ManifestError(f"{path} has an invalid resume binding")
     return data
 
 
@@ -187,9 +216,7 @@ def _units(commands: Mapping[str, Sequence[Any]]) -> list[dict[str, Any]]:
             found.append(
                 {
                     "id": f"{side}:{number}",
-                    "command_sha256": hashlib.sha256(
-                        json.dumps(arguments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                    ).hexdigest(),
+                    "command_sha256": command_sha256(arguments),
                     "status": "pending",
                 }
             )
@@ -208,7 +235,7 @@ class Manifest:
     def prepare(cls, path: Path, immutable: Mapping[str, Any], commands: Mapping[str, Sequence[Any]]) -> Manifest:
         frozen = _immutable(immutable)
         units = _units(commands)
-        binding = sha256_json({"immutable": frozen, "units": units})
+        binding = sha256_json({"immutable": frozen, "units": _binding_units(units)})
         if path.exists():
             data = _read(path)
             saved = data.get("immutable")
@@ -314,7 +341,8 @@ class Manifest:
             else:
                 result = {"status": "accepted" if not findings else "not_assessed", "findings": findings}
                 if findings:
-                    result["reason"] = "usage or charge evidence is incomplete or conflicting"
+                    codes = sorted({str(finding.get("code", "unknown")) for finding in findings})
+                    result["reason"] = f"offline reconciliation: {', '.join(codes)}"
         with self._lock:
             self.data["reconciliation"] = result
             self._save()
@@ -367,7 +395,7 @@ def bound_environment(manifest: Manifest, unit_id: str) -> dict[str, str]:
     return {MANIFEST_ENV: str(manifest.path.resolve()), UNIT_ENV: unit_id}
 
 
-def require_bound(benchmark: str) -> Manifest:
+def require_bound(benchmark: str, command: Sequence[Any] | None = None) -> Manifest:
     """Refuse a benchmark run that did not come through measurements.start."""
     raw_path = os.environ.get(MANIFEST_ENV)
     unit_id = os.environ.get(UNIT_ENV)
@@ -379,6 +407,8 @@ def require_bound(benchmark: str) -> Manifest:
     if not isinstance(selection, Mapping) or selection.get("benchmark") != benchmark:
         raise ManifestError(f"bound rerun manifest is not for {benchmark}")
     unit = manifest._unit(unit_id)
+    if command is not None and command_sha256(command) != unit.get("command_sha256"):
+        raise ManifestError(f"bound rerun manifest unit {unit_id} does not match the started command")
     if manifest.state() != "running" or unit.get("status") != "running":
         raise ManifestError(f"bound rerun manifest unit {unit_id} is not running")
     return manifest
@@ -417,11 +447,19 @@ def accept_report(
 ) -> dict[str, Any]:
     """Reconcile a report's durable manifest before a live result is accepted."""
     path = find_manifest(root, benchmark, name)
-    result = accept_result(path or root / ".missing-rerun-manifest", usage_paths)
-    if result.get("status") != "accepted":
-        reason = result.get("reason", "rerun evidence was not accepted")
-        raise ManifestError(str(reason))
+    if path is None:
+        return {"status": "not_assessed", "reason": "missing rerun manifest"}
+    result = accept_result(path, usage_paths)
+    if result.get("reason") == "rerun did not complete":
+        raise ManifestError(str(result["reason"]))
     return result
+
+
+def spend_note(result: Mapping[str, Any]) -> str | None:
+    """Describe why spend evidence cannot support a number."""
+    if result.get("status") == "accepted":
+        return None
+    return f"spend not assessed: {result.get('reason', 'missing usage or charge evidence')}"
 
 
 reconcile_result = accept_result

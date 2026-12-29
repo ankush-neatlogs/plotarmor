@@ -98,29 +98,53 @@ class RerunManifestTest(unittest.TestCase):
         with self.assertRaisesRegex(rerun_manifest.ManifestError, "measurements.start"):
             gate.run(mock.Mock(), ["--out", str(self.root / "out")])
 
-    def test_reports_require_acceptance_after_reconciliation(self) -> None:
-        from measurements.acid_bench import report as acid_report
-        from measurements.saferetry import report as saferetry_report
-        from measurements.tau2 import report as tau2_report
+    def test_bound_runner_refuses_changed_command(self) -> None:
+        immutable = {**self.immutable, "selection": {"benchmark": "synthetic", "model": "sample"}}
+        path = rerun_manifest.manifest_path(self.root, "sample")
+        manifest = rerun_manifest.Manifest.prepare(path, immutable, self.commands)
+        manifest.begin("raw:0")
+        with mock.patch.dict(os.environ, rerun_manifest.bound_environment(manifest, "raw:0")):
+            with self.assertRaisesRegex(rerun_manifest.ManifestError, "does not match the started command"):
+                rerun_manifest.require_bound("synthetic", ["fake", "--unit", "changed"])
 
-        cases = (("acid_bench", lambda root: acid_report.report(root / "runs", ["sample"])),
-                 ("saferetry", lambda root: saferetry_report.compare(root / "raw.jsonl", root / "guard.jsonl")),
-                 ("tau2", lambda root: tau2_report.compare([root / "raw", root / "guard"])))
-        for benchmark, make_report in cases:
+    def test_reports_require_manifest_acceptance(self) -> None:
+        for benchmark in ("acid_bench", "saferetry", "tau2"):
             with self.subTest(benchmark=benchmark):
                 root = self.root / benchmark
                 immutable = {**self.immutable, "selection": {"benchmark": benchmark, "model": "sample"}}
                 path = rerun_manifest.manifest_path(root, "sample")
                 manifest = rerun_manifest.Manifest.prepare(path, immutable, self.commands)
                 manifest.finish("raw:0", 0)
-                if benchmark == "acid_bench":
-                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
-                        make_report(root)
-                else:
-                    self.assertTrue(make_report(root).startswith("NOT COMPARED"))
-                self.assertEqual(json.loads(path.read_text())["reconciliation"]["status"], "not_assessed")
+                result = rerun_manifest.accept_report(root, benchmark, "sample")
+                self.assertEqual(result["status"], "not_assessed")
 
-    def test_conflicting_manifests_make_a_report_not_compared(self) -> None:
+
+    def test_reports_keep_comparison_when_one_request_was_refused(self) -> None:
+        from measurements.acid_bench import report
+
+        immutable = {**self.immutable, "selection": {"benchmark": "acid_bench", "model": "sample"}}
+        ledger = self.root / "ledger.jsonl"
+        usage = self.root / "usage.jsonl"
+        budget = {"model": "synthetic/model", "cap": 6.0, "in": 1.0, "out": 2.0, "max": 3_000_000}
+        ledger.write_text(
+            "".join(
+                json.dumps(row) + "\n"
+                for row in (
+                    {"kind": "reserve", "reservation": "reservation-refused", "usd": 0, "request_bytes": 0, "budget": budget},
+                    {"kind": "settle", "reservation": "reservation-refused", "usd": 0, "known": False, "note": "HTTP 503"},
+                )
+            )
+        )
+        usage.write_text("")
+        path = rerun_manifest.manifest_path(self.root, "sample")
+        manifest = rerun_manifest.Manifest.prepare(path, immutable, self.commands)
+        manifest.finish("raw:0", 0)
+        with mock.patch.object(report, "_one", return_value="comparison"):
+            result = report.report(self.root, ["sample"], {"synthetic": usage})
+        self.assertIn("comparison", result)
+        self.assertIn("spend not assessed", result)
+
+
         from measurements.saferetry import report
 
         immutable = {**self.immutable, "selection": {"benchmark": "saferetry", "model": "sample"}}

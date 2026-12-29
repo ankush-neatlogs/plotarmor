@@ -74,11 +74,13 @@ def committed(agent_llm: str, commits: Iterable[Any]) -> Plan:
     )
 
 
-def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
+def compare(
+    folders: Sequence[Path], *, plan: Plan | None = None, usage_paths: Mapping[str, Path] | None = None
+) -> str:
     if not folders or len(folders) % 2:
         raise SystemExit("tau2: give the folders in pairs: without guard, with guard")
     try:
-        rerun_manifest.accept_report(folders[0], "tau2")
+        reconciliation = rerun_manifest.accept_report(folders[0], "tau2", usage_paths=usage_paths)
     except rerun_manifest.ManifestError as error:
         return f"NOT COMPARED: {error}. Check both result folders and the guard records."
     try:
@@ -89,6 +91,8 @@ def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
     lines = []
     if chosen.pinned:
         lines.append(f"plan: {chosen.pinned.title}. PlotArmor {chosen.guard_commit} started both sides")
+    if note := rerun_manifest.spend_note(reconciliation):
+        lines.append(note)
         lines.append(f"both sides were started from the plan file {file_sha256}")
         ledgers = folders[0].resolve().parents[1] / "ledgers"
         lines += [f"{name}: {requests([ledgers / f'{name}.jsonl'])}" for name in chosen.pinned.own["caps_usd"]]

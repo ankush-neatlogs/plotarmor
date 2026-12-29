@@ -46,14 +46,19 @@ MEASURES: dict[str, Callable[[Row], bool]] = {
 }
 
 
-def report(runs: Path, names: Sequence[str]) -> str:
+def report(
+    runs: Path, names: Sequence[str], usage_paths: Mapping[str, Path] | None = None
+) -> str:
     accepted = []
     for name in names:
         try:
-            rerun_manifest.accept_report(runs / name, "acid_bench", name)
+            reconciliation = rerun_manifest.accept_report(runs / name, "acid_bench", name, usage_paths)
         except rerun_manifest.ManifestError as error:
             raise SystemExit(f"NOT COMPARED: {error}") from error
-        accepted.append(_one(runs / name, name))
+        text = _one(runs / name, name)
+        if note := rerun_manifest.spend_note(reconciliation):
+            text = f"{text}\n{note}"
+        accepted.append(text)
     return "\n\n".join(accepted)
 
 

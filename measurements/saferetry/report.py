@@ -36,10 +36,12 @@ def started(file: Path) -> Path:
     return file.with_suffix(".run.json")
 
 
-def compare(raw: Path, guard: Path) -> str:
+def compare(
+    raw: Path, guard: Path, usage_paths: Mapping[str, Path] | None = None
+) -> str:
     try:
-        rerun_manifest.accept_report(raw, "saferetry")
-        rerun_manifest.accept_report(guard, "saferetry")
+        reconciliation = rerun_manifest.accept_report(raw, "saferetry", usage_paths=usage_paths)
+        rerun_manifest.accept_report(guard, "saferetry", usage_paths=usage_paths)
     except rerun_manifest.ManifestError as error:
         return f"NOT COMPARED: {error}. Check {raw} and {guard}."
     try:
@@ -47,6 +49,8 @@ def compare(raw: Path, guard: Path) -> str:
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         return f"NOT COMPARED: {error}. Check {raw} and {guard}."
     lines = [f"plan: {plan.title}. PlotArmor {', '.join(plan.commits)}"]
+    if note := rerun_manifest.spend_note(reconciliation):
+        lines.append(note)
     if file_sha256:
         lines.append(f"both sides were started from the plan file {file_sha256}")
         folder = raw.resolve().parent
