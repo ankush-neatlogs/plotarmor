@@ -23,28 +23,73 @@ MAX_ERROR_CHARS = 4_000
 REDACTED = "[redacted]"
 _PIECE = 4  # so many characters in a row of a hidden value are taken out, such as the end of a card
 _MAX_HIDDEN = 100_000  # characters in all forms of the hidden values. Above that, the whole text goes
-# Whatever stands before it, such as the name of a provider, a name with one of these ends is a secret.
-_SECRET = re.compile(
-    r".*(password|passwd|pwd|passphrase|secret|(api|access|secret|private)key|credentials?|token)"
-    r"|x?(api|access|private|secret|client|auth|session|refresh|id|bearer|proxy)?(authorization|(set)?cookie)"
+
+# --- Names of secrets ------------------------------------------------------------------------------
+
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_SECRETS = frozenset(
+    "password passwords passwd pwd passphrase secret secrets credential credentials bearer jwt".split()
 )
-# The place in a long list is needed as evidence, and opens nothing.
-_PAGING = re.compile(r".*(next|previous|page|pagination|cursor|continuation|sync)token")
+_KEYS = frozenset("access api encryption private secret signing".split())  # an api key, and no other key
+_TOKENS = frozenset("access api auth bearer refresh session".split())  # access tokens, but not max tokens
+# Such a token is a place in a list. It is evidence, and it opens nothing.
+_PLACES = frozenset("continuation cursor next page pagination prev previous sync".split())
+_HEADERS = frozenset(
+    "access api auth bearer client header headers http id private proxy refresh request response secret session set x".split()
+)
+_FORMS = frozenset("b64 base64 confirm confirmation encoded hash header pem plain raw string text value".split())
+# One word that holds several, such as `apikey` or `dbpassword`.
+_JOINED = re.compile(
+    r".*(password|passwd|pwd|passphrase|(api|access|secret|private)key)"
+    r"|(?!.*(page|cursor|continuation|sync)token).*token"
+    r"|x?(api|access|private|secret|client|auth|session|refresh|id|bearer)?(secret|credentials?|authorization|(set)?cookie)"
+)
 
 
 def is_secret(name: str) -> bool:
-    """`Api-Key`, `api_key` and `apiKey` are one name, and `openai_api_key` is a secret too.
-    `next_page_token` is not."""
-    plain = re.sub(r"[-_ ]", "", name).lower()
-    return _SECRET.fullmatch(plain) is not None and _PAGING.fullmatch(plain) is None
+    """Whether the value under this name is a secret. The last words of a name say what the value is, so
+    `db_password`, `openaiApiKey` and `Proxy-Authorization` are secrets. `password_policy_url` is a link,
+    `token_count` a number and `next_page_token` a place in a list: they stay in the record."""
+    words = [word.lower() for word in _WORD.findall(name)]
+    while len(words) > 1 and (words[-1] in _FORMS or words[-1].isdigit()):
+        words.pop()
+    if not words or words[0] in ("is", "has"):
+        return False
+    last, before = words[-1], words[-2] if len(words) > 1 else ""
+    if last in ("key", "keys"):
+        return before in _KEYS
+    if last == "token":
+        return before not in _PLACES
+    if last == "tokens":
+        return before in _TOKENS
+    if last in ("authorization", "cookie", "cookies"):  # `payment_authorization` is a business record
+        return _HEADERS.issuperset(words[:-1])
+    return last in _SECRETS or _JOINED.fullmatch(last) is not None
+
+
+# --- Secrets in free text --------------------------------------------------------------------------
+
+_VALUE = r"[\w.~+/=-]"
+# After a known scheme one value is taken, and otherwise the rest of the line or of the quoted text.
+_HEADER = re.compile(
+    rf"(\bauthorization[\"']?\s*[:=]\s*[\"']?)((?:bearer|basic|token)(?:\s|%20)+{_VALUE}+|[^\"'\r\n]+)", re.IGNORECASE
+)
+# "The bearer of this letter" is no secret: a token has a digit, or it is long.
+_BEARER = re.compile(rf"(\bbearer(?:[\s:=]|%20)+)((?={_VALUE}*\d){_VALUE}{{4,}}|{_VALUE}{{20,}})", re.IGNORECASE)
+
+
+def without_tokens(text: str) -> str:
+    """The text without the value of an Authorization header, and without bearer tokens."""
+    return _BEARER.sub(rf"\1{REDACTED}", _HEADER.sub(rf"\1{REDACTED}", text))
 
 
 # --- Values with a JSON form ---------------------------------------------------------------------
 
 
-def payload(value: Any, redact: tuple[str, ...] = ()) -> Payload:
+def payload(value: Any, redact: tuple[str, ...] = (), *, clipped: bool = False) -> Payload:
     """Store `value` without the `redact` fields and secrets, at any depth, also inside JSON text.
-    What has no JSON form is taken out by name, and the rest is still evidence.
+    What has no JSON form is taken out by name, and the rest is still evidence. `clipped`: the source of
+    an import had cut it, and nobody knows where.
 
     The hash of a value that is too large covers what is left after that. A hash of the original
     would let someone who knows the rest try short secrets until the hash fits.
@@ -54,6 +99,8 @@ def payload(value: Any, redact: tuple[str, ...] = ()) -> Payload:
         cleaned = _clean(value, frozenset(redact), "", removed, 0)
     except ContractError:
         return Payload(PayloadState.NOT_JSON, None)
+    if clipped:
+        return Payload.clipped(cleaned)
     return _with_removed(Payload.of(cleaned), tuple(removed))
 
 
@@ -88,8 +135,10 @@ def _clean(value: Any, redact: frozenset[str], where: str, removed: list[str], d
     if isinstance(value, str) and (record := _parsed(value)) is not None:
         before = len(removed)
         cleaned = _clean(record, redact, where, removed, depth + 1)
-        if len(removed) > before:
-            return json.dumps(cleaned, ensure_ascii=False)
+        return json.dumps(cleaned, ensure_ascii=False) if len(removed) > before else value
+    if isinstance(value, str) and (safe := without_tokens(value)) != value:
+        removed.append(where.removesuffix(".") or "text")
+        return safe
     return value
 
 
@@ -127,24 +176,32 @@ class _CannotList(Exception):
 
 
 def error_info(error: BaseException, arguments: Mapping[str, Any], tool: ToolDef) -> ErrorInfo:
-    """An error text often repeats what was sent, so the values of redacted fields are taken out of
-    it, in each form that they can have. If a value has no known forms, the whole text goes."""
     name = type(error).__name__
     try:
         code, text = error_code(error), str(error)
     except Exception:  # noqa: BLE001 - `code` or the text can be made by code that fails
         code, text = name, ""
+    known = code in (name, "timeout") or code in tool.errors  # none of these comes from the call
+    return safe_error(code, text, arguments, tool.redact, known_code=known, instead=name)
+
+
+def safe_error(
+    code: str, text: str, arguments: Any, redact: tuple[str, ...] = (), *, known_code: bool = False, instead: str = ""
+) -> ErrorInfo:
+    """An error text often repeats what was sent, so the values of redacted fields are taken out of
+    it, in each form that they can have. If a value has no known forms, the whole text goes, and `instead`
+    takes the place of a code that may hold it."""
     length = len(text)
-    safe = code in (name, "timeout") or code in tool.errors  # none of these comes from the call
     try:
         forms: set[str] = set()
-        for value in _hidden(arguments, frozenset(tool.redact)):
+        for value in _hidden(arguments, frozenset(redact)):
             forms |= _forms(value)
             if sum(map(len, forms)) > _MAX_HIDDEN:
                 raise _CannotList
-        code, text = code if safe else _scrub(code, forms), _scrub(text[: 2 * MAX_ERROR_CHARS], forms)
+        code = code if known_code else without_tokens(_scrub(code, forms))
+        text = without_tokens(_scrub(text[: 2 * MAX_ERROR_CHARS], forms))
     except Exception:  # noqa: BLE001 - _CannotList, or a value that fails when it is read
-        code, text = code if safe else name, REDACTED
+        code, text = code if known_code else instead, REDACTED
     if length > MAX_ERROR_CHARS:
         text = f"{text[:MAX_ERROR_CHARS]}... ({length} characters)"
     return ErrorInfo(_unicode(code), _unicode(text))
