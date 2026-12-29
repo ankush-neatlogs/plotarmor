@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import threading
 import unittest
 from dataclasses import replace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import psycopg
 
@@ -150,6 +151,51 @@ class EventStoreTest(StoreCase):
         self.assertEqual(len(self.events.read(*scope)), 4)
         with self.assertRaisesRegex(ContractError, "belongs to another run or project"):
             self.events.add(scope[0], scope[1], "run-other", run[4:])
+
+    def test_a_final_boundary_waits_for_a_batch_that_already_started(self) -> None:
+        run = good_run()
+        scope = (run[0].org_id, run[0].project_id, run[0].run_id)
+        checked, release, boundary_done = threading.Event(), threading.Event(), threading.Event()
+        batch_store = PostgresEventStore(self.database(connections=1, statement_seconds=30))
+        boundary_store = PostgresEventStore(self.database(connections=1, statement_seconds=30))
+        original = batch_store._insert
+        errors: list[BaseException] = []
+
+        def delayed(*args: object, **kwargs: object) -> int:
+            checked.set()
+            if not release.wait(10):
+                raise TimeoutError("the test did not release the event batch")
+            return original(*args, **kwargs)  # type: ignore[arg-type]
+
+        def send_batch() -> None:
+            try:
+                batch_store.add(*scope, run[:1])
+            except BaseException as exc:  # noqa: BLE001 - the test reports the worker failure
+                errors.append(exc)
+
+        def close_ingest() -> None:
+            try:
+                boundary_store.add(*scope, [], complete=True)
+            except BaseException as exc:  # noqa: BLE001 - the test reports the worker failure
+                errors.append(exc)
+            finally:
+                boundary_done.set()
+
+        with patch.object(batch_store, "_insert", side_effect=delayed):
+            batch = threading.Thread(target=send_batch)
+            batch.start()
+            self.assertTrue(checked.wait(10))
+            boundary = threading.Thread(target=close_ingest)
+            boundary.start()
+            try:
+                self.assertFalse(boundary_done.wait(5))
+            finally:
+                release.set()
+            batch.join(10)
+            boundary.join(10)
+        self.assertEqual(errors, [])
+        self.assertFalse(batch.is_alive() or boundary.is_alive())
+        self.assertEqual(list(batch_store.read(*scope)), run[:1])
 
 
 class RecordStoreTest(StoreCase):

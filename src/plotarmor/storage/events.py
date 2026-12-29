@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -72,6 +73,7 @@ class PostgresEventStore:
 
     def append(self, event: Event) -> None:
         with self._database.project(event.org_id, event.project_id) as cursor:
+            self._lock_run(cursor, event.org_id, event.project_id, event.run_id)
             self._reject_after_boundary(cursor, event.org_id, event.project_id, event.run_id, [event])
             if self._insert(cursor, event.org_id, event.project_id, event.run_id, [event]) == 0:
                 raise ContractError("Event.seq", f"run {event.run_id!r} already has event {event.seq}")
@@ -96,6 +98,7 @@ class PostgresEventStore:
         if len({event.seq for event in events}) != len(events):
             raise ContractError("events", "holds one seq twice")
         with self._database.project(org_id, project_id) as cursor:
+            self._lock_run(cursor, org_id, project_id, run_id)
             self._reject_after_boundary(cursor, org_id, project_id, run_id, events)
             new = self._insert(cursor, org_id, project_id, run_id, events, same_is_fine=True)
             if complete is not None:
@@ -116,6 +119,10 @@ class PostgresEventStore:
     def read(self, org_id: str, project_id: str, run_id: str, after_seq: int = 0, limit: int = PAGE) -> Sequence[Event]:
         with self._database.project(org_id, project_id) as cursor:
             return _Snapshot(cursor).read(org_id, project_id, run_id, after_seq, limit)
+
+    @staticmethod
+    def _lock_run(cursor: Cursor, org_id: str, project_id: str, run_id: str) -> None:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (_run_lock_number(org_id, project_id, run_id),))
 
     def _reject_after_boundary(
         self, cursor: Cursor, org_id: str, project_id: str, run_id: str, events: Sequence[Event]
@@ -169,3 +176,8 @@ class PostgresEventStore:
                 # Raising ends the transaction without a commit, so nothing of the batch is stored.
                 raise Conflict(f"run {run_id!r} already has another event {other[0]}")
         return new
+
+
+def _run_lock_number(org_id: str, project_id: str, run_id: str) -> int:
+    digest = hashlib.sha256(canonical_json(["events", org_id, project_id, run_id]).encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)

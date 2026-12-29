@@ -95,10 +95,10 @@ def _is_due(snapshot: object, work: Sequence[Event], org_id: str, project_id: st
     run_ids = started | named
     state = getattr(snapshot, "ingest_state", None)
     states = state(org_id, project_id, tuple(sorted(run_ids))) if state else {}
-    if any(states.get(run_id) is False for run_id in run_ids):
+    if any(states.get(run_id) is False for run_id in run_ids) and ended:
         return False
     if states and all(states.get(run_id) is True for run_id in run_ids):
-        return run_ids <= ended or passport.is_due(work, now_ms)
+        return passport.is_due(work, now_ms)
     received = getattr(snapshot, "latest_received_ms", None)
     latest = received(org_id, project_id, tuple(sorted(run_ids))) if received else None
     if latest is not None and not run_ids <= ended and now_ms - latest < passport.CLOSE_AFTER_MS:
