@@ -128,6 +128,8 @@ PlotArmor compares each field in `identity_fields` that the answer has at its to
 
 **What it does not see:** an identity that stands deeper in the answer, such as `{"order": {"id": "order-2"}}`, under another name, or in an answer that is text and not an object. If your system answers with its own form of the identity, such as capital letters, let the tool give back the form of the call, or leave the field out.
 
+**What it cannot remember:** if the program dies after the answer and before the claim is updated, or the store fails at that moment, nobody knows that the answer was about something else. The write is then in doubt like any other, and an empty list means "it did not happen".
+
 All processes that share one file of claims need a version of PlotArmor that knows this rule. An older one makes no second write either, but it waits without an end.
 
 ## When two are wanted
