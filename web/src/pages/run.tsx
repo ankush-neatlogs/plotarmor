@@ -229,6 +229,7 @@ const FindingRow = ({ finding, names }: { finding: Finding; names: ReadonlyMap<s
 
 const EVENT: Record<Event["body"]["kind"], string> = {
   run_started: "Run started", tool_added: "Tool added", message: "Message", tool_call: "Tool called", tool_result: "Tool result", shield_decision: "PlotArmor decided",
+  before_write_decision: "Asked before a write",
   fault_applied: "Fault", model_usage: "Model turn", delegation: "Sub-agent started", effects_before: "Target system read before the run", effects_read: "Target system read", run_ended: "Run ended",
 };
 
