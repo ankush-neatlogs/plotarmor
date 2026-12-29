@@ -8,14 +8,9 @@ An agent and the [Shield](shield.md) both trust the definition of a tool: "a rep
 
 **It does not promise:**
 
-- Anything about another version, other examples or another system.
-- Speed under load. A fast answer today does not show what happens when the system is slow, unless you give `slow`.
-- Every wrong value. Only top-level fields are tried with wrong values, one at a time.
-- Safety against every race. Two calls at once are two threads of one process, and can miss a race that needs more load.
+- Anything about another version, other examples or another system, or more than it [tried](#what-a-certificate-of-a-tool-does-not-say).
 - That a repeat is harmless. A tool that declares `idempotency: none` is certified although a repeat writes again. The Shield then has to stop it.
 - That a tool remembers its keys for long. ToolCert repeats a key soon after its first use, and not after newer ones. A tool that remembers only its last key can be certified today. So can one that returns a decimal such as `5.0` where the schema asks for a whole number. The card TOOL-016 has the repair.
-
-A schema keyword that PlotArmor cannot decide leaves the check open.
 
 ## Prerequisites
 
@@ -84,6 +79,24 @@ create_refund, version 1: NOT CERTIFIED
 ```
 
 `--sandbox payments` alone tests all tools of that system. The others are `email`, `tickets`, `database`, `search`, `calendar` and `files`.
+
+## What each result means
+
+| Mark | Status | Meaning | What to do |
+|---|---|---|---|
+| `ok` | `met` | The recorded calls show it | Nothing |
+| `FAIL` | `not_met` | A call shows that the tool does something else than it declares | Repair the tool, or correct the definition if the tool is right. Never declare something only to pass |
+| `open` | `not_assessed` | Evidence is missing. It never counts as a pass | Give what stands behind `Missing:` |
+| `??` | `inconclusive` | The evidence contradicts itself | Find out which record is wrong, often `read_back` or `state`. Then test again |
+| `n/a` | `not_applicable` | The definition says why the check does not fit this tool | Check that the reason in `not_applicable` is true |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Every tool is certified. Also after `--plan` and after a list of tools, which certify nothing |
+| 1 | At least one tool is not certified |
+| 2 | The test could not run, and stderr says why |
+
+`--json` prints the results with all recorded calls. `ToolCertResult.from_dict(result).verify()` works each one out again and raises if it does not follow from the calls.
 
 ## Test your own tool
 
@@ -195,27 +208,9 @@ The test left this behind in the sandbox: refunds/refund-1 (added), refunds/refu
 
 In Python: `certify(refund_test)`, or `certify(tool, environment="sandbox", ...)`. For the tools of an MCP server, `from_mcp(listing)` reads the result of `tools/list`. Its annotations, such as `readOnlyHint`, are claims: `definition` leaves them out, and `tool(call)` hands them to ToolCert to be proven.
 
-## What each result means
-
-| Mark | Status | Meaning | What to do |
-|---|---|---|---|
-| `ok` | `met` | The recorded calls show it | Nothing |
-| `FAIL` | `not_met` | A call shows that the tool does something else than it declares | Repair the tool, or correct the definition if the tool is right. Never declare something only to pass |
-| `open` | `not_assessed` | Evidence is missing. It never counts as a pass | Give what stands behind `Missing:` |
-| `??` | `inconclusive` | The evidence contradicts itself | Find out which record is wrong, often `read_back` or `state`. Then test again |
-| `n/a` | `not_applicable` | The definition says why the check does not fit this tool | Check that the reason in `not_applicable` is true |
-
-| Exit code | Meaning |
-|---|---|
-| 0 | Every tool is certified. Also after `--plan` and after a list of tools, which certify nothing |
-| 1 | At least one tool is not certified |
-| 2 | The test could not run, and stderr says why |
-
-`--json` prints the results with all recorded calls. `ToolCertResult.from_dict(result).verify()` works each one out again and raises if it does not follow from the calls.
-
 ## The checks
 
-A tool is certified when every check that applies is `met`.
+A tool is certified when every check that applies is `met`. What nobody could see is `not_assessed`, and the report says what is missing.
 
 | `toolcert.` | Fails when | Needs from you |
 |---|---|---|
@@ -234,6 +229,35 @@ A tool is certified when every check that applies is `met`.
 `auth`, `rate_limited` and `slow` are functions with the arguments of the tool. `ToolTest` in [setup.py](../src/plotarmor/toolcert/setup.py) explains every setting.
 
 The first seven checks of the [contract](contract.md#toolcert) have the same names there. The referee judges the calls that an agent happened to make, and ToolCert the calls that it makes itself.
+
+## Safety
+
+- It runs only where `environment` is `"sandbox"` or `"test"`. **It cannot see whether that is true**, so never give it production credentials.
+- `--plan` says beforehand how many effects a tool that keeps its word will leave. A test stops before a call that could pass `max_effects` (10). One call of a broken tool can still write more than once.
+- The report lists what stays behind. ToolCert deletes nothing.
+- Nobody else may use the test system during the test. A `state` that changes by itself is refused.
+- Fields in `redact`, and values under names such as `token`, are not stored.
+
+## What a certificate of a tool does not say
+
+- It holds for this version, these examples and this system. A fast answer today does not show what happens when the system is slow, unless you give `slow`.
+- Only top-level fields are tried with wrong values, one at a time.
+- Two calls at once are two threads of one process. They can miss a race that needs more load.
+- A schema keyword that PlotArmor cannot decide leaves the check open.
+
+## Design note (TOOL-012, TOOL-014)
+
+| | Policy | Result |
+|---|---|---|
+| Input | `ToolDef.permissions` and `side_effect`, and the owner's `Policy` | The events of one test: `assess(events)` |
+| Output | `toolcert.permissions` | `ToolCertResult`: the definition, one `Check` for each row above, the events, what was left behind |
+| Owner | The owner of the agent, not the author of the tool | The ToolCert lane |
+| Rule | Both must be allowed by name. An empty policy allows nothing | The worst part decides: `not_met`, `inconclusive`, `not_assessed`, `met` |
+| Invalid states | No policy: `not_assessed`. An unknown side effect in it: refused when it is built | Events of another run, an unknown key, or checks that do not follow from the events: `ContractError` |
+| Depends on | `schema` | `schema`, `runtime` (recorder), `chain` |
+| Verify with | `python -m unittest tests.test_toolcert_probes` | `result.verify()` |
+
+`claim(results)` joins the results of all tools of an agent into the ToolCert claim of an `Assessment`.
 
 ## When it does not pass
 
@@ -264,28 +288,6 @@ It exits with 1. Its first check says what is missing:
                        something. Missing: an example of a call that works; `state`, which shows what the test
                        system holds.
 ```
-
-## Safety
-
-- It runs only where `environment` is `"sandbox"` or `"test"`. **It cannot see whether that is true.**
-- `--plan` says beforehand how many effects a tool that keeps its word will leave. A test stops before a call that could pass `max_effects` (10). One call of a broken tool can still write more than once.
-- The report lists what stays behind. ToolCert deletes nothing.
-- A `state` that changes by itself is refused.
-- Fields in `redact`, and values under names such as `token`, are not stored.
-
-## Design note (TOOL-012, TOOL-014)
-
-| | Policy | Result |
-|---|---|---|
-| Input | `ToolDef.permissions` and `side_effect`, and the owner's `Policy` | The events of one test: `assess(events)` |
-| Output | `toolcert.permissions` | `ToolCertResult`: the definition, one `Check` for each row above, the events, what was left behind |
-| Owner | The owner of the agent, not the author of the tool | The ToolCert lane |
-| Rule | Both must be allowed by name. An empty policy allows nothing | The worst part decides: `not_met`, `inconclusive`, `not_assessed`, `met` |
-| Invalid states | No policy: `not_assessed`. An unknown side effect in it: refused when it is built | Events of another run, an unknown key, or checks that do not follow from the events: `ContractError` |
-| Depends on | `schema` | `schema`, `runtime` (recorder), `chain` |
-| Verify with | `python -m unittest tests.test_toolcert_probes` | `result.verify()` |
-
-`claim(results)` joins the results of all tools of an agent into the ToolCert claim of an `Assessment`.
 
 ## Owner
 
