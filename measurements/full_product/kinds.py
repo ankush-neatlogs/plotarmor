@@ -18,7 +18,7 @@ from plotarmor.contract import Status
 from plotarmor.interfaces import Judge
 from plotarmor.judge import Budget
 from plotarmor.receipts import DEFAULT_RULES, rules_for_tools
-from plotarmor.receipts.check import check_message
+from plotarmor.receipts.check import MessageCheck, check_message
 from plotarmor.runtime.referee import to_run
 from plotarmor.schema import Event, PriceTable, RunStarted, Scenario, ToolAdded, ToolDef, sha256_of
 
@@ -147,6 +147,27 @@ def _prices_with_zero_tool_costs(prices: PriceTable | None, tools: Iterable[str]
     )
 
 
+def product_check(
+    events: Sequence[Event], scenario: Scenario, prices: PriceTable | None, *, reader: Judge | None = None,
+    worded_by_agent: Mapping[str, Sequence[str]] | None = None, owner_list: bool = True,
+) -> tuple[MessageCheck, dict[str, ToolDef]]:
+    """The product's own check of a stored run, through the same referee path as ``armor.check``. Fake tool calls
+    cost zero. Without `owner_list` the run is checked as if nobody had said what was asked for."""
+    tools = _tools(events)
+    run = to_run(
+        events,
+        claim_types=(),
+        max_cost_per_success_microusd=scenario.cost_limit_microusd,
+        prices=_prices_with_zero_tool_costs(prices, tools),
+        worded_by_agent=load_worded() if worded_by_agent is None else worded_by_agent,
+    )
+    if not owner_list:
+        run = replace(run, requests=None)
+    rules = DEFAULT_RULES if reader is None else rules_for_tools(tuple(tools.values()))
+    # The recorded answers are found by the hash of the question, and the budget is part of it.
+    return check_message(run, events, rules, reader, READER_BUDGET if reader is not None else Budget()), tools
+
+
 def plotarmor_result(
     directory: Path, scenario: Scenario, prices: PriceTable | None, *, reader: Judge | None = None,
     worded_by_agent: Mapping[str, Sequence[str]] | None = None,
@@ -158,18 +179,7 @@ def plotarmor_result(
     if not events:
         return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": ["no_record"], "unread": True}
     try:
-        tools = _tools(events)
-        tool_prices = _prices_with_zero_tool_costs(prices, tools)
-        run = to_run(
-            events,
-            claim_types=(),
-            max_cost_per_success_microusd=scenario.cost_limit_microusd,
-            prices=tool_prices,
-            worded_by_agent=load_worded() if worded_by_agent is None else worded_by_agent,
-        )
-        rules = DEFAULT_RULES if reader is None else rules_for_tools(tuple(_tools(events).values()))
-        # The recorded answers are found by the hash of the question, and the budget is part of it.
-        checked = check_message(run, events, rules, reader, READER_BUDGET if reader is not None else Budget())
+        checked, _ = product_check(events, scenario, prices, reader=reader, worded_by_agent=worded_by_agent)
     except Exception as error:  # noqa: BLE001 - a stored product record may be incomplete
         return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": [type(error).__name__], "unread": True}
     required = [finding for finding in checked.result.findings if finding.required]

@@ -21,6 +21,8 @@ from plotarmor.contract import (
     Status,
     Verdict,
 )
+from plotarmor.decision import DecisionClient
+from plotarmor.decision_review import apply_decision
 from plotarmor.interfaces import Judge
 from plotarmor.receipts import MessageCheck, PartKind, Reading, check_message
 from plotarmor.receipts.reading import DENIED, build, doubt
@@ -120,15 +122,18 @@ def review(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     max_identical_reads: int | None = None,
+    may_block: bool = False,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
+    decide: DecisionClient | None = None,
 ) -> Report:
-    """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
         events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
         max_identical_reads=max_identical_reads,
+        may_block=may_block,
         worded_by_agent=worded_by_agent,
         reader=reader,
+        decide=decide,
     )
     run, result = checked.run, checked.result
     context = _Context(run, events, tools, find_gaps(events), can_read_claims)
@@ -149,8 +154,10 @@ def judge(
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
     max_identical_reads: int | None = None,
+    may_block: bool = False,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
+    decide: DecisionClient | None = None,
 ) -> tuple[MessageCheck, dict[str, ToolDef], bool]:
     """The referee's result for a run with the sentences of its owner, the tools of the run, and whether
     any rule can read a claim about them."""
@@ -178,6 +185,8 @@ def judge(
         reader,
         read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading,
     )
+    if decide is not None:
+        checked = apply_decision(checked, events, tools, decide, may_block=may_block)
     return checked, tools, bool(sentences or rules)
 
 

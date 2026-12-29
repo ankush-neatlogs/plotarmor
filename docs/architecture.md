@@ -388,6 +388,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `contract.py`, `engine.py`, `_*.py`, `fixtures/`, `server.py`, `ui/` | The referee, and the temporary page and samples | `check_run(run)` | Referee |
 | `runtime/` | Wraps tools, starts and ends runs, recorder, `RunLog`, SQLite events, events to `Run` | `Armor`, `SqliteEventStore`, `to_run` | Runtime |
 | `review.py`, `words.py` | The verdict on a run for a person, with reasons and next steps. One table of plain words for all checks, for every text that a person reads | `armor.check(run)`, `in_words(check, status, tool)` | Runtime |
+| `decision.py`, `decision_review.py` | Bounded probability questions and their fixed-rule join. The model never protects a tool call | `GeminiDecision`, `RecordedDecision` | Runtime |
 | `shield/` | The Shield layer, SQLite claims, receipts of actions | `Shield(store, log)`, `SqliteActionStore(path)` | Shield |
 | `faults/` | The fault layer, and plans from a seed | `FaultLayer(plan, log)`, `build_plan(seed, tools)` | Faults |
 | `sandbox/` | Fake systems, one `ToolPack` per file | `PACKS` | Tool packs |

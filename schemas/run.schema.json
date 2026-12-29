@@ -139,6 +139,21 @@
         "pattern": "^(?:[A-Za-z0-9_-]+)$"
       },
       "maxItems": 1000
+    },
+    "decision": {
+      "anyOf": [
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
+          "additionalProperties": {}
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

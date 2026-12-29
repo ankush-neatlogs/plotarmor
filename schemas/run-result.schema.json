@@ -363,6 +363,17 @@
             "type": "string",
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
+        },
+        "decision": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            "additionalProperties": {}
+          }
         }
       },
       "required": [
