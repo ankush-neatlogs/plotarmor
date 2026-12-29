@@ -13,6 +13,7 @@ import re
 import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ class Plan:
     commits: tuple[str, ...]  # of PlotArmor, as the runs recorded them. None while the plan is open
     settings: Mapping[str, Any]  # what the benchmark has in common for all models
     own: Mapping[str, Any]  # the rest of this plan
+    stop_at: datetime | None = None  # nothing runs after this
 
     @property
     def first(self) -> bool:
@@ -63,6 +65,7 @@ def load(file: Path | None = None) -> tuple[Plan, ...]:
                 tuple(commits),
                 data["benchmarks"][given["benchmark"]],
                 given,
+                datetime.fromisoformat(shield["stop_at"]) if "stop_at" in shield else None,
             )
         )
     taken = [(plan.benchmark, plan.model, commit) for plan in plans for commit in plan.commits]

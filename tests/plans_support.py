@@ -13,9 +13,11 @@ from measurements import plans
 
 
 @contextmanager
-def pinned(commit: str | None) -> Iterator[None]:
+def pinned(commit: str | None, stop_at: str | None = None) -> Iterator[None]:
     data = json.loads(plans.FILE.read_text(encoding="utf-8"))
     data["shields"]["second"]["commit"] = commit
+    if stop_at:
+        data["shields"]["second"]["stop_at"] = stop_at
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder, "plans.json")
         file.write_text(json.dumps(data), encoding="utf-8")

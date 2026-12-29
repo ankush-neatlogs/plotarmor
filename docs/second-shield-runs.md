@@ -35,7 +35,20 @@ export OPENROUTER_API_KEY=... GATEWAY_API_KEY=...
 
 ## Start
 
-One command starts both sides of one benchmark, the second ten seconds after the first, and ends with both. `--show` prints what it would start, says if a start would be refused, and starts nothing. Astra and DeepSeek use different providers, so their two lists run side by side, each in its own terminal. Within a list, one benchmark after the other: with 8 requests at a time the gateway of Astra worked, with 20 it did not.
+One command starts both sides of one benchmark, the second ten seconds after the first, and ends with both. `--show` prints what it would start, says if a start would be refused, and starts nothing.
+
+**What runs side by side**
+
+| | Astra, through a third-party gateway | DeepSeek, through OpenRouter |
+|---|---|---|
+| The two sides of one benchmark | Yes, 4 requests at a time each | Yes |
+| Two benchmarks of the same model | **No.** 8 requests at a time worked, 20 did not | No, so that both models go through the list alike |
+| The other model | Yes, in a second terminal | Yes |
+| The benchmark of the whole product (BENCH-034) with Astra | **Never.** It uses the same gateway | Yes |
+
+A command takes `$EXT/astra-gateway.lock` or `$EXT/openrouter.lock` until it ends. A second one through the same provider is refused and starts nothing. A run with another runner takes the same file, or it must wait. Reviewers on Astra use this gateway too, without the lock: keep them few while Astra runs.
+
+**The order:** SafeRetry with both models first, because it is complete after about 20 minutes. Then ACID, then tau2. If the pin comes later than 10:00 IST, only SafeRetry runs.
 
 ```sh
 .venv/bin/python -m measurements.start saferetry  astra --ext $EXT --plans $PLANS --try      # the small trial, then look at it
@@ -50,14 +63,21 @@ The same six commands with `deepseek-1214` in place of `astra`.
 
 - **After each trial** check: both sides ended with 0; the logs in `$EXT/logs` name the right model; the ledger has one `settle` for each `reserve`. The trial of SafeRetry is 8 runs a side that count and are not repeated. The trials of ACID and tau2 are kept apart and never count.
 - **A command that ended early** goes on where it stopped when it is given again. No finished run is repeated.
-- **How long:** by the first runs, Astra needs about 20 minutes for SafeRetry, and by its two small trials about an hour each for ACID and tau2. DeepSeek needed about 40 minutes for each of ACID and tau2.
+- **How long:** by the first runs, Astra needs about 20 minutes for SafeRetry, and by its two small trials about an hour each for ACID and tau2. DeepSeek needed about 40 minutes for each of ACID and tau2. Three hours for all three leave about half an hour for the trials and for a pause of the gateway, and the estimate for ACID and tau2 with Astra rests on few runs.
 
 ## Stop
 
 - **A side ends with another number than 0.** Read its log first. 3 means that a gate stopped it: the cap, another model, or a refusal of the provider that all other requests would get as well.
 - **More than 5% of the requests fail** in a trial or in the first ten minutes. Stop both sides, wait, and give the same command again. Do not start more at a time.
 - **The cap is reached.** That comparison stays incomplete and is reported so, without a number.
-- **30 December 2026, 11:00 IST.** What is not complete then is reported as not finished.
+- **30 December 2026, 13:00 IST.** At this time the command stops both sides by itself, and from then on it starts nothing. The time is in the plan.
+- **A benchmark that is not complete at 13:00** is shown as "not complete" with its number of trials, and never as a result. This counts them:
+
+  ```sh
+  .venv/bin/python -m measurements.progress --ext $EXT
+  ```
+
+- **By 14:00** the numbers are on `main`. From 14:00 on the laptop is quiet for the show at 15:00: no benchmark, no test suite, no other agent at work.
 - Nobody changes a task, prompt, declaration, grader or this plan after the first call. If a fault in PlotArmor or in a runner shows, the runs so far are kept and named, and a new commit gets a new plan.
 
 ## What counts

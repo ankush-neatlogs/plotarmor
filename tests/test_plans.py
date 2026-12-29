@@ -5,16 +5,20 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from measurements import plans, start
+from measurements import plans, progress, start
+from measurements.acid_bench import attempts
 from measurements.acid_bench import declarations as acid
 from measurements.acid_bench.relay import responses
 from measurements.checkout import PRODUCT
@@ -152,6 +156,8 @@ class StartTest(unittest.TestCase):
         """How the command ended and what it said. A process that it would start is a failure of the test, unless
         `start` is replaced."""
         with (
+            mock.patch.object(start, "alone"),
+            mock.patch.object(start.signal, "signal"),
             mock.patch.object(start.checkout, "product", return_value={"commit": commit, "trees": {}}),
             mock.patch.dict(os.environ, OPENROUTER_API_KEY="k", GATEWAY_API_KEY="k"),
             mock.patch("sys.stdout", new_callable=io.StringIO) as said,
@@ -163,7 +169,7 @@ class StartTest(unittest.TestCase):
                 return int(ended.code or 0), said.getvalue()
 
     def test_an_open_plan_starts_nothing_and_show_says_so(self) -> None:
-        with pinned(None), mock.patch.object(start.subprocess, "run", side_effect=AssertionError("started")) as run:
+        with pinned(None), mock.patch.object(start.subprocess, "Popen", side_effect=AssertionError("started")) as run:
             for more in ([], ["--try"]):
                 ended, said = self.begin(SECOND, *more)
                 self.assertNotEqual(ended, 0)
@@ -179,7 +185,12 @@ class StartTest(unittest.TestCase):
     def test_the_pin_comes_from_a_later_plan_that_changes_nothing_else(self) -> None:
         """The pinned commit cannot name itself, so the plan in its own checkout stays open."""
         later = json.loads(plans.FILE.read_text(encoding="utf-8"))
-        with tempfile.TemporaryDirectory() as folder, pinned(None), mock.patch.object(start, "start", return_value=0) as started:
+        never = "2999-01-01T00:00:00+05:30"  # the test must not end with the plan
+        later["shields"]["second"]["stop_at"] = never
+        with (
+            tempfile.TemporaryDirectory() as folder, pinned(None, stop_at=never),
+            mock.patch.object(start, "start", return_value=0) as started,
+        ):  # fmt: skip
             file = Path(folder, "plans.json")
 
             def give(data: dict[str, Any], commit: str) -> tuple[int, str]:
@@ -197,6 +208,87 @@ class StartTest(unittest.TestCase):
             started.assert_not_called()
             self.assertEqual(give(later, SECOND)[0], 0)
             started.assert_called_once()
+            with pinned(None, stop_at="2026-12-29T00:00:00+05:30"):
+                later["shields"]["second"]["stop_at"] = "2026-12-29T00:00:00+05:30"
+                self.assertIn("The time of this plan ended", give(later, SECOND)[1])
+            started.assert_called_once()
+
+    def test_the_end_of_the_plan_stops_both_sides_and_what_they_started(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            # Each side starts a process of its own and waits for it. Neither would end by itself.
+            waits = (
+                "import subprocess, sys, pathlib\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(child.pid))\nchild.wait()"
+            )
+            sides = [[start.Command([sys.executable, "-c", waits, str(folder / side)], {}, folder)] for side in ("raw", "guard")]
+
+            class Clock(datetime):
+                """It is time to stop as soon as both sides are at work."""
+
+                @classmethod
+                def now(cls, tz: Any = None) -> Any:
+                    ready = all((folder / side).exists() and (folder / side).read_text() for side in ("raw", "guard"))
+                    return END if ready else END - timedelta(hours=1)
+
+            END = datetime(2026, 12, 30, 13, tzinfo=timezone.utc)
+            with (
+                mock.patch.object(start, "APART_S", 0), mock.patch.object(start, "datetime", Clock),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as said,
+            ):  # fmt: skip
+                self.assertNotEqual(start.start(start.Sides(*sides), folder / "logs", "x", END), 0)
+            self.assertIn("STOPPED: it is 13:00", said.getvalue())
+            for side in ("raw", "guard"):
+                child = int((folder / side).read_text())
+                for _ in range(200):
+                    if subprocess.run(["ps", "-p", str(child)], capture_output=True).returncode:
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail(f"the process that {side} started goes on")
+
+    def test_two_runs_through_one_provider_do_not_overlap(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            ext = Path(name)
+            with start.alone(ext, "responses"):
+                with start.alone(ext, "openrouter"):  # the two providers go side by side
+                    pass
+                with self.assertRaisesRegex(SystemExit, "another run holds .*astra-gateway.lock"), start.alone(ext, "responses"):
+                    self.fail("both at once")
+            with start.alone(ext, "responses"):
+                pass
+
+
+class ProgressTest(unittest.TestCase):
+    def test_what_has_run_is_counted_and_is_no_result_until_all_has(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            ext = Path(name)
+            ours = {p.benchmark: p for p in plans.load() if not p.first and p.model == "astra"}
+            for plan in ours.values():
+                whole = plan.settings["runs_a_side"]
+                self.assertIn(f"0 of {whole} runs without PlotArmor, 0 of {whole} with it. NOT COMPLETE", progress.said(plan, ext))
+
+            folder = ext / ours["saferetry"].own["folder"]
+            folder.mkdir(parents=True)
+            (folder / "raw.jsonl").write_text('{"a": 1}\n' * 300)
+            (folder / "guard.jsonl").write_text('{"a": 1}\n' * 299 + '{"a": ')  # cut off in the last line
+            self.assertIn("300 of 300 runs without PlotArmor, 299 of 300 with it. NOT COMPLETE", progress.said(ours["saferetry"], ext))
+            (folder / "guard.jsonl").write_text('{"a": 1}\n' * 300)
+            self.assertIn("complete, so its report can compare it", progress.said(ours["saferetry"], ext))
+
+            arm = ext / ours["acid_bench"].own["folder"] / "runs/astra/guard-v1/r2/logs/astra"
+            for scenario, state in (("A-01", "completed"), ("A-02", "running"), ("A-03", None)):
+                (arm / scenario).mkdir(parents=True)
+                if state:
+                    (arm / scenario / attempts.STATUS).write_text(json.dumps({"status": state}))
+            self.assertEqual(progress.finished(ours["acid_bench"], ext), (0, 1))
+
+            for domain, ends in (("retail", ["user_stop", "infrastructure_error"]), ("airline", ["max_steps"])):
+                run = ext / ours["tau2"].own["folder"] / "simulations" / f"{domain}-raw"
+                run.mkdir(parents=True)
+                (run / "results.json").write_text(json.dumps({"simulations": [{"termination_reason": end} for end in ends]}))
+            self.assertEqual(progress.finished(ours["tau2"], ext), (2, 0))
 
 
 class SentTest(unittest.TestCase):

@@ -8,23 +8,28 @@ FILE is measurements/plans.json of a later commit, with the pin. The pinned comm
 its own plans.json is still open, and an open plan starts nothing. Apart from the pin the two must be the same.
 
 FOLDER holds the checkouts of the benchmarks and gets the runs. It costs money: docs/second-shield-runs.md has
-the order and the rules. The same command goes on where a run stopped. Keys: OPENROUTER_API_KEY, and
+the order and the rules. The same command goes on where a run stopped. At the time that the plan names, both sides are
+stopped. Keys: OPENROUTER_API_KEY, and
 GATEWAY_API_KEY for GPT-6.3 Astra.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +40,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PROXY = "http://127.0.0.1:18765/v1"
 KEYS = {"openrouter": "OPENROUTER_API_KEY", "responses": "GATEWAY_API_KEY"}
 TRY_CAPS = {"astra": 60, "deepseek-1214": 2}  # for a trial that has a ledger of its own
+LOCKS = {"openrouter": "openrouter.lock", "responses": "astra-gateway.lock"}
+STOPPED = 124  # the code of a side that the end of the plan kept from starting
+END_S = 20.0  # to finish in order, before it is killed
 APART_S = 10  # the first side makes and binds the folder that both share
 
 
@@ -140,34 +148,85 @@ def _tau2(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
     return Sides([one(d, "raw") for d in domains], [one(d, "guard", "--guard") for d in domains])
 
 
-def start(work: Sides, logs: Path, name: str) -> int:
-    """Both sides to their end. 0 only if every command of both ended with 0."""
+def start(work: Sides, logs: Path, name: str, stop_at: datetime | None = None) -> int:
+    """Both sides to their end, or to `stop_at`. 0 only if every command of both ended with 0."""
     for link, target in work.links.items():
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.exists():
             link.symlink_to(target, target_is_directory=True)
     logs.mkdir(parents=True, exist_ok=True)
     codes: dict[str, int] = {}
+    running: dict[str, subprocess.Popen[bytes]] = {}
+    stopped = threading.Event()
 
     def run(side: str, commands: Sequence[Command]) -> None:
         log = logs / f"{name}-{side}.log"
         for command in commands:
+            if stopped.is_set():
+                codes[side] = codes.get(side) or STOPPED
+                break
             with log.open("a", encoding="utf-8") as file:
-                ended = subprocess.run(
-                    command.arguments, cwd=command.folder, env=environment(command), stdout=file, stderr=file
+                # A group of its own, so that a stop reaches everything that the runner has started.
+                running[side] = subprocess.Popen(
+                    command.arguments,
+                    cwd=command.folder,
+                    env=environment(command),
+                    stdout=file,
+                    stderr=file,
+                    start_new_session=True,
                 )
-            codes[side] = ended.returncode
-            if ended.returncode:
+            codes[side] = running[side].wait()
+            if codes[side]:
                 break  # what follows would only be refused as well
         print(f"{side}: ended with {codes[side]}. Read {log}", flush=True)
 
     threads = [threading.Thread(target=run, args=each) for each in (("raw", work.raw), ("guard", work.guard))]
-    for number, thread in enumerate(threads):
-        time.sleep(APART_S if number else 0)
-        thread.start()
-    for thread in threads:
-        thread.join()
+    try:
+        for number, thread in enumerate(threads):
+            time.sleep(APART_S if number else 0)
+            thread.start()
+        while any(thread.is_alive() for thread in threads):
+            if stop_at and datetime.now(timezone.utc) >= stop_at:
+                print(
+                    f"STOPPED: it is {stop_at:%H:%M}, the end of this plan. What is not finished is no result.",
+                    flush=True,
+                )
+                break
+            threads[0 if threads[0].is_alive() else 1].join(timeout=0.5)
+    finally:  # also after Ctrl-C and SIGTERM: a side that goes on alone would go on spending
+        stopped.set()
+        _end(list(running.values()))
+        for thread in threads:
+            if thread.ident is not None:
+                thread.join()
     return max(abs(code) for code in codes.values())
+
+
+def _end(processes: Sequence[subprocess.Popen[bytes]]) -> None:
+    for sign, patience in ((signal.SIGINT, END_S), (signal.SIGKILL, None)):
+        alive = [process for process in processes if process.poll() is None]
+        for process in alive:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, sign)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            until = time.monotonic() + (patience or 0)
+            for process in alive:
+                process.wait(max(0.0, until - time.monotonic()) if patience else None)
+
+
+@contextlib.contextmanager
+def alone(ext: Path, route: str) -> Iterator[None]:
+    """One comparison at a time for each provider: with 8 requests at a time the gateway of Astra worked, and
+    with 20 it did not. Another run through the same provider can take the same file."""
+    ext.mkdir(parents=True, exist_ok=True)
+    with (ext / LOCKS[route]).open("a") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(
+                f"start: another run holds {ext / LOCKS[route]}. Wait for its end. Nothing was started."
+            ) from None
+        yield
 
 
 def environment(command: Command) -> dict[str, str]:
@@ -176,6 +235,10 @@ def environment(command: Command) -> dict[str, str]:
     env = {name: value for name, value in os.environ.items() if name not in ours}
     env |= {name: os.environ[given] for name, given in command.keys.items()}
     return env | {"PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'src'}"}
+
+
+def _interrupt(*_: object) -> None:
+    raise KeyboardInterrupt
 
 
 def _without_pin(file: Path) -> Any:
@@ -189,6 +252,8 @@ def _why_not(plan: Plan, commit: str, same: bool) -> str | None:
         return "NOT PINNED: the plan names no commit of PlotArmor yet. Give the pinned one with --plans."
     if not same:
         return "The plan differs from the one in this checkout in more than the pin."
+    if plan.stop_at and datetime.now(timezone.utc) >= plan.stop_at:
+        return f"The time of this plan ended at {plan.stop_at.isoformat()}."
     if "+changes" in commit:
         return f"{ROOT} has changes that are not committed. Use a clean worktree at the pinned commit."
     if commit not in plan.commits:
@@ -235,7 +300,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(about, flush=True)
         if missing := sorted({key for c in (*work.raw, *work.guard) for key in c.keys.values()} - os.environ.keys()):
             parser.error(f"set {' and '.join(missing)}")
-        return start(work, args.ext.resolve() / "logs", f"{plan.benchmark}-{plan.model}{'-try' if args.trial else ''}")
+        signal.signal(signal.SIGTERM, _interrupt)
+        name = f"{plan.benchmark}-{plan.model}{'-try' if args.trial else ''}"
+        with alone(args.ext.resolve(), plans.models()[plan.model]["route"]):
+            return start(work, args.ext.resolve() / "logs", name, plan.stop_at)
 
 
 if __name__ == "__main__":

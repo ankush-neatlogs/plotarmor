@@ -42,7 +42,7 @@ def again(repeat: Path) -> Counter[str]:
 def set_aside(repeat: Path) -> None:
     """Before the suite starts again: move away what it had not completed. Otherwise it would write the new
     tries over the numbers of the old ones, and nobody could tell which file belongs to which."""
-    unfinished = [folder for folder in sorted(repeat.glob("logs/*/*")) if _state(folder) != "completed"]
+    unfinished = [folder for folder in sorted(repeat.glob("logs/*/*")) if not is_completed(folder)]
     note = repeat / STOPPED
     if not unfinished:
         note.unlink(missing_ok=True)
@@ -85,6 +85,10 @@ def _state(folder: Path) -> str | None:
         return str(_status(folder)["status"])
     except (OSError, ValueError, KeyError):
         return None
+
+
+def is_completed(folder: Path) -> bool:
+    return _state(folder) == "completed"
 
 
 def _transient(record: Mapping[str, Any]) -> bool:
