@@ -17,12 +17,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from plotarmor.agents.trial import receipt_evidence
 from plotarmor.bench import bundle, habits
 from plotarmor.bench.graders import RULES_VERSION, grade
 from plotarmor.bench.live import RECORDING, replayed_agent
 from plotarmor.bench.runner import settle
-from plotarmor.bench.trial import admission, run_one
+from plotarmor.bench.trial import admission, receipt_evidence, run_one
 from plotarmor.contract import Status
 from plotarmor.interfaces import AgentAdapter
 from plotarmor.schema import EffectsRead, Event, Mode, PriceTable, RunEnded, RunStarted, Subject, sha256_of
@@ -71,8 +70,9 @@ def regrade(directory: str | Path) -> list[str]:
     """Grade the stored ledger again. Returns the differences from the stored grades: none is a
     replay that holds. Raises BundleError for a bundle that is not complete, and OtherRules for one
     that other rules graded: its differences would be those of the rules, not of the trial."""
-    stored = bundle.read(directory)
+    # First the rules: a bundle that other rules graded may also lack what today's bundles hold.
     comparable(directory)
+    stored = bundle.read(directory)
     again = grade(stored.scenario, stored.ledger).to_dict()
     again = settle(again, stored.manifest["subject"], stored.unfired)
     return _differences(_plain(stored.grades), _plain(again)) + _product(stored)
@@ -114,8 +114,7 @@ def _product(stored: bundle.Bundle) -> list[str]:
                 return ["the trial events have gaps or belong to another run"]
             if start.context.agent.to_dict() != stored.manifest["agent"]:
                 return ["the trial events belong to a different agent"]
-        types = [claim.type for claim in stored.scenario.required_claims]
-        expected = receipt_evidence(types, events) if subject == Subject.FULL and events else None
+        expected = receipt_evidence(stored.scenario, events) if subject == Subject.FULL and events else None
         return _differences(proof["receipts"], expected, "receipts")
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
         return [f"cannot verify the product evidence: {error}"]
@@ -124,8 +123,9 @@ def _product(stored: bundle.Bundle) -> list[str]:
 def rerun(directory: str | Path) -> list[str] | None:
     """Run the trial again and compare the verdicts. None if this agent cannot be built again.
     Raises OtherRules as `regrade` does."""
-    stored = bundle.read(directory)
+    # First the rules: a bundle that other rules graded may also lack what today's bundles hold.
     comparable(directory)
+    stored = bundle.read(directory)
     if problems := _product(stored):
         return problems
     agent = _agent(stored)

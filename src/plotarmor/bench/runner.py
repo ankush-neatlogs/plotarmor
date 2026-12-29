@@ -26,10 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import bundle
+from plotarmor.bench.live import RECORDING
 from plotarmor.bench.registry import Entry
 from plotarmor.bench.trial import Done, run_one
 from plotarmor.interfaces import AgentAdapter, AgentTool
-from plotarmor.schema import AgentResult, AgentVersion, ErrorInfo, ExitStatus, PriceTable, Scenario, Subject
+from plotarmor.schema import AgentResult, AgentVersion, ErrorInfo, ExitStatus, PriceTable, Scenario, Subject, sha256_of
 
 Grade = Callable[[Scenario, Sequence[Mapping[str, Any]]], Any]
 RUN_SCHEMA = "plotarmor.bench-run/v1"
@@ -42,15 +43,21 @@ class Stop(Exception):
 
 @dataclass(frozen=True, slots=True)
 class AgentSpec:
-    """An agent under test. `build` makes a new one for one trial of one scenario, and gets the
-    directory of that trial's bundle for what it wants to keep, such as a model recording.
-    `how` goes into the bundle, so that a replay can build the same agent again."""
+    """An agent under test. `build` makes a new one for one trial of one scenario. It gets an empty
+    folder with a random name for what it wants to keep, such as a model recording, and the runner
+    moves that into the bundle of the trial afterwards. Nothing that a builder gets names the
+    subject, the place of the repeat or another trial, so it cannot build another agent for one of
+    them. `how` goes into the bundle, so that a replay can build the same agent again.
+
+    `recorded_in` is for a replay: the earlier run. The runner puts the recording of the same trial
+    into the folder before it calls `build`."""
 
     name: str
     title: str
-    kind: str  # scripted, model or replay
+    kind: str  # scripted, model, rehearsal or replay
     build: Callable[[Scenario, Path], AgentAdapter]
     how: Mapping[str, Any]
+    recorded_in: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +119,12 @@ def run(
             last = [record for record in records if not record["superseded"]]
             # A fault that never came up will not come up the next time either, unless it did not
             # come up because the model never answered.
-            broken = [record for record in last if record["source"] == "benchmark" and (not record["unfired_faults"] or record.get("agent_broken"))]
+            # A trial that ToolCert did not admit is not broken: it would be refused again.
+            broken = [
+                record
+                for record in last
+                if record["source"] == "benchmark" and not record.get("admission_refused") and (not record["unfired_faults"] or record.get("agent_broken"))
+            ]
             missing = [subject for subject in plan.subjects if subject.value not in {record["subject"] for record in last}]
             if not broken and not missing:
                 break
@@ -189,28 +201,35 @@ def _group(
             directory.rename(aside.with_name(f"{aside.name}.{number}"))
         directory.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="plotarmor-bench-"))
+        home = Path(tempfile.mkdtemp(prefix="plotarmor-bench-agent-"))  # the same kind for every subject
         try:
             try:
                 try:
-                    built = agent.build(scenario, directory)
+                    if agent.recorded_in is not None and (earlier := agent.recorded_in / "trials" / trial_id / RECORDING).is_file():
+                        shutil.copyfile(earlier, home / RECORDING)
+                    built = agent.build(scenario, home)
                 except Stop:
                     raise
                 except Exception as error:  # noqa: BLE001 - the trial was started, so it counts, as the benchmark's failure
                     built = _Unbuilt(agent.name, f"The agent could not be built ({type(error).__name__}): {error}")
                 done = run_one(scenario, built, subject, work, prices=plan.prices, repeat=repeat, deadline_ms=plan.deadline_ms, wrap=wrap)
+                for left in sorted(home.iterdir()):
+                    shutil.move(str(left), directory / left.name)
             except Stop as stop:
                 stopped.append(str(stop))
                 shutil.rmtree(directory, ignore_errors=True)
                 break
         finally:
             shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(home, ignore_errors=True)
         if reached := getattr(built, "stopped_run", None):
             # The agent ran out of money in the middle of this trial. What it did so far is no trial.
             stopped.append(str(reached))
             shutil.rmtree(directory, ignore_errors=True)
             break
         grades = grade(scenario, done.ledger).to_dict()
-        records.append({**_record(plan, entry, agent, done, grades, trial_id, directory, out), "agent_broken": bool(getattr(built, "broken", None))})
+        record = {**_record(plan, entry, agent, done, grades, trial_id, directory, out), "agent_broken": bool(getattr(built, "broken", None))}
+        records.append({**record, "first_request": _first_request(directory / RECORDING)})
     together = [*beside, *records]
     _check_fair(together)
     for record in together:
@@ -223,6 +242,9 @@ def _record(
 ) -> dict[str, Any]:
     grades = settle(grades, done.subject, done.unfired)
     source, reason = grades["source"], grades["reason"]
+    refused = done.plotarmor is not None and done.plotarmor["admission"] == "not_assessed"
+    if refused:
+        reason = "ToolCert admission refused before the agent ran. Check the tool tests in plotarmor.json."
     relative = directory.relative_to(out).as_posix()
     bundle.write(
         directory,
@@ -269,6 +291,7 @@ def _record(
         "elapsed_ms": None if timing is None else timing["elapsed_ms"],
         "cost_microusd": None if usage is None else usage["cost_microusd"],
         "prices": None if plan.prices is None else plan.prices.version,
+        "admission_refused": refused,
         "crashed_at": done.crashed,
         "unfired_faults": list(done.unfired),
         "valid": source != "benchmark",
@@ -278,12 +301,25 @@ def _record(
     }
 
 
+def _first_request(recording: Path) -> str | None:
+    """The hash of the first request of the trial to its model. None if no model was asked."""
+    try:
+        turns = json.loads(recording.read_text(encoding="utf-8"))["turns"]
+        return sha256_of(turns[0]["request"]) if turns else None
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
 def _check_fair(records: list[dict[str, Any]]) -> None:
     """Mark a group in which the trials differ in more than the subject. It is never compared."""
     if not records:
         return
     first = records[0]["inputs"]
     differs = sorted({name for record in records[1:] for name in first.keys() | record["inputs"].keys() if first.get(name) != record["inputs"].get(name)})
+    # What a builder made cannot be compared as code. What its agent first asked the model can: the
+    # prompt, the task and the tools, before any subject has had a chance to answer differently.
+    if len({record.get("first_request") for record in records} - {None}) > 1:
+        differs = sorted({*differs, "first_request"})
     for record in records:
         record["comparable"], record["differs"] = not differs, differs
 

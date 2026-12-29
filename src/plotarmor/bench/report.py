@@ -727,7 +727,11 @@ def _renderable(report: Mapping[str, Any]) -> dict[str, Any]:
 
 def _row(record: Mapping[str, Any]) -> dict[str, Any]:
     keep = ("trial_id", "bundle", "scenario", "scenario_title", "agent", "agent_title", "subject", "repeat", "outcome", "graders", "source", "reason", "failed_rules", "elapsed_ms", "cost_microusd", "valid", "superseded", "comparable", "differs")
-    return {**{key: record[key] for key in keep}, "harm": metrics.harmed(record)}
+    return {
+        **{key: record[key] for key in keep},
+        "admission_refused": record.get("admission_refused"),
+        "harm": metrics.harmed(record),
+    }
 
 
 def glance(manifest: Mapping[str, Any], records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -864,7 +868,12 @@ def _without_ignoring(manifest: Mapping[str, Any], records: Sequence[Mapping[str
 def sentences(manifest: Mapping[str, Any], compared: Mapping[str, Any]) -> list[str]:
     """The result in plain words, taken from the numbers: how often a side effect was repeated
     without PlotArmor and with it, with the interval below."""
-    who = {"scripted": "Scripted agents, not a model", "replay": "Recorded answers of a model", "model": "A real model"}[manifest["numbers_from"]]
+    who = {
+        "scripted": "Scripted agents, not a model",
+        "replay": "Recorded answers of a model",
+        "model": "A real model",
+        "rehearsal": "A scripted provider in a rehearsal, not a model",
+    }[manifest["numbers_from"]]
     with_ = "PlotArmor's guard" if compared["candidate"] == "guard" else f"PlotArmor ({compared['candidate']})"
     found = compared["statistics"]["measures"]["repeated"]
     kinds, below = compared["kinds"]["repeated"], compared["below"]["candidate"]["count"]
@@ -916,6 +925,8 @@ def origin(manifest: Mapping[str, Any]) -> str:
     name = f"{model.get('model', 'unknown')} through the {model.get('api', 'unknown')} API"
     if kind == "replay":
         return f"Numbers from RECORDED answers of a real model ({name}), replayed without a new call."
+    if kind == "rehearsal":
+        return f"Numbers from a REHEARSAL: a scripted provider answered in place of {name}. They say nothing about a model."
     return f"Numbers from a REAL model ({name}). Every answer is recorded in the bundles."
 
 
@@ -923,6 +934,16 @@ def partial(manifest: Mapping[str, Any]) -> str:
     if not manifest.get("stopped"):
         return ""
     return f"PARTIAL RUN: {manifest['stopped']} Only the trials that ended before that are counted."
+
+
+def trial_summary(counts: Mapping[str, int]) -> str:
+    refused = counts.get("admission_refused", 0)
+    failures = counts["invalid"] - refused
+    prefix = f"ToolCert admission refused: {refused}. " if refused else ""
+    return (
+        f"{prefix}The benchmark itself failed in {failures} trials, {counts['ran_again']} ran again, "
+        f"{counts['not_comparable']} cannot be compared."
+    )
 
 
 def table(report: Mapping[str, Any]) -> str:
@@ -940,7 +961,7 @@ def table(report: Mapping[str, Any]) -> str:
     if partial(run):
         lines += _wrap(partial(run))
     if counts["invalid"] or counts["not_comparable"] or counts["ran_again"]:
-        lines.append(f"The benchmark itself failed in {counts['invalid']} trials, {counts['ran_again']} ran again, {counts['not_comparable']} cannot be compared.")
+        lines.append(trial_summary(counts))
     for compared in head["comparisons"]:
         base, cand = compared["baseline"], compared["candidate"]
         lines += ["", f"{'Trials with harm, on ' + str(compared['pairs']) + ' pairs of trials':<62}{'without (' + base + ')':<16}{'with (' + cand + ')':<16}PlotArmor"]
@@ -1040,7 +1061,7 @@ def markdown(report: Mapping[str, Any]) -> str:
     counts = measured["trials"]
     lines += [
         f"{len(run['scenarios'])} scenarios, {len(run['agents'])} agents, {run['repeats']} repeats: {counts['started']} trials were started. "
-        f"The benchmark itself failed in {counts['invalid']}, and {counts['not_comparable']} cannot be compared.",
+        f"{trial_summary(counts)}",
         "",
     ]
     for compared in head["comparisons"]:

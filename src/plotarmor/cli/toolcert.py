@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from types import ModuleType
 from typing import Any
 
-from plotarmor.cli.sandbox_tools import NAMES, sandbox_tests
+from plotarmor.bench.sandbox_tools import NAMES, sandbox_tests
 from plotarmor.contract import Status
 from plotarmor.interfaces import Tool
 from plotarmor.runtime.armor import _tool_of

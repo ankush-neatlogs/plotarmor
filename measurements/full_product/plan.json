@@ -1,0 +1,12 @@
+{
+  "about": "What `python -m measurements.full_product run` runs. docs/full-product-benchmark-plan.md says why. Change both in one commit, before the first request of a run. At the pin, only `commit` is filled in, with all 40 characters.",
+  "commit": null,
+  "suite": "first",
+  "subjects": ["raw", "observe", "guard", "full"],
+  "deadline_s": 1800,
+  "model_timeout_s": 960,
+  "models": {
+    "deepseek-1214": {"repeats": 5, "jobs": 4, "cap_usd": 20, "limit_usd": 200, "limit_set_on": "2026-12-29", "failures_in_a_row": 8, "failures_in_all": 100, "pause_s": 2},
+    "astra": {"repeats": 5, "jobs": 4, "cap_usd": 2500, "limit_usd": 25000, "limit_set_on": "2026-12-29", "failures_in_a_row": 6, "failures_in_all": 100, "pause_s": 5}
+  }
+}

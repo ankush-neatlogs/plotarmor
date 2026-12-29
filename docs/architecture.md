@@ -405,7 +405,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `service/` | HTTP API, keys in requests, limits, logs and metrics | `create_app`, `python -m plotarmor.service` | Service |
 | `client/` | The action store and the sending of events over HTTP. Standard library only | `Client`, `HttpActionStore`, `EventSender` | SDK |
 | `cli/`, `webapp/` | Commands, and the web pages that `plotarmor show` serves | `main(argv)` | CLI |
-| `bench/` | Scenarios, runner, report. `bench/graders/` is independent | | Benchmark |
+| `bench/` | Scenarios, runner, report. `bench/sandbox_tools.py` supplies ToolCert tests to the runner and CLI. `bench/trial.py` runs Receipts after read-back for `full` only. `bench/graders/` is independent | | Benchmark |
 
 Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane).
 
