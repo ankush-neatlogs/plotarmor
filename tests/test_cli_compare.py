@@ -70,6 +70,15 @@ class CompareCliTest(unittest.TestCase):
         self.assertIn("Fault injected:", output)
         run.assert_called_once()
 
+    def test_inconclusive_returns_two(self) -> None:
+        record = self.record("inconclusive", "no_change")
+        with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("agent.run_result.json"))):
+            code, output, error = self.run_cli(
+                "compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40
+            )
+        self.assertEqual((code, error), (2, ""))
+        self.assertIn("inconclusive", output)
+
     def test_bad_commit_is_exit_two(self) -> None:
         with mock.patch("plotarmor.cli.compare.run", side_effect=compare.CompareError("commit bad does not exist")):
             code, output, error = self.run_cli("compare", "agent.py", "--base", "bad", "--head", "b" * 40)

@@ -253,6 +253,8 @@ The commands use no network and no real system. `--guard` changes the same asses
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
 
+Exit codes for `compare`: 0 when no regression is confirmed, including an improvement; 1 for a confirmed regression; and 2 when no result can be said, the input is wrong, or PlotArmor failed.
+
 Exit codes for the focused claim commands: 0 for PASS, 1 for BLOCK, and 2 when input or execution stops the assessment. They run the same built-in synthetic assessment as `plotarmor assess`, and they do not accept a customer agent, scenario or network target.
 
 Exit codes for `drift`: 0 if every check is met for every version that ran, 1 if something drifted, is not known, or the certificate cannot be used, also when a run of the project has no readable start and so could be anybody's, 2 when nothing could be compared: a file is missing or cannot be read, there is no signed certificate or no production run in the time, or the package for signatures is not installed.

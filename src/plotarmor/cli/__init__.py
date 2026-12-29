@@ -478,6 +478,8 @@ def _compare(args: argparse.Namespace) -> int:
     except (compare.CompareError, OSError, ValueError, TypeError) as exc:
         raise _InputError(f"compare: {exc}") from exc
     print(compare_result.text(record, path), flush=True)
+    if record["outcome"] in ("inconclusive", "not_assessed"):
+        return 2
     return 1 if record["outcome"] == "confirmed" and record["direction"] == "regression" else 0
 
 
