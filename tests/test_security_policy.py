@@ -420,12 +420,11 @@ class RevokedTest(unittest.TestCase):
         self.signed = self.project.sign(again, key())
         self.assertIs(self.state(), V.REVOKED)
 
-    @known_gap("SEC-016")
     def test_a_revocation_that_cannot_be_read_does_not_make_it_valid(self) -> None:
         file = self.revoke()
         self.assertIs(self.state(), V.REVOKED)
         file.write_text(file.read_text(encoding="utf-8")[:-20], encoding="utf-8")
-        must(self.state() is not V.VALID, "a damaged revocation file makes a revoked certificate valid")
+        self.assertIs(self.state(), V.REVOCATION_UNKNOWN)
 
     @known_gap("SEC-020")
     def test_an_answer_about_another_assessment_does_not_make_it_valid(self) -> None:
@@ -473,14 +472,13 @@ class ProjectTest(unittest.TestCase):
             for other in self.OTHERS:
                 self.assertIsNone(records.get(*other, s.Assessment, about.assessment_id))
 
-    @known_gap("SEC-016")
     def test_a_directory_lists_no_record_of_another_project(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             records, about = DirectoryRecords(folder), Project().assess()
             records.put(ORG, PROJECT, about)
             self.assertEqual(records.list(ORG, PROJECT, s.Assessment).records, (about,))
             for other in self.OTHERS:
-                must(not records.list(*other, s.Assessment).records, "a list holds a record of another project")
+                self.assertEqual(records.list(*other, s.Assessment).records, ())
 
 
 # --- Actions --------------------------------------------------------------------------------------------
