@@ -337,6 +337,7 @@ def _readings(work: _Work) -> dict[str, tuple[Event, EffectsRead]]:
     """The last reading of each tool, if it is later than the last call to that tool for certain. The first run
     of the work reads for all of its sub-agents."""
     out: dict[str, tuple[Event, EffectsRead]] = {}
+    own_calls = {call.call_id for _, call in work.calls}
     for events in work.runs.values():
         for event in events:
             if not isinstance(event.body, EffectsRead):
@@ -353,8 +354,11 @@ def _readings(work: _Work) -> dict[str, tuple[Event, EffectsRead]]:
                     if relation is True:
                         out[tool] = (event, event.body)
                     elif relation is None:
-                        work.unknown_tools.add(tool)
-                        del out[tool]
+                        if any(effect.call_id in own_calls for effect in event.body.effects):
+                            out[tool] = (event, event.body)
+                        else:
+                            work.unknown_tools.add(tool)
+                            del out[tool]
     for event, call in work.calls:
         reading = out.get(call.tool)
         if reading is None:
@@ -363,6 +367,8 @@ def _readings(work: _Work) -> dict[str, tuple[Event, EffectsRead]]:
         if relation is True:
             continue
         if relation is None:
+            if any(effect.call_id == call.call_id for effect in reading[1].effects):
+                continue
             work.unknown_tools.add(call.tool)
         del out[call.tool]
     return out
