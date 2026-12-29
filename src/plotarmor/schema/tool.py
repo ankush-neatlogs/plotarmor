@@ -109,9 +109,10 @@ class ToolDef(Record):
     """Set by the owner before the run.
 
     `identity_fields` are the arguments that say which thing the write acts on, such as the order.
-    `content_fields` are the arguments that must not change in a repeat, such as the amount. All
-    other arguments, such as a note or a key that the agent made up, are ignored when PlotArmor
-    decides whether two calls are the same write. All are top-level arguments.
+    `content_fields` are the arguments that must not change in a repeat, such as the amount. `worded_by_agent`
+    names string arguments whose words the agent may choose when a request is matched. All other arguments,
+    such as a note or a key that the agent made up, are ignored when PlotArmor decides whether two calls are
+    the same write. All are top-level arguments.
 
     `timeout_ms` is the longest time that a call can still be working. The Shield relies on it.
     """
@@ -125,6 +126,7 @@ class ToolDef(Record):
     permissions: tuple[str, ...] = ()
     identity_fields: tuple[str, ...] = ()
     content_fields: tuple[str, ...] = ()
+    worded_by_agent: tuple[str, ...] = added(())
     idempotency: Idempotency = Idempotency.UNKNOWN
     key_argument: str | None = None
     effect_id_field: str | None = None  # the field of the result that holds the id of the new record
@@ -158,6 +160,20 @@ class ToolDef(Record):
         for name in (*named, *filter(None, [self.key_argument])):
             if name not in properties:
                 raise ContractError("input_schema.properties", f"does not define {name!r}")
+        for name in self.worded_by_agent:
+            if name not in properties:
+                raise ContractError("worded_by_agent", f"does not define {name!r}")
+            if name in self.identity_fields:
+                raise ContractError(
+                    "worded_by_agent", f"cannot name identity field {name!r}; use a non-identity field"
+                )
+            schema = properties[name]
+            if not isinstance(schema, dict) or schema.get("type") != "string":
+                raise ContractError(
+                    "worded_by_agent", f"field {name!r} must have a string schema; use a string field"
+                )
+        if len(set(self.worded_by_agent)) != len(self.worded_by_agent):
+            raise ContractError("worded_by_agent", "a field may appear once")
         if (self.key_argument is not None) != (self.idempotency is Idempotency.KEY):
             raise ContractError("key_argument", "is needed for idempotency 'key', and only then")
         if self.key_argument in named:

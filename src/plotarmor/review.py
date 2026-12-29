@@ -117,10 +117,12 @@ def review(
     max_cost_usd: float | None = None,
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
+    worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
 ) -> Report:
     """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
-        events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices
+        events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
+        worded_by_agent=worded_by_agent,
     )
     run, result = checked.run, checked.result
     context = _Context(run, events, tools, find_gaps(events), can_read_claims)
@@ -140,6 +142,7 @@ def judge(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
+    worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
 ) -> tuple[MessageCheck, dict[str, ToolDef], bool]:
     """The referee's result for a run with the sentences of its owner, the tools of the run, and whether
     any rule can read a claim about them."""
@@ -154,6 +157,7 @@ def judge(
         max_cost_per_success_microusd=None if max_cost_usd is None else microusd(max_cost_usd),
         prices=price_tables(prices, tool_cost_usd, tools),
         title=title,
+        worded_by_agent=worded_by_agent,
     )
     checked = check_message(
         run, events, rules, read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading

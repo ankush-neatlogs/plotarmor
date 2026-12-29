@@ -33,7 +33,7 @@ The records of the active product are in `plotarmor.schema`. [architecture.md](a
 
 | Field | Meaning |
 |---|---|
-| `policy` | Set by the agent's owner before the run: identity fields for each write tool, the claim types that must be proven, and the cost limit |
+| `policy` | Set by the agent's owner before the run: identity fields for each write tool, the worded fields whose text may vary, the claim types that must be proven, and the cost limit |
 | `tools` | The contract of each tool. `not_applicable` maps a tool check to the reason it cannot apply |
 | `requests` | What was asked for, from a source outside the agent. `count` is how many writes one record asks for |
 | `calls` | What the agent did, in order. `retry_of` and `fallback_for` name an earlier call |
@@ -85,7 +85,9 @@ An **identity** is the tool plus the values of its `policy.identity_fields`, rea
 
 1. `effects` is null: `not_assessed`.
 2. An effect's tool has no declared identity fields, or the effect lacks one of them: `not_assessed` for that action.
-3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The request must name every identity field. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
+3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The tool owner may name a top-level string field in `worded_by_agent`; when the request holds that field, its text may differ, but both texts must be recorded. A worded field cannot be an identity field. The request must name every identity field. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. Exact words match before worded fields are allowed to vary. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
+
+`worded_by_agent` changes only this referee matching. It is not part of `ExternalAction`, so the Shield treats repeats and conflicting writes exactly as before. A stored run from before the tool definition named these fields can supply them at check time with `armor.check(run, worded_by_agent={...})` or `to_run(..., worded_by_agent={...})`.
 4. Each action then takes a status:
 
 | Effects that share the identity | Status |

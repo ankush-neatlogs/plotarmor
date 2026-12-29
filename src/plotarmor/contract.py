@@ -174,6 +174,7 @@ class Policy:
     identity_fields: dict[str, Annotated[tuple[Name, ...], AtLeast(1), MaxItems(MAX_RECORDS)]]
     declared_claim_types: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)]
     max_cost_per_success_microusd: int | None
+    worded_by_agent: dict[str, tuple[Name, ...]] | None = added(None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -640,6 +641,7 @@ def _parse_policy(value: Any, where: str) -> Policy:
         _map(d["identity_fields"], f"{where}.identity_fields", names),
         _list(d["declared_claim_types"], f"{where}.declared_claim_types", _name),
         _opt(_int, d["max_cost_per_success_microusd"], f"{where}.max_cost_per_success_microusd"),
+        _opt(lambda item, at: _map(item, at, names), d["worded_by_agent"], f"{where}.worded_by_agent"),
     )
 
 

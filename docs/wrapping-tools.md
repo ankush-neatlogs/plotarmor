@@ -52,6 +52,7 @@ def find_refunds(identity):
     side_effect="irreversible",      # or read, write, destructive
     identity_fields="order_id",      # which thing it acts on. Several: ("order_id", "line")
     content_fields="amount",         # what must stay the same in a repeat
+    worded_by_agent="note",          # string fields whose words the agent may choose
     timeout_ms=30_000,               # the longest time that a call can still be working
     effect_id_field="refund_id",     # where the result names the new record
     read_back=find_refunds,          # lists the records in the target system itself
@@ -96,6 +97,8 @@ Every record needs an id of its own. If a target system uses an id again, for ex
 
 `ToolDef` in [tool.py](../src/plotarmor/schema/tool.py) explains every field. For tools from elsewhere: `armor.wrap(tools, {"search": {"side_effect": "read"}})`.
 
+`worded_by_agent` names top-level input fields with a string schema whose words the agent may choose. It cannot name an identity field, and a field that is not named stays exact. It changes request matching only; the Shield and `ExternalAction` still use the same identity fields.
+
 ## Observe and guard
 
 | | Observe (default) | Guard |
@@ -135,6 +138,7 @@ It prints `met`. `print(report)` shows the verdict, the reasons in plain words a
 | What was asked for, from a source outside the agent | `armor.run(requests=[...])` | Nobody can tell if a write was wanted: BLOCK |
 | The last message of the agent | `run.final(text)`, or `run.final(await agent())`. Something that is still to be awaited is refused with a `TypeError`: the agent has not run | Its claims are not proven: BLOCK |
 | How the agent words what a tool did | `armor.check(run, says={...})`. Sentences about refunds, charges, emails and tickets of the sandbox tools [are known](receipts.md) | The same |
+| Which input text the agent may choose | `worded_by_agent=("body",)` in `armor.tool(...)` | A named string field may differ from the request; an unnamed field stays exact |
 | What it cost, and your limit | `run.usage("model", cost_usd=0.002)`, `armor.check(run, tool_cost_usd=0, max_cost_usd=0.05)` | Not known: WARN |
 
 A sentence in `says` must state plainly that the thing was done. One with "not", "will", "tried" or the like is refused, but only in English: in another language you have to take care yourself. It fits only as a whole, so "I almost refunded 50 for order-1." is not read as a refund. Whatever is left over is not proven.

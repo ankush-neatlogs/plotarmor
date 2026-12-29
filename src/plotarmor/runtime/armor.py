@@ -334,6 +334,7 @@ class Armor:
         max_cost_usd: float | None = None,
         tool_cost_usd: float | Mapping[str, float] | None = None,
         prices: PriceTable | Iterable[PriceTable] | None = None,
+        worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     ) -> Report:
         """The verdict on a run that has ended, with its reasons and what to do. Print it.
 
@@ -384,6 +385,7 @@ class Armor:
             max_cost_usd=max_cost_usd,
             tool_cost_usd=tool_cost_usd,
             prices=prices,
+            worded_by_agent=worded_by_agent,
         )
 
     def assessment(
