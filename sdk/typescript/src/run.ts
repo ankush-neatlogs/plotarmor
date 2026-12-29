@@ -304,9 +304,13 @@ export function newId(kind: string): string {
   return `${kind}-${kind === "run" ? text : text.slice(0, 16)}`;
 }
 
-/** Rounded up, so that a cost never looks smaller than it is. 15 digits hide what a float adds. */
+/** Rounded up, so that a cost never looks smaller than it is. Exact, as with Decimal in Python. */
 export function microusd(dollars: number): number {
-  return Math.ceil(Number((dollars * 1_000_000).toPrecision(15)));
+  const [digits = "", exponent] = dollars.toExponential().split("e");
+  const [whole = "", part = ""] = digits.split(".");
+  const shift = Number(exponent) - part.length + 6;
+  const [amount, scale] = [BigInt(whole + part), 10n ** BigInt(Math.abs(shift))];
+  return Number(shift >= 0 ? amount * scale : (amount + scale - 1n) / scale);
 }
 
 export function outcomeOf(error: unknown): [RunEnded["outcome"], string] {

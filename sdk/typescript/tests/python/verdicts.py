@@ -9,6 +9,7 @@ import sys
 from plotarmor.cli.records import DirectoryEvents
 from plotarmor.contract import ContractError
 from plotarmor.runtime import Armor
+from plotarmor.schema import ToolCall
 
 
 def main() -> None:
@@ -16,9 +17,9 @@ def main() -> None:
     out = []
     for run_id in json.load(sys.stdin):
         try:
-            report = armor.check(
-                run_id, says={"create_refund": "I refunded {amount} for {order_id}."}, max_cost_usd=1, tool_cost_usd=0
-            )
+            tools = {e.body.tool for e in armor.read(run_id) if isinstance(e.body, ToolCall)}
+            says = {"create_refund": "I refunded {amount} for {order_id}."} if "create_refund" in tools else None
+            report = armor.check(run_id, says=says, max_cost_usd=1, tool_cost_usd=0)
         except (LookupError, ContractError):
             out.append(None)
             continue

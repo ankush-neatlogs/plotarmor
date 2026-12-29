@@ -133,7 +133,7 @@ class Parts {
       keep(this.copy(item, `${where}.`, depth + 1));
     } catch (error) {
       // Of something without an end nothing is kept, except that it does not cost the other arguments.
-      if ((error instanceof TooDeep && depth > 0) || !NOT_BLANK.test(where)) throw error;
+      if ((error instanceof TooDeep && (depth > 0 || leave)) || !NOT_BLANK.test(where)) throw error;
       this.redacted.length = redacted; // the whole part is gone, so its own gaps say nothing more
       this.lost.length = lost;
       this.lost.push(where);
