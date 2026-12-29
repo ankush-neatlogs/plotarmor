@@ -222,6 +222,25 @@ class NothingRunsTest(OwnAgentCase):
                     self.assertIn(f"calls {tried} while it is being read", said)
                     self.assertIn("none of your wrapped tools has run", said)
 
+    def test_a_toolcert_test_in_the_file(self) -> None:
+        """It calls the function itself, and `state` and `read_back` too, and not the wrapper."""
+        test = """
+from plotarmor.toolcert import certify
+def looked():
+    LOG.write_text("state was asked")
+    return {"notes": [{"id": n["note_id"], **n} for n in notes]}
+def test():
+    return certify(armor.tools["add_note"], environment="test", examples=[{"who": "ana"}], state=looked)
+"""
+        for yes in (True, False):
+            with self.subTest(yes=yes):
+                said = self.refused(self.small(body=test, declare=f"test_system={yes}") + "test()\n", "Put the lines that start")
+                self.assertIn("calls add_note while it is being read", said)
+        start = 'if __name__ == "__main__":\n    test()\n'
+        code, report, said = self.assess(self.small(body=test, declare="test_system=True, fresh=notes.clear, state=looked") + start)
+        self.assertEqual((code, bool(report["areas"])), (1, True), said)
+        self.assertGreater(self.calls(), 0, "after the yes ToolCert does its work")
+
     def test_a_thread_that_waits_until_the_file_was_read(self) -> None:
         """After a refusal the tools stay closed."""
         late = """

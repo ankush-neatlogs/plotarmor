@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from plotarmor.interfaces import Tool
+from plotarmor.runtime.assessment import must_be_allowed
 from plotarmor.toolcert.checks import assess
 from plotarmor.toolcert.discovery import Discovered, from_mcp
 from plotarmor.toolcert.plan import Plan, make_plan
@@ -47,6 +48,7 @@ def certify(
                 f'{tool.definition.name}: say where this runs: environment="sandbox" or "test"'
             )
         test = ToolTest(tool=tool, **settings)
+    must_be_allowed(None, test.tool.definition.name)  # it calls the function without its wrapper
     plan = make_plan(test)
     if announce is not None:
         announce(plan.text())
