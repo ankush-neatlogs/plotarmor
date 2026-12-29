@@ -1,0 +1,39 @@
+[
+  {
+    "ts": 1700000000000,
+    "type": "tool_call",
+    "id": "k1",
+    "tool": "refund",
+    "tool_version": "v2",
+    "args": {"order": "o10"},
+    "idem": "ik-1",
+    "model_call": "m1"
+  },
+  {
+    "ts": 1700000000000,
+    "type": "model_usage",
+    "model": "gpt-custom",
+    "in_tokens": 7,
+    "out_tokens": 2,
+    "chosen": ["m1"]
+  },
+  {
+    "ts": 1700000000300,
+    "type": "tool_result",
+    "id": "k1",
+    "result": {"ok": true},
+    "ms": 300
+  },
+  {
+    "ts": 1700000000400,
+    "type": "message",
+    "role": "assistant",
+    "message": "All done",
+    "final": true
+  },
+  {
+    "ts": 1700000000400,
+    "type": "requests",
+    "reqs": [{"id": "req-c", "source": "ops", "tool": "refund", "fields": {"order": "o10"}, "count": 1}]
+  }
+]
