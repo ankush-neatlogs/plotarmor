@@ -18,8 +18,8 @@
     },
     "second-google": {
       "about": "The same product as at second-later, the same git tree of all of src/plotarmor and not only of the Shield. Only the way to a model straight from Google is new, in measurements/. Asked for by the user on 29 December 2026, 22:46 IST, for the model that did best on our own benchmark.",
-      "commit": null,
-      "shield_tree": null,
+      "commit": "4e9fc82f0eb569a548c60a2235f8938a16e80317",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
     },
     "second-acid": {
