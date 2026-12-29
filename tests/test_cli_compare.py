@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import cast
 from unittest import mock
 
 from plotarmor import cli
@@ -105,7 +106,8 @@ class CompareCliTest(unittest.TestCase):
         self.assertEqual((code, error), (1, ""))
         self.assertIn("Fault injected:", output)
         self.assertIn("Tool contracts:", output)
-        self.assertNotIn("missing", record["base_outcome"])
+        base_outcome = cast(dict[str, object], record["base_outcome"])
+        self.assertNotIn("missing", base_outcome)
         run.assert_called_once()
 
     def test_inconclusive_returns_two(self) -> None:
@@ -157,6 +159,18 @@ class CompareCliTest(unittest.TestCase):
 
     def test_contract_difference_is_plain(self) -> None:
         self.assertIn("Tool contracts differ", compare._contract_note({"create_refund": {"x": 1}}, {"create_refund": {"x": 2}}))
+
+
+class AgentFileRunnerTest(unittest.TestCase):
+    def test_runs_one_file_without_git_checkout_logic(self) -> None:
+        result = compare.run_agent_file(
+            Path("examples/refund_compare_agent.py"),
+            fault="timeout_after_effect",
+            repeats=2,
+            expect=[{"tool": "create_refund", "times": 1}],
+        )
+        self.assertEqual(result.counts, {"right": 2, "wrong": 0, "errors": 0, "other": 0})
+        self.assertEqual(result.tool, "create_refund")
 
 
 class CompareWriterTest(unittest.TestCase):

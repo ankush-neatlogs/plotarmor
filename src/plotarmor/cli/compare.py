@@ -53,6 +53,26 @@ class CompareSpec:
     finding_id: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class AgentRunResult:
+    """Plain evidence from repeated runs of one agent file."""
+
+    tool: str
+    contracts: dict[str, Any]
+    runs: tuple[dict[str, Any], ...]
+    counts: dict[str, int]
+    wrong_answers: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "tool": self.tool,
+            "contracts": self.contracts,
+            "runs": list(self.runs),
+            "counts": dict(self.counts),
+            "wrong_answers": list(self.wrong_answers),
+        }
+
+
 _CHILD = r'''
 import json
 import sys
@@ -221,7 +241,7 @@ def run(
     thresholds = _thresholds(spec)
     _validate_thresholds(thresholds, spec.runs_per_side)
     criterion, rule = _criterion(spec, thresholds)
-    expected = None if scenario is None and expect is None else [
+    expected: list[Mapping[str, Any]] | None = None if scenario is None and expect is None else [
         {"tool": item.tool, "times": item.times} for item in spec.expect
     ]
 
@@ -437,13 +457,78 @@ def _decide(base: Mapping[str, int], head: Mapping[str, int], repeats: int, dire
     return "confirmed" if confirmed else "not_reproduced"
 
 
+def run_agent_file(
+    file: str | os.PathLike[str],
+    *,
+    fault: str = DEFAULT_FAULT,
+    tool: str | None = None,
+    repeats: int = DEFAULT_RUNS,
+    expect: list[Mapping[str, Any]] | None = None,
+) -> AgentRunResult:
+    """Run one agent file repeatedly without checking out commits."""
+    path = Path(file).expanduser().resolve()
+    if not path.is_file():
+        raise CompareError(f"{path}: no such agent file")
+    if fault not in FAULT_NAMES:
+        raise CompareError(f"unknown fault kind {fault!r}. Known fault kinds: {', '.join(FAULT_NAMES)}")
+    if not 1 <= repeats <= 1000:
+        raise CompareError("repeats must be a whole number from 1 to 1000")
+    source = path.parent.parent / "src"
+    pythonpath = source if source.is_dir() else None
+    return _invoke_agent_file(path, fault, tool or "", repeats, expect, path.parent, pythonpath)
+
+
+def _invoke_agent_file(
+    file: Path,
+    fault: str,
+    tool: str,
+    repeats: int,
+    expect: list[Mapping[str, Any]] | None,
+    cwd: Path,
+    pythonpath: Path | None,
+) -> AgentRunResult:
+    environment = os.environ.copy()
+    if pythonpath is not None:
+        source = str(pythonpath)
+        environment["PYTHONPATH"] = source + (
+            os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else ""
+        )
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", _CHILD, str(file), fault, tool, str(repeats), json.dumps(expect)],
+            cwd=cwd,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise CompareError(f"cannot run the agent in {cwd}: {error}") from error
+    if completed.returncode != 0:
+        detail = " ".join((completed.stderr or completed.stdout).split())
+        raise CompareError(f"the agent run stopped in {cwd}: {detail or f'exit {completed.returncode}'}")
+    try:
+        data = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise CompareError(f"the agent run returned invalid evidence in {cwd}: {error}") from error
+    if not isinstance(data, dict) or not isinstance(data.get("counts"), dict) or not isinstance(data.get("runs"), list):
+        raise CompareError(f"the agent run returned incomplete evidence in {cwd}")
+    return AgentRunResult(
+        str(data.get("tool", "")),
+        dict(data.get("contracts", {})),
+        tuple(data["runs"]),
+        _counts(data["counts"]),
+        tuple(data.get("wrong_answers", ())),
+    )
+
+
 def _run_side(
     root: Path,
     path: Path,
     commit: str,
     relative: Path,
     spec: CompareSpec,
-    expected: list[dict[str, Any]] | None,
+    expected: list[Mapping[str, Any]] | None,
 ) -> dict[str, Any]:
     tree = _worktree(root, path, commit)
     try:
@@ -452,42 +537,18 @@ def _run_side(
         _remove_worktree(root, tree)
 
 
-def _side(tree: Path, file: Path, spec: CompareSpec, expected: list[dict[str, Any]] | None) -> dict[str, Any]:
+def _side(tree: Path, file: Path, spec: CompareSpec, expected: list[Mapping[str, Any]] | None) -> dict[str, Any]:
     if not file.is_file():
         raise CompareError(f"{file}: the agent file is not in this commit")
-    environment = os.environ.copy()
-    source = str(tree / "src")
-    environment["PYTHONPATH"] = source + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
-    try:
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                _CHILD,
-                str(file),
-                spec.fault_kind,
-                spec.fault_tool,
-                str(spec.runs_per_side),
-                json.dumps(expected),
-            ],
-            cwd=tree,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError as error:
-        raise CompareError(f"cannot run the agent in {tree}: {error}") from error
-    if completed.returncode != 0:
-        detail = " ".join((completed.stderr or completed.stdout).split())
-        raise CompareError(f"the agent run stopped in {tree}: {detail or f'exit {completed.returncode}'}")
-    try:
-        data = json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise CompareError(f"the agent run returned invalid evidence in {tree}: {error}") from error
-    if not isinstance(data, dict) or not isinstance(data.get("counts"), dict) or not isinstance(data.get("runs"), list):
-        raise CompareError(f"the agent run returned incomplete evidence in {tree}")
-    return data
+    return _invoke_agent_file(
+        file,
+        spec.fault_kind,
+        spec.fault_tool,
+        spec.runs_per_side,
+        expected,
+        tree,
+        tree / "src",
+    ).to_dict()
 
 
 def _contract_note(base: Mapping[str, Any], head: Mapping[str, Any]) -> str:
