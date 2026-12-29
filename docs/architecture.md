@@ -9,9 +9,13 @@ PlotArmor sits between an agent and its tools. It records what happens as events
 | Wrapping tools, recording, observe and guard mode, on one machine | Works. [wrapping-tools.md](wrapping-tools.md), [shield.md](shield.md) |
 | Faults, ToolCert, ChaosBench, Stability, Receipts, Economics | Works. [faults.md](faults.md), [toolcert.md](toolcert.md), [chaosbench.md](chaosbench.md), [receipts.md](receipts.md), [economics.md](economics.md) |
 | `plotarmor assess`: all of these in one verdict, with a signed certificate and web pages | Works, for tasks in the fake systems. [assess.md](assess.md) |
-| Assessing a production window: sampling, drift, `assess_production` | Python functions only. No command and no schedule runs them. [certificates.md](certificates.md) |
+| `plotarmor verify` and `plotarmor drift`: a certificate, and production runs held against it | Works, for a directory and an event file on this machine. [certificates.md](certificates.md) |
+| Assessing a production window with `assess_production`, and sampling runs for receipts | Python functions only. No command and no schedule runs them |
 | Adapters for LangGraph, OpenAI Agents and Anthropic. Import of traces and logs | Works. [frameworks.md](frameworks.md), [importing.md](importing.md) |
-| The service with its API, Postgres, accounts and tenants on a server, claims shared between machines, the TypeScript SDK | **Planned.** Sections 7, 8 and 10 describe the design, and mark what is not there |
+| A proxy in front of an MCP server | Works, over stdio. Not over HTTP. [mcp.md](mcp.md) |
+| The service: one memory of writes and one store of runs for many machines, in Postgres, with a key for each project | Works, with a part of the API and without a worker. [service.md](service.md), [storage.md](storage.md) |
+| Logs, trace spans and metrics of the service | Works. [observability.md](observability.md) |
+| Assessments and certificates in the service, a worker for retention and schedules, erasure, a login for people | **Planned.** Sections 8 and 10 mark it |
 
 "Planned" in this document means that there is no code for it on `main`.
 
@@ -124,12 +128,14 @@ flowchart LR
   results --> records[(Records)]
   assess --> records
   records --> show["plotarmor show"] --> ui[Web UI]
-  records -. planned .-> api[Service API] -. planned .-> ui
+  events -- EventSender --> api[Service API]
+  claims -. "or HttpActionStore" .-> api
+  api --> postgres[(Postgres)]
   neatlogs[Neatlogs] -. connector, planned .-> events
   records -. connector, planned .-> neatlogs
 ```
 
-Every arrow carries `org_id` and `project_id`. Dotted lines are planned.
+Every arrow carries `org_id` and `project_id`. The two connectors are planned. The claims of an agent are in a file on its machine, or at the service.
 
 **Who owns the record of a run (ARCH-002).** The event list of a run is the only source. The `RunLog` of that run is its only writer. Everything else, including the referee's `Run`, passports and assessments, is computed from events and can be computed again. Runs form a graph through `parent_run_id` and `delegation` events.
 
@@ -142,11 +148,11 @@ Every arrow carries `org_id` and `project_id`. Dotted lines are planned.
 | Mode | Observe or guard | Observe by default. Guard is opt-in and a human approves it |
 | Requests and expected results | From the scenario | From the owner's ticket or queue, if they pass them on |
 | Result | `Assessment` of the version, then a certificate or baseline | `Assessment` of the version in one window, against the certificate |
-| Started by | The command line or CI. The API is planned | The agent's own process. Your own program calls `assess_production`. A schedule is planned |
+| Started by | The command line or CI | The agent's own process. `plotarmor drift`, or your own program that calls `assess_production`. A schedule is planned |
 
 **Build:** the owner declares tools, limits, faults and repeats -> ToolCert calls each tool through the recorder -> the agent runs N times, with and without faults -> the referee checks each run -> receipts, stability and economics are computed -> `Assessment` -> PASS is signed as a certificate, WARN as a baseline, BLOCK is only a report.
 
-**Production:** a run starts and opens a passport -> each call goes through the chain -> the run ends, effects are read back and the passport becomes final -> the sampling rule picks runs for receipts -> at the end of the window, drift, economics and the other claims give an `Assessment`. A run that never ends is closed after 24 hours without events, with outcome `failed` and what is missing named. Today your own program takes the steps after the end of a run, with the functions of `passport/`, `receipts/`, `drift/` and `certificate/`. No worker does it by itself.
+**Production:** a run starts and opens a passport -> each call goes through the chain -> the run ends, effects are read back and the passport becomes final -> the sampling rule picks runs for receipts -> at the end of the window, drift, economics and the other claims give an `Assessment`. A run that never ends is closed after 24 hours without events, with outcome `failed` and what is missing named. At the service, the passport becomes final when somebody asks for the run after its end. The later steps are taken by `plotarmor drift` or your own program, with the functions of `passport/`, `receipts/`, `drift/` and `certificate/`. No worker does it by itself.
 
 ## 3. The way to a tool
 
@@ -291,7 +297,7 @@ The 2 seconds are for the time from the claim to the start of the write. If the 
 
 ### How long it is remembered
 
-**Today nothing is deleted:** `SqliteActionStore` keeps every slot and every stored result for as long as its file exists. The limits below are the design, and are planned.
+**Today nothing is deleted,** neither from the file of `SqliteActionStore` nor at the service. The limits below are the design, and are planned.
 
 | What | Kept | Afterwards |
 |---|---|---|
@@ -322,7 +328,7 @@ In observe mode no failure of PlotArmor reaches the agent. A refusal is a `Write
 
 ## 5. Modules and lanes
 
-The rows marked "planned" have no code yet. One lane owns each directory. [tests/test_module_map.py](../tests/test_module_map.py) says what each may import, and fails when that is broken. All may import `contract`, `schema` and `interfaces`, except `reference` and `stats`, which stand alone.
+One lane owns each directory. [tests/test_module_map.py](../tests/test_module_map.py) says what each may import, and fails when that is broken. All may import `contract`, `schema` and `interfaces`, except `reference` and `stats`, which stand alone.
 
 | Directory in `src/plotarmor/` | Purpose | Public functions | Lane |
 |---|---|---|---|
@@ -342,14 +348,14 @@ The rows marked "planned" have no code yet. One lane owns each directory. [tests
 | `economics/` | Prices, cost groups, cost per success | `summarize` | Economics |
 | `passport/` | Opens and finalizes passports | `open_passport(started)`, `finalize(events, run_id)` | Production |
 | `drift/`, `certificate/` | Drift. Assessment, signing, expiry, revocation | `compare`, `assess_build`, `assess_production`, `sign`, `verify` | Certificate |
-| `adapters/`, `ingest/` | Agent frameworks. Traces and logs from elsewhere | one module for each framework, `ingest.read` | Adapters |
-| `storage/`, planned | Postgres stores and migrations | implements the store protocols | Storage |
-| `service/`, planned | HTTP API, auth, scheduled work | `create_app` | Service |
-| `client/`, planned | Stores and calls over HTTP, for the Python SDK | `HttpActionStore`, `Client` | SDK |
+| `adapters/`, `ingest/` | Agent frameworks, and the MCP proxy. Traces and logs from elsewhere | one module for each framework, `python -m plotarmor.adapters.mcp`, `ingest.read` | Adapters |
+| `storage/` | Postgres stores, keys and migrations | `PostgresActionStore`, `PostgresEventStore`, `PostgresRecordStore`, `migrate` | Storage |
+| `service/` | HTTP API, keys in requests, limits, logs and metrics | `create_app`, `python -m plotarmor.service` | Service |
+| `client/` | The action store and the sending of events over HTTP. Standard library only | `Client`, `HttpActionStore`, `EventSender` | SDK |
 | `cli/`, `webapp/` | Commands, and the web pages that `plotarmor show` serves | `main(argv)` | CLI |
 | `bench/` | Scenarios, runner, report. `bench/graders/` is independent | | Benchmark |
 
-Outside: `web/` (UI lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `.github/` (Operations lane). Planned: `sdk/typescript/` (SDK lane) and `docs/operations/` (Operations lane).
+Outside: `web/` (UI lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane).
 
 ### Turning events into the referee's `Run`
 
@@ -396,13 +402,15 @@ The `Finding` of the referee is about one run. A `Check` is the same thing for e
 | A verdict that does not follow from its claims | `Assessment` refuses it |
 | No baseline, or one that expired, was revoked or has a bad signature | `drift` is `not_assessed`, so the production result is BLOCK |
 | The judge fails, is too slow or passes its budget | The whole message is unclassified text, so its claims stay unproven |
-| No scope, or a record of another tenant (service, planned) | 404, the same as for a record that does not exist |
+| A request to the service without a good key | 401. A key without the scope for the address, or a write that names another project, gets 403 |
+| A record of another tenant | 404, the same as for a record that does not exist |
 
 PlotArmor fails closed in what it **concludes**, and open in what it **does to an agent**, except for a guarded write with `on_shield_failure: refuse`.
 
 ## 7. Scope, identity and delegation
 
-- **Tenant (ARCH-007).** Every record and every store method carries `org_id` and `project_id`. In the planned service, both come from the API key and never from the request body. Every unique key in Postgres starts with both, and row-level security backs up the queries.
+- **Tenant (ARCH-007).** Every record and every store method carries `org_id` and `project_id`. In the service, both come from the API key and never from the request body. Every unique key in Postgres starts with both, and row-level security backs up the queries: the service connects as a role that cannot pass it, and refuses to start as a superuser. [storage.md](storage.md#tenants-sec-002-sec-011) has the details.
+- **Who may do what.** A key of the service belongs to one project and has scopes. `ingest` is for agents: claim and finish writes, send events. `read` is for people and pages, and never shows the stored result of a write. `settle` is for one person: it says what became of a write in doubt, and nothing else. So an agent cannot settle its own doubt, and the name in a settlement is the label of the key. On one machine, whoever can write to the claims file can settle.
 - **Agent version.** The owner names it. `AgentVersion` also has the model and the hashes of the prompt and configuration, so a change that kept its version is seen as drift.
 - **Delegation (ARCH-008).** A sub-agent has its own run, with `parent_run_id`, `root_run_id` and the parent's `task_id`, `requests` and mode. The parent records `delegation`. The same write by parent and child is therefore one action. A child that is named but has no events makes the parent's record incomplete.
 - **One writer.** A run is recorded by one process. Another process is another run with a parent.
@@ -410,10 +418,10 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 ## 8. Evidence, retention and redaction
 
 - An `EvidenceRef` names a stored record, a path in it and the hash of the value there, with exact offsets for a quote.
-- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `password`, `token` and `authorization`. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored result of an action is redacted too, but only by `ToolDef.redact`, not by names such as `token`: name every field there that must not be stored. A replay needs the whole result, so a repeat of such a write is refused as done instead of answered (section 4). The planned API never serves the stored result.
-- Payloads over 256 KiB are not stored in the event, only their hash. The planned service may keep them in object storage under that hash.
+- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `password`, `token` and `authorization`. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored result of an action is redacted too, but only by `ToolDef.redact`, not by names such as `token`: name every field there that must not be stored. A replay needs the whole result, so a repeat of such a write is refused as done instead of answered (section 4). The service gives the stored result only to a key with `ingest`, for the agent that repeats the write.
+- Payloads over 256 KiB are not stored in the event, only their hash. Object storage for them is planned.
 
-**Planned:** the limits and the erasure in this table. Today the files are yours, and nothing in them is deleted for you.
+**Planned:** the limits and the erasure in this table. Today nothing is deleted for you, neither in your files nor at the service.
 
 | Data | Kept by default | Erasure |
 |---|---|---|
@@ -435,39 +443,44 @@ assessment WARN -> baseline (signed, "Not certified")  \-> revoked
 
 ## 10. Service, storage and deployment
 
-**Today** everything runs on one machine. Events and claims are in SQLite, `plotarmor assess` keeps its records as files in one directory, and `plotarmor show DIR` serves that directory to the web pages on `127.0.0.1`. **The service is planned**, and this is its design.
+**One machine needs no service.** Events and claims are in SQLite, `plotarmor assess` keeps its records as files in one directory, and `plotarmor show DIR` serves that directory to the web pages on `127.0.0.1`.
 
-One container image runs in two roles: `api` and `worker`. Postgres is the only state, and object storage is optional. Agents talk to the API only.
+**The service is for several machines.** It is one process in front of Postgres 16, which holds all of its state. [service.md](service.md) starts it with Docker Compose and connects an agent. Agents talk to the API only. A second role, `worker`, is planned.
 
 | Where | Events | Action claims | Records |
 |---|---|---|---|
-| Local and CI (today) | SQLite | SQLite | Files |
-| Production, one host | SQLite. Sending them in batches is planned | SQLite on that host | Service, planned |
-| Production, several hosts (planned) | The same | `HttpActionStore`: the service, with one row lock per action | Service |
+| Local and CI | SQLite | SQLite | Files |
+| Production, one host | SQLite | SQLite on that host | Files, or the service |
+| Production, several hosts | SQLite first, and `EventSender` sends them in batches in the background | `HttpActionStore`: the service, with one lock for each thing that is acted on | Passports, results and receipts at the service |
 
-Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash of the process. Claims are in a file with a rollback journal and `synchronous=EXTRA`: slower, but they survive a loss of power, and a copy of the one file is complete. In the design, events are sent at least once and stored once, by run and `seq`.
+Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash of the process. Claims are in a file with a rollback journal and `synchronous=EXTRA`: slower, but they survive a loss of power, and a copy of the one file is complete. Events are sent at least once and stored once, by run and `seq`. If the service is down, they stay in the file.
 
-**API** (planned), under `/v1`, JSON, cursor pages of at most 200. `plotarmor show` already answers the addresses that the web pages need: it lists and opens assessments and certificates, lists passports, action receipts and drift reports, gives the events, passport, result and receipts of a run, and verifies a certificate. It has no keys, because it serves this machine only. A key has scopes: `ingest`, `read`, `settle`, `assess`, `admin`. Only `settle` can end a write in the name of a person.
+**API**, under `/v1`, JSON, cursor pages of at most 200. A key has scopes: `ingest`, `read`, `settle`, `assess`, `admin`. Only `settle` can end a write in the name of a person. Nothing uses `assess` and `admin` yet.
 
-| Resource | Methods |
-|---|---|
-| `/runs/{id}/events` | POST a batch, GET |
-| `/runs/{id}/passport`, `/passports` | GET, list |
-| `/runs/{id}/result`, `/runs/{id}/receipts` | GET the `RunResult` and the claim receipts |
-| `/actions:claim`, `/actions:retry`, `/actions:finish` | POST, one for each method of `ActionStore` |
-| `/action-receipts` | GET, list |
-| `/tools`, `/price-tables`, `/scenarios` | PUT, GET, list |
-| `/toolcert-runs`, `/chaos-runs`, `/stability-runs`, `/receipt-runs` | POST events that a client has recorded, GET the checks. The service never runs a customer's agent or tools |
-| `/assessments`, `/certificates` | POST, GET, list |
-| `/certificates/{id}:verify`, `/certificates/{id}:revoke` | POST |
-| `/drift-reports`, `/economics` | GET, list |
-| `/runs/{id}` | DELETE: erasure |
+| Resource | Methods | At the service | In `plotarmor show` |
+|---|---|---|---|
+| `/runs/{id}/events` | POST a batch, GET | Yes | GET |
+| `/runs/{id}/passport`, `/passports` | GET, list | Yes | Yes |
+| `/runs/{id}/result`, `/runs/{id}/receipts` | GET the `RunResult` and the claim receipts | Yes. It judges a run without the owner's prices and claim types, so never PASS | Yes |
+| `/actions:claim`, `:retry`, `:finish`, `:find` | POST, one for each method of `ActionStore` | Yes | No |
+| `/action-receipts` | GET, list | Yes | Yes |
+| `/key` | GET what the key may do | Yes | No |
+| `/assessments`, `/certificates` | GET, list. POST is planned | Planned | Yes |
+| `/certificates/{id}:verify` | POST | Planned | Yes |
+| `/drift-reports` | GET, list | Planned | Yes |
+| `/certificates/{id}:revoke`, `/economics`, `/tools`, `/price-tables`, `/scenarios` | | Planned | No |
+| `/toolcert-runs`, `/chaos-runs`, `/stability-runs`, `/receipt-runs` | POST events that a client has recorded, GET the checks. The service never runs a customer's agent or tools | Planned | No |
+| `/runs/{id}` | DELETE: erasure | Planned | No |
 
-**CLI:** `check`, `samples`, `demo` (two refunds against one), `bench`, `toolcert`, `settle`, `assess`, `show` and `serve`. Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when it could not be decided or the input is wrong. `plotarmor COMMAND --help` has the options.
+`plotarmor show` has no keys, because it serves this machine only. The service does not host the web pages.
+
+**What the service tells about itself.** One JSON line for each request, and, if you name a collector of OpenTelemetry, trace spans and metrics. None of them hold what a client sent: a run is named by a part of the hash of its id. [observability.md](observability.md) has the fields.
+
+**CLI:** `check`, `samples`, `demo` (two refunds against one), `bench`, `toolcert`, `settle`, `assess`, `chaosbench`, `stability`, `receipts`, `verify`, `drift`, `show` and `serve`. Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when it could not be decided or the input is wrong. `plotarmor COMMAND --help` has the options.
 
 ### Overhead budgets (ARCH-011)
 
-**A guarded write does not meet its budget today.** On the laptop of [overhead.md](overhead.md#against-the-budget) it adds 34 to 58 ms, because each claim waits for the disk. The other local budgets are met.
+**A guarded write does not meet its budget today.** On the laptop of [overhead.md](overhead.md#against-the-budget) it adds 34 to 58 ms, because each claim waits for the disk. The other local budgets are met. With the service on the same machine a guarded write took 10 to 21 ms at p95, within its budget. Over a real network it was not measured.
 
 | What | Budget at p95 |
 |---|---|
@@ -475,7 +488,7 @@ Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash o
 | A guarded write, local store, without the tool's read-back | 10 ms |
 | The same with the service in the same region | 40 ms |
 | Memory for each open run | 1 MB, plus payloads that are not sent yet |
-| Unsent events (planned) | 10,000 or 64 MB. Beyond that they are counted as lost, and the agent goes on |
+| Unsent events | No limit yet: they stay in the local file. A limit of 10,000 or 64 MB is planned |
 
 ## 11. Threat model (SEC-001)
 
@@ -483,11 +496,12 @@ Events are in SQLite in WAL mode with `synchronous=NORMAL` and survive a crash o
 |---|---|
 | A tool result or message tells PlotArmor what to conclude | Text is data. Rules decide, and the judge sees no tool records and has no tools |
 | The agent makes up keys, amounts or requests | Identity comes from the owner's fields, requests from outside the agent |
-| One tenant reads or blocks another | Today: scope in every key and query of the stores. Planned with the service: scope from the API key, row-level security, 404, and the tests SEC-011 and SEC-012 |
+| One tenant reads or blocks another | Scope from the API key, scope in every key and query, row-level security, 404. [A test](../tests/test_service_isolation.py) takes each level away and shows that the other one holds |
+| An agent says that a person has settled its write | Only a key with the scope `settle` can, and it can do nothing else |
 | Someone forges or changes a certificate or evidence | Signatures, and hashes in every reference. Whoever controls the agent's process can still record false events: a certificate proves what was recorded |
-| Secrets or personal data in payloads | Redaction before storage, no payloads in logs. Planned: short retention and erasure |
+| Secrets or personal data in payloads | Redaction before storage, and no payloads, keys or run ids in the logs of the service. Planned: short retention and erasure |
 | Faults reach production | `Chain` refuses them, and nothing in a production context can carry a plan |
-| The Shield is used to stop good work | Every refusal is recorded. Planned: claims need the `ingest` scope of that project |
+| The Shield is used to stop good work | At the service, claims need the `ingest` scope of that project. Every refusal is recorded |
 | A dependency is compromised | None in the core. Extras are pinned with hashes |
 
 Out of scope: an attacker who already runs code in the agent's process.
@@ -502,10 +516,10 @@ Out of scope: an attacker who already runs code in the agent's process.
 | New work needs a new `task_id`, not a time limit | A time limit would either block a real second refund or allow a late duplicate |
 | Python dataclasses are the source of truth, and JSON Schema is generated | No extra dependency in the core, and one place to change (REPO-004) |
 | FastAPI, psycopg 3 and plain SQL migrations | Small and well known. The records validate the input, so there are no second models |
-| React with TypeScript, Vite and TanStack Router and Query | The same tools as the main Neatlogs app. The build is static files that the service hosts |
+| React with TypeScript, Vite and TanStack Router and Query | The same tools as the main Neatlogs app. The build is static files, which `plotarmor show` serves. The service does not host them yet |
 | `cryptography` for Ed25519 | The standard library has no signatures. It is an extra, and the browser can verify too |
-| No ClickHouse (DATA-002) | Reads are by run, or by project and window, and windows are summed up when they close. At about 20 KB for each run, a million runs are 20 GB, which monthly Postgres partitions carry. Look again if PERF-009 misses its limits |
-| No Redis (INFRA-006) | Claims need a durable transaction, and the queue is a Postgres table with `SKIP LOCKED` |
+| No ClickHouse (DATA-002) | Reads are by run, or by project and window, and windows are summed up when they close. At about 20 KB for each run, a million runs are 20 GB, which one Postgres table carries, and later monthly partitions. Look again if PERF-009 misses its limits |
+| No Redis (INFRA-006) | Claims need a durable transaction. The queue of the planned worker is a Postgres table with `SKIP LOCKED` |
 | Own service, not a part of Neatlogs (ARCH-012) | PlotArmor must work alone. Neatlogs already has trace storage, sandbox runs, repeats, release gates and pricing. Ours stay small and mean the same: a gate without evidence is incomplete, repeats belong to one case, and an unknown price stays unknown |
 
 ### What the Neatlogs connector needs
@@ -519,7 +533,7 @@ Read access to one project, chosen by its key. For each trace: a stable id that 
 | Location and boundaries | One repository, one Python package, with `web/` beside it, and later `sdk/typescript/`. No code is shared with other Neatlogs repositories |
 | Versions of contracts | Each record has `name/vN`. Within a version only optional fields and new enum values may be added. An added field is left out while unused, so older hashes stay valid. Hashes and signatures use RFC 8785, and [schemas/README.md](../schemas/README.md) lists what only Python checks. Anything else is `vN+1`, and both are read for 12 months. Readers refuse unknown keys, so upgrade the service before the clients. [contract.md](contract.md) has the rules for `Finding` and `RunResult` |
 | Fixtures | `tests/contracts/` for records, `scenarios/` for the benchmark, `examples/` for users. Synthetic only |
-| Dependencies | None in the core. Extras today: `sign`, `langgraph`, `openai-agents` and `anthropic`. The lane that adds one owns its upgrades. Lock files are committed |
+| Dependencies | None in the core. Extras: `sign`, `service`, `langgraph`, `openai-agents` and `anthropic`. The lane that adds one owns its upgrades. Lock files are committed |
 | Runtimes | Python 3.11 to 3.14, Node 22 and 24, Postgres 16 and later |
 | License and visibility | Private, no license granted. Only the user can change that |
 | Code ownership | The lane table above. One person owns the repository today, so a CODEOWNERS file would add nothing yet |

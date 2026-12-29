@@ -2,11 +2,11 @@
 
 A refund is made, but its answer gets lost. The agent tries again. The Shield answers the second try with the first refund, and the customer gets one.
 
-It stores a claim before each write. After a timeout it looks in the target system before anything is written again. Fixed rules decide, and no model takes part. The Shield is the guard mode of [`Armor`](wrapping-tools.md#observe-and-guard). [Architecture, section 4](architecture.md#4-the-shield-idem-001-002-009-010) has the exact rules.
+It stores a claim before each write. After a timeout it looks in the target system before anything is written again. Fixed rules decide, and no model takes part. The Shield is the guard mode of [`Armor`](wrapping-tools.md#observe-and-guard), and of the [proxy for MCP servers](mcp.md). [Architecture, section 4](architecture.md#4-the-shield-idem-001-002-009-010) has the exact rules.
 
 ## What it promises, and what not
 
-**It promises:** for a write tool that is declared as below, the agent makes no more writes than the requests of the run ask for, and one if nothing says how many. This holds after a lost answer, a crash and a restart, and for several processes that use the same claims file. If nobody can tell whether a write happened, it is not repeated, and a person decides.
+**It promises:** for a write tool that is declared as below, the agent makes no more writes than the requests of the run ask for, and one if nothing says how many. This holds after a lost answer, a crash and a restart, and for several processes that use the same claims file, or the same [service](service.md). If nobody can tell whether a write happened, it is not repeated, and a person decides.
 
 **It does not promise:**
 
@@ -14,7 +14,7 @@ It stores a claim before each write. After a timeout it looks in the target syst
 - Anything in observe mode, which only records.
 - Anything for a tool without `identity_fields`, or for a call outside a run. Such a write goes through and is recorded as `unprotected`.
 - Anything about writes that do not go through PlotArmor. If a proxy below it delivers one call twice, the Shield can report the second effect and not undo it.
-- Protection between two machines. The claims are in one SQLite file on one machine.
+- Protection between two machines that each have a claims file of their own. For that, let them share the claims at the [service](service.md#connect-an-agent).
 - Protection if `timeout_ms` is too short. A write that is still running can then be taken for lost, and be made twice.
 
 ## Prerequisites
@@ -93,7 +93,7 @@ Run it a second time. The first two calls are answered at once, and the last lin
 
 `task_id` names the piece of work, such as the ticket. Use the same one when the work is started again. With another `task_id`, or without one, the same refund counts as new work and is made.
 
-## Protect your own tool
+## What you need
 
 Answer these questions for each write tool, where you wrap it:
 
@@ -108,6 +108,11 @@ Answer these questions for each write tool, where you wrap it:
 | `redact` | Which result fields must never be stored? | They are stored. With them, a repeat is refused as done instead of answered |
 
 `read_back` must read the target system itself, with the same access as the write, and raise if it cannot. After a lost answer, an empty list means "it did not happen", and the refund is then made. With access to other tenants' data, their refund could be taken for this one.
+
+**Which records to return.** For the Shield every returned record is a write that happened.
+
+- A write that is still going on, such as a refund with the status `processing`, must be in the list. If you leave it out, the Shield takes it for lost and makes a second one.
+- A write that failed, so that nothing was done, must not be in it. If you return it, the agent's next try is answered with the failed record, and the refund is never made. The Shield does not look at a `status`.
 
 A tool that only sets a state, such as a status or the content of a file, needs none of this. Declare `idempotency: natural`, and every call goes through. Do not declare it for a tool that adds something or sends something.
 
@@ -149,9 +154,9 @@ With `actions` set, a call to a write tool leaves a `shield_decision` in the eve
 | `not_needed` | The tool declares `idempotency: natural`. The call went through | Nothing, if the declaration is true. [ToolCert](toolcert.md) tests it |
 | `unprotected` | The write has no full identity, or was made outside a run. The call went through | Declare `identity_fields` and `timeout_ms`, and call the tool inside `armor.run(...)` |
 | `refuse_conflict` | The task has already used this action with other content | Decide which content is right. If both are wanted, put both in the requests of the run |
-| `refuse_uncertain` | An earlier call may have written, and nothing can tell. Every repeat is refused | Look in the target system, and [settle the write](#settling-a-write-in-doubt). Declare `read_back`, so that it does not happen again |
+| `refuse_uncertain` | An earlier call may have written, and nothing can tell, or its answer was [about something else](#an-answer-about-something-else). Every repeat is refused | Look in the target system, and [settle the write](#settling-a-write-in-doubt). Declare `read_back`, so that it does not happen again |
 | `refuse_done` | It was done, but the result is not stored, for example because of `redact` | Nothing. The text says what was done |
-| `shield_failed` | PlotArmor could not use its claims file. The write was refused, or let through if the tool has `on_shield_failure: allow` | [Repair the file](#when-the-store-fails), then start the task again. Check by hand the writes that were let through |
+| `shield_failed` | PlotArmor could not use its claims file, or not reach the service. The write was refused, or let through if the tool has `on_shield_failure: allow` | [Repair the file](#when-the-store-fails), then start the task again. Check by hand the writes that were let through |
 
 In observe mode the decisions are the same, with `enforced: false`: every call went through. This needs `actions=...`, and shows what guard mode would have done.
 
@@ -227,11 +232,13 @@ They print:
 - **`--did-not-happen`:** the next call with this write makes it. Say it only when you are sure: if the write is there after all, the customer gets two.
 - If you have made the write by hand, say `--happened` with the id of your record.
 
-The name, the reason and the time stay with the write in the claims file. The command exits with 0 when it is done, and with 2 when nothing was changed. From Python: `settle(store, org_id, project_id, action_key, slot, happened=..., person=..., reason=...)`.
+The name, the reason and the time stay with the write in the claims file. The command exits with 0 when it is done, and with 2 when nothing was changed. **With the service**, the claims are not in a file, and the command does not reach them. A person with a key that has the scope `settle` uses the function below. [service.md](service.md#what-it-does-not-do-yet) shows how.
+
+From Python: `settle(store, org_id, project_id, action_key, slot, happened=..., person=..., reason=...)`.
 
 ## When the store fails
 
-The log `plotarmor.shield` and the exception `ActionStoreError` say what happened.
+This is about the claims file. For the service, see [how long the agent waits](service.md#how-long-the-agent-waits). The log `plotarmor.shield` and the exception `ActionStoreError` say what happened.
 
 | Message | What to do |
 |---|---|
