@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 from measurements import ledgers, plans
-from measurements.ledgers import requests
 from measurements.tau2 import declarations, declarations_2, tasks
 from measurements.tau2.guard import sha256_of
 from plotarmor.stats import Comparison, Measurement, gate, paired_difference
@@ -86,8 +85,11 @@ def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
     if chosen.pinned:
         lines.append(f"plan: {chosen.pinned.title}. PlotArmor {chosen.guard_commit} started both sides")
         lines.append(f"both sides were started from the plan file {file_sha256}")
-        ledgers = folders[0].resolve().parents[1] / "ledgers"
-        lines += [f"{name}: {requests([ledgers / f'{name}.jsonl'])}" for name in chosen.pinned.own["caps_usd"]]
+        ledger_dir = folders[0].resolve().parents[1] / "ledgers"
+        for name in chosen.pinned.own["caps_usd"]:
+            ledger = ledger_dir / f"{name}.jsonl"
+            error = ledgers.reconciliation_error([ledger])
+            lines.append(f"{name}: {ledgers.requests_report([ledger], error)}")
     if chosen.agent == ASTRA:
         lines.append(f"The agent got no seed; seed {chosen.seed} fixes only the customer and the pairing")
     broken = [f"{run['key']} in {run['folder']}" for run in (*raw, *guarded) if run["ended"] in BROKEN]
@@ -213,11 +215,6 @@ def _pairs(
         records.extend(_records(after, domain, right["simulations"]))
     if plan is None or domains != plan.domains.keys():
         raise ValueError("missing planned domain")
-    if plan.pinned:
-        ledger_dir = folders[0].resolve().parents[1] / "ledgers"
-        for name in plan.pinned.own["caps_usd"]:
-            ledger = ledger_dir / f"{name}.jsonl"
-            ledgers.require_reconciled(ledger)
     return raw, guarded, records, plan, plans.check_start(plan.pinned, *starts) if plan.pinned else None
 
 

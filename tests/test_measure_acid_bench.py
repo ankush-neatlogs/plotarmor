@@ -641,8 +641,10 @@ class GradeTest(unittest.TestCase):
                 with self.subTest(name):
                     reconciled_ledger(ledger)
                     break_evidence()
-                    with self.assertRaisesRegex(SystemExit, "NOT COMPARED"):
-                        report(runs, ["astra"])
+                    said = report(runs, ["astra"])
+                    self.assertIn("156 pairs of runs of 52 scenarios", said)
+                    self.assertIn("Requests: not assessed: usage reconciliation failed", said)
+                    self.assertIn("cost not assessed: usage reconciliation failed", said)
 
     def test_an_open_plan_is_refused_and_a_pinned_one_needs_one_full_commit_everywhere(self) -> None:
         commit = "5" * 40

@@ -74,6 +74,23 @@ def require_reconciled(ledger: Path, usage: Path | None = None) -> dict[str, Any
     return result
 
 
+def reconciliation_error(paths: Iterable[Path]) -> str | None:
+    """Return the first billing evidence error without blocking a comparison."""
+    for path in paths:
+        try:
+            require_reconciled(path)
+        except LedgerEvidenceError as error:
+            return str(error)
+    return None
+
+
+def requests_report(paths: Iterable[Path], error: str | None = None) -> str:
+    """Report request counts, or mark them not assessed when billing evidence is incomplete."""
+    if error:
+        return f"requests: not assessed: {error}; raw counts: {requests(paths)}"
+    return requests(paths)
+
+
 def requests(paths: Iterable[Path], usage_paths: Iterable[Path] | None = None) -> str:
     """For a report: how many requests there were after optional evidence validation."""
     paths = list(paths)

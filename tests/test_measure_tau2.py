@@ -543,8 +543,9 @@ class ReportTest(unittest.TestCase):
                         reconciled_ledger(ledger)
                         break_evidence()
                         said = report.compare(folders)
-                        self.assertTrue(said.startswith("NOT COMPARED"), said)
-                        self.assertNotIn("points", said)
+                        self.assertIn("356 conversations of 89 tasks", said)
+                        self.assertIn("requests: not assessed: usage reconciliation failed", said)
+                        self.assertNotIn("NOT COMPARED", said)
 
     def test_the_task_is_the_unit_and_a_loss_is_shown_with_its_interval(self) -> None:
         with tempfile.TemporaryDirectory() as name:

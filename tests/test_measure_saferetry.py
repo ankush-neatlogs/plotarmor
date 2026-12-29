@@ -24,7 +24,6 @@ from typing import Any
 from unittest import mock
 
 from measurements import checkout, plans
-from measurements.ledgers import LedgerEvidenceError
 from measurements.saferetry import declarations, guard, recorded
 from measurements.saferetry import report as saferetry_report
 from measurements.saferetry import run as runner
@@ -395,7 +394,9 @@ class ReportTest(unittest.TestCase):
                 "model": "gpt-6.3-astra",
                 "part": key[0],
                 "task": key[1],
+                "base": "A1",
                 "variant": key[2],
+                "verif": "U",
                 "condition": key[3],
                 "rep": key[4],
                 "label": "SUCCESS",
@@ -436,12 +437,13 @@ class ReportTest(unittest.TestCase):
                         saferetry_report, "_check"
                     ), mock.patch.object(
                         saferetry_report.ledgers,
-                        "require_reconciled",
-                        side_effect=LedgerEvidenceError(f"usage reconciliation failed: {code}"),
+                        "reconciliation_error",
+                        return_value=f"usage reconciliation failed: {code}",
                     ):
                         said = saferetry_report.compare(raw, guard)
-                    self.assertTrue(said.startswith("NOT COMPARED"), said)
-                    self.assertNotIn("points", said)
+                    self.assertIn("all core tasks: 1 pairs of 1 tasks", said)
+                    self.assertIn("requests: not assessed: usage reconciliation failed", said)
+                    self.assertNotIn("NOT COMPARED", said)
 
 
 if __name__ == "__main__":

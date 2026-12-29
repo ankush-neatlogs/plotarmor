@@ -13,7 +13,6 @@ from measurements import checkout, ledgers, plans
 from measurements.acid_bench.agents import HABITS
 from measurements.acid_bench.attempts import again, completed
 from measurements.acid_bench.grade import labels
-from measurements.ledgers import requests
 from measurements.plans import Plan
 from plotarmor.stats import Comparison, Measurement, paired_difference
 
@@ -203,11 +202,7 @@ def _one(folder: Path, name: str) -> str:
     seen: set[str] = set()
     plan, file_sha256 = _plan(folder)
     ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
-    try:
-        if plan:
-            ledgers.require_reconciled(ledger)
-    except ValueError as error:
-        raise SystemExit(f"NOT COMPARED: {error}") from error
+    billing_error = ledgers.reconciliation_error([ledger]) if plan else None
     plain = read(folder / "plain", seen, plan)
     lines = [f"## {name}", ""]
     guards = sorted(folder.glob("guard-*"))
@@ -227,21 +222,26 @@ def _one(folder: Path, name: str) -> str:
             cells = [f"{sum(m(plain[k]) for k in some)} → {sum(m(guard[k]) for k in some)}" for m in MEASURES.values()]
             lines.append(f"| {title} | {len(some)} | {' | '.join(cells)} |")
         lines += ["", *(_change(title, measure, pairs, plain, guard) for title, measure in list(MEASURES.items())[:5])]
-        lines += ["", _what_guard_did([guard[key] for key in pairs]), "", _cost(pairs, plain, guard)]
+        lines += [
+            "",
+            _what_guard_did([guard[key] for key in pairs]),
+            "",
+            _cost(pairs, plain, guard, billing_error=billing_error),
+        ]
         if plan:
-            lines += _how_it_ran(folder, arm.name, plan, file_sha256)
+            lines += _how_it_ran(folder, arm.name, plan, file_sha256, billing_error)
         better, worse = _moved(pairs, plain, guard)
         lines += ["", f"No required-state mismatch flag only with PlotArmor: {better}. Only without: {worse}."]
     return "\n".join(lines)
 
 
-def _how_it_ran(folder: Path, guard: str, plan: Plan, file_sha256: str | None) -> list[str]:
+def _how_it_ran(folder: Path, guard: str, plan: Plan, file_sha256: str | None, billing_error: str | None = None) -> list[str]:
     """The report on the first run says only what was known then: it was published in these very words."""
     lines = []
     if not plan.first:
         lines.append(f"Plan: {plan.title}. PlotArmor {plan.commits[0]} ran on both sides and in every repeat.")
         lines.append(f"All of them were started from the plan file {file_sha256}.")
-        lines.append(f"{requests([folder.with_name(f'{folder.name}.ledger.jsonl')])}.".capitalize())
+        lines.append(f"{ledgers.requests_report([folder.with_name(f'{folder.name}.ledger.jsonl')], billing_error)}.".capitalize())
     if not plans.gets_seed(plan) and (not plan.first or plan.model == "astra"):
         lines.append("The agent got no seed.")
     counts = []
@@ -273,13 +273,18 @@ def _what_guard_did(rows: Sequence[Row]) -> str:
     return f"Decisions of PlotArmor: {did}. It made {reads} reads of its own, and {hit} of them met a planned fault."
 
 
-def _cost(pairs: Sequence[tuple[str, int]], *arms: Mapping[Any, Row]) -> str:
+def _cost(pairs: Sequence[tuple[str, int]], *arms: Mapping[Any, Row], billing_error: str | None = None) -> str:
     def mean(name: str) -> str:
         return " → ".join(f"{sum(arm[key][name] for key in pairs) / max(len(pairs), 1):,.3g}" for arm in arms)
 
+    amount = (
+        f"cost not assessed: {billing_error}"
+        if billing_error
+        else f"${mean('cost_usd')} as the provider says"
+    )
     return (
         f"For one run: {mean('model_calls')} model calls, {mean('input_tokens')} input and {mean('output_tokens')} "
-        f"output tokens, ${mean('cost_usd')} as the provider says."
+        f"output tokens, {amount}."
     )
 
 
