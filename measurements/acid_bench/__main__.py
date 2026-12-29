@@ -132,8 +132,10 @@ def _relay(args: argparse.Namespace, spec: Mapping[str, Any], root: Path) -> Ite
     if not key or args.cap_usd is None or price_in is None or price_out is None:
         raise SystemExit("A model needs a key in OPENAI_API_KEY, --cap-usd, and its prices in models.json or --prices.")
     try:
+        ledger_path = args.ledger or args.bench / "runs" / f"{args.model}.ledger.jsonl"
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
         ledger = Ledger(
-            args.ledger or args.bench / "runs" / f"{args.model}.ledger.jsonl",
+            ledger_path,
             args.cap_usd,
             price_in,
             price_out,
