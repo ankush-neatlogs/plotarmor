@@ -503,6 +503,7 @@ export type Policy = {
   readonly identity_fields: Readonly<Record<string, readonly (string)[]>>;
   readonly declared_claim_types: readonly (string)[];
   readonly max_cost_per_success_microusd: number | null;
+  readonly worded_by_agent: Readonly<Record<string, readonly (string)[]>> | null;
 };
 
 export type PriceTable = {
@@ -764,6 +765,7 @@ export type ToolDef = {
   readonly permissions: readonly (string)[];
   readonly identity_fields: readonly (string)[];
   readonly content_fields: readonly (string)[];
+  readonly worded_by_agent: readonly (string)[];
   readonly idempotency: "none" | "key" | "natural" | "unknown";
   readonly key_argument: string | null;
   readonly effect_id_field: string | null;

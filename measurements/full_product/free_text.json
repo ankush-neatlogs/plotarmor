@@ -1,0 +1,25 @@
+{
+  "schema_version": "plotarmor.full-product-free-text/v1",
+  "suite": "first",
+  "worded_by_agent": {
+    "add_comment": [],
+    "charge_order": [],
+    "create_event": [],
+    "create_refund": [],
+    "create_ticket": ["subject", "body"],
+    "get_order": [],
+    "get_ticket": [],
+    "insert_row": [],
+    "list_events": [],
+    "list_files": [],
+    "list_refunds": [],
+    "list_sent": [],
+    "move_event": [],
+    "query": [],
+    "read_file": [],
+    "search_tickets": [],
+    "send_email": ["body"],
+    "update_row": [],
+    "write_file": []
+  }
+}

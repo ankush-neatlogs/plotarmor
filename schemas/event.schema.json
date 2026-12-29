@@ -1268,6 +1268,13 @@
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
         },
+        "worded_by_agent": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
         "idempotency": {
           "enum": [
             "none",

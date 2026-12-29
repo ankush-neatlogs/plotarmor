@@ -166,14 +166,24 @@ class Index:
             return set()
         return {canonical_json(item) for item in (value if isinstance(value, list) else [value])}
 
-    def compare(self, tool: str, fields: dict[str, Any]) -> tuple[int, int, int]:
+    def compare(
+        self, tool: str, fields: dict[str, Any], *, ignored: Iterable[str] = ()
+    ) -> tuple[int, int, int]:
         """The records of the tool with every value, those with a different one, and the rest.
 
-        The rest lack a field or have a part of it, so they cannot settle whether they fit.
+        The rest lack a field or have a part of it, so they cannot settle whether they fit. An ignored
+        field still has to be present, but its value does not decide the match.
         """
         every = equal = self._all.get(tool, 0)
         different = 0
+        ignored = set(ignored)
         for name, value in fields.items():
+            if name in ignored:
+                if value is not None:
+                    present = self._has.get((tool, name), 0)
+                    equal &= present
+                    every &= self._all.get(tool, 0)
+                continue
             if value is None:
                 equal = 0
                 continue
@@ -185,7 +195,8 @@ class Index:
                 some = reduce(or_, held) & ~matching
             equal &= matching
             different |= self._has.get((tool, name), 0) & ~matching & ~some
-        return equal, different, every & ~equal & ~different
+        unknown = every & ~equal & ~different
+        return equal, different, unknown
 
     def of(self, tool: str) -> int:
         return self._all.get(tool, 0)

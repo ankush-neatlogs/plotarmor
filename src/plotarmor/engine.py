@@ -52,8 +52,9 @@ def check_run(run: Run) -> RunResult:
     readback, conflicts = _check_readback(facts)
     claims, receipts = check_claims(facts, conflicts)
     outcome = check_outcome(facts, matching)
-    recovery = _check_recovery(facts, matching, outcome)
-    cost, economics = _check_cost(facts, matching, outcome)
+    action_outcome = _action_outcome(run, matching, outcome)
+    recovery = _check_recovery(facts, matching, action_outcome)
+    cost, economics = _check_cost(facts, matching, action_outcome)
     findings += [duplicates, readback, claims, recovery, outcome, cost]
     findings = _order_findings(run, findings)
     findings = [
@@ -81,6 +82,18 @@ def check_run(run: Run) -> RunResult:
     return checked
 
 
+def _action_outcome(run: Run, matching: Matching, outcome: Finding) -> Finding:
+    """Treat agent-chosen words as open text for checks that judge the action itself."""
+    if (
+        outcome.status is not Status.NOT_ASSESSED
+        or not matching.worded_different
+        or run.requests is None
+        or run.effects is None
+        or any(effect.id not in matching.covered for effect in run.effects)
+        or any(len(matching.supported[request.id]) != request.count for request in run.requests)
+    ):
+        return outcome
+    return replace(outcome, status=Status.MET, required=True, missing=())
 def _order_findings(run: Run, findings: list[Finding]) -> list[Finding]:
     """Unknown cross-run order makes every dependent check inconclusive."""
     if not run.order_unknown:

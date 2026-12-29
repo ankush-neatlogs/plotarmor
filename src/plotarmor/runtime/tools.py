@@ -64,6 +64,7 @@ class Declared(TypedDict, total=False):
     permissions: tuple[str, ...] | str
     identity_fields: tuple[str, ...] | str
     content_fields: tuple[str, ...] | str
+    worded_by_agent: tuple[str, ...] | str
     idempotency: Idempotency | Literal["none", "key", "natural", "unknown"]
     key_argument: str | None
     effect_id_field: str | None
@@ -102,7 +103,7 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
     for mapping in ("errors", "not_applicable"):
         if mapping in given:
             given[mapping] = dict(given[mapping])
-    for names in ("identity_fields", "content_fields", "redact", "permissions"):
+    for names in ("identity_fields", "content_fields", "worded_by_agent", "redact", "permissions"):
         if isinstance(given.get(names), str):
             given[names] = (given[names],)
     if given.get("identity_fields") and given.get("timeout_ms") is None:
@@ -112,7 +113,7 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
             "longer happen"
         )
     arguments = given["input_schema"].get("properties", {}) if isinstance(given["input_schema"], dict) else {}
-    for setting in ("identity_fields", "content_fields", "key_argument"):
+    for setting in ("identity_fields", "content_fields", "worded_by_agent", "key_argument"):
         value = given.get(setting) or ()
         for field in (value,) if isinstance(value, str) else value:
             if field not in arguments:
