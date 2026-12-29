@@ -81,7 +81,13 @@ def check_message(
         return MessageCheck(
             run, result, None, JudgeRecord(JudgeState.NOT_NEEDED), (), _check(result, (), log)
         )
-    reading, asked = ask_judge(read_message(run.final_message, rules), rules, judge, budget)
+    reading, asked = ask_judge(
+        read_message(run.final_message, rules),
+        rules,
+        judge,
+        budget,
+        record_values=tuple(value for effect in run.effects or () for value in effect.fields.values()),
+    )
     if read_on is not None:
         reading = read_on(reading)
     run = with_claims(run, reading)
