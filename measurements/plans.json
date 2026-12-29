@@ -12,8 +12,8 @@
     },
     "second-later": {
       "about": "The same Shield, the same git tree of src/plotarmor/shield, at a later commit of PlotArmor: the first one that lets Claude Haiku 5.5 through and has version 2 of the SafeRetry declarations.",
-      "commit": null,
-      "shield_tree": null,
+      "commit": "173808a73047e36900b1a76a9fa0b054f715cd91",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
     }
   },
