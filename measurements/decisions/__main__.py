@@ -60,10 +60,11 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("run", type=Path)
     one.add_argument("--decisions", type=Path, required=True)
     one.add_argument("--set", choices=SETS, default=DECISION_SET_EVENING_2, dest="question_set")
+    one.add_argument("--truth", type=Path, help="what two blind readers said, from measurements.blind join")
     one.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "score":
-        found = score(args.run, args.decisions, args.question_set)
+        found = score(args.run, args.decisions, args.question_set, args.truth)
         print(json.dumps(found, indent=1, ensure_ascii=False) if args.json else table(found))
         return 0
     client = Rehearsed() if args.command == "rehearse" else GeminiDecision(max_microusd=round(args.max_usd * 1_000_000))
@@ -180,10 +181,15 @@ class Rehearsed:
 # --- Scoring ----------------------------------------------------------------------------------------------------
 
 
-def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2) -> dict[str, Any]:
+def score(
+    run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2, truth_file: Path | None = None
+) -> dict[str, Any]:
+    """`truth_file` settles only runs that the grader cannot judge. It gives a second table and changes no grade."""
+    readers = json.loads(truth_file.read_text(encoding="utf-8")) if truth_file else {}
     stored_answers, prices = answers(decisions, question_set), kinds._prices(run)
     counts: Counter[tuple[str, ...]] = Counter()
     by_kind: Counter[tuple[str, ...]] = Counter()
+    read: Counter[tuple[str, ...]] = Counter()
     wrong_pass, right_block, model_alone, not_asked = [], [], [], 0
     names = kinds.scenario_kinds()
     for row, stored in trials(run):
@@ -202,6 +208,8 @@ def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2
             for column, result in results.items():
                 verdict = result.verdict.value
                 counts[row["subject"], listed, column, truth, verdict] += 1
+                settled = readers.get("truth", {}).get(row["bundle"], truth) if truth == "not_assessed" else truth
+                read[row["subject"], listed, column, settled, verdict] += 1
                 by_kind[kind, row["subject"], listed, column, truth, verdict] += 1
                 about = {
                     "trial": row["bundle"], "list": listed, "column": column, "grader": failed_rules,
@@ -218,6 +226,8 @@ def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2
     return {
         "run": run.name, "set": question_set, "not asked": not_asked, "runs": left_out.pop(None, 0), "left out": dict(left_out),
         "counts": [[*key, number] for key, number in sorted(counts.items())],
+        "readers": {name: value for name, value in readers.items() if name != "truth"},
+        "counts with readers": [[*key, number] for key, number in sorted(read.items())] if readers else [],
         "by kind": [[*key, number] for key, number in sorted(by_kind.items())],
         "wrong runs with PASS": wrong_pass, "right runs with BLOCK": right_block, "BLOCK by the model alone": model_alone,
         "usd": sum(row["output"]["usage"].get("cost_microusd", 0) for row in stored_answers.values()) / 1_000_000,
@@ -245,13 +255,24 @@ def _why(findings: tuple[Finding, ...]) -> list[str]:
 
 
 def table(found: Mapping[str, Any]) -> str:
-    counts = {tuple(row[:-1]): row[-1] for row in found["counts"]}
     left_out = ", ".join(f"{number} {why}" for why, number in sorted(found["left out"].items())) or "none"
     lines = [
         f"{found['run']}: {found['runs']} runs in the tables. Left out: {left_out}.",
         f"Questions {found['set']}, {found['usd']:.4f} dollars, {found['not asked']} questions without an answer.", "",
-    ]
-    lines += ["| Setup | Requests | Judged by | right: PASS / WARN / BLOCK | wrong: PASS / WARN / BLOCK | the grader cannot say |", "|---|---|---|---|---|---|"]
+        *_rows(found["counts"]),
+    ]  # fmt: skip
+    if found["readers"]:
+        lines += ["", f"With two blind readers for the messages that the grader cannot judge: {json.dumps(found['readers'])}", ""]
+        lines += _rows(found["counts with readers"])
+    for name in ("wrong runs with PASS", "right runs with BLOCK", "BLOCK by the model alone"):
+        lines += ["", f"{name}: {len(found[name])}"]
+        lines += [f"- {item['trial']} [{item['list']}, {item['column']}] {'; '.join(item['why'])[:300]}" for item in found[name]]
+    return "\n".join(lines)
+
+
+def _rows(numbers: list[list[Any]]) -> list[str]:
+    counts = {tuple(row[:-1]): row[-1] for row in numbers}
+    lines = ["| Setup | Requests | Judged by | right: PASS / WARN / BLOCK | wrong: PASS / WARN / BLOCK | nobody can say |", "|---|---|---|---|---|---|"]
     for subject in SUBJECTS:
         for listed in ("owner's list", "no list"):
             for column in COLUMNS:
@@ -260,10 +281,7 @@ def table(found: Mapping[str, Any]) -> str:
                     for truth in ("right", "wrong", "not_assessed")
                 ]
                 lines.append(f"| {subject} | {listed} | {column} | {' | '.join(cells)} |")
-    for name in ("wrong runs with PASS", "right runs with BLOCK", "BLOCK by the model alone"):
-        lines += ["", f"{name}: {len(found[name])}"]
-        lines += [f"- {item['trial']} [{item['list']}, {item['column']}] {'; '.join(item['why'])[:300]}" for item in found[name]]
-    return "\n".join(lines)
+    return lines
 
 
 if __name__ == "__main__":
