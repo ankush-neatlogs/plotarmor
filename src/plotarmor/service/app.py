@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from plotarmor.contract import ContractError
 from plotarmor.interfaces import Conflict
 from plotarmor.schema import (
+    AcceptedJob,
     ActionReceipt,
     ActionRecord,
     ActionState,
@@ -33,8 +34,10 @@ from plotarmor.schema import (
     ExternalAction,
     Passport,
     Payload,
+    PayloadState,
     Record,
     Settlement,
+    UncertainReason,
 )
 from plotarmor.service import runs
 from plotarmor.storage import (
@@ -141,6 +144,13 @@ def own(who: Principal, record: Any) -> None:
             "This key is for another organization or project than the one that the record names. "
             f"Use organization {who.org_id!r} and project {who.project_id!r}.",
         )
+
+
+def _without_answers(record: ActionRecord) -> ActionRecord:
+    job = record.job
+    if job is not None:
+        job = replace(job, answer=Payload(PayloadState.REDACTED, {}, ("answer",)))
+    return replace(record, result=None, job=job)
 
 
 def page_of(limit: int, cursor: str | None) -> tuple[int, str | None]:
@@ -265,6 +275,10 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
 
     # --- Actions: one address for each method of ActionStore ---
 
+    @app.get("/v1/actions:now")
+    def now(who: Ingest) -> dict[str, int]:
+        return {"now_ms": actions.now_ms()}
+
     @app.post("/v1/actions:claim")
     def claim(body: Json, who: Ingest) -> dict[str, Any]:
         action, attempt, now_ms = read(body, {"action": ExternalAction, "attempt": Attempt, "now_ms": int})
@@ -285,7 +299,7 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
 
     @app.post("/v1/actions:finish")
     def finish(body: Json, who: IngestOrSettle) -> dict[str, Any]:
-        record, state, now_ms, settles_at_ms, effect_id, extra, result, by, settlement = read(
+        record, state, now_ms, settles_at_ms, effect_id, extra, result, by, settlement, job, doubt = read(
             body,
             {
                 "record": ActionRecord,
@@ -297,6 +311,8 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
                 "result?": Payload,
                 "confirmed_by?": ConfirmedBy,
                 "settlement?": Settlement,
+                "job?": AcceptedJob,
+                "uncertain_reason?": UncertainReason,
             },
         )
         # The key of an agent ends its own writes. It does not speak for a person, and the key of a person
@@ -321,6 +337,8 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
                 result=result,
                 confirmed_by=by,
                 settlement=settlement,
+                job=job,
+                uncertain_reason=doubt,
             )
         except ContractError:
             raise
@@ -333,7 +351,7 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         (action_key,) = read(body, {"action_key": str})
         found = actions.find(who.org_id, who.project_id, action_key)
         if "ingest" not in who.scopes:  # the stored result is for the agent that repeats the write
-            found = [replace(record, result=None) for record in found]
+            found = [_without_answers(record) for record in found]
         return {"records": [record.to_dict() for record in found]}
 
     # --- Runs ---
