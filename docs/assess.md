@@ -33,6 +33,8 @@ The limits are fixed before the first run. By default every run must do exactly 
 | BLOCK | Something failed or could not be proven. You get the report only | 1 |
 | | It could not be decided, and stderr says why | 2 |
 
+This is the answer for a whole version before its release, and it is stricter than the one for a single run: there, WARN also means that the actions are right and only words are open ([the rules](contract.md)).
+
 `.venv/bin/plotarmor show DIR` opens the page again later.
 
 With `--guard` the result is about the agent **with** PlotArmor, and says so.

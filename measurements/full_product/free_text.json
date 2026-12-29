@@ -4,7 +4,7 @@
   "worded_by_agent": {
     "add_comment": [],
     "charge_order": [],
-    "create_event": [],
+    "create_event": ["title"],
     "create_refund": [],
     "create_ticket": ["subject", "body"],
     "get_order": [],
@@ -18,7 +18,7 @@
     "query": [],
     "read_file": [],
     "search_tickets": [],
-    "send_email": ["body"],
+    "send_email": ["subject", "body"],
     "update_row": [],
     "write_file": []
   }

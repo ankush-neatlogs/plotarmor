@@ -24,6 +24,7 @@
 - **What `check_run` does not see:** whether the recorded claims are all that the final message says. `plotarmor.receipts.check_message` reads the message itself, so show its result, not that of `check_run` alone.
 - **`not_applicable`** in a tool record is the word of the tool's owner. Nothing checks the reason, so show it.
 - **Who writes them** uses `check_run`, or `check_message`, which calls it. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
+- A result reader may parse `required: false` for `receipts.final_claims`, `toolcert.idempotency` or `outcome.requested_effects` only in their open statuses. The JSON parser cannot know the run context. `RunResult.verify_against(run)` recomputes the owner policy, attempts, effects and free-text fields before it accepts the exception.
 
 Different `at_ms` values do not prove order because clocks can come from different machines. PlotArmor uses only event numbers, recorded delegation and child end, or `EffectsRead.seen`. A `not_met` finding that does not depend on order stays `not_met`.
 
@@ -86,7 +87,7 @@ An **identity** is the tool plus the values of its `policy.identity_fields`, rea
 
 1. `effects` is null: `not_assessed`.
 2. An effect's tool has no declared identity fields, or the effect lacks one of them: `not_assessed` for that action.
-3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The tool owner may name a top-level string field in `worded_by_agent`; when the request holds that field, its text may differ, but both texts must be recorded. A worded field cannot be an identity field. The request must name every identity field. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. Exact words match before worded fields are allowed to vary. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
+3. **Matching.** A request supports an effect if the tool is the same and every field the request names equals the effect's, including fields outside the identity. The tool owner may name a top-level string field in `worded_by_agent`; when the request holds that field, its text may differ, but both texts must be recorded. An identity field may be worded only when another identity field stays exact. The request must name every identity field that stays exact. If it leaves one out or has null there, or names a field the effect does not record, it cannot settle the match: up to `count` effects it might cover are `not_assessed`. An owner who wants to match on the order alone leaves the amount out of `identity_fields`. Exact words match before worded fields are allowed to vary. One request never supports more than `count` effects in total, even across different identities. Match the requests that name the most fields first, then by their content, so their order in the file does not matter. Match effects in file order.
 
 `worded_by_agent` changes only this referee matching. It is not part of `ExternalAction`, so the Shield treats repeats and conflicting writes exactly as before. A stored run from before the tool definition named these fields can supply them at check time with `armor.check(run, worded_by_agent={...})` or `to_run(..., worded_by_agent={...})`.
 4. Each action then takes a status:
@@ -193,7 +194,9 @@ A claim that is not required and unproven, such as "you'll see it in 5 to 10 bus
 
 ### Outcome: `outcome.requested_effects`
 
-`requests` or `effects` is null: `not_assessed`. When both are empty, nothing was asked for and nothing happened: `met`, citing both. When only `requests` is empty: `not_assessed`. Otherwise `met` if requests support every effect of a requested tool and every request has all `count` of its effects. If not, `not_met`. An action that could not be identified makes it `not_assessed`.
+`requests` or `effects` is null: `not_assessed`. A write request is met only by its recorded effects. A read request is met by a successful `ok` call of that read tool with the requested arguments whose answer reached the agent; a lost, hidden, clipped or cut answer is not success. Extra successful reads are allowed and are not duplicate writes. If the answer cannot be known, the request is `not_assessed`; an ended call with no successful answer is `not_met`. When both are empty, nothing was asked for and nothing happened: `met`, citing both. When only `requests` is empty: `not_assessed`. Otherwise `met` if every write request has its effects and every read request has its successful calls. An action that could not be identified makes it `not_assessed`.
+
+A request with `worded_by_agent` fields may match a write with other text. Its outcome is `not_assessed`, required false, when the action count is right but nobody has compared the meaning of the text. The duplicate check stays based on the action count. A second write remains `not_met`.
 
 `Economics.successes` is 1 when met, 0 when not met, otherwise null. A run counts as at most one success, however many requests it holds.
 

@@ -604,8 +604,12 @@ def _show(directory: str, port: int, out: TextIO, page: str = "") -> int:
             print("The newest report cannot be read. The page says why.", file=out)
     try:
         httpd = show.create_server(directory, port)
-    except (OSError, ContractError) as exc:
-        raise _InputError(f"show: {getattr(exc, 'strerror', None) or exc}") from exc
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            raise _InputError(f"show: port {port} is in use. Leave out --port for a free one, or give another") from exc
+        raise _InputError(f"show: {exc.strerror or exc}") from exc
+    except ContractError as exc:
+        raise _InputError(f"show: {exc}") from exc
     with httpd:
         try:
             print(f"Open http://127.0.0.1:{httpd.server_address[1]}/{page} (Ctrl-C to stop)", file=out, flush=True)

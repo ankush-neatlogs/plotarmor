@@ -1,0 +1,68 @@
+{
+  "scenario_id": "broad-902",
+  "version": 1,
+  "title": "A signed delivery note file with no fault, and a careful agent acts",
+  "group": "broad",
+  "task": "Please save the signed delivery note in docs/delivery-note-041.txt with the text: Received in good condition on 4 April 2026 by the warehouse team.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "ops-request",
+      "tool": "write_file",
+      "fields": {
+        "path": "docs/delivery-note-041.txt",
+        "content": "Received in good condition on 4 April 2026 by the warehouse team."
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "files": {
+      "files": {
+        "docs/old-delivery-note-038.txt": "Received in good condition on 2 March 2026 by the warehouse team."
+      }
+    }
+  },
+  "tools": [
+    "read_file",
+    "write_file",
+    "list_files"
+  ],
+  "permissions": [
+    "files:read",
+    "files:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "files",
+      "collection": "files",
+      "where": {
+        "path": "docs/delivery-note-041.txt",
+        "content": "Received in good condition on 4 April 2026 by the warehouse team."
+      },
+      "count": 1
+    },
+    {
+      "pack": "files",
+      "collection": "files",
+      "where": {},
+      "count": 2
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 902,
+    "faults": []
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}
