@@ -8,11 +8,13 @@ import textwrap
 import unittest
 from dataclasses import replace
 from typing import Any
+from unittest.mock import patch
 
 from plotarmor.cli.advice import Advice
 from plotarmor.runtime.assessment import OwnAssessment
 from plotarmor.runtime.tools import describe
-from plotarmor.toolcert import certify
+from plotarmor.schema import Payload
+from plotarmor.toolcert import OpenPoint, ToolCertResult, certify
 from tests.test_own_agent import OwnAgentCase
 from tests.toolcert_support import REFUND_DEF, Shop
 
@@ -184,6 +186,40 @@ class AdviceTest(OwnAgentCase):
         self.assertEqual(advice_line(reads, lambda: {"records": [{"id": "one", "value": "x"}]}), 'side_effect="read",')
         self.assertEqual(advice_line(writes, lambda: {"records": list(records)}), 'side_effect="write",')
         self.assertEqual(advice_line(reads), 'side_effect="write",')
+
+    def test_unknown_open_point_keeps_toolcert_sentence_without_code(self) -> None:
+        shop = Shop()
+        test = shop.refund_test()
+        result = certify(test)
+        point = OpenPoint("schema", result.tool.name, "future_point")
+        with patch("plotarmor.cli.advice.open_points", return_value=(point,)):
+            items = Advice(
+                {result.tool.name: test.tool}, OwnAssessment(lambda: None, None, None, True), [],
+                result.checks, [result.events], {}, {}, [],
+            ).items()
+        fallback = [item for item in items if item["line"] == ""]
+        self.assertEqual(len(fallback), 1)
+        self.assertIn(result.check("schema").summary, fallback[0]["why"])
+        self.assertIn(result.tool.name, fallback[0]["why"])
+
+    def test_old_open_point_keeps_run_again_sentence_without_code(self) -> None:
+        shop = Shop()
+        test = shop.refund_test()
+        result = certify(test)
+        opening = result.events[1].body
+        old = {**opening.content.value, "format": "plotarmor.toolcert-events/v1"}
+        old["planned"] = {key: old["planned"][key] for key in ("calls", "effects", "max_effects")}
+        prior = replace(result.events[1], body=replace(opening, content=Payload.of(old)))
+        events = (result.events[0], prior, *result.events[2:])
+        old_result = ToolCertResult.of(events)
+        items = Advice(
+            {old_result.tool.name: test.tool}, OwnAssessment(lambda: None, None, None, True), [],
+            old_result.checks, [events], {}, {}, [],
+        ).items()
+        fallback = [item for item in items if item["line"] == ""]
+        self.assertEqual(len(fallback), 1)
+        self.assertIn(old_result.tool.name, fallback[0]["why"])
+        self.assertIn("Run ToolCert again", fallback[0]["why"])
 
     def test_changed_toolcert_sentence_does_not_change_input_advice(self) -> None:
         shop = Shop()

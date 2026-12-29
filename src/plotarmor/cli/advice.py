@@ -53,6 +53,14 @@ def try_again(call, *needs):
         raise problem
     return again"""
 _REASONS = {"auth": "It has no login.", "pagination": "It gives no lists.", "rate_limits": "It has no limit."}
+_UNKNOWN_POINT_IDS = {"not_examined"}
+_KNOWN_POINT_IDS = {
+    "needs_all_items", "needs_answer", "needs_auth", "needs_effect", "needs_effect_count", "needs_example",
+    "needs_failure_example", "needs_hook", "needs_identity_fields", "needs_input_check", "needs_input_schema",
+    "needs_output_answer", "needs_output_schema", "needs_page_storage", "needs_pagination", "needs_pagination_example",
+    "needs_permission_policy", "needs_rate_limit", "needs_read_back", "needs_second_example", "needs_side_effect",
+    "needs_state", "needs_timeout", "needs_timeout_hook", "needs_error_declaration",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,10 +99,21 @@ class Advice:
         self._try_again()
         self._entries_of("armor.assessment", {"says": said.says, "tool_tests": said.tool_tests}, self._entries)
         self._cost()  # last: it alone never gives a BLOCK
-        return [
+        items = [
             {"line": line, "why": f"{place.replace('{}', _and(tools))}: {why}"}
             for (place, line), (tools, why) in self._found.items()
         ]
+        seen_fallbacks: set[tuple[str, str]] = set()
+        for point in self._points:
+            if point.id not in _UNKNOWN_POINT_IDS and point.id in _KNOWN_POINT_IDS:
+                continue
+            check = self._status.get((point.check, point.tool))
+            sentence = check.summary if check is not None else f"ToolCert left {point.check} open."
+            key = (point.tool, sentence)
+            if key not in seen_fallbacks:
+                items.append({"line": "", "why": f"{point.tool}: {sentence}"})
+                seen_fallbacks.add(key)
+        return items
 
     # --- Where ---------------------------------------------------------------------------------------
 
