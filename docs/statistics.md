@@ -89,6 +89,10 @@ For these two sides the difference is -13.3 points, with an interval from -24.8 
 
 `proportion(successes, trials)` is for trials that are independent: the repeats of one agent on one scenario. It gives the Wilson interval (Brown, Cai and DasGupta, *Statistical Science* 16(2), 2001). For 0 of 90 its upper end is 4.1%, a little above the 3.3% of the sentence, because it is the end of a two-sided interval.
 
+## Drift over repeats
+
+`drift` takes the path, the cost and the time of every repeat of one agent on one scenario, from the same state and with the same seed (SCN-054). A path is the list of the agent's calls in their order, each with how it ended; `plotarmor.bench.graders.path` reads it from the ledger of a trial. The result says how many different paths there were, how many of the pairs of repeats took different paths, and the most frequent path. For cost and time it gives the least, the middle and the greatest value, and their distance as a share of the middle one. It refuses fewer than 5 repeats, and it says nothing about how much drift is too much: no gate uses it, and the report does not show it yet.
+
 ## Several measures
 
 `holm_adjust` takes the p-values of every measure that was tested, by the name each has in the report. It returns the adjusted values, the method, "Holm step-down" (Holm, *Scandinavian Journal of Statistics* 6(2), 1979), and the family. A report prints all three. A refused measure has no p-value and is not in the family.
@@ -107,6 +111,7 @@ For these two sides the difference is -13.3 points, with an interval from -24.8 
 | `uneven_agents` | Not every scenario was run by the same agents | Each agent alone, with `by_agent` |
 | `no_spread` | Every scenario gives the same value, up to rounding | The value, as what was seen: the ratio itself for a ratio |
 | `not_positive` | A ratio to or from a scenario whose mean is zero | The difference |
+| `unknown_values` | The cost or the time of a repeat is unknown, for drift | The other measures of drift |
 
 `no_spread` is the one to expect. If success is 100% on both sides in every scenario, or a scripted agent costs the same with and without PlotArmor, there is nothing to make an interval from, and the gate cannot tell. The sentence gives the value.
 

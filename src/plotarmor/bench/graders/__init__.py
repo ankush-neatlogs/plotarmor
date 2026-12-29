@@ -27,11 +27,23 @@ Rule = Callable[..., Check]
 RULES: tuple[Rule, ...] = (*state.RULES, *calls.RULES, *answer.RULES, *limits.RULES)
 _ABOUT_CLAIMS = frozenset(answer.RULES)
 
-__all__ = ["RULES", "RULES_VERSION", "Check", "Cite", "Grades", "Outcome", "Source", "grade", "rule_names"]
+__all__ = ["RULES", "RULES_VERSION", "Check", "Cite", "Grades", "Outcome", "Source", "grade", "path", "rule_names"]
 
 
 def rule_names(rules: Sequence[Rule] = RULES) -> tuple[str, ...]:
     return tuple(f"{rule.__module__.rsplit('.', 1)[-1]}.{rule.__name__}" for rule in rules)
+
+
+def path(ledger: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+    """The path of one trial: every call of the agent in its order, with how it ended. Arguments are
+    left out, because a key or a new id differs where the path is the same. `plotarmor.stats.drift`
+    compares the paths of the repeats."""
+    calls = [entry for entry in ledger if isinstance(entry, Mapping) and entry.get("kind") == "agent_call"]
+    steps = []
+    for entry in sorted(calls, key=lambda entry: entry.get("number") or 0):
+        code = (entry.get("error") or {}).get("code")
+        steps.append(f"{entry.get('tool')} {entry.get('status')}" + (f" {code}" if code else ""))
+    return tuple(steps)
 
 
 def grade(scenario: Scenario, ledger: Sequence[Mapping[str, Any]], rules: Sequence[Rule] = RULES) -> Grades:

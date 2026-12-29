@@ -13,6 +13,7 @@ from .comparison import (
     paired_ratio,
     paired_variance_change,
 )
+from .drift import MINIMUM_REPEATS, Drift, PathDrift, drift, path_drift
 from .gates import Direction, GateResult, HolmAdjustment, Verdict, gate, holm_adjust
 from .planning import (
     independent_runs_for_rate_precision,
@@ -53,4 +54,9 @@ __all__ = [
     "paired_variance_change",
     "proportion",
     "summarize_repeats",
+    "MINIMUM_REPEATS",
+    "Drift",
+    "PathDrift",
+    "drift",
+    "path_drift",
 ]

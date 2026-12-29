@@ -37,6 +37,7 @@ class RefusalReason(str, Enum):
     MISSING_PAIRS = "missing_pairs"
     UNEVEN_AGENTS = "uneven_agents"
     NOT_POSITIVE = "not_positive"
+    UNKNOWN_VALUES = "unknown_values"
 
 
 @dataclass(frozen=True, slots=True)

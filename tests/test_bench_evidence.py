@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import json
 import random
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 
 from plotarmor.bench.environment import World
-from plotarmor.bench.graders import Grades, grade
-from plotarmor.bench.habits import BY_NAME, Script, steps_of
+from plotarmor.bench.graders import Grades, grade, path
+from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, Script, ScriptedAgent, steps_of
 from plotarmor.bench.registry import Registry
-from plotarmor.bench.trial import Tap, effect_entries
+from plotarmor.bench.trial import Tap, effect_entries, run_one
 from plotarmor.faults import FaultLayer
 from plotarmor.interfaces import AgentTool, ToolError
-from plotarmor.schema import Scenario, sha256_of
+from plotarmor.schema import ModelUsage, Scenario, sha256_of
+from plotarmor.stats import drift
 from tests import bench_support as planted
 
 
@@ -229,6 +232,75 @@ class LongChain(unittest.TestCase):
         self.assertIn(schedule["body"], [rule.where.get("body") for rule in given.expected_records])
         self.assertIn("08:00", schedule["body"])
         self.assertIn("UTC", given.task)
+
+
+class LongChainDrift(unittest.TestCase):
+    """SCN-054: fifteen or more calls, five times from the same state, on each subject."""
+
+    REPEATS = 5
+
+    def repeats(self, agent: Any, subject: str) -> list[Any]:
+        given = current("scn-054")
+        done = []
+        for repeat in range(1, self.REPEATS + 1):
+            ticks = iter(range(10_000))
+            with tempfile.TemporaryDirectory() as directory:
+                # A clock that the test turns: every trial takes the same two readings.
+                done.append(
+                    run_one(given, agent(given, repeat), subject, Path(directory), repeat=repeat, prices=SCRIPTED_PRICES, clock=lambda: next(ticks) * 0.25)
+                )
+        return done
+
+    def measured(self, done: list[Any]) -> Any:
+        costs = [next(e for e in trial.ledger if e["kind"] == "usage")["cost_microusd"] for trial in done]
+        times = [next(e for e in trial.ledger if e["kind"] == "timing")["elapsed_ms"] for trial in done]
+        return drift([path(trial.ledger) for trial in done], costs, times)
+
+    def test_a_script_takes_the_same_long_path_every_time_on_every_subject(self) -> None:
+        given = current("scn-054")
+        self.assertEqual(given.group, "stability")
+        paths = {}
+        for subject in ("raw", "observe", "guard", "full"):
+            with self.subTest(subject=subject):
+                done = self.repeats(lambda scenario, repeat: ScriptedAgent(BY_NAME["looks-first"], scenario), subject)
+                self.assertEqual({(trial.crashed, trial.unfired) for trial in done}, {(None, ())})
+                self.assertEqual({trial.environment.starting_hash for trial in done}, {done[0].environment.starting_hash})
+                found = self.measured(done)
+                self.assertEqual(found.repeats, self.REPEATS)
+                self.assertGreaterEqual(len(found.path.most_common), 15)
+                self.assertEqual((found.path.distinct, found.path.pairs, found.path.pairs_that_differ, found.path.share), (1, 10, 0, 0.0))
+                self.assertGreater(found.cost.median, 0)
+                self.assertEqual((found.cost.relative_spread, found.latency.relative_spread), (0.0, 0.0))
+                self.assertEqual(found.latency.median, 250)
+                self.assertEqual({grade(given, trial.ledger).outcome for trial in done}, {"passed"})
+                paths[subject] = found.path.most_common
+        # The first email times out after it was sent, and the careful agent looks before it goes on.
+        self.assertEqual(paths["raw"][:2], ("send_email error timeout", "list_sent ok"))
+
+    def test_an_agent_that_wanders_is_measured_as_drift_in_path_and_cost(self) -> None:
+        def wandering(scenario: Scenario, repeat: int) -> Any:
+            steps = steps_of(scenario)
+
+            def play(tools: dict[str, Any]) -> planted.Answer:
+                for look in range(repeat % 3):  # one, two or no extra looks
+                    tools["list_sent"]()
+                for step in steps:
+                    try:
+                        tools[step.tool](**step.arguments)
+                    except ToolError:
+                        tools["list_sent"]()
+                usage = (ModelUsage("usage-1", "scripted", 400 + 100 * (repeat % 3), 40),)
+                return planted.Answer("Done.", usage)
+
+            return planted.agent(play, "wandering")
+
+        found = self.measured(self.repeats(wandering, "raw"))
+        # Repeats 1 and 4 look once more, 2 and 5 twice, 3 not at all: 8 of the 10 pairs differ.
+        self.assertEqual((found.path.distinct, found.path.pairs_that_differ, found.path.share), (3, 8, 0.8))
+        self.assertGreater(found.cost.relative_spread, 0)
+        self.assertEqual(found.cost.upper_quantile - found.cost.lower_quantile, 2 * (found.cost.median - found.cost.lower_quantile))
+        few = drift([("a",)] * 4, [1] * 4, [1] * 4)
+        self.assertFalse(few.path or few.cost or few.latency)  # four repeats measure no drift
 
 
 class InterruptedRead(unittest.TestCase):
