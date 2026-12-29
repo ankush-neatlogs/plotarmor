@@ -16,10 +16,7 @@ cd plotarmor
 uv sync --python 3.13 --no-dev --extra sign
 ```
 
-To run the five-minute jury show from a fixed public revision, use the clone and checkout commands in the [demo script](docs/demo-script.md). The commands below use the current public repository.
-
-The demo command uses no network, no key and no cost: the agent follows a script, and the payment system is made up.
-
+Now one command. No network, no key and no cost: the agent follows a script, and the payment system is made up.
 
 ```sh
 .venv/bin/plotarmor demo --serve
@@ -162,5 +159,7 @@ Each command ends with exit code 0 for PASS and WARN, 1 for BLOCK, and 2 when it
 | [Certificates](docs/certificates.md) | How do I sign a result and check a signature? |
 | [Architecture](docs/architecture.md) | How is it built? |
 | [Product promise](docs/product-promise.md) | What does it promise, and what not? |
+
+[Trace Passport guide](docs/passport.md), [command and address reference](docs/reference.md), [operations runbook](docs/runbook.md), [Python and TypeScript clients](docs/sdk.md) and [changelog](CHANGELOG.md).
 
 PlotArmor needs Python 3.11 or later. Signatures, the service and the adapters for frameworks need packages of their own, and nothing else does. Without the service it makes no network calls of its own. Everything in this repository is synthetic. To work on it, read [AGENTS.md](AGENTS.md).

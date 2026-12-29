@@ -644,8 +644,73 @@ class _Draft:
         )
 
 
+def _list_position(path: str) -> tuple[str, int] | None:
+    bracket = path.rfind("[")
+    if bracket < 0 or not path.endswith("]"):
+        return None
+    try:
+        index = int(path[bracket + 1 : -1])
+    except ValueError:
+        return None
+    return path[:bracket], index
+
+
+def _source_relation(first: _Draft, second: _Draft) -> bool | None:
+    first_position, second_position = first.ref.position, second.ref.position
+    if first.ref.source != second.ref.source:
+        return None
+    if first_position.line is not None and second_position.line is not None:
+        if first_position.line != second_position.line:
+            return first_position.line < second_position.line
+    elif first_position.line != second_position.line:
+        return None
+    first_list, second_list = _list_position(first_position.path), _list_position(second_position.path)
+    if first_list is None or second_list is None or first_list[0] != second_list[0]:
+        return None
+    if first_list[1] == second_list[1]:
+        return None
+    return first_list[1] < second_list[1]
+
+
+def _source_sort_key(draft: _Draft) -> tuple[str, int, str, int, int, int, str]:
+    position = draft.ref.position
+    list_position = _list_position(position.path)
+    return (
+        draft.ref.source,
+        position.line if position.line is not None else MAX_INT,
+        list_position[0] if list_position is not None else position.path,
+        list_position[1] if list_position is not None else MAX_INT,
+        position.column if position.column is not None else MAX_INT,
+        draft.priority,
+        draft.stable,
+    )
+
+
+def _source_order_is_known(group: list[_Draft]) -> bool:
+    calls = [item for item in group if isinstance(item.body, ToolCall)]
+    readings = [item for item in group if isinstance(item.body, EffectsRead)]
+    return bool(calls) and all(_source_relation(call, reading) is not None for call in calls for reading in readings)
+
+
 def _ordered_drafts(drafts: list[_Draft], col: Collector) -> list[_Draft]:
     drafts.sort(key=_Draft.sort_key)
+    grouped: list[_Draft] = []
+    index = 0
+    while index < len(drafts):
+        first = drafts[index]
+        key = first.sort_key()[:2]
+        end = index + 1
+        while end < len(drafts) and drafts[end].sort_key()[:2] == key:
+            end += 1
+        group = drafts[index:end]
+        if any(isinstance(item.body, EffectsRead) for item in group):
+            if _source_order_is_known(group):
+                group.sort(key=_source_sort_key)
+            else:
+                group.sort(key=lambda item: (not isinstance(item.body, EffectsRead), item.sort_key()))
+        grouped.extend(group)
+        index = end
+    drafts[:] = grouped
     calls = {item.body.call_id: item for item in drafts if isinstance(item.body, ToolCall)}
     ordered: list[_Draft] = []
     emitted: set[str] = set()

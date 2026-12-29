@@ -465,8 +465,7 @@ class Run:
     def record_effects(
         self, tools: Iterable[str], effects: Iterable[Effect], seen: Mapping[str, int] | None = None
     ) -> EffectsRead:
-        """Record effects that someone else read: all that `tools` had since the run started. Without `seen`, only
-        the clocks can tell if the reading came after what a sub-agent did."""
+        """Record effects that someone else read. Without `seen`, cross-run order is unknown."""
         return self._read(attributed(self._events(), tools, effects, seen))
 
     def _read(self, body: EffectsRead) -> EffectsRead:
@@ -666,14 +665,6 @@ def _outcome(error: BaseException | None) -> tuple[RunOutcome, str]:
         return RunOutcome.COMPLETED, ""
     outcome = RunOutcome.FAILED if isinstance(error, Exception) else RunOutcome.CANCELLED
     return outcome, type(error).__name__
-
-
-def _in_a_loop() -> bool:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-    return True
 
 
 def _reset(variable: ContextVar[Any], token: Token[Any]) -> None:

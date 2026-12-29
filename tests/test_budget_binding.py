@@ -21,10 +21,11 @@ class BudgetBindingTest(unittest.TestCase):
         self.run = self.root / "run"
 
     def ledger(self, name: str = "spent", model: str = "test", cap: float = 2) -> Ledger:
-        return Ledger(self.root / name, cap, 0, 1_000_000, 1, model=model)
+        return Ledger(self.root / name, cap, 1, 1_000_000, 1, model=model)
 
     def test_resume_requires_the_complete_original_set_before_any_request(self) -> None:
         bind_run(self.run, [self.ledger(), self.ledger("second", "user")])
+        self.assertTrue((self.run / ".plotarmor-budget.json").is_file())
         bind_run(self.run, [self.ledger("second", "user"), self.ledger()])
         for other in (self.ledger("new"), self.ledger(model="other"), self.ledger(cap=10)):
             with self.assertRaises(CapReached):
@@ -57,7 +58,7 @@ import os, sys
 from pathlib import Path
 from measurements.responses_bridge import Ledger, bind_run
 p = Path(sys.argv[1])
-ledger = Ledger(p / 'spent', 2, 0, 1_000_000, 1, model='test')
+ledger = Ledger(p / 'spent', 2, 1, 1_000_000, 1, model='test')
 bind_run(p / 'run', [ledger])
 ledger.hold(0)
 os._exit(0)
@@ -80,7 +81,7 @@ os._exit(0)
             (b"\n", b"\r"),
             (b'"cap":2.0', b'"cap":1.99999999999999999'),
             (b'"cap":2.0', b'"cap":1.0,"cap":2.0'),
-            (b'"in":0.0', b'"in":1e-400'),
+            (b'"in":1.0', b'"in":1.0000000000000001'),
         ):
             damaged = raw.replace(original, replacement, 1)
             self.assertNotEqual(damaged, raw)
@@ -123,7 +124,7 @@ import sys
 from pathlib import Path
 from measurements.responses_bridge import CapReached, Ledger, bind_run
 p = Path(sys.argv[1])
-ledger = Ledger(p / sys.argv[2], 2, 0, 1_000_000, 1, model='test')
+ledger = Ledger(p / sys.argv[2], 2, 1, 1_000_000, 1, model='test')
 try:
     bind_run(p / 'run', [ledger])
     ledger.hold(0)

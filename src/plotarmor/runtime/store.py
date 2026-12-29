@@ -49,12 +49,14 @@ class SqliteEventStore:
         if synchronous not in ("NORMAL", "FULL"):
             raise ValueError("synchronous must be NORMAL or FULL")
         self.path = Path(path)
+        self._memory = os.fspath(path) == ":memory:"
         self._synchronous = synchronous
         self._busy_seconds = busy_seconds
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.touch(mode=0o600)
-        if os.name == "posix" and self.path.stat().st_mode & 0o077:
-            logger.warning("Other users can open %s, which holds what agents sent. Run: chmod 600", self.path)
+        if not self._memory:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.touch(mode=0o600)
+            if os.name == "posix" and self.path.stat().st_mode & 0o077:
+                logger.warning("Other users can open %s, which holds what agents sent. Run: chmod 600", self.path)
         self._open()
 
     def append(self, event: Event) -> None:
@@ -90,8 +92,9 @@ class SqliteEventStore:
         self._pid = os.getpid()
         self._lock = threading.Lock()
         # Autocommit: each INSERT is a transaction of its own, stored when execute returns.
+        database = ":memory:" if self._memory else self.path
         self._db = sqlite3.connect(
-            self.path, timeout=self._busy_seconds, isolation_level=None, check_same_thread=False
+            database, timeout=self._busy_seconds, isolation_level=None, check_same_thread=False
         )
         deadline = time.monotonic() + max(self._busy_seconds, 5)
         while True:
