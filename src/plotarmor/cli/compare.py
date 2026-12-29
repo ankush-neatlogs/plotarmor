@@ -139,16 +139,20 @@ def run(
 
     with tempfile.TemporaryDirectory(prefix="plotarmor-compare-") as temporary:
         folder = Path(temporary)
-        base_tree = _worktree(root, folder / "base", base_sha)
+        base_tree: Path | None = None
         try:
+            base_tree = _worktree(root, folder / "base", base_sha)
             base_data = _side(base_tree, base_tree / relative, fault, tool, repeats, guard)
         finally:
-            _remove_worktree(root, base_tree)
-        head_tree = _worktree(root, folder / "head", head_sha)
+            if base_tree is not None:
+                _remove_worktree(root, base_tree)
+        head_tree: Path | None = None
         try:
+            head_tree = _worktree(root, folder / "head", head_sha)
             head_data = _side(head_tree, head_tree / relative, fault, tool, repeats, guard)
         finally:
-            _remove_worktree(root, head_tree)
+            if head_tree is not None:
+                _remove_worktree(root, head_tree)
 
     selected_tool = base_data["tool"]
     if head_data["tool"] != selected_tool:
