@@ -266,7 +266,9 @@ class ResultTest(unittest.TestCase):
         data = result_dict()
         item = finding(data, "toolcert.idempotency")
         item.update(required=False, status="not_met", summary="a different open risk")
-        self.rejects("required", data)
+        data["verdict"] = "WARN"
+        with self.assertRaises(ContractError):
+            RunResult.from_dict(data).verify_against(Run.from_dict(run_dict()))
 
     def test_evidence_must_match_the_run(self) -> None:
         run = Run.from_dict(run_dict())

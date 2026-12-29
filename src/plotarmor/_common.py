@@ -25,7 +25,7 @@ from plotarmor.contract import (
 )
 
 # When several records are involved, the check takes the first of these that occurs.
-_WORST_FIRST = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED, Status.MET)
+_WORST_FIRST = (Status.NOT_MET, Status.INCONCLUSIVE, Status.NOT_ASSESSED, Status.MET, Status.NOT_APPLICABLE)
 
 # One summary or receipt names and cites at most this many records or fields. Without a limit, the
 # result of a run could grow with the square of its size.

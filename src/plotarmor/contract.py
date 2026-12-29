@@ -101,7 +101,6 @@ CHECKS: dict[str, bool] = {
     "outcome.requested_effects": True,
     "economics.cost_per_success": False,
 }
-_IDEMPOTENCY_OPEN = "has no idempotency key, so a retry could write twice."
 # Every result reports these once. toolcert checks are reported once per tool the run called.
 RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
 
@@ -437,16 +436,34 @@ def _optional_for_run(
         return _worded_outcome_is_open(finding, run, findings, actions)
     if finding.check != "toolcert.idempotency" or finding.subject is None:
         return False
-    if finding.status is not Status.NOT_MET or not finding.summary.endswith(_IDEMPOTENCY_OPEN):
+    if finding.status is not Status.NOT_MET:
         return False
     outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
     duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
-    if outcome is None or duplicates is None or outcome.status is not Status.MET or duplicates.status is not Status.MET:
+    if duplicates is None or duplicates.status is not Status.MET:
         return False
-    return not any(
+    outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
+    right_number = outcome is not None and outcome.status is Status.MET
+    right_number |= _effects_have_right_count(run, actions)
+    if not right_number:
+        return False
+    if any(
         call.tool == finding.subject and (call.retry_of is not None or call.fallback_for is not None)
         for call in run.calls
+    ):
+        return False
+    return any(
+        call.tool == finding.subject and call.idempotency_key is None and call.action_key is None
+        for call in run.calls
     )
+
+
+def _effects_have_right_count(run: Run, actions: Sequence[Action]) -> bool:
+    if run.requests is None or run.effects is None:
+        return False
+    if sum(request.count for request in run.requests) != len(run.effects):
+        return False
+    return not actions or all(action.status is Status.MET for action in actions)
 
 
 def _worded_outcome_is_open(
@@ -943,7 +960,6 @@ def _parse_finding(value: Any, where: str) -> Finding:
         or (
             check == "toolcert.idempotency"
             and finding.status is Status.NOT_MET
-            and finding.summary.endswith(_IDEMPOTENCY_OPEN)
         )
         or (
             check == "outcome.requested_effects"
@@ -962,7 +978,7 @@ def _parse_finding(value: Any, where: str) -> Finding:
     elif not finding.evidence:
         raise ContractError(f"{where}.evidence", f"{finding.status} needs evidence")
     if finding.status is Status.NOT_APPLICABLE and not (
-        check.startswith("toolcert.") or check == "chaos.recovery"
+        check.startswith("toolcert.") or check in ("chaos.recovery", "economics.cost_per_success")
     ):
         raise ContractError(f"{where}.status", f"{check} always applies")
     return finding

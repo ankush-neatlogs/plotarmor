@@ -24,6 +24,7 @@
 - **What `check_run` does not see:** whether the recorded claims are all that the final message says. `plotarmor.receipts.check_message` reads the message itself, so show its result, not that of `check_run` alone.
 - **`not_applicable`** in a tool record is the word of the tool's owner. Nothing checks the reason, so show it.
 - **Who writes them** uses `check_run`, or `check_message`, which calls it. `RunResult.from_dict` refuses unknown fields, so upgrade the reader before the writer.
+- A result reader may parse `required: false` for `receipts.final_claims`, `toolcert.idempotency` or `outcome.requested_effects` only in their open statuses. The JSON parser cannot know the run context. `RunResult.verify_against(run)` recomputes the owner policy, attempts, effects and free-text fields before it accepts the exception.
 
 Different `at_ms` values do not prove order because clocks can come from different machines. PlotArmor uses only event numbers, recorded delegation and child end, or `EffectsRead.seen`. A `not_met` finding that does not depend on order stays `not_met`.
 

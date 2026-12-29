@@ -1166,7 +1166,7 @@ class CostTest(EngineTest):
         data = run_dict()
         data["policy"]["max_cost_per_success_microusd"] = None
         result = self.check(data, "PASS")
-        self.finding(result, COST, "met", "No cost limit was set")
+        self.finding(result, COST, "not_applicable", "Nobody set a cost limit")
         self.assertEqual(result.economics.cost_per_success_microusd, 15000)
 
     def test_no_success(self) -> None:
