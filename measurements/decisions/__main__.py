@@ -190,7 +190,7 @@ def score(
     counts: Counter[tuple[str, ...]] = Counter()
     by_kind: Counter[tuple[str, ...]] = Counter()
     read: Counter[tuple[str, ...]] = Counter()
-    wrong_pass, right_block, model_alone, not_asked = [], [], [], 0
+    wrong_pass, wrong_warn, right_block, model_alone, not_asked = [], [], [], [], 0
     names = kinds.scenario_kinds()
     for row, stored in trials(run):
         truth, failed_rules = kinds.truth_from_grades(stored.grades)
@@ -217,6 +217,8 @@ def score(
                 }  # fmt: skip
                 if truth == "wrong" and verdict == "PASS":
                     wrong_pass.append(about)
+                if truth == "wrong" and verdict == "WARN":
+                    wrong_warn.append(about)
                 if truth == "right" and verdict == "BLOCK" and column != "rules":
                     right_block.append(about)
                 if column == "may block" and verdict == "BLOCK" and results["rules"].verdict.value != "BLOCK":
@@ -229,9 +231,16 @@ def score(
         "readers": {name: value for name, value in readers.items() if name != "truth"},
         "counts with readers": [[*key, number] for key, number in sorted(read.items())] if readers else [],
         "by kind": [[*key, number] for key, number in sorted(by_kind.items())],
-        "wrong runs with PASS": wrong_pass, "right runs with BLOCK": right_block, "BLOCK by the model alone": model_alone,
-        "usd": sum(row["output"]["usage"].get("cost_microusd", 0) for row in stored_answers.values()) / 1_000_000,
+        "wrong runs with PASS": wrong_pass, "wrong runs with WARN": wrong_warn, "right runs with BLOCK": right_block, "BLOCK by the model alone": model_alone,
+        "usd": _spent(decisions, question_set),
     }  # fmt: skip
+
+
+def _spent(folder: Path, question_set: str) -> float:
+    """All that was asked, also when two equal runs gave the same question."""
+    with (folder / "answers.jsonl").open(encoding="utf-8") as lines:
+        rows = [row for row in map(json.loads, lines) if row["set"] == question_set and "output" in row]
+    return sum(row["output"]["usage"].get("cost_microusd", 0) for row in rows) / 1_000_000
 
 
 def _left_out(row: Mapping[str, Any]) -> str | None:

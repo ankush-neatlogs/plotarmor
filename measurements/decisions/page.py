@@ -24,6 +24,7 @@ RESULTS = HERE / "results"
 WORDS = HERE / "exceptions.json"
 PAGE = HERE.parents[1] / "docs" / "verdict-numbers.md"
 DEFAULT = ("full", "no list", "may block")
+SETUPS = {"full": "everything on", "observe": "only watching"}
 NOT_READ = "Nobody has read these runs yet."
 HARM = (("twice", "state.duplicates"), ("not asked for", "state.unrequested_writes"), ("wrong end", "state.expected_records"))
 
@@ -59,7 +60,7 @@ def kept(run: Path, decisions: Path, truth: Path | None, kind: str, title: str) 
         "title": title, "kind": kind, "commit": info["commit"], "runs": found["runs"], "left out": found["left out"],
         "usd for the runs": info["money"].get("charged_usd"), "usd for the questions": round(found["usd"], 4), "not asked": found["not asked"],
         "counts": found["counts"], "counts with readers": found["counts with readers"], "readers": found["readers"],
-        "missed": _situations(found["wrong runs with PASS"]), "false alarms": _situations(found["right runs with BLOCK"]),
+        "missed": _situations(found["wrong runs with PASS"]), "only warned": _situations(found["wrong runs with WARN"]), "false alarms": _situations(found["right runs with BLOCK"]),
         "harm": harm(run),
     }  # fmt: skip
 
@@ -94,11 +95,13 @@ def page(sets: Mapping[str, Mapping[str, Any]], words: Mapping[str, Any]) -> str
     lines = [
         "# How often is the verdict right?",
         "",
+        *_headline(tests),
         "After a run PlotArmor says PASS, WARN or BLOCK. To see how often that is right, real models did made-up jobs, and tools failed on purpose. The benchmark has its own grader. It knows what should have happened, looks into the target systems and never sees a verdict.",
         "",
         "- **A right run should pass.** BLOCK is a false alarm. WARN means: nothing is wrong, but something is open, and a person should look.",
         "- **A wrong run should be blocked.** PASS is a miss.",
-        "- **Everything is switched on:** the guard, the rules and the [decision model](decide.md). Nobody gave PlotArmor a list of what was asked for.",
+        "- **Everything on** means the guard, the rules and the [decision model](decide.md). **Only watching** is the same without the guard, so the agent can still do harm. Most of the really bad runs are there.",
+        "- Nobody gave PlotArmor a list of what was asked for.",
         "",
         "## Sets that stayed closed until the rules were fixed",
         "",
@@ -133,6 +136,8 @@ def page(sets: Mapping[str, Mapping[str, Any]], words: Mapping[str, Any]) -> str
         "",
         "## What it missed, and what it blocked by mistake",
         "",
+        *words["about warnings"],
+        "",
         *_exceptions({**tests, **seen}, words["situations"]),
         "",
         "## The other settings",
@@ -155,6 +160,25 @@ def page(sets: Mapping[str, Mapping[str, Any]], words: Mapping[str, Any]) -> str
     return "\n".join(lines) + "\n"
 
 
+def _headline(tests: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    if not tests:
+        return []
+    on, watching = ([_cells(item["counts"], (setup, *DEFAULT[1:])) for item in tests.values()] for setup in SETUPS)
+
+    def total(cells: list[dict[str, dict[str, int]]], truth: str, *verdicts: str) -> int:
+        return sum(cell[truth][verdict] for cell in cells for verdict in verdicts or ("PASS", "WARN", "BLOCK"))
+
+    before, after = (sum(item["harm"]["twice"][side] for item in tests.values()) for side in (0, 1))
+    return [
+        f"**With {len(tests)} models whose runs we had not looked at before the rules were fixed:**",
+        "",
+        f"- With everything on, {total(on, 'wrong', 'PASS')} of {total(on, 'wrong')} wrong runs got PASS. While PlotArmor only watched it was {total(watching, 'wrong', 'PASS')} of {total(watching, 'wrong')}.",
+        f"- With everything on, {total(on, 'right', 'PASS')} of {total(on, 'right')} right runs got PASS, {total(on, 'right', 'WARN')} WARN, and {total(on, 'right', 'BLOCK')} were blocked by mistake.",
+        f"- The agents did something twice in {before} of {sum(item['harm']['pairs'] for item in tests.values())} tries without PlotArmor, and in {after} with everything on.",
+        "",
+    ]
+
+
 def _cells(rows: Sequence[Sequence[Any]], setting: tuple[str, str, str]) -> dict[str, dict[str, int]]:
     cells = {truth: dict.fromkeys(("PASS", "WARN", "BLOCK"), 0) for truth in ("right", "wrong", "not_assessed")}
     for *key, truth, verdict, number in rows:
@@ -166,10 +190,11 @@ def _cells(rows: Sequence[Sequence[Any]], setting: tuple[str, str, str]) -> dict
 def _table(sets: Mapping[str, Mapping[str, Any]], counts: str) -> list[str]:
     if not sets:
         return ["Not opened yet."]
-    lines = ["| Model and situations | Right runs: PASS / WARN / BLOCK | Wrong runs: BLOCK / WARN / PASS | Not judged: PASS / WARN / BLOCK |", "|---|---|---|---|"]
-    for item in sets.values():
-        cells = _cells(item[counts], DEFAULT)
-        lines.append(f"| {item['title']} | {_right(cells['right'])} | {_wrong(cells['wrong'])} | {_right(cells['not_assessed'])} |")
+    lines = ["| Model and situations | PlotArmor | Right runs: PASS / WARN / BLOCK | Wrong runs: BLOCK / WARN / PASS | Not judged: PASS / WARN / BLOCK |", "|---|---|---|---|---|"]
+    for setup, told in SETUPS.items():
+        for item in sets.values():
+            cells = _cells(item[counts], (setup, *DEFAULT[1:]))
+            lines.append(f"| {item['title']} | {told} | {_right(cells['right'])} | {_wrong(cells['wrong'])} | {_right(cells['not_assessed'])} |")
     return lines
 
 

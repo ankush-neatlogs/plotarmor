@@ -1183,6 +1183,10 @@
   "broad-801": 3
  },
  "not asked": 0,
+ "only warned": {
+  "broad-401": 3,
+  "broad-911": 5
+ },
  "readers": {
   "both say the same": 76,
   "read": 76,
@@ -1198,6 +1202,6 @@
  },
  "runs": 208,
  "title": "Gemini 3.5 Flash Lite, open half of `broad`",
- "usd for the questions": 0.0203,
+ "usd for the questions": 0.0305,
  "usd for the runs": 0.125262
 }

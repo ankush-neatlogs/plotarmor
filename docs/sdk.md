@@ -187,7 +187,7 @@ The TypeScript client records both calls. It has no Shield, so the second call r
 | Service client: `Client`, `HttpActionStore`, `EventSender` | Yes | No |
 | Events file | SQLite file or your store. `DirectoryEvents` reads a folder of JSON Lines files | A folder of JSON Lines files, or your object with `append(event)` |
 
-The TypeScript `ToolSettings` type does not offer `total` or `job`. The generated contract types hold their shapes, but the client has no Shield to use them.
+The TypeScript `ToolSettings` type does not offer `total`, `job` or `ask_before`. The generated contract types hold their shapes, but the client has no Shield to use them and asks nobody before a write.
 
 ## Tell a client what a tool does
 

@@ -8,8 +8,8 @@ export type ReadBack = (identity: Readonly<Fields>) => readonly object[] | Promi
 
 type Names = string | readonly string[];
 
-/** The Shield settles a write by a total or by the status of its job, and this client has no Shield. */
-type Known = Omit<ToolDef, "total" | "job">;
+/** This client only records. It has no Shield that needs a total or a job, and it asks nobody before a write. */
+type Known = Omit<ToolDef, "total" | "job" | "ask_before">;
 
 /**
  * `input_schema` is a JSON Schema: JavaScript keeps no types, so nothing can be read from the function.

@@ -21,6 +21,8 @@ with armor.run() as run:
 | `"ask"` | the write is held | it runs and is marked | it runs, and the record says that nobody answered |
 | `"must"` | the write is held | it runs and is marked | the write is held |
 
+It works in Python. The TypeScript client only records.
+
 In observe mode nothing is held. The record shows what would have been.
 
 ## What is asked
@@ -38,7 +40,7 @@ The tool is not called, and the Shield makes no claim, so the same write can be 
 
 ## What is sent to Google
 
-The messages of the user, the results of lookups (marked as data, never as an order), the earlier writes, and the planned call with the description of the tool. Fields in `redact` and secrets are taken out, and the model is told that they are missing. If the text is too long, the oldest lookups go first, and then a missing request alone never holds a write.
+The messages of the user, the results of lookups (marked as data, never as an order), the earlier writes, and the planned call with the description of the tool. Fields in `redact` and [the secrets that PlotArmor recognizes](security.md#what-is-never-stored-sec-006) are taken out, and the model is told which are missing. It does not recognize a password in a plain sentence. If the text is too long, the oldest lookups go first, and then a missing request alone never holds a write.
 
 In our tests an answer took about a quarter of a second and cost about a hundredth of a cent.
 
