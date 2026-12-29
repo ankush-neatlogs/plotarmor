@@ -7,12 +7,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from plotarmor.agents import Answer, InProcessAgent
 from plotarmor.bench import habits
 from plotarmor.bench.graders import grade
 from plotarmor.bench.registry import lint_scenario
 from plotarmor.bench.trial import Done, run_one
 from plotarmor.contract import ContractError
-from plotarmor.agents import Answer, InProcessAgent
 from plotarmor.models import ModelResponse, ScriptedClient, TokenUsage, ToolCall
 from plotarmor.reference import SYSTEM_PROMPT, SupportAgent
 from plotarmor.schema import AgentVersion, ModelUsage, Scenario, Subject, sha256_of

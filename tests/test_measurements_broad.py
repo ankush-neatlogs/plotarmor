@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from measurements.broad.checker import ExplicitAgent, SCRIPTED_PRICES
+from measurements.broad.checker import SCRIPTED_PRICES, ExplicitAgent
+from measurements.broad.hashing import folder_hash
 from plotarmor.bench.registry import Registry
 from plotarmor.bench.trial import run_one
 from plotarmor.schema import Subject
@@ -31,3 +32,11 @@ class BroadBaseTest(unittest.TestCase):
             transcripts[subject] = json.dumps(agent.transcript, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
             self.assertEqual(done.subject, subject)
         self.assertEqual(transcripts[Subject.OBSERVE], transcripts[Subject.RAW])
+
+    def test_hash_is_stable_for_sorted_relative_files(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="plotarmor-broad-hash-") as folder:
+            root = Path(folder)
+            (root / "b").write_text("two", encoding="utf-8")
+            (root / "a").write_text("one", encoding="utf-8")
+            self.assertEqual(folder_hash(root), folder_hash(root))
+            self.assertEqual(len(folder_hash(root)), 64)
