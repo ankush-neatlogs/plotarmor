@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from plotarmor.adapters._common import declarations, missing_extra, take, unknown_declarations
 from plotarmor.runtime import Armor, Run
+from plotarmor.runtime.payloads import must_be_there
 
 
 def _load() -> tuple[type[Any], type[Any]]:
@@ -137,6 +138,8 @@ def record(run: Run, *messages: Any, model: str | None = None) -> None:
 
     Accepts one message, several messages, or one list or tuple of messages.
     """
+    for message in messages:
+        must_be_there(message, "record(run, ...)")
     found = list(messages)
     if len(found) == 1 and isinstance(found[0], (list, tuple)):
         found = list(found[0])

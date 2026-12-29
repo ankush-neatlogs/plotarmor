@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import re
 from collections.abc import Iterator, Mapping
@@ -33,6 +34,18 @@ _SECRET = re.compile(
 def is_secret(name: str) -> bool:
     """`Api-Key`, `api_key` and `apiKey` are one name. `next_page_token` is not a secret."""
     return _SECRET.fullmatch(re.sub(r"[-_ ]", "", name).lower()) is not None
+
+
+def must_be_there(value: Any, call: str) -> None:
+    """Refuse the promise of an answer in the place of the answer: whoever forgot to await an agent has not run
+    it, and nothing else would say so. `call` is how the owner wrote it."""
+    if inspect.isawaitable(value):
+        if inspect.iscoroutine(value):
+            value.close()  # it will never run, and this error says more than Python's own warning
+        raise TypeError(
+            f"{call} got something that is still to be awaited, so the agent has not run or has not ended. Await "
+            f"it first, in an async function: {call.replace('...', 'await ...')}"
+        )
 
 
 # --- Values with a JSON form ---------------------------------------------------------------------

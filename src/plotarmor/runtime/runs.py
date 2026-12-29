@@ -35,7 +35,7 @@ from plotarmor.runtime.effects import (
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
-from plotarmor.runtime.payloads import payload
+from plotarmor.runtime.payloads import must_be_there, payload
 from plotarmor.runtime.store import read_work
 from plotarmor.runtime.tools import same_system, trying
 from plotarmor.schema import (
@@ -380,10 +380,12 @@ class Run:
 
     def message(self, content: Any, role: Role | str = Role.USER) -> None:
         """Record a message that is part of the run, such as the task."""
+        must_be_there(content, "run.message(...)")
         self._note(lambda: Message(new_id("message"), Role(role), payload(content)))
 
     def final(self, content: Any) -> None:
         """Record the message that the user received at the end. Its claims are checked."""
+        must_be_there(content, "run.final(...)")
         self._note(lambda: Message(new_id("message"), Role.AGENT, payload(content), final=True))
 
     def usage(
