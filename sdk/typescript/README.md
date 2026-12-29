@@ -103,7 +103,7 @@ A tool is a function whose first argument is an object with the arguments. Furth
 
 **A tool that is wrapped again.** A test loop may wrap it again for a fresh fake system: the one that the run called is read back. If one run calls two with a `read_back` of their own, nobody can tell what each did, and it is `not_assessed`: wrap it once, or give both the same `read_back` function.
 
-**`read_back`** lists the records with an identity in the target system itself. With `plane: "build"` it is called before and after each run. In production PlotArmor calls it only if you say so: with `armor.run({ read_back: true })`, or with `await run.readEffects()` after the last tool call. The run then waits until each write must be visible (`settle_ms`), and at most `read_timeout_ms` (5 seconds) for each answer.
+**`read_back`** lists the records with an identity in the target system itself. With `plane: "build"` it is called before and after each run. In production PlotArmor calls it only if you say so: with `armor.run({ read_back: true })`, or with `await run.readEffects()` after the last tool call. The run then waits until each write must be visible (`settle_ms`), and at most `read_timeout_ms` (5 seconds) for each answer. A reading covers the calls that were on record before it began. If the agent or a sub-agent goes on meanwhile, read again after the last call, or the result is `not_assessed`.
 
 ## The version of the agent
 
