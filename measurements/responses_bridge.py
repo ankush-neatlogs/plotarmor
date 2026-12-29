@@ -38,6 +38,10 @@ class CapReached(BaseException):
     """Not an Exception: the benchmark would take that for a passing failure and try again."""
 
 
+class KeyCameBack(CapReached):
+    """A provider sent our key back. That is no answer of a model that we trust, so the run ends."""
+
+
 class _Reservation(float):
     def __new__(cls, amount: float, reservation: str) -> _Reservation:
         value = float.__new__(cls, amount)
@@ -113,6 +117,7 @@ class Ledger:
         self._binding: _RunBudget | None = None
         self._lock = _lock_for(self._path)
         self._pending: dict[str, _Reservation] = {}
+        self._stopped: str | None = None
         with self._locked() as file:
             spent, reserved, _ = self._state(file)
             self.spent = float(spent + reserved)
@@ -204,7 +209,15 @@ class Ledger:
         amount = float(exact)
         return math.nextafter(amount, math.inf) if Fraction(str(amount)) < exact else amount
 
+    def key_came_back(self, held: float, where: str) -> KeyCameBack:
+        """Charge the request in full, note why, and hold nothing more: other threads must not go on asking."""
+        self._stopped = f"the provider sent our API key back in {where}. Do not go on with it, and replace the key"
+        self.settle(held, None, f"the key came back in {where}")
+        return KeyCameBack(self._stopped)
+
     def hold(self, request_bytes: int) -> _Reservation:
+        if self._stopped is not None:
+            raise KeyCameBack(self._stopped)
         most = self._cost(request_bytes, self._max)
         with self._locked() as file:
             spent, reserved, _ = self._state(file, for_request=True)
@@ -364,11 +377,15 @@ class ChatClient:
         try:
             answer = client.complete(asked, schemas)
         except ModelError as exc:
+            if client.key_came_back:
+                raise self._ledger.key_came_back(held, "an error") from None
             self._ledger.settle(held, None, exc.kind)
             raise ProviderError(exc) from None
         except BaseException:
             self._ledger.settle(held, None, "stopped")
             raise
+        if client.key_came_back:
+            raise self._ledger.key_came_back(held, "an answer")
         if answer.model_id != model:
             self._ledger.settle(held, None, "wrong or missing response model")
             raise CapReached("the response does not confirm the requested model")
