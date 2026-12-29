@@ -2,10 +2,11 @@
 
     records/KIND/HASH.json    one record, named after the hash of its id
     events/HASH.jsonl         the events of one run
+    revocations.json          the ids of all revoked assessments, so that a revocation cannot get lost unseen
 
 It follows `RecordStore`. A record that is not there is None, and one that is there and cannot be read raises
-`Unreadable`: whoever took the two for the same would call a revoked certificate valid. Two processes should
-not write to one directory at the same time.
+`Unreadable`: whoever took the two for the same would call a revoked certificate valid. Only revocations may
+come from several processes at the same time: `assess` fills a directory alone.
 """
 
 from __future__ import annotations
@@ -13,7 +14,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -38,12 +40,25 @@ class Unreadable(Exception):
     """Something is stored in this place, and nobody can say what. The message names the file."""
 
 
+INDEX_SCHEMA = "plotarmor.revocation-index/v1"
+
+
 class DirectoryRecords:
     def __init__(self, directory: str | os.PathLike[str]) -> None:
         self.directory = Path(directory)
 
     def put(self, org_id: str, project_id: str, record: Any) -> None:
         check_scope(org_id, project_id, record)
+        if not (self.directory / "records").exists():  # a new directory. An older one without an index stays so
+            self._write_index(set())
+        if not isinstance(record, schema.Revocation):
+            return self._put(record)
+        with self._locked():
+            # The index comes first, so that a crash in between leaves no certificate valid.
+            self._write_index(self._index() | {record.assessment_id})
+            self._put(record)
+
+    def _put(self, record: Any) -> None:
         text, path = canonical_json(record.to_dict()), self._path(type(record), id_of(record))
         if path.exists():
             old = path.read_text(encoding="utf-8")
@@ -56,7 +71,10 @@ class DirectoryRecords:
 
     def get(self, org_id: str, project_id: str, kind: Any, id: str) -> Any:
         if kind is schema.Revocation:
-            return self._revocation(org_id, project_id, id)
+            if not self.directory.exists():
+                return None
+            with self._locked():
+                return self._revocation(org_id, project_id, id)
         path = self._path(kind, id)
         found = _read(path, kind)
         if found is None or not _belongs(org_id, project_id, found):
@@ -66,31 +84,76 @@ class DirectoryRecords:
         return found
 
     def _revocation(self, org_id: str, project_id: str, assessment_id: str) -> schema.Revocation | None:
-        """None means "not revoked", so nothing in the folder may be in doubt: every file must be readable, and
-        one that names this assessment counts under any file name."""
-        expected, mine = self._path(schema.Revocation, assessment_id), None
-        for path in self._files(schema.Revocation):
+        """None means "not revoked", so nothing may be in doubt. Everything in the folder must be a readable
+        revocation, whatever its name, one that names this assessment counts, and the index must agree."""
+        expected, mine, ids = self._path(schema.Revocation, assessment_id), None, set()
+        for path in self._entries(schema.Revocation):
             found = _read(path, schema.Revocation)
             if found is None:
                 raise Unreadable(f"{path} was removed while it was read")
+            ids.add(found.assessment_id)
             if found.assessment_id == assessment_id and _belongs(org_id, project_id, found):
                 mine = found
             elif found.assessment_id == assessment_id or path == expected:
                 raise Unreadable(f"{path} holds another record than its name says")
+        if mine is None and ids != (listed := self._index()):
+            lost = ", ".join(sorted(listed - ids)) or "none"
+            raise Unreadable(
+                f"{self._index_path()} does not agree with {expected.parent}. Revocations that are gone: {lost}. "
+                "Bring them back from a backup, or assess the version again"
+            )
         return mine
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        """The index and the folder change together, also when several processes revoke at the same time."""
+        import fcntl  # not on Windows, where everything but revocations still works
+
+        handle = os.open(self.directory, os.O_RDONLY)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)  # the system ends it with the process
+            yield
+        finally:
+            os.close(handle)
+
+    def _index_path(self) -> Path:
+        return self.directory / "revocations.json"
+
+    def _index(self) -> set[str]:
+        if (raw := _bytes(path := self._index_path())) is None:
+            raise Unreadable(
+                f"{path} is not there, so a revocation may have got lost. An older PlotArmor did not write it. "
+                "Assess the version again"
+            )
+        try:
+            found = loads(raw)
+        except ContractError as exc:
+            raise Unreadable(f"{path} cannot be read: {exc}") from exc
+        ids = found.get("assessment_ids") if isinstance(found, dict) else None
+        if (
+            not isinstance(ids, list) or not all(isinstance(id, str) for id in ids)
+            or found != {"schema_version": INDEX_SCHEMA, "assessment_ids": sorted(set(ids))}
+        ):  # fmt: skip
+            raise Unreadable(f"{path} is no list of revocations")
+        return set(ids)
+
+    def _write_index(self, ids: set[str]) -> None:
+        write_json(self._index_path(), {"schema_version": INDEX_SCHEMA, "assessment_ids": sorted(ids)})
 
     def has_file(self, kind: Any, id: str) -> bool:
         return os.path.lexists(self._path(kind, id))
 
-    def all(self, kind: Any) -> list[Any]:
-        found = [_read(path, kind) for path in self._files(kind)]
-        return [record for record in found if record is not None]
+    def every(self, org_id: str, project_id: str, kind: Any) -> list[Any]:
+        """All records of this project, newest first."""
+        found = [_read(path, kind) for path in self._entries(kind) if path.suffix == ".json"]
+        mine = [record for record in found if record is not None and _belongs(org_id, project_id, record)]
+        return sorted(mine, key=lambda record: (_made_at(record), id_of(record)), reverse=True)
 
-    def _files(self, kind: Any) -> list[Path]:
+    def _entries(self, kind: Any) -> list[Path]:
         folder = self.directory / "records" / kind.__name__
         try:
             # Not glob(): it says nothing about a folder that it cannot read.
-            return sorted(folder / name for name in os.listdir(folder) if name.endswith(".json"))
+            return sorted(folder / name for name in os.listdir(folder) if name != ".DS_Store")  # macOS makes it
         except OSError as exc:
             if isinstance(exc, FileNotFoundError) and not _leads_nowhere(folder):
                 return []
@@ -100,9 +163,8 @@ class DirectoryRecords:
         self, org_id: str, project_id: str, kind: Any, *, where: Mapping[str, str] | None = None,
         cursor: str | None = None, limit: int = 50,
     ) -> Page:  # fmt: skip
-        mine = [r for r in self.all(kind) if _belongs(org_id, project_id, r)]
+        mine = self.every(org_id, project_id, kind)
         found = [r for r in mine if all(getattr(r, k) == v for k, v in (where or {}).items())]
-        found.sort(key=lambda record: (_made_at(record), id_of(record)), reverse=True)
         start = int(cursor or 0)
         end = start + min(limit, 200)
         return Page(tuple(found[start:end]), str(end) if end < len(found) else None)

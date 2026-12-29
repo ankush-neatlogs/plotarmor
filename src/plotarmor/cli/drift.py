@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -19,7 +21,7 @@ from plotarmor import certificate, passport
 from plotarmor.cli import assess
 from plotarmor.cli.assess import SCOPE
 from plotarmor.cli.records import DirectoryRecords
-from plotarmor.contract import Status, Verdict, loads
+from plotarmor.contract import ContractError, Status, Verdict, loads
 from plotarmor.drift import ObservedRun, compare
 from plotarmor.runtime import SqliteEventStore
 from plotarmor.schema import (
@@ -58,77 +60,121 @@ class Compared:
         return Verdict.PASS if met else Verdict.BLOCK
 
 
+@dataclass(frozen=True, slots=True)
+class Found:
+    """What an event file holds for a certificate."""
+
+    runs: tuple[ObservedRun, ...]
+    unknown: tuple[str, ...]  # runs whose events are not whole, so that nobody can say whose they were
+    elsewhere: dict[str, int]  # runs of this agent under other projects
+    outside: int  # runs of this agent before or after the time
+
+
 def main(directory: str, events: str, *, days: int, as_json: bool, now_ms: int) -> int:
     """Raises CannotCompare, Unreadable, ContractError or an error of the file system or of SQLite."""
     window = Window(now_ms - days * DAY_MS, now_ms + 1)  # a run that starts just now belongs to it
-    found = check(directory, events, window)
-    verdict = Verdict.PASS if all(one.verdict is Verdict.PASS for one in found) else Verdict.BLOCK
+    compared, found = check(directory, events, window)
+    passed = not found.unknown and all(one.verdict is Verdict.PASS for one in compared)
+    verdict = Verdict.PASS if passed else Verdict.BLOCK
+    for project, count in sorted(found.elsewhere.items()):
+        _note(f"runs of this agent under {project}, not compared: {count}. The certificate is for {'/'.join(SCOPE)}")
+    if found.outside:
+        _note(f"runs of this agent outside the {days} days, not compared: {found.outside}")
     if as_json:
         print(json.dumps({
             "schema_version": SCHEMA, "verdict": verdict.value, "directory": directory, "events": events,
-            "window": window.to_dict(), "compared": [_as_dict(one) for one in found],
+            "window": window.to_dict(), "compared": [_as_dict(one) for one in compared],
+            "unknown_runs": list(found.unknown),
+            "not_compared": {"other_projects": found.elsewhere, "outside_window": found.outside},
         }, indent=2, allow_nan=False))  # fmt: skip
     else:
-        print("\n\n".join(_text(one, days) for one in found))
-    return 0 if verdict is Verdict.PASS else 1
+        print("\n\n".join([*(_text(one, days) for one in compared), *_unknown(found.unknown)]))
+    return 0 if passed else 1
 
 
-def check(directory: str, events: str, window: Window) -> list[Compared]:
+def check(directory: str, events: str, window: Window) -> tuple[list[Compared], Found]:
     if not (Path(directory) / "records").is_dir():
         raise CannotCompare(f"{directory} holds no records. `plotarmor assess --dir DIR --key FILE` makes them")
     if not Path(events).is_file():
         raise CannotCompare(f"there is no file {events}. Give the file that Armor gets as `events`")
-    signed = DirectoryRecords(directory).list(*SCOPE, UnverifiedCertificate, limit=200).records
+    signed = DirectoryRecords(directory).every(*SCOPE, UnverifiedCertificate)
     if not signed:
         raise CannotCompare(f"{directory} holds no signed certificate. `plotarmor assess --key FILE` signs one")
     names = {item.read_unverified().assessment.agent.name for item in signed}
+    found = _find(events, names, window)
+    if not found.runs and not found.unknown:
+        raise CannotCompare(_nothing(events, names, found))
     works: dict[tuple[str, str, str | None], list[ObservedRun]] = {}
-    for run in _runs(events, names, window):
+    for run in found.runs:
         about = run.start.context
         works.setdefault((about.agent.name, about.agent.version, about.certificate_id), []).append(run)
-    return [_compared(directory, signed, runs, window) for _, runs in sorted(works.items(), key=lambda item: str(item[0]))]
+    in_order = sorted(works.items(), key=lambda item: str(item[0]))
+    return [_compared(directory, signed, runs, window) for _, runs in in_order], found
 
 
-def _runs(file: str, names: set[str], window: Window) -> list[ObservedRun]:
-    """The production runs of these agents that nobody else started, in the order of their start."""
-    mine, elsewhere, other = [], set[str](), 0
-    for event in _starts(file):
-        assert isinstance(event.body, RunStarted)  # the first event of a run is always its start
-        about = event.body.context
+def _find(file: str, names: set[str], window: Window) -> Found:
+    """The production runs of these agents that nobody else started, in the order of their start. A run of this
+    project whose start cannot be read may be one of them, so it is `unknown` and not left out."""
+    mine: list[Event] = []
+    unknown: list[str] = []
+    elsewhere: Counter[str] = Counter()
+    outside = 0
+    for scope, run_id, first in _firsts(file):
+        if first is None or not isinstance(first.body, RunStarted):
+            # What is left of it can still show that it started before the time.
+            early = first is not None and first.at_ms is not None and first.at_ms < window.from_ms
+            if scope == SCOPE and not early:
+                unknown.append(run_id)
+            continue
+        about = first.body.context
         if about.agent.name not in names or about.plane is not Plane.PRODUCTION or about.root_run_id is not None:
             continue
-        if event.at_ms is None:
-            raise CannotCompare(f"{event.run_id} does not say when it started, so nobody knows if it belongs here")
-        if not window.from_ms <= event.at_ms < window.to_ms:
-            other += 1
-        elif (event.org_id, event.project_id) != SCOPE:
-            elsewhere.add(f"{event.org_id}/{event.project_id}")
+        inside = first.at_ms is not None and window.from_ms <= first.at_ms < window.to_ms
+        if scope != SCOPE:
+            elsewhere["/".join(scope)] += inside
+        elif first.at_ms is None:
+            unknown.append(run_id)
+        elif inside:
+            mine.append(first)
         else:
-            mine.append(event)
-    if not mine:
-        who, why = " or ".join(sorted(names)), ""
-        if elsewhere:
-            why = (
-                f". Its runs belong to {', '.join(sorted(elsewhere))}, and the certificate to {'/'.join(SCOPE)}. Record "
-                f'them with Armor(..., organization="{SCOPE[0]}", project="{SCOPE[1]}")'
-            )
-        elif other:
-            why = f". There are {other} outside this time: choose more --days"
-        raise CannotCompare(f"{file} has no production run of {who} in this time{why}")
+            outside += 1
+    runs = []
     store = SqliteEventStore(file)
     try:
-        mine.sort(key=lambda event: (event.at_ms or 0, event.run_id))
-        return [ObservedRun(tuple(passport.read_work(store, *SCOPE, event.run_id))) for event in mine]
+        for event in sorted(mine, key=lambda event: (event.at_ms or 0, event.run_id)):
+            try:
+                runs.append(ObservedRun(tuple(passport.read_work(store, *SCOPE, event.run_id))))
+            except ValueError:  # a later event cannot be read
+                unknown.append(event.run_id)
     finally:
         store.close()
+    return Found(tuple(runs), tuple(sorted(unknown)), {k: n for k, n in sorted(elsewhere.items()) if n}, outside)
 
 
-def _starts(file: str) -> Iterator[Event]:
-    """An event store can only be asked for a run by its id, so this asks the file. Read-only: a file that is
-    something else stays as it is."""
+def _firsts(file: str) -> Iterator[tuple[tuple[str, str], str, Event | None]]:
+    """The first event that is there of every run, or None if it cannot be read. An event store can only be
+    asked for a run by its id, so this asks the file. Read-only: a file that is something else stays as it is."""
+    query = (
+        "SELECT org_id, project_id, run_id, event FROM events AS e WHERE seq = (SELECT MIN(seq) FROM events "
+        "WHERE org_id = e.org_id AND project_id = e.project_id AND run_id = e.run_id)"
+    )
     with closing(sqlite3.connect(f"{Path(file).resolve().as_uri()}?mode=ro", uri=True)) as db:
-        for (text,) in db.execute("SELECT event FROM events WHERE seq = 1"):
-            yield Event.from_dict(loads(text))
+        for org_id, project_id, run_id, text in db.execute(query):
+            try:
+                first = Event.from_dict(loads(text))
+            except ContractError:
+                first = None
+            yield (org_id, project_id), run_id, first
+
+
+def _nothing(file: str, names: set[str], found: Found) -> str:
+    said = f"{file} has no production run of {' or '.join(sorted(names))} in this time"
+    if found.elsewhere:
+        return (
+            f"{said}. Its runs belong to {', '.join(found.elsewhere)}, and the certificate to {'/'.join(SCOPE)}. Record "
+            f'them with Armor(..., organization="{SCOPE[0]}", project="{SCOPE[1]}")'
+        )
+    return f"{said}. There are {found.outside} outside this time: choose more --days" if found.outside else said
 
 
 def _compared(
@@ -147,7 +193,8 @@ def _compared(
     if baseline is None:
         return Compared(running, len(runs), None, None)
     answer = baseline.verification
-    if answer.usable:  # also whether its evidence is still there
+    if answer.usable or answer.state is VerificationState.REVOCATION_UNKNOWN:
+        # It also looks if the evidence is still there, and says what is wrong with the revocations.
         answer = assess.verify(directory, baseline.signed.certificate_id) or answer
     if answer.state is VerificationState.NOT_CHECKED:
         raise CannotCompare(answer.reason)
@@ -162,6 +209,24 @@ def _compared(
 
 
 _MARKS = {Status.MET: "ok", Status.NOT_MET: "DRIFT"}
+
+
+def _note(text: str) -> None:
+    print(f"plotarmor: drift: note: {text}", file=sys.stderr)
+
+
+def _runs(count: int) -> str:
+    return "1 run is" if count == 1 else f"{count} runs are"
+
+
+def _unknown(runs: Sequence[str]) -> list[str]:
+    if not runs:
+        return []
+    shown = "\n".join(f"  {run_id}" for run_id in runs[:20]) + (f"\n  and {len(runs) - 20} more" if len(runs) > 20 else "")
+    return [
+        f"BLOCK: {_runs(len(runs))} not whole: the start or another event is missing or cannot be read. Nobody can say "
+        f"what {'it' if len(runs) == 1 else 'they'} did, or for which agent. What is not known is no pass.\n{shown}"
+    ]
 
 
 def _text(one: Compared, days: int) -> str:
@@ -199,4 +264,4 @@ def _as_dict(one: Compared) -> dict[str, Any]:
     }
 
 
-__all__ = ["CannotCompare", "Compared", "check", "main"]
+__all__ = ["CannotCompare", "Compared", "Found", "check", "main"]

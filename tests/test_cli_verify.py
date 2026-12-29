@@ -91,7 +91,7 @@ class VerifyCommandTest(unittest.TestCase):
                 self.assertEqual((code, err), (1, ""))
                 self.assertEqual(out, f"{state}: {reason}\n")
 
-    def test_a_damaged_revocation_is_exit_1_and_gives_no_detail_of_it(self) -> None:
+    def test_a_damaged_revocation_is_exit_1_and_names_the_file_only(self) -> None:
         """tests/test_cli_records.py has every kind of damage."""
         directory = self.copy(self.good, "damaged-revocation")
         certificate.revoke(
@@ -102,11 +102,47 @@ class VerifyCommandTest(unittest.TestCase):
         path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "project_id": "another"}))
         code, out, err = self.command(str(directory), self.good_id)
         self.assertEqual((code, err), (1, ""))
-        self.assertEqual(out, "revocation_unknown: Nobody could say whether it was revoked.\n")
+        self.assertTrue(out.startswith("revocation_unknown: Nobody could say whether it was revoked. "), out)
+        self.assertIn(path.name, out)
+        self.assertNotIn("other project detail", out)
         with without_signatures():
             code, out, err = self.command(str(directory), self.good_id)
         self.assertEqual((code, out), (2, ""))
         self.assertIn("not_checked", err)
+
+    def test_a_revocation_under_another_name_or_half_written_is_exit_1(self) -> None:
+        for name, cut, state in (("renamed.txt", 0, "revoked"), ("half.part", 20, "revocation_unknown")):
+            with self.subTest(name):
+                directory = self.copy(self.good, name)
+                certificate.revoke(
+                    DirectoryRecords(directory), ORGANIZATION, PROJECT, self.good_assessment,
+                    at_ms=1, actor="a-tester", reason="The tool changed.",
+                )  # fmt: skip
+                path = next((directory / "records" / "Revocation").iterdir())
+                whole = path.read_bytes()
+                path.unlink()
+                path.with_name(name).write_bytes(whole[: len(whole) - cut])
+                code, out, err = self.command(str(directory), self.good_id)
+                self.assertEqual((code, err), (1, ""))
+                self.assertTrue(out.startswith(f"{state}:"), out)
+
+    def test_a_revocation_that_was_deleted_and_a_directory_without_the_index_are_exit_1(self) -> None:
+        directory = self.copy(self.good, "deleted")
+        certificate.revoke(
+            DirectoryRecords(directory), ORGANIZATION, PROJECT, self.good_assessment,
+            at_ms=1, actor="a-tester", reason="The tool changed.",
+        )  # fmt: skip
+        next((directory / "records" / "Revocation").iterdir()).unlink()
+        old = self.copy(self.good, "old")
+        (old / "revocations.json").unlink()
+        for folder in (directory, old):
+            with self.subTest(folder.name):
+                code, out, err = self.command(str(folder), self.good_id)
+                self.assertEqual((code, err), (1, ""))
+                self.assertRegex(out, r"(?s)^revocation_unknown: .*revocations\.json.*ssess the version again")
+
+    def test_a_copy_on_another_machine_verifies(self) -> None:
+        self.assertEqual(self.command(str(self.copy(self.good, "copy")), self.good_id)[0], 0)
 
     def test_missing_evidence_is_never_valid(self) -> None:
         for name, missing in (("no-record", "record"), ("no-events", "event")):
