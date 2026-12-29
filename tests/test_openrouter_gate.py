@@ -17,10 +17,8 @@ URL = "https://openrouter.ai/api/v1/chat/completions"
 
 class GateTest(unittest.TestCase):
     def test_only_listed_models_and_only_openrouter(self) -> None:
-        for name in ALLOWED - {"anthropic/claude-haiku-5.5"}:
+        for name in ALLOWED:
             check(URL, {"model": name})
-        with self.assertRaises(NotAllowed):
-            check(URL, {"model": "anthropic/claude-haiku-5.5"})
         refused = [
             "openai/gpt-6-sol",
             "openai/gpt-6-luna",

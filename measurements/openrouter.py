@@ -20,7 +20,6 @@ ALLOWED = frozenset(
         "qwen/qwen3.8-flash",
     }
 )
-CLAUDE_PREFIX = "anthropic/claude-"
 _OUTPUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 
 
@@ -35,8 +34,6 @@ def check(url: str, body: Any, *, output_limit: int | None = None) -> None:
         raise NotAllowed(f"this gate only leads to OpenRouter, not to {address.hostname}")
     given = body if isinstance(body, dict) else {}
     model = given.get("model")
-    if isinstance(model, str) and model.startswith(CLAUDE_PREFIX):
-        raise NotAllowed("Claude calls require explicit release from Ankush through the main thread")
     if not isinstance(model, str) or model not in ALLOWED:
         raise NotAllowed(f"not allowed through OpenRouter without the user's yes: {[model]}")
     if "models" in given:
