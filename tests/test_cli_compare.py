@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest import mock
 
 from plotarmor import cli
@@ -253,29 +254,53 @@ class ReaderScenarioTest(unittest.TestCase):
     def assert_reader_result(self, record: dict[str, object]) -> None:
         self.assertEqual(mismatches(self.reader_schema(), record), (), record)
 
-    def run_scenario(self, given: dict[str, object]) -> dict[str, object]:
+    def run_scenario(self, base: str, head: str, **given: Any) -> dict[str, object]:
+        """In a repository of its own: a fresh clone has only the last commit, and may hold changes."""
         with tempfile.TemporaryDirectory() as folder:
+            repository, output = Path(folder, "repository"), Path(folder, "output")
+            repository.mkdir()
+            output.mkdir()
+
+            def git(*arguments: str) -> str:
+                who = ("-c", "user.name=test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false")
+                done = subprocess.run(["git", *who, *arguments], cwd=repository, check=True, capture_output=True, text=True)
+                return done.stdout.strip()
+
+            before = self.AGENT.read_text(encoding="utf-8")
+            gives_up = next(line for line in before.splitlines() if line.strip().startswith("return") and "order-100" in line and "answer" not in line)
+            again = gives_up[: len(gives_up) - len(gives_up.lstrip())] + 'answer = create_refund("order-100", 2_000, "USD", idempotency_key="again")'
+            retries = before.replace(gives_up, again)
+            guarded = retries.replace('mode=sys.argv[1] if len(sys.argv) > 1 else "observe"', 'mode="guard"').replace("import sys\n\n", "")
+            self.assertEqual(len({before, retries, guarded}), 3)
+            git("init", "--quiet")
+            commits = {}
+            for name, text in (("before", before), ("retries", retries), ("guarded", guarded)):
+                (repository / "agent.py").write_text(text, encoding="utf-8")
+                git("add", "agent.py")
+                git("commit", "--quiet", "-m", name)
+                commits[name] = git("rev-parse", "HEAD")
             scenario_path = Path(folder) / "scenario.json"
-            scenario_path.write_text(json.dumps(given), encoding="utf-8")
+            scenario = self.scenario(base=commits[base], head=commits[head], **given)
+            scenario_path.write_text(json.dumps(scenario), encoding="utf-8")
             record, _ = compare.run(
-                str(self.AGENT), scenario=str(scenario_path), output_dir=folder, identifier=str(given["id"])
+                str(repository / "agent.py"), scenario=str(scenario_path), output_dir=str(output), identifier=str(scenario["id"])
             )
             return record
 
     def test_null_agent_uses_the_command_file_and_runs_to_the_end(self) -> None:
         record = self.run_scenario(
-            self.scenario(base=self.BASE, head=self.HEAD, kind="unknown_outcome", direction="improvement", rule={"head_right_at_least": 1, "base_right_at_most": 0})
+            "retries", "guarded", kind="unknown_outcome", direction="improvement", rule={"head_right_at_least": 1, "base_right_at_most": 0}
         )
-        self.assertEqual(record["outcome"], "confirmed")
+        self.assertEqual(record["outcome"], "confirmed", record)
         self.assertEqual(record["fault"], "The answer is lost after the write in create_refund.")
         self.assert_reader_result(record)
 
     def test_both_demo_results_fit_the_reader_schema(self) -> None:
         regression = self.run_scenario(
-            self.scenario(base="63f9b0008cb9b0aafe3c17f21efbe82a05d81677", head="9cf5fff14201dbb22fb9011428a7664fd56300c3", kind="unknown_outcome", direction="regression", rule={"head_wrong_at_least": 1})
+            "before", "retries", kind="unknown_outcome", direction="regression", rule={"head_wrong_at_least": 1}
         )
         improvement = self.run_scenario(
-            self.scenario(base=self.BASE, head=self.HEAD, kind="unknown_outcome", direction="improvement", rule={"head_right_at_least": 1, "base_right_at_most": 0})
+            "retries", "guarded", kind="unknown_outcome", direction="improvement", rule={"head_right_at_least": 1, "base_right_at_most": 0}
         )
         self.assertEqual((regression["outcome"], improvement["outcome"]), ("confirmed", "confirmed"))
         self.assert_reader_result(regression)
