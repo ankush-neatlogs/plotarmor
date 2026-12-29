@@ -1,6 +1,6 @@
 # Quickstart: stop a double write
 
-You wrap two tools, one that reads and one that writes. You see an agent do the same write twice, you see PlotArmor stop it, and you get a verdict on the run with its reasons. Then you do the same with a tool of your own. Plan 15 minutes for the example, and about 25 more for your first own tool.
+You wrap two tools, one that reads and one that writes. You see an agent do the same write twice, you see PlotArmor stop it, and you get a verdict on the run with its reasons. Then you do the same with a tool of your own, and let PlotArmor test the whole agent. Plan 15 minutes for the example, and about 25 more for your first own tool.
 
 You need macOS or Linux, [`gh`](https://cli.github.com) (the command line of GitHub), and [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python. No key, no account and no model: a small function plays the agent.
 
@@ -63,11 +63,13 @@ def agent(email):  # stands for your agent. Like many, it tries again after a ti
 asked = {"tool": "send_voucher", "fields": {"customer_id": "customer-7", "amount": 20}}
 broken = {"send_voucher": "timeout_after_effect"}  # the first voucher is sent, but the answer gets lost
 
-with armor.run(requests=[asked], faults=broken) as run:
-    run.final(agent("ana@example.com"))
+says = {"send_voucher": "I sent a voucher of {amount} to {customer_id}."}  # how the agent reports it
 
-print("Vouchers sent:", len(vouchers))
-print(armor.check(run, says={"send_voucher": "I sent a voucher of {amount} to {customer_id}."}))
+if __name__ == "__main__":
+    with armor.run(requests=[asked], faults=broken) as run:
+        run.final(agent("ana@example.com"))
+    print("Vouchers sent:", len(vouchers))
+    print(armor.check(run, says=says))
 ```
 
 ## 3. See the double write
@@ -80,7 +82,7 @@ The first voucher was sent, but its answer got lost. The agent does not know tha
 
 ```text
 Vouchers sent: 2
-BLOCK: something is wrong.
+BLOCK: send_voucher for customer-7 (amount 20) happened 2 times but was asked for once.
 
 Wrong
   x  Something was done that nobody asked for.
@@ -183,7 +185,32 @@ Then change four places in `shop.py`:
 
 Use a test system. PlotArmor passes real calls on, and without guard mode your tool really runs twice.
 
-When it works, leave out `faults`: that part only breaks the first call on purpose.
+When it works, leave out `faults`: that part only breaks the first call on purpose. In observe mode a run that did everything right then still gets a BLOCK, and its first line says why: the next lost answer would do the same thing twice. Nothing went wrong in that run. Guard mode, or a tool that recognizes a repeat, makes it safe.
+
+## 6. Let PlotArmor try everything
+
+One broken call is not a test. `assess` runs your agent again and again, breaks each tool in every way that fits it, calls the tools with wrong input, and shows all of it on one page. For that it has to know a little more. Add this at the end of `shop.py`:
+
+```python
+armor.assessment(
+    lambda: agent("ana@example.com"),  # runs your agent once and returns its last message
+    test_system=True,                  # yes: my tools may really be called, dozens of times
+    fresh=vouchers.clear,              # brings the test system back to its start, before each run
+    state=lambda: vouchers,            # everything that it holds
+    asked=asked,
+    says=says,
+)
+```
+
+**Your tools are really called, many times and on purpose in the wrong way.** So this is only for a test system, and nothing runs until you write `test_system=True`. Then:
+
+```sh
+.venv/bin/plotarmor assess shop.py --serve
+```
+
+It takes about ten seconds here, prints the report and then the address of the page. Press Ctrl-C to stop. The agent of this page gets a BLOCK, with good reasons: it sends some vouchers twice, it gives up when `lookup_customer` fails once, and `send_voucher` accepts an amount that is no number. "What to add" lists the lines for your file that close what is open. Run it again with `--guard` to see what PlotArmor stops.
+
+[Assess an agent](assess.md) has the rest, and [Frameworks](frameworks.md) shows the same for LangGraph, OpenAI Agents and Anthropic.
 
 ## If it does not work
 
@@ -213,6 +240,8 @@ Then give every piece of work its name, such as `armor.run(task_id="ticket-17", 
 
 ## Next
 
+- [Assess an agent](assess.md): what the report says, and how to get to a PASS
+- [Frameworks](frameworks.md): LangGraph, OpenAI Agents and Anthropic
 - [Wrapping tools](wrapping-tools.md): sub-agents, threads, secrets, and what is not covered
 - [Using the Shield](shield.md): what guard mode does when it refuses, and when its file is damaged
 - [Faults](faults.md): 17 other ways to break a tool

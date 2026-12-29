@@ -142,7 +142,7 @@ class CommandTest(DemoCase):
 
     def test_the_readme_shows_the_real_output(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        shown = readme.split("```text\n", 1)[1].split("\n```", 1)[0]
+        shown = next(b.split("\n```", 1)[0] for b in readme.split("```text\n") if b.startswith("PlotArmor demo:"))
         directory = self.new_directory()
         text = self.command("demo", directory=directory)[1].rstrip("\n")
         place = re.search(r"Evidence: (\S+)", shown).group(1)

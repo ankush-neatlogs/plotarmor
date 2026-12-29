@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-SERVE = ".venv/bin/plotarmor serve"
+SERVE = re.compile(r"\.venv/bin/plotarmor (serve\b|assess\b.*--serve)")
 BLOCK = re.compile(r"(?P<before>[^\n]*)\n\n```(?P<kind>\w+)\n(?P<text>.*?)```", re.DOTALL)
 
 
@@ -64,7 +64,11 @@ class FirstHourTest(unittest.TestCase):
                     output = self.shell(content)
                 elif kind == "python":
                     name = re.search(r"Save this as `([\w.]+)`", block["before"])
-                    if name:
+                    more = re.search(r"Add this at the end of `([\w.]+)`", block["before"])
+                    if more:
+                        with (self.folder / more[1]).open("a", encoding="utf-8") as file:
+                            file.write(f"\n{content}")
+                    elif name:
                         (self.folder / name[1]).write_text(content, encoding="utf-8")
                     else:
                         self.shell(f".venv/bin/python - <<'EOF'\n{content}EOF")
@@ -81,9 +85,8 @@ class FirstHourTest(unittest.TestCase):
             for line in commands.splitlines()
         ]
         commands = "\n".join(re.sub(r"\s+# refused[^;]*", "", line) for line in lines)
-        served = [line for line in commands.splitlines() if line.startswith(SERVE)]
+        served = [line for line in commands.splitlines() if SERVE.match(line)]
         for line in served:
-            self.serve(line)
             commands = commands.replace(line, "")
         done = subprocess.run(
             ["bash", "-e", "-c", f"{commands}\npwd > {self.home}/where"],
@@ -93,19 +96,26 @@ class FirstHourTest(unittest.TestCase):
         self.folder = Path((self.home / "where").read_text(encoding="utf-8").strip())
         if ".venv/bin/python" in commands:
             self.assertEqual(done.stderr, "", "a program of the page prints a warning")
-        return done.stdout
+        return done.stdout + "".join(self.serve(line) for line in served)
 
-    def serve(self, line: str) -> None:
-        """It runs until Ctrl-C. A test may only open a free port."""
+    def serve(self, line: str) -> str:
+        """It runs until Ctrl-C. A test may only open a free port. Returns the two lines that say the most."""
         process = subprocess.Popen(
             ["bash", "-c", f"exec {line} --port 0"],
             cwd=self.folder, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )  # fmt: skip
         self.addCleanup(process.kill)
         assert process.stdout is not None
-        self.assertIn("http://127.0.0.1:", process.stdout.readline())
+        said: list[str] = []
+        for text in process.stdout:
+            said.append(text)
+            if "http://127.0.0.1:" in text:
+                break
+        self.assertIn("http://127.0.0.1:", said[-1], "".join(said)[-2000:])
         process.send_signal(signal.SIGINT)
         self.assertIn("Stopped", process.communicate(timeout=60)[0])
+        verdict = next((i for i, text in enumerate(said) if re.match("(PASS|WARN|BLOCK): ", text)), len(said))
+        return "".join(said[verdict : verdict + 2])
 
     def same_place(self, text: str) -> str:
         """The demo names a new directory each time."""
@@ -122,7 +132,7 @@ class FirstHourTest(unittest.TestCase):
         self.assertNotIn(".plotarmor", left.stdout)  # what an agent sent must not be committed by accident
 
     def test_every_link_goes_somewhere(self) -> None:
-        for page in ("README.md", "docs/quickstart.md", "docs/wrapping-tools.md"):
+        for page in ("README.md", "docs/quickstart.md", "docs/wrapping-tools.md", "docs/assess.md", "docs/frameworks.md"):
             text = (ROOT / page).read_text(encoding="utf-8")
             for target, anchor in re.findall(r"\]\((?!https?:)([^)#]*)(?:#([^)]*))?\)", text):
                 file = (ROOT / page).parent / target if target else ROOT / page

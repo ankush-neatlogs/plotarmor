@@ -4,6 +4,7 @@ import type { Assessment, Check, ClaimReport, EvidenceRef, OutcomeEconomics, Rec
 import type { Area } from "./results.ts";
 import { faultName } from "./words.ts";
 
+export type ToAdd = { readonly line: string; readonly why: string };
 export type NotTried = { readonly fault: string; readonly tool: string; readonly why: string };
 
 /** `GET /assessments/{id}/report`. A part is null when its record is gone or was changed. */
@@ -15,6 +16,8 @@ export type Report = {
   readonly next: string | null;
   readonly guard: boolean;
   readonly areas: readonly Area[];
+  /** For an agent of the user's own: the lines that close what is open. */
+  readonly to_add: readonly ToAdd[];
   readonly not_tried: readonly NotTried[];
   /** `signed`: the signature was checked and is good. `state` is null when nobody signed it. */
   readonly certificate: {
