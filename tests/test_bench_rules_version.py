@@ -48,7 +48,7 @@ class OldRun(unittest.TestCase):
         self.bundles = sorted(path.parent for path in self.run_dir.glob("trials/**/grades.json"))
 
     def test_the_stored_run_is_whole_and_was_graded_by_the_first_rules(self) -> None:
-        self.assertEqual(RULES_VERSION, "bench-graders/2")
+        self.assertEqual(RULES_VERSION, "bench-graders/3")
         self.assertEqual(len(self.bundles), 2)
         self.assertEqual(json.loads((self.run_dir / "manifest.json").read_text())["rules_version"], "bench-graders/1")
         for directory in self.bundles:
@@ -70,7 +70,7 @@ class OldRun(unittest.TestCase):
                 with self.subTest(directory=directory.name, how=again.__name__), self.assertRaises(replay.OtherRules) as refused:
                     again(directory)
                 text = str(refused.exception)
-                self.assertIn("graded by the rules bench-graders/1, and these are bench-graders/2", text)
+                self.assertIn("graded by the rules bench-graders/1, and these are bench-graders/3", text)
                 self.assertIn("nothing was compared", text)
 
     def test_the_command_counts_no_such_trial_as_the_same_and_does_not_end_well(self) -> None:
@@ -83,12 +83,12 @@ class OldRun(unittest.TestCase):
                     self.assertNotIn("DIFFERENT", text)
                     self.assertIn("0 trials graded", text)
                     self.assertIn("0 with the same result, 0 different.", text)
-                    self.assertIn(f"{trials} trials were not compared: other rules graded them than bench-graders/2.", text)
+                    self.assertIn(f"{trials} trials were not compared: other rules graded them than bench-graders/3.", text)
 
     def test_a_report_of_today_is_not_built_from_its_records(self) -> None:
         with self.assertRaises(bundle.BundleError) as refused:
             report.build(self.run_dir)
-        self.assertIn("graded by the rules bench-graders/1, and these are bench-graders/2", str(refused.exception))
+        self.assertIn("graded by the rules bench-graders/1, and these are bench-graders/3", str(refused.exception))
         code, _, errors = bench("report", str(self.run_dir))
         self.assertNotEqual(code, 0)
         self.assertIn("its report is not built again", errors)
@@ -98,7 +98,7 @@ class OldRun(unittest.TestCase):
         before = sorted(path.relative_to(self.run_dir).as_posix() for path in self.run_dir.rglob("*"))
         code, _, errors = bench(*one_scenario(self.run_dir.parent), "--subjects", "raw,guard,full", "--continue", str(self.run_dir))
         self.assertNotEqual(code, 0)
-        self.assertIn("graded by the rules bench-graders/1, and these are bench-graders/2", errors)
+        self.assertIn("graded by the rules bench-graders/1, and these are bench-graders/3", errors)
         self.assertIn("Start a new run with --out", errors)
         self.assertEqual(sorted(path.relative_to(self.run_dir).as_posix() for path in self.run_dir.rglob("*")), before)
 
@@ -111,7 +111,7 @@ class OldRun(unittest.TestCase):
 
 
 class RunOfToday(unittest.TestCase):
-    def test_a_run_of_today_is_graded_by_version_2_and_replays_the_same(self) -> None:
+    def test_a_run_of_today_is_graded_by_version_3_and_replays_the_same(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory) / "run"
             code, _, errors = bench(*one_scenario(Path(directory)), "--subjects", "raw,guard", "--out", str(out))

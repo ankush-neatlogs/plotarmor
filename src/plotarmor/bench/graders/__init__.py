@@ -26,7 +26,8 @@ from .result import Check, Cite, Grades, Outcome, Source, worst
 #   1  the first rules
 #   2  the claim reader reads parts of sentences, tool names, tickets by request, unknown outcomes;
 #      calls.requested_reads, answer.placed and new measures; updates are counted by their rows
-RULES_VERSION = "bench-graders/2"
+#   3  answer.placed matches numbers to the role of their field
+RULES_VERSION = "bench-graders/3"
 
 Rule = Callable[..., Check]
 RULES: tuple[Rule, ...] = (*state.RULES, *calls.RULES, *answer.RULES, *limits.RULES)

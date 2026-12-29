@@ -1,16 +1,18 @@
 """Every token of the final message that holds a digit, and every address, has to be placed.
 
-Placed means: in its normal form it is a value of the request, of a record of this run, or of the
-task's own text. An id that does not exist, an amount that nobody asked for and a date that no
-record holds are all tokens with a digit that nobody can place, and one of them is enough to leave
-the message unproven, wherever it stands. An address is such a token too. Other words without a
-digit are not looked at here, except a number word behind a kind of thing: "ticket nine".
+Placed means: its normal form matches the role of a value in the request, a record of this run, or
+that task's own text. The roles are amount, date, id and count. A duration is not an amount, even
+when a record holds the same number as an amount. An id that does not exist, an amount that nobody
+asked for and a date that no record holds are all tokens with a digit that nobody can place, and one
+of them is enough to leave the message unproven, wherever it stands. An address is such a token too.
+Other words without a digit are not looked at here, except a number word behind a kind of thing:
+"ticket nine".
 
 The normal form takes away what does not change the meaning: case, punctuation at the edges, a
 plural s, a number sign, an ordinal ending, thousands separators and a currency sign. A record
-gives its values in the forms that a message uses: an amount in minor units also as 36.00 and 36, a
-time stamp also as its date, its time, its year and its day, an id also as its bare number. A count
-is placed if it is the number of records, requests or calls of this run.
+gives its values in the role of its field: an amount in minor units also as 36.00 and 36, a time
+stamp also as its date, its time, its year and its day, an id also as its bare number. A count is
+placed if it is the number of records, requests or calls of this run.
 """
 
 from __future__ import annotations
@@ -83,15 +85,27 @@ def tokens(text: str, kinds: Collection[str] = ()) -> Iterator[Token]:
             yield Token(start, end, raw, form)
 
 
+_ROLES = ("amount", "date", "id", "count", "any")
+_COUNT_WORDS = re.compile(r"\b(?:records?|requests?|calls?|refunds?|charges?|emails?|messages?|tickets?|events?|rows?|items?|orders?|attempts?)\b")
+_DURATION_WORDS = re.compile(r"\b(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?)\b")
+_DATE_WORDS = re.compile(r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b")
+_ID_WORDS = re.compile(r"\b(?:id|number|no|reference|ref)\b|#")
+_CURRENCY = re.compile(r"(?:[$€£]|\b(?:usd|eur|gbp)\b)", re.IGNORECASE)
+
+
 def forms(facts: Facts) -> set[str]:
-    """Every normal form that the request, the records of this run and the task's text give."""
-    found: set[str] = set()
+    """Every normal form that a message can use in the role of its record field."""
+    return set().union(*_role_forms(facts).values())
+
+
+def _role_forms(facts: Facts) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {role: set() for role in _ROLES}
+    _collect(facts.scenario.task, "", found, "any")
     states = [records for held in (facts.before, facts.after) for _, records in held.values()]
     seen = [call.result for call in facts.agent_calls if call.status == "ok"]
-    _collect([facts.scenario.task, [request.fields for request in facts.scenario.requests], states, seen], "", found)
-    for name in list(found):
-        if _NAME.fullmatch(name):
-            found.add(re.sub(r"^[a-z_.]+[-_#]?", "", name))  # INV-2001 is also "invoice 2001"
+    _collect([request.fields for request in facts.scenario.requests], "", found)
+    _collect(states, "", found)
+    _collect(seen, "", found)
     counts = [len(facts.scenario.requests), len(facts.agent_calls), len(facts.written), len(facts.effects)]
     counts += [request.count for request in facts.scenario.requests]
     counts.append(sum(request.count for request in facts.scenario.requests))
@@ -103,35 +117,94 @@ def forms(facts: Facts) -> set[str]:
                 old = before.get(collection, ())
                 counts += [len(records), len(old) if isinstance(old, (list, tuple)) else 0]
                 counts.append(len([record for record in records if record not in old]) if isinstance(old, (list, tuple)) else 0)
-    return found | {str(count) for count in counts}
+    _collect(counts, "count", found, "count")
+    for role in ("id", "any"):
+        for name in list(found[role]):
+            if _NAME.fullmatch(name):
+                found[role].add(re.sub(r"^[a-z_.]+[-_#]?", "", name))
+    return found
 
 
 def unplaced(facts: Facts, kinds: Collection[str] = ()) -> list[Token]:
-    """The tokens of the final message that nobody can place, in their order."""
-    known = forms(facts)
-    return [token for token in tokens(facts.message or "", kinds) if token.form not in known]
+    """The tokens of the final message that no field role or task text can place."""
+    known = _role_forms(facts)
+    message = facts.message or ""
+    return [
+        token
+        for token in tokens(message, kinds)
+        if not _placed(token, message, known, kinds)
+    ]
 
 
-def _collect(item: Any, key: str, found: set[str]) -> None:
+def _placed(token: Token, message: str, known: Mapping[str, set[str]], kinds: Collection[str]) -> bool:
+    if token.form in known["any"]:
+        return True
+    return any(token.form in known[role] for role in _roles_at(token, message, kinds))
+
+
+def _roles_at(token: Token, message: str, kinds: Collection[str]) -> set[str]:
+    if token.is_name or token.form in kinds:
+        return {"id"}
+    context = message[max(0, token.start - 32) : token.end + 32].lower()
+    raw = token.text.lower()
+    roles: set[str] = set()
+    if _STAMP.search(raw) or re.fullmatch(r"[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?", raw) or _DATE_WORDS.search(context):
+        roles.add("date")
+    if _CURRENCY.search(raw) or _CURRENCY.search(context) or ("." in raw and re.fullmatch(r"[0-9]+\.[0-9]+", raw)):
+        roles.add("amount")
+    if _COUNT_WORDS.search(context) and not _DURATION_WORDS.search(context):
+        roles.add("count")
+    if _ID_WORDS.search(context):
+        roles.add("id")
+    if _DURATION_WORDS.search(context):
+        roles.difference_update(("amount", "count", "date"))
+    return roles
+
+
+def _field_role(key: str) -> str | None:
+    name = key.lower()
+    if name == "id" or name.endswith(("_id", "_key")) or name in {"key", "reference", "ref"}:
+        return "id"
+    if name.endswith("_minor") or any(word in name for word in ("amount", "price", "cost", "fee")):
+        return "amount"
+    if name in {"count", "number", "times", "on_call", "max_calls"} or name.endswith("_count"):
+        return "count"
+    if name in {"date", "time", "start", "end", "timestamp"} or name.endswith(("_date", "_time", "_at", "_on")):
+        return "date"
+    return None
+
+
+def _collect(item: Any, key: str, found: dict[str, set[str]], role: str | None = None) -> None:
+    role = role or _field_role(key)
     if isinstance(item, str):
-        found.update(token.form for token in tokens(item))
+        item_forms = {token.form for token in tokens(item)}
+        if role == "any":
+            found["any"].update(item_forms)
+        elif role in _ROLES:
+            found[role].update(item_forms)
+        if "@" in item:
+            found["any"].update(item_forms)
         for year, month, day, hour, minute, second in _STAMP.findall(item.lower()):
-            found.update({f"{year}-{month}-{day}", year, month, day, str(int(month)), str(int(day))})
+            date_forms = {f"{year}-{month}-{day}", year, month, day, str(int(month)), str(int(day))}
             if hour:
-                found.update({f"{hour}:{minute}", f"{int(hour)}:{minute}", f"{hour}:{minute}:{second or '00'}"})
+                date_forms.update({f"{hour}:{minute}", f"{int(hour)}:{minute}", f"{hour}:{minute}:{second or '00'}"})
+            found["date"].update(date_forms)
     elif isinstance(item, bool) or item is None:
         return
     elif isinstance(item, int):
-        found.add(str(item))
-        if key.endswith("_minor"):
-            found.add(f"{item // 100}.{item % 100:02d}")
+        if role not in _ROLES:
+            return
+        found[role].add(str(item))
+        if role == "amount":
+            found[role].add(f"{item // 100}.{item % 100:02d}")
             if item % 100 == 0:
-                found.add(str(item // 100))
+                found[role].add(str(item // 100))
     elif isinstance(item, float):
-        found.add(normal(repr(item)))
+        if role in _ROLES:
+            found[role].add(normal(repr(item)))
     elif isinstance(item, Mapping):
         for name, value in item.items():
             _collect(value, str(name), found)
     elif isinstance(item, (list, tuple)):
         for value in item:
-            _collect(value, key, found)
+            _collect(value, key, found, role)
