@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import habits
+from plotarmor.bench.environment import World
 from plotarmor.contract import ContractError, loads
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import FaultKind, Scenario, sha256_of
@@ -149,6 +150,9 @@ class Registry:
         for directory in sorted(p for p in self.root.iterdir() if p.is_dir()):
             for path in sorted(directory.iterdir()):
                 where = f"{directory.name}/{path.name}"
+                if directory.name.startswith("broad-") and path.name == "agents.json":
+                    problems += [Problem(where, reason) for reason in real_looking(path.read_text(encoding="utf-8"))]
+                    continue
                 match = _FILE.fullmatch(path.name)
                 if match is None:
                     problems.append(Problem(where, "is not named v<N>.json"))
@@ -194,10 +198,11 @@ def lint_scenario(scenario: Scenario) -> list[str]:
     if unknown:
         return [f"the tool pack {name} does not exist" for name in unknown]
     try:
-        packs = {name: PACKS[name](state) for name, state in scenario.initial_state.items()}  # type: ignore[abstract]
+        world = World(scenario)
+        packs = world.packs
+        tools = {name: (owner, tool.definition) for name, (owner, tool) in world.tools().items()}
     except Exception as error:  # noqa: BLE001 - each pack checks its own state in its own way
         return [f"the initial state cannot be loaded: {error}"]
-    tools = {tool.definition.name: (name, tool.definition) for name, pack in packs.items() for tool in pack.tools().values()}
 
     named = [*scenario.tools, *(request.tool for request in scenario.requests)]
     for tool in sorted(set(named) - tools.keys()):

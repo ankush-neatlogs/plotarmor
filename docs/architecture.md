@@ -406,9 +406,9 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `client/` | The action store and the sending of events over HTTP. Standard library only | `Client`, `HttpActionStore`, `EventSender` | SDK |
 | `cli/`, `webapp/` | Commands, and the web pages that `plotarmor show` serves | `main(argv)` | CLI |
 | `bench/` | Scenarios, runner, report. `bench/sandbox_tools.py` supplies ToolCert tests to the runner and CLI. `bench/trial.py` runs Receipts after read-back for `full` only. `bench/graders/` is independent | | Benchmark |
-| `measurements/broad/` | Checks the external broad scenario halves, hashes locked files, and reports stored broad runs | `python -m measurements.broad check`, `hash`, `report` | Benchmark |
+| `result_export.py` | Stable JSON exports for assessed and benchmarked runs | `validate`, `assess_results`, `benchmark_results` | Benchmark |
 
-Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane). `measurements/reader/` stores optional receipt-reader answers by input hash for offline replay.
+Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane). `measurements/broad/` checks scenario pairs and reports stored trials. `measurements/reader/` stores optional receipt-reader answers by input hash for offline replay.
 
 ### Turning events into the referee's `Run`
 

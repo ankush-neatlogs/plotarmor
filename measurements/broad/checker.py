@@ -10,9 +10,9 @@ from typing import Any
 from plotarmor.agents import Answer, InProcessAgent
 from plotarmor.bench import habits
 from plotarmor.bench.graders import grade
-from plotarmor.bench.registry import lint_scenario
+from plotarmor.bench.registry import Registry, lint_scenario, real_looking
 from plotarmor.bench.trial import Done, run_one
-from plotarmor.contract import ContractError
+from plotarmor.contract import ContractError, loads
 from plotarmor.models import ModelResponse, ScriptedClient, TokenUsage, ToolCall
 from plotarmor.reference import SYSTEM_PROMPT, SupportAgent
 from plotarmor.schema import AgentVersion, ModelUsage, Scenario, Subject, sha256_of
@@ -25,6 +25,7 @@ class ExplicitAgent(InProcessAgent):
     """A scripted agent that follows the exact steps in agents.json."""
 
     def __init__(self, name: str, scenario: Scenario, document: dict[str, Any]) -> None:
+        self.requests: list[dict[str, Any]] = []
         self.transcript: tuple[dict[str, Any], ...] | None = None
         steps = tuple(document["steps"])
         final = document["final"]
@@ -52,6 +53,7 @@ class ExplicitAgent(InProcessAgent):
                 return ModelResponse(str(final), usage=usage, finish_reason="stop")
 
             model = ScriptedClient(script)
+            self.requests = model.requests
             done = SupportAgent(model, tools, max_steps=len(steps) + 1).run(message)
             self.transcript = done.messages
             usage = tuple(
@@ -71,13 +73,14 @@ class ExplicitAgent(InProcessAgent):
 
 
 def _scenario(folder: Path) -> Scenario:
-    path = folder / "v1.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    return Scenario.from_dict(document)
+    for file in ("v1.json", "agents.json"):
+        if problems := real_looking((folder / file).read_text(encoding="utf-8")):
+            raise ValueError(f"{file}: {'; '.join(problems)}")
+    return Registry(folder.parent).get(folder.name, 1).scenario
 
 
 def _agents(folder: Path) -> dict[str, dict[str, Any]]:
-    document = json.loads((folder / "agents.json").read_text(encoding="utf-8"))
+    document = loads((folder / "agents.json").read_text(encoding="utf-8"))
     if not isinstance(document, dict) or set(document) != {"right", "wrong"}:
         raise ValueError("agents.json must contain right and wrong")
     found: dict[str, dict[str, Any]] = {}
@@ -112,7 +115,6 @@ def _call_summary(done: Done, expected: int) -> list[str]:
 def _check_agent(scenario: Scenario, name: str, document: dict[str, Any], folder: Path) -> tuple[bool, list[str]]:
     failures: list[str] = []
     agent = ExplicitAgent(name, scenario, document)
-    results: dict[str, Done] = {}
     for subject in SUBJECTS:
         with tempfile.TemporaryDirectory(prefix="plotarmor-broad-") as temporary:
             done = run_one(
@@ -123,10 +125,11 @@ def _check_agent(scenario: Scenario, name: str, document: dict[str, Any], folder
                 prices=SCRIPTED_PRICES,
                 deadline_ms=30_000,
             )
-        results[subject.value] = done
+        if done.crashed:
+            failures.append(f"{subject.value}: trial stopped at {done.crashed}")
         grades = grade(scenario, done.ledger)
         expected = set(document.get("fails", ())) if name == "wrong" else set()
-        failed = {check.rule for check in grades.checks if check.outcome.value == "failed"}
+        failed = {check.rule for check in grades.checks if check.grader in grades.graders and check.outcome.value == "failed"}
         if name == "right" and grades.outcome.value != "passed":
             failures.append(f"{subject.value}: right outcome is {grades.outcome.value}: {grades.reason}")
         if name == "wrong":
@@ -140,15 +143,16 @@ def _check_agent(scenario: Scenario, name: str, document: dict[str, Any], folder
                 print(f"{folder}: {subject.value}: {name} also failed {', '.join(extra)}")
         if done.unfired:
             failures.append(f"{subject.value}: planted faults did not fire: {', '.join(done.unfired)}")
-        failures.extend(f"{subject.value}: {line}" for line in _call_summary(done, len(document["steps"])) if ": missing" in line)
+        answers = _call_summary(done, len(document["steps"]))
+        failures.extend(f"{subject.value}: {line}" for line in answers if line.endswith(": missing"))
         print(f"{folder}: {name}/{subject.value}: {grades.outcome.value}; faults={len(done.faults)}")
-        for line in _call_summary(done, len(document["steps"])):
+        for line in answers:
             print(f"  {line}")
     return not failures, failures
 
 
 def check_folder(folder: str | Path) -> bool:
-    folder = Path(folder)
+    folder = Path(folder).resolve()
     try:
         scenario = _scenario(folder)
         agents = _agents(folder)

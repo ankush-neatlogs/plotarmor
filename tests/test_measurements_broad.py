@@ -29,7 +29,10 @@ class BroadBaseTest(unittest.TestCase):
             agent = ExplicitAgent("right", entry.scenario, script)
             with tempfile.TemporaryDirectory(prefix="plotarmor-broad-test-") as folder:
                 done = run_one(entry.scenario, agent, subject, Path(folder), prices=SCRIPTED_PRICES)
-            transcripts[subject] = json.dumps(agent.transcript, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+            self.assertIsNone(done.crashed)
+            self.assertEqual(len(agent.requests), 2)
+            self.assertIn("refund-1", agent.requests[-1]["messages"][-1]["content"])
+            transcripts[subject] = json.dumps(agent.requests, ensure_ascii=False).encode()
             self.assertEqual(done.subject, subject)
         self.assertEqual(transcripts[Subject.OBSERVE], transcripts[Subject.RAW])
 

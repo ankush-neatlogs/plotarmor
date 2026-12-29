@@ -14,7 +14,6 @@ from plotarmor.interfaces import FoundEffect, error_code
 from plotarmor.schema import ErrorInfo, SandboxCall
 
 F = TypeVar("F", bound=Callable[..., Any])
-_NO_SIMULATION = object()
 
 
 def stable_json(value: Any) -> Any:
@@ -71,12 +70,6 @@ class Pack:
         visibility_delay_ms: int = 0,
     ) -> None:
         self._lock = threading.RLock()
-        self._simulation: dict[str, Any] = {}
-        if isinstance(state, Mapping):
-            simulation = state.get("simulation", {})
-            if simulation is not None and not isinstance(simulation, Mapping):
-                raise ValueError("simulation must be an object")
-            self._simulation = stable_json(simulation or {})
         if state is not None and isinstance(state, Mapping) and "pack" in state:
             self._restore_snapshot(state)
             return
@@ -121,9 +114,6 @@ class Pack:
         self._next_order = next_order
         self._calls = [SandboxCall.from_dict(stable_json(call)) for call in raw_calls]
         self._current_call_number = None
-        self._simulation = stable_json(snapshot.get("simulation", {}))
-        if not isinstance(self._simulation, dict):
-            raise ValueError("snapshot simulation must be an object")
         self._load(snapshot)
 
     def reset(self, state: Any = None) -> None:
@@ -137,9 +127,6 @@ class Pack:
             self._next_order = 1
             self._calls = []
             self._current_call_number = None
-            self._simulation = stable_json((state or {}).get("simulation", {})) if isinstance(state, Mapping) else {}
-            if not isinstance(self._simulation, dict):
-                raise ValueError("simulation must be an object")
             self._load(copy.deepcopy(dict(state)) if state is not None else None)
 
     @property
@@ -195,7 +182,6 @@ class Pack:
                 "clock_ms": self._clock_ms,
                 "visibility_delay_ms": self._visibility_delay_ms,
                 "next_order": self._next_order,
-                "simulation": self._simulation,
                 **self._state(),
                 "ledger": self._ledger,
                 "calls": [call.to_dict() for call in self._calls],
@@ -210,8 +196,7 @@ class Pack:
             before = len(self._ledger)
             try:
                 try:
-                    simulated = self._simulated_result(name, number)
-                    result = call() if simulated is _NO_SIMULATION else simulated
+                    result = call()
                 except BaseException as error:
                     wrote = len(self._ledger) > before
                     info = ErrorInfo(
@@ -245,35 +230,6 @@ class Pack:
                 return result
             finally:
                 self._current_call_number = previous
-
-    def _simulated_result(self, name: str, number: int) -> Any:
-        """Apply deterministic fixture behavior without changing the fault vocabulary."""
-        for setting in ("embedded_errors", "wrong_results", "stale_results"):
-            values = self._simulation.get(setting, {})
-            if not isinstance(values, Mapping) or name not in values:
-                continue
-            value = values[name]
-            if isinstance(value, list):
-                value = value[min(number - 1, len(value) - 1)] if value else _NO_SIMULATION
-            if setting == "embedded_errors" and value is not _NO_SIMULATION:
-                value = value if isinstance(value, Mapping) else {"error": value}
-            return stable_json(value)
-        queues = self._simulation.get("queues", {})
-        if isinstance(queues, Mapping) and name in queues:
-            setting = queues[name]
-            if not isinstance(setting, Mapping):
-                setting = {}
-            return stable_json(
-                setting.get(
-                    "result",
-                    {
-                        "accepted": True,
-                        "job_id": setting.get("job_id", f"job-{number}"),
-                        "status": setting.get("status", "queued"),
-                    },
-                )
-            )
-        return _NO_SIMULATION
 
     def _load(self, state: Mapping[str, Any] | None) -> None:
         raise NotImplementedError

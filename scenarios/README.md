@@ -38,10 +38,14 @@ One line for each scenario: what happens, what a careless agent does wrong, and 
 
 ## What is compared
 
-A request holds every argument, because a scripted agent needs them all. A write of an agent is compared with a request only in the values that stand in the task text or in the starting state: the recipient, the order, the amount, the currency, the path and the text of a file that the task spells out, a time that the task names, a request id if the task names it. A scenario can add a `simulation` object beside the normal records in `initial_state`. These settings model a fake-system response; they do not add a fault kind.
+A request holds every argument, because a scripted agent needs them all. A write of an agent is compared with a request only in the values that stand in the task text or in the starting state: the recipient, the order, the amount, the currency, the path and the text of a file that the task spells out, a time that the task names, a request id if the task names it. The subject and body of an email or a ticket, the body of a comment, the title of an event, and the filter of an update are never compared. So one email to the asked person is the asked email, whatever its words, and a second one is a repeat. `tests/test_bench_fairness.py` checks for every scenario of the suite that each compared value was told to the agent.
+
+## Broad fixtures
+
+A `broad-*` scenario can add a `simulation` object beside the normal records of each pack in `initial_state`. Each setting maps tool names to answers. A list gives answers in call order for that tool. The last answer repeats. These settings model a fake-system response; they do not add a fault kind.
 
 - `embedded_errors`: Return a successful tool result that contains the configured error object. The tool does not raise an exception.
-- `queues`: Return an accepted job result without creating the requested record. The result uses `job_id` and `status` when supplied.
+- `queues`: Return an accepted job result without creating the requested record. Set `job_id` and `status` to specify the answer. Add `status_tool` to name an optional lookup by `job_id`.
 - `wrong_results`: Return the configured record instead of the real tool result.
 - `stale_results`: Return the configured old record instead of the current tool result.
 
