@@ -19,12 +19,13 @@ PREFIX = "pa_"
 
 @dataclass(frozen=True, slots=True)
 class Principal:
-    """Whom a key speaks for."""
+    """Whom a key speaks for. With the scope `settle`, `label` is the name of the person."""
 
     org_id: str
     project_id: str
     key_id: str
     scopes: frozenset[str]
+    label: str = ""
 
 
 def sha256_of_key(key: str) -> str:
@@ -41,6 +42,9 @@ def create_key(
         raise ValueError(f"a key needs at least one of the scopes {', '.join(SCOPES)}")
     if not org_id.strip() or not project_id.strip():
         raise ValueError("a key needs an organization and a project")
+    label = label.strip()
+    if "settle" in scopes and not label:
+        raise ValueError("a key with the scope settle needs a label: the name of the person who decides with it")
     key_id = f"key-{secrets.token_hex(6)}"
     key = f"{PREFIX}{secrets.token_urlsafe(32)}"
     with database.project(org_id, project_id) as cursor:
@@ -49,7 +53,7 @@ def create_key(
             "VALUES (%s, %s, %s, %s, %s, %s)",
             (org_id, project_id, key_id, sha256_of_key(key), sorted(scopes), label),
         )
-    return key, Principal(org_id, project_id, key_id, scopes)
+    return key, Principal(org_id, project_id, key_id, scopes, label)
 
 
 def find_key(database: Database, key: str) -> Principal | None:
@@ -57,15 +61,15 @@ def find_key(database: Database, key: str) -> Principal | None:
     wanted = sha256_of_key(key)
     with database.key(wanted) as cursor:
         cursor.execute(
-            "SELECT org_id, project_id, key_id, scopes FROM plotarmor.api_keys WHERE key_sha256 = %s "
+            "SELECT org_id, project_id, key_id, scopes, label FROM plotarmor.api_keys WHERE key_sha256 = %s "
             "AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())",
             (wanted,),
         )
         rows = cursor.fetchall()
     if len(rows) != 1:  # two projects with one key cannot happen. If it does, it speaks for neither
         return None
-    org_id, project_id, key_id, scopes = rows[0]
-    return Principal(org_id, project_id, key_id, frozenset(scopes))
+    org_id, project_id, key_id, scopes, label = rows[0]
+    return Principal(org_id, project_id, key_id, frozenset(scopes), label)
 
 
 def count_keys(database: Database, org_id: str, project_id: str) -> int:

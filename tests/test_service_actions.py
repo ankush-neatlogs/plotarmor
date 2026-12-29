@@ -147,12 +147,21 @@ class CallerTest(ScopedCase):
         self.assertEqual((ended.confirmed_by, ended.effect_id), (ConfirmedBy.PERSON, "r-1"))
         self.assertEqual([said.person for said in self.stored().settlements], ["Ana"])
         with self.assertRaises(CannotSettle):
-            settle(self.person, *place, happened=False, person="Bo", reason="changed my mind")
+            settle(self.person, *place, happened=False, person="Ana", reason="changed my mind")
         other = self.agent.claim(action("order-2"), attempt(), NOW).record
         by = {"confirmed_by": ConfirmedBy.RESPONSE, "result": Payload.of({"secret": 1})}
         self.assertTrue(self.agent.finish(other, ActionState.DONE, NOW, **by))
         self.assertIsNotNone(self.agent.find("org-1", "project-1", other.action_key)[0].result)
         self.assertIsNone(self.person.find("org-1", "project-1", other.action_key)[0].result)
+
+    def test_a_person_decides_in_their_own_name_only(self) -> None:
+        """The name is that of the key, so nobody can sign as somebody else."""
+        for name in ("Bo", "ana"):
+            said = {"settlement": replace(self.SAID, person=name).to_dict()}
+            with self.subTest(name=name):
+                refused = self.post(self.key(scopes=("settle",)), self.first, "failed", **said)
+                self.assertEqual(refused, (403, "wrong_person"))
+        self.assertEqual(self.stored(), self.first)
 
     def forged(self, record: ActionRecord) -> ActionRecord:
         """The slot and the attempt are right, and everything else is made up."""

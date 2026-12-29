@@ -257,6 +257,7 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
             "org_id": who.org_id,
             "project_id": who.project_id,
             "key_id": who.key_id,
+            "label": who.label,
             "scopes": sorted(who.scopes),
         }
 
@@ -299,6 +300,8 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         # The key of an agent ends its own writes. It does not speak for a person, and the key of a person
         # does not speak for a tool.
         need(who, "settle" if settlement is not None or by is ConfirmedBy.PERSON else "ingest")
+        if settlement is not None and settlement.person != who.label:
+            raise Refused(403, "wrong_person", f"This key decides in the name of {who.label!r}, and of nobody else.")
         own(who, record)
         try:
             finished = actions.finish(

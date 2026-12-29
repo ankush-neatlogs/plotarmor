@@ -55,10 +55,10 @@ class ServiceCase(PostgresCase):
         return f"http://127.0.0.1:{listener.getsockname()[1]}"
 
     def key(self, org: str = "org-1", project: str = "project-1", scopes: tuple[str, ...] = ("ingest", "read")) -> str:
-        """A key of the project, the same one each time."""
+        """A key of the project, the same one each time. One that settles is the key of Ana."""
         place = (org, project, scopes)
         if place not in self._keys:
-            self._keys[place] = create_key(self.pool, org, project, scopes)[0]
+            self._keys[place] = create_key(self.pool, org, project, scopes, "Ana" if "settle" in scopes else "")[0]
         return self._keys[place]
 
     def client(self, org: str = "org-1", project: str = "project-1", **settings: Any) -> Client:

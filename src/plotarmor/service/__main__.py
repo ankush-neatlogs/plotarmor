@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     key.add_argument("--organization", required=True)
     key.add_argument("--project", required=True)
     key.add_argument("--scopes", default="ingest,read", help=f"of {','.join(SCOPES)}. default: %(default)s")
-    key.add_argument("--label", default="", help="what the key is for")
+    key.add_argument("--label", default="", help="what the key is for. With the scope settle: the name of the person")
     key.add_argument("--if-none", action="store_true", help="do nothing if the project has a key already")
 
     first = commands.add_parser("setup", help="migrate, and make a key if the project has none")

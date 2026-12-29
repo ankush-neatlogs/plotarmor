@@ -164,7 +164,7 @@ An upgrade runs the new migrations at `docker compose up`. `python -m plotarmor.
   settle(store, "acme", "support", action_key, 1, happened=True, person="Ana", reason="in the dashboard")
   ```
 
-  The service stores the name as it is given: the key says that a person may decide, not which one it was.
+  The name must be the label of the key, so make one key for each person: `create-key ... --scopes settle --label Ana`. Another name is refused.
 - **Events that were not sent when an agent's process died** stay in its local file. `EventSender.send_run` sends them, and nothing calls it by itself. A client that closes normally sends an explicit final ingest boundary; an older client without that field uses the quiet-period fallback.
 - **No TLS, no rate limits, and one database.** The service does not host the web app.
 

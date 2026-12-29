@@ -56,7 +56,7 @@ class KeyTest(ServiceCase):
         writer = self.key(scopes=("ingest",))
         self.assertEqual(
             self.call("GET", "/v1/key", reader)[1],
-            {"org_id": "org-1", "project_id": "project-1", "key_id": mock.ANY, "scopes": ["read"]},
+            {"org_id": "org-1", "project_id": "project-1", "key_id": mock.ANY, "label": "", "scopes": ["read"]},
         )
         claim = {"action": action().to_dict(), "attempt": attempt().to_dict(), "now_ms": NOW}
         refused = self.call("POST", "/v1/actions:claim", reader, claim)
@@ -79,6 +79,8 @@ class KeyTest(ServiceCase):
         for scopes in ([], ["root"], ["read", "everything"]):
             with self.assertRaisesRegex(ValueError, "at least one of the scopes"):
                 create_key(self.pool, "org-1", "project-1", scopes)
+        with self.assertRaisesRegex(ValueError, "the name of the person"):
+            create_key(self.pool, "org-1", "project-1", ["settle"], " ")
 
     def test_health_needs_no_key_and_says_nothing_else(self) -> None:
         self.assertEqual(self.call("GET", "/healthz"), (200, {"status": "ok"}))
