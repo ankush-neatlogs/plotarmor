@@ -179,8 +179,8 @@ def _parser() -> argparse.ArgumentParser:
         )
         claim.add_argument("--json", action="store_true", help="print the selected claim report as JSON")
 
-    show = commands.add_parser("show", help="show the records of an assessment as web pages")
-    show.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` filled")
+    show = commands.add_parser("show", help="show the records of an assessment or a demo as web pages")
+    show.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` or `plotarmor demo` filled")
     show.add_argument("--port", type=_port, default=0, help="default: a free one")
 
     serve = commands.add_parser("serve", help="open the local UI")
