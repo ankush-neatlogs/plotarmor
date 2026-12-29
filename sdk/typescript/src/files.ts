@@ -1,9 +1,11 @@
 // The events of each run in a file of its own: DIR/events/HASH.jsonl. `plotarmor.cli.records` reads it.
-import { closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
-import { constants } from "node:fs";
+import {
+  closeSync, constants, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, unlinkSync, writeFileSync, writeSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { canonical, sha256 } from "./canonical.ts";
+import { Invalid } from "./check.ts";
 import type { Event } from "./contract.ts";
 
 /**
@@ -35,7 +37,12 @@ export class EventFiles implements EventSink {
     // The first event makes the file, and fails if it is there: the run id belongs to another run.
     // Any later event fails if it is not there: without its start nobody can read the run.
     const mode = first ? constants.O_CREAT | constants.O_EXCL : 0;
-    const file = openSync(path, constants.O_WRONLY | constants.O_APPEND | mode, 0o600);
+    let file: number;
+    try {
+      file = openSync(path, constants.O_WRONLY | constants.O_APPEND | mode, 0o600);
+    } catch (error) {
+      throw (error as { code?: unknown }).code === "EEXIST" ? new Invalid("another run already has this id") : error;
+    }
     try {
       const size = fstatSync(file).size;
       try {

@@ -7,8 +7,9 @@ import { CONTRACT, FOLDER, makeContract } from "../scripts/make-contract.ts";
 import { canonical, sha256 } from "../src/canonical.ts";
 import { check } from "../src/check.ts";
 import { Armor } from "../src/index.ts";
-import { errorInfo, isSecret, payload } from "../src/payload.ts";
+import { errorInfo, parsed, payload } from "../src/payload.ts";
 import { microusd } from "../src/run.ts";
+import { holdsSecret, isSecret, withoutTokens } from "../src/secrets.ts";
 import { describe, TOOL_CHECKS, type ToolSettings } from "../src/tool.ts";
 import { TOOLS } from "./desk.ts";
 import { ask } from "./python.ts";
@@ -18,7 +19,7 @@ const RECORDS: Record<string, string> = { event: "Event", "tool-definition": "To
 const all = (name: string): unknown[] => [vectors(`valid/${name}`)].flat();
 
 type Values = {
-  payloads: unknown[]; secret: boolean[]; microusd: number[]; tool_checks: string[]; hashes: string[];
+  payloads: unknown[]; secret: boolean[]; by_words: boolean; microusd: number[]; tool_checks: string[]; hashes: string[];
 };
 
 test("src/contract.ts is up to date with schemas/", () => {
@@ -92,15 +93,54 @@ test("a value without a JSON form is taken out by name, and the rest is kept", (
     [undefined, { state: "complete", value: null, removed: [], sha256: null }],
     // JavaScript cannot read this id exactly, so writing the text again would make up another one.
     [{ body: '{"token": "x", "id": 12345678901234567890}' }, { state: "partial", value: {}, removed: ["body"], sha256: null }],
+    // Python writes NaN and Infinity. With them it is no JSON, and it may hold a secret all the same.
+    [{ body: '{"password": "x", "score": NaN}' }, { state: "partial", value: {}, removed: ["body"], sha256: null }],
+    [{ body: '[{"token": "\\"NaN"}, -Infinity]' }, { state: "partial", value: {}, removed: ["body"], sha256: null }],
+    [{ body: '{"score": NaN}' }, { state: "complete", value: { body: '{"score": NaN}' }, removed: [], sha256: null }],
   ];
   for (const [value, expected] of cases) assert.deepEqual(JSON.parse(canonical(payload(value))), expected);
 });
 
-test("names, costs and tool checks are those of Python", () => {
-  const names = ["password", "API_KEY", "x-api-key", "next_page_token", "apiKey", "Set-Cookie", "tokens", "id_token", "keys"];
+const HIDDEN = [
+  "db_password", "stripe_api_key", "prod_db_pwd", "openai_api_key", "aws_secret_access_key", "github_token", "pwd", "openaiApiKey",
+  "OAuthToken", "GITHUB-TOKEN", "Proxy-Authorization", "http.request.header.authorization", "client_secret_value", "password2",
+  "dbpassword", "password", "token", "authorization", "x-api-key", "apikey", "client_secret", "clientsecret", "refreshToken",
+  "Set-Cookie", "credentials", "private_key", "bearer_token", "id_token", "session_cookie", "user_token", "csrfToken",
+  "password_hash", "passwordConfirm", "jwt", "signing_key", "access_tokens",
+];
+const KEPT = [
+  "token_count", "max_tokens", "input_tokens", "secretary", "password_policy_url", "next_page_token", "nextPageToken",
+  "nextpagetoken", "sync_token", "key", "order_key", "idempotency_key", "aws_access_key_id", "payment_authorization", "has_password",
+  "token_type", "author", "monkey", "tokens", "keys", "", "order_id", "é",
+];
+
+test("a secret is known by the last words of its name", () => {
+  assert.deepEqual(HIDDEN.filter((name) => !isSecret(name)), []);
+  assert.deepEqual(KEPT.filter(isSecret), []);
+  // Python follows this rule from SEC-018 on. Until that is on main, its old rule cannot be compared.
+  const names = [...HIDDEN, ...KEPT];
+  const { secret, by_words } = ask<Values>("values.py", [], { names });
+  if (by_words) assert.deepEqual(names.map(isSecret), secret);
+});
+
+test("a token in a text is taken out, and the text says so", () => {
+  const secret = "synthetic-value-7391";
+  for (const text of [
+    `refused: Bearer ${secret}, try later`, `refused: Authorization: Bearer ${secret}`, `refused: authorization=Basic ${secret}`,
+    `refused: {'Authorization': '${secret}', 'Accept': 'json'}`, `refused: GET /orders?auth=bearer%20${secret}`,
+  ]) {
+    assert.ok(!withoutTokens(text).includes(secret) && withoutTokens(text).startsWith("refused: "), text);
+    assert.partialDeepStrictEqual(payload({ note: text }), { state: "redacted", removed: ["note"] });
+    assert.partialDeepStrictEqual(payload(text), { state: "redacted", removed: ["text"] });
+    assert.ok(!errorInfo(new Error(text), false, {}).error.message.includes(secret));
+  }
+  const whole = "The bearer of this voucher gets one refund. Bearer instruments are not accepted.";
+  assert.deepEqual([payload(whole).value, payload(whole).state], [whole, "complete"]);
+});
+
+test("costs and tool checks are those of Python", () => {
   const dollars = [0, 0.002, 0.0011, 0.1 + 0.2, 1.1, 0.0000001, 12.345678, 4.35, 1e-9, 1234.567891];
-  const found = ask<Values>("values.py", [], { names, dollars });
-  assert.deepEqual(names.map(isSecret), found.secret);
+  const found = ask<Values>("values.py", [], { dollars });
   assert.deepEqual(TOOL_CHECKS, found.tool_checks);
   assert.deepEqual(dollars.map(microusd), found.microusd);
 });
@@ -109,7 +149,7 @@ test("an error keeps its code, and hides what was redacted", () => {
   const known = { declined: "no_effect" };
   const make = (more: object) => Object.assign(new Error("card 4242 of ana was refused"), more);
   const of = (more: object, args: object = {}) => {
-    const { status, error } = errorInfo(make(more), [args], ["card"], known);
+    const { status, error } = errorInfo(make(more), holdsSecret([args], ["card"], parsed), known);
     return [status, error.code, error.message];
   };
   const text = "card 4242 of ana was refused";
@@ -122,6 +162,8 @@ test("an error keeps its code, and hides what was redacted", () => {
   assert.deepEqual(of({ code: "declined" }, { card: "4242" }), ["error", "declined", "[redacted]"]);
   assert.deepEqual(of({ code: "4242" }, { card: "4242" }), ["error", "Error", "[redacted]"]);
   assert.deepEqual(of({ code: "4242" }, { more: { password: "4242" } }), ["error", "Error", "[redacted]"]);
+  assert.deepEqual(of({ name: "card 4242" }, { card: "4242" }), ["error", "Error", "[redacted]"]);
+  assert.deepEqual(of({ name: "TimeoutError" }, { card: "4242" }), ["timeout", "timeout", "[redacted]"]);
 });
 
 test("settings that contradict each other are refused while the program starts", () => {

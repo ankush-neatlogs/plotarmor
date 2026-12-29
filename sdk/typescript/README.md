@@ -1,6 +1,6 @@
 # PlotArmor for TypeScript
 
-Records what an agent in Node.js does with its tools. PlotArmor in Python reads the record and gives the verdict. The verdict is the same as for an agent in Python: [a test](tests/same_verdict.test.ts) records 17 runs in both languages and compares the events, the answers and the verdicts.
+Records what an agent in Node.js does with its tools. PlotArmor in Python reads the record and gives the verdict. The verdict is the same as for an agent in Python: [a test](tests/same_verdict.test.ts) records 27 runs in both languages and compares the events, the answers and the verdicts.
 
 **It records. It does not stop a repeated write.** Guard mode and faults on purpose are only in the Python package.
 
@@ -15,9 +15,9 @@ Then in your own project: `npm install /path/to/plotarmor/sdk/typescript`.
 
 ## Record a run
 
-Save this as `agent.mjs`, or as TypeScript:
+Save this as `agent.mts`. Node runs it as it is: `node agent.mts`.
 
-```js
+```ts
 import { Armor } from "@plotarmor/client";
 
 const armor = new Armor({
@@ -26,7 +26,8 @@ const armor = new Armor({
   plane: "build",       // a test. A real agent has "production", which is the default
 });
 
-const vouchers = []; // stands for the system that your tool writes to
+type Voucher = { voucher_id: string; customer_id: string; amount: number };
+const vouchers: Voucher[] = []; // stands for the system that your tool writes to
 
 const sendVoucher = armor.tool(
   {
@@ -100,6 +101,8 @@ A tool is a function whose first argument is an object with the arguments. Furth
 
 **Which run a call belongs to** follows by itself through `await`, timers and promises. `armor.run` inside a run is a sub-agent that carries on the same work. A call outside a run goes through and is recorded as a run of its own, with a warning.
 
+**Wrap a tool once for each run.** A test loop may wrap it again for a fresh fake system: the one that the run called is read back. If one run calls two with a `read_back` of their own, nobody can tell what each did, and it is `not_assessed`.
+
 **`read_back`** lists the records with an identity in the target system itself. With `plane: "build"` it is called before and after each run. In production PlotArmor calls it only if you say so: with `armor.run({ read_back: true })`, or with `await run.readEffects()` after the last tool call. The run then waits until each write must be visible (`settle_ms`), and at most `read_timeout_ms` (5 seconds) for each answer.
 
 ## The version of the agent
@@ -133,16 +136,16 @@ Wrong settings of `Armor` and `armor.tool` throw while the program starts. After
 | The settings of a run are not valid | Goes on | The run is recorded without them, and counts one lost event |
 | `read_back` fails or hangs | Goes on | The tool counts as not read back |
 
-Each run warns once, through `warn` or on stderr. The warning never holds data.
+Each run warns once about each kind of problem, through `warn` or on stderr. The warning never holds data. If only the first write of the start fails, it is tried again and nothing is lost: the warning says so.
 
 ## What is stored
 
-One file for each run, `events/HASH.jsonl`, with one event of [the contract](../../schemas/event.schema.json) in each line. Only you can read the files, and a new folder gets a `.gitignore`. They hold what the tools sent and received, without fields in `redact` and without names such as `password` or `token`. `events` also takes an object with an `append(event)` method, which has to store the event before it returns.
+One file for each run, `events/HASH.jsonl`, with one event of [the contract](../../schemas/event.schema.json) in each line. Only you can read the files, and a new folder gets a `.gitignore`. They hold what the tools sent and received, without fields in `redact`, without names such as `password` or `github_token`, and without bearer tokens in a text. The fields of a request are stored only if its tool is wrapped before the run starts. `events` also takes an object with an `append(event)` method, which has to store the event before it returns.
 
 | Different from Python | |
 |---|---|
 | A value without a JSON form, such as a `Date`, a class instance or a `BigInt` | It is taken out by name, and the rest is kept. Return plain objects from tools |
-| An error text of a call that had a redacted field | The whole text is left out, not only the value |
+| An error text of a call that had a redacted field or a secret | The whole text is left out, not only the value |
 | A tool that returns an object with a `then`, such as a query | The agent gets a promise. `then` is called once |
 | A disk that hangs | Writing waits for the disk, without a time limit. Keep the folder on a local disk |
 | A sub-agent in another process | Not supported yet |

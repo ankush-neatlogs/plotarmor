@@ -6,6 +6,7 @@ import json
 import sys
 
 from plotarmor.contract import TOOL_CHECKS
+from plotarmor.runtime import payloads
 from plotarmor.runtime.payloads import is_secret, payload
 from plotarmor.runtime.runs import microusd
 from plotarmor.schema import SamplingRule, sha256_of
@@ -16,6 +17,7 @@ def main() -> None:
     out = {
         "payloads": [payload(value, tuple(redact)).to_dict() for value, redact in given.get("payloads", ())],
         "secret": [is_secret(name) for name in given.get("names", ())],
+        "by_words": hasattr(payloads, "without_tokens"),
         "microusd": [microusd(dollars) for dollars in given.get("dollars", ())],
         "tool_checks": TOOL_CHECKS,
         "hashes": [sha256_of(value) for value in given.get("hashed", ())],

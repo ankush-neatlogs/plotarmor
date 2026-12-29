@@ -52,6 +52,12 @@ test("every run, sub-agent and call outside a run carries the agent, the scope a
   assert.deepEqual(
     events.flatMap(({ body }) => (body.kind === "delegation" ? [body.child_run_id] : [])), [starts[1]!.run_id, starts[2]!.run_id],
   );
+  // Between two runs only the time says what came first, also if all of it took less than a millisecond.
+  const work = events.slice(0, -4);
+  for (const [i, event] of work.entries()) {
+    const before = work[i - 1];
+    if (before) assert.ok(event.run_id === before.run_id ? event.at_ms! >= before.at_ms! : event.at_ms! > before.at_ms!);
+  }
   // Tools that were wrapped by the other Armor are defined in the run that called them.
   assert.equal(events.filter(({ body }) => body.kind === "tool_added").length, 0);
 });

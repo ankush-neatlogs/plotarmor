@@ -88,14 +88,16 @@ test("whichever event is lost, the agent works on and the run gets no PASS", asy
       assert.equal(desk.refunds.length, 1);
       // The start is tried again, so it may be there after all.
       if (!(n === 1 && what === "only")) assert.ok(run.lostEvents > 0, `${what} ${n}`);
-      assert.equal(told.filter((text) => text.includes("could not record")).length, 1);
+      // It says that there can be no PASS if and only if that is so.
+      assert.equal(told.filter((text) => text.includes("cannot get a PASS")).length, run.lostEvents > 0 ? 1 : 0);
+      assert.equal(told.filter((text) => text.includes("tries again")).length, n === 1 ? 1 : 0);
       assert.ok(!told.join().includes("private text"));
-      if (what === "only" && n === 1) assert.equal(run.lostEvents, 0);
+      if (what === "only" && n === 1) [assert.equal(run.lostEvents, 0), ids.unshift(run.id)];
       else [ids.push(run.id), cases.push(`${what} ${n}`)];
     }
   }
-  const [ok, ...others] = verdicts([first, ...ids]);
-  assert.equal(ok?.verdict, "PASS");
+  const [ok, retried, ...others] = verdicts([first, ...ids]);
+  assert.deepEqual([ok?.verdict, retried?.verdict], ["PASS", "PASS"]);
   for (const [i, found] of others.entries()) {
     await t.test(cases[i], () => {
       if (found === null) return; // nothing was stored, so nothing is claimed
@@ -135,20 +137,82 @@ test("an async sink is refused, and its failure does not end the program", async
   assert.match(told[0]!, /must not be async/);
 });
 
-test("a logger that fails does not stop the agent", async () => {
-  const armor = make({ events: new Memory(() => true), warn: () => { throw new Error("no"); } });
-  assert.equal((await new Desk(armor, good).run()).lostEvents > 0, true);
+test("a logger that fails does not stop the agent, also if it is async", async () => {
+  for (const warn of [() => { throw new Error("no"); }, async () => { throw new Error("no"); }]) {
+    const armor = make({ events: new Memory(() => true), warn });
+    assert.equal((await new Desk(armor, good).run()).lostEvents > 0, true);
+  }
+});
+
+test("a result that throws when somebody looks at it reaches the agent", async () => {
+  const strict = new Proxy({ id: 1 }, {
+    get(target, name) {
+      if (!(name in target)) throw new Error("there is no such field");
+      return Reflect.get(target, name);
+    },
+  });
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const same: Record<string, unknown> = {};
+  let many: unknown = same;
+  for (let i = 0; i < 40; i++) many = { a: many, b: many }; // 2^40 places, and 41 objects
+  const results = [
+    strict, revoked, many, { get [Symbol.toStringTag]() { throw new Error("no"); } },
+    new Proxy({}, { has() { throw new Error("no"); } }), { get then() { throw new Error("no"); } }, new Date(NaN),
+  ];
+  for (const [i, result] of results.entries()) {
+    const sink = new Memory();
+    const armor = make({ events: sink });
+    const tool = armor.tool({ name: "t", side_effect: "write", effect_id_field: "id", input_schema: { type: "object" } }, (_: unknown) => result);
+    await armor.run({}, (run) => {
+      assert.ok(tool({ sent: result }) === result, String(i));
+      assert.equal(run.lostEvents, 0, String(i));
+    });
+    assert.deepEqual(sink.bodies().map((body) => body.kind), ["run_started", "tool_call", "tool_result", "run_ended", "effects_read"]);
+  }
+});
+
+test("a value that was sent stays out of every record of its error", async () => {
+  const secret = "synthetic-7391";
+  const fail = (more: object = {}) => Object.assign(new Error(`no login with ${secret}`), more);
+  type Sent = { password?: string; card?: string; body?: string };
+  const tools: [string, (sent: Sent, options?: object) => unknown, Sent, object?][] = [
+    ["taken out", (sent) => { delete sent.password; throw fail(); }, { password: secret }],
+    ["taken out, async", async (sent) => { delete sent.password; await 1; throw fail(); }, { password: secret }],
+    ["redacted and taken out", (sent) => { delete sent.card; throw fail(); }, { card: secret }],
+    ["the name", () => { throw fail({ name: `Bad ${secret}` }); }, { password: secret }],
+    ["the code", () => { throw fail({ code: secret }); }, { password: secret }],
+    ["text with NaN", (sent) => { sent.body = ""; throw fail(); }, { body: `{"password": "${secret}", "score": NaN}` }],
+    ["second argument", () => { throw fail(); }, {}, { password: secret }],
+    ["second argument, a class", () => { throw fail(); }, {}, new (class { password = secret; })()],
+    ["second argument, headers", () => { throw fail(); }, {}, { headers: new Headers({ authorization: secret }) }],
+  ];
+  for (const [what, execute, sent, options] of tools) {
+    const sink = new Memory();
+    const armor = make({ events: sink });
+    const tool = armor.tool({ name: "login", redact: "card", input_schema: { type: "object" } }, execute);
+    await assert.rejects(armor.run({}, async () => tool(sent, options)), /no login/);
+    assert.equal(sink.bodies().filter((body) => body.kind === "tool_result").length, 1);
+    assert.ok(!(JSON.stringify(sink.events) + told.join()).includes(secret), what);
+  }
+});
+
+test("a request for a tool that is not wrapped yet is stored without its fields", async () => {
+  const sink = new Memory();
+  await make({ events: sink }).run({ requests: [{ tool: "later", fields: { card: "4242" } }] }, () => {});
+  assert.ok(!JSON.stringify(sink.events).includes("4242"));
+  assert.match(told.join(), /requests for later are recorded without their fields/);
 });
 
 test("a folder that cannot be used does not stop the agent", async () => {
   const run = await new Desk(make({ events: "/dev/null/no" }), good).run();
   assert.ok(run.lostEvents > 0);
-  assert.equal(told.length, 1);
+  assert.deepEqual(told.map((text) => /tries again|cannot get a PASS/.exec(text)?.[0]), ["tries again", "cannot get a PASS"]);
 });
 
 test("wrong settings of a run are told and counted, and the agent runs", async () => {
   for (const wrong of [
-    { task_id: "  " },
+    { task_id: "  " }, { task_id: 7 }, { requests: "x" }, { get read_back() { throw new Error("no"); } },
     { requests: [{ tool: "create_refund" }] },
     { requests: [{ tool: "create_refund", fields: { amount: 1n } }] },
     { requests: [{ tool: "a", fields: {}, id: "1" }, { tool: "a", fields: {}, id: "1" }] },
@@ -162,6 +226,7 @@ test("wrong settings of a run are told and counted, and the agent runs", async (
     assert.deepEqual([answer, lost], [7, 1]);
     assert.partialDeepStrictEqual(sink.bodies().find((body) => body.kind === "run_ended"), { lost_events: 1 });
   }
+  for (const none of [undefined, null]) assert.equal(await make({ events: new Memory() }).run(none as undefined, () => 7), 7);
 });
 
 test("the agent gets what the tool gives: the same object, the same error, `this` and further arguments", async () => {
@@ -251,6 +316,7 @@ test("two runs with one id are not mixed", async () => {
     lost = run.lostEvents;
   });
   assert.equal(lost, 1);
+  assert.match(told.join(), /another run already has this id/);
   const stored = readFileSync(new EventFiles(folder).path(run_id), "utf8");
   assert.ok(stored.startsWith(first) && !stored.includes("another run"));
 });

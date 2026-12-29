@@ -6,7 +6,9 @@ export type Step = {
   arguments: Refund | { order_id: string };
   how?: "lost" | "declined"; // the answer is lost after the refund was made, or no refund is made
   by?: "sub-agent";
+  again?: { there?: Made[] }; // before this step, the tool is wrapped again for another payment system
 };
+type Made = Refund & { refund_id: string };
 export type Refund = { order_id: string; amount: number; key?: string; note?: string };
 export type Scenario = {
   name: string;
@@ -16,7 +18,7 @@ export type Scenario = {
   requests?: RunSettings["requests"];
   task_id?: string;
   plane?: "build" | "production";
-  there?: (Refund & { refund_id: string })[]; // refunds from before the run
+  there?: Made[]; // refunds from before the run
   tool?: Partial<ToolSettings>;
   read_back?: false;
   after?: "blind"; // the ledger cannot be read after the run
@@ -45,9 +47,9 @@ export const TOOLS = {
 } as const satisfies Record<string, ToolSettings>;
 
 export class Desk {
-  readonly refunds: (Refund & { refund_id: string })[];
+  refunds: Made[] = []; // of the last system
   readonly lookUp;
-  readonly refund;
+  refund!: (refund: Refund) => Promise<unknown>;
   readonly #armor: Armor;
   readonly #scenario: Scenario;
   #how: string | undefined;
@@ -55,31 +57,40 @@ export class Desk {
   constructor(armor: Armor, scenario: Scenario) {
     this.#armor = armor;
     this.#scenario = scenario;
-    this.refunds = [...(scenario.there ?? [])];
     this.lookUp = armor.tool(TOOLS.look_up, ({ order_id }: { order_id: string }) => ({ order_id, paid: 50, api_key: "synthetic" }));
-    const reads = scenario.read_back === false ? {} : { read_back: async (who: Readonly<Record<string, unknown>>) => this.#find(who) };
-    this.refund = armor.tool({ ...TOOLS.create_refund, ...scenario.tool, ...reads }, async (refund: Refund) => this.#refund(refund));
+    this.#wrap(scenario.there);
   }
 
-  #refund({ order_id, amount, key }: Refund) {
+  #wrap(there: Made[] = []): void {
+    const refunds = [...there];
+    const reads = this.#scenario.read_back === false
+      ? {}
+      : { read_back: async (who: Readonly<Record<string, unknown>>) => this.#find(refunds, who) };
+    const settings = { ...TOOLS.create_refund, ...this.#scenario.tool, ...reads };
+    this.refunds = refunds;
+    this.refund = this.#armor.tool(settings, async (refund: Refund) => this.#refund(refunds, refund));
+  }
+
+  #refund(refunds: Made[], { order_id, amount, key }: Refund) {
     if (this.#how === "declined") throw Object.assign(new Error("The card was declined."), { code: "declined" });
-    let made = key === undefined ? undefined : this.refunds.find((refund) => refund.key === key);
+    let made = key === undefined ? undefined : refunds.find((refund) => refund.key === key);
     if (!made) {
-      made = { refund_id: `refund-${this.refunds.length + 1}`, order_id, amount, ...(key === undefined ? {} : { key }) };
-      this.refunds.push(made);
+      made = { refund_id: `refund-${refunds.length + 1}`, order_id, amount, ...(key === undefined ? {} : { key }) };
+      refunds.push(made);
     }
     if (this.#how === "lost") throw Object.assign(new Error("no response"), { name: "TimeoutError" });
     const { key: _, ...answer } = made;
     return answer;
   }
 
-  #find(who: Readonly<Record<string, unknown>>) {
+  #find(refunds: Made[], who: Readonly<Record<string, unknown>>) {
     if (this.#how === "blind") throw new Error("the ledger does not answer");
-    return this.refunds.filter((refund) => refund.order_id === who.order_id);
+    return refunds.filter((refund) => refund.order_id === who.order_id);
   }
 
   async #step(step: Step): Promise<void> {
     this.#how = step.how;
+    if (step.again) this.#wrap(step.again.there);
     try {
       await (step.tool === "create_refund" ? this.refund(step.arguments as Refund) : this.lookUp(step.arguments));
     } catch {

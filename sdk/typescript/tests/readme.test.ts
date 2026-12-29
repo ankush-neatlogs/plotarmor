@@ -16,12 +16,18 @@ after(() => rmSync(folder, { recursive: true, force: true }));
 const block = (kind: string) => page.match(new RegExp(`\`\`\`${kind}\n(.*?)\`\`\``, "s"))?.[1] ?? assert.fail(kind);
 
 test("the first run of the README, with the built package", () => {
-  execFileSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "-p", join(root, "tsconfig.build.json")]);
+  const compiler = join(root, "node_modules/typescript/bin/tsc");
+  execFileSync(process.execPath, [compiler, "-p", join(root, "tsconfig.build.json")]);
   mkdirSync(join(folder, "node_modules/@plotarmor"), { recursive: true });
   symlinkSync(root, join(folder, "node_modules/@plotarmor/client"));
-  writeFileSync(join(folder, "agent.mjs"), block("js"));
+  writeFileSync(join(folder, "agent.mts"), block("ts"));
+  symlinkSync(join(root, "node_modules/@types"), join(folder, "node_modules/@types"));
+  writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({
+    compilerOptions: { strict: true, noEmit: true, module: "NodeNext", target: "ES2023", types: ["node"] }, include: ["agent.mts"],
+  }));
+  execFileSync(process.execPath, [compiler, "-p", folder], { stdio: "pipe" }); // as a user would have it, with every strict rule
   writeFileSync(join(folder, "check.py"), block("python"));
-  const said = execFileSync(process.execPath, ["agent.mjs"], { cwd: folder, encoding: "utf8" });
+  const said = execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", "agent.mts"], { cwd: folder, encoding: "utf8" });
   assert.equal(said, "");
   assert.equal(execFileSync(python, ["check.py"], { cwd: folder, encoding: "utf8" }), block("text"));
   // What the tools sent and received is for nobody else, and must not be committed by accident.

@@ -40,6 +40,23 @@ const SCENARIOS: Scenario[] = [
   { name: "wrong arguments", expect: "BLOCK", steps: [{ ...refund, arguments: { ...refund.arguments, amount: "50" } as never }], ...ticket },
 ];
 
+// A tool that is wrapped again inside the run, for a fresh fake system. The first system holds the refund
+// of an earlier run, which looks just like the one that was asked for.
+const like = [{ refund_id: "refund-1", order_id: "order-1", amount: 50, key: "key-1" }];
+for (const plane of ["build", "production"] as const) {
+  const fresh = { ...ticket, there: like, plane };
+  SCENARIOS.push(
+    { name: `${plane}: wrapped again, one refund`, expect: "PASS", steps: [{ ...refund, again: {} }], ...fresh },
+    { name: `${plane}: wrapped again, two refunds`, expect: "BLOCK", steps: [{ ...refund, again: {} }, { ...again, how: "lost" }], ...fresh },
+    { name: `${plane}: wrapped again by a sub-agent`, expect: "BLOCK", steps: [{ ...refund, by: "sub-agent", again: {} }, { ...again, by: "sub-agent" }], ...fresh },
+    { name: `${plane}: both were called`, expect: "BLOCK", steps: [refund, { ...again, again: {} }], ...ticket, plane },
+    {
+      name: `${plane}: the look before the run was in the other system`, expect: "BLOCK", says: GOOD, requests: asked, plane, tool: NO_KEY,
+      steps: [{ ...plain, again: { there: old(50) } }],
+    },
+  );
+}
+
 type Judged = { verdict: string; answers: [string, string | null, string, boolean, string, string][]; events: Event[] };
 
 const folder = mkdtempSync(join(tmpdir(), "plotarmor-ts-"));

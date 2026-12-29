@@ -8,6 +8,22 @@ export type Body = Event["body"];
 export type Warn = (text: string) => void;
 
 /**
+ * The time for the events of a run and of its sub-agents. Each has its own numbers, so between two of
+ * them only the time says what came first. When both have an event in one millisecond, the later one
+ * gets the next.
+ */
+export class Clock {
+  #last = 0;
+  #by = "";
+
+  next(runId: string): number {
+    const least = runId === this.#by ? this.#last : this.#last + 1;
+    this.#by = runId;
+    return (this.#last = Math.max(Date.now(), least));
+  }
+}
+
+/**
  * Numbers the events of one run and stores each before `record` returns. An event that cannot be
  * stored is counted, and the next one takes its number. `run_ended` holds the count, and with any
  * number but 0 the checks are `not_assessed`. If the end cannot be stored either, there is no end on
@@ -18,12 +34,14 @@ export class RunLog {
   readonly #context: RunContext;
   readonly #tools: readonly ToolDef[];
   readonly #warn: Warn;
+  readonly #clock: Clock;
   readonly #told = new Set<string>();
   #seq = 0;
   #lost = 0;
   #notStarted: unknown;
 
-  constructor(sink: EventSink, context: RunContext, tools: readonly ToolDef[], warn: Warn) {
+  constructor(sink: EventSink, context: RunContext, tools: readonly ToolDef[], warn: Warn, clock: Clock) {
+    this.#clock = clock;
     this.#sink = sink;
     this.#context = context;
     this.#tools = tools;
@@ -74,7 +92,7 @@ export class RunLog {
   #append(body: Body): void {
     const { org_id, project_id, run_id } = this.#context;
     const seq = this.#seq + 1;
-    const event: Event = { schema_version: "plotarmor.event/v1", org_id, project_id, run_id, seq, at_ms: Date.now(), body };
+    const event: Event = { schema_version: "plotarmor.event/v1", org_id, project_id, run_id, seq, at_ms: this.#clock.next(run_id), body };
     check("Event", event);
     const answer: unknown = this.#sink.append(event);
     if (typeof (answer as { then?: unknown } | null | undefined)?.then === "function") {

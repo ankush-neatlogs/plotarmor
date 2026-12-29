@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { actionOf, idText, type Made, readBacks, readBefore, readEffects, Work } from "./effects.ts";
 import type { EffectsRead, ModelUsage, RunContext, RunEnded } from "./contract.ts";
 import type { EventSink } from "./files.ts";
-import { type Body, RunLog, tell, type Warn } from "./log.ts";
+import { type Body, Clock, RunLog, tell, type Warn } from "./log.ts";
 import { errorInfo, errorName, fieldOf, isPlain, parsed, payload } from "./payload.ts";
 import { holdsSecret } from "./secrets.ts";
 import type { Receipts, Sampler } from "./sampling.ts";
@@ -44,6 +44,7 @@ export class Run {
   readonly #setup: Setup;
   readonly #log: RunLog;
   readonly #work: Work;
+  readonly #clock: Clock;
   readonly #parent: Run | null;
   readonly #own = new Set<string>(); // the tools whose definition is on record for this run
   readonly #called = new Set<string>();
@@ -58,8 +59,9 @@ export class Run {
     const tools = [...setup.tools.values()];
     this.context = context.requests === parent?.context.requests ? context : withoutSecrets(context, setup);
     this.#work = parent ? parent.#work : new Work(this.context);
+    this.#clock = parent ? parent.#clock : new Clock();
     for (const tool of tools) this.#define(tool);
-    this.#log = new RunLog(setup.sink, this.context, tools.map((tool) => tool.definition), setup.warn);
+    this.#log = new RunLog(setup.sink, this.context, tools.map((tool) => tool.definition), setup.warn, this.#clock);
   }
 
   get id(): string {
