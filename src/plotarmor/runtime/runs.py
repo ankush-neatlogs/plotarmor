@@ -18,7 +18,7 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Self, TypeVar
-from weakref import WeakValueDictionary
+from weakref import WeakSet, WeakValueDictionary
 
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
@@ -76,8 +76,18 @@ class _About:
     fallback_for: str | None
 
 
+
+class _Namesakes:
+    """The living runs in this process with one id. Two Armors with stores of their own can both have it.
+    Each run holds this object, so it is gone with the last of them."""
+
+    def __init__(self) -> None:
+        self.runs: WeakSet[Run] = WeakSet()
+
+
 # A sub-agent that was started with a handoff may still be in this process.
-_living: WeakValueDictionary[tuple[str, str, str | None], Run] = WeakValueDictionary()
+_living: WeakValueDictionary[tuple[str, str, str], _Namesakes] = WeakValueDictionary()
+_living_lock = threading.Lock()
 _active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
 _call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
 _about: ContextVar[_About | None] = ContextVar("plotarmor_about", default=None)
@@ -143,9 +153,9 @@ class Run:
         first = read_before and context.parent_run_id is None
         self._to_read = requested(context, tools) if first else {}
         self._read_lock = threading.Lock()
-        self._called: dict[str, list[Tool]] = {}  # more than one if they read other systems back
+        self._called: dict[str, list[Tool]] = {}  # two if they read other systems back. More say no more
         self._looked = dict(tools)  # with which tool `_look_at` read
-        self._read_async = False  # `aread_effects` was called since the last call
+        self._read_async = False  # `aread_effects` was called
         self._handed_on = False
         self._reader: asyncio.Task[None] | None = None
         shield: Layer | None = None
@@ -170,7 +180,10 @@ class Run:
         if self._faults is not None:
             self._faults.validate(list(self._tools.values()))
         self._state = "started"
-        _living[self.context.org_id, self.context.project_id, self.id] = self
+        with _living_lock:
+            key = self.context.org_id, self.context.project_id, self.id
+            self._namesakes = _living.setdefault(key, _Namesakes())
+            self._namesakes.runs.add(self)
         if self._parent is not None and self._parent._pid == os.getpid():
             self._parent._delegated(self.id, self.context.agent.name)
         self._log.start()
@@ -298,21 +311,38 @@ class Run:
         logger.warning("%s could not be read before run %s: %s", name, self.id, type(why).__name__)
 
     def _calls(self, tool: Tool) -> None:
-        c, name = self.context, tool.definition.name
+        """Tell this run and each one above it with which tool a call was made."""
+        told: list[Run] = []
+        waiting = [self]
+        while waiting:
+            run = waiting.pop()
+            if run in told:
+                continue
+            told.append(run)
+            run._called_with(tool)
+            c = run.context
+            # A run in between may be gone, so the first one is also looked up by its own id.
+            above = {c.parent_run_id, c.root_run_id} - {None}
+            with _living_lock:
+                found = [_living.get((c.org_id, c.project_id, run_id or "")) for run_id in above]
+                waiting += [other for namesakes in found if namesakes is not None for other in namesakes.runs]
+            if run._parent is not None:
+                waiting.append(run._parent)
+
+    def _called_with(self, tool: Tool) -> None:
+        name = tool.definition.name
         with self._read_lock:
-            self._read_async = False
             called = self._called.setdefault(name, [])
-            known = any(same_system(tool, other) for other in called)
-            if not known:
-                called.append(tool)
-        if not known and len(called) == 2:
+            if len(called) == 2 or any(same_system(tool, other) for other in called):
+                return
+            called.append(tool)
+            both = len(called) == 2
+        if both:
             logger.warning(
                 "%s was wrapped again during run %s, and both were called with a read_back of their own. Nobody "
-                "can tell what each of them did, so it is not read back. Wrap it once for each run.", name, self.id
+                "can tell what each of them did, so it is not read back. Wrap it once for each run, or give both "
+                "the same read_back function.", name, self.id
             )  # fmt: skip
-        parent = self._parent or _living.get((c.org_id, c.project_id, c.parent_run_id))
-        if parent is not None:
-            parent._calls(tool)
 
     def _read_backs(self) -> tuple[dict[str, Tool], set[str]]:
         """With which tool to read each name back: the one that was called. An agent may wrap a tool
