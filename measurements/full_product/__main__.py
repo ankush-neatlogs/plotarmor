@@ -330,9 +330,7 @@ def start(args: argparse.Namespace) -> int:
             raise Refused(f"{out} holds a run of another model, commit or plan. A run goes on only as it was started. Nothing was sent.")
     elif out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise Refused(f"{out} exists and is not an empty folder. Choose a new one, or go on with --continue. Nothing was sent.")
-    out.mkdir(parents=True, exist_ok=True)
-    with _folder(out) as held:
-        return _run(args, plan, spec, mine, commit, scenarios, entries, out, earlier, held)
+    return _run(args, plan, spec, mine, commit, scenarios, entries, out, earlier)
 
 
 def _run(
@@ -345,10 +343,11 @@ def _run(
     entries: Sequence[Any],
     out: Path,
     earlier: dict[str, Any] | None,
-    held: Any,
 ) -> int:
     with _alone(args.ext, spec["route"]) if args.command == "run" else contextlib.nullcontext():
-        return _run_locked(args, plan, spec, mine, commit, scenarios, entries, out, earlier, held)
+        out.mkdir(parents=True, exist_ok=True)
+        with _folder(out) as held:
+            return _run_locked(args, plan, spec, mine, commit, scenarios, entries, out, earlier, held)
 
 
 def _ledger_paths(path: Path) -> tuple[Path, ...]:

@@ -346,6 +346,7 @@ class StartingARun(Case):
             code, _, errors = self.real("astra", "--base-url", gateway.url)
         self.assertEqual((code, gateway.requests), (2, 0))
         self.assertIn(f"Another run holds {command.LOCK_ROOT / command.LOCKS['responses']}. Wait for its end. Nothing was started.", errors)
+        self.assertFalse((self.root / "run").exists())
         self.assertFalse((self.root / "run" / "bench").exists())
 
     def test_a_stop_ends_the_benchmark_and_what_it_started(self) -> None:
