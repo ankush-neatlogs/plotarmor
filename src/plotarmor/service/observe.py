@@ -42,6 +42,45 @@ logger = logging.getLogger("plotarmor.service")
 NAME = "plotarmor.service"
 METHODS = ("GET", "POST")  # every other one is told as OTHER, so that a client cannot make up labels
 SECONDS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
+_LABELS = {
+    "plotarmor.claims": {"outcome": {"run", "resolve", "wait", "replay", "conflict"}},
+    "plotarmor.writes.ended": {
+        "state": {"claimed", "uncertain", "accepted", "done", "failed"},
+        "by": {"response", "read_back", "person", "job", "total", "nobody"},
+    },
+    "plotarmor.runs.closed": {"verdict": {"pass", "warn", "block", "not_judged"}},
+    "plotarmor.runs.outcomes": {"outcome": {"completed", "failed", "cancelled"}},
+    "plotarmor.runs.costs": {"state": {"known", "unknown"}},
+    "plotarmor.receipts.checked": {"status": {"met", "not_met", "not_assessed", "inconclusive", "not_applicable"}},
+    "plotarmor.shield.decisions": {
+        "decision": {
+            "run",
+            "replay",
+            "refuse_conflict",
+            "refuse_uncertain",
+            "refuse_done",
+            "not_needed",
+            "unprotected",
+            "shield_failed",
+        }
+    },
+    "plotarmor.certificates.failed": {
+        "reason": {
+            "invalid",
+            "unknown_key",
+            "not_checked",
+            "key_withdrawn",
+            "revoked",
+            "mismatch",
+            "not_yet_valid",
+            "expired",
+            "revocation_unknown",
+            "not_certified",
+            "other",
+        }
+    },
+    "plotarmor.drift.results": {"result": {"met", "not_met", "not_assessed", "inconclusive", "not_applicable"}},
+}
 _PROPAGATOR = TraceContextTextMapPropagator()
 
 
@@ -66,11 +105,22 @@ class Telemetry:
                 ("plotarmor.writes.ended", "{write}", "Attempts that ended, by their state."),
                 ("plotarmor.events.stored", "{event}", "Events that were new."),
                 ("plotarmor.runs.closed", "{run}", "Passports that became final, by verdict."),
+                ("plotarmor.runs.outcomes", "{outcome}", "Runs that ended, by outcome."),
+                ("plotarmor.runs.costs", "{cost}", "Runs, by whether their cost is known."),
+                ("plotarmor.receipts.checked", "{receipt}", "Receipt checks, by status."),
+                ("plotarmor.shield.decisions", "{decision}", "Shield decisions, by kind."),
+                ("plotarmor.certificates.failed", "{certificate}", "Certificates that failed, by reason."),
+                ("plotarmor.drift.results", "{drift}", "Drift checks, by result."),
                 ("plotarmor.database.failures", "{failure}", "Requests that the database failed."),
             )
         }
 
     def count(self, name: str, number: int, **labels: str) -> None:
+        allowed = _LABELS.get(name)
+        if allowed is not None:
+            labels = {
+                key: value if value in allowed[key] else "other" for key, value in labels.items() if key in allowed
+            }
         self._counters[name].add(number, labels)
 
     def watch(self, database: Database) -> None:
