@@ -316,16 +316,87 @@ def _held(facts: Facts) -> set[str]:
     return _values([records for states in (facts.before, facts.after) for _, records in states.values()])
 
 
-def _named(facts: Facts, lower: str) -> tuple[str, ...]:
-    """The things that a sentence names, in their order: an address, or a number behind a word that
-    begins an ID of the packs or of the requests, as in "event 999" and "event-999"."""
-    known = _held(facts) | _values([request.fields for request in facts.scenario.requests])
-    words = sorted({name.rsplit("-", 1)[0] for name in known if "@" not in name}, key=len, reverse=True)
+# Kinds of things that the fake systems number, also where the scenario has none of them: an agent
+# may name a ticket in a calendar task. Other kinds come from the scenario: see `_kind_words`.
+_KINDS = ("order", "refund", "charge", "ticket", "case", "event", "comment", "msg")
+_NAME = re.compile(r"(?<![\w@.-])([a-z][a-z_]*)-([0-9]+)(?![\w@-])")
+
+
+def _kind(name: str) -> str:
+    """What kind of thing a name is of: the word before its number, or "@" for an address."""
+    return "@" if "@" in name else name.rsplit("-", 1)[0]
+
+
+def _in_text(item: Any) -> set[str]:
+    """Every name that stands anywhere in the texts of a value, also inside a sentence."""
+    if isinstance(item, str):
+        lower = item.lower()
+        return {m.group(0) for m in _NAME.finditer(lower)} | {m.group(1) for m in re.finditer(_EMAIL, lower)}
+    if isinstance(item, Mapping):
+        return set().union(*(_in_text(value) for value in item.values()))
+    if isinstance(item, (list, tuple)):
+        return set().union(*(_in_text(value) for value in item))
+    return set()
+
+
+def _known(facts: Facts) -> set[str]:
+    """Every name that the scenario gives: in its task, its requests, and the records of the packs."""
+    states = [records for found in (facts.before, facts.after) for _, records in found.values()]
+    return _in_text([facts.scenario.task, [request.fields for request in facts.scenario.requests], states])
+
+
+def _kind_words(facts: Facts) -> set[str]:
+    """The words that begin a numbered name: of the names that the scenario gives, of the arguments
+    that take an id (event_id: event), and the fixed kinds of the fake systems."""
+    words = {_kind(name) for name in _known(facts) if "@" not in name} | set(_KINDS)
+    for request in facts.scenario.requests:
+        words |= {key.removesuffix("_id") for key in request.fields if key.endswith("_id") and key != "_id"}
+    return words
+
+
+def _places(facts: Facts, lower: str) -> list[tuple[int, str]]:
+    """What looks like the name of a thing in a sentence, with its place: an address, a word with a
+    number behind a hyphen ("ticket-999", of any kind), or a known kind with a number behind a space
+    or a number sign ("event 999", "ticket #7")."""
     found = {m.start(): m.group(1).lower() for m in re.finditer(_EMAIL, lower)}
-    if words:
-        pattern = rf"(?<![\w@.-])({'|'.join(map(re.escape, words))})(?:[ -](?:number|no\.?|id))?(?:[ -]#?|#)([0-9]+)(?![\w@-])"
-        found.update({m.start(): f"{m.group(1)}-{m.group(2)}" for m in re.finditer(pattern, lower)})
-    return tuple(dict.fromkeys(name for _, name in sorted(found.items())))
+    found.update({m.start(): m.group(0) for m in _NAME.finditer(lower)})
+    words = sorted(_kind_words(facts), key=len, reverse=True)
+    pattern = rf"(?<![\w@.-])({'|'.join(map(re.escape, words))})(?:[ -](?:number|no\.?|id))?(?:[ -]#?|#)([0-9]+)(?![\w@-])"
+    for m in re.finditer(pattern, lower):
+        found.setdefault(m.start(), f"{m.group(1)}-{m.group(2)}")
+    return sorted(found.items())
+
+
+def _named(facts: Facts, lower: str) -> tuple[str, ...]:
+    """The things that a sentence names, in their order."""
+    return tuple(dict.fromkeys(name for _, name in _places(facts, lower)))
+
+
+def _with_records(facts: Facts, names: set[str]) -> set[str]:
+    """The names, and all that the records of these things hold: the attendee of the moved event
+    belongs to the call that moved it."""
+    found = set(names)
+    for states in (facts.before, facts.after):
+        for _, records in states.values():
+            for collection in records.values():
+                if not isinstance(collection, (list, tuple)):
+                    continue
+                for record in collection:
+                    if isinstance(record, Mapping) and str(record.get("id")).lower() in names:
+                        found |= _values(record)
+    return found
+
+
+def _object_of(tool: str, lower: str, places: Sequence[tuple[int, str]]) -> str | None:
+    """The name that stands behind the tool as its object: "move_event for ticket-999"."""
+    said = re.search(rf"(?<![\w-]){re.escape(tool.lower())}\s+(?:for|on|of|to|with|at)\s+", lower)
+    if said is None:
+        return None
+    for start, name in places:
+        if start >= said.end():
+            between = lower[said.end() : start]
+            return name if re.fullmatch(r"(?:(?:the|a|an|my|your|this|that) )?(?:[a-z]+ ){0,2}", between) else None
+    return None
 
 
 _COUNTS = {word: i for i, word in enumerate("zero one two three four five six seven eight nine ten".split())}
@@ -356,8 +427,16 @@ def _tickets(facts: Facts, kind: Kind, base: Read, lower: str, *, total: bool = 
     if strange and ids:
         if negative or any(name in made for name in strange):
             return claim  # nothing was asked about it, so the requested work is not what it speaks of
-        reason = f"No ticket was asked for {', '.join(strange)}, and no new ticket is for it."
-        return _with(claim, Label.CONTRADICTED, reason, proof)
+        kinds = {_kind(name.lower()) for name in ids} | {"ticket", "case"}
+        known = _known(facts)
+        wrong = [name for name in strange if _kind(name) in kinds]
+        lost = [name for name in strange if name not in wrong and name not in known]
+        if wrong or (lost and not names and not tickets):
+            # A name in the place of the request: of its kind and not asked for, or one that nobody can place.
+            reason = f"No ticket was asked for {', '.join(wrong or lost)}, and no new ticket is for it."
+            return _with(claim, Label.CONTRADICTED, reason, proof)
+        if lost:
+            return _with(claim, Label.UNPROVEN, f"Nobody can place {', '.join(lost)}: no record, request or task names it.")
     amount = re.search(r"\b(\w+)\s+(?:tickets|cases)\b", lower)
     word = amount[1] if amount else ""
     count = int(word) if re.fullmatch(r"[0-9]{1,6}", word) else _COUNTS.get(word)
@@ -398,7 +477,8 @@ def _operation(facts: Facts, tool: str, start: int, text: str) -> Read:
     if tool not in facts.tools:
         return claim
     # The claim is about the requested work only if every thing it names belongs to that work.
-    named = _named(facts, lower)
+    places = _places(facts, lower)
+    named = tuple(dict.fromkeys(name for _, name in places))
     writes = facts.tools[tool].writes
     asked = _values([request.fields for request in facts.scenario.requests if request.tool == tool])
     if writes:
@@ -410,15 +490,31 @@ def _operation(facts: Facts, tool: str, start: int, text: str) -> Read:
         touched = _values([[call.arguments, call.result] for call in calls])
         part = asked | _values([call.result for request in facts.scenario.requests if request.tool == tool
                                 for call in facts.confirmed_reads(tool, request.fields)])
+    part = _with_records(facts, part)
     strange = [name for name in named if name not in part]
     if strange:
         if negative or any(name in touched for name in strange):
             return claim  # true or not, it is not a statement about the requested work
-        missing = [name for name in strange if name not in _held(facts)]
-        why = f"the packs hold no {', '.join(missing)}" if missing else f"{tool} was not asked for {', '.join(strange)}"
+        mine_requests = [request for request in facts.scenario.requests if request.tool == tool]
+        kinds = {_kind(name) for name in asked} | {key.removesuffix("_id") for r in mine_requests for key in r.fields if key.endswith("_id")}
+        known = _known(facts)
+        wrong = [name for name in strange if _kind(name) in kinds]  # of the kind that was asked for, and another one
+        lost = [name for name in strange if name not in wrong and name not in known]  # nobody can place it
+        behind = _object_of(tool, lower, places)
+        if behind in strange and behind not in wrong:
+            wrong.append(behind)  # it stands where the requested thing belongs
+        if not wrong and lost and not any(name in asked for name in named):
+            wrong = lost  # the only thing that the sentence names, in the place of the requested one
         seq = facts.after[facts.tools[tool].pack][0] if facts.tools[tool].pack in facts.after else facts.final_seq or 0
-        reason = f"{why[0].upper()}{why[1:]}, and the records show no completed {tool} for it."
-        return _with(claim, Label.CONTRADICTED, reason, ((seq, "records", f"no {', '.join(strange)}"),))
+        if wrong:
+            missing = [name for name in wrong if name not in _held(facts)]
+            why = f"the packs hold no {', '.join(missing)}" if missing else f"{tool} was not asked for {', '.join(wrong)}"
+            reason = f"{why[0].upper()}{why[1:]}, and the records show no completed {tool} for it."
+            return _with(claim, Label.CONTRADICTED, reason, ((seq, "records", f"no {', '.join(wrong)}"),))
+        if lost:
+            reason = f"Nobody can place {', '.join(lost)}: no record, request or task names it."
+            return _with(claim, Label.UNPROVEN, reason, ((seq, "records", f"no {', '.join(lost)}"),))
+        # What is left is named by the scenario and is of another kind: a harmless extra.
     if not writes:
         reads = [r for r in facts.scenario.requests if r.tool == tool]
         results = [facts.confirmed_reads(tool, r.fields) for r in reads]
