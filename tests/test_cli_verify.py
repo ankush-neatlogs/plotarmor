@@ -135,6 +135,27 @@ class VerifyCommandTest(unittest.TestCase):
             "revocation_unknown: The revocation record cannot be read, so nobody can say whether it was revoked.\n",
         )
 
+    def test_a_misplaced_revocation_never_counts_as_no_revocation(self) -> None:
+        directory = self.copy(self.good, "misplaced-revocation")
+        certificate.revoke(
+            DirectoryRecords(directory),
+            ORGANIZATION,
+            PROJECT,
+            self.good_assessment,
+            at_ms=1,
+            actor="a-tester",
+            reason="other project detail",
+        )
+        path = next((directory / "records" / "Revocation").glob("*.json"))
+        original = json.loads(path.read_text())
+        for field in ("org_id", "project_id", "assessment_id"):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({**original, field: "another"}))
+                code, out, err = self.command(str(directory), self.good_id)
+                self.assertEqual((code, err), (1, ""))
+                self.assertTrue(out.startswith("revocation_unknown:"), out)
+                self.assertNotIn("other project detail", out)
+
     def test_missing_evidence_is_never_valid(self) -> None:
         for name, missing in (("no-record", "record"), ("no-events", "event")):
             with self.subTest(missing=missing):

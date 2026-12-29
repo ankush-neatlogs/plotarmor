@@ -58,13 +58,12 @@ class DirectoryRecords:
         return found
 
     def get_strict(self, org_id: str, project_id: str, kind: Any, id: str) -> Any:
-        """None for a missing record, and raise when its file cannot be read."""
+        """Only an absent file can mean there is no revocation."""
         found = _read(self._path(kind, id), kind, strict=True)
-        try:
-            if found is not None:
-                check_scope(org_id, project_id, found)
-        except ContractError:
-            return None
+        if found is not None:
+            check_scope(org_id, project_id, found)
+            if id_of(found) != id:
+                raise ContractError("record", "the stored record has a different identity")
         return found
 
     def has_file(self, kind: Any, id: str) -> bool:
