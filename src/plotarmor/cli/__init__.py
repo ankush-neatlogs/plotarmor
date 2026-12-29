@@ -49,6 +49,8 @@ def _run(given: Sequence[str]) -> int:
             return _toolcert(args)
         if args.command == "settle":
             return _settle(args)
+        if args.command == "init":
+            return _init(args.file)
         if args.command == "assess":
             return _assess(args)
         if args.command in ("chaosbench", "stability", "receipts"):
@@ -141,6 +143,16 @@ def _parser() -> argparse.ArgumentParser:
     settle.add_argument("--by", metavar="NAME", help="who looked")
     settle.add_argument("--reason", metavar="TEXT", help="how you know it")
     settle.add_argument("--effect-id", metavar="ID", help="the id of the record in the target system")
+
+    init = commands.add_parser(
+        "init",
+        help="write a file with an agent and tools to put your own in, for `assess`",
+        description="Write one commented Python file with a made-up agent and two tools. `plotarmor assess` runs "
+        "it as it is. Then put your own agent and tools in, part by part. It asks nothing, and never replaces a "
+        "file.",
+        epilog="Exit codes: 0 when the file is written, 2 when nothing was written.",
+    )
+    init.add_argument("file", nargs="?", metavar="FILE", default="plotarmor_agent.py", help="default: %(default)s")
 
     assess = commands.add_parser(
         "assess",
@@ -318,6 +330,17 @@ def _settle(args: argparse.Namespace) -> int:
         )
     except (ActionStoreError, CannotSettle) as exc:
         raise _InputError(f"settle: {exc}") from exc
+
+
+def _init(file: str) -> int:
+    from plotarmor.cli import init
+
+    try:
+        return init.main(file)
+    except init.CannotInit as exc:
+        raise _InputError(f"init: {exc}") from exc
+    except OSError as exc:
+        raise _InputError(f"init: {file}: {exc.strerror or exc}") from exc
 
 
 def _assess(args: argparse.Namespace) -> int:

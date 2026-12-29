@@ -203,6 +203,7 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor check --sample NAME` | The same for a built-in sample |
 | `plotarmor samples` | List the sample names and titles |
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
+| `plotarmor init [FILE]` | Write a commented Python file with a made-up agent and two tools, which `plotarmor assess FILE` runs as it is, and say what to run next. Default: `plotarmor_agent.py`. It never replaces a file. Exit 0 when it is written, 2 when nothing was |
 | `plotarmor assess [FILE] [--guard] [--task refund|email] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent, run it several times, break its tools on purpose, check what it said and what it cost, and say PASS, WARN or BLOCK. `FILE` is a Python file with your own agent and tools. [assess.md](assess.md) explains the report |
 | `plotarmor chaosbench [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the ChaosBench fault report |
 | `plotarmor stability [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Stability repeat report |
