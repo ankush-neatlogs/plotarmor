@@ -307,6 +307,19 @@ describe("the sentence at the top", () => {
     expect(said.more).toMatch(new RegExp(`^The task was done this time\\. .*Call ${write!.attempts[0]!.number} to ${tool} has no idempotency key\\.$`));
   });
 
+  it("shows wasted lookups without saying the requested read is missing", () => {
+    const { passport, result, events } = load("run-ticket-2081");
+    const read = view("run-ticket-2081").items.find((item): item is ActionItem => item.kind === "action" && !item.writes)!;
+    const summary = `${read.tool} was called 40 times with the same answer: 39 calls for nothing.`;
+    const requested = change(events, (body) => body.kind !== "run_started" ? body : {
+      ...body, context: { ...body.context, requests: [...(body.context.requests ?? []), { id: "lookup", source: "test", tool: read.tool, fields: {}, count: 1 }] },
+    });
+    const waste = { ...result!.findings[0]!, check: "economics.cost_per_success", subject: null, status: "not_met" as const, required: false, summary };
+    const said = headline(readRun(requested), passport, { ...result!, verdict: "WARN", findings: [waste] });
+    expect(said.text).not.toContain("did not do it");
+    expect(said.more).toContain(summary);
+  });
+
   it("does not call a run good when it has no result", () => {
     expect(headline(view("run-ticket-2080"), { final: true, lost_events: 0 }, null).text).toBe("This run has no result.");
   });

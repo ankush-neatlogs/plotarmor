@@ -119,12 +119,14 @@ def review(
     max_cost_usd: float | None = None,
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
+    max_identical_reads: int | None = None,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
 ) -> Report:
     """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
         events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
+        max_identical_reads=max_identical_reads,
         worded_by_agent=worded_by_agent,
         reader=reader,
     )
@@ -146,6 +148,7 @@ def judge(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
+    max_identical_reads: int | None = None,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
     reader: Judge | None = None,
 ) -> tuple[MessageCheck, dict[str, ToolDef], bool]:
@@ -165,6 +168,7 @@ def judge(
         max_cost_per_success_microusd=None if max_cost_usd is None else microusd(max_cost_usd),
         prices=price_tables(prices, tool_cost_usd, tools),
         title=title,
+        max_identical_reads=max_identical_reads,
         worded_by_agent=worded_by_agent,
     )
     checked = check_message(
@@ -319,6 +323,8 @@ class _Context:
         )
 
     def answer(self, finding: Finding) -> Answer:
+        if finding.check == COST and finding.status in (Status.NOT_MET, Status.NOT_APPLICABLE):
+            return Answer(finding.check, None, finding.status, finding.required, finding.summary)
         why, todo = "", tuple[str, ...]()
         if finding.status in (Status.NOT_MET, Status.INCONCLUSIVE):
             why, todo = self._wrong(finding), self._repair(finding)

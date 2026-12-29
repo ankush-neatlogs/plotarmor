@@ -315,6 +315,9 @@
               "type": "null"
             }
           ]
+        },
+        "incomplete_read": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -646,6 +649,18 @@
                   "pattern": "^(?:[A-Za-z0-9_-]+)$"
                 }
               }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_identical_reads": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
             },
             {
               "type": "null"

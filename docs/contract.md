@@ -58,9 +58,8 @@ A call's `status` is `ok`, `error`, `timeout` or `never_ended`. `timeout` means 
 
 | Condition | Verdict |
 |---|---|
-| A required check is `not_met`, or evidence is inconclusive or missing | BLOCK |
-| The target system cannot be read, so the actions are unknown | BLOCK |
-| The actions are proven right, but a word or unrealized risk is open | WARN |
+| A required check is `not_met`, `not_assessed` or `inconclusive`, or no required check is `met` | BLOCK |
+| Only optional checks remain open, such as unproven words, an unsafe tool without a retry, or wasted calls | WARN |
 | No check is open | PASS |
 
 Not required: `economics.cost_per_success`, and `toolcert.auth`, `toolcert.pagination` and `toolcert.rate_limits`, which version 1 cannot test.
@@ -204,11 +203,23 @@ A request with `worded_by_agent` fields may match a write with other text. Its o
 
 Version 1 cannot record that refusing a request was right. A refund that was asked for and correctly refused is `not_met`, so the run gives BLOCK.
 
-### Cost: `economics.cost_per_success`
+### Cost and waste: `economics.cost_per_success`
+
+Since engine `0.1.2`, this optional check also reports repeated lookups. A loop alone gives WARN, never BLOCK. `plotarmor check` exits with code 0 for WARN.
+
+- Count consecutive successful calls to one declared read tool with the same arguments. Compare the arguments and answers as canonical JSON.
+- The default limit is eight. This allows checks before and after a write and several retries after lost answers. Set `policy.max_identical_reads` to a positive integer to change the limit.
+- Check the whole sequence. A different answer shows possible progress, as when a job finishes. A different tool or different arguments start another sequence. A failed call ends the sequence.
+- Ignore writes and sequences with unknown order or incomplete data. `incomplete_read` marks a call whose arguments or answer the recorder could not keep in full.
+- Above the limit, report `not_met` if every answer is identical and the requests do not ask for that many calls. Count only the calls beyond the first or the requested count, whichever is greater. The report cites the calls. It does not estimate savings or change the cost totals.
+
+The check keeps its name and position. An old result retains its verdict and evidence. It says nothing about loops. Check its run again to apply the new rule. Both new run fields are optional. PlotArmor omits them at their defaults, so old run hashes stay valid.
+
+If the owner sets a cost limit, the summary also gives the cost result. A loop takes precedence over a cost without proof, but the amount stays unknown.
 
 Each usage item goes to the first group that fits: **duplicate** if its call produced an effect no request supports; **retry** if its call has `retry_of`; **fallback** if its call has `fallback_for`; otherwise **useful**. If a call is a retry and produced an unsupported effect, it is a duplicate.
 
-- The limit is null: the cost check is not run, and it does not change the verdict.
+- No cost limit and no loop: `not_applicable`. Nobody set a cost limit.
 - `usage` is null or empty, or `successes` is null with a limit: `not_assessed`.
 - `successes` is 0: `not_met`. Money was spent and nothing succeeded. There is no cost per success to show, so it stays null, never zero.
 - Otherwise `met` if total divided by successes is at most the limit, and `not_met` if not.

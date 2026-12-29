@@ -117,6 +117,7 @@ export type Call = {
   readonly extra_effect_ids: readonly (string)[];
   readonly shield_ms: number | null;
   readonly action_key: string | null;
+  readonly incomplete_read: boolean;
 };
 
 export type CallError = {
@@ -504,6 +505,7 @@ export type Policy = {
   readonly declared_claim_types: readonly (string)[];
   readonly max_cost_per_success_microusd: number | null;
   readonly worded_by_agent: Readonly<Record<string, readonly (string)[]>> | null;
+  readonly max_identical_reads: number | null;
 };
 
 export type PriceTable = {

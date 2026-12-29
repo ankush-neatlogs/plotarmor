@@ -494,6 +494,24 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(page["cost"].splitlines()[:3:2], ["Cost", headline])
         self.assertIn(f"Limit: {dollars(cost['limit_microusd'])}", page["cost"])
 
+    def test_a_repeated_read_is_a_cost_warning_not_a_missing_action(self) -> None:
+        run = run_dict()
+        run["policy"]["max_cost_per_success_microusd"] = None
+        run["tools"].append({
+            **run["tools"][0], "name": "get_order", "side_effect": "read",
+            "input_fields": {"order_id": "string"}, "required_fields": ["order_id"],
+        })
+        run["calls"].extend({
+            **run["calls"][0], "id": f"lookup-{i}", "tool": "get_order", "arguments": {"order_id": "order-1"},
+            "result": {"status": "paid"}, "idempotency_key": None,
+        } for i in range(40))
+        run["requests"].append({**run["requests"][0], "id": "lookup", "tool": "get_order", "fields": {"order_id": "order-1"}})
+        page = self.show(run)
+        self.assertEqual(page["verdict"], "WARN")
+        self.assertIn("Cost and waste", page["cause"])
+        self.assertNotIn("Did not happen", page["text"])
+        self.assertIn("get_order for order-1 was called 40 times with the same answer: 39 calls for nothing.", page["cause"])
+
     def test_a_reason_opens_its_evidence(self) -> None:
         base = self.start()
         self.browser.show(base + "#run=refund-duplicate")

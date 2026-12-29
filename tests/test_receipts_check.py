@@ -280,7 +280,7 @@ class CheckMessageTest(unittest.TestCase):
         self.assertEqual(go("failed", returned=False, lost=False)[0], 1)
 
     def test_the_stored_examples_are_judged_as_before(self) -> None:
-        """The digests of their results before 29 December 2026, when a status began to count."""
+        """The results of engine 0.1.1, apart from the engine version itself."""
         before = {
             "refund-recovered": "947ae33c843972bebeb9532af8e3936a98f3f3b776ce2fd6687fc6f70108c971",
             "refund-duplicate": "0b2e7d87a47ad811789fa8750ff98c00d9bfe48e531a7fd1522a9cd722839bd7",
@@ -289,7 +289,10 @@ class CheckMessageTest(unittest.TestCase):
         }
         examples = Path(__file__).parent.parent / "examples"
         stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json") if not path.name.endswith(".scenario.json")}
-        found = {name: sha256_of(check_run(Run.from_dict(run)).to_dict()) for name, run in stored.items()}
+        found = {
+            name: sha256_of(replace(check_run(Run.from_dict(run)), engine_version="0.1.1").to_dict())
+            for name, run in stored.items()
+        }
         self.assertEqual(found, before)
 
     def test_a_denial_beside_a_claim_must_be_proven_too(self) -> None:

@@ -44,7 +44,7 @@ const CHECK_TITLES = {
   "receipts.final_claims": "Final claims",
   "chaos.recovery": "Fault recovery",
   "outcome.requested_effects": "Requested outcome",
-  "economics.cost_per_success": "Cost per success",
+  "economics.cost_per_success": "Cost and waste",
 };
 
 const FAULT_TITLES = {
@@ -298,7 +298,10 @@ function readActions(run, result) {
 
   const supported = new Set(actions.flatMap((action) => action.asked));
   const taken = new Set();
-  const rows = (run.requests || []).map((request) => ({
+  // A lookup can fulfil a request without a record in the target system.
+  const reads = new Set(run.tools.filter((tool) => tool.side_effect === "read").map((tool) => tool.name));
+  for (const action of actions) reads.delete(action.tool);
+  const rows = (run.requests || []).filter((request) => !reads.has(request.tool)).map((request) => ({
     requests: [request],
     tool: request.tool,
     fields: request.fields,
@@ -404,6 +407,10 @@ function evidence(items, view) {
 
 function cause(view) {
   const { run, result, actions, unfulfilled } = view;
+  if (result.verdict === "WARN") {
+    const open = view.problems.slice(0, MAX_REASONS).map((finding) => `${checkTitle(finding.check)}: ${finding.summary}`);
+    return ["The actions are right. ", open.join(" ")];
+  }
   const happened = (action) => action.effect_ids.length;
   const extra = actions.filter((action) => action.surplus.length);
   if (extra.length) {
@@ -443,18 +450,7 @@ function cause(view) {
       more > 0 && ` ${plural(more, "other request")} also fell short.`,
     ];
   }
-  const open = result.verdict === "WARN" ? view.problems.filter((finding) => !finding.required) : [];
-  if (open.length) {
-    return [
-      "Everything that was asked for happened, and nothing more.",
-      ...open.slice(0, MAX_REASONS).map((finding) => `${checkTitle(finding.check)}: ${finding.summary}`),
-    ];
-  }
   const bad = view.problems[0];
-  const { cost_per_success_microusd: cost, limit_microusd: limit } = result.economics;
-  if (bad?.check === "economics.cost_per_success" && bad.status === "not_met" && cost !== null && limit !== null) {
-    return [`One successful outcome cost ${money(cost)}. The limit is ${money(limit)}.`];
-  }
   if (bad) return [`${checkTitle(bad.check)}: ${bad.summary}`];
   if (actions.length === 1) return [`${readable(actions[0].tool)}: asked for ${times(actions[0].asked.length)}, happened ${times(happened(actions[0]))}.`];
   if (!actions.length) return ["Nothing was asked for, and nothing happened."];
@@ -979,7 +975,7 @@ function costPanel(view) {
     ),
     total === null && missing(view.run.usage === null ? "Usage was not recorded." : "The usage list is empty."),
     blind && el("p", { class: "note" }, "Not every duplicate can be told apart here. Its cost, if any, is inside the other parts."),
-    finding && el("p", null, statusBadge(finding.status), " ", jump(finding.anchor, "See the cost check")),
+    finding && el("p", null, statusBadge(finding.status), " ", jump(finding.anchor, "See the cost and waste check")),
   );
 }
 
