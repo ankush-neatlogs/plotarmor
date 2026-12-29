@@ -15,7 +15,14 @@ import psycopg
 from psycopg import sql
 from psycopg_pool import ConnectionPool, PoolTimeout
 
+from plotarmor.contract import ContractError
+
 Cursor = psycopg.Cursor[tuple[Any, ...]]
+
+# Raised for a value of the caller: by psycopg itself for a NUL character, and by the server for one in JSON.
+_NOT_STORABLE = (
+    psycopg.DataError, psycopg.errors.UntranslatableCharacter, psycopg.errors.NumericValueOutOfRange,
+)  # fmt: skip
 
 
 class StorageError(Exception):
@@ -152,6 +159,10 @@ class Database:
             raise StorageError(
                 f"no connection to the database within {self._wait_seconds:g} seconds. Check that it runs"
             ) from exc
+        except psycopg.DataError as exc:
+            if type(exc) not in _NOT_STORABLE:
+                raise
+            raise ContractError("request", "holds a NUL character or a number that is too large") from exc
         except psycopg.errors.QueryCanceled as exc:
             raise StorageError("the database took too long to answer") from exc
         except (psycopg.OperationalError, psycopg.InterfaceError) as exc:

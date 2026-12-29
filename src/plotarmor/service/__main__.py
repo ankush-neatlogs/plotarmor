@@ -142,11 +142,12 @@ def _serve(host: str, port: int, log_level: str) -> int:
             access_log=False,  # observe.py logs the requests, without their addresses
             timeout_keep_alive=75,
             server_header=False,
+            timeout_graceful_shutdown=5,  # with the rest below within the 10 seconds that Docker gives
         )
         uvicorn.Server(config).run(sockets=[listener])
     finally:
-        telemetry.close()
         database.close()
+        telemetry.close()
     return 0
 
 

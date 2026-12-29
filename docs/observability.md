@@ -6,7 +6,7 @@ Owner: the Service lane. The code is [observe.py](../src/plotarmor/service/obser
 
 ## What none of them hold
 
-- **Nothing that a client sends**: no body, key, header, address or query. The one exception is a valid `traceparent` header, which is a number. An address is told as its route, `/v1/runs/{id}/passport`. The test puts a secret in every part of a request that the service reads, and searches all that is told for it.
+- **Nothing that a client sends**: no body, key, header, address or query. The one exception is a valid `traceparent` header, which is a number, and only from a client with a valid key. An address is told as its route, `/v1/runs/{id}/passport`. The test puts a secret in every part of a request that the service reads, and searches all that is told for it.
 - **No run id.** People choose run ids, so one can hold a name. A line about a run has the first 16 characters of the SHA-256 of its id. To find the run:
 
   ```sql
@@ -15,6 +15,8 @@ Owner: the Service lane. The code is [observe.py](../src/plotarmor/service/obser
   ```
 
 - **No text of an unknown failure.** It is told by its kind and its place in the code, such as `KeyError at app.py:212`. A failure of the database has the first line that Postgres gave, which names the server and the database and no values.
+
+- **No values from a library.** A line of a library has the pattern of its message, such as `error connecting in %r: %s`, and the place of the failure. The values can hold the address of the collector and its key.
 
 ## The log
 
@@ -44,9 +46,9 @@ They go to the collector that the usual variables of OpenTelemetry name, by OTLP
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 python -m plotarmor.service serve
 ```
 
-Without that variable nothing is sent. `OTEL_SERVICE_NAME` (default `plotarmor`), `OTEL_TRACES_SAMPLER`, `OTEL_EXPORTER_OTLP_HEADERS` and the others work as OpenTelemetry documents them, and `OTEL_TRACES_EXPORTER=none` or `OTEL_METRICS_EXPORTER=none` turns one of the two off. If the collector is not there, spans and metrics are dropped, the log says so, and no request waits. `compose.yaml` hands `OTEL_EXPORTER_OTLP_ENDPOINT` to the service. From inside a container, a collector on the same machine is `http://host.docker.internal:4318` with Docker Desktop.
+Without that variable nothing is sent. `OTEL_SERVICE_NAME` (default `plotarmor`), `OTEL_TRACES_SAMPLER`, `OTEL_EXPORTER_OTLP_HEADERS` and the others work as OpenTelemetry documents them, and `OTEL_TRACES_EXPORTER=none` or `OTEL_METRICS_EXPORTER=none` turns one of the two off. If the collector is not there, spans and metrics are dropped, the log says so, and no request waits. At the end the service tries for at most 3 seconds to send what is left. `compose.yaml` hands `OTEL_EXPORTER_OTLP_ENDPOINT` to the service. From inside a container, a collector on the same machine is `http://host.docker.internal:4318` with Docker Desktop.
 
-**Spans.** Each request is one span, named by its method and route, with the status, the organization, the project, the key id and the request id. Below it is a `database transaction` for each transaction, the wait for a connection included, and `judge run` when a passport becomes final.
+**Spans.** Each request is one span, named by its method and route, with the status, the organization, the project, the key id and the request id. Below it is a `database transaction` for each transaction after the key was found, the wait for a connection included, and `judge run` when a passport becomes final.
 
 If the program of the agent uses OpenTelemetry, the client sends the current span along, so the claim and the end of a guarded write are in the trace of the agent. Events are sent later from another thread, and are traces of their own.
 

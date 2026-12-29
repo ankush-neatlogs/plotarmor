@@ -5,7 +5,8 @@ line, trace spans, and metrics. docs/observability.md lists the names.
   A metric never does: metrics are read by more people, and each value of a label costs memory.
 - Nothing that a client sends is told, except a valid `traceparent`: no body, no key, no header, no query
   and no address. An address is told as its route. A run is named by a hash, since people choose its id.
-- A failure is told by its kind and its place in the code. Its text can hold what was sent.
+- A failure is told by its kind and its place in the code. Its text can hold what was sent. A line of a
+  library is told without the values in it, which can hold the key of the collector.
 - Nothing here can fail a request, and without a collector nothing is sent anywhere.
 """
 
@@ -16,6 +17,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 import traceback
 from collections.abc import Iterable, Iterator
@@ -26,6 +28,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from opentelemetry import metrics, trace
+from opentelemetry.context import Context
 from opentelemetry.metrics import CallbackOptions, Observation
 from opentelemetry.trace import SpanKind, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
@@ -83,12 +86,18 @@ class Telemetry:
         self._meter.create_observable_gauge("plotarmor.database.connections", [connections], "{connection}")
         self._meter.create_observable_gauge("plotarmor.database.waiting", [waiting], "{request}")
 
-    def close(self) -> None:
-        """Send what is left."""
-        for provider in self._providers:
-            shutdown = getattr(provider, "shutdown", None)
-            if shutdown is not None:
-                shutdown()
+    def close(self, seconds: float = 3.0) -> None:
+        """Send what is left, and give up after `seconds`: a collector that does not answer must not keep the
+        service from ending. The libraries wait much longer, each for itself."""
+        found = [getattr(provider, "shutdown", None) for provider in self._providers]
+        threads = [threading.Thread(target=shutdown, daemon=True) for shutdown in found if shutdown is not None]
+        until = time.monotonic() + seconds
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(max(0.0, until - time.monotonic()))
+        if any(thread.is_alive() for thread in threads):
+            logger.warning("the last spans or metrics were not sent: the collector did not answer in time")
 
 
 def from_environment() -> Telemetry:
@@ -126,47 +135,68 @@ def from_environment() -> Telemetry:
 @dataclass
 class _Request:
     """One object for the whole request. The threads that work on it get a copy of the context, and so
-    the same object."""
+    the same object.
+
+    `span` starts when the key is known: before that, the caller has no say in which trace this is. `over`:
+    the server can go on in a copy of the context after the end, for example with the next request on the
+    connection, which may be of another tenant.
+    """
 
     telemetry: Telemetry
-    tracer: trace.Tracer
+    traced: bool
     request_id: str
-    span: trace.Span
+    parent: Context
+    started_ns: int
+    span: trace.Span | None = None
     who: Principal | None = None
     error: str | None = None
+    over: bool = False
+
+    def begin(self, parent: Context) -> None:
+        if self.traced and self.span is None:
+            self.span = self.telemetry.tracer.start_span(
+                "request", context=parent, kind=SpanKind.SERVER, start_time=self.started_ns
+            )
 
 
 _now: ContextVar[_Request | None] = ContextVar("plotarmor_request", default=None)
 
 
+def _request() -> _Request | None:
+    request = _now.get()
+    return None if request is None or request.over else request
+
+
 def asked_by(who: Principal) -> None:
     """The key of the request is known."""
-    if request := _now.get():
+    if request := _request():
         request.who = who
-        for name, value in _tenant(who).items():
-            request.span.set_attribute(f"plotarmor.{name}", value)
+        request.begin(request.parent)
+        if request.span is not None:
+            request.span.set_attributes({f"plotarmor.{name}": value for name, value in _tenant(who).items()})
 
 
 def refused(code: str) -> None:
-    if request := _now.get():
+    if request := _request():
         request.error = code
 
 
 def count(name: str, number: int = 1, **labels: str) -> None:
-    if request := _now.get():
+    if request := _request():
         request.telemetry.count(name, number, **labels)
 
 
 @contextmanager
 def span(name: str) -> Iterator[None]:
-    """A step of the request. Outside a request, nothing."""
-    request = _now.get()
-    if request is None:
+    """A step of the request. Before its key is known, and outside a request, nothing."""
+    request = _request()
+    if request is None or request.span is None:
         yield
         return
-    with request.tracer.start_as_current_span(
-        name, record_exception=False, set_status_on_exception=False
-    ) as step:
+    with request.telemetry.tracer.start_as_current_span(
+        name, context=trace.set_span_in_context(request.span, Context()),
+        record_exception=False, set_status_on_exception=False,
+    ) as step:  # fmt: skip
         try:
             yield
         except Exception as exc:
@@ -204,9 +234,8 @@ class Observed:
         method = scope["method"] if scope["method"] in METHODS else "OTHER"
         started, status = time.perf_counter(), 0
         # The spans of the health check would come every few seconds and say nothing.
-        tracer = trace.NoOpTracer() if scope["path"] == "/healthz" else self.telemetry.tracer
-        step = tracer.start_span(method, context=_parent(scope), kind=SpanKind.SERVER)
-        request = _Request(self.telemetry, tracer, secrets.token_hex(8), step)
+        traced = scope["path"] != "/healthz"
+        request = _Request(self.telemetry, traced, secrets.token_hex(8), _parent(scope), time.time_ns())
         token = _now.set(request)
 
         async def sending(message: Message) -> None:
@@ -218,23 +247,27 @@ class Observed:
             await send(message)
 
         try:
-            with trace.use_span(step, record_exception=False, set_status_on_exception=False):
-                await self.app(scope, receive, sending)
-                self._tell(scope, method, status, time.perf_counter() - started, request)
+            await self.app(scope, receive, sending)
+            self._tell(scope, method, status, time.perf_counter() - started, request)
         finally:
-            step.end()
+            if request.span is not None:
+                request.span.end()
+            request.over = True
             _now.reset(token)
 
     def _tell(self, scope: Scope, method: str, status: int, seconds: float, request: _Request) -> None:
         route = route_of(scope)
         labels: dict[str, Any] = {"http.request.method": method, "http.route": route, "http.response.status_code": status}
-        request.telemetry.duration.record(seconds, labels)
-        request.span.update_name(f"{method} {route}")
-        request.span.set_attributes({**labels, "plotarmor.request_id": request.request_id})
-        if request.error is not None:
-            request.span.set_attribute("error.type", request.error)
-        if status >= 500 or status == 0:
-            request.span.set_status(StatusCode.ERROR)
+        request.begin(Context())  # without a valid key, a trace of its own
+        here = Context() if request.span is None else trace.set_span_in_context(request.span, Context())
+        request.telemetry.duration.record(seconds, labels, here)
+        if request.span is not None:
+            request.span.update_name(f"{method} {route}")
+            request.span.set_attributes({**labels, "plotarmor.request_id": request.request_id})
+            if request.error is not None:
+                request.span.set_attribute("error.type", request.error)
+            if status >= 500 or status == 0:
+                request.span.set_status(StatusCode.ERROR)
         if route == "/healthz" and status == 200:
             return
         told: dict[str, Any] = {"method": method, "route": route, "status": status, "ms": round(seconds * 1000, 1)}
@@ -243,10 +276,11 @@ class Observed:
         logger.info("request", extra=told)
 
 
-def _parent(scope: Scope) -> Any:
-    """The span of the caller, if its header is a valid one. Nothing else of the header is kept."""
+def _parent(scope: Scope) -> Context:
+    """The span of the caller, if its header is a valid one. Nothing else of the header is kept. Without it
+    the context is empty, and never the current one: that can be left over from another request."""
     given = [value.decode("latin-1") for name, value in scope["headers"] if name == b"traceparent"]
-    return _PROPAGATOR.extract({"traceparent": given[0]}) if len(given) == 1 else None
+    return _PROPAGATOR.extract({"traceparent": given[0]}, Context()) if len(given) == 1 else Context()
 
 
 # --- The log ---
@@ -262,15 +296,16 @@ class JsonLines(logging.Formatter):
             "time": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname.lower(),
             "logger": record.name,
-            "message": record.getMessage(),
+            # Not the values of a library: its text can hold an address or a header with a key in it.
+            "message": record.getMessage() if record.name.split(".")[0] == "plotarmor" else str(record.msg),
         }
         for name in FIELDS:
             if (value := getattr(record, name, None)) is not None:
                 line[name] = value
-        if request := _now.get():
+        if request := _request():
             line["request_id"] = request.request_id
             line.update(_tenant(request.who) if request.who else {})
-            if (context := request.span.get_span_context()).is_valid:
+            if request.span is not None and (context := request.span.get_span_context()).is_valid:
                 line["trace_id"] = trace.format_trace_id(context.trace_id)
         if record.exc_info and record.exc_info[1] is not None:
             line["failure"] = place_of(record.exc_info[1])

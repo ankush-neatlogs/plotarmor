@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import logging
 import re
 import signal
+import socket
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from unittest import mock
+from urllib.parse import urlsplit
 
 import psycopg
 from opentelemetry import trace
@@ -236,6 +240,40 @@ class SpanTest(ObservedCase):
             self.assertEqual(step.parent.trace_id, outer.get_span_context().trace_id)
             self.assertEqual(step.parent.span_id, outer.get_span_context().span_id)
 
+    def test_requests_on_one_connection_have_nothing_of_each_other(self) -> None:
+        """As behind a proxy that sends the requests of all tenants over one connection. After a large body the
+        server goes on in the context of the request that read it."""
+        keys = {org: self.key(org) for org in ("org-1", "org-2", "org-3")}
+        self.spans.clear()
+        connection = http.client.HTTPConnection(urlsplit(self.url).netloc, timeout=30)
+        self.addCleanup(connection.close)
+        events = [event.to_dict() for event in recorded("guarded")]
+        body = json.dumps({"events": events}) + " " * 200_000
+
+        def ask(method: str, path: str, org: str, sent: str | None = None, **more: str) -> None:
+            headers = {"Authorization": f"Bearer {keys.get(org, 'wrong')}", "Content-Type": "application/json", **more}
+            connection.request(method, path, body=sent, headers=headers)
+            connection.getresponse().read()
+
+        ask("POST", f"/v1/runs/{events[0]['run_id']}/events", "org-1", body, traceparent=CALLER)
+        for org in ("org-2", "nobody", "org-3", "org-2"):
+            ask("GET", "/v1/passports", org)
+        requests = [step for step in self.spans.get_finished_spans() if step.kind is trace.SpanKind.SERVER]
+        self.assertEqual(len(requests), 5)
+        self.assertEqual(len({step.context.trace_id for step in requests}), 5)
+        self.assertEqual([step.parent for step in requests[1:]], [None] * 4)
+        lines = self.lines("request")
+        self.assertEqual([line.get("org_id") for line in lines], ["org-1", "org-2", None, "org-3", "org-2"])
+        self.assertEqual(len({line["trace_id"] for line in lines}), 5)
+
+    def test_only_a_valid_key_can_join_a_trace(self) -> None:
+        for key in (None, "wrong", self.key()):
+            self.spans.clear()
+            self.call("GET", "/v1/key", key, traceparent=CALLER)
+            request = self.spans.get_finished_spans()[-1]
+            joined = f"{request.context.trace_id:032x}" == CALLER.split("-")[1]
+            self.assertEqual(joined, key == self.key())
+
     def test_a_failure_marks_its_span_without_its_text(self) -> None:
         with mock.patch("plotarmor.service.runs.passport.finalize", side_effect=RuntimeError(SECRET)):
             run_id = self.send("guarded")
@@ -336,6 +374,45 @@ class ProcessTest(ServiceCase):
             self.assertEqual(self.call("GET", "/v1/key", self.key())[0], 200)
         for line in self.log.read_text().splitlines():
             json.loads(line)
+
+    def test_the_service_ends_in_time_whatever_the_collector_does(self) -> None:
+        """Docker kills after 10 seconds. The collector is not there, or takes the connection and is silent."""
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        for port in (9, silent.getsockname()[1]):
+            with self.subTest(port=port):
+                service = self.start(OTEL_EXPORTER_OTLP_ENDPOINT=f"http://127.0.0.1:{port}")
+                self.assertEqual(self.call("GET", "/v1/key", self.key())[0], 200)
+                started = time.monotonic()
+                service.kill(signal.SIGTERM)
+                self.assertLess(time.monotonic() - started, 9)
+
+    def test_a_client_that_never_ends_its_request_does_not_keep_the_service(self) -> None:
+        service = self.start()
+        address = urlsplit(self.url)
+        with socket.create_connection((address.hostname or "", address.port or 0)) as client:
+            head = f"POST /v1/actions:find HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {self.key()}\r\n"
+            client.sendall(f"{head}Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{{".encode())
+            time.sleep(0.5)
+            started = time.monotonic()
+            service.kill(signal.SIGTERM)
+            self.assertLess(time.monotonic() - started, 9)
+
+    def test_the_key_of_the_collector_is_not_in_the_log(self) -> None:
+        address = "http://127.0.0.1:9"
+        for environment in (
+            {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": f"http://user:{SECRET}@127.0.0.1:9/v1/traces?api_key={SECRET}"},
+            {"OTEL_EXPORTER_OTLP_ENDPOINT": address, "OTEL_EXPORTER_OTLP_HEADERS": f"api key={SECRET}"},
+            {"OTEL_EXPORTER_OTLP_ENDPOINT": address, "OTEL_EXPORTER_OTLP_HEADERS": f"x-api-key: {SECRET}"},
+        ):
+            with self.subTest(environment=[*environment]):
+                self.log.write_text("")
+                service = self.start(OTEL_BSP_SCHEDULE_DELAY="50", **environment)
+                self.call("GET", "/v1/key", self.key())
+                service.kill(signal.SIGTERM)
+                log = self.log.read_text()
+                self.assertIn("opentelemetry", log, "the library had something to say")
+                self.assertNotIn(SECRET, log)
 
 
 if __name__ == "__main__":

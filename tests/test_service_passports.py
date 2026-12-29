@@ -142,6 +142,9 @@ class ProductionPassportTest(ServiceCase):
         self.assertEqual((found.final, found.ended_at_ms, found.last_seq), (True, None, 4))
         self.assertIn("outcome", self.missing(found))
         self.assertNotEqual(found.verdict, "PASS")
+        checks = self.statuses(RunResult.from_dict(self.get(run_id, "result")))
+        self.assertEqual(checks["outcome.requested_effects"], "not_assessed")
+        self.assertEqual(checks["idempotency.no_duplicate_actions"], "not_assessed")
 
     def test_a_service_that_is_killed_between_two_batches_loses_nothing(self) -> None:
         expected = self.checked("guarded")[0]
