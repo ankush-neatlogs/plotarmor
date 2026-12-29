@@ -16,6 +16,7 @@ from typing import Any, Literal, TypedDict, Union, get_args, get_origin
 
 from plotarmor.interfaces import FoundEffect, Tool
 from plotarmor.schema import (
+    Batch,
     ContractError,
     ErrorMeaning,
     Idempotency,
@@ -77,6 +78,7 @@ class Declared(TypedDict, total=False):
     pagination: Pagination | None
     redact: tuple[str, ...] | str
     not_applicable: Mapping[str, str]
+    batch: Batch | Mapping[str, Any] | None
 
 
 def describe(function: Callable[..., Any], declared: Declared) -> Tool:
@@ -100,24 +102,27 @@ def describe(function: Callable[..., Any], declared: Declared) -> Tool:
     for mapping in ("errors", "not_applicable"):
         if mapping in given:
             given[mapping] = dict(given[mapping])
+    if "batch" in given and isinstance(given["batch"], Mapping):
+        given["batch"] = Batch(**given["batch"])
     for names in ("identity_fields", "content_fields", "redact", "permissions"):
         if isinstance(given.get(names), str):
             given[names] = (given[names],)
-    if given.get("identity_fields") and given.get("timeout_ms") is None:
+    if (given.get("identity_fields") or given.get("batch")) and given.get("timeout_ms") is None:
         raise ValueError(
-            f"{name}: identity_fields needs timeout_ms in the same place: the longest time in milliseconds "
+            f"{name}: identity_fields or batch needs timeout_ms in the same place: the longest time in milliseconds "
             "that one call can still be writing, such as timeout_ms=30_000. After it, a lost write can no "
             "longer happen"
         )
     arguments = given["input_schema"].get("properties", {}) if isinstance(given["input_schema"], dict) else {}
-    for setting in ("identity_fields", "content_fields", "key_argument"):
-        value = given.get(setting) or ()
-        for field in (value,) if isinstance(value, str) else value:
-            if field not in arguments:
-                raise ValueError(
-                    f"{name}: {setting} names {field!r}, which is not an argument of {name}. "
-                    f"Its arguments are: {', '.join(arguments) or 'none that PlotArmor can see'}"
-                )
+    if given.get("batch") is None:
+        for setting in ("identity_fields", "content_fields", "key_argument"):
+            value = given.get(setting) or ()
+            for field in (value,) if isinstance(value, str) else value:
+                if field not in arguments:
+                    raise ValueError(
+                        f"{name}: {setting} names {field!r}, which is not an argument of {name}. "
+                        f"Its arguments are: {', '.join(arguments) or 'none that PlotArmor can see'}"
+                    )
     try:
         definition = ToolDef(name=name, read_back=ReadBack(settle_ms or 0) if read_back else None, **given)
     except ContractError as exc:
@@ -200,7 +205,7 @@ def _finder(definition: ToolDef, function: Callable[..., Any], read_back: Callab
         if definition.effect_id_field is None:
             tell('add effect_id_field, the name of the field that holds the id of a record, such as "refund_id"')
             raise ValueError("effect_id_field is missing")
-        needed = (definition.effect_id_field, *definition.identity_fields, *definition.content_fields)
+        needed = (definition.effect_id_field, *definition.item_identity_fields, *definition.item_content_fields)
         lacks = [field for field in needed if field not in item]
         if lacks:
             tell(

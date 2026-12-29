@@ -183,6 +183,16 @@
           "type": "null"
         }
       ]
+    },
+    "batch": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Batch"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -192,6 +202,68 @@
     "side_effect"
   ],
   "$defs": {
+    "Batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items_field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "identity_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
+        "content_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
+        "results_field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "result_by": {
+          "enum": [
+            "position",
+            "identity"
+          ]
+        },
+        "status_field": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "done": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        },
+        "not_done": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          }
+        }
+      },
+      "required": [
+        "items_field",
+        "identity_fields",
+        "content_fields",
+        "results_field",
+        "result_by",
+        "status_field",
+        "done",
+        "not_done"
+      ]
+    },
     "Job": {
       "type": "object",
       "additionalProperties": false,

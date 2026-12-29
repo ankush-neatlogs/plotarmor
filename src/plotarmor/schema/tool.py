@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from plotarmor.contract import TOOL_CHECKS, ContractError, added
 from plotarmor.schema.base import Positive, Record, ToolName
@@ -105,6 +105,35 @@ class Pagination(Record):
 
 
 @dataclass(frozen=True, slots=True)
+class Batch(Record):
+    """The per-item contract of a tool that accepts several writes at once."""
+
+    items_field: str
+    identity_fields: tuple[str, ...]
+    content_fields: tuple[str, ...]
+    results_field: str
+    result_by: Literal["position", "identity"]
+    status_field: str
+    done: tuple[str, ...]
+    not_done: tuple[str, ...]
+
+    def validate(self) -> None:
+        fields = (*self.identity_fields, *self.content_fields)
+        if not self.items_field.strip() or not self.results_field.strip() or not self.status_field.strip():
+            raise ContractError("batch", "field names must not be blank")
+        if not self.identity_fields:
+            raise ContractError("batch.identity_fields", "needs at least one field")
+        if len(set(fields)) != len(fields):
+            raise ContractError("batch.content_fields", "a field may appear once in identity and content")
+        if self.result_by not in ("position", "identity"):
+            raise ContractError("batch.result_by", "must be 'position' or 'identity'")
+        done = {word.strip().casefold() for word in self.done}
+        not_done = {word.strip().casefold() for word in self.not_done}
+        if not done or not not_done or done & not_done:
+            raise ContractError("batch.done", "needs done words, and not_done words must be separate")
+
+
+@dataclass(frozen=True, slots=True)
 class ToolDef(Record):
     """Set by the owner before the run.
 
@@ -136,6 +165,15 @@ class ToolDef(Record):
     not_applicable: dict[str, str] = field(default_factory=dict)  # ToolCert check -> reason
     total: Total | None = added(None)
     job: Job | None = added(None)
+    batch: Batch | None = added(None)
+
+    @property
+    def item_identity_fields(self) -> tuple[str, ...]:
+        return self.batch.identity_fields if self.batch is not None else self.identity_fields
+
+    @property
+    def item_content_fields(self) -> tuple[str, ...]:
+        return self.batch.content_fields if self.batch is not None else self.content_fields
 
     @property
     def writes(self) -> bool:
@@ -144,7 +182,7 @@ class ToolDef(Record):
     @property
     def protected(self) -> bool:
         """Whether the Shield can recognize a repeat of this write."""
-        return self.writes and bool(self.identity_fields)
+        return self.writes and bool(self.item_identity_fields)
 
     def validate(self) -> None:
         if self.input_schema.get("type") != "object":
@@ -152,28 +190,49 @@ class ToolDef(Record):
         properties = self.input_schema.get("properties", {})
         if not isinstance(properties, dict):
             raise ContractError("input_schema.properties", "must be an object")
-        named = (*self.identity_fields, *self.content_fields)
-        if len(set(named)) != len(named):
-            raise ContractError("content_fields", "a field may appear once in identity and content")
-        for name in (*named, *filter(None, [self.key_argument])):
-            if name not in properties:
-                raise ContractError("input_schema.properties", f"does not define {name!r}")
+        if self.batch is None:
+            named = (*self.identity_fields, *self.content_fields)
+            if len(set(named)) != len(named):
+                raise ContractError("content_fields", "a field may appear once in identity and content")
+            for name in (*named, *filter(None, [self.key_argument])):
+                if name not in properties:
+                    raise ContractError("input_schema.properties", f"does not define {name!r}")
+        else:
+            if self.identity_fields or self.content_fields:
+                raise ContractError("batch", "replaces top-level identity_fields and content_fields")
+            if self.batch.items_field not in properties:
+                raise ContractError("batch.items_field", "is not an input field")
+            item_schema = properties[self.batch.items_field]
+            item_schema = item_schema if isinstance(item_schema, dict) else {}
+            if item_schema.get("type") != "array" or not isinstance(item_schema.get("items"), dict):
+                raise ContractError("batch.items_field", "must be an array of item objects")
+            item_properties = item_schema["items"].get("properties", {})
+            if not isinstance(item_properties, dict):
+                raise ContractError("batch.items_field", "items must define object properties")
+            for name in (*self.batch.identity_fields, *self.batch.content_fields):
+                if name not in item_properties:
+                    raise ContractError("batch", f"item properties do not define {name!r}")
+            if self.output_schema is not None:
+                output_properties = self.output_schema.get("properties", {})
+                if self.batch.results_field not in output_properties:
+                    raise ContractError("batch.results_field", "is not an output field")
+        named = (*self.item_identity_fields, *self.item_content_fields)
         if (self.key_argument is not None) != (self.idempotency is Idempotency.KEY):
             raise ContractError("key_argument", "is needed for idempotency 'key', and only then")
         if self.key_argument in named:
             raise ContractError("key_argument", "cannot identify an action: the agent makes it up")
-        if self.content_fields and not self.identity_fields:
+        if self.item_content_fields and not self.item_identity_fields:
             raise ContractError("content_fields", "needs identity_fields")
-        if self.identity_fields and not self.writes:
+        if self.item_identity_fields and not self.writes:
             raise ContractError("identity_fields", "a read has no action to identify")
-        if self.identity_fields and self.timeout_ms is None:
+        if self.item_identity_fields and self.timeout_ms is None:
             raise ContractError("timeout_ms", "is needed to protect a write")
-        if self.read_back is not None and not self.identity_fields:
+        if self.read_back is not None and not self.item_identity_fields:
             raise ContractError("read_back", "needs identity_fields")
-        if self.job is not None and not self.identity_fields:
+        if self.job is not None and not self.item_identity_fields:
             raise ContractError("job", "needs identity_fields")
         if self.total is not None:
-            if not self.identity_fields or self.read_back is not None:
+            if not self.item_identity_fields or self.read_back is not None:
                 raise ContractError("total", "needs identity_fields, and no read_back: records prove more")
             if self.total.step_field is not None and self.total.step_field not in named:
                 raise ContractError("total.step_field", "must be an identity or a content field")

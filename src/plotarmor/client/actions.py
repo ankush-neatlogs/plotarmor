@@ -36,8 +36,17 @@ class HttpActionStore:
         return int(self._client.get("/v1/actions:now")["now_ms"])
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
-        body = {"action": action.to_dict(), "attempt": attempt.to_dict(), "now_ms": now_ms}
-        return Claim.from_dict(self._client.post("/v1/actions:claim", body))
+        return self.claim_batch((action,), (attempt,), now_ms)[0]
+
+    def claim_batch(
+        self, actions: Sequence[ExternalAction], attempts: Sequence[Attempt], now_ms: int
+    ) -> tuple[Claim, ...]:
+        body = {
+            "actions": [action.to_dict() for action in actions],
+            "attempts": [attempt.to_dict() for attempt in attempts],
+            "now_ms": now_ms,
+        }
+        return tuple(Claim.from_dict(item) for item in self._client.post("/v1/actions:claim-batch", body)["claims"])
 
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
         body = {"record": record.to_dict(), "attempt": attempt.to_dict(), "now_ms": now_ms}

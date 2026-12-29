@@ -119,22 +119,53 @@ class SqliteActionStore:
             return self._now(connection)
 
     def claim(self, action: ExternalAction, attempt: Attempt, now_ms: int) -> Claim:
+        return self.claim_batch((action,), (attempt,), now_ms)[0]
+
+    def claim_batch(
+        self, actions: Sequence[ExternalAction], attempts: Sequence[Attempt], now_ms: int
+    ) -> tuple[Claim, ...]:
+        if len(actions) != len(attempts) or not actions:
+            raise ValueError("claim_batch needs the same non-empty number of actions and attempts")
         with self._transaction() as connection:
             now = self._now(connection)
-            slots = self._slots(connection, action.org_id, action.project_id, action.key)
-            # An older file can contain reused ids without the shared flag.
-            for slot in slots:
-                if slot.job and not slot.job.shared and slot.state in rules.OPEN:
-                    checked = self._mark_shared(connection, slot, slot.job)
-                    if checked != slot:
-                        self._save(connection, checked, action.target_key)
-                        slots = self._slots(connection, action.org_id, action.project_id, action.key)
-            claim = rules.decide(action, rules.on_store_clock(attempt, now_ms, now), slots, now)
-            if claim.outcome is ClaimOutcome.RUN:
-                self._save(connection, claim.record, action.target_key)
+            working: dict[str, list[ActionRecord]] = {}
+            pending: list[tuple[Claim, ExternalAction]] = []
+            for action, attempt in zip(actions, attempts, strict=True):
+                slots = working.setdefault(
+                    action.key, list(self._slots(connection, action.org_id, action.project_id, action.key))
+                )
+                for slot in tuple(slots):
+                    if slot.job and not slot.job.shared and slot.state in rules.OPEN:
+                        checked = self._mark_shared(connection, slot, slot.job)
+                        if checked != slot:
+                            self._save(connection, checked, action.target_key)
+                            slots[:] = self._slots(connection, action.org_id, action.project_id, action.key)
+                claim = rules.decide(action, rules.on_store_clock(attempt, now_ms, now), slots, now)
+                pending.append((claim, action))
+                if claim.outcome is ClaimOutcome.RUN:
+                    slots.append(claim.record)
+            hard = any(claim.outcome in (ClaimOutcome.RESOLVE, ClaimOutcome.WAIT, ClaimOutcome.CONFLICT) for claim, _ in pending)
+            if hard:
+                pending = [
+                    (
+                        claim
+                        if claim.outcome is not ClaimOutcome.RUN
+                        else replace(claim, outcome=ClaimOutcome.CONFLICT),
+                        action,
+                    )
+                    for claim, action in pending
+                ]
             else:
-                claim = replace(claim, others=self._others(connection, claim.record, action.target_key))
-            return claim
+                for claim, action in pending:
+                    if claim.outcome is ClaimOutcome.RUN:
+                        self._save(connection, claim.record, action.target_key)
+            out = []
+            for claim, action in pending:
+                if claim.outcome is not ClaimOutcome.RUN:
+                    out.append(replace(claim, others=self._others(connection, claim.record, action.target_key)))
+                else:
+                    out.append(claim)
+            return tuple(out)
 
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
         rules.check_open(record)

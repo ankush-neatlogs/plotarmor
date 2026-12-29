@@ -104,6 +104,7 @@ from plotarmor.schema.results import (
 )
 from plotarmor.schema.run import AgentVersion, Mode, Plane, RunContext
 from plotarmor.schema.tool import (
+    Batch,
     ErrorMeaning,
     Idempotency,
     Job,
@@ -127,6 +128,7 @@ __all__ = [
     "Assessment",
     "Attempt",
     "Behavior",
+    "Batch",
     "Body",
     "Certificate",
     "Check",

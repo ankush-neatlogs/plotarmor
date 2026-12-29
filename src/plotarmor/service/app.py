@@ -299,6 +299,22 @@ def create_app(
         observe.count("plotarmor.claims", outcome=claimed.outcome.value)
         return claimed.to_dict()
 
+    @app.post("/v1/actions:claim-batch")
+    def claim_batch(body: Json, who: Ingest) -> dict[str, Any]:
+        unknown = sorted(set(body) - {"actions", "attempts", "now_ms"})
+        if unknown:
+            raise ContractError(unknown[0], "is not a field of this request")
+        actions_raw, attempts_raw, now_ms = read(body, {"actions": list, "attempts": list, "now_ms": int})
+        if len(actions_raw) != len(attempts_raw) or not actions_raw:
+            raise ContractError("actions", "and attempts must have the same non-empty length")
+        batch_actions = tuple(ExternalAction.from_dict(item) for item in actions_raw)
+        batch_attempts = tuple(Attempt.from_dict(item) for item in attempts_raw)
+        for action in batch_actions:
+            own(who, action)
+        claims = actions.claim_batch(batch_actions, batch_attempts, now_ms)
+        observe.count("plotarmor.claims", outcome="batch")
+        return {"claims": [claim.to_dict() for claim in claims]}
+
     @app.post("/v1/actions:retry")
     def retry(body: Json, who: Ingest) -> dict[str, Any]:
         record, attempt, now_ms = read(body, {"record": ActionRecord, "attempt": Attempt, "now_ms": int})

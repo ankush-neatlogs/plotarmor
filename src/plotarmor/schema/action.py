@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -83,16 +83,64 @@ class ExternalAction(Record):
     @classmethod
     def of(cls, context: RunContext, tool: ToolDef, arguments: dict[str, Any]) -> ExternalAction:
         """Raises NoIdentity if the tool or the call does not say which thing is acted on."""
-        if not tool.identity_fields:
+        return cls._of_values(context, tool, arguments, tool.item_identity_fields, tool.item_content_fields)
+
+    @classmethod
+    def item_of(
+        cls,
+        context: RunContext,
+        tool: ToolDef,
+        item: Mapping[str, Any],
+        all_items: Sequence[Mapping[str, Any]] = (),
+    ) -> ExternalAction:
+        """Build the action for one item of a declared batch."""
+        if tool.batch is None:
+            raise NoIdentity(f"{tool.name} declares no batch")
+        identity_fields, content_fields = tool.item_identity_fields, tool.item_content_fields
+        current = list(all_items) or [item]
+        identity = cls._values(item, identity_fields, tool.name)
+        content = {name: normal(item.get(name)) for name in content_fields}
+        requests = context.requests or ()
+        allowed = sum(
+            request.count * sum(
+                _matches(candidate, identity, content={})
+                for candidate in _request_items(request, tool.batch.items_field)
+            )
+            for request in requests
+            if request.tool == tool.name
+        )
+        same = sum(
+            request.count * sum(
+                _matches(candidate, identity, content)
+                for candidate in _request_items(request, tool.batch.items_field)
+            )
+            for request in requests
+            if request.tool == tool.name
+        )
+        if not requests or not allowed:
+            allowed = sum(_matches(candidate, identity, content={}) for candidate in current) or 1
+            same = sum(_matches(candidate, identity, content) for candidate in current) or 1
+        return cls(
+            context.org_id, context.project_id, context.work_id, tool.name, identity, content,
+            max(allowed, 1), max(same, 1),
+        )
+
+    @classmethod
+    def _of_values(
+        cls,
+        context: RunContext,
+        tool: ToolDef,
+        arguments: Mapping[str, Any],
+        identity_fields: Sequence[str],
+        content_fields: Sequence[str],
+    ) -> ExternalAction:
+        if not identity_fields:
             raise NoIdentity(f"{tool.name} declares no identity fields")
-        lacks = [name for name in tool.identity_fields if arguments.get(name) is None]
+        lacks = [name for name in identity_fields if arguments.get(name) is None]
         if lacks:
             raise NoIdentity(f"the call to {tool.name} has no {', '.join(lacks)}")
-        try:
-            identity = {name: normal(arguments[name]) for name in tool.identity_fields}
-            content = {name: normal(arguments.get(name)) for name in tool.content_fields}
-        except ContractError as exc:
-            raise NoIdentity(f"an identity or content field of {tool.name} is not JSON") from exc
+        identity = cls._values(arguments, identity_fields, tool.name)
+        content = {name: normal(arguments.get(name)) for name in content_fields}
         requests = [
             request
             for request in context.requests or ()
@@ -104,7 +152,6 @@ class ExternalAction(Record):
             for request in requests
             if all(_equal(request.fields.get(name, value), value) for name, value in content.items())
         ]
-        # Without a request record, one is all that can be justified.
         return cls(
             context.org_id,
             context.project_id,
@@ -116,7 +163,28 @@ class ExternalAction(Record):
             sum(request.count for request in same) if requests else 1,
         )
 
+    @staticmethod
+    def _values(values: Mapping[str, Any], fields: Sequence[str], tool: str) -> dict[str, Any]:
+        lacks = [name for name in fields if values.get(name) is None]
+        if lacks:
+            raise NoIdentity(f"the call to {tool} has no {', '.join(lacks)}")
+        try:
+            return {name: normal(values[name]) for name in fields}
+        except ContractError as exc:
+            raise NoIdentity(f"an identity or content field of {tool} is not JSON") from exc
 
+
+def _request_items(request: Any, field: str) -> tuple[Mapping[str, Any], ...]:
+    value = request.fields.get(field)
+    return tuple(item for item in value or () if isinstance(item, Mapping)) if isinstance(value, list) else ()
+
+
+def _matches(
+    item: Mapping[str, Any], identity: Mapping[str, Any], content: Mapping[str, Any] | None = None
+) -> bool:
+    return all(_equal(item.get(name), value) for name, value in identity.items()) and all(
+        _equal(item.get(name, value), value) for name, value in (content or {}).items()
+    )
 def normal(value: Any) -> Any:
     """One form for values that a repeated call may write differently: 50 and 50.0, or spaces."""
     value = copy_json(value)

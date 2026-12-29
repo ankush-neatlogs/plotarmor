@@ -258,6 +258,11 @@ class ActionStore(Protocol):
         5. otherwise CONFLICT, with the live slot that was made last.
         """
 
+    def claim_batch(
+        self, actions: Sequence[ExternalAction], attempts: Sequence[Attempt], now_ms: int
+    ) -> tuple[Claim, ...]:
+        """Decide and store all item claims in one transaction, in the given fixed order."""
+
     def retry(self, record: ActionRecord, attempt: Attempt, now_ms: int) -> ActionRecord | None:
         """Claim the slot of `record` again after its write is known not to have happened. None if
         the stored slot is no longer in the state and attempt of `record`: ask `claim` again. Raises

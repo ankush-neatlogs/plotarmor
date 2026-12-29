@@ -51,7 +51,7 @@ class MemoryActionStore:
         self.clock = clock  # seconds
         self.rows: dict[tuple[str, str, str], list[ActionRecord]] = {}
         self.targets: dict[tuple[str, str, str], str] = {}
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     def now(self) -> int:
         return int(self.clock() * 1000) + 1_000_000
@@ -87,6 +87,23 @@ class MemoryActionStore:
             found = [row for row in same if row.confirmed_by is ConfirmedBy.READ_BACK]
             last = max(found or same, key=lambda row: (row.finished_at_ms, row.slot)) if same else live[-1]
             return Claim(REPLAY if same else CONFLICT, last, now, tuple(self._others(last)))
+
+    def claim_batch(
+        self, actions: tuple[ExternalAction, ...] | list[ExternalAction], attempts: tuple[Attempt, ...] | list[Attempt], now_ms: int
+    ) -> tuple[Claim, ...]:
+        if len(actions) != len(attempts) or not actions:
+            raise ValueError("claim_batch needs the same non-empty number of actions and attempts")
+        with self.lock:
+            saved_rows = {place: list(rows) for place, rows in self.rows.items()}
+            saved_targets = dict(self.targets)
+            claims = tuple(self.claim(action, attempt, now_ms) for action, attempt in zip(actions, attempts, strict=True))
+            if any(claim.outcome in (RESOLVE, WAIT, CONFLICT) for claim in claims):
+                self.rows = saved_rows
+                self.targets = saved_targets
+                return tuple(
+                    replace(claim, outcome=CONFLICT) if claim.outcome is RUN else claim for claim in claims
+                )
+            return claims
 
     def shifted(self, attempt: Attempt, by: int) -> Attempt:
         start = attempt.at_ms + by if attempt.read_at_ms is None else attempt.read_at_ms
@@ -386,7 +403,15 @@ class ActionStoreConformance:
             self.claim(action(allowed=2, allowed_same=2), attempt(call))
         self.assertIs(self.claim(action(allowed=1), attempt("call-3")).outcome, WAIT)
 
-    # --- retry and finish ---
+    def test_batch_claims_are_atomic_in_fixed_order(self: Any) -> None:
+        finished = self.claim(action()).record
+        self.assertTrue(self.store.finish(finished, DONE, NOW, confirmed_by=ConfirmedBy.RESPONSE))
+        clear = action("order-2")
+        conflict = action(amount=1)
+        claims = self.store.claim_batch((clear, conflict), (attempt("call-2"), attempt("call-3")), NOW)
+        self.assertEqual([claim.outcome for claim in claims], [CONFLICT, CONFLICT])
+        self.assertEqual(self.slots(clear), [])
+
 
     def test_retry_succeeds_for_one_of_two(self: Any) -> None:
         first = self.claim(action()).record
