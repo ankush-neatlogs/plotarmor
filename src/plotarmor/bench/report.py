@@ -220,9 +220,9 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> _Valida
             scenario_hashes[key] = sha
         if not isinstance(scenario.get("title"), str):
             fatal.append(f"scenario {key} has no title")
-        for field in ("published", "faulted"):
-            if field not in scenario:
-                fatal.append(f"scenario {key} has no {field}")
+        for flag in ("published", "faulted"):
+            if flag not in scenario:
+                fatal.append(f"scenario {key} has no {flag}")
         not_graded = scenario.get("not_graded", {})
         if not isinstance(not_graded, Mapping):
             fatal.append(f"scenario {key} has a not_graded field that is not an object")
