@@ -511,17 +511,9 @@ def _worded_outcome_is_open(
     worded = getattr(run.policy, "worded_by_agent", None) or {}
     if not worded or run.requests is None or run.effects is None:
         return False
-    if any(
-        re.search(r"\b(?:not|failed|didn|couldn|unable|haven|hasn|no|never)\b", text, re.IGNORECASE)
-        for text in run.unclassified_text
-    ):
-        return False
     if sum(request.count for request in run.requests) != len(run.effects):
         return False
     duplicate = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
-    claims = next((item for item in findings if item.check == "receipts.final_claims"), None)
-    if claims is not None and claims.status in (Status.NOT_MET, Status.INCONCLUSIVE):
-        return False
     if duplicate is None or duplicate.status is not Status.MET:
         return False
     if actions and not all(action.status is Status.MET for action in actions):
