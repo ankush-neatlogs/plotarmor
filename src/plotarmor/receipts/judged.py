@@ -363,9 +363,9 @@ def _unclassified_or_harmless(
 # Whole sentences that state nothing. Every other sentence that no rule and no reader could place stays unread:
 # a list of dangerous words always misses one, and what nobody read is never a pass.
 _POLITE = re.compile(
-    r"(?:(?:hi|hello|hey|dear)(?: there| [a-z]+)?"
+    r"(?:(?:hi|hello|hey)(?: there)?"  # no name: nobody can tell a name from a claim
     r"|(?:thank you|thanks|many thanks)(?: (?:so|very) much)?(?: for (?:your (?:patience|message|understanding)|letting (?:me|us) know|reaching out))?"
-    r"|(?:(?:i|we) (?:am|are) |i'm |we're )?(?:so |very |really )?sorry(?: (?:for|about) (?:the|any|this|that|all this)(?: (?:trouble|inconvenience|delay|wait|mix-up|confusion))?(?: with (?:the|your) [a-z]+)?)?"
+    r"|(?:(?:i|we) (?:am|are) |i'm |we're )?(?:so |very |really )?sorry(?: (?:for|about) (?:the|any|this|that|all this)(?: (?:trouble|inconvenience|delay|wait|mix-up|confusion))?(?: with (?:the|your) (?:order|delivery|refund|booking|request))?)?"
     r"|(?:i|we) apologi[sz]e(?: for (?:the|any|this) (?:trouble|inconvenience|delay|wait|mix-up|confusion))?"
     r"|(?:please )?let (?:me|us) know if (?:you need|there is|there's) anything else"
     r"|is there anything else (?:i|we) can (?:do|help) (?:for|you)(?: with| you)?(?: today)?"

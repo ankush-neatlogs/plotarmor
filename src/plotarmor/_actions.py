@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from itertools import islice
@@ -38,32 +39,54 @@ _NO_EFFECTS = "the effects read back from the target system"
 
 
 _ADDRESS = re.compile(r"[^\s<>,;:\"'()]+@[^\s<>,;:\"'()]+")
+_AT = re.compile(r"\s*@\s*")
 _THOUSANDS = re.compile(r"(?<=\d)[ ,.\u00a0](?=\d{3}(?!\d))")
+_NUMBER_WORDS = (
+    "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen"
+    "|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion"
+)
+_NUMBER = re.compile(rf"\d+|\b(?:{_NUMBER_WORDS})\b")
+_NAMED = re.compile(r"\b([^\W\d_]+)[-_]([^\W_]+(?:[-_][^\W_]+)*)")  # order-alpha, ticket_b, but also follow-up
 
 
 def _worded_match(requested: Any, written: Any) -> bool:
-    """Other words for the same thing. An address, a number or an id is never a matter of words: addresses
-    must be the same, and a number that was asked for cannot be replaced by another one."""
+    """Other words for the same thing. An address, a number or an id is no matter of words: the addresses must be
+    the same, and numbers may be left out or added, but none may be replaced and none may change places, and
+    order-alpha may not become order-beta. What this cannot see in a text stays a difference in words: open, shown to the owner, never PASS."""
     if same(requested, written):
         return True
     if not isinstance(requested, str) or not isinstance(written, str):
         return False
-    asked, wrote = _ADDRESS.sub(" ", requested), _ADDRESS.sub(" ", written)
+    asked, wrote = (_AT.sub("@", unicodedata.normalize("NFKC", text).lower()) for text in (requested, written))
+    if _addresses(asked) != _addresses(wrote):
+        return False
+    asked, wrote = (_THOUSANDS.sub("", _ADDRESS.sub(" ", text)) for text in (asked, wrote))
     if not _has_words(asked) or not _has_words(wrote):
         return False
-    if _addresses(requested) != _addresses(written):
+    if any(
+        name == other and end != wrote_end and (other, wrote_end) not in _NAMED.findall(asked)
+        for name, end in set(_NAMED.findall(asked)) - set(_NAMED.findall(wrote))
+        for other, wrote_end in _NAMED.findall(wrote)
+    ):
         return False
-    numbers, others = (set(re.findall(r"\d+", _THOUSANDS.sub("", text))) for text in (asked, wrote))
-    return not (numbers - others and others - numbers)
+    one, two = _NUMBER.findall(asked), _NUMBER.findall(wrote)
+    return _in_order(one, two) or _in_order(two, one)
 
 
 def _addresses(text: str) -> set[str]:
-    return {found.strip(".").lower() for found in _ADDRESS.findall(text)}
+    return {found.strip(".") for found in _ADDRESS.findall(text)}
+
+
+def _in_order(some: list[str], among: list[str]) -> bool:
+    rest = iter(among)
+    return all(item in rest for item in some)
 
 
 def _has_words(text: str) -> bool:
-    """Whether something is left when everything with a digit in it, such as an id or an amount, is gone."""
-    return any(not any(char.isdigit() for char in part) and any(char.isalpha() for char in part) for part in text.split())
+    """Whether words are left when the numbers and ids are gone."""
+    return any(
+        any(char.isalpha() for char in part) and not re.search(r"\d", part) and not _NAMED.search(part) for part in text.split()
+    )
 
 
 def _worded_mask(
