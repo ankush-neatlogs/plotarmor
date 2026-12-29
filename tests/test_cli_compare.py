@@ -13,6 +13,7 @@ from unittest import mock
 
 from plotarmor import cli
 from plotarmor.cli import compare, compare_result
+from plotarmor.schema.jsonschema import mismatches
 
 
 class CompareDecisionTest(unittest.TestCase):
@@ -196,7 +197,7 @@ class CompareCliTest(unittest.TestCase):
         )
         self.assertEqual(fallback.scenario, "The answer of create_refund is lost after the refund was made")
 
-        with self.assertRaisesRegex(compare.CompareError, "Known fault kinds"):
+        with self.assertRaisesRegex(compare.CompareError, "Known fault names"):
             compare._spec(
                 file="agent.py", scenario={}, base="a" * 40, head="b" * 40, fault="unknown",
                 tool="create_refund", repeats=10, identifier=None, direction=None,
@@ -218,6 +219,126 @@ class AgentFileRunnerTest(unittest.TestCase):
         )
         self.assertEqual(result.counts, {"right": 2, "wrong": 0, "errors": 0, "other": 0})
         self.assertEqual(result.tool, "create_refund")
+
+
+class ReaderScenarioTest(unittest.TestCase):
+    ROOT = Path(__file__).parent.parent
+    AGENT = ROOT / "examples" / "refund_compare_agent.py"
+    BASE = "9cf5fff14201dbb22fb9011428a7664fd56300c3"
+    HEAD = "2655cfe37bec398dca31d3b7247e547403991e04"
+
+    def scenario(self, *, base: str, head: str, kind: str, direction: str, rule: dict[str, int]) -> dict[str, object]:
+        return {
+            "id": f"reader-{direction}",
+            "base": base,
+            "head": head,
+            "agent": None,
+            "question": "Does the refund stay single?",
+            "fault": {"tool": "create_refund", "kind": kind},
+            "expect": [{"tool": "create_refund", "times": 1}],
+            "direction": direction,
+            "runs_per_side": 1,
+            "rule": rule,
+            "right_means": "The fake system has one refund.",
+            "finding_id": "CLI-018-test",
+        }
+
+    def reader_schema(self) -> dict[str, object]:
+        return json.loads(
+            (self.ROOT / "tests" / "fixtures" / "pull_request_reader" / "run_result.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+    def assert_reader_result(self, record: dict[str, object]) -> None:
+        self.assertEqual(mismatches(self.reader_schema(), record), (), record)
+
+    def run_scenario(self, given: dict[str, object]) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as folder:
+            scenario_path = Path(folder) / "scenario.json"
+            scenario_path.write_text(json.dumps(given), encoding="utf-8")
+            record, _ = compare.run(
+                str(self.AGENT), scenario=str(scenario_path), output_dir=folder, identifier=str(given["id"])
+            )
+            return record
+
+    def test_null_agent_uses_the_command_file_and_runs_to_the_end(self) -> None:
+        record = self.run_scenario(
+            self.scenario(base=self.BASE, head=self.HEAD, kind="unknown_outcome", direction="improvement", rule={"head_right_at_least": 1, "base_right_at_most": 0})
+        )
+        self.assertEqual(record["outcome"], "confirmed")
+        self.assertEqual(record["fault"], "The answer is lost after the write in create_refund.")
+        self.assert_reader_result(record)
+
+    def test_both_demo_results_fit_the_reader_schema(self) -> None:
+        regression = self.run_scenario(
+            self.scenario(base="63f9b0008cb9b0aafe3c17f21efbe82a05d81677", head="9cf5fff14201dbb22fb9011428a7664fd56300c3", kind="unknown_outcome", direction="regression", rule={"head_wrong_at_least": 1})
+        )
+        improvement = self.run_scenario(
+            self.scenario(base=self.BASE, head=self.HEAD, kind="unknown_outcome", direction="improvement", rule={"head_right_at_least": 1, "base_right_at_most": 0})
+        )
+        self.assertEqual((regression["outcome"], improvement["outcome"]), ("confirmed", "confirmed"))
+        self.assert_reader_result(regression)
+        self.assert_reader_result(improvement)
+
+    def test_inconclusive_and_not_assessed_results_fit_the_reader_schema(self) -> None:
+        for outcome, base_outcome, head_outcome in (
+            ("inconclusive", {"right": 7, "wrong": 0, "errors": 3, "other": 0}, {"right": 8, "wrong": 0, "errors": 2, "other": 0}),
+            ("not_assessed", {"right": 0, "wrong": 0, "errors": 10, "other": 0}, {"right": 8, "wrong": 2, "errors": 0, "other": 0}),
+        ):
+            record = compare_result.result(
+                identifier=f"reader-{outcome}", scenario="A reader test.", base="a" * 8, head="b" * 8,
+                agent="examples/refund_compare_agent.py", question="A test?", fault="A fault.", runs_per_side=10,
+                criterion="A rule.", base_outcome=base_outcome, head_outcome=head_outcome, outcome=outcome,
+                direction="regression", faults=["A fault."], right_means="one refund",
+            )
+            self.assert_reader_result(record)
+
+    def test_each_reader_fault_name_maps_to_the_real_fault(self) -> None:
+        expected = {
+            "timeout": "timeout_before_effect",
+            "unknown_outcome": "timeout_after_effect",
+            "rate_limit": "rate_limit",
+            "partial_result": "malformed_json",
+            "delivered_twice": "duplicate_delivery",
+            "server_error": "disconnect_before_effect",
+        }
+        for name, actual in expected.items():
+            with self.subTest(name):
+                self.assertEqual(compare._normalize_fault(name), actual)
+                self.assertEqual(compare._spec(
+                    file=str(self.AGENT), scenario={"fault": {"tool": "create_refund", "kind": name}, "expect": []},
+                    base=self.BASE, head=self.HEAD, fault=None, tool=None, repeats=1, identifier="x",
+                    direction="regression", head_wrong_at_least=1, head_right_at_least=None, base_right_at_most=None,
+                    scenario_text=None, question=None, right_means=None, other_means=None, finding_id=None, expect=None,
+                ).fault_kind, actual)
+                with mock.patch.object(
+                    compare,
+                    "_invoke_agent_file",
+                    return_value=compare.AgentRunResult(
+                        "create_refund", {}, (), {"right": 0, "wrong": 0, "errors": 0, "other": 0}, (), ()
+                    ),
+                ) as invoke:
+                    compare.run_agent_file(self.AGENT, fault=name, repeats=1)
+                    self.assertEqual(invoke.call_args.args[1], actual)
+
+    def test_compare_scenario_schema_accepts_null_or_missing_agent(self) -> None:
+        schema = json.loads((self.ROOT / "schemas" / "compare-scenario.schema.json").read_text(encoding="utf-8"))
+        given = self.scenario(base=self.BASE, head=self.HEAD, kind="timeout", direction="regression", rule={"head_wrong_at_least": 1})
+        self.assertEqual(mismatches(schema, given), ())
+        omitted = dict(given)
+        omitted.pop("agent")
+        self.assertEqual(mismatches(schema, omitted), ())
+
+        with self.assertRaisesRegex(compare.CompareError, "timeout.*unknown_outcome.*server_error"):
+            compare._normalize_fault("not-a-reader-fault")
+
+    def test_null_agent_without_command_file_is_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            scenario = Path(folder) / "scenario.json"
+            scenario.write_text(json.dumps(self.scenario(base=self.BASE, head=self.HEAD, kind="timeout", direction="regression", rule={"head_wrong_at_least": 1})), encoding="utf-8")
+            with self.assertRaisesRegex(compare.CompareError, "Give FILE on the command line"):
+                compare.run(None, scenario=str(scenario), output_dir=folder)
 
 
 class CompareWriterTest(unittest.TestCase):

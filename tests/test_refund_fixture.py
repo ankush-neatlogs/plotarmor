@@ -216,7 +216,7 @@ class SampleTest(unittest.TestCase):
 
 class ExampleFileTest(unittest.TestCase):
     def test_the_files_match_the_code(self) -> None:
-        self.assertEqual({p.stem for p in EXAMPLES.glob("*.json")}, set(SAMPLES))
+        self.assertEqual({p.stem for p in EXAMPLES.glob("*.json") if not p.name.endswith(".scenario.json")}, set(SAMPLES))
         for name in SAMPLES:
             with self.subTest(name):
                 text = (EXAMPLES / f"{name}.json").read_text(encoding="utf-8")

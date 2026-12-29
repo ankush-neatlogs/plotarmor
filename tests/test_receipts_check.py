@@ -286,7 +286,7 @@ class CheckMessageTest(unittest.TestCase):
             "refund-missing-evidence": "46a4b99633df1ddedde19c5d749467557191da042078948056706775b862f029",
         }
         examples = Path(__file__).parent.parent / "examples"
-        stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json")}
+        stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json") if not path.name.endswith(".scenario.json")}
         found = {name: sha256_of(check_run(Run.from_dict(run)).to_dict()) for name, run in stored.items()}
         self.assertEqual(found, before)
 

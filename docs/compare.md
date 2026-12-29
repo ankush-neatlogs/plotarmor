@@ -25,7 +25,18 @@ plotarmor compare --scenario examples/refund_compare.scenario.json
 
 The scenario file supplies the agent, commits, question, optional plain-language `scenario`, fault, expected fake-system records, direction, run count, rule, `right_means`, and `finding_id`.
 
-Command options replace scenario values. Use `--scenario-text` when the result needs plain words without a scenario-file field. Unknown scenario fields are ignored. A free-text `rule` is refused. The scenario file does not grant consent. The agent file must still say `test_system=True`.
+The reviewer scenario can use these fault names. PlotArmor injects the fault in the right column.
+
+| Reviewer name | Injected fault |
+|---|---|
+| `timeout` | `timeout_before_effect` |
+| `unknown_outcome` | `timeout_after_effect` |
+| `rate_limit` | `rate_limit` |
+| `partial_result` | `malformed_json` |
+| `delivered_twice` | `duplicate_delivery` |
+| `server_error` | `disconnect_before_effect` |
+
+If `agent` is null or absent, the command uses FILE. Without FILE, it gives an error that asks for FILE.
 
 ## Result
 
