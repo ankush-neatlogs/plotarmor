@@ -136,7 +136,7 @@ class Advice:
                 self._add(place, f"fresh=lambda: [each.clear() for each in ({', '.join(all_)})],", why)
             else:
                 self._add(place, "fresh=start_again,", f"{why} Write start_again: a function that does it.")
-        blind = [c.subject or "" for c in self._status.values() if c.status is Status.NOT_ASSESSED and "`state`" in str(c.missing)]
+        blind = [c.subject or "" for c in self._status.values() if c.status is Status.NOT_ASSESSED and "state" in str(c.missing)]
         blind += [name for name, tool in self._tools.items() if tool.side_effect is SideEffectKind.UNKNOWN]
         if blind and said.state is None:
             why = (
