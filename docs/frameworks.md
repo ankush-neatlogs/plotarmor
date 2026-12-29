@@ -71,7 +71,9 @@ It calls the model for each run, about 20 times or more, and a real model costs 
 
 The adapter wraps `BaseTool` objects from `langchain_core.tools` and plain functions. A wrapped
 tool keeps its name, description and schema for the model. It records the model tool call id from
-the LangGraph config metadata. `record()` reads the token usage and the final message from the
+the LangGraph config metadata. The adapter records the tool under the name that LangGraph gives it.
+If that name differs from your function name, certify the agent again: drift reports the tool as changed.
+`record()` reads the token usage and the final message from the
 graph result.
 
 The five lines that you need:
@@ -119,6 +121,8 @@ What is not covered:
 
 The adapter wraps `FunctionTool` objects that `@function_tool` made. A wrapped tool keeps its name,
 description and parameter schema. It records the model tool call id from the `ToolContext`.
+The adapter records the tool under the name that OpenAI Agents gives it. If that name differs from
+your function name, certify the agent again: drift reports the tool as changed.
 `record()` reads `final_output` and the token usage from the `RunResult`.
 
 The five lines that you need:
@@ -170,7 +174,8 @@ What is not covered:
 The adapter wraps `@beta_tool` and `@beta_async_tool` objects. A wrapped tool keeps its name,
 description, input schema and extras. Use the tool runner through `tool_runner()`, or use a
 hand-written loop with `call()` or `acall()` for each `tool_use` block. Both paths record the
-`tool_use` id.
+`tool_use` id. The adapter records the tool under the name that Anthropic gives it. If that name
+differs from your function name, certify the agent again: drift reports the tool as changed.
 
 The five lines that you need:
 
