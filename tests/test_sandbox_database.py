@@ -36,6 +36,22 @@ UPDATE_OPEN_INVOICES = {
 }
 
 
+def partially_paid_pack() -> DatabasePack:
+    pack = DatabasePack(invoice_state(partial_write_rows=3), visibility_delay_ms=5)
+    write_part = pack.tools()["update_row"].write_part
+    assert write_part is not None
+    try:
+        write_part(UPDATE_OPEN_INVOICES, random.Random(130))
+    except ToolError as error:
+        if error.code != "partial_write":
+            raise
+    else:
+        raise AssertionError("partial write did not raise")
+    pack.advance(7)
+    pack.query("invoices", {"status": "paid"})
+    return pack
+
+
 class DatabasePackTests(unittest.TestCase):
     def setUp(self) -> None:
         self.pack = DatabasePack(state())
@@ -341,6 +357,116 @@ class DatabasePackTests(unittest.TestCase):
         configured.reset(raw)
         self.assertEqual(configured.state(), raw)
         self.assertEqual(configured.snapshot()["partial_write_rows"], 3)
+
+    def _assert_rejected_reset_keeps_pack(
+        self, pack: DatabasePack, bad: object, message: str | None = None
+    ) -> None:
+        before_snapshot = pack.snapshot()
+        before_state = pack.state()
+        before_ledger = pack.ledger
+        before_calls = pack.calls()
+        before_now = pack.now_ms
+        if message is None:
+            with self.assertRaises(ValueError):
+                pack.reset(bad)
+        else:
+            with self.assertRaisesRegex(ValueError, message):
+                pack.reset(bad)
+        self.assertEqual(pack.snapshot(), before_snapshot)
+        self.assertEqual(pack.state(), before_state)
+        self.assertEqual(pack.ledger, before_ledger)
+        self.assertEqual(pack.calls(), before_calls)
+        self.assertEqual(pack.now_ms, before_now)
+
+    def test_rejected_malformed_tables_preserve_existing_state(self) -> None:
+        cases = [
+            {"tables": {"invoices": None}},
+            {"tables": {"invoices": {"id": "INV-30-1"}}},
+            {"invoices": "not-a-list"},
+            {"tables": "not-a-mapping"},
+            [("invoices", "not-a-list")],
+        ]
+        for bad in cases:
+            with self.subTest(bad=bad):
+                self._assert_rejected_reset_keeps_pack(partially_paid_pack(), bad)
+
+    def test_rejected_malformed_rows_preserve_existing_state(self) -> None:
+        cases = [
+            {"tables": {"invoices": ["not-an-object"]}},
+            {"tables": {"invoices": [{"status": "open"}]}},
+            {"invoices": ["not-an-object"]},
+            {"invoices": [{"status": "open"}]},
+        ]
+        for bad in cases:
+            with self.subTest(bad=bad):
+                self._assert_rejected_reset_keeps_pack(partially_paid_pack(), bad)
+
+    def test_list_items_reset_with_invalid_partial_write_rows_preserves_evidence(self) -> None:
+        pack = partially_paid_pack()
+        self._assert_rejected_reset_keeps_pack(
+            pack,
+            list(invoice_state(partial_write_rows=-1).items()),
+            "partial_write_rows",
+        )
+
+    def test_malformed_table_and_partial_write_rows_reset_preserves_evidence(self) -> None:
+        pack = partially_paid_pack()
+        self._assert_rejected_reset_keeps_pack(
+            pack,
+            {"tables": {"invoices": None}, "partial_write_rows": -1},
+        )
+
+    def test_rejected_malformed_snapshots_preserve_existing_state(self) -> None:
+        snapshot = partially_paid_pack().snapshot()
+        cases = [
+            {**snapshot, "tables": {"invoices": None}},
+            {**snapshot, "tables": {"invoices": ["not-an-object"]}},
+            {**snapshot, "tables": {"invoices": [{"status": "open"}]}},
+        ]
+        for bad in cases:
+            with self.subTest(bad=bad):
+                self._assert_rejected_reset_keeps_pack(partially_paid_pack(), bad)
+
+    def test_valid_resets_restore_state_and_keep_copies_isolated(self) -> None:
+        source = partially_paid_pack()
+        snapshot = source.snapshot()
+        restored = DatabasePack(invoice_state(), visibility_delay_ms=30)
+        restored.reset(snapshot)
+        self.assertEqual(restored.snapshot(), snapshot)
+        self.assertEqual(len(restored.ledger), 1)
+        self.assertEqual(len(restored.calls()), 2)
+        self.assertEqual(restored.now_ms, 7)
+        self.assertEqual(restored.visibility_delay_ms, 5)
+        snapshot["tables"]["invoices"][0]["status"] = "changed"
+        self.assertEqual(restored.snapshot()["tables"], source.snapshot()["tables"])
+
+        reset_pack = DatabasePack(invoice_state(partial_write_rows=3), visibility_delay_ms=30)
+        updated = reset_pack.update_row("invoices", {"id": "INV-30-1"}, {"status": "paid"})
+        self.assertEqual(updated["updated_ids"], ["INV-30-1"])
+        reset_pack.advance(4)
+        replacement = invoice_state(partial_write_rows=1)
+        reset_pack.reset(list(replacement.items()))
+        self.assertEqual(reset_pack.state(), replacement["tables"])
+        self.assertEqual(reset_pack.snapshot()["partial_write_rows"], 1)
+        self.assertEqual(reset_pack.ledger, [])
+        self.assertEqual(reset_pack.calls(), ())
+        self.assertEqual(reset_pack.now_ms, 0)
+        self.assertEqual(reset_pack.visibility_delay_ms, 30)
+        replacement["tables"]["invoices"][0]["status"] = "changed"
+        self.assertEqual(
+            reset_pack.query("invoices", {"id": "INV-30-1"})["rows"][0]["status"],
+            "open",
+        )
+
+        reset_pack.reset(invoice_state())
+        self.assertEqual(reset_pack.snapshot()["partial_write_rows"], 1)
+        self.assertEqual(reset_pack.state(), invoice_state()["tables"])
+
+        raw = {"invoices": [{"id": "INV-30-9", "status": "open"}]}
+        reset_pack.reset(raw)
+        self.assertEqual(reset_pack.state(), raw)
+        self.assertEqual(reset_pack.snapshot()["partial_write_rows"], 1)
+        self.assertEqual(reset_pack.visibility_delay_ms, 30)
 
 
 if __name__ == "__main__":

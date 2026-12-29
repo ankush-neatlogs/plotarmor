@@ -53,9 +53,27 @@ class DatabasePack(Pack):
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
 
     def reset(self, state: Any = None) -> None:
-        if _is_wrapped_state(state) and "partial_write_rows" in state:
-            _check_partial_write_rows(state["partial_write_rows"])
-        super().reset(state)
+        with self._lock:
+            validated = DatabasePack(
+                state,
+                visibility_delay_ms=self._visibility_delay_ms,
+                partial_write_rows=self._partial_write_rows,
+            )
+            tables = validated.state()
+            ledger = validated.ledger
+            calls = list(validated.calls())
+            clock_ms = validated.now_ms
+            visibility_delay_ms = validated.visibility_delay_ms
+            next_order = validated._next_order
+            partial_write_rows = validated._partial_write_rows
+            self._tables = tables
+            self._ledger = ledger
+            self._calls = calls
+            self._clock_ms = clock_ms
+            self._visibility_delay_ms = visibility_delay_ms
+            self._next_order = next_order
+            self._partial_write_rows = partial_write_rows
+            self._current_call_number = None
 
     def _restore_snapshot(self, state: Mapping[str, Any]) -> None:
         super()._restore_snapshot(state)
