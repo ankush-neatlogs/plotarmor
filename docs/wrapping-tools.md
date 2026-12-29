@@ -156,7 +156,9 @@ If the work was started again, the Shield may answer a call with the write of an
 | A write without `identity_fields`, or outside a run | It goes through. With `actions` set, it is recorded as `unprotected` |
 | A value that is not JSON, such as an object or a whole number over 2^53 | The agent gets it. It is taken out of the record by name, and the rest is kept (`partial`). Of a list, the first 1,000 items are kept. Over 256 KiB, only the hash is (`too_large`) |
 | A write whose `identity_fields` hold a whole number over 2^53, such as a 64-bit id | It counts as a write without an identity. Pass such ids as text |
-| A value under a secret name such as `password`, `token` or `authorization` | It is removed before storage, also inside JSON text |
+| A value under a secret name such as `password`, `db_password`, `openaiApiKey` or `authorization` | It is removed before storage, also inside JSON text. The last words of the name decide: `password_policy_url`, `token_count` and `next_page_token` stay. Names such as `pin`, `cvv` or `card_number` are not recognized: put them in `redact` |
+| A token in free text | The value of an `Authorization` header and what follows `Bearer` are removed, also from error texts. Other secrets in free text are not found |
+| A request for a tool that is not wrapped when the run starts | Its fields are not stored, because nobody knows yet what `redact` says. Whether it was carried out is then `not_assessed`, and a warning says so. Wrap the tools first |
 | A redacted value that comes back elsewhere | It is taken out of error texts, also in part. A result is searched by field names only: name every field that holds it. A piece of 3 characters or fewer is not found |
 | The hash of a payload that is `too_large` | It covers the value without the redacted fields, so nobody can use it to try out short secrets |
 

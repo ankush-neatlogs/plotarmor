@@ -302,7 +302,7 @@ PlotArmor fails closed in what it **concludes**, and open in what it **does to a
 ## 8. Evidence, retention and redaction
 
 - An `EvidenceRef` names a stored record, a path in it and the hash of the value there, with exact offsets for a quote.
-- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `password`, `token` and `authorization`. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored result of an action is redacted too, but only by `ToolDef.redact`, not by names such as `token`: name every field there that must not be stored. A replay needs the whole result, so a repeat of such a write is refused as done instead of answered (section 4). The stored result is kept for a shorter time than events and is never served by the API.
+- Redaction happens before storage. `ToolDef.redact` names fields, and the recorder also removes values under names such as `db_password` and `authorization`, and bearer tokens in free text. An import follows the same rule. The payload lists what was removed, and evidence that needs it is `not_assessed`. The stored result of an action is redacted too, but only by `ToolDef.redact`, not by names such as `token`: name every field there that must not be stored. A replay needs the whole result, so a repeat of such a write is refused as done instead of answered (section 4). The stored result is kept for a shorter time than events and is never served by the API.
 - Payloads over 256 KiB are not stored in the event, only their hash. The service may keep them in object storage under that hash.
 
 | Data | Kept by default | Erasure |
