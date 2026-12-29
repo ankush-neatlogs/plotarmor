@@ -11,6 +11,8 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
+from plotarmor.contract import loads
+
 from .client import Message, ModelResponse, TokenUsage, ToolCall, ToolSchema
 from .fields import arguments, count, text
 
@@ -154,7 +156,7 @@ def _events(stream: http.client.HTTPResponse) -> Iterator[dict[str, Any]]:
             whole, data = b"\n".join(data), []
             if whole == b"[DONE]":
                 return
-            event = json.loads(whole)
+            event = loads(whole)
             if not isinstance(event, dict):
                 raise TypeError("an event is an object")
             yield event

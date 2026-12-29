@@ -512,6 +512,8 @@ class Upstream(ThreadingHTTPServer):
                         "usage": {"prompt_tokens": 10, "completion_tokens": 2},
                     }
                 data = json.dumps(answer).encode()
+                if getattr(self, "ambiguous", False):
+                    data = data.replace(b'"model":', b'"model":"wrong", "model":')
                 handler.send_response(self.status)
                 handler.send_header("Content-Length", str(len(data)))
                 handler.end_headers()
@@ -632,6 +634,15 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.ask(door)[0], 403)
         self.assertGreater(door.models[QWEN].ledger.spent, 0)
         self.assertIsNotNone(door.stopped)
+
+    def test_duplicate_provider_model_keeps_the_hold_and_stops_the_gate(self) -> None:
+        door = self.gate("qwen")
+        self.upstream.ambiguous = True
+        self.assertEqual(self.ask(door)[0], 403)
+        self.assertIsNotNone(door.stopped)
+        self.assertGreater(door.models[QWEN].ledger.spent, 0.001)
+        self.assertEqual(self.ask(door)[0], 403)
+        self.assertEqual(len(self.upstream.seen), 1)
 
     def test_cap_with_excess_precision_does_not_round_up(self) -> None:
         with self.assertRaisesRegex(SystemExit, "cap"):

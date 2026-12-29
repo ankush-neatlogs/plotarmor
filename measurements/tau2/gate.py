@@ -57,6 +57,7 @@ from measurements.responses_bridge import (  # noqa: E402
     exact_price,
     same_settings,
 )
+from plotarmor.contract import loads  # noqa: E402
 from plotarmor.models.http import _hide  # noqa: E402
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
@@ -110,7 +111,7 @@ class Gate:
         if word != f"Bearer {self.word}":
             raise Refused("the request does not come from the benchmark of this run")
         try:
-            body = json.loads(raw)
+            body = loads(raw)
             model = self.models.get(body["model"])
         except (ValueError, KeyError, TypeError):
             raise Refused("the request names no model") from None
@@ -129,13 +130,11 @@ class Gate:
         status, answer = 502, _error("the provider gave no answer")
         try:
             with _direct.open(urllib.request.Request(self.openrouter_url, data, headers), timeout=600) as reply:
-                status, answer = reply.status, json.loads(reply.read())
+                status, answer = reply.status, openrouter.read_answer(model.ledger, held, reply.read())
         except urllib.error.HTTPError as error:
             status, answer = error.code, _error(f"the provider answered HTTP {error.code}{_said(error, key)}")
         except (OSError, ValueError):
             pass
-        if status == 200:
-            openrouter.confirm(model.ledger, held, answer)
         used = answer.get("usage") if status == 200 else None
         if isinstance(used, dict) and {"prompt_tokens", "completion_tokens"} <= set(used):
             tokens = SimpleNamespace(input_tokens=used["prompt_tokens"], output_tokens=used["completion_tokens"])

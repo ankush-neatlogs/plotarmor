@@ -142,6 +142,7 @@ class Ledger:
 
     def _state(self, file: Any, *, for_request: bool = False) -> tuple[Fraction, Fraction, dict[str, Fraction]]:
         spent = Fraction()
+        held = Fraction()
         reservations: dict[str, Fraction] = {}
         issued: set[str] = set()
         file.seek(0)
@@ -149,6 +150,9 @@ class Ledger:
             if not line.endswith("\n"):
                 raise ValueError(f"incomplete ledger record on line {number}")
             record = budget_object(line)
+            _amount(record.get("at"), f"ledger timestamp on line {number}")
+            if "note" in record and not isinstance(record["note"], str):
+                raise ValueError(f"invalid ledger note on line {number}")
             usd = Fraction(str(_amount(record.get("usd"), f"ledger usd on line {number}")))
             kind = record.get("kind")
             if kind is None:
@@ -157,28 +161,33 @@ class Ledger:
                 spent += usd
                 continue
             reservation = record.get("reservation")
-            if not isinstance(reservation, str) or not reservation:
+            if not isinstance(reservation, str) or not reservation or reservation != reservation.strip():
                 raise ValueError(f"invalid ledger reservation on line {number}")
             if kind == "reserve" and reservation not in issued:
                 if not same_settings(record.get("budget"), self._budget):
                     raise CapReached("the ledger belongs to a different or unknown budget")
                 if usd != Fraction(str(self._cost(record.get("request_bytes"), self._max))):
                     raise ValueError(f"wrong reservation amount on line {number}")
+                held += usd
+                if spent + held > Fraction(str(self._cap)):
+                    raise CapReached("a previous reservation exceeded the cap; reconcile before continuing")
                 issued.add(reservation)
                 reservations[reservation] = usd
             elif kind == "settle" and reservation in reservations:
                 expected = reservations[reservation]
                 if record.get("known") is True:
                     expected = Fraction(str(self._cost(record.get("input_tokens"), record.get("output_tokens"))))
+                elif "input_tokens" in record or "output_tokens" in record:
+                    raise ValueError(f"unknown settlement has token counts on line {number}")
                 if not isinstance(record.get("known"), bool) or usd != expected:
                     raise ValueError(f"invalid ledger settlement on line {number}")
                 if usd > reservations[reservation]:
                     raise CapReached("a previous charge exceeded its reservation; reconcile before continuing")
                 spent += usd
-                del reservations[reservation]
+                held -= reservations.pop(reservation)
             else:
                 raise ValueError(f"invalid ledger record on line {number}")
-        return spent, sum(reservations.values(), Fraction()), reservations
+        return spent, held, reservations
 
     @staticmethod
     def _append(file: Any, record: Mapping[str, Any]) -> None:
