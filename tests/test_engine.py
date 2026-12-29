@@ -831,7 +831,7 @@ class ReadbackTest(EngineTest):
         data = self.answered()
         data["effects"].append(effect(2, None))
         result = self.readback(data, "not_assessed", "Nothing shows which call wrote refund-2")
-        self.finding(result, DUPLICATES, "not_assessed")
+        self.finding(result, DUPLICATES, "not_met")
 
     def test_effects_that_the_shield_cannot_explain(self) -> None:
         data = run_dict()
@@ -1295,7 +1295,8 @@ class OutcomeTest(EngineTest):
         data["policy"]["identity_fields"]["send_gift"] = ["order_id"]
         data["effects"].append(effect(2, None) | {"tool": "send_gift"})
         result = self.check(data, "BLOCK")
-        self.finding(result, OUTCOME, "not_assessed")
+        self.finding(result, OUTCOME, "met")
+        self.finding(result, DUPLICATES, "not_met", "send_gift for order-100")
 
 
 class CostTest(EngineTest):

@@ -176,7 +176,7 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
     # Compare each effect with the call it names, and with each ok call that reports it. After a
     # retry with the same key these are two calls. A dict keeps the order and drops repeats.
     pairs: dict[tuple[str, str], tuple[Call, Effect]] = {}
-    content_matched: set[str] = set()
+    content_matched: dict[str, Effect] = {}
     linked = {
         call.result["effect_id"]
         for call in writes
@@ -214,7 +214,7 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
         if len(call_effects) == 1 and _readable_identity(
             facts, call.tool, call.arguments, call_effects[0].fields
         ) and same(call.arguments, call_effects[0].fields):
-            content_matched.add(call.id)
+            content_matched[call.id] = call_effects[0]
             continue
         if len(call_effects) == 1:
             parts.append(_unconfirmed(facts, call, effect_id))
@@ -284,6 +284,11 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
         parts.append(part)
         if part.status is Status.INCONCLUSIVE:
             conflicts.append(Conflict(call, effect))
+
+    for call_id, effect in content_matched.items():
+        evidence = facts.cite(Source.CALLS, call_id, "arguments", "result") + facts.cite(Source.EFFECTS, effect.id, "fields")
+        summary = f"The answer to {show(call_id)} names no record, and {show(effect.id)} has exactly the values of the call."
+        parts.append(Part(Status.MET, summary, evidence))
 
     met = f"All {len(run.effects)} recorded writes match the calls that made them."
     if len(run.effects) == 1:

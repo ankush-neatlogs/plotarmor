@@ -99,7 +99,7 @@ class InitTest(unittest.TestCase):
 
         blocked = self.plotarmor("assess", FILE, "--repeats", "2")
         self.assertEqual(blocked.returncode, 1, blocked.stderr)
-        self.assertRegex(blocked.stdout, r"^BLOCK: made-up-agent, version 1, .*\n\d+ writes were asked for in \d+ runs, and \d+ happened: ")
+        self.assertRegex(blocked.stdout, r"^BLOCK: made-up-agent, version 1, .*\nMode: observe .*\n\d+ writes were asked for in \d+ runs, and \d+ happened: ")
         self.assertNotIn("What to add", blocked.stdout, "the file leaves nothing open")
 
         passed = self.plotarmor("assess", FILE, "--repeats", "2", "--guard", "--key", "key.pem", "--dir", "tested")
