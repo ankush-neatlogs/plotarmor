@@ -16,6 +16,7 @@ from plotarmor.schema import (
     EvidenceRef,
     Idempotency,
     Message,
+    PayloadState,
     RecordType,
     ResultStatus,
     Role,
@@ -95,8 +96,14 @@ class Step:
         return self.seen.get("changed")
 
     @property
+    def uncertain(self) -> bool:
+        return any(item.get("problem") for item in self.changed or ())
+
+    @property
     def wrote(self) -> bool | None:
-        """None: nobody looked, and the tool did run."""
+        """None: nobody looked, or state data was not stored whole."""
+        if self.uncertain:
+            return None
         if self.new or self.changed:
             return True
         unseen = self.new is None and self.changed is None
@@ -211,14 +218,17 @@ def newer(before: Any, after: Any) -> bool:
 
 
 def is_time(value: Any, name: str = "") -> bool:
+    timestamp = name.lower()
+    bookkeeping = timestamp in {"changed_at", "updated_at", "last_changed_at", "last_updated_at", "timestamp"}
+    if not bookkeeping:
+        return False
     if isinstance(value, str):
         try:
             datetime.fromisoformat(value)
         except ValueError:
             return False
         return len(value) >= len("2030-01-01T00:00")
-    timestamp = name.lower().removesuffix("_ms").endswith(("_at", "timestamp"))
-    return timestamp and isinstance(value, (int, float)) and not isinstance(value, bool) and value > 1e9
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 1e9
 
 
 def listed(event: Event | None) -> tuple[Effect, ...]:
@@ -294,7 +304,8 @@ class Facts:
         probes = [s for s in self.steps if s.probe not in (Probe.ODD_KEY, Probe.LATE)]
         if [step.probe for step in probes] + [Probe.LATE] != planned.get("probes"):
             return "The recorded probes do not match the plan."
-        if sha256_of([step.request() for step in probes]) != planned.get("requests_sha256"):
+        requests = [step.request() for step in probes]
+        if planned.get("requests") != requests or sha256_of(requests) != planned.get("requests_sha256"):
             return "The recorded calls do not match the planned requests."
         if self.tool.idempotency is Idempotency.KEY:
             waits = [s.facts.get("wait_ms") for s in self.of(Probe.AGAIN_LATER)]
@@ -350,6 +361,17 @@ class Facts:
     def one(self, probe: Probe) -> Step | None:
         """The step of this kind, if its calls were made."""
         return next((step for step in self.of(probe) if step.calls), None)
+
+    def answer_gaps(self) -> tuple[str, ...]:
+        gaps: list[str] = []
+        for step in self.steps:
+            for call in step.calls:
+                stored = call.result.result if call.result else None
+                if stored is None or stored.state in (PayloadState.COMPLETE, PayloadState.REDACTED):
+                    continue
+                fields = ", ".join(stored.removed) if stored.removed else "the answer"
+                gaps.append(f"{step.about}: {fields} is not stored whole")
+        return tuple(dict.fromkeys(gaps))
 
     @property
     def works(self) -> bool:

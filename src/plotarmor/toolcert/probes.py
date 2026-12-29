@@ -12,6 +12,7 @@ Each step is recorded like this. What does not apply, such as the calls of a las
 
 from __future__ import annotations
 
+import copy
 import inspect
 import uuid
 from collections import Counter
@@ -54,6 +55,12 @@ MAX_ACCEPTED = 3  # so many bad calls that went through are proof enough, and ea
 MAX_LATE_MS = 5_000  # nobody waits for the 30 seconds of a slow tool when all of its calls were fast
 MAX_SHOWN = 20  # changed records in one note
 Records = dict[str, Any]  # "collection/id" -> the record
+
+
+@dataclass(frozen=True, slots=True)
+class _StateValue:
+    value: Any
+    problem: str | None = None
 
 
 class _Stop(Exception):
@@ -117,7 +124,7 @@ class Probes:
             again = self._state()
         except _Stop as stop:
             raise ValueError(f"{self._def.name}: {stop}") from stop
-        if not same_json(start, again):
+        if not _same_records(start, again):
             raise ValueError(
                 f"{self._def.name}: `state` changes without any call. Leave out what changes by itself, "
                 "such as a time, and let nobody else use the test system"
@@ -174,6 +181,7 @@ class Probes:
                 "max_effects": plan.max_effects,
                 "probes": [step.probe for step in plan.steps],
                 "requests_sha256": sha256_of(requests),
+                "requests": requests,
                 "key_lasts_ms": test.key_lasts_ms,
             },
             "example_given": not plan.generated,
@@ -218,11 +226,6 @@ class Probes:
         self._begin(step, identity)
         if step.probe is Probe.FIRST and self._test.key_lasts_ms and self._def.key_argument:
             self._key_deadline = self._clock.now_ms() + self._test.key_lasts_ms
-        if deadline is not None and step.probe in (Probe.REPEAT, Probe.OTHER_CONTENT, Probe.AGAIN_LATER):
-            now = self._clock.now_ms()
-            if now > deadline or ("wait_ms" in step.facts and now != deadline):
-                self._leave_out(step, "the clock missed the declared key lifetime")
-                return False
         answers = self._call(step, step.calls)
         fits = [_fits(step.function or self._tool.function, arguments) for arguments in step.calls]
         went_through = [a for a in answers.values() if a.ended and a.error is None]
@@ -240,7 +243,7 @@ class Probes:
         calls = {}
         for item in arguments:
             self._calls += 1
-            calls[f"call-{self._calls}"] = item
+            calls[f"call-{self._calls}"] = copy.deepcopy(item)
         return self._caller.call(calls, step.function or self._tool.function, self._patience_ms)
 
     def _pages(self, step: Planned) -> None:
@@ -406,7 +409,9 @@ class Probes:
                     name = f"{collection}/{item['id']}"
                     while name in records:
                         name += " (again)"
-                    records[name] = Payload.of(dict(item)).value
+                    stored = Payload.of(dict(item))
+                    problem = None if stored.state is PayloadState.COMPLETE else _state_problem(name, stored)
+                    records[name] = _StateValue(stored.value if problem is None else None, problem)
         except Exception as error:  # noqa: BLE001 - without it nothing can be counted
             self._records = None
             raise _Stop(f"`state` must return records with an `id` by collection, but: {_kind(error)}") from error
@@ -427,9 +432,17 @@ class Probes:
         if changed is None:
             return None
         items = list(changed.items())[:MAX_SHOWN]
-        out = [{"record": n, "before": self._clean(b), "after": self._clean(a)} for n, (b, a) in items]
+        out = []
+        for name, (before, after) in items:
+            problem = (before.problem if isinstance(before, _StateValue) else None) or (
+                after.problem if isinstance(after, _StateValue) else None
+            )
+            if problem is not None:
+                out.append({"record": name, "problem": problem})
+            else:
+                out.append({"record": name, "before": _state_value(before), "after": _state_value(after)})
         if Payload.of(out).state is PayloadState.TOO_LARGE:
-            return [{"record": name} for name, _ in items]
+            return [{"record": name, "problem": "state changes are too large to store"} for name, _ in items]
         return out
 
     def _left_behind(self, start: Records | None) -> list[str] | None:
@@ -445,10 +458,16 @@ class Probes:
         return None
 
 
+def _state_value(value: Any) -> Any:
+    return value.value if isinstance(value, _StateValue) else value
+
+
+def _state_problem(name: str, stored: Payload) -> str:
+    fields = ", ".join(stored.removed) if stored.removed else "the record"
+    return f"{name} cannot be compared: {fields} is not stored whole"
+
 def decimals(schema: Any, value: Any, where: str, root: Any) -> list[str]:
-    """Where a value is a decimal, such as 100.0, and the schema says whole number. In JSON Schema these
-    are one number. For a program that reads the answer they are two types, and often only some values
-    come back like this."""
+    """Where a value is a decimal, such as 100.0, and the schema says whole number."""
     if not isinstance(schema, dict):
         return []
     out: list[str] = []
@@ -512,8 +531,30 @@ def _changes(before: Records | None, after: Records | None) -> dict[str, tuple[A
     return {
         name: (before.get(name), after.get(name))
         for name in dict.fromkeys((*before, *after))
-        if not same_json(before.get(name), after.get(name))
+        if not _same_state(before.get(name), after.get(name))
     }
+
+
+def _same_records(before: Records | None, after: Records | None) -> bool:
+    if before is None or after is None:
+        return before is after
+    if before.keys() != after.keys():
+        return False
+    for name in before:
+        left, right = before[name], after[name]
+        if isinstance(left, _StateValue) and isinstance(right, _StateValue) and left.problem and right.problem:
+            continue
+        if not _same_state(left, right):
+            return False
+    return True
+
+
+def _same_state(before: Any, after: Any) -> bool:
+    if before is None or after is None:
+        return before is after
+    if not isinstance(before, _StateValue) or not isinstance(after, _StateValue):
+        return same_json(_state_value(before), _state_value(after))
+    return before.problem is None and after.problem is None and same_json(before.value, after.value)
 
 
 def _kind(error: Exception) -> str:

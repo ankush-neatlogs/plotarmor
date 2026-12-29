@@ -52,6 +52,9 @@ class ToolCertResult(Record):
     def verify(self) -> None:
         """Raise ContractError unless the events still give exactly this result, and every reference
         still points at the value that was cited."""
+        facts = Facts(self.events)
+        if facts.opening.get("format") == "plotarmor.toolcert-events/v1":
+            raise ContractError("checks", "This older record cannot prove which probes ran. Run ToolCert again.")
         if ToolCertResult.of(self.events) != self:
             raise ContractError("checks", "do not follow from the events")
         records = {str(event.seq): event.to_dict() for event in self.events}

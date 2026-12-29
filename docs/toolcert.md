@@ -141,8 +141,8 @@ The first seven checks of the [contract](contract.md#toolcert) have the same nam
 ## Stored evidence
 
 ToolCert records the probe plan in `plotarmor.toolcert-events/v2`. A missing probe or an incomplete run cannot certify a tool.
-`ToolCertResult.of(events)` reports `not_assessed` for v1 records. Run the test again to record the plan.
-Older readers reject v2 events because they do not check all the probes.
+An editor can change recorded answers and refresh the hashes, so only a signature can stop that change.
+`ToolCertResult.verify()` also requires a new test for a stored v1 result.
 
 ## Design note (TOOL-012, TOOL-014)
 

@@ -291,10 +291,18 @@ def _refusal(facts: Facts, step: Step, call: Call, accepted: str) -> Part:
     return Part(MET, "", evidence)
 
 
+def _state_gap(facts: Facts) -> str:
+    fields = sorted({item["problem"] for step in facts.steps for item in step.changed or () if item.get("problem")})
+    return "ToolCert cannot compare state fields: " + "; ".join(fields)
+
+
 _STATE = "`state=lambda: {\"records\": my_records}`: all records of the test system, each with an `id`"
 
 
 def _output(facts: Facts) -> Iterator[Part]:
+    gaps = facts.answer_gaps()
+    if gaps:
+        yield Part(OPEN, "ToolCert cannot assess answers with missing fields: " + "; ".join(gaps), (), "a complete stored answer")
     schema = facts.tool.output_schema
     if schema is None:
         text = f"{facts.tool.name} does not say what it returns."
@@ -507,6 +515,9 @@ def _idempotency(facts: Facts) -> Iterator[Part]:
     tool = facts.tool
     if not tool.writes:
         return
+    if any(step.uncertain for step in facts.steps):
+        yield Part(OPEN, _state_gap(facts), (), _STATE)
+        return
     first, repeat = facts.one(Probe.FIRST), facts.one(Probe.REPEAT)
     counted = [step for step in facts.of(*_USES["idempotency"]) if step.calls]
     if counted and any(step.note.seq <= counted[-1].note.seq for step, _, _ in _late(facts)):
@@ -600,6 +611,8 @@ def _unsafe(facts: Facts, repeat: Step, evidence: Evidence) -> Part:
 def _count_effects(step: Step, first: Step) -> int | None:
     """How many times the call took effect. Without read_back, the records that the first call added are
     the measure. None: nobody can tell."""
+    if step.uncertain or first.uncertain:
+        return None
     if step.new is not None:
         return len(step.new)
     if step.changed is None or first.changed is None:
@@ -608,6 +621,19 @@ def _count_effects(step: Step, first: Step) -> int | None:
     if not once:  # it changes records that are there, and doing that twice at once cannot be seen
         return None if step.changed else 0
     return -(-added // once)
+
+
+def _increased(before: Any, after: Any) -> bool:
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    return any(
+        isinstance(before.get(name), (int, float))
+        and not isinstance(before.get(name), bool)
+        and isinstance(after.get(name), (int, float))
+        and not isinstance(after.get(name), bool)
+        and after[name] > before[name]
+        for name in before.keys() & after.keys()
+    )
 
 
 def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
@@ -642,10 +668,14 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
     evidence = facts.call(*twice.calls) + facts.seen(twice)
     count = _count_effects(twice, first)
     if count is None and facts.tool.idempotency is Idempotency.NATURAL and twice.changed is not None:
-        yield Part(MET, "", evidence)  # both set the same records to the same values
+        if any(_increased(item.get("before"), item.get("after")) for item in twice.changed):
+            text = "Two calls at once were made, but nobody could count their effects."
+            yield Part(OPEN, text, evidence, "`state` or `read_back`: evidence that counts each effect")
+        else:
+            yield Part(MET, "", evidence)
     elif count is None:
         text = "Two calls at once were made, but nobody could count their effects."
-        yield Part(OPEN, text, evidence, "`read_back`: a function that lists the effects")
+        yield Part(OPEN, text, evidence, "`state` or `read_back`: evidence that counts each effect")
     elif count > 1:
         yield Part(NOT_MET, f"The same call twice at once had {count} effects.", evidence)
     elif not count:
@@ -657,6 +687,13 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
 
 def _read_back(facts: Facts) -> Iterator[Part]:
     tool = facts.tool
+    gaps = facts.answer_gaps()
+    if gaps:
+        yield Part(OPEN, "ToolCert cannot compare a replay with an incomplete answer: " + "; ".join(gaps), (), "a complete stored answer")
+        return
+    if any(step.uncertain for step in facts.steps):
+        yield Part(OPEN, _state_gap(facts), (), _STATE)
+        return
     if not tool.writes:
         return
     if tool.read_back is None:
@@ -794,7 +831,9 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
             text = f"It is declared as a read, but {step.about} changed {names}."
             text += ' If that is meant, declare `side_effect="write"`.'
             yield Part(NOT_MET, text, declared + facts.call(step.calls[0]) + facts.seen(step))
-        if not steps or any(step.changed is None for step in steps):
+        if any(step.uncertain for step in steps):
+            yield Part(OPEN, _state_gap(facts), declared, _STATE)
+        elif not steps or any(step.changed is None for step in steps):
             text = "Nobody looked whether the calls changed something."
             yield Part(OPEN, text, declared, _STATE)
         elif not facts.works:
@@ -813,6 +852,8 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
             step, record = deleted[0]
             text = f'It is declared as "write", but {step.about} deleted {record}. Declare `side_effect="destructive"`.'
             yield Part(NOT_MET, text, declared + facts.call(step.calls[0]) + facts.seen(step))
+        elif any(step.uncertain for step in steps):
+            yield Part(OPEN, _state_gap(facts), declared, _STATE)
         elif tool.side_effect is SideEffectKind.WRITE and any(step.changed is None for step in steps):
             yield Part(OPEN, "Without state, read_back cannot rule out a deletion.", declared, _STATE)
         elif not changed:

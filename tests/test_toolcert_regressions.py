@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import time
 import unittest
 from dataclasses import replace
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from plotarmor.interfaces import ToolError
@@ -23,6 +26,97 @@ from plotarmor.schema import (
 )
 from plotarmor.toolcert import Policy, ToolCertResult, assess, certify
 from tests.toolcert_support import NOT_HERE, REFUND_DEF, Shop, certify_list, schema
+
+
+class AdversarialTest(unittest.TestCase):
+    def test_a_state_that_cannot_be_stored_stays_open(self) -> None:
+        rows = {"r": Decimal("1")}
+
+        def look(value: int) -> dict[str, int]:
+            rows["r"] = Decimal("2")
+            return {"value": value}
+
+        tool = describe(look, {"side_effect": "read", "timeout_ms": 1000})
+        result = certify(
+            tool,
+            environment="test",
+            examples=[{"value": 1}],
+            state=lambda: {"rows": [{"id": "r", "value": rows["r"]}]},
+        )
+        self.assertEqual(result.check("side_effect").status, "not_assessed", result.text())
+        self.assertIn("value", result.check("side_effect").summary)
+
+    def test_a_subscription_expiry_is_not_bookkeeping(self) -> None:
+        subscriptions = {"A": datetime(2030, 1, 1), "B": datetime(2030, 1, 1)}
+
+        def extend(user: str, days: int) -> dict[str, Any]:
+            subscriptions[user] += __import__("datetime").timedelta(days=days)
+            return {"user": user, "days": days}
+
+        tool = describe(
+            extend,
+            {
+                "side_effect": "write",
+                "idempotency": "natural",
+                "timeout_ms": 1000,
+                "identity_fields": ("user",),
+                "content_fields": ("days",),
+                "output_schema": schema({"user": {"type": "string"}, "days": {"type": "integer"}}, ("user", "days")),
+            },
+        )
+        result = certify(
+            tool,
+            environment="test",
+            examples=[{"user": "A", "days": 30}, {"user": "B", "days": 30}],
+            state=lambda: {"subscriptions": [{"id": user, "expires_at": value.isoformat()} for user, value in subscriptions.items()]},
+        )
+        self.assertEqual(result.check("idempotency").status, "not_met", result.text())
+
+    def test_parallel_effects_without_a_count_stay_open(self) -> None:
+        balance = {"A": 0, "B": 0}
+
+        def credit(account: str, amount: int) -> dict[str, int]:
+            if type(amount) is not int:
+                raise ValueError("amount must be a whole number")
+            time.sleep(0.01)
+            balance[account] += amount
+            return {"amount": amount}
+
+        tool = describe(
+            credit,
+            {
+                "side_effect": "write",
+                "idempotency": "natural",
+                "timeout_ms": 1000,
+                "identity_fields": ("account",),
+                "content_fields": ("amount",),
+                "output_schema": schema({"amount": {"type": "integer"}}, ("amount",)),
+            },
+        )
+        result = certify(
+            tool,
+            environment="test",
+            examples=[{"account": "A", "amount": 1}, {"account": "B", "amount": 1}],
+            state=lambda: {"accounts": [{"id": name, "balance": value} for name, value in balance.items()]},
+        )
+        self.assertEqual(result.check("idempotency").status, "not_met", result.text())
+
+    def test_a_tool_that_copies_and_changes_its_argument_stays_certified(self) -> None:
+        def mail(message: dict[str, Any]) -> dict[str, bool]:
+            message["items"].append("seen")
+            return {"ok": True}
+
+        tool = describe(
+            mail,
+            {
+                "side_effect": "read",
+                "timeout_ms": 1000,
+                "output_schema": schema({"ok": {"type": "boolean"}}, ("ok",)),
+                "not_applicable": NOT_HERE,
+            },
+        )
+        result = certify(tool, environment="test", examples=[{"message": {"items": ["a"]}}], state=lambda: {})
+        self.assertTrue(result.certified, result.text())
 
 
 class RepeatTest(unittest.TestCase):
@@ -134,9 +228,9 @@ class RepeatTest(unittest.TestCase):
                 result = shop.certify(refund, key_lasts_ms=100, define={"read_back": ReadBack(settle_ms=1)})
                 self.assertEqual(result.check("idempotency").status, expected, result.text())
 
-    def test_a_missed_key_deadline_is_not_evidence_for_or_against_the_tool(self) -> None:
+    def test_a_late_key_call_is_evidence_when_the_key_holds(self) -> None:
         result = Shop().certify(key_lasts_ms=1, define={"read_back": ReadBack(settle_ms=2)})
-        self.assertEqual(result.check("idempotency").status, "not_assessed", result.text())
+        self.assertEqual(result.check("idempotency").status, "met", result.text())
 
 
 class InterfaceTest(unittest.TestCase):
@@ -488,4 +582,8 @@ class EvidenceTest(unittest.TestCase):
         old = {**note(events[1]), "format": "plotarmor.toolcert-events/v1"}
         old["planned"] = {k: old["planned"][k] for k in ("calls", "effects", "max_effects")}
         prior = replace(events[1], body=replace(opening, content=Payload.of(old)))
-        self.assert_incomplete(result, (events[0], prior, *events[2:]))
+        old_events = (events[0], prior, *events[2:])
+        replay = ToolCertResult.of(old_events)
+        self.assertEqual(replay.status, "not_assessed", replay.text())
+        with self.assertRaisesRegex(ContractError, "Run ToolCert again"):
+            replay.verify()
