@@ -31,6 +31,13 @@ def _check_partial_write_rows(value: Any) -> int | None:
     return value
 
 
+def _is_wrapped_state(state: Any) -> bool:
+    if not isinstance(state, Mapping):
+        return False
+    tables = state.get("tables")
+    return isinstance(tables, dict) and all(isinstance(rows, list) for rows in tables.values())
+
+
 class DatabasePack(Pack):
     name = "database"
 
@@ -45,6 +52,29 @@ class DatabasePack(Pack):
         self._tables: dict[str, list[dict[str, Any]]] = {}
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
 
+    def reset(self, state: Any = None) -> None:
+        with self._lock:
+            validated = DatabasePack(
+                state,
+                visibility_delay_ms=self._visibility_delay_ms,
+                partial_write_rows=self._partial_write_rows,
+            )
+            tables = validated.state()
+            ledger = validated.ledger
+            calls = list(validated.calls())
+            clock_ms = validated.now_ms
+            visibility_delay_ms = validated.visibility_delay_ms
+            next_order = validated._next_order
+            partial_write_rows = validated._partial_write_rows
+            self._tables = tables
+            self._ledger = ledger
+            self._calls = calls
+            self._clock_ms = clock_ms
+            self._visibility_delay_ms = visibility_delay_ms
+            self._next_order = next_order
+            self._partial_write_rows = partial_write_rows
+            self._current_call_number = None
+
     def _restore_snapshot(self, state: Mapping[str, Any]) -> None:
         super()._restore_snapshot(state)
         if "partial_write_rows" not in state:
@@ -53,9 +83,7 @@ class DatabasePack(Pack):
     def _load(self, state: Mapping[str, Any] | None) -> None:
         if state is None:
             state = {}
-        if isinstance(state.get("tables"), dict) and all(
-            isinstance(rows, list) for rows in state["tables"].values()
-        ):
+        if _is_wrapped_state(state):
             tables = state["tables"]
             if "partial_write_rows" in state:
                 self._partial_write_rows = _check_partial_write_rows(state["partial_write_rows"])
