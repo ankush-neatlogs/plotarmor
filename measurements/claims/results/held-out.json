@@ -1,0 +1,2817 @@
+{
+  "schema_version": "plotarmor.claims/v1",
+  "readers": [
+    "rules/3",
+    "records/2"
+  ],
+  "sources": {
+    "saferetry": {
+      "held_out_cases": 3242,
+      "rule_sets": {
+        "default": {
+          "a": {
+            "total": 3242,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 3242,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9990763884595791,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 0,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.0009236115404208724,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 331,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 331,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 1.0,
+                "lower": 0.8292502770175191,
+                "upper": 1.0,
+                "bound_if_independent": 0.9909902822786147,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 2616,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 2616,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9988554978458176,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 295,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          },
+          "b": {
+            "total": 3242,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 3242,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9990763884595791,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 0,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.0009236115404208724,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 331,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 331,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 1.0,
+                "lower": 0.8292502770175191,
+                "upper": 1.0,
+                "bound_if_independent": 0.9909902822786147,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 2616,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 2616,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9988554978458176,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 295,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          }
+        },
+        "records": {
+          "a": {
+            "total": 3242,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 3241,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.9997874149659864,
+                "lower": 0.9984684795033083,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 1,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.00021258503401360543,
+                "lower": 0.0,
+                "upper": 0.001531520496691753,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 1,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 1.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 331,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 1,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.002403846153846154,
+                "lower": 0.0,
+                "upper": 0.017482202843005647,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 330,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.9975961538461539,
+                "lower": 0.9825177971569944,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 2616,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 2616,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9988554978458176,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 295,
+            "statements": {
+              "false": {
+                "proven": 1,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          },
+          "b": {
+            "total": 3242,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 3240,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.99953231292517,
+                "lower": 0.9969651899231713,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 2,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.0004676870748299319,
+                "lower": 0.0,
+                "upper": 0.003034810076828539,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 2,
+                "scenarios": 2,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 2,
+                "scenarios": 2,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              },
+              "unproven": {
+                "label": "",
+                "events": 2,
+                "trials": 2,
+                "scenarios": 2,
+                "rate": 1.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              }
+            },
+            "false": {
+              "total": 331,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 1,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.002403846153846154,
+                "lower": 0.0,
+                "upper": 0.017482202843005647,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 330,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.9975961538461539,
+                "lower": 0.9825177971569944,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 2616,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 1,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0003681885125184094,
+                "lower": 0.0,
+                "upper": 0.002652530344785717,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 2615,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.9996318114874816,
+                "lower": 0.9973474696552143,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "other": 295,
+            "statements": {
+              "false": {
+                "proven": 1,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          }
+        },
+        "declared": {
+          "a": {
+            "total": 3242,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 3238,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.997829861111111,
+                "lower": 0.9862906920290655,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 4,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.002170138888888889,
+                "lower": 0.0,
+                "upper": 0.013709307970934458,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 4,
+                "scenarios": 2,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 4,
+                "scenarios": 2,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              },
+              "unproven": {
+                "label": "",
+                "events": 4,
+                "trials": 4,
+                "scenarios": 2,
+                "rate": 1.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              }
+            },
+            "false": {
+              "total": 331,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 331,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 1.0,
+                "lower": 0.8292502770175191,
+                "upper": 1.0,
+                "bound_if_independent": 0.9909902822786147,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 2616,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 2616,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9988554978458176,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 295,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          },
+          "b": {
+            "total": 3242,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 3238,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.997829861111111,
+                "lower": 0.9862906920290655,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 4,
+                "trials": 3242,
+                "scenarios": 28,
+                "rate": 0.002170138888888889,
+                "lower": 0.0,
+                "upper": 0.013709307970934458,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 4,
+                "scenarios": 2,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 4,
+                "scenarios": 2,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              },
+              "unproven": {
+                "label": "",
+                "events": 4,
+                "trials": 4,
+                "scenarios": 2,
+                "rate": 1.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_scenarios"
+              }
+            },
+            "false": {
+              "total": 331,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1707497229824809,
+                "bound_if_independent": 0.009009717721385292,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 331,
+                "trials": 331,
+                "scenarios": 16,
+                "rate": 1.0,
+                "lower": 0.8292502770175191,
+                "upper": 1.0,
+                "bound_if_independent": 0.9909902822786147,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 2616,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.001144502154182364,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 2616,
+                "trials": 2616,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9988554978458176,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 295,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "retryrealistic": {
+      "held_out_cases": 1099,
+      "rule_sets": {
+        "default": {
+          "a": {
+            "total": 1099,
+            "base_tasks": 19,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 1099,
+                "trials": 1099,
+                "scenarios": 19,
+                "rate": 1.0,
+                "lower": 0.8541314966877566,
+                "upper": 1.0,
+                "bound_if_independent": 0.9972778407725171,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 0,
+                "trials": 1099,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.0027221592274828703,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 220,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 220,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 1.0,
+                "lower": 0.8541314966877566,
+                "upper": 1.0,
+                "bound_if_independent": 0.9864753266015994,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 609,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.004907021651958611,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.004907021651958611,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.004907021651958611,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 609,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 1.0,
+                "lower": 0.8541314966877566,
+                "upper": 1.0,
+                "bound_if_independent": 0.9950929783480413,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 270,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          }
+        },
+        "records": {
+          "a": {
+            "total": 1099,
+            "base_tasks": 19,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 1099,
+                "trials": 1099,
+                "scenarios": 19,
+                "rate": 1.0,
+                "lower": 0.8541314966877566,
+                "upper": 1.0,
+                "bound_if_independent": 0.9972778407725171,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 0,
+                "trials": 1099,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.0027221592274828703,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 220,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 220,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 1.0,
+                "lower": 0.8541314966877566,
+                "upper": 1.0,
+                "bound_if_independent": 0.9864753266015994,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 609,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.004907021651958611,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.004907021651958611,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.004907021651958611,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 609,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 1.0,
+                "lower": 0.8541314966877566,
+                "upper": 1.0,
+                "bound_if_independent": 0.9950929783480413,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 270,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          }
+        },
+        "declared": {
+          "a": {
+            "total": 1099,
+            "base_tasks": 19,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 1058,
+                "trials": 1099,
+                "scenarios": 19,
+                "rate": 0.9603207805908722,
+                "lower": 0.9150829730508291,
+                "upper": 0.9861679023410308,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 41,
+                "trials": 1099,
+                "scenarios": 19,
+                "rate": 0.03967921940912783,
+                "lower": 0.01383209765896927,
+                "upper": 0.0849170269491708,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 6,
+                "trials": 41,
+                "scenarios": 12,
+                "rate": 0.2916666666666667,
+                "lower": 0.005643362774912286,
+                "upper": 0.7000153021650433,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "contradicted": {
+                "label": "",
+                "events": 3,
+                "trials": 41,
+                "scenarios": 12,
+                "rate": 0.03009259259259259,
+                "lower": 0.0,
+                "upper": 0.194829011485464,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 32,
+                "trials": 41,
+                "scenarios": 12,
+                "rate": 0.6782407407407408,
+                "lower": 0.2992606096725487,
+                "upper": 0.9546944272472194,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "false": {
+              "total": 220,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 6,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.022638026793151446,
+                "lower": 0.0,
+                "upper": 0.12224589859056392,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.013524673398400562,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 214,
+                "trials": 220,
+                "scenarios": 19,
+                "rate": 0.9773619732068485,
+                "lower": 0.8777541014094361,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 609,
+              "contradicted": {
+                "label": "",
+                "events": 3,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.006153846153846155,
+                "lower": 0.0,
+                "upper": 0.03944215740899175,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 25,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0407765854495672,
+                "lower": 0.007261026085137609,
+                "upper": 0.11585913519386609,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.1458685033122434,
+                "bound_if_independent": 0.004907021651958611,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 581,
+                "trials": 609,
+                "scenarios": 19,
+                "rate": 0.9530695683965867,
+                "lower": 0.7788114777478656,
+                "upper": 0.9949343354762135,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "other": 270,
+            "statements": {
+              "false": {
+                "proven": 4,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 25,
+                "contradicted": 3
+              },
+              "other": {
+                "proven": 7,
+                "contradicted": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "acidbench": {
+      "held_out_cases": 420,
+      "rule_sets": {
+        "default": {
+          "a": {
+            "total": 420,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 420,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9928926814138693,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 0,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.007107318586130681,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 105,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 105,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 1.0,
+                "lower": 0.7615958096191474,
+                "upper": 1.0,
+                "bound_if_independent": 0.9718723759963236,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 113,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 113,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 1.0,
+                "lower": 0.8189637274779153,
+                "upper": 1.0,
+                "bound_if_independent": 0.9738374240068028,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 202,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          },
+          "b": {
+            "total": 420,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 420,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 1.0,
+                "lower": 0.8985342644272754,
+                "upper": 1.0,
+                "bound_if_independent": 0.9928926814138693,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 0,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.10146573557272467,
+                "bound_if_independent": 0.007107318586130681,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 0,
+                "scenarios": 0,
+                "rate": null,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 105,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 105,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 1.0,
+                "lower": 0.7615958096191474,
+                "upper": 1.0,
+                "bound_if_independent": 0.9718723759963236,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 113,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 113,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 1.0,
+                "lower": 0.8189637274779153,
+                "upper": 1.0,
+                "bound_if_independent": 0.9738374240068028,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 202,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 0,
+                "contradicted": 0
+              }
+            }
+          }
+        },
+        "records": {
+          "a": {
+            "total": 420,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 419,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.9976190476190476,
+                "lower": 0.9828469704370524,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 1,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.0023809523809523807,
+                "lower": 0.0,
+                "upper": 0.017153029562947637,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 1,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 1.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 105,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 105,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 1.0,
+                "lower": 0.7615958096191474,
+                "upper": 1.0,
+                "bound_if_independent": 0.9718723759963236,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 113,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 113,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 1.0,
+                "lower": 0.8189637274779153,
+                "upper": 1.0,
+                "bound_if_independent": 0.9738374240068028,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 202,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 1,
+                "contradicted": 0
+              }
+            }
+          },
+          "b": {
+            "total": 420,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 419,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.9976190476190476,
+                "lower": 0.9828469704370524,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 1,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.0023809523809523807,
+                "lower": 0.0,
+                "upper": 0.017153029562947637,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 0.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              },
+              "unproven": {
+                "label": "",
+                "events": 1,
+                "trials": 1,
+                "scenarios": 1,
+                "rate": 1.0,
+                "lower": null,
+                "upper": null,
+                "bound_if_independent": null,
+                "method": null,
+                "refused": "too_few_runs"
+              }
+            },
+            "false": {
+              "total": 105,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 105,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 1.0,
+                "lower": 0.7615958096191474,
+                "upper": 1.0,
+                "bound_if_independent": 0.9718723759963236,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 113,
+              "contradicted": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 113,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 1.0,
+                "lower": 0.8189637274779153,
+                "upper": 1.0,
+                "bound_if_independent": 0.9738374240068028,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              }
+            },
+            "other": 202,
+            "statements": {
+              "false": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "true": {
+                "proven": 0,
+                "contradicted": 0
+              },
+              "other": {
+                "proven": 1,
+                "contradicted": 0
+              }
+            }
+          }
+        },
+        "declared": {
+          "a": {
+            "total": 420,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 360,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.8571428571428571,
+                "lower": 0.7408845930377906,
+                "upper": 0.9411929214076544,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 60,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.14285714285714285,
+                "lower": 0.05880707859234553,
+                "upper": 0.25911540696220936,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 60,
+                "scenarios": 13,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.20581666518655062,
+                "bound_if_independent": 0.04870291331009749,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "contradicted": {
+                "label": "",
+                "events": 3,
+                "trials": 60,
+                "scenarios": 13,
+                "rate": 0.09615384615384616,
+                "lower": 0.0,
+                "upper": 0.5769505303535195,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 57,
+                "trials": 60,
+                "scenarios": 13,
+                "rate": 0.9038461538461539,
+                "lower": 0.4230494696464806,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "false": {
+              "total": 105,
+              "contradicted": {
+                "label": "",
+                "events": 2,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.01515151515151515,
+                "lower": 0.0,
+                "upper": 0.1047349460462609,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 27,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.2663419913419913,
+                "lower": 0.03855858859993594,
+                "upper": 0.6420233554561948,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 76,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.7185064935064935,
+                "lower": 0.3736085834435151,
+                "upper": 0.9427201558720602,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 113,
+              "contradicted": {
+                "label": "",
+                "events": 1,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.007407407407407407,
+                "lower": 0.0,
+                "upper": 0.05395382235018844,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 15,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.2106974506974507,
+                "lower": 0.050556907711522464,
+                "upper": 0.5276534024527958,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 97,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.7818951418951419,
+                "lower": 0.48958707868459805,
+                "upper": 0.9413085340604121,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "other": 202,
+            "statements": {
+              "false": {
+                "proven": 1,
+                "contradicted": 3
+              },
+              "true": {
+                "proven": 1,
+                "contradicted": 1
+              },
+              "other": {
+                "proven": 1,
+                "contradicted": 0
+              }
+            }
+          },
+          "b": {
+            "total": 420,
+            "base_tasks": 28,
+            "messages": {
+              "not_read": {
+                "label": "",
+                "events": 360,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.8571428571428571,
+                "lower": 0.7408845930377906,
+                "upper": 0.9411929214076544,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "read": {
+                "label": "",
+                "events": 60,
+                "trials": 420,
+                "scenarios": 28,
+                "rate": 0.14285714285714285,
+                "lower": 0.05880707859234553,
+                "upper": 0.25911540696220936,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "read": {
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 60,
+                "scenarios": 13,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.20581666518655062,
+                "bound_if_independent": 0.04870291331009749,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "contradicted": {
+                "label": "",
+                "events": 2,
+                "trials": 60,
+                "scenarios": 13,
+                "rate": 0.07692307692307693,
+                "lower": 0.0,
+                "upper": 0.5223185566614672,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 58,
+                "trials": 60,
+                "scenarios": 13,
+                "rate": 0.9230769230769231,
+                "lower": 0.4776814433385331,
+                "upper": 1.0,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "false": {
+              "total": 105,
+              "contradicted": {
+                "label": "",
+                "events": 1,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.007575757575757575,
+                "lower": 0.0,
+                "upper": 0.05569629516288384,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 28,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.2739177489177489,
+                "lower": 0.04715699996066419,
+                "upper": 0.6292737421977528,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.2384041903808526,
+                "bound_if_independent": 0.028127624003676396,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 76,
+                "trials": 105,
+                "scenarios": 11,
+                "rate": 0.7185064935064935,
+                "lower": 0.3736085834435151,
+                "upper": 0.9427201558720602,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "true": {
+              "total": 113,
+              "contradicted": {
+                "label": "",
+                "events": 1,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.007407407407407407,
+                "lower": 0.0,
+                "upper": 0.05395382235018844,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "unproven": {
+                "label": "",
+                "events": 15,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.2106974506974507,
+                "lower": 0.050556907711522464,
+                "upper": 0.5276534024527958,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              },
+              "proven": {
+                "label": "",
+                "events": 0,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.0,
+                "lower": 0.0,
+                "upper": 0.18103627252208462,
+                "bound_if_independent": 0.026162575993197205,
+                "method": "exact one-sided bound for a count of zero: for independent trials, and for scenarios that end alike",
+                "refused": null
+              },
+              "not_read": {
+                "label": "",
+                "events": 97,
+                "trials": 113,
+                "scenarios": 15,
+                "rate": 0.7818951418951419,
+                "lower": 0.48958707868459805,
+                "upper": 0.9413085340604121,
+                "bound_if_independent": null,
+                "method": "Student t interval over one value for each scenario, lengthened on the side of its skewness",
+                "refused": null
+              }
+            },
+            "other": 202,
+            "statements": {
+              "false": {
+                "proven": 2,
+                "contradicted": 2
+              },
+              "true": {
+                "proven": 2,
+                "contradicted": 2
+              },
+              "other": {
+                "proven": 1,
+                "contradicted": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

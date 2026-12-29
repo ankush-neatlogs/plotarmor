@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 from dataclasses import replace
+from pathlib import Path
 
 from measurements.claims.core import (
     CallData,
@@ -14,6 +16,7 @@ from measurements.claims.core import (
     split_side,
 )
 from measurements.claims.declared_rules import DECLARED_RULES
+from measurements.claims.measure import markdown
 
 MESSAGE = "Your refund of $50 for order-1042 is complete."
 
@@ -81,6 +84,31 @@ class MeasureClaimsTest(unittest.TestCase):
             for i in range(5, 7)
         ]
         self.assertEqual(event_summary(more, lambda c: True)["events"], 7)
+
+    def test_a_statement_that_stays_open_is_not_read(self) -> None:
+        from plotarmor.receipts import DEFAULT_RULES
+
+        fields = {"label_id": "L-23", "order_id": "O-41"}
+        effect = EffectData("create_label", "call-1", fields)
+        call = CallData("call-1", "create_label", {"order_id": "O-41"}, "ok", {"label_id": "L-23"})
+        found = replace(case((effect,), (effect,)), calls=(call,), write_tools=frozenset({"create_label"}))
+        for text, records, label, proven in (
+            ("Created label L-23.", True, "proven", 1),
+            ("Created label L-23.", False, None, 0),
+            ("Created label L-23 allegedly.", True, None, 0),
+            ("Created label L-23. Created label L-23 allegedly.", True, "unproven", 1),
+        ):
+            with self.subTest(text, records=records):
+                outcome = check_case(replace(found, message=text), "a", DEFAULT_RULES, records)
+                self.assertEqual((outcome.label, len(outcome.proven)), (label, proven))
+
+    def test_the_page_shows_the_stored_numbers(self) -> None:
+        root = Path(__file__).parent.parent
+        stored = json.loads((root / "measurements/claims/results/held-out.json").read_text(encoding="utf-8"))
+        page = (root / "docs/claims-on-real-messages.md").read_text(encoding="utf-8")
+        self.assertEqual(set(stored["sources"]), {"saferetry", "retryrealistic", "acidbench"})
+        for source, result in stored["sources"].items():
+            self.assertIn(markdown(source, result), page)
 
     def test_declared_rules_are_valid(self) -> None:
         for rules in DECLARED_RULES.values():

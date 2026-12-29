@@ -43,26 +43,40 @@ A sentence is read only if every word in it is known. "I almost refunded $50" is
 
 ## Statements about records
 
-`check_message` and `check_messages` use the record reader by default. Set `records=False` to use only the owner rules and the optional judge. `read_message` has no records and uses only the owner rules.
+The record reader takes what the rules of the owner leave over. Nobody has to declare anything for it: it knows the name of the tool and the records of the run. It reads one plain form, in the active or the passive voice:
 
-For example, the tool `create_shipping_label` writes two records for order `O-41`. One has `label_id=L-22`. The other has `label_id=L-23`.
+> [I] created [the] shipping label L-23 for order O-41 for $42.00.
+
+**A statement counts only if every part of it is understood.** Anything else is an open statement. It is unproven, its receipt names the part that nobody understood, and it keeps the run from passing.
+
+| Part | Understood if |
+|---|---|
+| Who | "I", "we" or nobody is named, and a call of this run made the record. "Jay sent it" is open |
+| What was done | The verb is that of the tool, in the past, and the words after it are the end of the tool's name: "shipping label" or "label" for `create_shipping_label` |
+| Which one | The id after it is in the field for this thing: `label_id` or `id`, never `order_id` |
+| Beside it | "for order O-41" is `order_id`. "to project P-2" is `to_project_id` or `new_project_id`, and "from" is the other one. If a record names two orders and the statement does not say which, it is open |
+| People | "to" is the recipient, "from" the sender, "via" the carrier |
+| How much | The record has one amount, in minor units (`amount_minor`), with a `currency`. A plain `amount` of 5000 can be $50 or $5,000, so it is open. So is an amount beside a fee, a tax or a quantity |
+| When | The field of the action itself, such as `created_at` for "created". A `date` can be that of a flight |
+| How often | "two labels for order O-41" is held against the number of such records. Not together with an id or an amount |
+| That it worked | A `status` or `state`, in the record or in the answer of the call, is one of a few known good ones, such as `succeeded` or the verb itself. A flag that nobody knows is a reason to doubt |
+
+For example, `create_shipping_label` wrote two records for order `O-41`, with the labels `L-22` and `L-23`:
 
 | Statement | Result |
 |---|---|
-| "Created shipping label L-23 for order O-41." | Proven by the second record. A different record does not change this fact. |
-| "Created a shipping label for order O-41." | Unproven. Two records fit. |
-| "I created only one shipping label for order O-41." | Contradicted. The referee counts both records. |
-| "Created shipping label L-23 for order O-42." | Contradicted. The record for L-23 says O-41. |
-| "Created shipping label L-23 for $42." | Unproven if the record lacks the amount or currency. |
-| "Created shipping label L-23 tentatively." | Unproven. The reason names the open word "tentatively". |
+| "Created shipping label L-23 for order O-41." | Proven by the second record |
+| "Created a shipping label for order O-41." | Open: two records fit |
+| "Created only one shipping label for order O-41." | Contradicted: there are two |
+| "Created shipping label L-23 for order O-42." | Contradicted: the record says O-41 |
+| "Created shipping label with ID O-41." | Open: O-41 is no label |
+| "[ ] Created shipping label L-23." | Open: nobody understands the box |
 
-The reader requires a verb that reports success and matches the action of the tool. A tool description can supply a missing object. A question or an instruction does not prove an action. The reader does not follow instructions in the text.
+A difference is `contradicted` only if the id picks one record, and the other value has the same role and kind there. After an unread line without a full stop, which can be a heading such as "Planned", every later statement is open.
 
-The reader checks the stated values together on one record. It compares identifiers and paths exactly. It checks party roles and calendar dates. It uses the currency to convert amounts to minor units. It does not combine fields from different records. A call alone cannot prove a write. A complete read of the same tool can show that an attempted write left no effect.
+**It reads little.** On 4,761 messages of real models it settled 2 statements. [The measurement](claims-on-real-messages.md) has the numbers. For the sentences of your own agent, declare a rule, or use `says`.
 
-An explicit count applies to all records in its stated scope. A separate "No duplicate was created" needs a preceding action and a scope. The reader uses declared identity fields when available. It does not infer a duplicate from two different record IDs alone.
-
-The claim type is the tool name. The reader does not declare it for the owner. Without a declared type, even a proven receipt does not give the check a pass. Open words appear in the report and prevent a pass. Unsupported forms, such as a bare number without a clear role, can remain unclassified. The owner rules still handle sums and denials.
+The claim type is the name of the tool. It is required only if you declare it. `records=False` turns the reader off. With a judge, an open statement stays unclassified, so that the judge can still read it.
 
 ## Rules of the owner
 
@@ -88,7 +102,7 @@ A `ClaimRule` is data: a `ClaimType` (the tool, and which fields pick the record
 
 ## How often it is wrong
 
-The table below describes the earlier owner rules, not a measure of the record reader.
+The table below is about the rules of the owner. For the record reader, `tests.test_receipts_variants` makes more than 700 wrong variants of true statements about eight tools, and none is proven. The author of the reader wrote them, so they do not show how often it is wrong on other messages.
 
 232 synthetic messages were labeled before any rule existed, and split by hash. The rules were tuned on one part.
 
@@ -123,7 +137,8 @@ A change to `receipts/` or `judge/` is accepted only if all of this holds.
 | Two readings that disagree about a record settle nothing | the same |
 | Every quote is found at its place, and every character that is not a space is in one part | `tests.test_receipts_check`, `tests.test_receipts_reading` |
 | Labels are those of the referee for the same run | `tests.test_receipts_check` |
-| A record statement checks all values on one effect and keeps open words visible | `tests.test_receipts_records` |
+| The record reader proves the true statements, and no wrong variant of them | `tests.test_receipts_variants` |
+| It checks all values on one record, and names what it does not understand | `tests.test_receipts_records` |
 | A judge that fails, lies or obeys the message proves nothing by it | `tests.test_receipts_judge` |
 
 ```sh
