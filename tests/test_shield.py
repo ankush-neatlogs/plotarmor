@@ -720,7 +720,24 @@ class ReadBackTest(ShieldCase):
 
 
 class EndingTest(ShieldCase):
-    def test_every_way_to_end(self) -> None:
+    def test_an_answer_with_another_identity_is_uncertain(self) -> None:
+        self.world.behavior = lambda refund: refund | {"order_id": "order-2"}
+        self.world.call()
+        self.assertIs(self.world.slots()[0].state, ActionState.UNCERTAIN)
+        self.assertEqual(self.world.call("call-2"), self.world.ledger[0])
+        self.assertEqual(self.world.calls, 1)
+
+    def test_an_answer_with_a_normalized_identity_is_done(self) -> None:
+        self.world.behavior = lambda refund: refund | {"order_id": " order-1 "}
+        self.assertEqual(self.world.call()["refund_id"], "refund-1")
+        self.assertIs(self.world.slots()[0].state, ActionState.DONE)
+
+    def test_an_answer_without_an_identity_field_is_done(self) -> None:
+        self.world.behavior = lambda refund: {"refund_id": refund["refund_id"]}
+        self.world.call()
+        self.assertIs(self.world.slots()[0].state, ActionState.DONE)
+
+
         def raises(error: BaseException) -> Callable[[Any], None]:
             def behavior(_: Any) -> None:
                 raise error

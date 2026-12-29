@@ -337,7 +337,7 @@ class Shield:
         except BaseException as exc:
             self._end(job, slot, rules.after_error, exc)
             raise
-        self._end(job, slot, rules.after_answer, result)
+        self._end(job, slot, lambda tool, value: rules.after_answer(tool, value, job.action.identity), result)
         return result
 
     def _end(
