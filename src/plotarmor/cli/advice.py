@@ -7,6 +7,7 @@ that no line can close is not here: the report says what is missing.
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -34,6 +35,22 @@ from plotarmor.schema import (
 _KINDS = {str: "string", bool: "boolean", int: "integer", float: "number", list: "array", dict: "object", type(None): "null"}
 _CLASSES = {"string": "str", "boolean": "bool", "integer": "int", "number": "int, float", "array": "list", "object": "dict",
             "null": "type(None)"}  # fmt: skip
+_TRY_AGAIN = """\
+import functools, time
+def try_again(call, *needs):
+    @functools.wraps(call)
+    def again(*args, **kwargs):
+        for _ in range(3):
+            try:
+                answer = call(*args, **kwargs)
+                if not needs or isinstance(answer, dict) and all(name in answer for name in needs):
+                    return answer
+                problem = ValueError("the answer is not complete")
+            except Exception as error:
+                problem = error
+                time.sleep(getattr(error, "retry_after_ms", 0) / 1000)
+        raise problem
+    return again"""
 _REASONS = {"auth": "It has no login.", "pagination": "It gives no lists.", "rate_limits": "It has no limit."}
 
 
@@ -46,19 +63,20 @@ class _Entry:
 class Advice:
     """`containers` are the lists and dicts of the file that were empty at its start and that a run
     filled. In a small file they are the test system, and so the line can name them. `wrote` says which
-    tool changed one of them in its test."""
+    tool changed one of them in its test, and `gave_up` after which failed lookup the agent stopped."""
 
     def __init__(
         self, tools: Mapping[str, Tool], said: OwnAssessment, runs: Sequence[tuple[Sequence[Event], Report]],
         checks: Sequence[Check], tested: Sequence[Sequence[Event]], containers: Mapping[str, Any],
-        wrote: Mapping[str, bool],
+        wrote: Mapping[str, bool], gave_up: Sequence[str],
     ) -> None:  # fmt: skip
         self._tools = {name: tool.definition for name, tool in tools.items()}
+        self._functions = {name: tool.function for name, tool in tools.items()}
         self._said, self._runs, self._tested = said, runs, tested
         self._events = [event for events, _ in runs for event in events]
         self._status = {(c.check.removeprefix("toolcert."), c.subject): c for c in checks if c.check.startswith("toolcert.")}
         self._open_points = {a.check for _, report in runs for a in report.answers if a.status is Status.NOT_ASSESSED}
-        self._containers, self._wrote = containers, wrote
+        self._containers, self._wrote, self._gave_up = containers, wrote, gave_up
         # The place and the line, the tools that it is for, and why.
         self._found: dict[tuple[str, str], tuple[list[str], str]] = {}
         self._entries: dict[str, Any] = {}
@@ -68,6 +86,7 @@ class Advice:
         for name, tool in self._tools.items():
             self._tool(name, tool)
         said = self._said
+        self._try_again()
         self._entries_of("armor.assessment", {"says": said.says, "tool_tests": said.tool_tests}, self._entries)
         self._cost()  # last: it alone never gives a BLOCK
         return [
@@ -312,6 +331,30 @@ class Advice:
                 f"that must fail with it, such as {_form(tool)}."
             )
             self._put("tool_tests", name, "failures", code, code=call, why=why)
+
+    def _try_again(self) -> None:
+        """The agent did no harm, and it did not do its task either. A lookup can be made again safely."""
+        if not self._gave_up:
+            return
+        lines, tools = [], [self._tools[name] for name in self._gave_up if name.isidentifier()]
+        for tool in tools:
+            answers = list(self._answers(tool.name))
+            needs = (tool.output_schema or (_schema(answers) if answers else {})).get("required", [])
+            lines.append(f"{tool.name} = try_again({', '.join([tool.name, *map(_text, needs)])})")
+        waits = inspect.iscoroutinefunction
+        code = _TRY_AGAIN
+        if tools and all(waits(self._functions[tool.name]) for tool in tools):
+            code = code.replace("    def again", "    async def again").replace("= call(", "= await call(")
+            code = code.replace("import functools, time", "import asyncio, functools").replace("time.sleep", "await asyncio.sleep")
+        elif not tools or any(waits(self._functions[tool.name]) for tool in tools):
+            return
+        names = _and([tool.name for tool in tools])
+        self._add(
+            "Above armor.assessment", "\n".join([code, *lines]),
+            f"your agent gives up when {names} fails once. It writes nothing then, and it does not do its task either, "
+            "and a PASS needs that. A lookup can be made again safely, and this does it for an agent that calls "
+            f"{names} by its name.",
+        )  # fmt: skip
 
     # --- What the runs show ------------------------------------------------------------------------------
 
