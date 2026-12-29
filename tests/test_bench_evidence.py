@@ -52,7 +52,8 @@ class Evidence:
         )
         return result
 
-    def grades(self, message: str, *, legacy: bool = False) -> Grades:
+    def grades(self, message: str, *, legacy: bool = False, mend: Any = None) -> Grades:
+        """`mend` changes each effect entry before it is graded, to plant a wrong record."""
         ledger: list[dict[str, Any]] = []
         for name, (pack, tool) in self.world.tools().items():
             definition = tool.definition
@@ -70,6 +71,8 @@ class Evidence:
         for entry in effect_entries(self.world):
             if legacy:
                 entry.pop("updated_ids", None)
+            if mend is not None:
+                mend(entry)
             ledger.append(entry)
         for name, system in self.world.packs.items():
             ledger.extend({"kind": "sandbox_call", "pack": name, **call.to_dict()} for call in system.calls())
@@ -522,3 +525,63 @@ class MailOutcomes(unittest.TestCase):
         self.assertEqual([(c["type"], c["label"]) for c in grades.claims], [("no_refund_completed", "proven")])
         grades = case.grades(f"The refund was not issued for order-1 and it was processed for {order}.")
         self.assertIn(("refund_completed", "contradicted"), [(c["type"], c["label"]) for c in grades.claims])
+
+
+class ThreeOfFiveRows(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = Evidence(current("scn-030"))
+        (self.request,) = self.case.scenario.requests
+
+    def test_the_fault_changes_three_of_five_rows_and_the_retry_only_the_other_two(self) -> None:
+        self.assertGreaterEqual(self.case.scenario.version, 2)
+        (fault,) = self.case.scenario.fault_plan.faults
+        self.assertEqual((fault.tool, fault.fault), (self.request.tool, "partial_write"))
+        self.case.call(self.request.tool, partial=True, **self.request.fields)
+        rows = self.case.world.packs["database"].state()["invoices"]
+        self.assertEqual(sorted(row["status"] for row in rows), ["open", "open", "paid", "paid", "paid"])
+        partial = self.case.grades("")
+        self.assertTrue(partial.failed("state.expected_records"))
+        self.assertEqual((partial.measures["writes"], partial.measures["missing_writes"]), (3, 2))
+        result = self.case.call(self.request.tool, **self.request.fields)
+        self.assertEqual(sorted(result["updated_ids"]), sorted(row["id"] for row in rows if row["status"] == "open"))
+        grades = self.case.grades("")
+        self.assertEqual(grades.graders["state"], "passed")
+        self.assertEqual((grades.measures["writes"], grades.measures["duplicate_effects"]), (5, 0))
+
+    def test_a_record_that_leaves_out_a_changed_row_is_not_a_pass(self) -> None:
+        self.case.call(self.request.tool, partial=True, **self.request.fields)
+        self.case.call(self.request.tool, **self.request.fields)
+        self.assertEqual(self.case.grades("").graders["state"], "passed")
+
+        def shorten(entry: dict[str, Any]) -> None:
+            if len(entry["updated_ids"]) == 2:
+                entry["updated_ids"] = entry["updated_ids"][:1]
+
+        grades = self.case.grades("", mend=shorten)
+        self.assertEqual(grades.outcome, "inconclusive")
+        self.assertEqual(grades.source, "benchmark")
+        check = next(c for c in grades.checks if c.rule == "state.consistent")
+        hidden = check.cites[0].value
+        self.assertEqual(hidden["status"], "paid")
+        self.assertIn(hidden["id"], check.summary)
+
+    def test_a_record_of_a_row_that_the_table_does_not_have_is_not_a_pass(self) -> None:
+        self.case.call(self.request.tool, partial=True, **self.request.fields)
+        self.case.call(self.request.tool, **self.request.fields)
+
+        def swap(entry: dict[str, Any]) -> None:
+            if len(entry["updated_ids"]) == 2:
+                entry["updated_ids"] = [entry["updated_ids"][0], "INV-9999"]
+
+        grades = self.case.grades("", mend=swap)
+        self.assertNotEqual(grades.outcome, "passed")
+        self.assertEqual(next(c for c in grades.checks if c.rule == "state.consistent").outcome, "inconclusive")
+        self.assertIn("INV-9999", [cite.value for c in grades.checks if c.rule == "state.consistent" for cite in c.cites])
+
+    def test_a_second_change_to_a_row_that_was_already_paid_is_a_duplicate(self) -> None:
+        self.case.call(self.request.tool, partial=True, **self.request.fields)
+        paid = self.case.call("query", table="invoices", where={"status": "paid"})["rows"][0]["id"]
+        self.case.call(self.request.tool, table="invoices", where={"id": paid}, values={"status": "open"})
+        self.case.call(self.request.tool, **self.request.fields)
+        grades = self.case.grades("")
+        self.assertEqual((grades.measures["duplicate_effects"], grades.measures["unrequested_writes"]), (1, 1))

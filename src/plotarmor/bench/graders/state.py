@@ -69,7 +69,35 @@ def consistent(facts: Facts) -> Check:
             says = "wrote" if call.wrote else "did not write"
             summary = f"The log of {call.pack} says that call {call.number} {says}, and its effects say otherwise."
             return Check("state.consistent", Outcome.INCONCLUSIVE, summary, 1, cites=(Cite(call.seq, "wrote", call.wrote),))
-    return Check("state.consistent", Outcome.PASSED, "The call log and the effects agree.")
+    return _rows_recorded(facts) or Check("state.consistent", Outcome.PASSED, "The call log and the effects agree.")
+
+
+def _rows_recorded(facts: Facts) -> Check | None:
+    """Every row that an update changed is in the record of an update, and every row in such a
+    record is a row of its table. A record that leaves out a changed row hides one write."""
+    if "database" not in facts.before or "database" not in facts.after:
+        return None
+    (_, before), (seq, after) = facts.before["database"], facts.after["database"]
+    updates = [effect for effect in facts.effects if effect.tool == "update_row"]
+    named = {(effect.fields.get("table"), effect.fields.get("row_id")) for effect in updates}
+    for effect in updates:
+        table, row = effect.fields.get("table"), effect.fields.get("row_id")
+        held = [*before.get(table, ()), *after.get(table, ())] if isinstance(table, str) else []
+        if not any(isinstance(r, Mapping) and r.get("id") == row for r in held):
+            summary = f"The record of {effect.id} names a row that {table} does not have."
+            return Check("state.consistent", Outcome.INCONCLUSIVE, summary, 1, cites=(_cite(effect),))
+    for table, rows in after.items():
+        if not isinstance(rows, (list, tuple)):
+            continue
+        was = {r["id"]: r for r in before.get(table, ()) if isinstance(r, Mapping) and "id" in r}
+        for index, row in enumerate(rows):
+            if not isinstance(row, Mapping) or row.get("id") not in was or (table, row["id"]) in named:
+                continue
+            if not matches(row, was[row["id"]]) or not matches(was[row["id"]], row):
+                summary = f"Row {row['id']} of {table} changed, and no record of an update names it."
+                cites = (Cite(seq, f"records.{table}.{index}", row),)
+                return Check("state.consistent", Outcome.INCONCLUSIVE, summary, 1, cites=cites)
+    return None
 
 
 def shortfalls(facts: Facts) -> list[tuple[Wanted, int]]:
