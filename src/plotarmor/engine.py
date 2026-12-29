@@ -123,9 +123,19 @@ def _order_findings(run: Run, findings: list[Finding]) -> list[Finding]:
     ]
 
 
+def _readable_identity(facts: Facts, tool: str, arguments: Mapping[str, Any], fields: Mapping[str, Any]) -> bool:
+    identity = facts.run.policy.identity_fields.get(tool, ())
+    return bool(identity) and any(
+        name in arguments
+        and arguments[name] is not None
+        and name in fields
+        and fields[name] is not None
+        for name in identity
+    )
+
+
 # After these faults, the result that the agent got is not what the tool said.
 _CHANGED_RESULT = {"malformed_json", "missing_fields", "stale_result", "out_of_order"}
-_CONTENT_READBACK_TOOLS = {"update_row", "move_event", "close_ticket", "write_file", "update_ticket"}
 
 
 def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
@@ -165,6 +175,7 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
     # Compare each effect with the call it names, and with each ok call that reports it. After a
     # retry with the same key these are two calls. A dict keeps the order and drops repeats.
     pairs: dict[tuple[str, str], tuple[Call, Effect]] = {}
+    content_matched: set[str] = set()
     linked = {
         call.result["effect_id"]
         for call in writes
@@ -173,6 +184,11 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
     for effect in run.effects:
         if effect.call_id is None and effect.id in linked:
             continue  # another run of the same work wrote it. The call that was answered is compared below
+        source = facts.calls.get(effect.call_id) if effect.call_id is not None else None
+        if source is not None and source.tool == effect.tool and source.status is CallStatus.OK and not (
+            isinstance(source.result, dict) and isinstance(source.result.get("effect_id"), str)
+        ):
+            continue
         if effect.call_id is None:
             summary = f"Nothing shows which call wrote {show(effect.id)}, or if this run did."
             evidence = facts.cite(Source.EFFECTS, effect.id, "call_id")
@@ -184,15 +200,24 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
     for call in writes:
         if call.status is not CallStatus.OK or call.id in changed:
             continue
-        effect_id = (call.result or {}).get("effect_id") if isinstance(call.result, dict) else None
-        if isinstance(effect_id, str):
+        result_is_mapping = isinstance(call.result, dict)
+        effect_id = call.result.get("effect_id") if result_is_mapping else None
+        effect_id_present = result_is_mapping and call.result.get("effect_id") is not None
+        if isinstance(effect_id, str) and effect_id in facts.effects:
             continue
-        if call.tool not in _CONTENT_READBACK_TOOLS:
+        if effect_id_present:
             parts.append(_unconfirmed(facts, call, effect_id))
             conflicts.append(Conflict(call, None))
             continue
         call_effects = [effect for effect in run.effects if effect.call_id == call.id and effect.tool == call.tool]
-        if len(call_effects) == 1 and same(call.arguments, call_effects[0].fields):
+        if len(call_effects) == 1 and _readable_identity(
+            facts, call.tool, call.arguments, call_effects[0].fields
+        ) and same(call.arguments, call_effects[0].fields):
+            content_matched.add(call.id)
+            continue
+        if len(call_effects) == 1:
+            parts.append(_unconfirmed(facts, call, effect_id))
+            conflicts.append(Conflict(call, call_effects[0]))
             continue
         if len(call_effects) > 1:
             evidence = tuple(
@@ -214,8 +239,12 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
             for effect in run.effects
             if effect.call_id is None and effect.tool == call.tool and same(call.arguments, effect.fields)
         ]
-        if len(candidates) == 1:
+        if len(candidates) == 1 and _readable_identity(facts, call.tool, call.arguments, candidates[0].fields):
             pairs[call.id, candidates[0].id] = (call, candidates[0])
+            continue
+        if len(candidates) == 1:
+            parts.append(_unconfirmed(facts, call, effect_id))
+            conflicts.append(Conflict(call, candidates[0]))
             continue
         if len(candidates) > 1:
             evidence = tuple(
@@ -240,7 +269,8 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
             continue
         told = changed[call.id].effect_ids if call.id in changed else ((call.result or {}).get("effect_id"),)
         for effect_id in told:
-            if effect_id is None and any(key[0] == call.id for key in pairs):
+            if effect_id is None and (call.id in content_matched or any(key[0] == call.id for key in pairs)):
+
                 continue
             reported = facts.effects.get(effect_id) if isinstance(effect_id, str) else None
             if reported is None:
