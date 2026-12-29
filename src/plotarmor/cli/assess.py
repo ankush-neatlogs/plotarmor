@@ -21,9 +21,9 @@ from typing import Any
 from plotarmor import certificate, chaosbench, passport, receipts, stability
 from plotarmor.agents import run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.bench.sandbox_tools import sandbox_tests
 from plotarmor.cli.demo import ReferenceAgent, refund_scenario
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords, write_json
-from plotarmor.cli.sandbox_tools import sandbox_tests
 from plotarmor.cli.tasks import TASK_PRICES
 from plotarmor.contract import Status, Verdict, loads
 from plotarmor.economics import summarize

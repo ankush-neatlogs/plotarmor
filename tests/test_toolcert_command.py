@@ -13,8 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from plotarmor.bench.sandbox_tools import BROKEN, sandbox_tests
 from plotarmor.cli import main
-from plotarmor.cli.sandbox_tools import BROKEN, sandbox_tests
 from plotarmor.sandbox import PACKS
 from plotarmor.toolcert import ToolCertResult, certify
 from tests.toolcert_support import open_checks

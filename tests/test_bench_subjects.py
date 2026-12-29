@@ -16,9 +16,9 @@ from plotarmor.bench import bundle, replay
 from plotarmor.bench.graders import grade
 from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, ScriptedAgent
 from plotarmor.bench.runner import settle
+from plotarmor.bench.sandbox_tools import BROKEN, sandbox_tests
 from plotarmor.bench.trial import Done, run_one
 from plotarmor.cli.demo import ReferenceAgent, refund_scenario
-from plotarmor.cli.sandbox_tools import BROKEN, sandbox_tests
 from plotarmor.schema import AgentVersion, Subject
 
 
@@ -52,25 +52,39 @@ class Subjects(unittest.TestCase):
         )
         return path
 
-    def test_only_full_checks_the_final_message_against_the_stored_effect(self) -> None:
+    def test_all_subjects_give_the_agent_the_same_inputs(self) -> None:
         trials = []
         for subject in Subject:
             home = self.root / subject.value
             home.mkdir()
-            trial = run_trial(ReferenceAgent(), self.scenario, subject, home)
-            trials.append(trial)
-            if subject is not Subject.FULL:
-                self.assertIsNone(trial.receipts)
+            trials.append(run_trial(ReferenceAgent(), self.scenario, subject, home))
         same_inputs(trials)
-        full = trials[-1]
-        proof = full.receipts
+
+    def test_full_checks_the_final_message_against_the_stored_effect(self) -> None:
+        full = self.trial("full")
+        self.assertIsNone(full.crashed)
+        proof = full.plotarmor["receipts"]
         self.assertEqual(proof["check"]["status"], "met")
         (claim,) = proof["claims"]
         self.assertEqual(claim["label"], "proven")
-        self.assertEqual(claim["run_id"], full.run_id)
-        cited = [full.events[int(ref["record_id"]) - 1].body.kind for ref in claim["evidence"]]
+        self.assertEqual(claim["run_id"], full.plotarmor["run_id"])
+        self.assertEqual(claim["run_id"], full.events[0]["run_id"])
+        cited = [full.events[int(ref["record_id"]) - 1]["body"]["kind"] for ref in claim["evidence"]]
         self.assertIn("effects_read", cited)
         self.assertIn("message", cited)
+
+    def test_a_receipt_error_affects_only_full_after_readback(self) -> None:
+        with patch("plotarmor.receipts.check_message", side_effect=ValueError("private receipt error")):
+            guard = self.trial("guard")
+            full = self.trial("full")
+        self.assertIsNone(guard.crashed)
+        self.assertIsNone(guard.plotarmor["receipts"])
+        self.assertEqual(full.crashed, "record")
+        self.assertEqual(full.events[-1]["body"]["kind"], "effects_read")
+        self.assertIsNone(full.plotarmor["receipts"])
+        grades = grade(full.scenario, full.ledger).to_dict()
+        self.assertEqual((grades["outcome"], grades["source"]), ("not_assessed", "benchmark"))
+        self.assertNotIn("private receipt error", json.dumps([full.ledger, grades]))
 
     def test_no_final_message_is_not_a_pass(self) -> None:
         agent = InProcessAgent(AgentVersion("silent", "1"), lambda *_: Answer(None, failed="stopped"))
@@ -113,7 +127,7 @@ class Subjects(unittest.TestCase):
     def test_missing_and_failed_tool_tests_stop_before_the_agent_and_shield(self) -> None:
         raw = self.trial("raw")
         for subject, tests in (("guard", []), ("full", [sandbox_tests("payments")[0], *sandbox_tests(BROKEN)])):
-            with self.subTest(subject), patch("plotarmor.cli.sandbox_tools.sandbox_tests", return_value=tests):
+            with self.subTest(subject), patch("plotarmor.bench.sandbox_tools.sandbox_tests", return_value=tests):
                 done = self.trial(subject)
                 self.assert_refused(done)
                 self.assertEqual(raw.inputs, done.inputs)
@@ -161,10 +175,12 @@ class Subjects(unittest.TestCase):
             self.assertIn("receipts.claims[0].label", " ".join(replay.regrade(path)))
 
     def test_rerun_cannot_use_an_old_success_in_place_of_fresh_tests(self) -> None:
-        path = self.save(self.trial("guard"))
-        with patch("plotarmor.cli.sandbox_tools.sandbox_tests", return_value=[]):
-            self.assertEqual(replay.regrade(path), [])
-            self.assertIn("not_assessed", " ".join(replay.rerun(path)))
+        for subject in ("guard", "full"):
+            with self.subTest(subject):
+                path = self.save(self.trial(subject))
+                with patch("plotarmor.bench.sandbox_tools.sandbox_tests", return_value=[]):
+                    self.assertEqual(replay.regrade(path), [])
+                    self.assertIn("not_assessed", " ".join(replay.rerun(path)))
 
     def test_guard_replay_refuses_evidence_of_a_different_run(self) -> None:
         path = self.save(self.trial("guard"))

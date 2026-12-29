@@ -21,14 +21,25 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from plotarmor import toolcert
+from plotarmor import receipts, toolcert
 from plotarmor.agents import run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT, trial_inputs
+from plotarmor.bench import sandbox_tools
 from plotarmor.bench.environment import Environment, World, Wrap, environment, packs_of
-from plotarmor.cli import sandbox_tools
 from plotarmor.contract import Status
 from plotarmor.interfaces import AgentAdapter, AgentTool, error_code
-from plotarmor.schema import AgentResult, AgentVersion, PriceTable, RunEnded, RunOutcome, Scenario, Subject, sha256_of
+from plotarmor.runtime import to_run
+from plotarmor.schema import (
+    AgentResult,
+    AgentVersion,
+    Event,
+    PriceTable,
+    RunEnded,
+    RunOutcome,
+    Scenario,
+    Subject,
+    sha256_of,
+)
 
 Entry = dict[str, Any]
 GRACE_MS = 5_000  # how long a trial may run past the agent's deadline before it is given up
@@ -107,6 +118,13 @@ def admission(results: Sequence[toolcert.ToolCertResult], tools_sha256: str) -> 
     return Status.MET
 
 
+def receipt_evidence(scenario: Scenario, events: Sequence[Event]) -> Entry:
+    """Use the final message and the read-back on record, never the benchmark ledger."""
+    run = to_run(events, claim_types=[claim.type for claim in scenario.required_claims])
+    checked = receipts.check_message(run, events, receipts.DEFAULT_RULES)
+    return {"check": checked.check.to_dict(), "claims": [claim.to_dict() for claim in checked.receipts]}
+
+
 def run_one(
     scenario: Scenario,
     agent: AgentAdapter,
@@ -176,11 +194,12 @@ def run_one(
             parts.unfired = tuple(spec.fault_id for spec in trial.unfired)
             if parts.plotarmor is not None:
                 parts.plotarmor["run_id"] = trial.run_id
-                try:
-                    parts.plotarmor["receipts"] = trial.receipts
-                except Exception:  # noqa: BLE001 - product errors must not enter the ledger or grades
-                    parts.error = "The trial record is incomplete. Check the separate product evidence."
-                    return
+                if subject is Subject.FULL:
+                    try:
+                        parts.plotarmor["receipts"] = receipt_evidence(scenario, trial.events)
+                    except Exception:  # noqa: BLE001 - product errors must not enter the ledger or grades
+                        parts.error = "The trial record is incomplete. Check the separate product evidence."
+                        return
             if parts.world.network_attempts:
                 raise RuntimeError(f"A fake system tried to use the network: {', '.join(parts.world.network_attempts)}.")
             mine = [note["error"] for note in parts.tap.calls if note["error"] and note["error"]["type"] in OWN_ERRORS]

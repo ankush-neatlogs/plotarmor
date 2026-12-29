@@ -17,12 +17,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from plotarmor.agents.trial import receipt_evidence
 from plotarmor.bench import bundle, habits
 from plotarmor.bench.graders import grade
 from plotarmor.bench.live import RECORDING, replayed_agent
 from plotarmor.bench.runner import settle
-from plotarmor.bench.trial import admission, run_one
+from plotarmor.bench.trial import admission, receipt_evidence, run_one
 from plotarmor.contract import Status
 from plotarmor.interfaces import AgentAdapter
 from plotarmor.schema import EffectsRead, Event, Mode, PriceTable, RunEnded, RunStarted, Subject, sha256_of
@@ -86,8 +85,7 @@ def _product(stored: bundle.Bundle) -> list[str]:
                 return ["the trial events have gaps or belong to another run"]
             if start.context.agent.to_dict() != stored.manifest["agent"]:
                 return ["the trial events belong to a different agent"]
-        types = [claim.type for claim in stored.scenario.required_claims]
-        expected = receipt_evidence(types, events) if subject == Subject.FULL and events else None
+        expected = receipt_evidence(stored.scenario, events) if subject == Subject.FULL and events else None
         return _differences(proof["receipts"], expected, "receipts")
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
         return [f"cannot verify the product evidence: {error}"]
