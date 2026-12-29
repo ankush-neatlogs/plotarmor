@@ -47,6 +47,8 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
 
 - Here the ledger is not tied to the `--out` file. Whoever goes on with the same file and an empty ledger starts a new cap, so name every ledger of a run in its report.
 
+`--compare RAW GUARD` compares two finished files if they are exactly a plan of [`plans.json`](../measurements/plans.json). [second-shield-runs.md](second-shield-runs.md) has the commands for the next runs. Both sides write a small file beside their records, such as `raw.run.json`, that names the PlotArmor that started them.
+
 **For every run with PlotArmor:**
 
 - The runner stops if the checkout is another commit, was changed or holds any other file, also one that git ignores. Only `__pycache__/*.pyc` and `.pytest_cache/` may be there, and those compiled files are never read, also not by a process that the benchmark starts. `--out` must be outside the checkout.

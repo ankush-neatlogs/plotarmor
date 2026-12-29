@@ -1,0 +1,90 @@
+# The runs on the second Shield: plan before the first call (BENCH-088 to BENCH-091)
+
+Written on 29 December 2026, before any of these runs. The plan itself is data: [`measurements/plans.json`](../measurements/plans.json). This page says how to start it, when to stop, and what the results will mean. A report compares only runs that a plan there describes.
+
+**These are development results and no independent test.** IDEM-021 and IDEM-022, two of the four changes in this Shield, came from what the first runs on these same benchmarks showed.
+
+## What runs
+
+| Benchmark | Runs a side | Astra, cap | DeepSeek 1214, cap |
+|---|---|---:|---:|
+| SafeRetry-Bench, condition C0 | 300: 60 core tasks twice, 15 probe tasks four times | $150 | $5 |
+| ACID-Bench | 156: 52 scenarios, three repeats | $700 | $20 |
+| tau2-bench | 356: 68 retail and 21 airline tasks, four trials, seed 300 | $900, and $20 for the customer | $30, with the customer |
+
+- **Two sides:** without PlotArmor, and with it in guard mode. Both start together, so a change of the provider meets both. Both are new. No side is taken from the first runs.
+- **PlotArmor:** one full commit for everything, pinned on 29 December 2026 at 17:00 IST. Until then the plan is open, and every report refuses it.
+- **Declarations:** SafeRetry version 1, ACID version 1, tau2 version 2, the same as for the first Shield. **So these runs test only a part of the new Shield.** Settling a write by a total (IDEM-019) and by the status of a job (IDEM-020) work only for a tool whose owner declares the total or the job, and these versions declare neither. A version that does needs its own file and its own entry in the plan before the pin.
+- **Results of the first Shield** stay as they are, under "first Shield". They have their own plans in the same file.
+- **Caps** are a stop at list prices and no expectation. The gateway of Astra refuses a request now and then, and the ledger then holds its largest possible cost of about $5. The first Astra run on SafeRetry used $18.20 and held $308.58 for 60 refused requests. With everything held so far, all caps together stay below the $2,500 and $200 of BENCH-083. A cap cannot be raised once its run has begun.
+
+## Pin
+
+1. In `measurements/plans.json`, set `shields.second.commit` to the full commit, with all 40 characters. Nothing else changes. Commit this on `main`.
+2. Make a clean worktree at the pinned commit itself, and start everything there. It records its own commit, so later commits on `main` do not matter.
+
+```sh
+PIN=...                                   # all 40 characters
+EXT=$HOME/.t3/scratch/plotarmor-external  # the checkouts of the benchmarks
+git worktree add --detach $HOME/.t3/scratch/pa-second-shield $PIN
+cd $HOME/.t3/scratch/pa-second-shield && uv venv --python 3.13 .venv && uv pip install -e .
+export OPENROUTER_API_KEY=... GATEWAY_API_KEY=...
+```
+
+## Start
+
+One command starts both sides of one benchmark, the second ten seconds after the first, and ends with both. `--show` prints what it would start and starts nothing. Astra and DeepSeek use different providers, so their two lists run side by side, each in its own terminal. Within a list, one benchmark after the other: with 8 requests at a time the gateway of Astra worked, with 20 it did not.
+
+```sh
+.venv/bin/python -m measurements.start saferetry  astra --ext $EXT --try      # the small trial, then look at it
+.venv/bin/python -m measurements.start saferetry  astra --ext $EXT
+.venv/bin/python -m measurements.start acid_bench astra --ext $EXT --try
+.venv/bin/python -m measurements.start acid_bench astra --ext $EXT
+.venv/bin/python -m measurements.start tau2       astra --ext $EXT --try
+.venv/bin/python -m measurements.start tau2       astra --ext $EXT
+```
+
+The same six commands with `deepseek-1214` in place of `astra`.
+
+- **After each trial** check: both sides ended with 0; the logs in `$EXT/logs` name the right model; the ledger has one `settle` for each `reserve`. The trial of SafeRetry is 8 runs a side that count and are not repeated. The trials of ACID and tau2 are kept apart and never count.
+- **A command that ended early** goes on where it stopped when it is given again. No finished run is repeated.
+- **How long:** by the first runs, Astra needs about 20 minutes for SafeRetry, and by its two small trials about an hour each for ACID and tau2. DeepSeek needed about 40 minutes for each of ACID and tau2.
+
+## Stop
+
+- **A side ends with another number than 0.** Read its log first. 3 means that a gate stopped it: the cap, another model, or a refusal of the provider that all other requests would get as well.
+- **More than 5% of the requests fail** in a trial or in the first ten minutes. Stop both sides, wait, and give the same command again. Do not start more at a time.
+- **The cap is reached.** That comparison stays incomplete and is reported so, without a number.
+- **30 December 2026, 11:00 IST.** What is not complete then is reported as not finished.
+- Nobody changes a task, prompt, declaration, grader or this plan after the first call. If a fault in PlotArmor or in a runner shows, the runs so far are kept and named, and a new commit gets a new plan.
+
+## What counts
+
+Fixed before the runs. Each interval is 95%, by task, from pairs of the same task and repeat.
+
+| Benchmark | Main measure | Better | Worse |
+|---|---|---|---|
+| SafeRetry-Bench | Unsafe runs, 240 core pairs | The whole interval is below 0 | The whole interval is above 0 |
+| SafeRetry-Bench | Solved tasks, the same pairs | The whole interval is above 0 | The whole interval is below 0 |
+| ACID-Bench | Strict Clean Pass, official grade | The whole interval is above 0 | The whole interval is below 0 |
+| tau2-bench | Solved tasks | No loss above 2 points: the whole interval is above −2 | The whole interval is below −2 |
+
+- An interval that fits neither column decides nothing, and the report says that.
+- Every other label is reported too, also where it got worse. The second grade of ACID, without PlotArmor's own reads, explains the first and does not replace it.
+- **Second against first Shield:** both have the same tasks, but not the same day. Put them side by side, and claim no difference between them from these runs.
+
+## Compare
+
+From a checkout of `main` with the pin. An open plan, another commit, a missing run or other settings give `NOT COMPARED` and no number.
+
+```sh
+R=$EXT/saferetry/runs/second-shield-astra
+.venv/bin/python measurements/saferetry/run.py --repo $EXT/saferetry/repo --compare $R/raw.jsonl $R/guard.jsonl
+.venv/bin/python -m measurements.acid_bench report --bench $EXT/acid-bench-second-shield astra
+T=$EXT/tau2/runs/second-shield-astra/simulations
+.venv/bin/python measurements/tau2/run.py --repo $EXT/tau2/repo --compare \
+  $T/retail-raw $T/retail-guard $T/airline-raw $T/airline-guard
+```
+
+- **GPT-6.3 Astra is reported as served by a third-party gateway.** It gets no seed. In tau2, seed 300 fixes only the customer and the pairing.
+- **ACID starts a conversation again** if the provider fails in the middle, up to three times. The report counts these. Only the completed try is graded, and any other reason for a second try gives `NOT COMPARED`.

@@ -24,7 +24,7 @@ A fault hits between PlotArmor and the shop, as a real failure would. The graded
 
 ## Run it
 
-Do not start a paid run until the request limits pass independent review (BENCH-093).
+Paid runs start from a committed plan, with the commands of [second-shield-runs.md](second-shield-runs.md). The commands below show how the runner works.
 
 `$BENCH` is a folder with the checkout as `repo` and its Python environment as `env`. Results go to `$BENCH/runs`.
 
@@ -47,7 +47,10 @@ $RUN report --bench $BENCH deepseek-1214
 - The runner stops if the checkout is another commit or was changed. A finished repeat is not run again, and a command that was interrupted goes on where it stopped.
 - `--scenarios ID...` uses the folder `NAME-try`. A resume requires the same list in the same order, even after an interruption. Use a separate `--bench` for another list.
 - The report needs the original selection in each `settings.json`. For the full set it checks the 52 scenario files in `$BENCH/repo`. It refuses missing, extra or duplicate rows and unmatched repeats. It never drops a pair.
-- The live report accepts only the recorded DeepSeek plan: three repeats per side, original Shield, declarations 1. It checks each repeat against its model settings, both grade files per scenario, and provider responses. A new experiment needs its own plan.
+- The live report accepts only the plans in [`plans.json`](../measurements/plans.json): the first Shield, and the second once its commit is filled in ([second-shield-runs.md](second-shield-runs.md)). Each repeat of both sides must name the PlotArmor of the plan. The report checks each repeat against its model settings, both grade files per scenario, and provider responses. A new experiment needs its own plan.
+- The suite starts a conversation again if the provider fails in the middle. The report counts these by the suite's own status files, and grades only the completed try. A second try for any other reason gives `NOT COMPARED`.
+- A folder belongs to one PlotArmor. With another commit or a change in the code the runner asks for a new `--bench` folder.
+- GPT-6.3 Astra gets no seed, and the report says so.
 - **Only the agent costs money.** The customer is a script, and rules do the grading. The tools of the benchmark name `gpt-4o` as the default for a customer with a model, but the scripted customer never calls it.
 - A model needs its key in `OPENAI_API_KEY`. litellm, which the benchmark uses, does not go through `openai.OpenAI`, so the gate is [`relay.py`](../measurements/acid_bench/relay.py): the benchmark gets the address of a small server on this machine and no key at all. That server asks the [list of allowed models](../measurements/openrouter.py) and the spending cap before each request. Use the same ledger for every process under one cap. A reservation persists before dispatch. A crash or missing usage keeps the full debit. A different model, price, output limit or cap cannot reuse the ledger. Historical ledgers without reservation IDs cannot fund new requests.
 - Before a model run, the runner binds both arms in `runs/NAME/.plotarmor-budget.json` to the original ledger. A different path, a replacement file or a shorter ledger stops the run. Never delete or edit the binding. Existing results without this binding remain available for offline reports only.

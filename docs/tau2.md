@@ -19,7 +19,7 @@ $PY $RUN --repo $BENCH --replay expected            # no model: the actions that
 $PY $RUN --repo $BENCH --replay published --declarations 2 --findings findings.json
 ```
 
-**Do not start a paid run until the request limits pass independent review (BENCH-093).** Only the coordinator starts a run with a model. The example uses the gate:
+Only the coordinator starts a run with a model, from a committed plan and with the commands of [second-shield-runs.md](second-shield-runs.md). The example shows how the gate works:
 
 ```sh
 M=openrouter/deepseek/deepseek-v4.1-flash-1214
@@ -31,8 +31,9 @@ OPENROUTER_API_KEY=... $PY $PA/measurements/tau2/gate.py --ledgers $RUNS/ledgers
 - With guard: add `--guard --declarations 2` before `run`, and take another name for `--save-to`. The runner refuses to put runs with and without PlotArmor into one folder. Keep the same `--ledgers` directory for both sides. A separate ledger does not share the cap. A crash leaves the full reservation in place. Historical ledgers without reservation IDs cannot fund new requests.
 - The gate binds `$RUNS/simulations/.plotarmor-budget.json` to the complete set of ledger files before it starts a child. Keep `--out`, `--ledgers` and every budget unchanged across domains and trials. Use one name, not a path, for `--save-to`. Results without a binding are for offline comparisons only.
 - `--chosen` runs the committed tasks of the domain, `--chosen 0.66` that share from the front of each list. Everything after `run` is an option of `tau2 run`.
-- `$PY $RUN --repo $BENCH --compare RAW_FOLDER GUARD_FOLDER ...` compares success and reports guard actions and added time. The folders are in `$RUNS/simulations/`. Give one pair per domain. The command checks the recorded DeepSeek plan: retail and airline, four trials per task, seed 300. Both roles use DeepSeek 1214. A different experiment needs its own plan before the run.
+- `$PY $RUN --repo $BENCH --compare RAW_FOLDER GUARD_FOLDER ...` compares success and reports guard actions and added time. The folders are in `$RUNS/simulations/`. Give one pair per domain. The command takes the plan of this agent and this PlotArmor from [`plans.json`](../measurements/plans.json), for the first Shield and for the second once its commit is filled in ([second-shield-runs.md](second-shield-runs.md)): retail and airline, four trials per task, seed 300, DeepSeek 1214 as the customer, and the settings of both models. A different experiment needs its own plan before the run.
 - The report checks the tasks, trial seeds and served model IDs against that plan. It rejects duplicate provider response IDs. It requires matching settings and seeds. Each conversation needs a database reward. Each guarded conversation needs one record with the same write calls. If evidence is missing or conflicts, the command prints `NOT COMPARED` and exits with status 1. Check the folders before you retry.
+- Both sides write `plotarmor-run.json` into their folder when they start: the full commit of PlotArmor and the trees of the Shield and the runtime. A run goes on only with the same PlotArmor. The report needs this file on both sides, except for the first Shield, whose runs did not have it.
 - For GPT-6.3 Astra: `--cap astra=150 --responses-url http://127.0.0.1:18765/v1`, `OPENAI_API_KEY`, `--agent-llm openai/gpt-6.3-astra --agent-llm-args '{}'`. The Responses API takes no temperature, and the benchmark sends 0.0 unless it is told otherwise. It takes no seed either, so the gate leaves the seed out for this model; the customer still gets it.
 
 ## The tasks, and what they can show
