@@ -376,8 +376,7 @@ def _commit() -> str:
 
 
 def _committed_plan() -> bytes:
-    relative = PLAN.relative_to(ROOT).as_posix()
-    return subprocess.run(["git", "-C", str(ROOT), "show", f"HEAD:{relative}"], capture_output=True).stdout
+    return subprocess.run(["git", "-C", str(ROOT), "show", "HEAD:measurements/full_product/plan.json"], capture_output=True).stdout
 
 
 if __name__ == "__main__":

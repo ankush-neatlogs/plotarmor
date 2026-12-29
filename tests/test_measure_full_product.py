@@ -196,6 +196,34 @@ class StartingARun(Case):
         self.assertNotIn("synthetic-key-for-a-test", errors)
         self.assertFalse((self.root / "run").exists() or (self.root / "ledger.jsonl").exists() or self.providers)
 
+    def test_a_paid_run_goes_the_same_way_and_its_key_is_in_no_file(self) -> None:
+        # The gateway is a scripted provider of this test, on a port of this machine. Nothing is paid.
+        gateway = ScriptedProvider([entry.scenario for entry in Registry(self.scenarios).suite("small")], BY_NAME["looks-first"])
+        self.addCleanup(gateway.close)
+        key = "synthetic-key-0123456789"
+        with (
+            patch.object(command, "_commit", return_value="abc"),
+            patch.object(command, "PLAN", self.plan()),
+            patch.object(command, "SCENARIOS", self.scenarios),
+            patch.dict(os.environ, {"OPENAI_API_KEY": key}),
+        ):
+            code, text, errors = self.real("astra", "--base-url", gateway.url)
+            self.assertEqual(os.environ["OPENAI_API_KEY"], key)
+        self.assertEqual((code, errors), (0, ""))
+        found = command.summarize(self.root / "run")
+        self.assertEqual((found["rehearsal"], found["numbers_from"], found["commit"], found["stopped"]), (None, "model", "abc", None))
+        self.assertIn("astra: a REAL model.", text)
+        self.assertFalse(self.providers)  # no provider of the command itself
+        asked = found["requests"]
+        self.assertEqual((asked["in_the_ledger"], asked["answered_in_the_trials_that_ended"]), (gateway.requests,) * 2)
+        self.assertGreater(gateway.requests, 8)
+        ledger = (self.root / "ledger.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(ledger), 2 * gateway.requests)  # set aside, and settled
+        self.assertFalse((self.root / "run" / "rehearsal-ledger.jsonl").exists())
+        for file in [self.root / "ledger.jsonl", *(path for path in (self.root / "run").rglob("*") if path.is_file())]:
+            self.assertNotIn(key.encode(), file.read_bytes(), file)
+        self.assertNotIn(key, text)
+
     def test_a_model_that_is_not_on_the_openrouter_list_does_not_start(self) -> None:
         models = command._models()
         models["deepseek-1214"] = {**models["deepseek-1214"], "model": "deepseek/another-model"}
