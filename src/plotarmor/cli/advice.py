@@ -253,7 +253,7 @@ class Advice:
             self._put("tool_tests", name, "examples", code=f"[{call}]", why=why)
         if tool.side_effect is SideEffectKind.UNKNOWN:
             points = self._points_for(name, "side_effect", "needs_side_effect")
-            only_reads = bool(points and points[0].code and 'side_effect="read"' in points[0].code) or (
+            only_reads = bool(points and points[0].code == "read") or (
                 bool(self._containers) and not self._wrote.get(name, True)
             )
             line, other = ("read", 'write "write" if it can write') if only_reads else ("write", 'write "read" if it only reads')

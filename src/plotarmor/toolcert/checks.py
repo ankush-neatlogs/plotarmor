@@ -122,30 +122,9 @@ def _parts(facts: Facts, name: str, decide: Callable[[Facts], Iterable[Part]]) -
 
 
 def _point(check: str, tool: str, part: Part) -> OpenPoint | None:
-    point_id, setting, code = part.point_id, part.setting, part.code
-    if point_id is None:
-        missing = part.missing if isinstance(part.missing, str) else ""
-        match = re.match(r"`([A-Za-z_]\w*)=([^`]*)`", missing)
-        if match is not None:
-            setting, code = match.groups()
-            point_id = {
-                "state": "needs_state",
-                "output_schema": "needs_output_schema",
-                "examples": "needs_example",
-                "not_applicable": "needs_not_applicable",
-                "read_back": "needs_read_back",
-                "failures": "needs_failure_example",
-                "timeout_ms": "needs_timeout",
-            }.get(setting, f"needs_{setting}")
-        elif "second item in `examples`" in missing or missing.startswith("another example"):
-            point_id, setting = "needs_second_example", "examples"
-        elif missing.startswith(("an example", "a call that works")):
-            point_id, setting = "needs_example", "examples"
-        elif missing.startswith(("a complete ToolCert record", "a complete test")):
-            point_id = "not_examined"
-    if point_id is None:
-        point_id = f"needs_{check}"
-    return OpenPoint(check, tool, point_id, setting, code)
+    if part.point_id is None:
+        return None
+    return OpenPoint(check, tool, part.point_id, part.setting, part.code)
 
 
 def _undeclared_errors(facts: Facts) -> tuple[str, ...]:
@@ -188,12 +167,12 @@ _USES = {
 
 def _left_out(facts: Facts, name: str) -> Iterator[Part]:
     if facts.stopped is not None:
-        yield Part(OPEN, "The test did not finish.", facts.cite(facts.stopped), "a complete test")
+        yield Part(OPEN, "The test did not finish.", facts.cite(facts.stopped), "a complete test", point_id="not_examined")
     for event, note in facts.left_out:
         if set(note["left_out"]) & set(_USES.get(name, ())):
             what = note.get("about") or "A part of the test"
             text = f"{upper(what)} was left out: {note['why']}."
-            yield Part(OPEN, text, facts.cite(event), f"{what}, which was left out")
+            yield Part(OPEN, text, facts.cite(event), f"{what}, which was left out", point_id="not_examined")
 
 
 def _schema(facts: Facts) -> Iterator[Part]:
@@ -201,7 +180,10 @@ def _schema(facts: Facts) -> Iterator[Part]:
     unknown = unsupported(tool.input_schema)
     if unknown:
         text = f"ToolCert cannot decide {', '.join(unknown)} in the input schema."
-        yield Part(OPEN, text, facts.defined("input_schema"), f"an input schema without {', '.join(unknown)}")
+        yield Part(
+            OPEN, text, facts.defined("input_schema"), f"an input schema without {', '.join(unknown)}",
+            point_id="needs_input_schema", setting="input_schema",
+        )
     first = facts.one(Probe.FIRST)
     if first is not None and not first.calls[0].ok:
         yield _example_fails(facts, first.calls[0])
@@ -215,7 +197,7 @@ def _schema(facts: Facts) -> Iterator[Part]:
     invalid = facts.of(Probe.INVALID)
     if not invalid:
         text = "The input schema allows everything, so there is no wrong call to try."
-        yield Part(OPEN, text, facts.defined("input_schema"), "an input schema that says what the tool takes")
+        yield Part(OPEN, text, facts.defined("input_schema"), "an input schema that says what the tool takes", point_id="needs_input_schema", setting="input_schema")
     if facts.opening.get("from_hints"):
         yield from _hints_only(facts, invalid)
     for step in invalid:
@@ -267,8 +249,7 @@ def _allowed(facts: Facts) -> Iterator[Part]:
                 names = " and ".join(never)
                 text = f"The schema says that {names} may be left out, but without it the call failed with {call.code}."
                 line = f'"required" with {names} in input_schema, or an example that works without {names}'
-                yield Part(OPEN, text, evidence, line)
-
+                yield Part(OPEN, text, evidence, line, point_id="needs_input_schema", setting="input_schema")
 
 def _same_refusal(call: Call, wrong: Call) -> bool:
     """The same code and the same sentence, apart from the numbers in it."""
@@ -328,7 +309,7 @@ def _wrong_input(facts: Facts, step: Step) -> Part:
                     return Part(MET, "", evidence)
                 text = f"{tool.name} accepted {step.about}, and the same key again had a second effect."
                 return Part(NOT_MET, text, evidence)
-        return Part(OPEN, f"Nobody could check the repeat of {step.about}.", evidence, "the effect of that repeat")
+        return Part(OPEN, f"Nobody could check the repeat of {step.about}.", evidence, "the effect of that repeat", point_id="needs_effect", setting="state")
     what = f"{tool.name} accepted {step.about}{', and it had an effect' if step.wrote else ''}."
     rule = tool.input_schema.get("properties", {}).get(name, {})
     line = check_line(tool, step, rule)
@@ -347,7 +328,10 @@ def _example_fails(facts: Facts, call: Call) -> Part:
     if facts.opening["example_given"]:
         return Part(NOT_MET, f"The example call should work, but it {how}.", facts.call(call))
     text = f"No example was given, and the call that ToolCert made up {how}."
-    return Part(OPEN, text, facts.call(call), "`examples=[{...}]`: the arguments of a call that works")
+    return Part(
+        OPEN, text, facts.call(call), "`examples=[{...}]`: the arguments of a call that works",
+        point_id="needs_example", setting="examples",
+    )
 
 
 def _refusal(facts: Facts, step: Step, call: Call, accepted: str) -> Part:
@@ -360,10 +344,10 @@ def _refusal(facts: Facts, step: Step, call: Call, accepted: str) -> Part:
         return Part(NOT_MET, f"{facts.tool.name} refused {step.about}, but wrote all the same.", evidence)
     if step.probe in (Probe.AUTH, Probe.RATE_LIMITED) and not step.seen.get("ran"):
         text = f"Python rejected the arguments for {step.about} before the hook ran."
-        return Part(OPEN, text, evidence + facts.cite(step.seen_note), "a hook with the tool's arguments")
+        return Part(OPEN, text, evidence + facts.cite(step.seen_note), "a hook with the tool's arguments", point_id="needs_hook", setting="hook")
     if call.status is not ResultStatus.ERROR:
         text = f"{facts.tool.name} gave no answer to {step.about}, so nobody knows if it was refused."
-        return Part(OPEN, text, evidence, f"an answer to {step.about}")
+        return Part(OPEN, text, evidence, f"an answer to {step.about}", point_id="needs_answer", setting="answer")
     if step.wrote is None and facts.tool.writes:
         text = f"{facts.tool.name} refused {step.about}, but nobody can see whether it wrote something."
         return Part(OPEN, text, evidence, _STATE, point_id="needs_state", setting="state", code=_STATE.removeprefix("`").partition("`")[0])
@@ -381,20 +365,29 @@ _STATE = "`state=lambda: {\"records\": my_records}`: all records of the test sys
 def _output(facts: Facts) -> Iterator[Part]:
     gaps = facts.answer_gaps()
     if gaps:
-        yield Part(OPEN, "ToolCert cannot assess answers with missing fields: " + "; ".join(gaps), (), "a complete stored answer")
+        yield Part(
+            OPEN, "ToolCert cannot assess answers with missing fields: " + "; ".join(gaps), (),
+            "a complete stored answer", point_id="needs_output_answer", setting="output",
+        )
     schema = facts.tool.output_schema
     if schema is None:
         text = f"{facts.tool.name} does not say what it returns."
-        yield Part(OPEN, text, facts.defined("output_schema"), f"`output_schema={seen_schema(facts)}`")
+        yield Part(
+            OPEN, text, facts.defined("output_schema"), f"`output_schema={seen_schema(facts)}`",
+            point_id="needs_output_schema", setting="output_schema", code=seen_schema(facts),
+        )
         yield from _echo(facts)
         return
     unknown = unsupported(schema)
     if unknown:
         text = f"ToolCert cannot decide {', '.join(unknown)} in the output schema."
-        yield Part(OPEN, text, facts.defined("output_schema"), f"an output schema without {', '.join(unknown)}")
+        yield Part(
+            OPEN, text, facts.defined("output_schema"), f"an output schema without {', '.join(unknown)}",
+            point_id="needs_output_schema", setting="output_schema",
+        )
     good = [(step, call) for step in facts.steps if is_valid(step) for call in step.calls if call.ok]
     if not good:
-        yield Part(OPEN, "No call worked.", (), "a call that works")
+        yield Part(OPEN, "No call worked.", (), "a call that works", point_id="needs_example", setting="examples")
     for step, call in good:
         if call.problems:
             text = f"An answer breaks the output schema: {'; '.join(call.problems)}."
@@ -460,10 +453,13 @@ def _errors(facts: Facts) -> Iterator[Part]:
         text = f"Nothing shows that {names} really {'has' if len(open_codes) == 1 else 'have'} no effect."
         lines = ", ".join(f'"{code}": {{...}}' for code in open_codes)
         where = facts.defined("errors")
-        yield Part(OPEN, text, where, f"`failures={{{lines}}}`: the arguments of a call that ends with each")
+        yield Part(
+            OPEN, text, where, f"`failures={{{lines}}}`: the arguments of a call that ends with each",
+            point_id="needs_failure_example", setting="failures", code=lines,
+        )
     elif not some:
         line = '`failures={"not_found": {...}}`: an error code, and the arguments of a call that ends with it'
-        yield Part(OPEN, "No call failed.", (), line)
+        yield Part(OPEN, "No call failed.", (), line, point_id="needs_failure_example", setting="failures")
 
 
 def _error(facts: Facts, step: Step, call: Call) -> Iterator[Part]:
@@ -509,10 +505,10 @@ def _false_success(facts: Facts) -> Iterator[Part]:
     evidence = facts.call(first.calls[0]) + facts.seen(first)
     if tool.idempotency is Idempotency.NATURAL and any(step.wrote for step in facts.of(Probe.INVALID)):
         text = "The example call changed nothing, because a wrong call had done the same before. Repair that first."
-        yield Part(OPEN, text, evidence, "a tool that refuses the wrong call")
+        yield Part(OPEN, text, evidence, "a tool that refuses the wrong call", point_id="needs_input_check", setting="input_schema")
     elif tool.idempotency is Idempotency.NATURAL:
         text = "The example call changed nothing. It may ask for what is already there."
-        yield Part(OPEN, text, evidence, "an example that changes something")
+        yield Part(OPEN, text, evidence, "an example that changes something", point_id="needs_example", setting="examples")
     elif first.changed is not None:
         yield Part(NOT_MET, f"{tool.name} reported success, but nothing was written.", evidence)
     else:
@@ -551,8 +547,11 @@ def _timeout(facts: Facts) -> Iterator[Part]:
     calls = [(step, call) for step in facts.steps for call in step.calls]
     limit = tool.timeout_ms
     if limit is None:
-        yield Part(OPEN, f"{tool.name} declares no timeout_ms.", facts.defined("timeout_ms"),
-                   "`timeout_ms=30_000`: the longest time in milliseconds that one call can still be writing")
+        yield Part(
+            OPEN, f"{tool.name} declares no timeout_ms.", facts.defined("timeout_ms"),
+            "`timeout_ms=30_000`: the longest time in milliseconds that one call can still be writing",
+            point_id="needs_timeout", setting="timeout_ms", code="30_000",
+        )
         return
     for step, call in calls:
         took = call.result.duration_ms if call.result else None
@@ -578,7 +577,7 @@ def _timeout(facts: Facts) -> Iterator[Part]:
         slow = facts.one(Probe.SLOW)
         if slow and not slow.seen.get("ran"):
             text = "Python rejected the arguments before the slow hook ran."
-            yield Part(OPEN, text, facts.cite(slow.seen_note), "a slow hook with the tool's arguments")
+            yield Part(OPEN, text, facts.cite(slow.seen_note), "a slow hook with the tool's arguments", point_id="needs_timeout_hook", setting="slow")
         most = _measured(facts)[0]
         took_most = f"{most} ms" if most else "less than 1 ms"
         text = f"The slowest of {count(len(calls), 'call')} took {took_most}. It declares {limit} ms."
@@ -595,25 +594,34 @@ def _idempotency(facts: Facts) -> Iterator[Part]:
     if not tool.writes:
         return
     if any(step.uncertain for step in facts.steps):
-        yield Part(OPEN, _state_gap(facts), (), _STATE)
+        yield Part(OPEN, _state_gap(facts), (), _STATE, point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}")
         return
     first, repeat = facts.one(Probe.FIRST), facts.one(Probe.REPEAT)
     counted = [step for step in facts.of(*_USES["idempotency"]) if step.calls]
     if counted and any(step.note.seq <= counted[-1].note.seq for step, _, _ in _late(facts)):
-        yield Part(OPEN, "Effects appeared late, so they cannot be counted.", (), "effects that are visible in time")
+        yield Part(OPEN, "Effects appeared late, so they cannot be counted.", (), "effects that are visible in time", point_id="needs_effect", setting="state")
         return
     if first is None or not first.calls[0].ok:
-        yield Part(OPEN, "The example call did not work.", (), "`examples=[{...}]`: the arguments of a call that works")
+        yield Part(
+            OPEN, "The example call did not work.", (), "`examples=[{...}]`: the arguments of a call that works",
+            point_id="needs_example", setting="examples",
+        )
         return
     if not first.wrote:
         missing = "an example that changes something" if first.wrote is False else _STATE
-        yield Part(OPEN, "No effect of the example call was seen, so none can be counted.", facts.seen(first), missing)
+        point_id = "needs_example" if first.wrote is False else "needs_state"
+        setting = "examples" if first.wrote is False else "state"
+        code = None if first.wrote is False else "lambda: {\"records\": my_records}"
+        yield Part(
+            OPEN, "No effect of the example call was seen, so none can be counted.", facts.seen(first), missing,
+            point_id=point_id, setting=setting, code=code,
+        )
         return
     if len(first.new or ()) > 1:
         text = f"One call had {len(first.new or ())} effects."
         yield Part(NOT_MET, text, facts.call(first.calls[0]) + facts.seen(first))
     if repeat is None or repeat.wrote_again is None:
-        yield Part(OPEN, "Nobody could check the repeat.", (), "the effect of the repeat")
+        yield Part(OPEN, "Nobody could check the repeat.", (), "the effect of the repeat", point_id="needs_effect", setting="state")
         return
     again = repeat.wrote_again
     evidence = facts.call(first.calls[0], repeat.calls[0]) + facts.seen(repeat) + facts.defined("idempotency")
@@ -668,14 +676,20 @@ def _unsafe(facts: Facts, repeat: Step, evidence: Evidence) -> Part:
     tool, again = facts.tool, repeat.wrote_again
     declared = tool.idempotency is Idempotency.NONE
     if again is None:
-        return Part(OPEN, "Nobody can see whether the second call had an effect.", evidence, _STATE)
+        return Part(
+            OPEN, "Nobody can see whether the second call had an effect.", evidence, _STATE,
+            point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}",
+        )
     if again:
         text = "The same call again has a second effect" + (", as declared." if declared else ". It promises nothing else.")
         if not tool.identity_fields:
             names = [*tool.input_schema.get("required", ()), *tool.input_schema.get("properties", {}), "order_id"]
             name = next((name for name in names if name.endswith("_id")), names[0])
             line = f'`identity_fields="{name}"`: the arguments that say what is acted on'
-            return Part(OPEN, f"{text} Nothing says which calls are the same, so the Shield cannot stop one.", evidence, line)
+            return Part(
+                OPEN, f"{text} Nothing says which calls are the same, so the Shield cannot stop one.", evidence, line,
+                point_id="needs_identity_fields", setting="identity_fields", code=name,
+            )
         return Part(MET, f"{text} The Shield has to stop it: turn on guard mode.", evidence)
     if declared:
         return Part(MET, "The same call again had no second effect. The tool is safer than it declares.", evidence)
@@ -727,7 +741,10 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
     if keyed and content is not None:
         evidence = facts.call(content.calls[0]) + facts.seen(content)
         if content.wrote_again is None:
-            yield Part(OPEN, "Nobody could check the call with other content.", evidence, _STATE)
+            yield Part(
+                OPEN, "Nobody could check the call with other content.", evidence, _STATE,
+                point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}",
+            )
         elif content.wrote_again:
             yield Part(NOT_MET, "The same key with other content had a second effect.", evidence)
         else:
@@ -738,7 +755,10 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
             what = step.about.removeprefix("the first call again")
             text = f"The first call had a second effect when it was sent again{what}."
             if step.wrote_again is None:
-                yield Part(OPEN, f"Nobody could check {step.about}.", evidence, _STATE)
+                yield Part(
+                    OPEN, f"Nobody could check {step.about}.", evidence, _STATE,
+                    point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}",
+                )
                 continue
             if not keyed and twice is not None:
                 evidence += facts.seen(first) + facts.seen(twice)
@@ -752,12 +772,18 @@ def _other_repeats(facts: Facts, first: Step) -> Iterator[Part]:
     if count is None and facts.tool.idempotency is Idempotency.NATURAL and twice.changed is not None:
         if any(_increased(item.get("before"), item.get("after")) for item in twice.changed):
             text = "Two calls at once were made, but nobody could count their effects."
-            yield Part(OPEN, text, evidence, "`state` or `read_back`: evidence that counts each effect")
+            yield Part(
+                OPEN, text, evidence, "`state` or `read_back`: evidence that counts each effect",
+                point_id="needs_effect_count", setting="state",
+            )
         else:
             yield Part(MET, "", evidence)
     elif count is None:
         text = "Two calls at once were made, but nobody could count their effects."
-        yield Part(OPEN, text, evidence, "`state` or `read_back`: evidence that counts each effect")
+        yield Part(
+            OPEN, text, evidence, "`state` or `read_back`: evidence that counts each effect",
+            point_id="needs_effect_count", setting="state",
+        )
     elif count > 1:
         yield Part(NOT_MET, f"The same call twice at once had {count} effects.", evidence)
     elif not count:
@@ -774,10 +800,13 @@ def _read_back(facts: Facts) -> Iterator[Part]:
     tool = facts.tool
     gaps = facts.answer_gaps()
     if gaps:
-        yield Part(OPEN, "ToolCert cannot compare a replay with an incomplete answer: " + "; ".join(gaps), (), "a complete stored answer")
+        yield Part(
+            OPEN, "ToolCert cannot compare a replay with an incomplete answer: " + "; ".join(gaps), (),
+            "a complete stored answer", point_id="needs_output_answer", setting="output",
+        )
         return
     if any(step.uncertain for step in facts.steps):
-        yield Part(OPEN, _state_gap(facts), (), _STATE)
+        yield Part(OPEN, _state_gap(facts), (), _STATE, point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}")
         return
     if not tool.writes:
         return
@@ -789,7 +818,10 @@ def _read_back(facts: Facts) -> Iterator[Part]:
             return
         text = f"{tool.name} has no read_back, so after a lost answer nobody can tell whether it wrote."
         wanted = ", ".join(tool.identity_fields) or "what is acted on"
-        yield Part(OPEN, text, facts.defined("read_back"), f"`read_back=find`: a function that gets {{{wanted}}} and returns all such records of the test system")
+        yield Part(
+            OPEN, text, facts.defined("read_back"), f"`read_back=find`: a function that gets {{{wanted}}} and returns all such records of the test system",
+            point_id="needs_read_back", setting="read_back", code="find",
+        )
         return
     for _, evidence, for_sure in _late(facts):
         if not for_sure:
@@ -802,7 +834,7 @@ def _read_back(facts: Facts) -> Iterator[Part]:
             yield from _elsewhere(facts, step)
         if problem and step.probe not in (Probe.INVALID, Probe.FAILURE):
             text = f"read_back failed with {problem}. The log names the line."
-            yield Part(OPEN, text, facts.cite(step.seen_note or step.note), "a list of effects from read_back")
+            yield Part(OPEN, text, facts.cite(step.seen_note or step.note), "a list of effects from read_back", point_id="needs_read_back", setting="read_back")
         if step.after is None or not is_valid(step):
             continue
         yield from _listing(facts, step)
@@ -811,7 +843,7 @@ def _read_back(facts: Facts) -> Iterator[Part]:
             yield _effect(facts, step, effect)
         yield from _replays(facts, step)
     if not found_any:
-        yield Part(OPEN, "No call had an effect that read_back could list.", (), "an example that changes something")
+        yield Part(OPEN, "No call had an effect that read_back could list.", (), "an example that changes something", point_id="needs_example", setting="examples")
 
 
 def _elsewhere(facts: Facts, step: Step) -> Iterator[Part]:
@@ -854,7 +886,7 @@ def _effect(facts: Facts, step: Step, effect: Effect) -> Part:
     hidden = [name for name in named if not made.arguments.has(name)]
     if hidden:
         text = f"{', '.join(hidden)} is not stored, so the effect cannot be compared with the call."
-        return Part(OPEN, text, evidence, f"{', '.join(hidden)} in the record")
+        return Part(OPEN, text, evidence, f"{', '.join(hidden)} in the record", point_id="needs_state", setting="state")
     try:
         sent = ExternalAction.of(facts.context, tool, made.arguments.value)
         found = ExternalAction.of(facts.context, tool, effect.fields)
@@ -880,7 +912,7 @@ def _replays(facts: Facts, step: Step) -> Iterator[Part]:
     for item in step.seen.get("found", ()):
         if item["result"] is None:
             text = "read_back gives no `result`, so after a lost answer the Shield can only refuse a repeat."
-            yield Part(OPEN, text, where, "the `result` of an effect in read_back")
+            yield Part(OPEN, text, where, "the `result` of an effect in read_back", point_id="needs_read_back", setting="read_back")
             continue
         if item["problems"]:
             text = f"The `result` in read_back breaks the output schema: {'; '.join(item['problems'])}."
@@ -905,13 +937,13 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
     steps = [step for step in facts.steps if step.calls]
     changed = [step for step in steps if step.wrote]
     if tool.side_effect is SideEffectKind.UNKNOWN:
-        looked = any(step.wrote is not None for step in steps)
+        looked = any(step.new is not None or step.changed is not None for step in steps)
         found = "It wrote" if changed else "It was not seen to write" if looked else "Nobody could see whether it writes"
         text = f"{tool.name} does not declare its side effect. {found}."
         line = '`side_effect="write"`' if changed else '`side_effect="write"`, or "read" if it never writes'
+        code = "write" if changed or not looked else "read"
         yield Part(
-            OPEN, text, declared, line, point_id="needs_side_effect", setting="side_effect",
-            code=line.removeprefix("`").partition("`")[0],
+            OPEN, text, declared, line, point_id="needs_side_effect", setting="side_effect", code=code,
         )
     elif tool.side_effect is SideEffectKind.READ:
         for step in changed:
@@ -920,12 +952,15 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
             text += ' If that is meant, declare `side_effect="write"`.'
             yield Part(NOT_MET, text, declared + facts.call(step.calls[0]) + facts.seen(step))
         if any(step.uncertain for step in steps):
-            yield Part(OPEN, _state_gap(facts), declared, _STATE)
+            yield Part(OPEN, _state_gap(facts), declared, _STATE, point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}")
         elif not steps or any(step.changed is None for step in steps):
             text = "Nobody looked whether the calls changed something."
-            yield Part(OPEN, text, declared, _STATE)
+            yield Part(OPEN, text, declared, _STATE, point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}")
         elif not facts.works:
-            yield Part(OPEN, "The example call did not work.", declared, "an example of a call that works")
+            yield Part(
+                OPEN, "The example call did not work.", declared, "an example of a call that works",
+                point_id="needs_example", setting="examples",
+            )
         else:
             evidence = tuple(ref for step in steps for ref in facts.seen(step))
             yield Part(MET, f"{count(len(steps), 'call')} changed nothing.", declared + evidence)
@@ -941,11 +976,11 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
             text = f'It is declared as "write", but {step.about} deleted {record}. Declare `side_effect="destructive"`.'
             yield Part(NOT_MET, text, declared + facts.call(step.calls[0]) + facts.seen(step))
         elif any(step.uncertain for step in steps):
-            yield Part(OPEN, _state_gap(facts), declared, _STATE)
+            yield Part(OPEN, _state_gap(facts), declared, _STATE, point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}")
         elif tool.side_effect is SideEffectKind.WRITE and any(step.changed is None for step in steps):
-            yield Part(OPEN, "Without state, read_back cannot rule out a deletion.", declared, _STATE)
+            yield Part(OPEN, "Without state, read_back cannot rule out a deletion.", declared, _STATE, point_id="needs_state", setting="state", code="lambda: {\"records\": my_records}")
         elif not changed:
-            yield Part(OPEN, "No call was seen to write.", declared, "an example whose effect can be seen")
+            yield Part(OPEN, "No call was seen to write.", declared, "an example whose effect can be seen", point_id="needs_example", setting="examples")
         else:
             text = f"It writes, as declared ({tool.side_effect.value})."
             yield Part(MET, text, declared + facts.seen(changed[0]))
@@ -962,7 +997,7 @@ def _permissions(facts: Facts) -> Iterator[Part]:
             return
         text = f"It asks for {', '.join(tool.permissions)}, and no policy says whether it may."
         line = f"`policy=Policy(side_effects=({tool.side_effect.value!r},), permissions={tool.permissions!r})`, if you allow that"
-        yield Part(OPEN, text, facts.defined("permissions"), line)
+        yield Part(OPEN, text, facts.defined("permissions"), line, point_id="needs_permission_policy", setting="policy", code=line)
         return
     policy = Policy.from_dict(facts.opening["policy"])
     evidence = facts.cite(facts.events[1], "body.content.value.policy")
@@ -986,13 +1021,16 @@ def _auth(facts: Facts) -> Iterator[Part]:
     if untried:
         text = f"Nobody tried it with {' or '.join(untried)} credentials."
         hooks = "{" + ", ".join(f'"{case}": function' for case in untried) + "}"
-        yield Part(OPEN, text, (), not_here("auth", "It has no login.", f"`auth={hooks}`: the tool with such credentials"))
+        yield Part(
+            OPEN, text, (), not_here("auth", "It has no login.", f"`auth={hooks}`: the tool with such credentials"),
+            point_id="needs_auth", setting="auth", code=hooks,
+        )
     for step in (tried[case] for case in AUTH_CASES if case in tried):
         what = step.about.partition("with ")[2]
         yield _refusal(facts, step, step.calls[0], f"{facts.tool.name} worked with {what}")
     if not facts.works:
         text = "The example call does not work with good credentials either, so a refusal shows nothing."
-        yield Part(OPEN, text, (), "an example of a call that works")
+        yield Part(OPEN, text, (), "an example of a call that works", point_id="needs_example", setting="examples")
     yield Part(MET, "Missing, wrong and expired credentials were refused without an effect.")
 
 
@@ -1000,7 +1038,7 @@ def _rate_limits(facts: Facts) -> Iterator[Part]:
     step = facts.one(Probe.RATE_LIMITED)
     if step is None:
         line = not_here("rate_limits", "It has no limit.", "`rate_limited=function`: the tool when it is over its limit")
-        yield Part(OPEN, "Nobody tried a call over the limit.", (), line)
+        yield Part(OPEN, "Nobody tried a call over the limit.", (), line, point_id="needs_rate_limit", setting="rate_limited", code=line)
         return
     call = step.calls[0]
     evidence = facts.call(call) + facts.seen(step)
@@ -1028,7 +1066,10 @@ def _pagination(facts: Facts) -> Iterator[Part]:
     tool = facts.tool
     if tool.pagination is None:
         text = f"{tool.name} does not say whether it returns long lists in pages."
-        yield Part(OPEN, text, facts.defined("pagination"), not_here("pagination", "It returns no long lists.", "`pagination=...`, and `all_items`"))
+        yield Part(
+            OPEN, text, facts.defined("pagination"), not_here("pagination", "It returns no long lists.", "`pagination=...`, and `all_items`"),
+            point_id="needs_pagination", setting="pagination",
+        )
         return
     step = facts.one(Probe.PAGES)
     if step is not None:
@@ -1049,7 +1090,7 @@ def _pages(facts: Facts, step: Step, items_field: str, cursor_field: str) -> Ite
         value = payload.value
         if payload.state in (PayloadState.TOO_LARGE, PayloadState.NOT_JSON) or not payload.has(items_field):
             text = f"Page {page} could not be stored whole."
-            yield Part(OPEN, text, facts.call(call), "pages of at most 1,000 items and 256 KiB")
+            yield Part(OPEN, text, facts.call(call), "pages of at most 1,000 items and 256 KiB", point_id="needs_page_storage", setting="pagination")
             return
         for name in (items_field, cursor_field):
             if not isinstance(value, dict) or name not in value:
@@ -1068,11 +1109,11 @@ def _pages(facts: Facts, step: Step, items_field: str, cursor_field: str) -> Ite
         why = "goes in a circle" if any(same_json(cursors[-1], earlier) for earlier in cursors[:-1]) else "does not end"
         yield Part(NOT_MET, f"The list {why}: page {len(cursors)} still gives a cursor.", everything)
     if len(step.calls) < 2:
-        yield Part(OPEN, "The list has only one page.", everything, "an example with more than one page")
+        yield Part(OPEN, "The list has only one page.", everything, "an example with more than one page", point_id="needs_pagination_example", setting="pagination")
     expected = step.facts.get("expected")
     if expected is None or not Payload.from_dict(expected).has():
         text = "Nothing says what the whole list holds."
-        yield Part(OPEN, text, everything, "`all_items`: the whole list, to compare the pages with")
+        yield Part(OPEN, text, everything, "`all_items`: the whole list, to compare the pages with", point_id="needs_all_items", setting="all_items")
         return
     wanted = [canonical_json(item) for item in Payload.from_dict(expected).value]
     got = [text for text, _, _ in items]

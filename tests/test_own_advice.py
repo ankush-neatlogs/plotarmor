@@ -11,6 +11,7 @@ from typing import Any
 
 from plotarmor.cli.advice import Advice
 from plotarmor.runtime.assessment import OwnAssessment
+from plotarmor.runtime.tools import describe
 from plotarmor.toolcert import certify
 from tests.test_own_agent import OwnAgentCase
 from tests.toolcert_support import REFUND_DEF, Shop
@@ -160,6 +161,30 @@ def _after(text: str, pattern: str, new: str) -> str:
 
 
 class AdviceTest(OwnAgentCase):
+    def test_unknown_side_effect_uses_observed_write_state(self) -> None:
+        def advice_line(function: Any, state: Any = None) -> str:
+            tool = describe(function, {"timeout_ms": 1000})
+            settings: dict[str, Any] = {"environment": "test", "examples": [{"value": "x"}]}
+            if state is not None:
+                settings["state"] = state
+            result = certify(tool, **settings)
+            said = OwnAssessment(lambda: None, None, None, True, state=state)
+            items = Advice({tool.definition.name: tool}, said, [], result.checks, [result.events], {}, {}, []).items()
+            return next(item["line"] for item in items if item["line"].startswith("side_effect="))
+
+        records: list[dict[str, str]] = []
+
+        def reads(value: str) -> dict[str, str]:
+            return {"value": value}
+
+        def writes(value: str) -> dict[str, str]:
+            records.append({"id": str(len(records) + 1), "value": value})
+            return records[-1]
+
+        self.assertEqual(advice_line(reads, lambda: {"records": [{"id": "one", "value": "x"}]}), 'side_effect="read",')
+        self.assertEqual(advice_line(writes, lambda: {"records": list(records)}), 'side_effect="write",')
+        self.assertEqual(advice_line(reads), 'side_effect="write",')
+
     def test_changed_toolcert_sentence_does_not_change_input_advice(self) -> None:
         shop = Shop()
 
