@@ -23,7 +23,7 @@ from plotarmor.contract import (
 )
 from plotarmor.interfaces import Judge
 from plotarmor.receipts import MessageCheck, PartKind, Reading, check_message
-from plotarmor.receipts.reading import build, doubt
+from plotarmor.receipts.reading import DENIED, build, doubt
 from plotarmor.receipts.rules import rules_for_tools
 from plotarmor.runtime.referee import Gap, GapKind, find_gaps, to_run
 from plotarmor.runtime.runs import microusd
@@ -155,10 +155,13 @@ def judge(
     sentences = [_Sentence(tools, tool, text) for tool, texts in (says or {}).items() for text in _list(texts)]
     # A rule for the refunds of another tool would find no record, and call a true sentence false.
     rules = list(rules_for_tools(tuple(tools.values())))
+    # The owner's sentence and the built-in rule can name the same action in different ways.
+    named = tuple(dict.fromkeys(s.tool for s in sentences))
+    aliases = [rule.claim.type for rule in rules if rule.claim.tool in named]
     run = to_run(
         events,
         earlier=earlier,
-        claim_types=tuple(dict.fromkeys(s.tool for s in sentences)),
+        claim_types=(*named, *aliases, *(kind + DENIED for kind in aliases)),
         max_cost_per_success_microusd=None if max_cost_usd is None else microusd(max_cost_usd),
         prices=price_tables(prices, tool_cost_usd, tools),
         title=title,
