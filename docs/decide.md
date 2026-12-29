@@ -42,8 +42,7 @@ Old run and result records remain readable.
 
 ## What it cannot do
 
-A decision model does not protect a tool call.
-The Shield never asks it during a write.
+A decision model does not protect a tool by itself. `ask_before` can hold a configured first write before the Shield claims it. The Shield still decides repeats alone.
 The model does not set a receipt label, approve a side effect, or replace a fixed rule.
 It cannot prove a fact that the event record does not contain.
 It cannot make missing evidence into a pass.

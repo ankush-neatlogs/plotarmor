@@ -82,6 +82,7 @@ class Armor:
         store_timeout: float = 2.0,
         reader: Judge | None = None,
         decide: DecisionClient | None = None,
+        requests_complete: bool = False,
     ) -> None:
         if isinstance(agent, str):
             if version is None:
@@ -108,6 +109,7 @@ class Armor:
             agent,
             Plane(plane),
             Mode(mode),
+            requests_complete=requests_complete,
             certificate_id=certificate_id,
             synthetic=synthetic,
         )
@@ -278,6 +280,7 @@ class Armor:
         faults: FaultPlan | Mapping[str, FaultKind | str] | None = None,
         handoff: Handoff | None = None,
         read_before: bool | None = None,
+        requests_complete: bool | None = None,
     ) -> Run:
         """One run of the agent, to use as `with armor.run(...) as run:`.
 
@@ -312,7 +315,7 @@ class Armor:
             actions, inherited = actions or parent._actions, parent._tools
         else:
             parent = None
-        context = self._new_context(handoff, task_id, asked, run_id)
+        context = self._new_context(handoff, task_id, asked, run_id, requests_complete)
         if plan is not None and context.plane is Plane.PRODUCTION:
             raise ValueError('faults are for tests: use Armor.local(...) or Armor(..., plane="build")')
         if context.mode is Mode.GUARD and actions is None:
@@ -329,6 +332,7 @@ class Armor:
             plan,
             parent,
             read_before=context.plane is Plane.BUILD if read_before is None else read_before,
+            decide=self._decide or getattr(parent, "_decide", None),
         )
 
     def check(
@@ -462,6 +466,7 @@ class Armor:
         task_id: str | None,
         requests: Iterable[Request] | None,
         run_id: str | None,
+        requests_complete: bool | None = None,
     ) -> RunContext:
         base = self._context
         if handoff is not None and run_id not in (None, handoff.run_id):
@@ -477,6 +482,13 @@ class Armor:
             parent_run_id=handoff.parent_run_id if handoff else None,
             root_run_id=handoff.root_run_id if handoff else None,
             requests=tuple(requests) if requests is not None else handoff.requests if handoff else None,
+            requests_complete=(
+                self._context.requests_complete
+                if requests_complete is None and handoff is None
+                else handoff.requests_complete
+                if requests_complete is None and handoff is not None
+                else requests_complete or False
+            ),
             certificate_id=base.certificate_id,
             synthetic=base.synthetic,
         )
@@ -501,11 +513,12 @@ class Armor:
         if parent is not None and self._same_scope(parent.context):
             context = self._new_context(parent._handoff(None), None, None, None)
             actions, tools = self._actions or parent._actions, {**parent._tools, **self._tools}
-            run = Run(self.events, self._patience, context, tools, actions, None)
+            run = Run(self.events, self._patience, context, tools, actions, None, decide=self._decide or getattr(parent, "_decide", None))
         else:
             context = self._new_context(None, None, None, None)
             run = Run(
-                self.events, self._patience, context, dict(self._tools), self._actions, None, outside=True
+                self.events, self._patience, context, dict(self._tools), self._actions, None, outside=True,
+                decide=self._decide,
             )
         run._log.start()
         return run

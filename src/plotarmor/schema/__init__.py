@@ -19,6 +19,9 @@ from plotarmor.schema.action import (
 )
 from plotarmor.schema.base import Record, sha256_of
 from plotarmor.schema.events import (
+    BeforeWriteAnswer,
+    BeforeWriteDecision,
+    BeforeWriteOutcome,
     Body,
     Decision,
     Delegation,
@@ -104,6 +107,7 @@ from plotarmor.schema.results import (
 )
 from plotarmor.schema.run import AgentVersion, Mode, Plane, RunContext
 from plotarmor.schema.tool import (
+    AskBefore,
     ErrorMeaning,
     Idempotency,
     Job,
@@ -128,6 +132,9 @@ __all__ = [
     "Assessment",
     "Attempt",
     "Behavior",
+    "BeforeWriteAnswer",
+    "BeforeWriteDecision",
+    "BeforeWriteOutcome",
     "Body",
     "Certificate",
     "Check",
@@ -161,6 +168,7 @@ __all__ = [
     "FaultSpec",
     "ForbiddenCall",
     "Grader",
+    "AskBefore",
     "Idempotency",
     "Job",
     "JudgeCost",

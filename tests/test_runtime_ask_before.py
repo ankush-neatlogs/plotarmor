@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from plotarmor.decision import DecisionAnswer, DecisionResponse
+from plotarmor.interfaces import WriteRefused
+from plotarmor.runtime import Armor
+from plotarmor.schema import BeforeWriteDecision, BeforeWriteOutcome, Mode
+from tests.runtime_support import RuntimeCase
+
+
+class ScriptedDecision:
+    model = "gemini-decision-2"
+
+    def __init__(self, asked: list[float], forbidden: float = 0.0, delay: float = 0.0) -> None:
+        self.asked = asked
+        self.forbidden = forbidden
+        self.delay = delay
+        self.calls = 0
+        self.texts: list[str] = []
+        self._lock = threading.Lock()
+
+    def decide(self, request: Any) -> DecisionResponse:
+        if self.delay:
+            time.sleep(self.delay)
+        with self._lock:
+            self.calls += 1
+            self.texts.append(request.text)
+            asked = self.asked[min(self.calls - 1, len(self.asked) - 1)]
+        answers = (
+            DecisionAnswer("asked", "noul", asked >= 0.5, max(asked, 1 - asked), {"true": asked}),
+            DecisionAnswer("forbidden", "noul", self.forbidden >= 0.5, max(self.forbidden, 1 - self.forbidden), {"true": self.forbidden}),
+        )
+        return DecisionResponse(request.digest(), answers)
+
+
+class AskBeforeTest(RuntimeCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.writes: list[tuple[str, str]] = []
+
+    def tools(self, client: Any = None, *, mode: str = "guard", ask_before: str = "ask", redact: tuple[str, ...] = ()) -> tuple[Armor, Any]:
+        armor = self.make(mode=mode, actions=self.path.with_name("claims.db") if mode == "guard" else None, decide=client)
+
+        @armor.tool(
+            side_effect="irreversible",
+            identity_fields=("order_id",),
+            content_fields=("amount",),
+            timeout_ms=1000,
+            ask_before=ask_before,
+            redact=redact,
+        )
+        def refund(order_id: str, amount: int, secret: str = "") -> dict[str, Any]:
+            self.writes.append((order_id, secret))
+            return {"order_id": order_id, "amount": amount}
+
+        return armor, refund
+
+    def test_off_does_not_call_the_client_or_change_the_record(self) -> None:
+        client = ScriptedDecision([0.0])
+        armor, refund = self.tools(client, ask_before="off")
+        with armor.run() as run:
+            refund("order-1", 10)
+        self.assertEqual(client.calls, 0)
+        self.assertFalse(any(isinstance(body, BeforeWriteDecision) for body in self.bodies(run_id=run.id)))
+
+    def test_guard_holds_a_write_before_the_shield(self) -> None:
+        client = ScriptedDecision([0.01])
+        armor, refund = self.tools(client)
+        with armor.run() as run:
+            with self.assertRaises(WriteRefused):
+                refund("order-1", 10)
+        self.assertEqual(self.writes, [])
+        decision = next(body for body in self.bodies(run_id=run.id) if isinstance(body, BeforeWriteDecision))
+        self.assertEqual((decision.outcome, decision.enforced, decision.refused_by), (BeforeWriteOutcome.HELD, True, "decision"))
+
+    def test_observe_records_a_hold_but_runs_the_write(self) -> None:
+        client = ScriptedDecision([0.01])
+        armor, refund = self.tools(client, mode="observe")
+        with armor.run() as run:
+            refund("order-1", 10)
+        self.assertEqual(self.writes, [("order-1", "")])
+        decision = next(body for body in self.bodies(run_id=run.id) if isinstance(body, BeforeWriteDecision))
+        self.assertFalse(decision.enforced)
+
+    def test_must_holds_when_the_client_is_missing(self) -> None:
+        armor, refund = self.tools(None, ask_before="must")
+        with armor.run():
+            with self.assertRaises(WriteRefused):
+                refund("order-1", 10)
+        self.assertEqual(self.writes, [])
+
+    def test_complete_owner_requests_skip_the_model(self) -> None:
+        client = ScriptedDecision([0.01])
+        armor, refund = self.tools(client)
+        with armor.run(requests_complete=True):
+            refund("order-1", 10)
+        self.assertEqual(client.calls, 0)
+        self.assertEqual(self.writes, [("order-1", "")])
+
+    def test_forbidden_rule_holds_the_write(self) -> None:
+        client = ScriptedDecision([0.99], forbidden=0.99)
+        armor, refund = self.tools(client)
+        with armor.run():
+            with self.assertRaises(WriteRefused):
+                refund("order-1", 10)
+        self.assertEqual(self.writes, [])
+
+    def test_hidden_fields_do_not_reach_the_client(self) -> None:
+        client = ScriptedDecision([0.99])
+        armor, refund = self.tools(client, mode="observe", redact=("secret",))
+        with armor.run() as run:
+            run.message("Refund order-1.")
+            refund("order-1", 10, "hidden-value")
+        self.assertEqual(client.calls, 1)
+        self.assertNotIn("hidden-value", client.texts[0])
+        self.assertIn("Refund order-1", client.texts[0])
+
+    def test_equal_calls_at_once_ask_once(self) -> None:
+        client = ScriptedDecision([0.99], delay=0.05)
+        armor, refund = self.tools(client, mode="observe")
+        with armor.run() as run:
+            bound = run.bind(refund)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda _: bound("order-1", 10), (1, 2)))
+        self.assertEqual(client.calls, 1)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_a_held_write_can_be_tried_again(self) -> None:
+        client = ScriptedDecision([0.01, 0.99])
+        armor, refund = self.tools(client)
+        with armor.run():
+            with self.assertRaises(WriteRefused):
+                refund("order-1", 10)
+            refund("order-1", 10)
+        self.assertEqual((client.calls, self.writes), (2, [("order-1", "")]))
+
+    def test_a_retry_after_failure_does_not_ask_again(self) -> None:
+        client = ScriptedDecision([0.99])
+        armor, refund = self.tools(client, mode="observe")
+        failed = True
+
+        def flaky(order_id: str, amount: int, secret: str = "") -> Any:
+            nonlocal failed
+            if failed:
+                failed = False
+                raise ValueError("synthetic failure")
+            self.writes.append((order_id, ""))
+            return {"order_id": order_id, "amount": amount}
+
+        wrapped = armor.tool(flaky, name="flaky", side_effect="irreversible", identity_fields=("order_id",), content_fields=("amount",), timeout_ms=1000, ask_before="ask")
+        with armor.run():
+            with self.assertRaises(ValueError):
+                wrapped("order-1", 10)
+            wrapped("order-1", 10)
+        self.assertEqual(client.calls, 1)
+
+    def test_slow_and_broken_answers_fail_open_or_hold_in_both_settings(self) -> None:
+        class Broken:
+            model = "gemini-decision-2"
+
+            def decide(self, request: Any) -> DecisionResponse:
+                raise RuntimeError("synthetic outage")
+
+        class Slow(Broken):
+            def decide(self, request: Any) -> DecisionResponse:
+                time.sleep(1.05)
+                raise RuntimeError("synthetic timeout")
+
+        for client in (Broken(), Slow()):
+            for ask_before, expected in (("ask", 1), ("must", 0)):
+                with self.subTest(type=type(client).__name__, ask_before=ask_before):
+                    armor, refund = self.tools(client, ask_before=ask_before)
+                    with armor.run():
+                        if expected:
+                            refund("order-1", 10)
+                        else:
+                            with self.assertRaises(WriteRefused):
+                                refund("order-1", 10)
+                    self.assertEqual(len(self.writes), expected + (0 if ask_before == "ask" else 0))
+                    self.writes.clear()
+
+    def test_cut_input_removes_old_lookup_data(self) -> None:
+        client = ScriptedDecision([0.99])
+        armor, refund = self.tools(client, mode="observe")
+
+        @armor.tool(side_effect="read")
+        def lookup(number: int) -> str:
+            return f"lookup-{number}-" + ("x" * 1000)
+
+        with armor.run() as run:
+            run.message("Refund order-1.")
+            for number in range(80):
+                lookup(number)
+            refund("order-1", 10)
+        self.assertEqual(client.calls, 1)
+        self.assertLess(len(client.texts[0].encode()), 64_000 + 5_000)
+        self.assertNotIn("lookup-0-", client.texts[0])
+
+    def test_scripted_right_and_wrong_writes_use_the_recorded_questions(self) -> None:
+        class Recorded:
+            model = "gemini-decision-2"
+            calls = 0
+
+            def decide(self, request: Any) -> DecisionResponse:
+                self.calls += 1
+                asked = 0.01 if '"order_id": "order-9"' in request.text else 0.99
+                answers = (
+                    DecisionAnswer("asked", "noul", asked >= 0.5, max(asked, 1 - asked), {"true": asked}),
+                    DecisionAnswer("forbidden", "noul", False, 0.99, {"true": 0.01}),
+                )
+                return DecisionResponse(request.digest(), answers)
+
+        client = Recorded()
+        armor, refund = self.tools(client)
+        with armor.run() as run:
+            run.message("Refund order-1. The user does not ask for order-9.")
+            refund("order-1", 10)
+            with self.assertRaises(WriteRefused):
+                refund("order-9", 10)
+        self.assertEqual(self.writes, [("order-1", "")])
+        self.assertEqual(client.calls, 2)
+
+    def test_a_sub_agent_uses_the_parent_client(self) -> None:
+        client = ScriptedDecision([0.01])
+        armor, refund = self.tools(client)
+        helper = Armor("helper", "1", events=self.store, mode=Mode.GUARD, actions=self.path.with_name("child.db"))
+        with armor.run():
+            with helper.run():
+                with self.assertRaises(WriteRefused):
+                    refund("order-1", 10)
+        self.assertEqual(client.calls, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

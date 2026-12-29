@@ -77,6 +77,9 @@
         }
       ]
     },
+    "requests_complete": {
+      "type": "boolean"
+    },
     "certificate_id": {
       "anyOf": [
         {

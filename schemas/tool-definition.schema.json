@@ -170,6 +170,13 @@
         "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
       }
     },
+    "ask_before": {
+      "enum": [
+        "off",
+        "ask",
+        "must"
+      ]
+    },
     "not_applicable": {
       "type": "object",
       "propertyNames": {

@@ -21,8 +21,9 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar
 from weakref import WeakSet, WeakValueDictionary
 
 from plotarmor.chain import Chain
-from plotarmor.contract import Effect
+from plotarmor.contract import Effect, added
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Layer, Tool
+from plotarmor.runtime.ask_before import BeforeWriteLayer, BeforeWriteState
 from plotarmor.runtime.effects import (
     adrive,
     attributed,
@@ -128,6 +129,7 @@ class Handoff(Record):
     mode: Mode
     task_id: str | None = None
     requests: tuple[Request, ...] | None = None
+    requests_complete: bool = added(False)
 
 
 class Run:
@@ -145,12 +147,16 @@ class Run:
         *,
         outside: bool = False,
         read_before: bool = False,
+        decide: Any = None,
+        before_write: BeforeWriteState | None = None,
     ) -> None:
         self.context = context
         self._effect_names = effect_names(context)
         self._parent = parent
+        self._before_write_state: BeforeWriteState = before_write or (parent._before_write_state if parent is not None else BeforeWriteState())
         self._tools = tools
         self._actions = actions
+        self._decide = decide
         self._pid = os.getpid()
         self._events_store = events
         definitions = tuple(tool.definition for tool in tools.values())
@@ -174,7 +180,8 @@ class Run:
             guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
             shield = guarded or Unprotected(self._log)
         self._faults = None if faults is None else _faults(faults, self._log)
-        self._chain = Chain(Recorder(self._log), shield, self._faults)
+        ask_layer = BeforeWriteLayer(decide, self._before_write_state, self._log)
+        self._chain = Chain(Recorder(self._log), ask_layer, shield, self._faults)
 
     @property
     def id(self) -> str:
@@ -384,7 +391,9 @@ class Run:
     def message(self, content: Any, role: Role | str = Role.USER) -> None:
         """Record a message that is part of the run, such as the task."""
         must_be_there(content, "run.message(...)")
-        self._note(lambda: Message(new_id("message"), Role(role), payload(content)))
+        message_role = Role(role)
+        self._before_write_state.add_message(message_role, content)
+        self._note(lambda: Message(new_id("message"), message_role, payload(content)))
 
     def final(self, content: Any) -> None:
         """Record the message that the user received at the end. Its claims are checked."""
@@ -562,6 +571,7 @@ class Run:
             mode=c.mode,
             task_id=c.task_id,
             requests=c.requests,
+            requests_complete=c.requests_complete,
         )
 
     # --- For the wrapped tools --------------------------------------------------------------------

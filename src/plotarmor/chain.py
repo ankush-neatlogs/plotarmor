@@ -23,12 +23,13 @@ class Chain:
     without PlotArmor, has no recorder."""
 
     def __init__(
-        self, recorder: Layer | None, shield: Layer | None = None, faults: Layer | None = None
+        self, recorder: Layer | None, shield: Layer | None = None, faults: Layer | None = None, *more: Layer | None
     ) -> None:
-        self._layers = tuple(layer for layer in (recorder, shield, faults) if layer is not None)
+        self._layers = tuple(layer for layer in (recorder, shield, faults, *more) if layer is not None)
         if recorder is None and shield is not None:
             raise ValueError("the Shield needs a recorder: what it stops must be on record")
-        self._has_faults = faults is not None
+        actual_faults = more[-1] if more else faults
+        self._has_faults = actual_faults is not None
 
     def call(self, invocation: Invocation) -> Any:
         """Run a sync tool. Returns the tool's own object and raises its own exception."""

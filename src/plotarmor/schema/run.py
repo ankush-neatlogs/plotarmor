@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from plotarmor.contract import ContractError, Request
+from plotarmor.contract import ContractError, Request, added
 from plotarmor.schema.base import Record, Sha256
 
 
@@ -55,6 +55,7 @@ class RunContext(Record):
     parent_run_id: str | None = None
     root_run_id: str | None = None  # the first run of the delegation chain
     requests: tuple[Request, ...] | None = None
+    requests_complete: bool = added(False)
     certificate_id: str | None = None
     synthetic: bool = False
 

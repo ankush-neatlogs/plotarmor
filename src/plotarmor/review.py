@@ -30,6 +30,7 @@ from plotarmor.receipts.rules import rules_for_tools
 from plotarmor.runtime.referee import Gap, GapKind, find_gaps, to_run
 from plotarmor.runtime.runs import microusd
 from plotarmor.schema import (
+    BeforeWriteDecision,
     Decision,
     Event,
     Mode,
@@ -318,6 +319,7 @@ class _Context:
         self.can_read_claims = can_read_claims
         self.names = call_names(run)
         self.decisions = [e.body for e in events if isinstance(e.body, ShieldDecision)]
+        self.before_writes = [e.body for e in events if isinstance(e.body, BeforeWriteDecision)]
         self.guard = any(
             e.body.context.mode is Mode.GUARD for e in events[:1] if isinstance(e.body, RunStarted)
         )
@@ -359,6 +361,10 @@ class _Context:
             else:
                 text = f"It refused {call}. {_REFUSED.get(decision.decision, 'PlotArmor could not check it.')}"
             out.append(text)
+        for before_decision in self.before_writes:
+            if before_decision.enforced and before_decision.outcome.value == "held":
+                call = self.names.get(before_decision.call_id, "a call")
+                out.append(f"Ask-before held {call}. A person must review this write.")
         return tuple(dict.fromkeys(out))
 
     # --- Something is wrong ---

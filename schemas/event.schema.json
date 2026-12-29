@@ -72,6 +72,12 @@
           ]
         },
         {
+          "$ref": "#/$defs/BeforeWriteDecision",
+          "required": [
+            "kind"
+          ]
+        },
+        {
           "$ref": "#/$defs/FaultApplied",
           "required": [
             "kind"
@@ -194,6 +200,123 @@
       "required": [
         "name",
         "version"
+      ]
+    },
+    "BeforeWriteAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "boolean"
+        },
+        "probability": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "question",
+        "answer",
+        "probability"
+      ]
+    },
+    "BeforeWriteDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "call_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "outcome": {
+          "enum": [
+            "not_asked",
+            "passed",
+            "held",
+            "failed"
+          ]
+        },
+        "enforced": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "refused_by": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BeforeWriteAnswer"
+          }
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+          },
+          "additionalProperties": {}
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "before_write_decision"
+          ]
+        }
+      },
+      "required": [
+        "call_id",
+        "outcome",
+        "enforced",
+        "reason"
       ]
     },
     "Delegation": {
@@ -864,6 +987,9 @@
             }
           ]
         },
+        "requests_complete": {
+          "type": "boolean"
+        },
         "certificate_id": {
           "anyOf": [
             {
@@ -1056,6 +1182,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/TotalMoved"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refused_by": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
             },
             {
               "type": "null"
@@ -1360,6 +1497,13 @@
             "type": "string",
             "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
           }
+        },
+        "ask_before": {
+          "enum": [
+            "off",
+            "ask",
+            "must"
+          ]
         },
         "not_applicable": {
           "type": "object",
