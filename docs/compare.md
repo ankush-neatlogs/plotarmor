@@ -43,7 +43,7 @@ The result uses `schemas/pull-request-result.schema.json`.
 
 Each side has `right`, `wrong`, `errors`, and `other`. A run without evidence counts as `errors`. `other` is only for a complete run that is neither right nor wrong. There is no `missing` field.
 
-`right_means` defines a right run. `other_means` describes an other run. `example_wrong_answer` quotes one wrong head answer when one exists.
+`right_means` defines a right run. `other_means` describes an other run. `example_wrong_answer` gives the counted fact in our own words. Use `--include-wrong-answer` only when the agent text can become public.
 
 ## Outcome rules
 
@@ -63,7 +63,7 @@ The direction never changes after the command starts. A result that shows no cha
 The base agent makes one refund without a key. The head agent retries after the answer is lost. The fault is `timeout_after_effect`.
 
 ```text
-Scenario: refund-compare
+Scenario: The answer of create_refund is lost after the refund was made
 Fault injected: The answer is lost after the write in create_refund.
 Tool contracts: Tool contracts match for the named tools.
 
@@ -72,6 +72,7 @@ base      10      0       0      0
 head       0     10       0      0
 
 Outcome: confirmed (regression)
+Result: refund_compare_agent.run_result.json
 ```
 
 The guard commit sets guard mode in its agent file. This command shows the improvement without an option that changes both sides:

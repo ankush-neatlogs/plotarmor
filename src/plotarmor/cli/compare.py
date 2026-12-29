@@ -63,6 +63,7 @@ class AgentRunResult:
     runs: tuple[dict[str, Any], ...]
     counts: dict[str, int]
     wrong_answers: tuple[str, ...]
+    wrong_facts: tuple[dict[str, Any], ...]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -71,6 +72,7 @@ class AgentRunResult:
             "runs": list(self.runs),
             "counts": dict(self.counts),
             "wrong_answers": list(self.wrong_answers),
+            "wrong_facts": list(self.wrong_facts),
         }
 
 
@@ -103,6 +105,7 @@ def final_answer(events):
 
 
 def main():
+    ERROR_STATUS = "errors"
     file, fault_name, requested_tool, repeats, expect_json = sys.argv[1:]
     job = OwnJob(file, False, int(repeats), lambda _: None)
     job._mode = job._armor._context.mode
@@ -137,42 +140,46 @@ def main():
                 trial = job.run(plan, home)
             answer = final_answer(trial.events)
             if trial.unfired:
-                runs.append({"status": "error", "reason": "the injected fault did not fire", "answer": answer})
+                runs.append({"status": ERROR_STATUS, "reason": "the injected fault did not fire", "answer": answer})
                 continue
             if trial.result.status is not ExitStatus.COMPLETED or trial.result.error is not None:
-                runs.append({"status": "error", "reason": "the agent did not complete", "answer": answer})
+                runs.append({"status": ERROR_STATUS, "reason": "the agent did not complete", "answer": answer})
                 continue
             after = job._state() if job._said.state is not None else None
             if before is None or after is None:
-                runs.append({"status": "error", "reason": "the test system has no state evidence", "answer": answer})
+                runs.append({"status": ERROR_STATUS, "reason": "the test system has no state evidence", "answer": answer})
                 continue
             if not expected:
                 runs.append({"status": "other", "reason": "the scenario has no expected record", "answer": answer})
                 continue
             deltas = []
+            facts = []
             for item in expected:
                 old, new = count_records(before, item["tool"]), count_records(after, item["tool"])
                 if old is None or new is None:
                     deltas = None
                     break
-                deltas.append(new - old == item["times"])
+                actual = new - old
+                deltas.append(actual == item["times"])
+                facts.append({"tool": item["tool"], "actual": actual, "expected": item["times"]})
             if deltas is None:
-                runs.append({"status": "error", "reason": "the fake system cannot count the expected tool", "answer": answer})
+                runs.append({"status": ERROR_STATUS, "reason": "the fake system cannot count the expected tool", "answer": answer})
             elif all(deltas):
                 runs.append({"status": "right", "answer": answer})
             else:
-                runs.append({"status": "wrong", "answer": answer})
+                runs.append({"status": "wrong", "answer": answer, "facts": facts})
         except KeyboardInterrupt:
             raise
         except Exception as error:
-            runs.append({"status": "error", "reason": f"{type(error).__name__}: {error}"})
-    counts = {name: sum(run["status"] == name for run in runs) for name in ("right", "wrong", "errors", "other")}
+            runs.append({"status": ERROR_STATUS, "reason": f"{type(error).__name__}: {error}"})
+    counts = {name: sum(run["status"] == name for run in runs) for name in ("right", "wrong", ERROR_STATUS, "other")}
     print(json.dumps({
         "tool": tool,
         "contracts": contracts,
         "runs": runs,
         "counts": counts,
         "wrong_answers": [run["answer"] for run in runs if run["status"] == "wrong" and run.get("answer")],
+        "wrong_facts": [fact for run in runs if run["status"] == "wrong" for fact in run.get("facts", ())],
     }, ensure_ascii=False))
 
 
@@ -205,10 +212,13 @@ def run(
     right_means: str | None = None,
     other_means: str | None = None,
     finding_id: str | None = None,
+    include_wrong_answer: bool = False,
     expect: list[str] | None = None,
 ) -> tuple[dict[str, Any], Path]:
     """Run and save one comparison without changing the user's checkout."""
     given = _load_scenario(scenario) if scenario is not None else {}
+    if scenario is not None and file is None:
+        file = str(_scenario_agent_path(scenario, given))
     spec = _spec(
         file=file,
         scenario=given,
@@ -289,8 +299,11 @@ def run(
         record["finding_id"] = spec.finding_id
     if spec.other_means and (base_outcome["other"] or head_outcome["other"]):
         record["other_means"] = spec.other_means
-    if wrong := next((answer for answer in head_data["wrong_answers"] if answer), None):
-        record["example_wrong_answer"] = json.dumps(wrong, ensure_ascii=False)
+    if fact := next(iter(head_data.get("wrong_facts", ())), None):
+        record["example_wrong_answer"] = _wrong_fact_text(fact)
+    if include_wrong_answer:
+        if wrong := next((answer for answer in head_data["wrong_answers"] if answer), None):
+            record["example_wrong_answer"] = json.dumps(wrong, ensure_ascii=False)
     try:
         compare_result.write(result_path, record)
     except OSError as error:
@@ -527,6 +540,7 @@ def _invoke_agent_file(
         tuple(data["runs"]),
         _counts(data["counts"]),
         tuple(data.get("wrong_answers", ())),
+        tuple(data.get("wrong_facts", ())),
     )
 
 
@@ -627,6 +641,21 @@ def _remove_worktree(root: Path, path: Path) -> None:
         _git(root, "worktree", "remove", "--force", str(path))
     except CompareError:
         pass
+
+
+def _scenario_agent_path(scenario_path: str | os.PathLike[str], scenario: Mapping[str, Any]) -> Path:
+    agent = _required_text(scenario, "agent")
+    if Path(agent).is_absolute():
+        raise CompareError("scenario agent must be a relative path, such as examples/agent.py")
+    root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel")).resolve()
+    resolved = (root / agent).resolve()
+    if root not in resolved.parents:
+        raise CompareError("scenario agent must be a relative path inside this repository, such as examples/agent.py")
+    return resolved
+
+
+def _wrong_fact_text(fact: Mapping[str, Any]) -> str:
+    return f"{fact['tool']} was done {fact['actual']} times, expected {fact['expected']}."
 
 
 def _required_text(data: Mapping[str, Any], name: str, owner: str = "scenario") -> str:

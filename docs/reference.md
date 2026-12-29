@@ -273,6 +273,7 @@ Usage: `plotarmor compare [FILE] [--scenario FILE] [--base COMMIT] [--head COMMI
 | `--right-means RIGHT_MEANS` | What a right run means |
 | `--other-means OTHER_MEANS` | What an other run means |
 | `--finding-id FINDING_ID` | The finding ID |
+| `--include-wrong-answer` | Put the agent's wrong answer in the public result file. Use this only when that text is safe to publish |
 | `--id ID` | Result ID. Default: the agent file stem |
 | `--output-dir DIR` | Directory for `<id>.run_result.json`. `--dir` is an alias |
 

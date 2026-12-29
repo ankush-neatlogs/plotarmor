@@ -117,13 +117,45 @@ class CompareCliTest(unittest.TestCase):
         self.assertEqual((code, error), (2, ""))
         self.assertIn("inconclusive", output)
 
-    def test_bad_commit_is_exit_two(self) -> None:
+    def test_errors_at_twenty_percent_are_not_inconclusive(self) -> None:
+        record = self.record("confirmed", "regression")
+        record["base_outcome"] = {"right": 8, "wrong": 0, "errors": 2, "other": 0}
+        record["head_outcome"] = {"right": 0, "wrong": 8, "errors": 2, "other": 0}
+        with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("result.json"))):
+            code, _, _ = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
+        self.assertEqual(code, 1)
+
+    def test_three_errors_of_ten_are_inconclusive(self) -> None:
+        record = self.record("inconclusive", "regression")
+        record["base_outcome"] = {"right": 7, "wrong": 0, "errors": 3, "other": 0}
+        record["head_outcome"] = {"right": 8, "wrong": 0, "errors": 2, "other": 0}
+        with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("result.json"))):
+            code, _, _ = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
+        self.assertEqual(code, 2)
+
+    def test_all_errors_on_one_side_are_not_assessed(self) -> None:
+        record = self.record("not_assessed", "regression")
+        record["base_outcome"] = {"right": 0, "wrong": 0, "errors": 10, "other": 0}
+        record["head_outcome"] = {"right": 8, "wrong": 2, "errors": 0, "other": 0}
+        with mock.patch("plotarmor.cli.compare.run", return_value=(record, Path("result.json"))):
+            code, _, _ = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
+        self.assertEqual(code, 2)
+
         with mock.patch("plotarmor.cli.compare.run", side_effect=compare.CompareError("commit bad does not exist")):
             code, output, error = self.run_cli("compare", "agent.py", "--base", "bad", "--head", "b" * 40)
         self.assertEqual((code, output), (2, ""))
         self.assertIn("does not exist", error)
 
-    def test_dirty_checkout_is_reported(self) -> None:
+    def test_scenario_rejects_an_absolute_agent_path(self) -> None:
+        with self.assertRaisesRegex(compare.CompareError, "relative path"):
+            compare._scenario_agent_path("scenario.json", {"agent": "/tmp/other-clone/agent.py"})
+
+    def test_default_wrong_fact_does_not_copy_private_agent_text(self) -> None:
+        private = "foo@example.com /Users/someone/key-0123456789abcdef"
+        shown = compare._wrong_fact_text({"tool": "send_email", "actual": 2, "expected": 1})
+        self.assertNotIn(private, shown)
+        self.assertEqual(shown, "send_email was done 2 times, expected 1.")
+
         with mock.patch("plotarmor.cli.compare.run", side_effect=compare.CompareError("checkout is dirty")):
             code, output, error = self.run_cli("compare", "agent.py", "--base", "a" * 40, "--head", "b" * 40)
         self.assertEqual((code, output), (2, ""))

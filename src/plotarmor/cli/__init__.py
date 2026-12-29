@@ -217,6 +217,7 @@ def _parser() -> argparse.ArgumentParser:
     compare.add_argument("--right-means", dest="right_means", help="what right means")
     compare.add_argument("--other-means", dest="other_means", help="what other means")
     compare.add_argument("--finding-id", help="the finding id")
+    compare.add_argument("--include-wrong-answer", action="store_true", help="include the agent's wrong answer in the public result file")
     compare.add_argument("--id", help="result id; default: the agent file stem")
     compare.add_argument("--output-dir", "--dir", dest="output_dir", metavar="DIR", help="directory for <id>.run_result.json")
 
@@ -482,6 +483,7 @@ def _compare(args: argparse.Namespace) -> int:
             right_means=args.right_means,
             other_means=args.other_means,
             finding_id=args.finding_id,
+            include_wrong_answer=args.include_wrong_answer,
             expect=args.expect,
         )
     except KeyboardInterrupt:
