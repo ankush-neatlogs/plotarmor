@@ -34,7 +34,7 @@ The reviewer scenario can use these fault names. PlotArmor injects the fault in 
 | `rate_limit` | `rate_limit` |
 | `partial_result` | `malformed_json` |
 | `delivered_twice` | `duplicate_delivery` |
-| `server_error` | `disconnect_after_effect` |
+| `server_error` | `disconnect_before_effect` |
 
 If `agent` is null or absent, the command uses FILE. Without FILE, it gives an error that asks for FILE.
 

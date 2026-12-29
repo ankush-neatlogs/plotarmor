@@ -301,7 +301,7 @@ class ReaderScenarioTest(unittest.TestCase):
             "rate_limit": "rate_limit",
             "partial_result": "malformed_json",
             "delivered_twice": "duplicate_delivery",
-            "server_error": "disconnect_after_effect",
+            "server_error": "disconnect_before_effect",
         }
         for name, actual in expected.items():
             with self.subTest(name):
@@ -341,6 +341,7 @@ class ReaderScenarioTest(unittest.TestCase):
                 compare.run(None, scenario=str(scenario), output_dir=folder)
 
 
+class CompareWriterTest(unittest.TestCase):
     def test_default_harness_names_real_and_made_up_parts(self) -> None:
         record = compare_result.result(
             identifier="agent", scenario="A comparison.", base="a" * 8, head="b" * 8,

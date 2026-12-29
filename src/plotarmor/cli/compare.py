@@ -25,7 +25,7 @@ READER_FAULTS = {
     "rate_limit": "rate_limit",
     "partial_result": "malformed_json",
     "delivered_twice": "duplicate_delivery",
-    "server_error": "disconnect_after_effect",
+    "server_error": "disconnect_before_effect",
 }
 _SHA = re.compile(r"[0-9a-f]{40}")
 _DIRECTIONS = ("regression", "improvement", "no_change")
