@@ -541,12 +541,15 @@ def after_error(tool: ToolDef, error: BaseException) -> Ending:
     return Ending(ActionState.FAILED if no_effect else ActionState.UNCERTAIN)
 
 
-def check_status(answer: Any) -> JobStatus:
-    """What `job_status` returned."""
+def check_status(tool: ToolDef, answer: Any) -> JobStatus:
+    """What `job_status` returned, with a successful result checked against the tool contract."""
     status = answer if isinstance(answer, JobStatus) else JobStatus(answer)
+    state = JobState(status.state)
     if status.effect_id is not None and not (isinstance(status.effect_id, str) and status.effect_id.strip()):
         raise TypeError("the effect_id of a JobStatus must be text")
-    return JobStatus(JobState(status.state), status.effect_id, status.result)
+    if state is JobState.SUCCEEDED and status.result is not None and not _fits(tool, status.result):
+        raise ValueError("the result of a succeeded job does not match output_schema")
+    return JobStatus(state, status.effect_id, status.result)
 
 
 def _fits(tool: ToolDef, result: Any) -> bool:

@@ -500,7 +500,7 @@ def _job_status(job: _Job, job_id: str) -> Generator[Step, Any, JobStatus]:
     try:
         ask = status if math.isinf(left) else _limited_status(status, left / 1000)
         answer = yield from job.ask(ask, job_id)
-        return rules.check_status(answer) if job.now() < job.gives_up_at else unknown
+        return rules.check_status(job.tool, answer) if job.now() < job.gives_up_at else unknown
     except TimeoutError:
         if not math.isinf(job.gives_up_at):
             job.gives_up_at = job.now()
