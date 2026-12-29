@@ -19,12 +19,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from plotarmor import passport
 from plotarmor.agents import Answer, DifferentInputs, InProcessAgent, Trial, run_trial, same_inputs
+from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
 from plotarmor.contract import Effect, Request, Run, RunResult, Status, Verdict, canonical_json
 from plotarmor.interfaces import AgentAdapter, AgentTool
 from plotarmor.models import ModelResponse, ScriptedClient, TokenUsage
 from plotarmor.models import ToolCall as ModelToolCall
-from plotarmor.receipts import DEFAULT_RULES, check_message
+from plotarmor.receipts import DEFAULT_RULES, MessageCheck, check_message
 from plotarmor.reference import SYSTEM_PROMPT, SupportAgent
 from plotarmor.runtime import to_run
 from plotarmor.schema import (
@@ -52,6 +55,7 @@ from plotarmor.schema import (
 from plotarmor.words import call_names, in_words, with_names
 
 DEMO_SCHEMA = "plotarmor.demo/v1"
+DOCUMENT = "demo.json"
 SUBJECTS = (Subject.RAW, Subject.OBSERVE, Subject.GUARD)
 NAMES = {Subject.RAW: "Without PlotArmor", Subject.OBSERVE: "Observe mode", Subject.GUARD: "Guard mode"}
 DUPLICATES = "idempotency.no_duplicate_actions"
@@ -262,7 +266,7 @@ def compare(
     directory: str | Path,
     agent: Callable[[], AgentAdapter] = ReferenceAgent,
 ) -> Comparison:
-    """Run the scenario once on each subject, in `directory`, which must be new or empty.
+    """Run the scenario once on each subject, in `directory`, which must hold no comparison yet.
 
     `agent` makes the agent. Each trial gets a fresh one, and fresh sandboxes. Raises
     DifferentInputs if the trials differ in more than PlotArmor's switches, and ProofError if
@@ -270,9 +274,9 @@ def compare(
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    if any(directory.iterdir()):
+    if any((directory / subject.value).exists() for subject in SUBJECTS):
         # The Shield would take the runs for a repeat of the work that is on record there.
-        raise OSError(errno.ENOTEMPTY, "is not empty. Choose a new directory", str(directory))
+        raise _not_empty(directory)
     tools = {request.tool for request in scenario.requests}
     asked_for = sum(request.count for request in scenario.requests)
     rows: dict[Subject, Judged] = {}
@@ -283,16 +287,23 @@ def compare(
         trial = run_trial(subject_agent, scenario, subject, home)
         ledger = tuple(e for effects in trial.effects.values() for e in effects if e.tool in tools)
         seen = getattr(subject_agent, "transcripts", None) or [()]
-        run, result = (None, None) if subject is Subject.RAW else _judge(scenario, trial)
+        checked = None if subject is Subject.RAW else _judge(scenario, trial)
+        run, result = (checked.run, checked.result) if checked else (None, None)
         rows[subject] = Judged(trial, ledger, asked_for, tuple(seen[-1]), run, result)
         _keep(home, rows[subject])
+        if checked:
+            _keep_records(directory, trial, checked, subject is Subject.GUARD)
     same_inputs([row.trial for row in rows.values()])
     for row in rows.values():
         _agree(row, tools)
     return Comparison(scenario, rows, directory)
 
 
-def _judge(scenario: Scenario, trial: Trial) -> tuple[Run, RunResult]:
+def _not_empty(directory: Path) -> OSError:
+    return OSError(errno.ENOTEMPTY, "is not empty. Choose a new directory", str(directory))
+
+
+def _judge(scenario: Scenario, trial: Trial) -> MessageCheck:
     """The referee's verdict on the recorded events. The claims of the final message are read by rule."""
     run = to_run(
         trial.events,
@@ -301,8 +312,7 @@ def _judge(scenario: Scenario, trial: Trial) -> tuple[Run, RunResult]:
         prices=PRICES,
         title=f"{scenario.title} ({trial.subject.value})",
     )
-    checked = check_message(run, trial.events, DEFAULT_RULES)
-    return checked.run, checked.result
+    return check_message(run, trial.events, DEFAULT_RULES)
 
 
 def _agree(row: Judged, tools: set[str]) -> None:
@@ -336,6 +346,17 @@ def _keep(home: Path, row: Judged) -> None:
         (home / "events.jsonl").write_text(lines, encoding="utf-8")
         _write(home / "run.json", row.run.to_dict())
         _write(home / "result.json", row.result.to_dict())
+
+
+def _keep_records(directory: Path, trial: Trial, checked: MessageCheck, guarded: bool) -> None:
+    """The same run once more, as the records that `plotarmor show` and the web app read."""
+    records, scope = DirectoryRecords(directory), (ORGANIZATION, PROJECT)
+    actions = passport.action_receipts(trial.events) if guarded else ()
+    receipts = passport.Receipts(actions if guarded else None, checked.receipts)
+    final = passport.finalize(trial.events, checked.run.run_id, result=checked.result, receipts=receipts)
+    DirectoryEvents(directory).keep(trial.events)
+    for record in (checked.result, *checked.receipts, *actions, final):
+        records.put(*scope, record)
 
 
 def _write(path: Path, value: Any) -> None:
@@ -462,7 +483,26 @@ def _verdict(row: Judged) -> str:
 # --- Output ------------------------------------------------------------------------------------------
 
 
-def as_json(comparison: Comparison, points: Sequence[Point]) -> dict[str, Any]:
+@dataclass(frozen=True, slots=True)
+class Before:
+    """What `plotarmor assess` says about the same agent, in the same directory."""
+
+    assessment_id: str
+    verdict: str
+    title: str
+    reason: str
+
+
+def assessed(directory: str | Path, tell: Callable[[str], None]) -> Before:
+    """Test the agent of the demo as before a release. `directory` must be new or empty."""
+    from plotarmor.cli import assess  # it needs the agent from here
+
+    done = assess.assess(directory, agent=ReferenceAgent, tell=tell)
+    report = done.assessment
+    return Before(report.assessment_id, report.verdict.value, assess.title(done), assess.reason(done))
+
+
+def as_json(comparison: Comparison, points: Sequence[Point], before: Before | None = None) -> dict[str, Any]:
     scenario = comparison.scenario
     runs = []
     for subject, row in comparison.rows.items():
@@ -502,17 +542,19 @@ def as_json(comparison: Comparison, points: Sequence[Point]) -> dict[str, Any]:
         "scenario": {
             "scenario_id": scenario.scenario_id,
             "task": scenario.task,
+            "story": _story(comparison.rows[Subject.OBSERVE]),
             "requests": [asdict(request) for request in scenario.requests],
             "fault_plan": scenario.fault_plan.to_dict(),
             "sha256": scenario.digest(),
         },
         "runs": runs,
         "proof": {"holds": all(p.ok for p in points), "points": [asdict(p) for p in points]},
+        "before_release": None if before is None else asdict(before),
         "directory": str(comparison.directory),
     }
 
 
-def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
+def as_text(comparison: Comparison, points: Sequence[Point], before: Before | None = None) -> str:
     rows = comparison.rows
     out = [
         "PlotArmor demo: two refunds against one",
@@ -555,11 +597,16 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
     else:
         out.append("  THE PROOF DOES NOT HOLD. Checked against the ledger and the recorded events:")
     out += [f"    {'ok  ' if point.ok else 'FAIL'} {point.text}" for point in points]
+    if before is not None:
+        out += [
+            "",
+            f"  Before a release, `plotarmor assess` says {before.verdict} about this agent, without the guard:",
+            f"    {before.reason}",
+        ]
+    out += ["", f"  Evidence: {comparison.directory}"]
     out += [
-        "",
-        f"  Evidence: {comparison.directory}",
-        "  Check it yourself:",
-        f"    {_command()} check {comparison.directory / 'observe' / 'run.json'}",
+        f"  As web pages: {command()} show {comparison.directory}",
+        f"  Check it yourself: {command()} check {comparison.directory / 'observe' / 'run.json'}",
         "  Everything here is synthetic: a scripted model and a fake payment system. No network, no key.",
     ]
     # A line with the path stays whole, so that it can be copied.
@@ -588,7 +635,7 @@ def _story(observed: Judged) -> list[str]:
     return told
 
 
-def _command() -> str:
+def command() -> str:
     """How this program was started, so that the line below can be copied."""
     started = Path(sys.argv[0])
     return sys.argv[0] if started.name == "plotarmor" and len(started.parts) > 1 else "plotarmor"
@@ -627,7 +674,8 @@ def _reasons(row: Judged) -> list[str]:
     failed.sort(key=lambda finding: finding.check != DUPLICATES)  # the duplicate first, if it is there
     for finding in failed[:1]:
         lines.append(in_words(finding.check, finding.status, finding.subject))
-        lines.append(with_names(finding.summary, names))
+        amount = re.compile(r"amount_minor (\d+), currency USD")  # what the tool gets, and nobody says
+        lines.append(amount.sub(lambda found: _money(int(found[1])), with_names(finding.summary, names)))
         if finding.check == DUPLICATES:
             made = [f"{e.id} by {names.get(e.call_id or '', 'an unknown call')}" for e in row.run.effects or ()]
             lines.append(f"Evidence, read back from the payment system: {', '.join(made)}.")
@@ -641,11 +689,21 @@ def _reasons(row: Judged) -> list[str]:
     return lines
 
 
-def main(directory: str | Path, as_json_text: bool) -> tuple[int, str]:
-    """The exit code and the text for stdout. 0 only if every point of the proof holds."""
+def main(
+    directory: str | Path, as_json_text: bool, tell: Callable[[str], None] | None = None
+) -> tuple[int, str]:
+    """The exit code and the text for stdout. 0 only if every point of the proof holds.
+
+    With `tell`, which gets a line for each step, the agent is also tested as before a release, so that
+    every page of the web app has something to show.
+    """
+    directory = Path(directory)
+    if directory.is_dir() and any(directory.iterdir()):
+        raise _not_empty(directory)
+    before = None if tell is None else assessed(directory, tell)
     comparison = compare(refund_scenario(), directory, ReferenceAgent)
     points = proof(comparison)
-    document = as_json(comparison, points)
-    _write(comparison.directory / "demo.json", document)
-    text = json.dumps(document, indent=2, allow_nan=False) if as_json_text else as_text(comparison, points)
+    document = as_json(comparison, points, before)
+    _write(comparison.directory / DOCUMENT, document)
+    text = json.dumps(document, indent=2, allow_nan=False) if as_json_text else as_text(comparison, points, before)
     return (0 if document["proof"]["holds"] else 1), text

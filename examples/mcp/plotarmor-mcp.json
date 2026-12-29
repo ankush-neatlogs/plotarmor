@@ -1,0 +1,14 @@
+{
+  "agent": "refund-agent",
+  "tools": {
+    "create_refund": {
+      "side_effect": "irreversible",
+      "identity_fields": ["order_id"],
+      "content_fields": ["amount"],
+      "timeout_ms": 1000,
+      "effect_id_field": "refund_id",
+      "read_back": {"tool": "list_refunds", "items": "refunds"}
+    },
+    "list_refunds": {"side_effect": "read"}
+  }
+}

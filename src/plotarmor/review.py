@@ -21,8 +21,7 @@ from plotarmor.contract import (
     Status,
     Verdict,
 )
-from plotarmor.engine import check_run
-from plotarmor.receipts import DEFAULT_RULES, PartKind, Reading, check_message, with_claims
+from plotarmor.receipts import DEFAULT_RULES, MessageCheck, PartKind, Reading, check_message
 from plotarmor.receipts.reading import build, doubt
 from plotarmor.runtime.referee import Gap, GapKind, find_gaps, to_run
 from plotarmor.runtime.runs import microusd
@@ -120,6 +119,30 @@ def review(
     prices: PriceTable | Iterable[PriceTable] | None = None,
 ) -> Report:
     """See `Armor.check`. `events` are those of one run and its sub-agents."""
+    checked, tools, can_read_claims = judge(
+        events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices
+    )
+    run, result = checked.run, checked.result
+    context = _Context(run, events, tools, find_gaps(events), can_read_claims)
+    ordered = sorted(
+        result.findings, key=lambda f: _ORDER.index(f.check) if f.check in _ORDER else len(_ORDER)
+    )
+    answers = tuple(context.answer(finding) for finding in ordered)
+    return Report(result.verdict, _summary(result, answers), answers, context.did(), run, result)
+
+
+def judge(
+    events: Sequence[Event],
+    earlier: Iterable[Event] = (),
+    *,
+    says: Mapping[str, str | Sequence[str]] | None = None,
+    max_cost_usd: float | None = None,
+    tool_cost_usd: float | Mapping[str, float] | None = None,
+    prices: PriceTable | Iterable[PriceTable] | None = None,
+    title: str | None = None,
+) -> tuple[MessageCheck, dict[str, ToolDef], bool]:
+    """The referee's result for a run with the sentences of its owner, the tools of the run, and whether
+    any rule can read a claim about them."""
     tools = _definitions(events)
     sentences = [_Sentence(tools, tool, text) for tool, texts in (says or {}).items() for text in _list(texts)]
     # A rule for the refunds of another tool would find no record, and call a true sentence false.
@@ -129,19 +152,21 @@ def review(
         earlier=earlier,
         claim_types=tuple(dict.fromkeys([*(s.tool for s in sentences), *(rule.claim.type for rule in rules)])),
         max_cost_per_success_microusd=None if max_cost_usd is None else microusd(max_cost_usd),
-        prices=_prices(prices, tool_cost_usd, tools),
+        prices=price_tables(prices, tool_cost_usd, tools),
+        title=title,
     )
-    checked = check_message(run, events, rules)
-    run, result = checked.run, checked.result
-    if checked.reading is not None and sentences:
-        run = with_claims(run, _with_sentences(checked.reading, sentences, rules))
-        result = check_run(run)
-    context = _Context(run, events, tools, find_gaps(events), bool(sentences or rules))
-    ordered = sorted(
-        result.findings, key=lambda f: _ORDER.index(f.check) if f.check in _ORDER else len(_ORDER)
+    checked = check_message(
+        run, events, rules, read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading
     )
-    answers = tuple(context.answer(finding) for finding in ordered)
-    return Report(result.verdict, _summary(result, answers), answers, context.did(), run, result)
+    return checked, tools, bool(sentences or rules)
+
+
+def check_says(tools: Mapping[str, ToolDef], says: Mapping[str, str | Sequence[str]]) -> None:
+    """Raise ValueError, with what to write, if a sentence cannot be used. For whoever has the sentences
+    before there is a run."""
+    for tool, texts in says.items():
+        for text in _list(texts):
+            _Sentence(tools, tool, text)
 
 
 def _definitions(events: Iterable[Event]) -> dict[str, ToolDef]:
@@ -158,7 +183,7 @@ def _list(value: str | Sequence[str]) -> Sequence[str]:
     return [value] if isinstance(value, str) else value
 
 
-def _prices(
+def price_tables(
     prices: PriceTable | Iterable[PriceTable] | None,
     of_a_call: float | Mapping[str, float] | None,
     tools: Iterable[str],
@@ -322,9 +347,9 @@ class _Context:
     def _repair(self, finding: Finding) -> tuple[str, ...]:
         repeats = finding.check in (*_NEED_EFFECTS, "toolcert.idempotency")
         if repeats and self._done_twice() and not self.guard:
-            return (_GUARD,)
+            return (GUARD_STEP,)
         if finding.check == "toolcert.idempotency" and not self.guard:
-            return (_GUARD,)
+            return (GUARD_STEP,)
         if finding.check == "idempotency.readback" and "does not say which record" in finding.summary:
             return ('Name the field of the result that holds the id of the record: effect_id_field="refund_id".',)
         if finding.check == "toolcert.timeout":
@@ -444,7 +469,7 @@ class _Context:
         return f"Nobody told PlotArmor {' and '.join(lacks)}.", tuple(todo)
 
 
-_GUARD = (
+GUARD_STEP = (
     'Turn on guard mode: Armor.local(..., mode="guard"). A second try then gets the answer of the first, '
     "and the tool does not run again."
 )
@@ -520,8 +545,20 @@ def _summary(result: RunResult, answers: Sequence[Answer]) -> str:
         if wrong:
             return "what must be right is proven, but something else is wrong."
         return "what must be right is proven. Some other things are not known."
-    if any(a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE) for a in answers):
-        return "something is wrong."
+    # What is wrong, and not only that something is: it is the one line that everybody reads.
+    failed = [a for a in answers if a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
+    if failed:
+        done = any(a.check == "outcome.requested_effects" and a.status is Status.MET for a in answers)
+        if done and all(a.check == "toolcert.idempotency" and a.status is Status.NOT_MET for a in failed):
+            tools = _and([a.tool or "" for a in failed])
+            return (
+                f"this run did what was asked, but the next time an answer of {tools} gets lost, the same thing "
+                "would be done twice."
+            )
+        if failed[0].check == DUPLICATES and failed[0].why:
+            return failed[0].why.split(". ")[0].removesuffix(".") + "."
+        text = failed[0].text
+        return text if failed[0].tool and text.startswith(failed[0].tool) else text[0].lower() + text[1:]
     return "nothing is known to be wrong, but something that must be right is not proven yet."
 
 

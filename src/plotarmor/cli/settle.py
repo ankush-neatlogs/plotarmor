@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
+from plotarmor.cli.snapshot import snapshot
 from plotarmor.schema import ActionRecord
-from plotarmor.shield import CannotSettle, SqliteActionStore, settle, write_name
+from plotarmor.shield import ActionStoreError, CannotSettle, SqliteActionStore, settle, write_name
 
 
 def main(
@@ -22,15 +24,14 @@ def main(
     """Raises CannotSettle or ActionStoreError."""
     if not Path(file).is_file():
         raise CannotSettle(f"there is no file {file}")  # the store would make a new one
+    if write is None:
+        if happened is not None or person or reason or effect_id:
+            raise CannotSettle("name the write that you settle. Without any option, you get the list")
+        out("\n".join(_line(record, age_ms) for record, age_ms in _in_doubt(file)) or "No write is in doubt.")
+        return 0
     store = SqliteActionStore(file)
     try:
-        doubts = store.in_doubt()
-        if write is None:
-            if happened is not None or person or reason or effect_id:
-                raise CannotSettle("name the write that you settle. Without any option, you get the list")
-            out("\n".join(_line(record, age_ms) for record, age_ms in doubts) or "No write is in doubt.")
-            return 0
-        record = _named(write, [record for record, _ in doubts])
+        record = _named(write, [record for record, _ in store.in_doubt()])
         if happened is None:
             raise CannotSettle("say --happened or --did-not-happen")
         if not person or not reason:
@@ -51,6 +52,19 @@ def main(
     then = "It is done, and the agent is told so." if happened else "It did not happen. The next call makes it."
     out(f"{write_name(settled)}  {settled.tool}: {then}")
     return 0
+
+
+def _in_doubt(file: str) -> list[tuple[ActionRecord, int]]:
+    """A list is no reason to write to the file."""
+    try:
+        with snapshot(file) as copy:
+            store = SqliteActionStore(copy)
+            try:
+                return list(store.in_doubt())
+            finally:
+                store.close()
+    except (sqlite3.Error, ActionStoreError) as exc:
+        raise CannotSettle(f"{file} cannot be read as a file with claims: {exc}") from exc
 
 
 def _named(write: str, records: list[ActionRecord]) -> ActionRecord:

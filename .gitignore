@@ -5,3 +5,6 @@ dist/
 build/
 .DS_Store
 .claude/
+*.pem
+# The second copy of the demo in docs/demo-script.md.
+/fallback/
