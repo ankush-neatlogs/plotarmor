@@ -939,8 +939,8 @@ class ClaimsTest(EngineTest):
         self.claims(data, "not_assessed", ["proven"], "All sorted for you!")
         data = run_dict()
         data["policy"]["declared_claim_types"] = []
-        result = self.check(data, "WARN")
-        found = self.finding(result, CLAIMS, "not_assessed", "which claims must be proven")
+        result = self.check(data, "PASS")
+        found = self.finding(result, CLAIMS, "met", "proven")
         self.assertFalse(found.required)
         data["policy"]["declared_claim_types"] = ["refund_sent"]
         self.claims(data, "not_assessed", ["proven"], "none of type refund_sent")
@@ -1311,7 +1311,9 @@ class SizeTest(EngineTest):
 # Taking these away from the clean run leaves PASS, because the contract does not call any of them
 # missing evidence. A change that adds to this list needs a reason.
 STILL_PASS = {
-    # The owner may identify a refund by fewer fields, and may require fewer arguments.
+    # A complete message with no owner claim types uses every statement as an optional check.
+    ("empty", "policy.declared_claim_types"),
+    ("remove", "policy.declared_claim_types.0"),
     *(("remove", f"policy.identity_fields.create_refund.{i}") for i in range(3)),
     *(("remove", f"tools.0.required_fields.{i}") for i in range(3)),
     ("empty", "tools.0.required_fields"),

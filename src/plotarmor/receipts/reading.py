@@ -150,11 +150,12 @@ def _doubt_what_the_rest_decides(parts: list[Part]) -> list[Part]:
     unclear = any(part.kind is PartKind.UNCLASSIFIED for part in parts)
     out = []
     for part in parts:
+        keep_judge_denials = part.read_by.startswith("judge:")
         if part.why == _SAYS_DONE and not any(part.claims for part in parts):
             part = replace(part, kind=PartKind.UNCLASSIFIED, why="It does not say what was done.")
         claims = tuple(
             _plain_claim(claim.type, claim.text)
-            if claim.denied and (unclear or any(_may_be_the_same(claim, other) for other in done))
+            if claim.denied and not keep_judge_denials and (unclear or any(_may_be_the_same(claim, other) for other in done))
             else claim
             for claim in part.claims
         )
