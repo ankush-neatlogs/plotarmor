@@ -54,6 +54,8 @@ logger = logging.getLogger("plotarmor.service")
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_EVENTS = 1_000  # in one request
 MOST = 200  # records on one page
+# All that a person may say with a settlement. Whatever joins the request later is refused until it is here.
+SETTLES = {"record", "state", "now_ms", "effect_id", "confirmed_by", "settlement"}
 NOT_FOUND = "There is no such record in this project."
 T = TypeVar("T")
 
@@ -314,7 +316,12 @@ def create_app(
         )
         # The key of an agent ends its own writes. It does not speak for a person, and the key of a person
         # does not speak for a tool.
-        need(who, "settle" if settlement is not None or by is ConfirmedBy.PERSON else "ingest")
+        by_person = settlement is not None or by is ConfirmedBy.PERSON
+        need(who, "settle" if by_person else "ingest")
+        if by_person:
+            for name in sorted(set(body) - SETTLES):
+                if body[name] is not None:
+                    raise ContractError(name, "is not for a person to say. Only the tool can")
         if settlement is not None and settlement.person != who.label:
             raise Refused(403, "wrong_person", f"This key decides in the name of {who.label!r}, and of nobody else.")
         own(who, record)

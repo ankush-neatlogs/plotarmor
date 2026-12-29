@@ -35,7 +35,7 @@ docker compose run --rm setup create-key --organization acme --project support -
 |---|---|---|
 | `ingest` | Agents | Claim and finish writes, and send events. It gets the stored result of a write back, for the agent that repeats it, so keep it as secret as those results |
 | `read` | People and the web app | Read runs, passports, results and receipts. It never gets a stored result |
-| `settle` | A person who decides about a write in doubt | Find the slots of an action, without the stored result, and end a write with a `settlement`. Nothing else |
+| `settle` | A person who decides about a write in doubt | Find the slots of an action, without the stored result, and end a write with a `settlement`: whether it happened, why, and the id of the effect. It can store no result, since an agent would take that for the answer of the tool. Nothing else |
 | `assess`, `admin` | | Nothing yet |
 
 The first key has `ingest` and `read`. Give each agent a key with `ingest` only. A key with `ingest` cannot settle a write or say that a person confirmed it, and a key with `settle` cannot claim a write or end one in any other way. So never give an agent a key with `settle`: then its word would count as that of a person. There is no command yet that revokes a key: see below.
