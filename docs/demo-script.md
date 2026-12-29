@@ -228,9 +228,18 @@ On a quiet machine the commands need about 20 of the 300 seconds. The rest is yo
 
 **Is the demo rigged?** The agent follows a script, and the lost answer is planned. That is on the page too. What happens then is not written down anywhere: the refunds are counted in the ledger of the fake payment system. [A test](../tests/test_demo.py) takes the guard out, and then the demo shows two refunds and fails.
 
-**Do real models do this?** Yes. On SafeRetry-Bench each model that we measured made some writes twice without PlotArmor, and some models more often than others. [The numbers](headline.md).
+**Do real models do this?** Yes. On SafeRetry-Bench each model that we measured made some writes twice without PlotArmor, and some models more often than others. [The numbers](benchmark-numbers.md#every-other-label).
 
-**What did you measure?** The guard with real models, on benchmarks that others wrote, on the same tasks with it and without it. On SafeRetry-Bench, with 240 pairs of runs for each of three models, unsafe runs fell from 24 to 7, from 36 to 12 and from 52 to 18. Solved tasks fell too: from 143 to 135, from 120 to 108 and from 154 to 142. And most runs that are no longer unsafe are not solved either: of 81, 18 were solved, and in 58 the state was right but the agent reported a failure. [The numbers](headline.md) come with their intervals and with the sentences that we may not say. This was the first version of the guard. A later one has to be measured again.
+**What did you measure?** The guard with real models, on benchmarks that others wrote, on the same tasks with it and without it. On SafeRetry-Bench all 4 models had fewer unsafe runs with PlotArmor, and all 4 also solved fewer tasks:
+
+| 240 pairs of runs each | Unsafe runs, without → with | Solved tasks, without → with |
+|---|---|---|
+| DeepSeek V4.1 Flash 1214 | 24 → 7 | 143 → 135 |
+| Claude Haiku 5.5 | 36 → 12 | 120 → 108 |
+| Qwen3.8 Flash | 52 → 18 | 154 → 142 |
+| GPT-6.3 Astra | 39 → 18 | 131 → 124 |
+
+Say the other half too: of 103 runs that were unsafe without PlotArmor and not with it, 26 were solved, and in 70 the state was right but the agent reported a failure or asked for help. The loss of solved tasks may be chance for each model alone. On ACID-Bench and tau2-bench there was no gain: the results were 5.8 and 1.1 points lower with PlotArmor, which may be chance too. This was the first version of the guard: a later one has to be measured again. [The numbers](benchmark-numbers.md) come with their intervals and limits.
 
 **What have you not measured?** Anything in production. Our systems are fake, and the faults are planted.
 
@@ -248,6 +257,6 @@ On a quiet machine the commands need about 20 of the 300 seconds. The rest is yo
 
 **What does it cost in time?** Little when it only records, and some tens of milliseconds for a guarded write, because the claim is on disk before the write starts. After a lost answer it waits until the first call can no longer be working. [Measured on one laptop](overhead.md).
 
-**What is not finished?** A hosted service for a whole team. The guard works for all processes on one machine that share a file, and not yet across machines. The certificate covers the recorded runs of one version, and promises nothing about other versions.
+**What is not finished?** Nobody hosts it for you. A file is enough for the agents of one machine. For several machines there is [a service](service.md) that a team starts itself, and it says there what it does not do yet. The certificate covers the recorded runs of one version, and promises nothing about other versions.
 
 **Is my data safe?** Nothing leaves the machine. Fields with names such as `password` or `token` are removed before anything is stored, and you can name more. The records hold what your tools sent and received, so treat the folder like a log of your payment system.
