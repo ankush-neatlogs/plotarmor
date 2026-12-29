@@ -209,7 +209,7 @@ class HttpModelTest(unittest.TestCase):
             self.answer({"error": {"message": f"overloaded {KEY}"}}, 503)
         error = self.failure(self.model())
         self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("provider_failed", 503, 3))
-        self.assertIn("overloaded [key]", str(error))
+        self.assertIn("overloaded [redacted]", str(error))
 
     def test_a_timeout_says_so(self) -> None:
         self.answer("hang")
@@ -337,11 +337,11 @@ class HttpModelTest(unittest.TestCase):
                     for _ in range(2):
                         with self.assertRaises(ModelError) as caught:
                             recorder.complete([user("Hi")])
-                        self.assertTrue(str(caught.exception).endswith("bad key [key]."), caught.exception)
+                        self.assertTrue(str(caught.exception).endswith("bad key [redacted]."), caught.exception)
                     response = recorder.complete([user("Hi")])
-                    self.assertEqual(response.text, "It is [key].")
-                    self.assertEqual(response.tool_calls[0].arguments, {"[key]": ["[key]"]})
-                    self.assertEqual(response.tool_calls[1].arguments, '{"a": "[key]')
+                    self.assertEqual(response.text, "It is [redacted].")
+                    self.assertEqual(response.tool_calls[0].arguments, {"[redacted]": ["[redacted]"]})
+                    self.assertEqual(response.tool_calls[1].arguments, '{"a": "[redacted]')
                     for each in (key, escaped(key), form):
                         self.assertNotIn(each, path.read_text())
                         self.assertNotIn(each, str(response))

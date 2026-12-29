@@ -19,11 +19,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 
-from measurements.openrouter import NotAllowed, read_answer, reserve
+from measurements.openrouter import NotAllowed, read_answer, read_error, reserve
 from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError
 from plotarmor.contract import ContractError, loads
 from plotarmor.models import ModelResponse, TokenUsage
-from plotarmor.models.http import _hide
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 _FOR_ALL = {401, 402, 403, 404}  # the key, the money or the model, and never one conversation alone
@@ -108,9 +107,9 @@ def openrouter(model: str, fixed: Mapping[str, Any], key: str, ledger: Ledger, u
         status, answer = 502, _error("the provider gave no answer")
         try:
             with _direct.open(request, timeout=600) as response:
-                status, answer = response.status, read_answer(ledger, held, response.read())
+                status, answer = response.status, read_answer(ledger, held, response.read(), key)
         except urllib.error.HTTPError as error:
-            status, answer = error.code, _error(f"the provider answered HTTP {error.code}{_said(error, key)}")
+            status, answer = error.code, _error(f"the provider answered HTTP {error.code}{read_error(ledger, held, error, key)}")
         except (OSError, ValueError):
             pass
         if status == 200:
@@ -156,17 +155,6 @@ def responses(model: str, reasoning: Mapping[str, Any] | None, base_url: str, le
         }
 
     return send
-
-
-def _said(error: urllib.error.HTTPError, key: str) -> str:
-    """The provider's own words without the key. After 401 and 403 they are left out: providers quote
-    parts of the key there."""
-    if error.code in (401, 403):
-        return ""
-    try:
-        return f": {_hide(key, error.read(1 << 16).decode(errors='replace'))}"[:2000]
-    except OSError:
-        return ""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

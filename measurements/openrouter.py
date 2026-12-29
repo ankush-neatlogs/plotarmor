@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import http.client
 import json
+import urllib.error
 from typing import Any
 from urllib.parse import urlsplit
 
 from measurements.responses_bridge import CapReached, Ledger
 from plotarmor.contract import ContractError, loads
+from plotarmor.models.keys import without_key
 
 ALLOWED = frozenset(
     {
@@ -61,8 +64,11 @@ def reserve(ledger: Ledger, body: dict[str, Any]) -> tuple[bytes, float]:
     return data, ledger.hold(len(data))
 
 
-def read_answer(ledger: Ledger, held: float, raw: bytes) -> dict[str, Any]:
-    """Ambiguous usage is not evidence that a provider charged less than the hold."""
+def read_answer(ledger: Ledger, held: float, raw: bytes, key: str) -> dict[str, Any]:
+    """Ambiguous usage is not evidence that a provider charged less than the hold. An answer with `key`, which
+    this process sent, is not read at all."""
+    if without_key(key, raw)[1]:
+        raise ledger.key_came_back(held, "an answer")
     try:
         answer = loads(raw)
         if not isinstance(answer, dict):
@@ -72,6 +78,18 @@ def read_answer(ledger: Ledger, held: float, raw: bytes) -> dict[str, Any]:
     except (ContractError, CapReached):
         ledger.settle(held, None, "invalid response or wrong model")
         raise CapReached("the response does not establish one model and unambiguous usage") from None
+
+
+def read_error(ledger: Ledger, held: float, error: urllib.error.HTTPError, key: str) -> str:
+    """What the provider said, without the key. After 401 and 403 its words are left out: providers quote
+    parts of the key there. An error with the whole key ends the run."""
+    try:
+        said, whole = without_key(key, error.read(1 << 20))
+    except (OSError, http.client.HTTPException):
+        return ""
+    if whole:
+        raise ledger.key_came_back(held, f"an error with HTTP {error.code}")
+    return "" if error.code in (401, 403) else f": {said}"[:2000]
 
 
 if __name__ == "__main__":
