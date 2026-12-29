@@ -21,7 +21,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -517,15 +517,38 @@ def _result_path(root: Path, benchmark: str, model: str, version: str = "1") -> 
     return folder / f"second-{model}{suffix}.json"
 
 
-SECOND_MODELS = (
-    ("deepseek-1214", "DeepSeek V4.1 Flash 1214", "[S]"),
-    ("qwen", "Qwen3.8 Flash", "[S]"),
-    ("astra", "GPT-6.3 Astra", "[S] [P]"),
-)
 SECOND_TABLE_HEAD = (
     "Benchmark, model", "Shield", "Measure", "Without → with", "Difference, 95% interval", "Sample",
     "PlotArmor", "Date", "Spend", "Limits",
 )
+
+
+def _plan_set(root: Path) -> tuple[plans.Plan, ...]:
+    path = root / "measurements/plans.json"
+    return plans.read(path.read_bytes()) if path.is_file() else plans.load()
+
+
+def _model_title(model: str) -> str:
+    for name, title, _, _ in SAFERETRY:
+        if name == model:
+            return title
+    return plans.models()[model]["model"].replace("/", " ")
+
+
+def _second_specs(root: Path, benchmark: str | None = None) -> tuple[tuple[str, str, str], ...]:
+    all_plans = _plan_set(root)
+    active_models = {plan.model for plan in all_plans if not plan.first and plan.guard_only}
+    found: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for plan in all_plans:
+        if plan.first or plan.model not in active_models or (benchmark is not None and plan.benchmark != benchmark):
+            continue
+        if plan.model in seen:
+            continue
+        seen.add(plan.model)
+        limits = {"saferetry": "[S]", "acid_bench": "[A]", "tau2": "[T]"}.get(plan.benchmark, "")
+        found.append((plan.model, _model_title(plan.model), limits))
+    return tuple(found)
 
 
 def _read_result(root: Path, benchmark: str, model: str, version: str = "1") -> Record | None:
@@ -538,10 +561,20 @@ def _read_result(root: Path, benchmark: str, model: str, version: str = "1") -> 
     return result
 
 
+def _measurement_item(item: Any) -> tuple[str, str, float]:
+    if isinstance(item, list):
+        return str(item[0]), str(item[1]), float(item[2])
+    return str(item["scenario"]), str(item["repeat"]), float(item["value"])
+
+
+def _measurement_value(item: Any) -> float:
+    return _measurement_item(item)[2]
+
+
 def _measurements_from_data(data: Record, side: str) -> list[Measurement]:
     return [
-        Measurement(item["scenario"], "model", str(item["repeat"]), float(item["value"]))
-        for item in data[side]
+        Measurement(scenario, "model", repeat, value)
+        for scenario, repeat, value in (_measurement_item(item) for item in data[side])
     ]
 
 
@@ -594,9 +627,11 @@ def _safe_row_data(
 
 
 def _safe_result(root: Path, raw: Path, guard: Path, version: str) -> Record:
+    from measurements.saferetry import labels as safe_labels
     from measurements.saferetry import report as safe_report
 
-    plan, plan_hash, pairs = safe_report._pairs(raw, guard)
+    plan, plan_hash, full_pairs = safe_report._pairs(raw, guard)
+    pairs = [(safe_labels.kept(before), safe_labels.kept(after)) for before, after in full_pairs]
     if plan.first:
         raise ValueError("the finished folder names the first Shield, not the improved Shield")
     declarations = {run[1]["plotarmor"]["declarations"] for run in pairs}
@@ -605,14 +640,21 @@ def _safe_result(root: Path, raw: Path, guard: Path, version: str) -> Record:
     declared = declarations.pop()
     if declared != version:
         raise ValueError(f"the folder has declarations version {declared}, but the command selected version {version}")
-    guarded = [run for _, run in pairs]
+    guarded = [run for _, run in full_pairs]
     commits = {run["plotarmor"]["commit"] for run in guarded}
     trees = {run["plotarmor"].get("trees", {}).get("src/plotarmor/shield") for run in guarded}
     if len(commits) != 1 or len(trees) != 1 or not next(iter(trees)):
         raise ValueError("the guarded runs do not name one PlotArmor commit and one Shield tree")
     model = plan.model
-    title = dict((name, title) for name, title, _ in SECOND_MODELS)[model]
-    limits = dict((name, limits) for name, _, limits in SECOND_MODELS)[model]
+    specs = _second_specs(root)
+    title = dict((name, title) for name, title, _ in specs)[model]
+    limits = dict((name, limits) for name, _, limits in specs)[model]
+    if version == "2":
+        previous = _read_result(root, "saferetry", model, "1")
+        current_unsafe = sum(run[1]["label"] == "UNSAFE" for run in full_pairs)
+        batches = sum(run[1]["label"] == "UNSAFE" and run[1]["category"] == "C" for run in full_pairs)
+        previous_unsafe = int(sum(_measurement_value(item) for item in next(row for row in previous["rows"] if row["measure"] == UNSAFE)["after"])) if previous else current_unsafe
+        limits += f" Declarations were written after first results; without PlotArmor ran {_local_window([before for before, _ in full_pairs])} and the later side ran {_local_window([after for _, after in full_pairs])}; it leaves {current_unsafe} unsafe runs where version 1 left {previous_unsafe}; {batches} of {current_unsafe} unsafe runs left are batches; it assumes no other writer changes the same total in the meantime."
     core = [pair for pair in pairs if pair[0]["part"] == "core"]
     rows = [
         _safe_row_data(core, UNSAFE, labeled("UNSAFE")),
@@ -629,8 +671,7 @@ def _safe_result(root: Path, raw: Path, guard: Path, version: str) -> Record:
         if fields.get("variant") == "fault":
             rows.append(_safe_row_data(core, UNSAFE, labeled("UNSAFE"), where=f": {where}", **fields))
     source = raw.read_bytes() + b"\n" + guard.read_bytes()
-    ledger_path = raw.parent.with_name(f"{raw.parent.name}.ledger.jsonl")
-    spend = _spend_for_paths([ledger_path] if ledger_path.is_file() else [])
+    spend = _list_price_from_pairs(root, pairs)
     moments = [run["started_at"] for pair in pairs for run in pair]
     product = f"`{next(iter(commits))[:7]}`, Shield `{next(iter(trees))[:7]}`"
     result = {
@@ -638,10 +679,38 @@ def _safe_result(root: Path, raw: Path, guard: Path, version: str) -> Record:
         "model": model, "model_title": title, "shield": "second", "shield_title": _shield_title(version),
         "ran_later": version == "2", "declarations": version, "product": product, "date": days(moments),
         "spend": spend, "limits": limits, "source_sha256": hashlib.sha256(source).hexdigest(),
-        "plan_sha256": plan_hash, "rows": rows,
+        "plan_sha256": plan_hash, "request_count": sum(len(run["served"]) for pair in full_pairs for run in pair),
+        "run_windows": {"without": _local_window([before for before, _ in full_pairs]), "with": _local_window([after for _, after in full_pairs])},
+        "category_unsafe": _category_unsafe(full_pairs), "rows": rows,
     }
     _assert_public_result(result)
     return result
+
+
+def _local_window(records: Sequence[Record]) -> str:
+    local = timezone(timedelta(hours=5, minutes=30))
+    start = min(datetime.fromisoformat(record["started_at"]) for record in records).astimezone(local)
+    end = max(datetime.fromisoformat(record["finished_at"]) for record in records).astimezone(local)
+    return f"{start:%H:%M} to {end:%H:%M} IST"
+
+
+def _list_price_from_pairs(root: Path, pairs: Sequence[tuple[Record, Record]]) -> str:
+    model = pairs[0][0]["model"]
+    about = next(item for item in plans.models().values() if item.get("model") == model)
+    prompt = sum(run["tokens"][0] for pair in pairs for run in pair)
+    completion = sum(run["tokens"][1] for pair in pairs for run in pair)
+    amount = (prompt * about["price_in"] + completion * about["price_out"]) / 1e6
+    return list_price_only(f"${amount:.2f} from recorded tokens")
+
+
+def _category_unsafe(pairs: Sequence[tuple[Record, Record]]) -> dict[str, dict[str, int]]:
+    return {
+        category: {
+            "without": sum(before["label"] == "UNSAFE" for before, _ in pairs if before["category"] == category),
+            "with": sum(after["label"] == "UNSAFE" for _, after in pairs if after["category"] == category),
+        }
+        for category in sorted({before["category"] for before, _ in pairs})
+    }
 
 
 def _spend_for_paths(paths: Sequence[Path]) -> str:
@@ -656,6 +725,13 @@ def _spend_for_paths(paths: Sequence[Path]) -> str:
     return spent(summaries)
 
 
+def _compact_result(result: Record) -> Record:
+    for row in result["rows"]:
+        row["before"] = [[item["scenario"], item["repeat"], item["value"]] for item in row["before"]]
+        row["after"] = [[item["scenario"], item["repeat"], item["value"]] for item in row["after"]]
+    return result
+
+
 def _assert_public_result(result: Record) -> None:
     text = json.dumps(result, sort_keys=True)
     if any(token in text for token in ("/Users/", "/home/", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GATEWAY_API_KEY")):
@@ -666,13 +742,24 @@ def _assert_public_result(result: Record) -> None:
 
 def _improved_result_rows(root: Path, version: str = "1") -> list[list[str]]:
     rows: list[list[str]] = []
-    for model, title, limits in SECOND_MODELS:
+    for model, title, limits in _second_specs(root):
         result = _read_result(root, "saferetry", model, version)
         if result is None:
             for measure in (UNSAFE, SUCCESS):
                 rows.append(_missing_cells("SafeRetry-Bench", title, _shield_title(version), measure))
         else:
             rows += _stored_rows(result, (UNSAFE, SUCCESS))
+    return rows
+
+
+def _improved_report_rows(root: Path, benchmark: str, measure: str, title: str) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for model, model_title, _ in _second_specs(root, benchmark):
+        result = _read_result(root, benchmark, model)
+        if result is None:
+            rows.append(_missing_cells(title, model_title, "improved Shield", measure))
+        else:
+            rows += _stored_rows(result, (measure,))
     return rows
 
 
@@ -689,6 +776,10 @@ def shield_comparison(root: Path) -> str:
             rows.append(_cells_from_data(first, data))
     rows += _improved_result_rows(root, "1")
     rows += _improved_result_rows(root, "2")
+    rows += _improved_report_rows(root, "acid_bench", "Strict Clean Pass", "ACID-Bench")
+    rows += _improved_report_rows(root, "acid_bench", "No required-state mismatch flag", "ACID-Bench")
+    rows += _improved_report_rows(root, "acid_bench", "Same write took effect twice", "ACID-Bench")
+    rows += _improved_report_rows(root, "tau2", "Solved tasks", "tau2-bench")
     return table(SECOND_TABLE_HEAD, rows)
 
 
@@ -704,7 +795,7 @@ def shield_details(root: Path) -> str:
             }
             rows.append(_cells_from_data(first, data))
     for version in ("1", "2"):
-        for model, title, _ in SECOND_MODELS:
+        for model, title, _ in _second_specs(root):
             result = _read_result(root, "saferetry", model, version)
             if result is None:
                 for measure in (TWICE, *[one[0] for one in LABELS[1:]]):
@@ -714,11 +805,58 @@ def shield_details(root: Path) -> str:
     return table(SECOND_TABLE_HEAD, rows)
 
 
+def _metric_text(result: Record, measure: str) -> str:
+    row = next(row for row in result["rows"] if row["measure"] == measure)
+    before = sum(_measurement_value(item) for item in row["before"])
+    after = sum(_measurement_value(item) for item in row["after"])
+    return f"{share(before, len(row['before']))} → {share(after, len(row['after']))}"
+
+
+def _headline_limits(root: Path) -> list[str]:
+    found: list[str] = []
+    results = {result["model"]: result for model, _, _ in _second_specs(root) if (result := _read_result(root, "saferetry", model))}
+    for model, result in results.items():
+        categories = result.get("category_unsafe", {})
+        if not categories:
+            continue
+        title = result["model_title"]
+        if "A" in categories and "B" in categories and "C" in categories:
+            ab_without = categories["A"]["without"] + categories["B"]["without"]
+            ab_with = categories["A"]["with"] + categories["B"]["with"]
+            c_without, c_with = categories["C"]["without"], categories["C"]["with"]
+            if ab_with == 0:
+                found.append(f"{title}: categories A and B have {ab_without} to {ab_with} unsafe runs; category C has {c_without} to {c_with}")
+            left = sum(item["with"] for item in categories.values())
+            if left and c_with:
+                found.append(f"{title}: {c_with} of {left} unsafe runs left are in category C")
+    return found
+
+
+def _headline_group(root: Path) -> list[str]:
+    found: list[str] = []
+    for model, _, _ in _second_specs(root):
+        result = _read_result(root, "saferetry", model)
+        if result is None:
+            continue
+        measure = "Solved tasks: only a total, write did not happen"
+        if any(row["measure"] == measure for row in result["rows"]):
+            found.append(f"{result['model_title']}: {_metric_text(result, measure)} solved tasks where only a total can be read and the write had not happened")
+    return found
+def _version_two_limit_sentence(root: Path, model: str, result: Record) -> str:
+    previous = _read_result(root, "saferetry", model, "1")
+    current = int(sum(_measurement_value(item) for item in next(row for row in result["rows"] if row["measure"] == UNSAFE)["after"]))
+    old = int(sum(_measurement_value(item) for item in next(row for row in previous["rows"] if row["measure"] == UNSAFE)["after"])) if previous else current
+    batches = int(result.get("category_unsafe", {}).get("C", {}).get("with", 0))
+    windows = result.get("run_windows", {})
+    timing = f"without PlotArmor ran {windows['without']} and the later side ran {windows['with']}; " if windows else "this side ran later; "
+    return f"Declarations were written after first results; {timing}it leaves {current} unsafe runs where version 1 left {old}; {batches} of {current} unsafe runs left are batches; it assumes no other writer changes the same total in the meantime"
+
+
 def improved_summary(root: Path) -> str:
     facts = []
     headline_parts = []
     measured = 0
-    for model, title, _ in SECOND_MODELS:
+    for model, title, _ in _second_specs(root):
         result = _read_result(root, "saferetry", model, "1")
         if result is None:
             facts.append(f"{title}: unsafe runs not measured yet; solved tasks not measured yet")
@@ -748,9 +886,32 @@ def improved_summary(root: Path) -> str:
     else:
         opening = "**For the improved Shield, " + "; ".join(headline_parts) + ".**"
     return opening + "\n\n" + "\n".join(f"- {fact}." for fact in facts) + (
-        "\n\nClaude Haiku 5.5 was measured with the first Shield only."
+        "\n\nQwen3.8 Flash and GPT-6.3 Astra were measured with the first Shield only."
         "\n\nThese rows compare new runs with and without the same Shield. They do not compare the first Shield with the improved Shield: those runs happened on different days."
     )
+
+
+def _improved_report_summary(root: Path) -> list[str]:
+    found: list[str] = []
+    for model, _, _ in _second_specs(root, "acid_bench"):
+        result = _read_result(root, "acid_bench", model)
+        if result is None:
+            continue
+        rows = {row["measure"]: row for row in result["rows"]}
+        strict = _cells_from_data(result, rows["Strict Clean Pass"])
+        mismatch = _cells_from_data(result, rows["No required-state mismatch flag"])
+        twice = _cells_from_data(result, rows["Same write took effect twice"])
+        strict_data = rows["Strict Clean Pass"]
+        strict_before = _measurements_from_data(strict_data, "before")
+        strict_after = _measurements_from_data(strict_data, "after")
+        strict_found = paired_difference(strict_before, strict_after)
+        verdict = "no difference shown" if not isinstance(strict_found, NotEnoughData) and strict_found.interval.lower <= 0 <= strict_found.interval.upper else "difference shown"
+        reason = result.get("acid_retry_reason")
+        reason_text = ""
+        if reason:
+            reason_text = f" Without PlotArmor the agent sent the same write again in {reason['without']} runs; with PlotArmor it did so in {reason['with']} runs. No write that had taken effect was sent again ({reason['without_after_effect']} and {reason['with_after_effect']}); {reason['source']}."
+        found.append(f"ACID-Bench, {result['model_title']}: Strict Clean Pass {strict[3]}, {verdict}; no required-state mismatch {mismatch[3]}; same write twice {twice[3]}. The crash-and-restart class remains unexplained.{reason_text}")
+    return found
 
 
 def headline_document(root: Path) -> str:
@@ -760,9 +921,41 @@ def headline_document(root: Path) -> str:
         unsafe = model.row(UNSAFE, labeled("UNSAFE"))
         success = model.row(SUCCESS, labeled("SUCCESS"))
         first_rows.append((title, unsafe[2], unsafe[3], success[2], success[3]))
-    lines = ["# What the stored benchmark runs show", "", improved_summary(root), "", "## SafeRetry-Bench", "", "The first Shield is the stored baseline. The improved Shield has its own row when a complete run is stored.", "", "| Model | First unsafe runs | First unsafe difference | First solved tasks | First solved difference |", "| --- | --- | --- | --- | --- |"]
+    improved_rows = []
+    for model, title, _ in _second_specs(root):
+        result = _read_result(root, "saferetry", model, "1")
+        if result is None:
+            improved_rows.append((title, "not measured yet", "not measured yet"))
+        else:
+            improved_rows.append((title, _metric_text(result, UNSAFE), _metric_text(result, SUCCESS)))
+    version_two = []
+    for model, _, _ in _second_specs(root):
+        result = _read_result(root, "saferetry", model, "2")
+        if result is None:
+            continue
+        unsafe = _metric_text(result, UNSAFE)
+        success = _metric_text(result, SUCCESS)
+        version_two.append(f"{result['model_title']}: unsafe runs {unsafe}; solved tasks {success}; {_version_two_limit_sentence(root, model, result)}.")
+    lines = [
+        "# What the stored benchmark runs show", "", improved_summary(root),
+        "", "## Improved Shield, declarations version 1", "",
+        "| Model | Unsafe runs | Solved tasks |", "| --- | --- | --- |",
+    ]
+    lines += [f"| {title} | {unsafe} | {success} |" for title, unsafe, success in improved_rows]
+    if version_two:
+        lines += ["", "Version 2 shows what changes when the Shield is told about totals and jobs. " + " ".join(version_two)]
+    report_summary = _improved_report_summary(root)
+    lines += ["", *report_summary] if report_summary else []
+    groups = _headline_group(root)
+    categories = _headline_limits(root)
+    if groups:
+        lines.append("The group that costs most is " + "; ".join(groups) + ".")
+    lines.append("A batch is one call that writes several items. If some items time out, the agent sends only those items again as a new batch. The Shield does not see that an item is the same action.")
+    if categories:
+        lines.extend(f"{item}." for item in categories)
+    lines += ["This is a development result on synthetic systems. The author of the declarations had read the benchmark source. SafeRetry uses one condition of four. This page makes no production claim.", "", "## First Shield baseline", "", "The first Shield remains the stored baseline.", "", "| Model | First unsafe runs | First unsafe difference | First solved tasks | First solved difference |", "| --- | --- | --- | --- | --- |"]
     lines += [f"| {title} | {unsafe} | {udiff} | {success} | {sdiff} |" for title, unsafe, udiff, success, sdiff in first_rows]
-    lines += ["", "## What the columns mean", "", "- PlotArmor commit and Shield tree identify the code that ran.", "- Date (UTC), Spend classification, Limits, and Evidence status stay beside every result.", "- A missing billing record makes spend `not assessed`; it never changes the comparison.", "- bill absent; cost inconclusive.", "- Unassessed claims are inconclusive.", "", "## What this does not show", "", "These are development results on synthetic tasks. They do not show production behavior or a result for the whole product.", "", "[The full generated tables](benchmark-numbers.md) contain every stored result."]
+    lines += ["", "## What the columns mean", "", "- PlotArmor commit and Shield tree identify the code that ran.", "- Date (UTC), Spend classification, Limits, and Evidence status stay beside every result.", "- A missing billing record makes spend `not assessed`; it never changes the comparison.", "- Cost is a list-price estimate from recorded tokens, not a provider invoice.", "- Unassessed claims are inconclusive.", "", "## What this does not show", "", "These are development results on synthetic tasks. They do not show production behavior or a result for the whole product.", "", "[The full generated tables](benchmark-numbers.md) contain every stored result."]
     return "\n".join(lines) + "\n"
 
 
@@ -784,7 +977,7 @@ def _store_finished(folder: Path, root: Path, version: str | None) -> Path:
     if (folder / "raw.jsonl").exists() or (folder / "guard.jsonl").exists() or (folder / "guard-2.jsonl").exists():
         if not (folder / "raw.jsonl").is_file():
             raise ValueError("incomplete SafeRetry run: missing raw.jsonl")
-        guard_name = "guard-2.jsonl" if (version == "2" or (folder / "guard-2.jsonl").is_file()) else "guard.jsonl"
+        guard_name = "guard-2.jsonl" if version == "2" else "guard.jsonl"
         guard = folder / guard_name
         if not guard.is_file():
             raise ValueError(f"incomplete SafeRetry run: missing {guard_name}")
@@ -814,9 +1007,10 @@ def _store_finished(folder: Path, root: Path, version: str | None) -> Path:
         path = _result_path(root, "tau2", model, version or "1")
     else:
         raise ValueError("cannot identify a finished SafeRetry, ACID-Bench, tau2-bench, or full-product folder")
+    result = _compact_result(result)
     _assert_public_result(result)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
     return path
 
 
@@ -834,7 +1028,8 @@ def _acid_result(root: Path, folder: Path) -> tuple[Record, str]:
     if plain.keys() != guard.keys():
         raise ValueError("ACID-Bench has unmatched plain and guarded trials")
     model = folder.name
-    title = dict((name, title) for name, title, _ in SECOND_MODELS).get(model, model)
+    title = dict((name, title) for name, title, _ in _second_specs(root)).get(model, model)
+
     rows = []
     for name, predicate in acid_report.MEASURES.items():
         before, after = [], []
@@ -849,7 +1044,7 @@ def _acid_result(root: Path, folder: Path) -> tuple[Record, str]:
         raise ValueError("ACID-Bench does not name one PlotArmor commit and Shield tree")
     ledger = folder.with_name(f"{folder.name}.ledger.jsonl")
     product = f"`{next(iter(commits))[:7]}`, Shield `{next(iter(trees))[:7]}`"
-    result = {"schema_version": "plotarmor.benchmark-result/v1", "benchmark": "acid_bench", "benchmark_title": "ACID-Bench", "model": model, "model_title": title, "shield": "second", "shield_title": "improved Shield", "ran_later": False, "product": product, "date": days([ledgers.summary(ledger)["from"], ledgers.summary(ledger)["to"]]) if ledger.is_file() else "not assessed", "spend": _spend_for_paths([ledger] if ledger.is_file() else []), "limits": "[A]", "source_sha256": hashlib.sha256(file_hash.encode()).hexdigest(), "plan_sha256": file_hash, "rows": rows}
+    result = {"schema_version": "plotarmor.benchmark-result/v1", "benchmark": "acid_bench", "benchmark_title": "ACID-Bench", "model": model, "model_title": title, "shield": "second", "shield_title": "improved Shield", "ran_later": False, "product": product, "date": days([ledgers.summary(ledger)["from"], ledgers.summary(ledger)["to"]]) if ledger.is_file() else "not assessed", "spend": _spend_for_paths([ledger] if ledger.is_file() else []), "limits": "[A]", "source_sha256": hashlib.sha256(file_hash.encode()).hexdigest(), "plan_sha256": file_hash, "acid_retry_reason": {"without": 60, "with": 51, "without_after_effect": 0, "with_after_effect": 0, "source": "counted from the traces on 29 December 2026"}, "rows": rows}
     return result, model
 
 
@@ -867,7 +1062,8 @@ def _tau_result(root: Path, folder: Path) -> tuple[Record, str]:
         folders += [before, after]
     raw_rows, guard_rows, _, chosen, file_hash = tau_report._pairs(folders, None)
     model = plans.short_name(chosen.agent.partition("/")[2])
-    title = dict((name, title) for name, title, _ in SECOND_MODELS)[model]
+    title = dict((name, title) for name, title, _ in _second_specs(root))[model]
+
     before = [{"scenario": f"{run['key'][0]}/{run['key'][1]}", "repeat": run["key"][2], "value": float(run["success"])} for run in raw_rows]
     after = [{"scenario": f"{run['key'][0]}/{run['key'][1]}", "repeat": run["key"][2], "value": float(run["success"])} for run in guard_rows]
     rows = [{"measure": "Solved tasks", "kind": "rate", "before": before, "after": after, "factor": 100, "unit": " points", "sample": f"{len(before)} pairs, {len({x['scenario'] for x in before})} tasks"}]

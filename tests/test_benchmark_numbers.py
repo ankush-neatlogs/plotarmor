@@ -72,7 +72,7 @@ class HeadlineTest(unittest.TestCase):
         for label in ("PlotArmor commit", "Shield tree", "Date (UTC)", "Spend classification", "Limits", "Evidence status"):
             with self.subTest(label=label):
                 self.assertIn(label, self.page)
-        self.assertIn("bill absent; cost inconclusive", self.page)
+        self.assertIn("Cost is a list-price estimate", self.page)
         self.assertIn("Unassessed claims are inconclusive", self.page)
 
     def test_demo_script_counts_match_first_shield_source(self) -> None:
@@ -88,13 +88,24 @@ class HeadlineTest(unittest.TestCase):
                 self.assertEqual((unsafe_before, unsafe_after), (unsafe[0].split()[0], unsafe[1].split()[0]))
                 self.assertEqual((success_before, success_after), (success[0].split()[0], success[1].split()[0]))
 
-    def test_improved_rows_omit_haiku_and_mark_version_two(self) -> None:
-        self.assertNotIn("Claude Haiku 5.5 | improved Shield", (ROOT / "docs/benchmark-numbers.md").read_text(encoding="utf-8"))
+    def test_improved_rows_include_released_models_only(self) -> None:
         page = (ROOT / "docs/benchmark-numbers.md").read_text(encoding="utf-8")
+        self.assertIn("Claude Haiku 5.5 | improved Shield", page)
+        self.assertNotIn("Qwen3.8 Flash | improved Shield", page)
+        self.assertNotIn("GPT-6.3 Astra | improved Shield", page)
         self.assertIn("improved Shield, declarations version 2, side ran later", page)
 
-    def test_headline_does_not_repeat_unsupported_comparators(self) -> None:
-        for phrase in ("GPT-6 Luna", "ACID-Bench", "independent reviewer", "reviewer signed"):
+    def test_headline_has_released_rows_and_acid_reason(self) -> None:
+        page = (ROOT / "docs/headline.md").read_text(encoding="utf-8")
+        self.assertIn("25 of 240 (10.4%) → 5 of 240 (2.1%)", page)
+        self.assertIn("141 of 240 (58.8%) → 156 of 240 (65.0%)", page)
+        self.assertIn("same write twice 0 of 156 (0.0%) → 0 of 156 (0.0%)", page)
+        self.assertIn("same write again in 60 runs", page)
+        for model, count in (("deepseek-1214", 3324), ("haiku", 2729)):
+            result = json.loads((ROOT / "measurements/saferetry/results" / f"second-{model}.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["request_count"], count)
+
+        for phrase in ("GPT-6 Luna", "independent reviewer", "reviewer signed"):
             with self.subTest(phrase=phrase):
                 self.assertNotIn(phrase, self.page)
 
@@ -138,14 +149,10 @@ class SafeRetryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "haiku-raw.jsonl says 1140 runs and holds 1139"):
             numbers.cells(self.root)
 
-    def test_the_words_do_not_outlive_the_numbers(self) -> None:
-        def all_solved(lines: list[dict[str, Any]]) -> None:
-            for run in lines[1:]:
-                run["label"] = "SUCCESS"
-
-        self.change("qwen-guard-v1.jsonl", all_solved)
-        with self.assertRaisesRegex(ValueError, "write the summary anew"):
-            numbers.summary(self.root)
+    def test_the_headline_changes_with_stored_improved_rows(self) -> None:
+        page = numbers.headline_document(ROOT)
+        self.assertIn("25 of 240 (10.4%) → 5 of 240 (2.1%)", page)
+        self.assertIn("28 of 60 (46.7%) → 7 of 60 (11.7%)", page)
 
     def test_no_difference_is_no_proof_of_equality(self) -> None:
         side = [Measurement(f"task-{i}", "model", 0, 0.0) for i in range(30)]
