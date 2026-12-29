@@ -691,6 +691,7 @@ class ReadBackTest(ShieldCase):
             "an effect of another order": (times_out, other_order),
             "one effect twice": (times_out, lambda _: self.found("refund-1") * 2),
             "a result with another id": (times_out, lambda _: self.found("refund-1", refund_id="refund-2")),
+            "a result about another order": (times_out, lambda _: self.found("refund-1", order_id="order-2")),
             "something else": (times_out, lambda _: ["refund-1"]),
             "nothing": (times_out, lambda _: None),
         }

@@ -266,6 +266,8 @@ def check_effects(action: ExternalAction, tool: ToolDef, answer: Any) -> tuple[F
         named = tool.effect_id_field is not None and effect.result is not None
         if named and _effect_id(effect.result, tool.effect_id_field) != effect.effect_id:
             raise ValueError("read_back returned an effect whose result names another one")
+        if not action.fits_answer(effect.result):
+            raise ValueError("read_back returned an effect whose result is about another identity")
         found[effect.effect_id] = effect
     return tuple(found.values())
 
@@ -571,6 +573,9 @@ def check_status(tool: ToolDef, answer: Any) -> JobStatus:
         raise TypeError("the effect_id of a JobStatus must be text")
     if state is JobState.SUCCEEDED and status.result is not None and not _fits(tool, status.result):
         raise ValueError("the result of a succeeded job does not match output_schema")
+    named = _effect_id(status.result, tool.effect_id_field)
+    if None not in (named, status.effect_id) and named != status.effect_id:
+        raise ValueError("the result of a job names another effect than its status")
     return JobStatus(state, status.effect_id, status.result)
 
 
