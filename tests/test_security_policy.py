@@ -426,7 +426,6 @@ class RevokedTest(unittest.TestCase):
         file.write_text(file.read_text(encoding="utf-8")[:-20], encoding="utf-8")
         self.assertIs(self.state(), V.REVOCATION_UNKNOWN)
 
-    @known_gap("SEC-020")
     def test_an_answer_about_another_assessment_does_not_make_it_valid(self) -> None:
         self.revoke()
         self.assertIs(self.state(), V.REVOKED)

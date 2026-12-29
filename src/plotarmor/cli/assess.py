@@ -583,7 +583,9 @@ def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verificati
     revocations, doubt = None, ""
     try:
         found = records.get(*SCOPE, Revocation, about.assessment_id)
-        revocations = certificate.Revocations(*SCOPE, now, () if found is None else (found,))
+        revocations = certificate.Revocations(
+            *SCOPE, now, () if found is None else (found,), assessment_id=about.assessment_id
+        )
     except Unreadable as exc:
         doubt = str(exc)
     answer = certificate.verify(signed, keys, now, revocations, certificate.Expected(*SCOPE))
