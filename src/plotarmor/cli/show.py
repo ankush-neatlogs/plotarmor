@@ -17,8 +17,9 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
 from plotarmor.cli.assess import TOOL_TESTER, as_json, given, load, title, verify
+from plotarmor.cli.demo import DOCUMENT
 from plotarmor.cli.records import DirectoryEvents, DirectoryRecords
-from plotarmor.contract import ContractError, RunResult
+from plotarmor.contract import ContractError, RunResult, loads
 from plotarmor.schema import (
     ActionReceipt,
     Assessment,
@@ -57,6 +58,8 @@ class Shown:
     def answer(self, method: str, path: str, query: Mapping[str, str]) -> Any:
         parts = [unquote(part) for part in path.removeprefix("/v1/").split("/")]
         match parts:
+            case ["demo"] if method == "GET":
+                return self._demo()
             case ["certificates", name] if method == "POST" and name.endswith(":verify"):
                 return self._verify(name.removesuffix(":verify"))
             case _ if method != "GET":
@@ -86,6 +89,12 @@ class Shown:
             case [name, record_id] if name in ("assessments", "certificates"):
                 return self._one(_LISTS[name], record_id)
         raise NotThere
+
+    def _demo(self) -> Any:
+        try:
+            return loads((self.directory / DOCUMENT).read_bytes())
+        except FileNotFoundError:
+            raise NotThere from None
 
     def _one(self, kind: Any, record_id: str) -> Any:
         found = self.records.get(*SCOPE, kind, record_id)
@@ -149,8 +158,10 @@ def create_server(directory: str | os.PathLike[str], port: int = 0, web: Path = 
                 return self._api(url.path, dict(parse_qsl(url.query)))
             if self.command == "GET" and "/index.html" in files:
                 file = files.get(unquote(url.path), files["/index.html"])  # every other address is a page
-                kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-                return 200, kind, file.read_bytes()
+                kind, body = mimetypes.guess_type(file.name)[0] or "application/octet-stream", file.read_bytes()
+                if file == files["/index.html"] and (shown.directory / DOCUMENT).is_file():
+                    body = body.replace(b"<html", b"<html data-demo", 1)  # the app then has a link to that page
+                return 200, kind, body
             return 404, "application/json", _error("There is no such address.")
 
         def _api(self, path: str, query: dict[str, str]) -> tuple[int, str, bytes]:
@@ -191,7 +202,10 @@ def _error(message: str) -> bytes:
 
 
 def newest_page(directory: str | os.PathLike[str]) -> str:
-    """The address of the newest report, so that whoever opens it lands there. Empty: the start page."""
+    """The address of the demo or of the newest report, so that whoever opens it lands there. Empty: the
+    start page."""
+    if (Path(directory) / DOCUMENT).is_file():
+        return "demo"
     found = DirectoryRecords(directory).list(*SCOPE, Assessment, limit=1).records
     return f"results/{found[0].assessment_id}" if found else ""
 

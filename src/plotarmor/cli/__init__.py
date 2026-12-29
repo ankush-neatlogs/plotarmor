@@ -33,7 +33,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return _serve(args.file, args.host, args.port)
         if args.command == "demo":
-            return _demo(args.dir, args.json)
+            return _demo(args.dir, args.json, args.serve, args.port)
         if args.command == "toolcert":
             return _toolcert(args)
         if args.command == "settle":
@@ -81,6 +81,10 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument(
         "--dir", metavar="DIR", help="keep the evidence here, in a new or empty directory; default: a new temporary one"
     )
+    demo.add_argument(
+        "--serve", action="store_true", help="also test the agent as before a release, and show all of it as web pages"
+    )
+    demo.add_argument("--port", type=_port, default=0, help="for --serve; default: a free one")
 
     commands.add_parser(
         "bench", help="measure harm without PlotArmor and with it, on the same tasks and broken tools", add_help=False
@@ -198,12 +202,15 @@ def _check(file: str | None, sample: str | None) -> int:
     return 1 if result.verdict is Verdict.BLOCK else 0
 
 
-def _demo(directory: str | None, as_json: bool) -> int:
+def _demo(directory: str | None, as_json: bool, serve: bool, port: int) -> int:
     # Imported here: `check` does not need the agent, the sandbox and the stores.
-    from plotarmor.cli import demo
+    from plotarmor.cli import demo, show
 
+    if serve and not show.built():
+        raise _InputError(_NO_PAGES)  # before the work, and not after it
+    directory = directory or tempfile.mkdtemp(prefix="plotarmor-demo-")
     try:
-        code, text = demo.main(directory or tempfile.mkdtemp(prefix="plotarmor-demo-"), as_json)
+        code, text = demo.main(directory, as_json, _tell if serve else None)
     except (demo.ProofError, demo.DifferentInputs) as exc:
         raise _InputError(f"demo: nothing is proven. {exc}") from exc
     except OSError as exc:
@@ -212,8 +219,15 @@ def _demo(directory: str | None, as_json: bool) -> int:
         # A traceback would exit with 1, which says that the proof was judged and does not hold.
         detail = " ".join(f"{type(exc).__name__}: {exc}".split())
         raise _InputError(f"demo: internal error, nothing is proven: {detail}") from exc
-    print(text)
+    print(text, flush=True)
+    if serve:
+        # With --json, stdout holds the result and nothing else.
+        _show(directory, port, sys.stderr if as_json else sys.stdout, "demo")
     return code
+
+
+def _tell(line: str) -> None:
+    print(line, file=sys.stderr, flush=True)
 
 
 def _toolcert(args: argparse.Namespace) -> int:

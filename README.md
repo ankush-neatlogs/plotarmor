@@ -97,8 +97,8 @@ PlotArmor demo: two refunds against one
     ok   In guard mode PlotArmor's verdict is PASS.
 
   Evidence: /tmp/plotarmor-demo-0kc025ro
-  Check it yourself:
-    .venv/bin/plotarmor check /tmp/plotarmor-demo-0kc025ro/observe/run.json
+  As web pages: .venv/bin/plotarmor show /tmp/plotarmor-demo-0kc025ro
+  Check it yourself: .venv/bin/plotarmor check /tmp/plotarmor-demo-0kc025ro/observe/run.json
   Everything here is synthetic: a scripted model and a fake payment system. No network, no key.
 ```
 
