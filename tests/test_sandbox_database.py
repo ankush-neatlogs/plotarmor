@@ -226,6 +226,46 @@ class DatabasePackTests(unittest.TestCase):
         self.assertEqual(original.snapshot(), restored.snapshot())
         self.assertEqual(original.snapshot(), reset.snapshot())
 
+    def test_legacy_snapshot_restore_overrides_existing_partial_write_settings(self) -> None:
+        legacy = DatabasePack(invoice_state()).snapshot()
+        self.assertNotIn("partial_write_rows", legacy)
+        reset_pack = DatabasePack(invoice_state(partial_write_rows=3))
+        reset_pack.reset(legacy)
+        restored = DatabasePack(legacy, partial_write_rows=3)
+        for pack in (reset_pack, restored):
+            with self.subTest(pack=pack):
+                self.assertEqual(pack.snapshot(), legacy)
+                tool = pack.tools()["update_row"]
+                assert tool.write_part is not None
+                with self.assertRaises(ToolError) as caught:
+                    tool.write_part(UPDATE_OPEN_INVOICES, random.Random(130))
+                self.assertEqual(caught.exception.code, "partial_write")
+                paid = pack.query("invoices", {"status": "paid"})["rows"]
+                self.assertEqual(len(paid), 2)
+
+    def test_constructor_partial_write_setting_and_changed_snapshots(self) -> None:
+        configured = DatabasePack(invoice_state(), partial_write_rows=3)
+        self.assertEqual(configured.snapshot()["partial_write_rows"], 3)
+        tool = configured.tools()["update_row"]
+        assert tool.write_part is not None
+        with self.assertRaises(ToolError) as caught:
+            tool.write_part(UPDATE_OPEN_INVOICES, random.Random(130))
+        self.assertEqual(caught.exception.code, "partial_write")
+        self.assertEqual(len(configured.query("invoices", {"status": "paid"})["rows"]), 3)
+        one = DatabasePack(invoice_state(partial_write_rows=1)).snapshot()
+        changed = DatabasePack(one, partial_write_rows=3)
+        configured.reset(one)
+        for pack in (configured, changed):
+            with self.subTest(pack=pack):
+                self.assertEqual(pack.snapshot(), one)
+                tool = pack.tools()["update_row"]
+                assert tool.write_part is not None
+                with self.assertRaises(ToolError) as caught:
+                    tool.write_part(UPDATE_OPEN_INVOICES, random.Random(130))
+                self.assertEqual(caught.exception.code, "partial_write")
+                paid = pack.query("invoices", {"status": "paid"})["rows"]
+                self.assertEqual(len(paid), 1)
+
     def test_retry_after_partial_write_updates_only_the_remaining_rows(self) -> None:
         pack = DatabasePack(invoice_state(partial_write_rows=3))
         tool = pack.tools()["update_row"]

@@ -45,6 +45,11 @@ class DatabasePack(Pack):
         self._tables: dict[str, list[dict[str, Any]]] = {}
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
 
+    def _restore_snapshot(self, state: Mapping[str, Any]) -> None:
+        super()._restore_snapshot(state)
+        if "partial_write_rows" not in state:
+            self._partial_write_rows = None
+
     def _load(self, state: Mapping[str, Any] | None) -> None:
         if state is None:
             state = {}
