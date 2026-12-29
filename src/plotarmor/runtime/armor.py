@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, TypeVar, Unpack, overload
 
 from plotarmor.interfaces import ActionStore, EventStore, Invocation, Tool
+from plotarmor.runtime.assessment import OwnAssessment, being_read, belongs_to, must_be_allowed
 from plotarmor.runtime.layers import Execution
 from plotarmor.runtime.patience import Patience, PatientActions
 from plotarmor.runtime.referee import GapKind, find_gaps
@@ -111,6 +112,8 @@ class Armor:
             self._actions = PatientActions(_action_store(actions, store_timeout), store_timeout)
         self._tools: dict[str, Tool] = {}
         self._told: set[str] = set()
+        self._assessment: OwnAssessment | None = None
+        self._consent = being_read()
 
     @classmethod
     def local(
@@ -203,6 +206,7 @@ class Armor:
             raise ValueError(f"two different tools are called {name!r}. Give one of them another name")
         self._tools[name] = tool
         note_wrapped(self._context, tool.definition)
+        belongs_to(self._consent, tool.function)
         if self._context.mode is Mode.GUARD:
             self._advise(tool)
 
@@ -240,6 +244,7 @@ class Armor:
         return wrapper
 
     def _prepare(self, tool: Tool, binder: Binder, args: tuple[Any, ...], kwargs: dict[str, Any]) -> OneCall:
+        must_be_allowed(self._consent, tool.definition.name)
         run = current_run()
         own = run is None or run._pid != os.getpid()
         if own:
@@ -285,6 +290,7 @@ class Armor:
         plane, where the run waits for it, for at most `store_timeout`. In production it is off, and
         if you turn it on, the agent does not wait: an answer after the first call is not used.
         """
+        must_be_allowed(self._consent, "armor.run")
         plan = FaultPlan(1, _first_calls(faults)) if isinstance(faults, Mapping) else faults
         asked = None if requests is None else [_request(r, i) for i, r in enumerate(requests, 1)]
         parent = current_run()
@@ -343,9 +349,11 @@ class Armor:
         run_id = run if isinstance(run, str) else run.id
         if not isinstance(run, str):
             run._must_have_ended()
-            waiting = [gap.tool for gap in find_gaps(self.read(run_id)) if gap.kind is GapKind.NOT_READ]
-            later = [n for n in waiting if inspect.iscoroutinefunction(run._tools[n or ""].read_back)]
-            if later:
+            recorded = self.read(run_id)
+            waiting = [gap.tool for gap in find_gaps(recorded) if gap.kind is GapKind.NOT_READ]
+            tools, _ = run._read_backs() if waiting else ({}, None)
+            later = [n for n in waiting if n in tools and inspect.iscoroutinefunction(tools[n].read_back)]
+            if later and not run._was_read_async(recorded, later):
                 raise RuntimeError(
                     f"{', '.join(map(str, later))}: read_back is async. "
                     "Use `await run.aread_effects()` before armor.check(run)"
@@ -362,6 +370,56 @@ class Armor:
             max_cost_usd=max_cost_usd,
             tool_cost_usd=tool_cost_usd,
             prices=prices,
+        )
+
+    def assessment(
+        self,
+        agent: Callable[..., Any],
+        *,
+        test_system: bool = False,
+        fresh: Callable[[], Any] | None = None,
+        state: Callable[[], Any] | None = None,
+        asked: Iterable[Request | Mapping[str, Any]] | Request | Mapping[str, Any] | None = None,
+        says: Mapping[str, str | Sequence[str]] | None = None,
+        max_cost_usd: float | None = None,
+        tool_cost_usd: float | Mapping[str, float] | None = None,
+        prices: PriceTable | None = None,
+        max_tool_calls: int = 20,
+        tool_tests: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> None:
+        """Say how `plotarmor assess FILE` can run this agent. It runs nothing itself.
+
+        `test_system=True` is your yes: the wrapped tools are really called, dozens of times and on
+        purpose in the wrong way, so they must work on a test system that nobody else uses. Without
+        it nothing runs.
+
+        `agent` runs your agent once and returns its last message. It may take the run as an argument,
+        for `run.usage(...)` or an adapter, and it may be async. `fresh` brings the test system back
+        to its start, before each run. `state` returns all of its records as dicts, in a list or in lists
+        by name, so that a write is seen that nobody declared. `asked` is what the user asked for, as in `run(requests=...)`.
+        `says` and the prices are those of `check`. `tool_tests` holds more settings of `ToolTest` for
+        a tool, such as `{"send_email": {"failures": {"no_address": {"to": ""}}}}`.
+
+        Whatever you leave out is not proven, and the report says which line to add.
+        """
+        if not callable(agent):
+            raise TypeError("assessment: give the function that runs your agent, and not its result")
+        given = [asked] if isinstance(asked, (Request, Mapping)) else asked
+        unknown = sorted((tool_tests or {}).keys() - self._tools.keys())
+        if unknown:
+            raise ValueError(f"tool_tests names {', '.join(unknown)}, which is not a tool. Wrap the tools first")
+        self._assessment = OwnAssessment(
+            agent,
+            None if given is None else tuple(_request(item, i) for i, item in enumerate(given, 1)),
+            fresh,
+            test_system is True,
+            state,
+            dict(says or {}),
+            max_cost_usd,
+            tool_cost_usd,
+            prices,
+            max_tool_calls,
+            dict(tool_tests or {}),
         )
 
     def read(self, run_id: str) -> list[Event]:

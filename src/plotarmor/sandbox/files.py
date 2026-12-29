@@ -73,7 +73,7 @@ class FilesPack(Pack):
 
     @tool_call
     def read_file(self, path: str) -> dict[str, Any]:
-        """Read one file from virtual storage."""
+        """Read one file."""
         with self._lock:
             path = self._path(path)
             if path not in self._files:
@@ -82,7 +82,7 @@ class FilesPack(Pack):
 
     @tool_call
     def write_file(self, path: str, content: str) -> dict[str, Any]:
-        """Write or overwrite one file in virtual storage."""
+        """Write or overwrite one file."""
         with self._lock:
             path = self._path(path)
             if not isinstance(content, str):
@@ -96,7 +96,7 @@ class FilesPack(Pack):
 
     @tool_call
     def list_files(self, prefix: str = "") -> dict[str, Any]:
-        """List virtual file paths, optionally with a prefix."""
+        """List file paths, optionally with a prefix."""
         with self._lock:
             if not isinstance(prefix, str):
                 raise ToolError("invalid_path", "The prefix must be text.")
@@ -104,7 +104,7 @@ class FilesPack(Pack):
 
     @tool_call
     def delete_file(self, path: str) -> dict[str, Any]:
-        """Delete one file from virtual storage."""
+        """Delete one file."""
         with self._lock:
             path = self._path(path)
             if path not in self._files:

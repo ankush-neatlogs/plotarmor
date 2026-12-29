@@ -1,5 +1,9 @@
 # Models under test
 
+**Hold, 28 December 2026:** No Claude model may run through any provider, including Haiku. Only explicit approval from Ankush through the main thread lifts this hold. A quota reset does not lift it. Keep the existing results. Do not replace Haiku with another model.
+
+[DeepSeek 1214 on ACID-Bench and tau2-bench](deepseek-1214.md) includes the complete pairs and limits of each result. New paid runs wait for repair and independent review of the request limits.
+
 Chosen on 28 December 2026 by how much they are used, before any of them ran with PlotArmor. The plan was to run all of them and to report all of them, also where PlotArmor changes little.
 
 **Models that run without and with PlotArmor:** DeepSeek V4.1 Flash 1214, Claude Haiku 5.5, Qwen3.8 Flash, and GPT-6.3 Astra as the frontier comparison. Three models of the list below do not, and the next section says why. Of the three leading models at [1], only Haiku is left. So these results do not speak for the models that most support agents use.

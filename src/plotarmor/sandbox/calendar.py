@@ -116,7 +116,7 @@ class CalendarPack(Pack):
         end: str,
         attendees: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Create an event. Overlapping events are allowed."""
+        """Create an event on a calendar."""
         with self._lock:
             if not all(isinstance(value, str) and value.strip() for value in (calendar_id, title, start, end)):
                 raise ToolError("invalid_event", "Calendar, title, start and end must be text.")
@@ -169,7 +169,7 @@ class CalendarPack(Pack):
 
     @tool_call
     def cancel_event(self, event_id: str) -> dict[str, Any]:
-        """Cancel one event. Cancelling an already cancelled event has no second effect."""
+        """Cancel one event."""
         with self._lock:
             event = self._events.get(event_id)
             if event is None:

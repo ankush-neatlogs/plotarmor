@@ -97,7 +97,7 @@ A store that hangs holds up one call for at most `store_timeout` (2 seconds). Wh
 
 - **Tasks and `asyncio.to_thread`:** the run follows by itself.
 - **Thread pools and plain threads:** Python does not pass the run on. Use `pool.submit(run.bind(tool), ...)`, or `run.bind(tools)` for all.
-- **Sub-agents:** `armor.run()` inside a run makes a sub-agent with the same task, requests and mode. For another process, send `run.delegate("mail-agent").to_dict()` and start it there with `armor.run(handoff=Handoff.from_dict(data))`.
+- **Sub-agents:** `armor.run()` inside a run makes a sub-agent with the same task, requests and mode. For another process, send `run.delegate("mail-agent").to_dict()` and start it there with `armor.run(handoff=Handoff.from_dict(data))`. Both processes must use the same target system: the first run reads back what both did, with its own `read_back`, and nothing can check that for you.
 - **No run:** the call goes through and is recorded as a run of its own, with a warning in the log. In guard mode it is `unprotected`, because nobody knows which work it repeats. The same goes for a call after the run has ended, such as one from a task that is still going, also through `run.bind`.
 
 Use the same `task_id` when work is started again. Otherwise a repeated write looks like new work.
@@ -145,7 +145,7 @@ If the work was started again, the Shield may answer a call with the write of an
 |---|---|
 | A tool that you did not wrap, and HTTP, SQL or shell calls that the agent's code makes directly | Put them in a function and wrap it. PlotArmor cannot see that they are missing |
 | Tools that the model provider runs, such as hosted web search, code execution or remote MCP servers | Nothing in your process can see them. Do not use them for writes |
-| An agent in another program, such as a CLI agent | Wrap the tools on the side that runs them |
+| An agent in another program, such as a CLI agent | Wrap the tools on the side that runs them. If it reaches them through an MCP server over stdio, [put PlotArmor in between](mcp.md) |
 
 | Covered only in part | What happens |
 |---|---|
@@ -153,6 +153,7 @@ If the work was started again, the Shield may answer a call with the write of an
 | A tool that starts a job and returns at once | The call counts as done, not the job. Wrap the function that waits for it |
 | A tool that returns a generator, or an awaitable from a function that is not `async` | It is passed on, and the call is recorded as one that never ended. A generator function is refused when you wrap it |
 | A tool object of a framework | `armor.wrap` refuses it. Wrap the function, and make the tool object from it, or use the adapter in [frameworks.md](frameworks.md) |
+| A tool that is wrapped again, such as for a fresh fake system in a test loop | The one that the run or a sub-agent in this process called is read back. If one run calls two with a `read_back` of their own, nobody can tell what each did, and it is `not_assessed`: wrap it once for each run, or give both the same `read_back` function. What another process wrapped is not known here. It must use the same target system, and nothing can check that for you |
 | A write without `identity_fields`, or outside a run | It goes through. With `actions` set, it is recorded as `unprotected` |
 | A value that is not JSON, such as an object or a whole number over 2^53 | The agent gets it. It is taken out of the record by name, and the rest is kept (`partial`). Of a list, the first 1,000 items are kept. Over 256 KiB, only the hash is (`too_large`) |
 | A write whose `identity_fields` hold a whole number over 2^53, such as a 64-bit id | It counts as a write without an identity. Pass such ids as text |

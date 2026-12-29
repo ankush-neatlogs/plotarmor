@@ -35,7 +35,7 @@ docker compose run --rm setup create-key --organization acme --project support -
 |---|---|---|
 | `ingest` | Agents | Claim and finish writes, and send events. It gets the stored result of a write back, for the agent that repeats it, so keep it as secret as those results |
 | `read` | People and the web app | Read runs, passports, results and receipts. It never gets a stored result |
-| `settle` | A person who decides about a write in doubt | Find the slots of an action, without the stored result, and end a write with a `settlement`. Nothing else |
+| `settle` | A person who decides about a write in doubt | Find the slots of an action, without the stored result, and end a write with a `settlement`: whether it happened, why, and the id of the effect. It can store no result, since an agent would take that for the answer of the tool. Nothing else |
 | `assess`, `admin` | | Nothing yet |
 
 The first key has `ingest` and `read`. Give each agent a key with `ingest` only. A key with `ingest` cannot settle a write or say that a person confirmed it, and a key with `settle` cannot claim a write or end one in any other way. So never give an agent a key with `settle`: then its word would count as that of a person. There is no command yet that revokes a key: see below.
@@ -130,6 +130,10 @@ curl --header "Authorization: Bearer $PLOTARMOR_KEY" http://127.0.0.1:8080/v1/pa
 | The service is down | No wait: the connection is refused | The same as in the first row. After `refuse`, start the task again when the service is back |
 
 A guarded write takes 8 to 12 ms with the service (p95 10 to 21 ms), where the budget is 40 ms at p95. These are two runs of 500 writes on an Apple M5 Pro that other work shared, with the service and Postgres on the same machine and Postgres in Docker, by `python -m tests.measure_service_overhead`. The tool returns at once, so the time is that of PlotArmor: one call to the service before the write and one after it. Add two round trips on your network. Docker on macOS does not flush each commit to the drive as a server does, so expect some milliseconds more there.
+
+## Watch it
+
+`docker compose logs api` shows one JSON line for each request, with its organization, project, key id, route, status and time. The answer to the client has the same `request_id` in the header `X-Request-Id`. [observability.md](observability.md) has the fields, and how to send trace spans and metrics to a collector of OpenTelemetry.
 
 ## Back it up
 

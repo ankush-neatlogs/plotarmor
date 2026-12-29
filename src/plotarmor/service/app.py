@@ -4,6 +4,7 @@
   says. A record that names another project is refused, and a record of another project is not found.
 - Every error has one shape: `{"error": {"code": ..., "message": ...}}`.
 - Nothing of a body, a key or a stored record is logged: a failure is logged by its kind and place.
+  `observe.py` has the log, the spans and the metrics.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from enum import StrEnum
+from functools import partial
 from typing import Annotated, Any, TypeVar
 
 from fastapi import Body, Depends, FastAPI, Header, Request
@@ -36,7 +38,7 @@ from plotarmor.schema import (
     Record,
     Settlement,
 )
-from plotarmor.service import runs
+from plotarmor.service import observe, runs
 from plotarmor.storage import (
     Database,
     PostgresActionStore,
@@ -52,6 +54,8 @@ logger = logging.getLogger("plotarmor.service")
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_EVENTS = 1_000  # in one request
 MOST = 200  # records on one page
+# All that a person may say with a settlement. Whatever joins the request later is refused until it is here.
+SETTLES = {"record", "state", "now_ms", "effect_id", "confirmed_by", "settlement"}
 NOT_FOUND = "There is no such record in this project."
 T = TypeVar("T")
 
@@ -65,6 +69,7 @@ class Refused(Exception):
 
 
 def _error(status: int, code: str, message: str, **more: Any) -> JSONResponse:
+    observe.refused(code)
     headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
     return JSONResponse({"error": {"code": code, "message": message, **more}}, status, headers)
 
@@ -79,6 +84,7 @@ def key_of(request: Request, authorization: Annotated[str | None, Header()] = No
     if who is None:
         # The same answer for no key, a wrong one and one that was revoked.
         raise Refused(401, "no_key", "The service needs a key: send `Authorization: Bearer <key>`.")
+    observe.asked_by(who)
     return who
 
 
@@ -193,18 +199,25 @@ class _Outside:
         try:
             await self.app(scope, limited, sending)
         except Exception as exc:  # noqa: BLE001 - see above
-            logger.error("%s %s failed with %s", scope["method"], scope["path"], type(exc).__name__)
+            route = observe.route_of(scope)
+            logger.error("%s %s failed with %s", scope["method"], route, observe.place_of(exc))
             if not answered:
                 failed = _error(500, "failed", "The service failed. Its log has the kind of the failure.")
                 await failed(scope, receive, send)
 
 
-def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> FastAPI:
-    """The API over one database. The caller has migrated it, and closes it."""
+def create_app(
+    database: Database, *, max_body_bytes: int = MAX_BODY_BYTES, telemetry: observe.Telemetry | None = None
+) -> FastAPI:
+    """The API over one database. The caller has migrated it, and closes it and the telemetry."""
+    telemetry = telemetry or observe.Telemetry()
+    telemetry.watch(database)
+    database.around = partial(observe.span, "database transaction")
     actions = PostgresActionStore(database)
     events = PostgresEventStore(database)
     records = PostgresRecordStore(database)
     # No pages that describe the API: they would be served to anyone, without a key.
+    # FastAPI's own telemetry would tell the address and the query, which hold ids and names.
     app = FastAPI(
         title="PlotArmor",
         openapi_url=None,
@@ -214,6 +227,7 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
     )
     app.state.database = database
     app.add_middleware(_Outside, most=max_body_bytes)
+    app.add_middleware(observe.Observed, telemetry=telemetry)  # the last one is the outermost
 
     # --- Errors ---
 
@@ -237,7 +251,8 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
 
     @app.exception_handler(StorageError)
     def store_failed(request: Request, exc: StorageError) -> JSONResponse:
-        logger.error("%s %s: the database failed: %s", request.method, request.url.path, exc)
+        observe.count("plotarmor.database.failures")
+        logger.error("%s %s: the database failed: %s", request.method, observe.route_of(request.scope), exc)
         return _error(503, "store_failed", "The service cannot reach its database. Try again later.")
 
     @app.exception_handler(HTTPException)
@@ -267,7 +282,9 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
     def claim(body: Json, who: Ingest) -> dict[str, Any]:
         action, attempt, now_ms = read(body, {"action": ExternalAction, "attempt": Attempt, "now_ms": int})
         own(who, action)
-        return actions.claim(action, attempt, now_ms).to_dict()
+        claimed = actions.claim(action, attempt, now_ms)
+        observe.count("plotarmor.claims", outcome=claimed.outcome.value)
+        return claimed.to_dict()
 
     @app.post("/v1/actions:retry")
     def retry(body: Json, who: Ingest) -> dict[str, Any]:
@@ -299,7 +316,12 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         )
         # The key of an agent ends its own writes. It does not speak for a person, and the key of a person
         # does not speak for a tool.
-        need(who, "settle" if settlement is not None or by is ConfirmedBy.PERSON else "ingest")
+        by_person = settlement is not None or by is ConfirmedBy.PERSON
+        need(who, "settle" if by_person else "ingest")
+        if by_person:
+            for name in sorted(set(body) - SETTLES):
+                if body[name] is not None:
+                    raise ContractError(name, "is not for a person to say. Only the tool can")
         if settlement is not None and settlement.person != who.label:
             raise Refused(403, "wrong_person", f"This key decides in the name of {who.label!r}, and of nobody else.")
         own(who, record)
@@ -319,6 +341,8 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
             raise
         except ValueError as exc:  # the write has ended, or a person looked too early
             raise Refused(409, "ended", str(exc)) from exc
+        if finished:
+            observe.count("plotarmor.writes.ended", state=state.value, by=by.value if by else "nobody")
         return {"finished": finished}
 
     @app.post("/v1/actions:find")
@@ -340,6 +364,7 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
         for event in batch:
             own(who, event)
         stored = events.add(who.org_id, who.project_id, run_id, batch, complete=complete)
+        observe.count("plotarmor.events.stored", stored)
         runs.opened(records, batch)
         return {"stored": stored}
 

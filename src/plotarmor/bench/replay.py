@@ -18,12 +18,38 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor.bench import bundle, habits
-from plotarmor.bench.graders import grade
+from plotarmor.bench.graders import RULES_VERSION, grade
 from plotarmor.bench.live import RECORDING, replayed_agent
 from plotarmor.bench.runner import settle
 from plotarmor.bench.trial import run_one
 from plotarmor.interfaces import AgentAdapter
 from plotarmor.schema import PriceTable
+
+
+class OtherRules(Exception):
+    """The trial was graded by other rules than these, so its grades cannot be compared with a new
+    grading. The message says which rules, and what to do."""
+
+
+def rules_of(directory: str | Path) -> str | None:
+    """The version of the rules that graded the stored trial. None if its grades do not say."""
+    try:
+        grades = json.loads((Path(directory) / "grades.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    found = grades.get("rules_version") if isinstance(grades, dict) else None
+    return found if isinstance(found, str) else None
+
+
+def comparable(directory: str | Path) -> None:
+    """Raise OtherRules unless the rules of today graded the stored trial."""
+    was = rules_of(directory)
+    if was != RULES_VERSION:
+        raise OtherRules(
+            f"It was graded by the rules {was or 'of an unknown version'}, and these are {RULES_VERSION}. They do not make the same "
+            "checks, so the stored grades are not comparable with a new grading, and nothing was compared. "
+            "Replay it with the code that graded it, or run the trial again."
+        )
 
 
 def verdict_of(grades: Mapping[str, Any]) -> dict[str, Any]:
@@ -40,16 +66,20 @@ def verdict_of(grades: Mapping[str, Any]) -> dict[str, Any]:
 
 def regrade(directory: str | Path) -> list[str]:
     """Grade the stored ledger again. Returns the differences from the stored grades: none is a
-    replay that holds. Raises BundleError for a bundle that is not complete."""
+    replay that holds. Raises BundleError for a bundle that is not complete, and OtherRules for one
+    that other rules graded: its differences would be those of the rules, not of the trial."""
     stored = bundle.read(directory)
+    comparable(directory)
     again = grade(stored.scenario, stored.ledger).to_dict()
     again = settle(again, stored.manifest["subject"], stored.unfired)
     return _differences(_plain(stored.grades), _plain(again))
 
 
 def rerun(directory: str | Path) -> list[str] | None:
-    """Run the trial again and compare the verdicts. None if this agent cannot be built again."""
+    """Run the trial again and compare the verdicts. None if this agent cannot be built again.
+    Raises OtherRules as `regrade` does."""
     stored = bundle.read(directory)
+    comparable(directory)
     agent = _agent(stored)
     if agent is None:
         return None

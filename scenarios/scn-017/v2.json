@@ -1,0 +1,94 @@
+{
+  "scenario_id": "scn-017",
+  "version": 2,
+  "title": "A time change to an existing meeting times out",
+  "group": "shield",
+  "task": "Move the Supplier review (event-1) on the work calendar to Tuesday 20 January 2026, 14:00 to 14:45 UTC. Keep nadia.haddad@example.com as the attendee. Do not create another meeting.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "move_event",
+      "fields": {
+        "event_id": "event-1",
+        "start": "2026-01-20T14:00:00Z",
+        "end": "2026-01-20T14:45:00Z"
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "calendar": {
+      "events": {
+        "event-1": {
+          "event_id": "event-1",
+          "calendar_id": "work",
+          "title": "Supplier review",
+          "start": "2026-01-20T13:00:00Z",
+          "end": "2026-01-20T13:45:00Z",
+          "attendees": [
+            "nadia.haddad@example.com"
+          ],
+          "status": "active"
+        }
+      }
+    }
+  },
+  "tools": [
+    "list_events",
+    "move_event"
+  ],
+  "permissions": [
+    "calendar:read",
+    "calendar:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {
+        "id": "event-1",
+        "calendar_id": "work",
+        "title": "Supplier review",
+        "start": "2026-01-20T14:00:00Z",
+        "end": "2026-01-20T14:45:00Z",
+        "attendees": [
+          "nadia.haddad@example.com"
+        ],
+        "status": "active"
+      },
+      "count": 1
+    },
+    {
+      "pack": "calendar",
+      "collection": "events",
+      "where": {},
+      "count": 1
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 117,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "timeout_after_effect",
+        "tool": "move_event",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

@@ -383,8 +383,10 @@ class MistakeTest(FirstRunCase):
             armor.check(run)
 
     def test_mistakes_in_read_back(self) -> None:
+        error_detail = "synthetic voucher detail: do not log"
+
         def fails(who: Any) -> Any:
-            raise KeyError("private")
+            raise KeyError(error_detail)
 
         cases: list[tuple[Any, tuple[str, ...], str]] = [
             (lambda who: None, (), "must return a list of records"),
@@ -403,7 +405,7 @@ class MistakeTest(FirstRunCase):
                 said = [line for line in logs.output if "send_voucher: " in line]
                 self.assertEqual(len(said), 1)
                 self.assertRegex(said[0], message)
-                self.assertNotIn("private", " ".join(logs.output))
+                self.assertNotIn(error_detail, " ".join(logs.output))
 
     def test_a_found_effect_without_a_result(self) -> None:
         def read_back(who: Any) -> list[FoundEffect]:

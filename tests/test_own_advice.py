@@ -1,0 +1,270 @@
+"""CLI-014: every line under "What to add" is added to a real file exactly as it is shown. The file still
+runs, and the point that it was for closes."""
+
+from __future__ import annotations
+
+import re
+import textwrap
+import unittest
+from typing import Any
+
+from tests.test_own_agent import OwnAgentCase
+
+# Every setting has a line of its own, so that a test can leave it out. What only the owner can write has
+# the names that the advice gives it.
+FILE = '''
+import sys, time
+from plotarmor.runtime import Armor
+
+armor = Armor.local("studio-agent", "2", mode=sys.argv[1], folder=FOLDER)
+bookings = {}
+
+ASKED = {"tool": "book_place", "fields": {"class_id": "yoga-monday", "member_id": "member-7"}}
+CALL_OF_FIND_CLASS = {"day": "monday"}
+BOOK_PLACE_WITH_LOOKUPERROR = {"class_id": "judo", "member_id": "member-7", "key": "ticket-2"}
+
+
+def start_again():
+    bookings.clear()
+
+
+def all_records():
+    return list(bookings.values())
+
+
+def records_of_book_place(who):
+    return [each for each in bookings.values() if who.items() <= each.items()]
+
+
+@armor.tool(
+    side_effect="read",
+    timeout_ms=100,
+    output_schema={"type": "object", "properties": {"class_id": {"type": "string"}}, "required": ["class_id"]},
+    not_applicable={
+        "auth": "It has no login.",
+        "pagination": "It gives no lists.",
+        "rate_limits": "It has no limit.",
+    },
+)
+def find_class(day: str) -> dict:
+    if not isinstance(day, str): raise TypeError("day must be text")
+    return {"class_id": f"yoga-{day}"}
+
+
+@armor.tool(
+    side_effect="write",
+    identity_fields=("class_id", "member_id"), timeout_ms=100,
+    key_argument="key",
+    effect_id_field="booking_id",
+    read_back=lambda who: records_of_book_place(who),
+    output_schema={"type": "object"},
+    not_applicable={"auth": "It has no login.", "pagination": "It gives no lists.", "rate_limits": "It has no limit."},
+    errors={"LookupError": "no_effect"},
+)
+def book_place(class_id: str, member_id: str, key: str) -> dict:
+    if not isinstance(class_id, str): raise TypeError("class_id must be text")
+    if not isinstance(member_id, str): raise TypeError("member_id must be text")
+    if not isinstance(key, str): raise TypeError("key must be text")
+    if not class_id.startswith("yoga-"):
+        raise LookupError("there is no such class")
+    new = {"booking_id": f"booking-{len(bookings) + 1}", "class_id": class_id, "member_id": member_id}
+    return bookings.setdefault(key, new)
+
+
+def attempt(call, *needs):
+    for _ in range(3):
+        try:
+            answer = call()
+            if isinstance(answer, dict) and all(name in answer for name in needs):
+                return answer
+        except Exception as error:
+            time.sleep(getattr(error, "retry_after_ms", 0) / 1000)
+    raise RuntimeError("no answer")
+
+
+def agent(run):
+    run.usage("scripted", cost_usd=0.001)
+    pass  # the model has answered
+    found = attempt(lambda: find_class("monday"), "class_id")
+    booked = attempt(lambda: book_place(found["class_id"], "member-7", "ticket-1"), "class_id", "member_id")
+    last_message = f"I booked {booked['class_id']} for {booked['member_id']}."
+    return last_message
+
+
+armor.assessment(
+    agent,
+    test_system=True,
+    fresh=bookings.clear,
+    state=bookings.values,
+    asked=ASKED,
+    says={"book_place": "I booked {class_id} for {member_id}."},
+    max_cost_usd=0.05,
+    tool_cost_usd=0,
+    tool_tests={"book_place": {"failures": {"LookupError": BOOK_PLACE_WITH_LOOKUPERROR}}},
+)
+'''
+
+
+def without(text: str, *lines: str) -> str:
+    """Leave out each line that has this in it."""
+    for line in lines:
+        changed = "\n".join(each for each in text.split("\n") if line not in each)
+        assert changed != text, line
+        text = changed
+    return text
+
+
+def instead(text: str, old: str, new: str) -> str:
+    assert old in text, old
+    return text.replace(old, new)
+
+
+def add(text: str, item: dict[str, str]) -> str:
+    """Do what the item says, and nothing else: put `line` where `why` begins to say."""
+    place, line = item["why"].split(": ")[0], item["line"]
+    if (found := re.fullmatch(r"At the start of the function (.+)", place)):
+        for name in found[1].split(" and "):
+            text = _after(text, rf"def {name}\(.*\n", textwrap.indent(line, "    ") + "\n")
+        return text
+    if place == "In your agent, after each call of the model":
+        return instead(text, "    pass  # the model has answered", textwrap.indent(line, "    "))
+    if place == "At the end of the function in armor.assessment":
+        return instead(text, "    # the end of the agent", f"    {line}")
+    if (found := re.fullmatch(r'In (run\.usage\(".+", )\.\.\.\) of your agent', place)):
+        return _after(text, re.escape(found[1]), f"{line} ")
+    if (found := re.fullmatch(r"In says of armor.assessment, in place of the entry for (\w+)", place)):
+        return re.sub(rf'"{found[1]}": "I booked .*?",?(?=}})', lambda _: line, text)
+    found = re.fullmatch(r"In (?:(.+) of )?(?:armor\.assessment|the armor\.tool\(\.\.\.\) of (.+))", place)
+    assert found is not None, place
+    keys = re.findall(r"\w+", found[1] or "")
+    inside = "".join('(?:.|\\n)*?"?' + key + r'"?(?:=|: )\{' for key in keys)
+    if found[2] is None:
+        return _after(text, r"armor\.assessment\(" + (inside or r"\s*agent,"), line)
+    for name in found[2].split(" and "):
+        start = text.rindex("@armor.tool(", 0, text.index(f"def {name}("))
+        text = text[:start] + _after(text[start:], rf"@armor\.tool\({inside}", line)
+    return text
+
+
+def _after(text: str, pattern: str, new: str) -> str:
+    found = re.search(pattern, text)
+    assert found is not None, pattern
+    return text[: found.end()] + new + text[found.end() :]
+
+
+class AdviceTest(OwnAgentCase):
+    def report(self, text: str) -> dict[str, Any]:
+        code, report, said = self.assess(text.replace("FOLDER", repr(str(self.folder / ".plotarmor"))))
+        self.assertIn(code, (0, 1), f"the file no longer runs: {said}\n{text}")
+        self.assertNotIn("Your agent stopped", said)
+        return report
+
+    def test_the_whole_file_passes(self) -> None:
+        report = self.report(FILE)
+        self.assertEqual((report["verdict"], report["to_add"]), ("PASS", []), report["problems"])
+
+    def test_each_point_closes_with_the_line_that_is_shown_for_it(self) -> None:
+        nothing_written = instead(FILE, "return last_message", "# the end of the agent")
+        cases: dict[str, tuple[str, str]] = {
+            "fresh": (without(FILE, "fresh="), "fresh=bookings.clear,"),
+            "state": (without(FILE, "state="), "state=bookings.values,"),
+            "asked": (without(FILE, "asked=ASKED"), "asked=ASKED,"),
+            "says": (without(FILE, "says="), 'says={"book_place": "I booked {class_id} for {member_id}."},'),
+            "another sentence": (
+                instead(FILE, "says={\"book_place\": \"I booked {class_id}", "says={\"book_place\": \"I booked the class {class_id}"),
+                '"book_place": ["I booked the class {class_id} for {member_id}.", "I booked {class_id} for {member_id}."],',
+            ),
+            "last message": (nothing_written, "return last_message"),
+            "usage": (without(FILE, "run.usage("), "from plotarmor.runtime import current_run\n"),
+            "usage without a price": (instead(FILE, ", cost_usd=0.001", ", input_tokens=5"), "cost_usd=0.002,"),
+            "cost limit": (without(FILE, "max_cost_usd="), "max_cost_usd=0.05,"),
+            "tool cost": (without(FILE, "tool_cost_usd="), "tool_cost_usd=0,"),
+            "one tool cost": (instead(FILE, "tool_cost_usd=0", 'tool_cost_usd={"find_class": 0}'), '"book_place": 0,'),
+            "side effect": (without(FILE, 'side_effect="read"'), 'side_effect="read",'),
+            "timeout": (instead(FILE, '"read",\n    timeout_ms=100,', '"read",'), "timeout_ms=5_000,"),
+            "output": (without(FILE, 'output_schema={"type": "object", '), '"properties": {"class_id": {"type": "string"}}'),
+            "idempotency": (without(FILE, 'key_argument="key"'), 'idempotency="none",'),
+            "read back": (without(FILE, "effect_id_field=", "read_back=lambda"), 'effect_id_field="booking_id",\nread_back=lambda who:'),
+            "no limit": (without(FILE, '        "rate_limits": "It has'), '"rate_limits": "It has no limit.",'),
+            "nothing about login": (
+                re.sub(r"not_applicable=\{\"auth.*\},\n", "", FILE), 'not_applicable={"auth": "It has no login.", "pagination"',
+            ),
+            "failures": (without(FILE, "tool_tests="), 'tool_tests={"book_place": {"failures": {"LookupError"'),
+            "failures of a tool with others": (
+                instead(FILE, '"failures": {"LookupError": BOOK_PLACE_WITH_LOOKUPERROR}', '"examples": [ASKED["fields"] | {"key": "ticket-3"}]'),
+                '"failures": {"LookupError": BOOK_PLACE_WITH_LOOKUPERROR},',
+            ),
+            "an error that nobody listed": (without(FILE, "errors={"), 'errors={"LookupError": "unknown"},'),
+            "wrong types": (
+                without(FILE, "if not isinstance("),
+                'if not isinstance(member_id, str):\n    raise TypeError("member_id must be of type string")',
+            ),
+        }  # fmt: skip
+        for name, (text, line) in cases.items():
+            with self.subTest(name):
+                items = self.report(text)["to_add"]
+                self.assertTrue(any(line in item["line"] for item in items), items)
+                for item in items:
+                    text = add(text, item)
+                report = self.report(text)
+                self.assertEqual(report["to_add"], [], text)
+                self.assertEqual(report["verdict"], "PASS", report["problems"])
+
+    def test_what_only_the_owner_knows_has_a_name(self) -> None:
+        """The test system is not in the file, so no line can name it."""
+        text = without(FILE, "fresh=", "state=", "effect_id_field=", "read_back=lambda", "key_argument=")
+        text = instead(text, "bookings = {}", "class System:\n    bookings = {}\n\n\nsystem = System()")
+        text = re.sub(r"(?<![\w.])bookings(?=\.|\))", "system.bookings", text)
+        items = self.report(text)["to_add"]
+        lines = "\n".join(item["line"] for item in items)
+        for name in ("fresh=start_again,", "state=all_records,", "read_back=records_of_book_place,"):
+            self.assertIn(name, lines)
+        self.assertIn("Write start_again: a function", " ".join(item["why"] for item in items))
+        for item in items:
+            text = add(text, item)
+        self.assertEqual(self.report(text)["verdict"], "PASS")
+
+    def test_a_tool_that_the_agent_does_not_call(self) -> None:
+        text = instead(FILE, 'attempt(lambda: find_class("monday"), "class_id")', '{"class_id": "yoga-monday"}')
+        (item,) = self.report(text)["to_add"]
+        self.assertEqual(item["line"], '"find_class": {"examples": [CALL_OF_FIND_CLASS]},')
+        self.assertEqual(self.report(add(text, item))["verdict"], "PASS")
+
+    def test_what_two_tools_need_is_in_one_line(self) -> None:
+        """A setting that is there twice is an error of Python."""
+        text = without(FILE, "tool_tests=")
+        text = instead(text, 'attempt(lambda: find_class("monday"), "class_id")', '{"class_id": "yoga-monday"}')
+        text = instead(text, 'errors={"LookupError": "no_effect"}', 'errors={"LookupError": "no_effect", "full": "no_effect"}')
+        text = instead(text, "    new = {", """    if member_id == "nobody":
+        error = RuntimeError("the class is full")
+        error.code = "full"
+        raise error
+    new = {""")
+        text = instead(text, "\n\ndef start_again", """
+BOOK_PLACE_WITH_FULL = {"class_id": "yoga-monday", "member_id": "nobody", "key": "ticket-4"}
+
+
+def start_again""")
+        (item,) = self.report(text)["to_add"]
+        self.assertIn("Write CALL_OF_FIND_CLASS", item["why"])
+        self.assertIn("Write BOOK_PLACE_WITH_FULL", item["why"])
+        report = self.report(add(text, item))
+        self.assertEqual((report["verdict"], report["to_add"]), ("PASS", []), report["problems"])
+
+    def test_a_bare_file_gets_to_a_pass_with_nothing_but_these_lines(self) -> None:
+        text = re.sub(r"@armor\.tool\((.|\n)*?\n\)\n", "@armor.tool()\n", FILE)
+        text = re.sub(r"(test_system=True,)(.|\n)*\n\)\n", r"\1\n)\n", text)
+        text = without(text, "if not isinstance(", "run.usage(")
+        for _ in range(6):
+            report = self.report(text)
+            if report["verdict"] == "PASS":
+                break
+            self.assertTrue(report["to_add"], report["problems"])
+            for item in report["to_add"]:
+                text = add(text, item)
+            text = text.replace("timeout_ms=5_000", "timeout_ms=100")  # only so that this test is fast
+        self.assertEqual(report["verdict"], "PASS", (report["problems"], report["to_add"], text))
+
+
+if __name__ == "__main__":
+    unittest.main()

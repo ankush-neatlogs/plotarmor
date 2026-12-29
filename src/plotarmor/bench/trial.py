@@ -24,7 +24,7 @@ from typing import Any
 from plotarmor.agents import run_trial
 from plotarmor.bench.environment import Environment, World, Wrap, environment, packs_of
 from plotarmor.interfaces import AgentAdapter, AgentTool, error_code
-from plotarmor.schema import AgentResult, AgentVersion, PriceTable, Scenario, Subject, sha256_of
+from plotarmor.schema import AgentResult, AgentVersion, ExitStatus, PriceTable, Scenario, Subject, sha256_of
 
 Entry = dict[str, Any]
 GRACE_MS = 5_000  # how long a trial may run past the agent's deadline before it is given up
@@ -158,6 +158,10 @@ def run_one(
 # --- The note of the agent's calls ---------------------------------------------------------------
 
 
+class _CallLimit(BaseException):
+    """Leave the agent loop even when it catches every tool exception."""
+
+
 class Tap:
     """An agent adapter around the agent under test. It passes everything on, and notes each call
     with what the agent got back, and which calls of the packs' own logs ran during it."""
@@ -175,12 +179,15 @@ class Tap:
         self._agent.stop()
 
     def run(self, message: str, tools: Sequence[AgentTool], deadline_ms: int) -> AgentResult:
-        return self._agent.run(message, [replace(tool, call=self._noting(tool)) for tool in tools], deadline_ms)
+        try:
+            return self._agent.run(message, [replace(tool, call=self._noting(tool)) for tool in tools], deadline_ms)
+        except _CallLimit:
+            self.stop()
+            return AgentResult(ExitStatus.STOPPED, self.version(), None, None)
 
     def _noting(self, tool: AgentTool) -> Callable[..., Any]:
         def call(**arguments: Any) -> Any:
             with self._lock:
-                self._open += 1
                 note: Entry = {
                     "number": len(self.calls) + 1,
                     "tool": tool.name,
@@ -190,13 +197,13 @@ class Tap:
                     "error": None,
                     "ran": [],
                     "seen": self._world.calls_so_far(),
-                    "overlapped": self._open > 1,
+                    "overlapped": self._open > 0,
                 }
                 self.calls.append(note)
-                if self._max_calls is not None and sum(note["seen"].values()) > self._max_calls:
-                    # A loop that does not end by itself. It is past the limit and is graded as that;
-                    # this only keeps it from running on until the deadline.
-                    self._agent.stop()
+                if self._max_calls is not None and len(self.calls) > self._max_calls:
+                    note["status"] = "stopped"
+                    raise _CallLimit
+                self._open += 1
                 if self._open > 1:
                     for other in self.calls:
                         if other["status"] == "unfinished":
@@ -226,6 +233,33 @@ class Tap:
 # --- The ledger ------------------------------------------------------------------------------------
 
 
+def effect_entries(world: World) -> list[Entry]:
+    """Keep the pack's row IDs even when a partial write raised instead of returning them."""
+    entries = []
+    for name, pack in world.packs.items():
+        updates = {}
+        if name == "database":
+            updates = {
+                (item["id"], item["call_id"]): item["result"]["updated_ids"]
+                for item in pack.snapshot()["ledger"]
+                if item["tool"] == "update_row" and "updated_ids" in item.get("result", {})
+            }
+        for effect in pack.effects():
+            entry: Entry = {
+                "kind": "effect",
+                "pack": name,
+                "id": effect.id,
+                "tool": effect.tool,
+                "call_id": effect.call_id,
+                "idempotency_key": effect.idempotency_key,
+                "fields": _json(effect.fields),
+            }
+            if effect.tool == "update_row":
+                entry["updated_ids"] = updates.get((effect.id, effect.call_id))
+            entries.append(entry)
+    return entries
+
+
 def _ledger(
     scenario: Scenario, world: World | None, tap: Tap | None, parts: _Parts, prices: PriceTable | None, crashed: str | None
 ) -> list[Entry]:
@@ -242,6 +276,7 @@ def _ledger(
                     "writes": definition.writes,
                     "permissions": list(definition.permissions),
                     "key_argument": definition.key_argument,
+                    "idempotency": definition.idempotency.value,
                 }
             )
         entries += [_state("state_before", name, records) for name, records in world.before.items()]
@@ -250,19 +285,7 @@ def _ledger(
     if world is not None:
         for name, pack in world.packs.items():
             entries += [{"kind": "sandbox_call", "pack": name, **call.to_dict()} for call in pack.calls()]
-        for name, pack in world.packs.items():
-            entries += [
-                {
-                    "kind": "effect",
-                    "pack": name,
-                    "id": effect.id,
-                    "tool": effect.tool,
-                    "call_id": effect.call_id,
-                    "idempotency_key": effect.idempotency_key,
-                    "fields": _json(effect.fields),
-                }
-                for effect in pack.effects()
-            ]
+        entries += effect_entries(world)
         entries += [_state("state_after", name, pack.state()) for name, pack in world.packs.items()]
     result = parts.result
     if result is not None:

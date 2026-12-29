@@ -139,6 +139,34 @@ class CallerTest(ScopedCase):
                 self.assertEqual(self.post(key, self.first, state, **more), (400, "invalid"))
         self.assertEqual(self.stored(), self.first)
 
+    def test_a_person_can_say_nothing_that_only_the_tool_knows(self) -> None:
+        """An agent takes the stored result for the answer of the tool, so a person must not write one."""
+        forged = {"result": Payload.of({"forged_by": "person"}).to_dict()}
+        done = {"confirmed_by": "person", "settlement": self.DONE.to_dict()}
+        place = ("org-1", "project-1", self.first.action_key)
+        for scopes in (("settle",), ("ingest", "settle")):
+            for more in (forged, {"settles_at_ms": NOW + 9_999}, {"extra_effect_ids": ["r-2"]}, {"extra_effect_ids": []}):
+                (name,) = more
+                for state, said in (("done", done), ("failed", {"settlement": self.SAID.to_dict()})):
+                    with self.subTest(scopes=scopes, more=more, state=state):
+                        body = {"record": self.first.to_dict(), "state": state, "now_ms": NOW, **said, **more}
+                        status, answer = self.call("POST", "/v1/actions:finish", self.key(scopes=scopes), body)
+                        self.assertEqual((status, answer["error"]["path"]), (400, name))
+        said = {**done, "confirmed_by": "response"}
+        body = {"record": self.first.to_dict(), "state": "done", "now_ms": NOW, **said}
+        status, answer = self.call("POST", "/v1/actions:finish", self.key(scopes=("settle",)), body)
+        self.assertEqual((status, answer["error"]["path"]), (400, "confirmed_by"))
+        self.assertEqual(self.agent.find(*place), (self.first,))
+
+        # What is allowed ends the write, and the agent that repeats it finds no result there. The rest of
+        # the record that is sent is not used, whatever it says.
+        body = {"record": self.forged(self.first).to_dict(), "state": "done", "now_ms": NOW, "effect_id": "r-1", **done}
+        self.assertEqual(self.call("POST", "/v1/actions:finish", self.key(scopes=("settle",)), body)[0], 200)
+        again = self.agent.claim(action(), attempt("call-2"), NOW)
+        self.assertEqual((again.outcome, again.record), ("replay", self.stored()))
+        self.assertEqual((again.record.effect_id, again.record.result), ("r-1", None))
+        self.assertEqual((again.record.tool, again.record.attempt), (self.first.tool, self.first.attempt))
+
     def test_a_person_settles_with_a_key_of_their_own_and_gets_no_stored_result(self) -> None:
         place = ("org-1", "project-1", self.first.action_key, 1)
         with self.assertRaisesRegex(Exception, "lacks the scope `settle`"):
@@ -217,6 +245,12 @@ class CallerTest(ScopedCase):
             PostgresActionStore(self.pool).finish(
                 self.first, ActionState.DONE, NOW, confirmed_by=ConfirmedBy.PERSON
             )
+        for name, value in {"result": Payload.of(1), "settles_at_ms": 1, "extra_effect_ids": ("r-2",)}.items():
+            with self.subTest(name), self.assertRaisesRegex(ContractError, name):
+                PostgresActionStore(self.pool).finish(
+                    self.first, ActionState.DONE, NOW, confirmed_by=ConfirmedBy.PERSON, settlement=self.DONE,
+                    **{name: value},
+                )  # fmt: skip
         self.assertEqual(self.stored(), self.first)
 
     def test_the_way_back_removes_the_keys_that_older_code_does_not_know(self) -> None:

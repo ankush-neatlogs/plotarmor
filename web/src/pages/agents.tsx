@@ -28,7 +28,7 @@ export function AgentsPage() {
               {certificates.isError && <Problem error={certificates.error} what="the certificates" again={() => void certificates.refetch()} />}
               {passports.isError && <Problem error={passports.error} what="the newest runs" again={() => void passports.refetch()} />}
               {states.length === 0
-                ? <Empty title="No agent has reported yet"><p>Wrap the tools of an agent with PlotArmor and run it once. It appears here with its first run.</p><p><code>plotarmor init</code> shows how.</p></Empty>
+                ? <Empty title="No agent has reported yet"><p>Wrap the tools of an agent with PlotArmor and run it once. It appears here with its first run.</p><p><code>plotarmor assess FILE</code> tests your agent. The page docs/assess.md shows how. To see one that is ready, run <code>plotarmor demo --serve</code>.</p></Empty>
                 : <AgentList states={states} noCertificates={certificates.isError} now={now} />}
               {cut && <Missing>This page uses the newest 200 results and certificates. Older ones are not counted here.</Missing>}
             </>
@@ -93,7 +93,7 @@ function Step({ name, to, joined, children }: { name: string; to: Assessment | n
       <h3>{name}</h3>
       {to
         ? <>
-            <p><Link className="step-link" to="/results/$resultId" params={{ resultId: to.assessment_id }}><span className="version"><Text>{to.agent.version}</Text></span> <MarkView mark={verdictMark(to)} /></Link></p>
+            <p><Link className="step-link" to="/results/$resultId" params={{ resultId: to.assessment_id }}><span className="version">Version <Text>{to.agent.version}</Text></span> <MarkView mark={verdictMark(to)} /></Link></p>
             {children}
           </>
         : <Missing>{name === "In production" ? "No production result" : "Never tested"}</Missing>}
@@ -107,7 +107,7 @@ function Certified({ certificate, verification, now }: { certificate: NonNullabl
   return (
     <>
       <p><Link className="step-link" to="/certificates/$certificateId" params={{ certificateId: certificate.certificate_id }}>
-        <span className="version"><Text>{certificate.assessment.agent.version}</Text></span> <MarkView mark={mark} /></Link></p>
+        <span className="version">Version <Text>{certificate.assessment.agent.version}</Text></span> <MarkView mark={mark} /></Link></p>
       <p>{verification?.revocation ? <Text>{verification.revocation.reason}</Text>
         : mark.tone === "missing" ? <Text>{verification?.reason ?? "Nobody could check it."}</Text>
         : certificate.kind === "baseline" ? "A baseline to compare with. It is not a certificate."
