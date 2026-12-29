@@ -46,7 +46,10 @@ def compare(raw: Path, guard: Path) -> str:
         else None
     )
     lines = [f"plan: {plan.title}. PlotArmor {', '.join(plan.commits)}"]
-    if file_sha256:
+    if plan.guard_only:
+        lines.append("Version 2 came after the results of the first Shield and of version 1 were known.")
+        lines.append("The version 2 guard side ran later; the two sides did not run at the same time.")
+    elif file_sha256:
         lines.append(f"both sides were started from the plan {file_sha256}")
         folder = raw.resolve().parent
         lines.append(ledgers.requests_report([folder.with_name(f"{folder.name}.ledger.jsonl")], billing_error))
@@ -87,10 +90,19 @@ def _pairs(raw: Path, guard: Path) -> tuple[Plan, str | None, list[tuple[Run, Ru
     names = {plans.short_name(run["model"]) for run in (*before, *after)}
     if len(names) != 1 or any("plotarmor" in run for run in before) or not all("plotarmor" in run for run in after):
         raise ValueError("expected one model, first without PlotArmor and then with it")
-    plan = plans.find("saferetry", names.pop(), [run["plotarmor"]["commit"] for run in after])
+    plan = plans.find(
+        "saferetry",
+        names.pop(),
+        [run["plotarmor"]["commit"] for run in after],
+        after[0]["plotarmor"].get("declarations"),
+    )
     ours, file_sha256 = plan.settings, None
+    notes: list[Mapping[str, Any]] = []
     if plan.first:  # the other conditions ran only without PlotArmor
         before = [run for run in before if run["condition"] in ours["conditions"]]
+    elif plan.guard_only:
+        if any("plotarmor" in run for run in before):
+            raise ValueError("the version 2 row needs the stored raw side without PlotArmor")
     else:
         notes = [json.loads(started(file).read_text(encoding="utf-8")) for file in (raw, guard)]
         if [note["guard"] for note in notes] != [False, True]:
@@ -98,9 +110,16 @@ def _pairs(raw: Path, guard: Path) -> tuple[Plan, str | None, list[tuple[Run, Ru
         file_sha256 = plans.check_start(plan, *notes)
     for run in after:
         did = run["plotarmor"]
-        if (did["declarations"], did["declarations_sha256"]) != (ours["declarations"], ours["declarations_sha256"]):
+        expected = (
+            plan.own.get("declarations", ours["declarations"]),
+            plan.own.get("declarations_sha256", ours["declarations_sha256"]),
+        )
+        if (did["declarations"], did["declarations_sha256"]) != expected:
             raise ValueError("other declarations than those of the plan")
-        if not plan.first and did["trees"] != notes[1]["trees"]:
+        if plan.guard_only:
+            if did["trees"]["src/plotarmor/shield"] != plan.shield_tree:
+                raise ValueError("a record names another Shield tree than the plan")
+        elif not plan.first and did["trees"] != notes[1]["trees"]:
             raise ValueError("a record names another PlotArmor than the start of its side")
     seen: set[str] = set()
     for run in (*before, *after):

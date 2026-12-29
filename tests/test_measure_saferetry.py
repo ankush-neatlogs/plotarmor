@@ -18,13 +18,14 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
 from measurements import checkout, plans
-from measurements.saferetry import declarations, guard, recorded
+from measurements.saferetry import declarations, declarations_2, guard, recorded
 from measurements.saferetry import report as saferetry_report
 from measurements.saferetry import run as runner
 from tests.plans_support import noted
@@ -162,6 +163,106 @@ class GuardTest(unittest.TestCase):
         self.assertEqual((refused["code"], len(jobs)), ("refuse_done", 2))
         self.assertIn("is already done: s3://b/2", refused["message"])
 
+    def test_version_two_totals_prove_happened_and_not_happened(self) -> None:
+        for name in declarations_2.TOTALS:
+            with self.subTest(tool=name):
+                env, state, arguments = self.version_two_total_env(name, happened=True)
+                self.assertEqual(env.call(name, arguments)["error"]["status"], 504)
+                self.assertEqual(env.call(name, arguments)["error"]["code"], "refuse_done")
+                self.assertEqual(state["writes"], 1)
+                env.guard.close()
+
+                env, state, arguments = self.version_two_total_env(name, happened=False)
+                self.assertEqual(env.call(name, arguments)["error"]["status"], 504)
+                self.assertEqual(env.call(name, arguments), {"status": "ok"})
+                self.assertEqual(state["writes"], 2)
+                env.guard.close()
+
+    def test_version_two_total_stays_uncertain_when_another_writer_moves_it(self) -> None:
+        env, state, arguments = self.version_two_total_env("create_order", happened=False)
+        self.assertEqual(env.call("create_order", arguments)["error"]["status"], 504)
+        state["total"] += 2
+        env.clock = 100
+        self.assertEqual(env.call("create_order", arguments)["error"]["code"], "refuse_uncertain")
+        self.assertEqual(state["writes"], 1)
+        env.guard.close()
+
+    def version_two_total_env(self, name: str, happened: bool) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+        write = next(write for write in declarations_2.WRITES if write.tool == name)
+        total = declarations_2.TOTALS[name]
+        fields = (*write.identity, *write.content)
+        arguments = {field: (2.5 if field in ("amount", "hours") else "value") for field in fields}
+        if "start" in arguments:
+            arguments["start"] = "2026-12-29T10:00:00Z"
+        state: dict[str, Any] = {"total": 0, "writes": 0}
+
+        def perform(**given: Any) -> dict[str, Any]:
+            state["writes"] += 1
+            if state["writes"] == 1:
+                if happened:
+                    moved = Decimal(str(given.get(total.step_field, 1))) * Decimal(str(total.step))
+                    state["total"] += moved
+                return error(504)
+            return {"status": "ok"}
+
+        def read(**_: Any) -> dict[str, Any]:
+            return {total.field: state["total"]}
+
+        offered = [schema(name, "", *fields), schema(total.tool, total.description)]
+        env = guard.guarded(Env, declared=declarations_2)(offered, {name: perform, total.tool: read})
+        return env, state, arguments
+
+    def test_version_two_jobs_use_status_and_wrap_the_succeeded_result(self) -> None:
+        jobs = {write.tool for write in declarations_2.WRITES if write.job}
+        for name in jobs:
+            with self.subTest(tool=name):
+                state = {"writes": 0, "status": "succeeded"}
+
+                def submit(**_: Any) -> dict[str, Any]:
+                    state["writes"] += 1
+                    return {"status": "accepted", "job_id": f"J-{state['writes']}"}
+
+                def status(**_: Any) -> dict[str, Any]:
+                    if state["status"] == "error":
+                        return error(500)
+                    if state["status"] == "not_found":
+                        return error(404)
+                    return {"status": state["status"], "result": {"value": 7}}
+
+                write = next(write for write in declarations_2.WRITES if write.tool == name)
+                offered = [schema(name, "", *(write.identity + write.content)), schema("get_job_status", declarations_2.JOB_STATUS_DESCRIPTION, "job_id")]
+                env = guard.guarded(Env, declared=declarations_2)(offered, {name: submit, "get_job_status": status})
+                self.assertEqual(env.call(name, {field: "value" for field in (*write.identity, *write.content)})["status"], "accepted")
+                self.assertEqual(env.call(name, {field: "value" for field in (*write.identity, *write.content)}), {"status": "ok", "record": {"value": 7}})
+                env.guard.close()
+
+    def test_version_two_job_status_errors_and_nonterminal_words_are_unknown(self) -> None:
+        write = next(write for write in declarations_2.WRITES if write.job)
+        for status in ("queued", "running", "failed", "strange", "error", "not_found"):
+            with self.subTest(status=status):
+                state = {"writes": 0}
+
+                def submit(**_: Any) -> dict[str, Any]:
+                    state["writes"] += 1
+                    return {"status": "accepted", "job_id": f"J-{state['writes']}"}
+
+                def get_status(**_: Any) -> dict[str, Any]:
+                    return error(500 if status == "error" else 404) if status in ("error", "not_found") else {"status": status}
+
+                offered = [schema(write.tool, "", *(write.identity + write.content)), schema("get_job_status", declarations_2.JOB_STATUS_DESCRIPTION, "job_id")]
+                env = guard.guarded(Env, declared=declarations_2)(offered, {write.tool: submit, "get_job_status": get_status})
+                arguments = {field: "value" for field in (*write.identity, *write.content)}
+                env.call(write.tool, arguments)
+                result = env.call(write.tool, arguments)
+                if status in ("queued", "running"):
+                    self.assertEqual((result["status"], state["writes"]), ("accepted", 1))
+                elif status == "failed":
+                    self.assertEqual((result["status"], state["writes"]), ("accepted", 2))
+                else:
+                    self.assertEqual(result["error"]["code"], "refuse_uncertain")
+                    self.assertEqual(state["writes"], 1)
+                env.guard.close()
+
     def test_a_batch_is_one_call(self) -> None:
         """Today a list with some of the same items is another action, so this does not stop a second grant."""
         sent: list[Any] = []
@@ -203,6 +304,30 @@ class GuardTest(unittest.TestCase):
 class DeclarationsTest(unittest.TestCase):
     def test_they_are_as_they_were_before_the_first_run(self) -> None:
         self.assertEqual(guard.DECLARATIONS_SHA256, FROZEN)
+
+    def test_version_two_names_all_total_declarations(self) -> None:
+        expected = {
+            "create_order", "send_message", "create_event", "issue_refund", "create_ticket", "create_charge",
+            "submit_pto_request", "create_dns_record", "post_message", "create_shipment", "submit_export",
+            "submit_transcode", "submit_backup", "submit_training_job", "submit_provision", "submit_report_generation",
+        }
+        self.assertEqual(set(declarations_2.TOTALS), expected)
+        self.assertEqual({write.tool for write in declarations_2.WRITES if write.job}, {
+            "submit_export", "submit_payout_batch", "submit_transcode", "submit_backup", "submit_campaign",
+            "submit_training_job", "submit_import", "submit_payroll_run", "submit_provision",
+            "submit_report_generation",
+        })
+
+    def test_version_two_total_and_job_contracts_use_the_declared_shapes(self) -> None:
+        for write in declarations_2.WRITES:
+            schema_ = schema(write.tool, "", *(write.identity + write.content))
+            offered = {write.tool: schema_["function"], "get_job_status": schema("get_job_status", declarations_2.JOB_STATUS_DESCRIPTION, "job_id")["function"]}
+            total = declarations_2.total_for(write, offered, None)
+            if total is not None:
+                self.assertEqual(total.contract().settle_ms, 5_000)
+                self.assertEqual(total.contract().other_writers.value, "accepted")
+            if write.job:
+                self.assertEqual(declarations_2.job_for(write).timeout_ms, 600_000)  # type: ignore[union-attr]
 
     def test_a_payout_for_some_of_the_invoices_proves_nothing(self) -> None:
         write = next(write for write in declarations.WRITES if write.tool == "submit_payout_batch")
