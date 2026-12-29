@@ -162,5 +162,71 @@ class ReferenceAddressesTest(unittest.TestCase):
                 self.assertIn(field, text, f"{heading} does not name the body field {field}")
 
 
+class RunbookTest(unittest.TestCase):
+    def test_settings_services_commands_and_sql_come_from_the_code(self) -> None:
+        page = (ROOT / "docs" / "runbook.md").read_text(encoding="utf-8")
+        compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+        source = "\n".join(
+            (ROOT / path).read_text(encoding="utf-8")
+            for path in (
+                "src/plotarmor/service/__main__.py",
+                "src/plotarmor/service/observe.py",
+                "docs/service.md",
+                "docs/observability.md",
+            )
+        )
+        known_settings = set(re.findall(r"\b(?:PLOTARMOR|OTEL)_[A-Z0-9_]+\b", compose + source))
+        used_settings = set(re.findall(r"\b(?:PLOTARMOR|OTEL)_[A-Z0-9_]+\b", page))
+        self.assertEqual(sorted(used_settings - known_settings), [], "the runbook names a setting that the code does not read")
+        services = set(re.findall(r"(?m)^  ([a-z_]+):\n    (?:image|build):", compose))
+        self.assertEqual(services, {"secrets", "db", "setup", "api"})
+        shell = "\n".join(re.findall(r"```sh\n(.*?)```", page, re.DOTALL))
+        for line in shell.splitlines():
+            words = line.strip().split()
+            if words[:2] != ["docker", "compose"]:
+                continue
+            after = words[2:]
+            command = after[0] if after else ""
+            if command in ("run", "logs", "stop", "start", "exec"):
+                found = [word for word in after[1:] if not word.startswith("-")]
+                self.assertTrue(found, line)
+                self.assertIn(found[0], services, line)
+                if command == "run" and found[0] == "setup" and len(found) > 1:
+                    self.assertIn(found[1], {"create-key", "migrate"}, line)
+        from plotarmor.service.app import create_app
+
+        class Stub:
+            def connections(self) -> dict[str, int]:
+                return {"idle": 0, "used": 0, "waiting": 0}
+
+        create_app(Stub)
+        for command in ("serve", "migrate", "create-key", "setup"):
+            self.assertIn(command, page)
+        for option in ("--to", "--organization", "--project", "--scopes", "--label", "--host", "--port", "--log-level"):
+            self.assertIn(option, page)
+        from plotarmor.storage.migrations import migrations
+
+        for name in re.findall(r"`(\d{4}_[a-z0-9_]+)`", page):
+            self.assertIn(name, {item.name for item in migrations()})
+        observable = (ROOT / "docs" / "observability.md").read_text(encoding="utf-8")
+        query = re.findall(r"```sql\n(.*?)```", observable, re.DOTALL)[0]
+        for line in query.splitlines():
+            self.assertIn(line.strip(), page)
+
+    def test_the_python_decision_uses_real_names(self) -> None:
+        page = (ROOT / "docs" / "runbook.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
+        self.assertEqual(len(blocks), 1)
+        import textwrap
+
+        tree = ast.parse(textwrap.dedent(blocks[0]))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("plotarmor"):
+                module = __import__(node.module, fromlist=[name.name for name in node.names])
+                for name in node.names:
+                    self.assertTrue(hasattr(module, name.name), f"{node.module} has no {name.name}")
+        self.assertIn("settle(", blocks[0])
+
+
 if __name__ == "__main__":
     unittest.main()
