@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any, Literal
 
-from plotarmor.contract import ContractError, canonical_json, added
+from plotarmor.contract import ContractError, added, canonical_json
 from plotarmor.schema.base import FreeText, Positive, Record, Sha256, ToolName, copy_json, sha256_of
 from plotarmor.schema.events import Payload
 from plotarmor.schema.run import RunContext

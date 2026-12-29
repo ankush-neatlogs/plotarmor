@@ -33,6 +33,7 @@ from plotarmor.schema import (
     ToolDef,
     TotalMoved,
     TotalRead,
+    UncertainReason,
     sha256_of,
 )
 from plotarmor.schema.action import normal

@@ -14,7 +14,7 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -32,6 +32,7 @@ from plotarmor.schema import (
     ExternalAction,
     Payload,
     Settlement,
+    UncertainReason,
 )
 from plotarmor.shield import rules
 
@@ -85,11 +86,13 @@ class _Connection:
 
 
 class SqliteActionStore:
-    """`busy_seconds` is how long a call waits for other processes before it raises."""
+    """`busy_seconds` is how long a call waits for other processes before it raises. `clock` counts
+    seconds, and is for a simulation that has its own time: all users of the file must share it."""
 
-    def __init__(self, path: str | os.PathLike[str], *, busy_seconds: float = 5.0) -> None:
+    def __init__(self, path: str | os.PathLike[str], *, busy_seconds: float = 5.0, clock: Callable[[], float] | None = None) -> None:
         self._path = Path(path).absolute()
         self._busy_seconds = busy_seconds
+        self._clock = clock
         self._parents: list[_Connection] = []
         self._own = _Connection()
         try:
@@ -151,6 +154,7 @@ class SqliteActionStore:
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
         job: AcceptedJob | None = None,
+        uncertain_reason: UncertainReason | None = None,
     ) -> bool:
         rules.check_open(record)
         with self._transaction() as connection:
@@ -168,6 +172,7 @@ class SqliteActionStore:
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
                 job=job or record.job,
+                uncertain_reason=uncertain_reason,
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
@@ -202,11 +207,14 @@ class SqliteActionStore:
 
     # --- The clock ---
 
+    def _steady(self) -> int:
+        return _steady_ms() if self._clock is None else int(self._clock() * 1000)
+
     def _now(self, connection: sqlite3.Connection) -> int:
         """The time of this store. It starts as the time of day, and then follows the steady clock, which
         all processes of the machine share and nobody can set. So it can never say that more time has
         passed than really has. It says less when the machine slept or was started again."""
-        steady = _steady_ms()
+        steady = self._steady()
         offset, last = connection.execute("SELECT offset_ms, last_ms FROM clock").fetchone()
         now = offset + steady
         if now < last:  # the machine was started again, and its steady clock with it
@@ -357,7 +365,7 @@ class SqliteActionStore:
             for statement in _CREATE:
                 connection.execute(statement)
             wall = int(time.time() * 1000)
-            connection.execute("INSERT INTO clock VALUES (?, ?)", (wall - _steady_ms(), wall))
+            connection.execute("INSERT INTO clock VALUES (?, ?)", (wall - self._steady(), wall))
         elif found[0] != APPLICATION_ID:
             raise ActionStoreError(f"{self._path} is not an action store. Give the store a file of its own")
         elif found[1] not in (1, SCHEMA_VERSION):
