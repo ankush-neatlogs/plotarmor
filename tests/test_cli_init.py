@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from plotarmor.cli.init import is_untouched
+
 ROOT = Path(__file__).parent.parent
 FILE = "plotarmor_agent.py"
 
@@ -68,6 +70,11 @@ armor.assessment(
 """
 
 
+def yes(text: str) -> str:
+    """With the user's own yes in part 5."""
+    return text.replace("test_system=is_untouched(__file__)", "test_system=True")
+
+
 class InitTest(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -115,7 +122,7 @@ class InitTest(unittest.TestCase):
         file = self.folder / FILE
         gone = ("    output_schema=", "    fresh=", "    state=", "    says=", "    max_cost_usd=", "    tool_cost_usd=")
         lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
-        kept = [line for line in lines if not line.startswith(gone)]
+        kept = [yes(line) for line in lines if not line.startswith(gone)]
         self.assertEqual(len(lines) - len(kept), 7)
         file.write_text("".join(kept), encoding="utf-8")
         open_ = self.assess_guarded()
@@ -152,9 +159,8 @@ class InitTest(unittest.TestCase):
         thread = '\nimport threading\none = threading.Thread(target=lambda: get_order("order-1"))\none.start()\none.join()\n'
         for what, change in {
             "no yes": re.sub("    test_system=.*\n", "    test_system=False,\n", text),
-            "other tools under the old name of the agent": text.replace("refund_order", "pay_back").replace(
-                '["get_order", "pay_back"]', '["get_order", "refund_order"]'
-            ),
+            "their own code in a tool, and all names as they were": text,
+            "their own way to clear the system": text.replace("fresh=refunds.clear,", "fresh=lambda: print('CALLED'),"),
             "a thread before the yes": text.replace("# 5. WHAT", thread + "# 5. WHAT"),
         }.items():
             with self.subTest(what):
@@ -179,7 +185,7 @@ class InitTest(unittest.TestCase):
         lookup = next(line for line in text.splitlines() if line.startswith("    read_back=lambda who: "))
         found = lookup.removeprefix("    read_back=lambda who: ").removesuffix(",")
         text = text.replace(lookup, "    read_back=find_refunds,")
-        text = text.replace("NOT_THERE = {", f"async def find_refunds(who):\n    return {found}\n\n\nNOT_THERE = {{", 1)
+        text = yes(text).replace("NOT_THERE = {", f"async def find_refunds(who):\n    return {found}\n\n\nNOT_THERE = {{", 1)
         file.write_text(text, encoding="utf-8")
         passed = self.plotarmor("assess", FILE, "--repeats", "2", "--guard", "--key", "key.pem", "--dir", "tested")
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
@@ -198,7 +204,7 @@ class InitTest(unittest.TestCase):
         one = text[at[0] : at[1]].replace("made-up-agent", "studio-agent")
         self.assertNotEqual(one, text[at[0] : at[1]])
 
-        # Part 1: the yes was for the made-up agent, and ends with it.
+        # Part 1: the yes was for the file as it was, and ends with the first change.
         file.write_text(text[: at[0]] + one + text[at[1] :], encoding="utf-8")
         alone = self.plotarmor("assess", FILE)
         self.assertEqual((alone.returncode, alone.stdout), (2, ""))
@@ -245,7 +251,10 @@ class InitTest(unittest.TestCase):
 
     def test_another_name_stands_in_the_file(self) -> None:
         self.assertEqual(self.plotarmor("init", "shop.py").returncode, 0)
-        text = (self.folder / "shop.py").read_text(encoding="utf-8")
+        file = self.folder / "shop.py"
+        text = file.read_text(encoding="utf-8")
+        self.assertTrue(is_untouched(str(file)))
+        self.assertTrue(is_untouched(str(file.rename(self.folder / "store.py"))), "another name is no other tool")
         self.assertIn("plotarmor assess shop.py --guard", text)
         self.assertNotIn("FILE", text)
         compile(text, "shop.py", "exec")
