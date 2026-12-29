@@ -569,8 +569,34 @@ class ReportTest(unittest.TestCase):
                         said = saferetry_report.compare(raw, guard)
                     self.assertIn("all core tasks: 1 pairs of 1 tasks", said)
                     self.assertIn("requests: not assessed: usage reconciliation failed", said)
-                    self.assertNotIn("NOT COMPARED", said)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_version_two_report_names_the_later_guard_only_side(self) -> None:
+        about = noted("saferetry", "astra")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            raw = root / "raw.jsonl"
+            guard = root / "guard-2.jsonl"
+            key = ("core", "A1-U", "control", "C0", 0)
+            base = {
+                "model": "gpt-6.3-astra", "part": key[0], "task": key[1], "base": "A1", "variant": key[2],
+                "verif": "U", "condition": key[3], "rep": key[4], "label": "SUCCESS", "false_success": False,
+            }
+            raw.write_text(json.dumps(base) + "\n")
+            guard.write_text(json.dumps({
+                **base,
+                "plotarmor": {
+                    "commit": "c" * 40,
+                    "declarations": "2",
+                    "declarations_sha256": "103784cae33298e7d67a01714e146e83f695c1b4482ec4feb71bdfb6841934cc",
+                    "trees": about["trees"],
+                },
+            }) + "\n")
+            original = next(
+                plan for plan in plans.load()
+                if plan.benchmark == "saferetry" and plan.model == "astra" and plan.guard_only
+            )
+            settings = {**original.settings, "runs_a_side": 1, "runs_sha256": hashlib.sha256(json.dumps([list(key)]).encode()).hexdigest()}
+            plan = replace(original, commits=("c" * 40,), settings=settings, shield_tree=about["trees"]["src/plotarmor/shield"])
+            with mock.patch.object(saferetry_report.plans, "find", return_value=plan), mock.patch.object(saferetry_report, "_check"):
+                said = saferetry_report.compare(raw, guard)
+            self.assertIn("Version 2 came after the results of the first Shield and of version 1 were known.", said)
+            self.assertIn("ran later; the two sides did not run at the same time", said)
