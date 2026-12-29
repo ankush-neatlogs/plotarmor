@@ -20,6 +20,7 @@ from typing import Any
 
 FILE = Path(__file__).with_suffix(".json")
 MODELS = Path(__file__).parent / "tau2" / "models.json"
+GOOGLE_MODELS = Path(__file__).parent / "full_product" / "models.json"
 FULL = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
 SHA256 = "PLOTARMOR_PLAN_SHA256"  # the starter tells its runners from which plan it started them
@@ -153,6 +154,8 @@ def gets_seed(plan: Plan) -> bool:
 def models() -> dict[str, dict[str, Any]]:
     """The pinned settings by short name."""
     known = json.loads(MODELS.read_text(encoding="utf-8"))
+    google_models = json.loads(GOOGLE_MODELS.read_text(encoding="utf-8"))
+    known.update({name: about for name, about in google_models.items() if isinstance(about, dict) and about.get("route") == "google"})
     return {name: about for name, about in known.items() if name != "about"}
 
 

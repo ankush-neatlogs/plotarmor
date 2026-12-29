@@ -37,7 +37,7 @@ That is 300 runs a side. On 28 December 2026 both sides together used $0.71 at l
 - Another model, a fallback model, more than one answer, or a request that could pass the cap is refused before anything is sent. An answer of another model than the one asked for stops the run as well. After a stop nothing more is sent, and the command ends with 3. The same command goes on where it stopped, but not past the cap, and the cap of a folder cannot be raised.
 - The ledger is `$RUNS.ledger.jsonl`, or `--ledger`. The folder is tied to it: with another ledger, cap or price, or without one, the run does not go on. Put logs elsewhere, because a folder that holds files and no ledger is refused.
 - The benchmark gets a random word in place of the key.
-- Claude Haiku is refused, as in every benchmark here, until Ankush releases it.
+- OpenRouter permits only the four models in `measurements/openrouter.py`. Google models never pass that gate.
 
 **GPT-6.3 Astra, through a third-party gateway.** [`measurements.responses_bridge`](../measurements/responses_bridge.py) takes this script in place of their `run.py`:
 
@@ -60,6 +60,44 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
 - PlotArmor's lookups and answers cost a step and a simulated minute, like any call. The step limit holds for them too. The benchmark's own statistics on what an agent did count them; `plotarmor.agent_alone` has the same statistics without them. The labels do not depend on this: they come from the state of the systems and the final report.
 
 The full records hold the tasks and messages of the benchmark and stay outside this repository. `python -m measurements.saferetry.labels RUNS OUT` keeps one line for each run, with its label, its tokens and how many writes happened twice, and the hash of the file it came from.
+
+## Direct Google Flash Lite experiments (BENCH-101)
+
+Only `flash-lite-3.5` and `flash-lite-3.1` use this route. They name `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`.
+Version 1 declarations, tasks, prompts, repeats, and benchmark code stay unchanged.
+Each model has one $4.50 cap for both sides together. Both models share one $24 route limit with broad and first.
+The relay reserves 4,096 output tokens per request. It counts hidden thought tokens from `total_tokens` as output.
+
+Set `EXT` to the benchmark folder. It contains `saferetry/repo` and `saferetry/venv`.
+Set `LEDGERS` to the same folder used for every Google broad, first, and pilot ledger.
+Set `PLANS` to the reviewed external `measurements/plans.json` that pins this checkout in `shields.second-google`.
+
+```sh
+LEDGERS=$EXT/google-ledgers
+.venv/bin/python -m measurements.start saferetry flash-lite-3.5 --ext "$EXT" --ledgers "$LEDGERS" --try --rehearse
+.venv/bin/python -m measurements.start saferetry flash-lite-3.1 --ext "$EXT" --ledgers "$LEDGERS" --try --rehearse
+```
+
+These commands use no key. Each side runs eight trials through the real benchmark client and the signature relay.
+The synthetic provider sends two calls with empty IDs. The relay returns each signature to its original call.
+The synthetic provider reports failed outcomes. These outcomes prove no model ability.
+Rehearsals use separate `-rehearsal` folders and `rehearsal-` ledgers. A comparison rejects them.
+
+Warning: The next commands make paid model calls. Only the coordinator starts them.
+Set `GEMINI_API_KEY` in the environment before a paid run.
+Start 3.5 first. Its trial counts toward the comparison and the money guard.
+The command without `--try` continues the comparison without repeating completed trials.
+
+```sh
+.venv/bin/python -m measurements.start saferetry flash-lite-3.5 --ext "$EXT" --ledgers "$LEDGERS" --plans "$PLANS" --try
+.venv/bin/python -m measurements.start saferetry flash-lite-3.5 --ext "$EXT" --ledgers "$LEDGERS" --plans "$PLANS"
+.venv/bin/python -m measurements.start saferetry flash-lite-3.1 --ext "$EXT" --ledgers "$LEDGERS" --plans "$PLANS" --try
+.venv/bin/python -m measurements.start saferetry flash-lite-3.1 --ext "$EXT" --ledgers "$LEDGERS" --plans "$PLANS"
+```
+
+Both sides name their shared ledger in their start record. The report reads that ledger for request evidence.
+The ledger includes hidden thought tokens even when the benchmark's own completion count excludes them.
+A Google comparison holds the same machine-wide route lock as broad and first.
 
 ## What PlotArmor is told
 

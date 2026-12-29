@@ -38,21 +38,17 @@ def started(file: Path) -> Path:
 def compare(raw: Path, guard: Path) -> str:
     try:
         plan, file_sha256, pairs = _pairs(raw, guard)
+        files = _billing_files(raw, guard, plan) if file_sha256 else []
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         return f"NOT COMPARED: {error}. Check {raw} and {guard}."
-    billing_error = (
-        ledgers.reconciliation_error([raw.resolve().parent.with_name(f"{raw.resolve().parent.name}.ledger.jsonl")])
-        if file_sha256
-        else None
-    )
+    billing_error = ledgers.reconciliation_error(files) if files else None
     lines = [f"plan: {plan.title}. PlotArmor {', '.join(plan.commits)}"]
     if plan.guard_only:
         lines.append("Version 2 came after the results of the first Shield and of version 1 were known.")
         lines.append("The version 2 guard side ran later; the two sides did not run at the same time.")
     elif file_sha256:
         lines.append(f"both sides were started from the plan {file_sha256}")
-        folder = raw.resolve().parent
-        lines.append(ledgers.requests_report([folder.with_name(f"{folder.name}.ledger.jsonl")], billing_error))
+        lines.append(ledgers.requests_report(files, billing_error))
     if plan.model == "astra":
         lines.append("GPT-6.3 Astra as served by a third-party gateway, at its defaults and without an output limit")
     lines.append("The agent got no seed: this benchmark sends none to any model")
@@ -65,6 +61,16 @@ def compare(raw: Path, guard: Path) -> str:
         lines += [_line(label, some, lambda run, label=label: run["label"] == label) for label in LABELS]
         lines.append(_line("false success", some, lambda run: run["false_success"]))
     return "\n".join(lines)
+
+
+def _billing_files(raw: Path, guard: Path, plan: Plan) -> list[Path]:
+    if plans.models()[plan.model]["route"] == "google":
+        files = [json.loads(started(file).read_text(encoding="utf-8")).get("ledger") for file in (raw, guard)]
+        if not isinstance(files[0], str) or not files[0] or files[0] != files[1]:
+            raise ValueError("Google sides do not name the same shared ledger")
+        return [Path(files[0])]
+    folder = raw.resolve().parent
+    return [folder.with_name(f"{folder.name}.ledger.jsonl")]
 
 
 def _line(name: str, pairs: list[tuple[Run, Run]], counts: Callable[[Run], bool]) -> str:
@@ -86,6 +92,10 @@ def _line(name: str, pairs: list[tuple[Run, Run]], counts: Callable[[Run], bool]
 
 
 def _pairs(raw: Path, guard: Path) -> tuple[Plan, str | None, list[tuple[Run, Run]]]:
+    for file in (raw, guard):
+        note = started(file)
+        if note.is_file() and json.loads(note.read_text(encoding="utf-8")).get("rehearsal"):
+            raise ValueError("a rehearsal never counts as a model result")
     before, after = (_read(file) for file in (raw, guard))
     names = {plans.short_name(run["model"]) for run in (*before, *after)}
     if len(names) != 1 or any("plotarmor" in run for run in before) or not all("plotarmor" in run for run in after):
@@ -144,7 +154,7 @@ def _check(run: Run, plan: Plan, seen: set[str]) -> None:
     about = plans.models()[plan.model]
     config = plan.own.get("config") or _config(about)
     sent = run["model_config"]
-    if any(sent.get(name) != config.get(name) for name in ("id", "provider", "reasoning", "max_tokens")):
+    if any(sent.get(name) != config.get(name) for name in ("id", "provider", "reasoning", "max_tokens", "reasoning_effort")):
         raise ValueError("other model settings than those of the plan")
     if (run["prompt"], run["max_steps"]) != (plan.settings["prompt"], plan.settings["max_steps"]) or run["api_error"]:
         raise ValueError("another prompt or step limit than in the plan, or a run that the provider broke")
@@ -153,8 +163,8 @@ def _check(run: Run, plan: Plan, seen: set[str]) -> None:
     for answer in run["served"]:
         if answer["model"] != about["model"]:
             raise ValueError(f"another model answered: {answer['model']}")
-        if about["route"] == "openrouter":  # the bridge to the Responses API passes no id on
-            if str(answer["provider"]).lower() != config["provider"].lower():
+        if about["route"] in ("openrouter", "google"):  # the bridge to the Responses API passes no id on
+            if about["route"] == "openrouter" and str(answer["provider"]).lower() != config["provider"].lower():
                 raise ValueError(f"another provider answered: {answer['provider']}")
             if not isinstance(answer["id"], str) or not answer["id"] or answer["id"] in seen:
                 raise ValueError("an answer has no id, or counts twice")
@@ -163,6 +173,8 @@ def _check(run: Run, plan: Plan, seen: set[str]) -> None:
 
 def _config(about: Mapping[str, Any]) -> dict[str, Any]:
     fixed = about["fixed"]
+    if about["route"] == "google":
+        return {"id": about["model"], "max_tokens": fixed["max_tokens"], "reasoning_effort": fixed["reasoning_effort"]}
     return {
         "id": about["model"],
         "provider": fixed["provider"]["order"][0],
