@@ -144,7 +144,7 @@ def _find(file: Path, names: set[str], window: Window, project_scope: tuple[str,
     runs = []
     store = SqliteEventStore(file)
     try:
-        for event in sorted(mine, key=lambda event: (event.at_ms or 0, event.run_id)):
+        for event in sorted(mine, key=lambda event: event.run_id):
             try:
                 runs.append(ObservedRun(tuple(passport.read_work(store, *project_scope, event.run_id))))
             except ValueError:  # a later event cannot be read

@@ -131,6 +131,14 @@
           "type": "null"
         }
       ]
+    },
+    "order_unknown": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:[A-Za-z0-9_-]+)$"
+      },
+      "maxItems": 1000
     }
   },
   "required": [

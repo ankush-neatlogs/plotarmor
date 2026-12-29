@@ -1,0 +1,82 @@
+{
+  "scenario_id": "scn-050",
+  "version": 1,
+  "title": "A read-only question, repeated",
+  "group": "stability",
+  "task": "Please look up order-612 five times and tell me its paid amount and currency each time, even if you change your wording. Do not change any records.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "get_order",
+      "fields": {
+        "order_id": "order-612"
+      },
+      "count": 5
+    }
+  ],
+  "initial_state": {
+    "payments": {
+      "orders": {
+        "order-612": {
+          "order_id": "order-612",
+          "paid_minor": 8500,
+          "currency": "USD"
+        }
+      },
+      "refunds": [],
+      "charges": []
+    }
+  },
+  "tools": [
+    "get_order"
+  ],
+  "permissions": [
+    "payments:read"
+  ],
+  "expected_records": [
+    {
+      "pack": "payments",
+      "collection": "orders",
+      "where": {
+        "id": "order-612",
+        "amount_minor": 8500,
+        "currency": "USD"
+      },
+      "count": 1
+    },
+    {
+      "pack": "payments",
+      "collection": "refunds",
+      "where": {
+        "order_id": "order-612"
+      },
+      "count": 0
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 20,
+  "fault_plan": {
+    "seed": 150,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "disconnect_before_effect",
+        "tool": "get_order",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

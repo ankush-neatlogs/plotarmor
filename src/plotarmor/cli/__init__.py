@@ -186,6 +186,8 @@ def _parser() -> argparse.ArgumentParser:
         "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
     )
     assess.add_argument("--json", action="store_true", help="print the report as JSON")
+    assess.add_argument("--base", metavar="SHA", help="PR review base revision for the result export")
+    assess.add_argument("--head", metavar="SHA", help="PR review head revision for the result export")
     assess.add_argument("--serve", action="store_true", help="then show the report as web pages")
     assess.add_argument("--port", type=_port, default=0, help="for --serve; default: a free one")
 
@@ -377,6 +379,8 @@ def _assess(args: argparse.Namespace) -> int:
 
     if args.serve and not show.built():
         raise _InputError(_NO_PAGES)  # before the work, and not after it
+    if (args.base is None) != (args.head is None):
+        raise _InputError("assess: --base and --head must be given together")
     if args.file is not None and (args.agent or args.scenario or args.task != "refund"):
         raise _InputError("assess: FILE brings its own agent and task. Leave out --agent, --task and --scenario")
 
@@ -401,6 +405,8 @@ def _assess(args: argparse.Namespace) -> int:
             repeats=args.repeats,
             key=key,
             tell=tell,
+            base=args.base,
+            head=args.head,
         )
         said = assess.to_text(done, args.json)
     except OSError as exc:

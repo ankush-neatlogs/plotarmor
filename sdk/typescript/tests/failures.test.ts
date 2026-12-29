@@ -1,5 +1,6 @@
 // A failure of the client never breaks the agent and is never hidden: the run cannot get a PASS.
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import fs, { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -408,4 +409,41 @@ test("a wrapped tool that read_back uses is no call of the agent", async () => {
   });
   const called = sink.events.flatMap(({ run_id, body }) => (run_id === "run-1" && body.kind === "tool_call" ? [body.tool] : []));
   assert.deepEqual(called, ["create_refund"]);
+});
+
+const seenIn = (sink: Memory) => sink.events.flatMap(({ body, seq, run_id }) => (body.kind === "effects_read" ? [{ seen: body.seen, seq, run_id }] : []));
+
+test("a reading names what was on record before it looked, and not what came after", async () => {
+  const sink = new Memory();
+  const armor = make({ events: sink, plane: "production" });
+  const find = async () => {
+    await inRun(() => armor.run({ run_id: "late" }, () => look({ order_id: "order-2" })));
+    return [];
+  };
+  const look = armor.tool(TOOLS.look_up, (_: object) => 1);
+  const send = armor.tool({ ...TOOLS.create_refund, read_back: find }, (_: object) => ({ refund_id: "refund-1" }));
+  let inRun!: <T>(work: () => T) => T;
+  await armor.run({ run_id: "first" }, async (run) => {
+    await armor.run({ run_id: "child" }, () => armor.run({ run_id: "grandchild" }, () => send(refund.arguments)));
+    inRun = AsyncLocalStorage.snapshot();
+    await run.readEffects();
+    run.final("done");
+  });
+  const [reading] = seenIn(sink);
+  const last = (id: string) => sink.events.filter((event) => event.run_id === id).at(-1)!.seq;
+  // The first run had its start and one delegation. The second delegation came while it read.
+  assert.deepEqual(reading, { run_id: "first", seq: 4, seen: { first: 2, child: last("child"), grandchild: last("grandchild") } });
+});
+
+test("a reading does not name a sub-agent that nobody can find from the first run", async () => {
+  // The delegation is the second event. Without it, the runs below have no parent on record.
+  const sink = new Memory((count) => count === 2);
+  const armor = make({ events: sink, plane: "production" });
+  const send = armor.tool({ ...TOOLS.create_refund, read_back: () => [] }, (_: object) => ({ refund_id: "refund-1" }));
+  await armor.run({ run_id: "first" }, async (run) => {
+    await armor.run({ run_id: "child" }, () => armor.run({ run_id: "grandchild" }, () => send(refund.arguments)));
+    await run.readEffects();
+    assert.equal(run.lostEvents, 1);
+  });
+  assert.deepEqual(seenIn(sink).map(({ seen }) => seen), [{ first: 1 }]);
 });
