@@ -64,7 +64,7 @@ class ResultExportTest(unittest.TestCase):
         shutil.copytree(source, copied)
         rows = [json.loads(line) for line in (copied / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
         rows[0]["cost_microusd"] = None
-        rows[1]["graders"] = {}
+        rows[1]["graders"] = {"answer": "passed"}
         (copied / "runs.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         result_export.benchmark_results(copied)
         exported = [json.loads(line) for line in (copied / result_export.RESULTS_FILE).read_text(encoding="utf-8").splitlines()]

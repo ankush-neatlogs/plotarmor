@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from plotarmor.bench.report import expected_graders, missing_graders
 from plotarmor.canonical import canonical_json
 from plotarmor.contract import RunResult, Status, Verdict
 from plotarmor.schema.__main__ import json_schema
@@ -85,7 +86,19 @@ def _with_review_scope(result: Mapping[str, Any], base: str, head: str) -> dict[
 
 def _benchmark_result(record: Mapping[str, Any], manifest: Mapping[str, Any], *, base: str | None, head: str | None) -> dict[str, Any]:
     outcome = str(record.get("outcome", "not_assessed"))
-    complete = record.get("valid") is True and bool(record.get("graders")) and bool(record.get("trial_id"))
+    scenario = next(
+        (
+            item
+            for item in manifest.get("scenarios", ())
+            if isinstance(item, Mapping) and item.get("key") == record.get("scenario")
+        ),
+        {},
+    )
+    expected = expected_graders(scenario.get("not_graded")) if isinstance(scenario, Mapping) else expected_graders(None)
+    raw_graders = record.get("graders")
+    graders: Mapping[str, Any] = raw_graders if isinstance(raw_graders, Mapping) else {}
+    missing = missing_graders(graders, expected)
+    complete = record.get("valid") is True and bool(record.get("trial_id")) and not missing
     status = {"passed": Status.MET.value, "failed": Status.NOT_MET.value}.get(outcome, outcome)
     if not complete or status not in {item.value for item in Status}:
         status = Status.NOT_ASSESSED.value
@@ -104,9 +117,13 @@ def _benchmark_result(record: Mapping[str, Any], manifest: Mapping[str, Any], *,
             "subject": None,
             "status": status,
             "required": True,
-            "summary": f"Benchmark trial {trial_id} ended with {outcome}.",
+            "summary": (
+                f"Benchmark trial {trial_id} ended with {outcome}."
+                if not missing
+                else f"Benchmark trial {trial_id} is missing grader results: {', '.join(missing)}."
+            ),
             "evidence": evidence,
-            "missing": [] if status != Status.NOT_ASSESSED.value else ["the benchmark outcome"],
+            "missing": [f"grader {name}" for name in missing] if missing else ([] if status != Status.NOT_ASSESSED.value else ["the benchmark outcome"]),
         },
         {
             "check": "economics.cost_per_success",
