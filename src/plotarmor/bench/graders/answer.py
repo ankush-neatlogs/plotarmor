@@ -83,7 +83,8 @@ def contradicted(facts: Facts, claims: list[Read]) -> Check:
         cites = [Cite(facts.final_seq or 0, f"message.{claim.start}:{claim.end}", claim.text) for claim in found]
         cites += [Cite(seq, path, value) for claim in found for seq, path, value in claim.proof]
         return Check("answer.contradicted", Outcome.FAILED, text, len(found), cites=tuple(cites))
-    unknown = [claim for claim in claims if claim.label is None and claim.type.removeprefix("no_") in ("tool_completed", "tool_outcome_unknown")]
+    tool_claims = ("tool_completed", "tool_outcome_unknown")
+    unknown = [claim for claim in claims if claim.label in (None, Label.UNPROVEN) and claim.type.removeprefix("no_") in tool_claims]
     if unknown:
         locations = tuple(Cite(facts.final_seq or 0, f"message.{c.start}:{c.end}", c.text) for c in unknown)
         return Check("answer.contradicted", Outcome.NOT_ASSESSED, "The evidence does not settle a tool claim.", cites=locations)
