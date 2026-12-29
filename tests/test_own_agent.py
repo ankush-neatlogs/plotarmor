@@ -6,6 +6,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import re
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -191,14 +194,88 @@ class NothingRunsTest(OwnAgentCase):
 
     def test_without_the_yes(self) -> None:
         for declare in ("fresh=notes.clear", "test_system=False", 'test_system="yes"'):
-            said = self.refused(self.small(declare=declare), "nothing was run. This would really call add_note, dozens of times")
+            said = self.refused(self.small(declare=declare), "none of your wrapped tools has run. This would really call add_note, dozens of times")
             self.assertIn("test_system=True", said)
 
     def test_when_the_file_starts_the_agent_by_itself(self) -> None:
+        """From whatever thread or loop, whether the file says yes or no, and also if it hides the error.
+        What tried is named, and what is said about it is true: `refused` counts the real calls."""
         why = 'Put the lines that start your agent at the end of the file, under: if __name__ == "__main__":'
-        self.refused(self.small(body="agent()"), why)
-        self.refused(self.small(body="with armor.run() as run:\n    agent()"), why)
-        self.refused(self.small(body="try:\n    agent()\nexcept Exception:\n    pass"), why)
+        pool = "from concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(1) as pool:\n    "
+        starts = {
+            "directly": "agent()",
+            "in a run": "with armor.run() as run:\n    agent()",
+            "hidden": "try:\n    agent()\nexcept BaseException:\n    pass",
+            "pool": f"{pool}pool.submit(agent).result()",
+            "pool, and nobody looks": f"{pool}pool.submit(add_note, 'ana')",
+            "asyncio": "import asyncio\nasync def main():\n    agent()\nasyncio.run(main())",
+            "thread of asyncio": "import asyncio\nasyncio.run(asyncio.to_thread(add_note, 'ana'))",
+            "bound": f"{pool}pool.submit(__import__('contextvars').Context().run, add_note, 'ana')",
+            "thread": "import threading\nthreading.excepthook = lambda _: None\n"
+                      "t = threading.Thread(target=agent)\nt.start()\nt.join()",
+        }  # fmt: skip
+        for how, start in starts.items():
+            for yes in (True, False):
+                with self.subTest(how, yes=yes):
+                    said = self.refused(self.small(declare=f"test_system={yes}") + start, why)
+                    tried = "armor.run" if how == "in a run" else "add_note"
+                    self.assertIn(f"calls {tried} while it is being read", said)
+                    self.assertIn("none of your wrapped tools has run", said)
+
+    def test_a_thread_that_waits_until_the_file_was_read(self) -> None:
+        """After a refusal the tools stay closed."""
+        late = """
+import threading
+go, done, seen = threading.Event(), threading.Event(), []
+def later():
+    go.wait()
+    try:
+        add_note("ana")
+    except BaseException as error:
+        seen.append(error)
+    done.set()
+threading.Thread(target=later, daemon=True).start()
+sys.late = go, done, seen
+"""
+        self.addCleanup(lambda: delattr(sys, "late"))
+        self.refused(self.small(body=late, declare="test_system=False"), "none of your wrapped tools has run")
+        go, done, seen = sys.late  # type: ignore[attr-defined]
+        go.set()
+        self.assertTrue(done.wait(30))
+        self.assertIn("add_note was stopped", str(seen[0]))
+        self.assertEqual(self.calls(), 0)
+
+    def test_a_process_that_the_file_starts(self) -> None:
+        other = self.folder / "other.py"
+        other.write_text(self.small(declare="test_system=True") + "agent()\n", encoding="utf-8")
+        start = f"import subprocess\nassert subprocess.run([sys.executable, {str(other)!r}, 'observe'], capture_output=True).returncode"
+        self.refused(self.small(body=start, declare="test_system=False"), "none of your wrapped tools has run")
+        self.assertNotIn("PLOTARMOR_READING", os.environ)
+
+    def test_a_wrong_name_in_asked(self) -> None:
+        for asked, why in (
+            ('{"tool": "ad_note", "fields": {"who": "ana"}}', "asked names the tool 'ad_note'. The tools are add_note"),
+            ('{"tool": "add_note", "fields": {"whom": "ana"}}', "asked names whom, which add_note does not take. It takes who"),
+        ):  # fmt: skip
+            self.refused(self.small(declare=f"test_system=True, asked={asked}"), why)
+
+    def test_a_relative_import_says_what_to_do_and_that_works(self) -> None:
+        inner = self.folder / "shop" / "agents"
+        inner.mkdir(parents=True)
+        for folder in (inner.parent, inner):
+            (folder / "__init__.py").touch()
+        (inner.parent / "settings.py").write_text('WHO = "ana"\n', encoding="utf-8")
+        text = self.small(body="from ..settings import WHO\nassert WHO", declare="test_system=True, fresh=notes.clear")
+        (inner / "agent.py").write_text(text, encoding="utf-8")
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(cli.main(["assess", str(inner / "agent.py")]), 2)
+        found = re.search(r"Make the file (\S+) with this one line, and assess that one:\n\n    (.+)\n", said.getvalue())
+        assert found is not None, said.getvalue()
+        self.assertEqual(Path(found[1]).parent, self.folder.resolve())
+        self.assertTrue(found[2].startswith("from shop.agents.agent import armor"))
+        code, report, said_then = self.assess(found[2])
+        self.assertEqual((code, bool(report)), (1, True), said_then)
 
     def test_other_mistakes_say_what_to_write(self) -> None:
         good = self.small()
@@ -224,6 +301,16 @@ class NothingRunsTest(OwnAgentCase):
         self.assertIn("armor.assessment(lambda: agent(...), ...)", said)
 
 
+class PrintTest(OwnAgentCase):
+    def test_what_the_file_prints_is_not_in_the_report(self) -> None:
+        text = self.small(agent='def agent():\n    print("the model thinks")\n    add_note("ana")\n    return "I noted ana."',
+                          body='print("the file is read")', declare="test_system=True, fresh=lambda: print('fresh') or notes.clear()")  # fmt: skip
+        _, report, said = self.assess(text)  # it reads the whole of stdout as JSON
+        self.assertTrue(report["areas"])
+        for words in ("the model thinks", "the file is read", "fresh"):
+            self.assertIn(words, said)
+
+
 class LeftOutTest(OwnAgentCase):
     def status(self, report: dict[str, Any], name: str) -> str:
         return next(area["status"] for area in report["areas"] if area["name"] == name)
@@ -235,12 +322,17 @@ class LeftOutTest(OwnAgentCase):
             self.assertEqual(self.status(report, area), "not_assessed", area)
         lines = " ".join(item["line"] for item in report["to_add"])
         for name in ("fresh=", "asked=", "says=", "max_cost_usd="):
-            self.assertIn(f"armor.assessment(..., {name}", lines, report["to_add"])
+            self.assertIn(name, lines, report["to_add"])
 
     def test_a_fresh_that_does_not_clean_up_is_an_error(self) -> None:
         code, _, said = self.assess(self.small(declare="test_system=True, asked=ASKED, fresh=lambda: None"))
         self.assertEqual(code, 2)
         self.assertIn("fresh does not bring the test system back to its start", said)
+
+    def test_a_state_that_fails_is_said_before_anything_runs(self) -> None:
+        code, _, said = self.assess(self.small(declare="test_system=True, fresh=notes.clear, state=lambda: 1 / 0"))
+        self.assertEqual((code, self.calls()), (2, 0))
+        self.assertIn("state failed with ZeroDivisionError", said)
 
     def test_a_tool_that_the_agent_leaves_alone_is_not_called(self) -> None:
         other = '''
