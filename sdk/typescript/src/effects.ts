@@ -31,10 +31,25 @@ export class Work {
   readonly tools = new Map<string, Tool | null>(); // null: two tools have this name
   /** By tool, the ids of the effects that were there before its first call, and who read them. */
   readonly before = new Map<string, { readonly readBack: ReadBack; readonly ids: ReadonlySet<string> }>();
+  /** The runs whose events a reader finds from the first one, and the number of the last event of each. */
+  readonly logs: { readonly runId: string; readonly last: number }[] = [];
   readonly context: RunContext;
 
   constructor(context: RunContext) {
     this.context = context;
+  }
+
+  /**
+   * What is on record now. The agent can go on while somebody reads: what it does then changes nothing
+   * here, because the reading may have missed it.
+   */
+  now(): { readonly work: Work; readonly seen: Record<string, number> } {
+    const work = new Work(this.context);
+    work.calls.push(...this.calls.map((call) => ({ ...call })));
+    for (const [name, tool] of this.tools) work.tools.set(name, tool);
+    for (const [name, look] of this.before) work.before.set(name, look);
+    const stored = this.logs.filter((log) => log.last > 0);
+    return { work, seen: Object.fromEntries(stored.map((log) => [log.runId, log.last])) };
   }
 
   add(tool: Tool): void {
@@ -95,8 +110,12 @@ export function readBacks(calls: readonly Made[]): Set<ReadBack | null> {
   return new Set(calls.map((call) => call.through.readBack));
 }
 
-/** Every write tool that the run called, read after its last call must be visible. */
-export async function readEffects(work: Work, limitMs: number): Promise<EffectsRead> {
+/**
+ * Every write tool that the run called, read after its last call must be visible. `seen` has the last event
+ * of each run that was on record before it looked: the reading covers the calls up to there and no others.
+ */
+export async function readEffects(living: Work, limitMs: number): Promise<EffectsRead> {
+  const { work, seen } = living.now(); // before anything is read, or waited for
   const tools: string[] = [];
   const effects: Effect[] = [];
   for (const name of new Set(work.calls.map((call) => call.tool))) {
@@ -115,7 +134,7 @@ export async function readEffects(work: Work, limitMs: number): Promise<EffectsR
     tools.push(name);
     effects.push(...known);
   }
-  return { kind: "effects_read", tools, effects };
+  return { kind: "effects_read", tools, effects, seen };
 }
 
 function requested(work: Work, tool: Definition): Action[] {

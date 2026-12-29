@@ -17,7 +17,7 @@ from plotarmor.contract import ContractError, RunResult
 from plotarmor.engine import check_run
 from plotarmor.interfaces import Conflict, check_scope
 from plotarmor.runtime import read_earlier, to_run
-from plotarmor.schema import ActionReceipt, Delegation, Event, Passport, Record, RunEnded, sha256_of
+from plotarmor.schema import ActionReceipt, Delegation, Event, Passport, Record, RunEnded, ShieldDecision, sha256_of
 from plotarmor.service import observe
 from plotarmor.storage import Database, PostgresEventStore, PostgresRecordStore
 
@@ -80,6 +80,23 @@ def settle(
     if found.final:
         verdict = "not_judged" if found.verdict is None else str(found.verdict).lower()
         observe.count("plotarmor.runs.closed", verdict=verdict)
+        ended = next(
+            (event.body for event in work if event.run_id == run_id and isinstance(event.body, RunEnded)), None
+        )
+        if ended is not None:
+            observe.count("plotarmor.runs.outcomes", outcome=ended.outcome.value)
+        observe.count(
+            "plotarmor.runs.costs",
+            state="known" if result and result.economics.total_microusd is not None else "unknown",
+        )
+        for event in work:
+            if isinstance(event.body, ShieldDecision):
+                observe.count("plotarmor.shield.decisions", decision=event.body.decision.value)
+        for finding in result.findings if result is not None else ():
+            if finding.check.startswith("receipts."):
+                observe.count("plotarmor.receipts.checked", status=finding.status.value)
+            elif finding.check.startswith("drift."):
+                observe.count("plotarmor.drift.results", result=finding.status.value)
     return found
 
 

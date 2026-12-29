@@ -111,6 +111,8 @@ Run it again, also on another machine with the same key, and both tries get the 
 
 The sender measures each request in UTF-8 bytes. If the service refuses a batch as too large, the sender tries a smaller batch. A single event that is too large stays in the local file.
 
+**Upgrade the service first, then the clients.** The service refuses a record with a field that it does not know. Since 29 December 2026 a client writes `seen` into an `effects_read` event.
+
 `EventSender.close()` is the explicit ingest boundary. It sends `complete: false` on ordinary batches, then sends `complete: true` after every event of every ended run is delivered, including a final empty marker when needed. The service does not treat `RunEnded` as the end of ingest, because a later `EffectsRead` event is valid. A batch that has `complete: false` is incomplete and keeps its passport open. A legacy client may omit `complete`; the service then uses the server arrival quiet period for compatibility.
 
 `events.flush()` and `events.close()` return `False` after a timeout or if the sender loses any events. Check `events.unsent_runs` and `events.lost`. After you repair the problem, use `send_run` on a new sender with the same local file. The service ignores duplicates.
