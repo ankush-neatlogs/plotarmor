@@ -10,7 +10,7 @@ import { readable, shortIds } from "../lib/text.ts";
 import { checkTitle, CLAIM, look, STATUS, type Mark } from "../lib/words.ts";
 import { useHash } from "../ui/hash.ts";
 import { Async, CheckRow, Details, Empty, Fact, Facts, Icon, Loading, MarkView, Missing, Problem, Text, Time, useTitle, Value } from "../ui/parts.ts";
-import { Areas, Joined } from "./report.tsx";
+import { Areas, Joined, ToAdd } from "./report.tsx";
 
 const certificateRoute = getRouteApi("/certificates/$certificateId");
 const resultRoute = getRouteApi("/results/$resultId");
@@ -91,6 +91,7 @@ function Result({ report, verification, checking, signed, failure, ...view }: Vi
       </header>
 
       {report && <Areas report={report} />}
+      {report && <ToAdd report={report} />}
       {certificate && mark.tone !== "missing" && verification?.state !== "not_checked" && <Validity certificate={certificate} verification={verification} now={now} />}
       {report && <Joined report={report} />}
       {certificate && <SinceThen certificate={certificate} />}

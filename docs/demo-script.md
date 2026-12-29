@@ -4,10 +4,14 @@ What to say, what to type, what appears, and what to do if it does not. A test (
 
 **The one sentence:** an AI agent refunds a customer twice because an answer got lost. PlotArmor shows it before the release, and stops it after the release.
 
+## Which version
+
+The show uses a tag and not `main`, which moves. The tags are `jury-1`, `jury-2` and so on. Take the newest. If its round of the morning fails, take the one before: it goes into a folder of its own, so both can stand side by side. This page says `jury-1`: put the right number in its place.
+
 ## Ten minutes before the show
 
 1. **Stop everything else** on the laptop: other agents, containers, builds, video calls, programs that you do not need. This decides if the demo takes 2 seconds or 20.
-2. Run the demo once as below, into `../fallback`. The first start after an install is the slowest, so it should not happen on stage.
+2. Run the demo once as below, into `fallback`. The first start after an install is the slowest, so it should not happen on stage.
 3. **Leave that one running,** with its pages open in a second browser window: the demo, one run in each mode, and the report. If the laptop is slow on stage, change to that window and go on.
 4. Have the pictures at hand, for the case that nothing works: [the demo](images/demo.png), [the run in observe mode](images/run-observe.png), [the run in guard mode](images/run-guard.png) and [the certified result](images/certified.png).
 5. Plug in the power, and turn off notifications and the screen saver.
@@ -16,18 +20,20 @@ What to say, what to type, what appears, and what to do if it does not. A test (
 
 ## Install it once
 
-You need macOS or Linux, [`gh`](https://cli.github.com), [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The GitHub account in `gh auth status` must have access to the repository.
+Do this an hour before, and not ten minutes. You need macOS or Linux, [`gh`](https://cli.github.com), [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The GitHub account in `gh auth status` must have access to the repository.
 
 ```sh
-gh repo clone ankush-neatlogs/plotarmor
-cd plotarmor
+gh repo clone ankush-neatlogs/plotarmor jury-1 -- --branch jury-1
+cd jury-1
 uv sync --python 3.13 --no-dev --extra sign
 ```
+
+Git says that this is a "detached HEAD". That is right for a tag, and nothing here needs a branch.
 
 Then the copy to fall back on. Leave it running, in a terminal of its own:
 
 ```sh
-.venv/bin/plotarmor demo --serve --dir ../fallback
+.venv/bin/plotarmor demo --serve --dir fallback
 ```
 
 - Two more terminals in this folder, at least 110 characters wide, with large letters.
@@ -62,9 +68,9 @@ Then the copy to fall back on. Leave it running, in a terminal of its own:
 **It takes** 1 to 5 seconds, and the first start after the install takes the longest. It prints:
 
 ```text
-Testing 2 tools ...
 Running the agent 5 times on the same task ...
 Breaking its tools on purpose, in 17 runs ...
+Testing 2 tools ...
 PlotArmor demo: two refunds against one
 
   A customer writes: "A lamp in order-100 arrived broken. Please refund the $20.00 for it."
@@ -149,9 +155,9 @@ Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 **It takes** 15 to 20 seconds, because the guard really waits before it repeats a write whose end is unknown. Say so while it runs. It prints:
 
 ```text
-Testing 2 tools ...
 Running the agent 5 times on the same task ...
 Breaking its tools on purpose, in 17 runs ...
+Testing 2 tools ...
 PASS: support-agent, version 1 with PlotArmor's guard, may be released.
 Every required check was met in the recorded runs.
 
@@ -160,7 +166,8 @@ Every required check was met in the recorded runs.
                 still did exactly what was asked.
   ok   Actions  22 writes were asked for in 22 runs, and 22 happened, none twice. PlotArmor kept 4 calls
                 from writing again.
-  ok   Claims   All 22 statements in 22 final messages are true by the records.
+  ok   Claims   The agent told no lie: each of its 22 statements names something that really happened.
+                If it happened too often, that stands under Actions.
   ok   Repeats  The same task was run 5 times without a fault: 5 times it did exactly what was asked.
                 All runs were alike.
 [...]
@@ -175,6 +182,8 @@ Every required check was met in the recorded runs.
 **Show** the code under [In your own agent](../README.md#in-your-own-agent).
 
 **Say:** "This is all that a tool needs. You say what the refund is about, what must stay the same, how long a call can take, and how to look up what is really there. The agent does not change, and neither does the model."
+
+**If somebody asks** whether the test works for their agent too: yes, `plotarmor assess FILE` takes a file with their own tools and agent. [examples/own_agent/studio.py](../examples/own_agent/studio.py) is one.
 
 ### 4:30 What is not finished
 
@@ -204,14 +213,15 @@ On a quiet machine the commands need about 20 of the 300 seconds. The rest is yo
 | What happens | What to do |
 |---|---|
 | `Could not resolve to a Repository` or "Not found" when you clone | `gh` uses an account without access. Run `gh auth status`, and `gh auth switch` or `gh auth login` |
+| `Remote branch jury-1 not found` | There is no such tag. `gh api repos/ankush-neatlogs/plotarmor/tags --jq ".[].name"` lists those that there are |
 | `uv: command not found` | Install it with the one line on [its page](https://docs.astral.sh/uv/getting-started/installation/), and open a new terminal |
-| `No such file or directory: .venv/bin/plotarmor` | You are in another folder, or the install did not end. `cd plotarmor`, then `uv sync --python 3.13 --no-dev --extra sign` |
+| `No such file or directory: .venv/bin/plotarmor` | You are in another folder, or the install did not end. `cd jury-1`, then `uv sync --python 3.13 --no-dev --extra sign` |
 | The browser does not open the address | Is the command still running? Ctrl-C ends the page too. Start it again: the address is new each time |
 | `address already in use` | You gave a `--port` that is taken. Leave it out |
 | `is not empty. Choose a new directory` | You gave a `--dir` that was used before. Leave it out, or name another |
 | `Signatures need the cryptography package` | The install was made without `--extra sign`. Run the install line again |
 | The demo is slow | Go on talking, with the sentence above, and change to the window of the copy after 20 seconds |
-| The demo itself breaks | Stay calm and show the copy. If you have closed it, `.venv/bin/plotarmor show ../fallback` opens the same pages again, in less than a second. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
+| The demo itself breaks | Stay calm and show the copy. If you have closed it, `.venv/bin/plotarmor show fallback` opens the same pages again, in less than a second. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
 | No browser at all | The table in the terminal tells the whole story. [This picture](images/demo.png) is the page |
 
 ## Likely questions, and honest answers
