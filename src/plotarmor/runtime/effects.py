@@ -425,7 +425,7 @@ def _stored(tool: ToolDef, effect: Effect, strict: bool = True) -> Effect:
     referee compares it, and would take the gap for a field that the target system does not have."""
     fields = payload(effect.fields, tool.redact)
     if strict and fields.state not in (PayloadState.COMPLETE, PayloadState.REDACTED):
-        hidden = {name for name in effect.fields if name in tool.redact or is_secret(name)}
+        hidden = {n for n, value in effect.fields.items() if n in tool.redact or is_secret(n, value)}
         compared = effect.fields.keys() & tool.input_schema.get("properties", {}).keys() - hidden
         for name in sorted(compared):
             if not fields.has(name):

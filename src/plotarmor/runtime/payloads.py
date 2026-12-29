@@ -31,9 +31,14 @@ _SECRETS = frozenset(
     "password passwords passwd pwd passphrase secret secrets credential credentials bearer jwt".split()
 )
 _KEYS = frozenset("access api encryption private secret signing".split())  # an api key, and no other key
-_TOKENS = frozenset("access api auth bearer refresh session".split())  # access tokens, but not max tokens
+# Such tokens are counted: they are words of a model, and no secrets.
+_COUNTS = tuple(
+    "accepted audio average avg billable billed budget cache cached completion context count estimated extra generated"
+    " image input left limit max maximum min minimum model num number output per prediction prompt reasoning rejected"
+    " remaining response spent text thinking tool total unused used".split()
+)
 # Such a token is a place in a list. It is evidence, and it opens nothing.
-_PLACES = frozenset("continuation cursor next page pagination prev previous sync".split())
+_PLACES = tuple("continuation cursor next page pagination prev previous sync".split())
 _HEADERS = frozenset(
     "access api auth bearer client header headers http id private proxy refresh request response secret session set x".split()
 )
@@ -41,15 +46,14 @@ _FORMS = frozenset("b64 base64 confirm confirmation encoded hash header pem plai
 # One word that holds several, such as `apikey` or `dbpassword`.
 _JOINED = re.compile(
     r".*(password|passwd|pwd|passphrase|(api|access|secret|private)key)"
-    r"|(?!.*(page|cursor|continuation|sync)token).*token"
     r"|x?(api|access|private|secret|client|auth|session|refresh|id|bearer)?(secret|credentials?|authorization|(set)?cookie)"
 )
 
 
-def is_secret(name: str) -> bool:
-    """Whether the value under this name is a secret. The last words of a name say what the value is, so
-    `db_password`, `openaiApiKey` and `Proxy-Authorization` are secrets. `password_policy_url` is a link,
-    `token_count` a number and `next_page_token` a place in a list: they stay in the record."""
+def is_secret(name: str, value: Any = None) -> bool:
+    """Whether `value`, or whatever is under this name, is a secret. The last words of a name say what the
+    value is, so `db_password`, `openaiApiKey` and `Proxy-Authorization` are secrets. `password_policy_url` is
+    a link, `token_count` a number and `next_page_token` a place in a list: they stay in the record."""
     words = [word.lower() for word in _WORD.findall(name)]
     while len(words) > 1 and (words[-1] in _FORMS or words[-1].isdigit()):
         words.pop()
@@ -58,13 +62,33 @@ def is_secret(name: str) -> bool:
     last, before = words[-1], words[-2] if len(words) > 1 else ""
     if last in ("key", "keys"):
         return before in _KEYS
-    if last == "token":
-        return before not in _PLACES
-    if last == "tokens":
-        return before in _TOKENS
+    for ending, harmless in (("tokens", _COUNTS), ("token", _PLACES)):
+        if last.endswith(ending):
+            joined = last.removesuffix(ending)  # as in `nextpagetoken`
+            return not (joined.endswith(harmless) if joined else before in harmless) and not _is_count(value)
     if last in ("authorization", "cookie", "cookies"):  # `payment_authorization` is a business record
         return _HEADERS.issuperset(words[:-1])
     return last in _SECRETS or _JOINED.fullmatch(last) is not None
+
+
+def _is_count(value: Any) -> bool:
+    """A number, or some of them, as in `{"tokens": {"input": 900, "output": 60}}`. No token is a number."""
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else (value,)
+    return bool(items) and all(isinstance(item, (int, float)) for item in items)
+
+
+def _is_hidden(key: Any, value: Any, redact: AbstractSet[str]) -> bool:
+    return isinstance(key, str) and (key in redact or is_secret(key, value))
+
+
+def _name_beside(record: Mapping[Any, Any]) -> Any:
+    """What the `value` of a record is called, as in a list of headers: {"name": "Cookie", "value": ...}."""
+    return next((record[key] for key in ("name", "key", "header") if isinstance(record.get(key), str)), None)
+
+
+def _is_hidden_pair(item: Any, redact: AbstractSet[str]) -> bool:
+    """A name with its secret, as headers are often listed: ("Authorization", ...)."""
+    return isinstance(item, (list, tuple)) and len(item) == 2 and _is_hidden(item[0], item[1], redact)
 
 
 # --- Secrets in free text --------------------------------------------------------------------------
@@ -78,9 +102,24 @@ _HEADER = re.compile(
 _BEARER = re.compile(rf"(\bbearer(?:[\s:=]|%20)+)((?={_VALUE}*\d){_VALUE}{{4,}}|{_VALUE}{{20,}})", re.IGNORECASE)
 
 
+_COOKIE = re.compile(r"(\bcookie[\"']?\s*:\s*[\"']?)([^\s=;\"']+=[^\"'\r\n]+)", re.IGNORECASE)
+# A password in an address, or a token in place of the user. Each search starts at `://` and ends at a slash.
+_ADDRESS = re.compile(r"(://[^\s/:@\"'<>]*:)[^\s/\"'<>]+(?=@)|(://)[^\s/:@\"'<>]{20,}(?=@)")
+_PRIVATE_KEY = re.compile(
+    r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----.*?"
+    r"(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|\Z)",  # one that was cut has no end
+    re.DOTALL,
+)
+
+
 def without_tokens(text: str) -> str:
-    """The text without the value of an Authorization header, and without bearer tokens."""
-    return _BEARER.sub(rf"\1{REDACTED}", _HEADER.sub(rf"\1{REDACTED}", text))
+    """The text without the secrets that can be told from the words around them: private keys, passwords in
+    an address, Authorization and Cookie headers, and bearer tokens. The patterns take linear time."""
+    text = _PRIVATE_KEY.sub(REDACTED, text)
+    text = _ADDRESS.sub(lambda found: f"{found[1] or found[2]}{REDACTED}", text)
+    for pattern in (_HEADER, _COOKIE, _BEARER):
+        text = pattern.sub(rf"\1{REDACTED}", text)
+    return text
 
 
 # --- Values with a JSON form ---------------------------------------------------------------------
@@ -88,19 +127,21 @@ def without_tokens(text: str) -> str:
 
 def payload(value: Any, redact: tuple[str, ...] = (), *, clipped: bool = False) -> Payload:
     """Store `value` without the `redact` fields and secrets, at any depth, also inside JSON text.
-    What has no JSON form is taken out by name, and the rest is still evidence. `clipped`: the source of
-    an import had cut it, and nobody knows where.
+    What has no JSON form is taken out by name, and the rest is still evidence.
+
+    `clipped`: the source of an import had cut it, and nobody knows where. A list of what is removed would
+    say that all the rest is whole, so what is taken out here leaves a mark in its place instead.
 
     The hash of a value that is too large covers what is left after that. A hash of the original
     would let someone who knows the rest try short secrets until the hash fits.
     """
     removed: list[str] = []
     try:
-        cleaned = _clean(value, frozenset(redact), "", removed, 0)
+        cleaned = _clean(value, frozenset(redact), "", removed, 0, clipped)
     except ContractError:
         return Payload(PayloadState.NOT_JSON, None)
-    if clipped:
-        return Payload.clipped(cleaned)
+    if clipped and (stored := Payload.clipped(cleaned)).state is PayloadState.CLIPPED:
+        return stored
     return _with_removed(Payload.of(cleaned), tuple(removed))
 
 
@@ -111,22 +152,32 @@ def _with_removed(stored: Payload, removed: tuple[str, ...]) -> Payload:
     return Payload(state, stored.value, (*removed, *stored.removed), stored.sha256)
 
 
-def _clean(value: Any, redact: frozenset[str], where: str, removed: list[str], depth: int) -> Any:
+def _clean(
+    value: Any, redact: frozenset[str], where: str, removed: list[str], depth: int, mark: bool = False
+) -> Any:
     if depth > MAX_DEPTH:  # it may contain itself
         raise ContractError(where, "is nested too deep")
     if isinstance(value, (list, tuple)):
+        kept: list[Any] = []
+        for i, item in enumerate(value[:MAX_RECORDS]):
+            if _is_hidden_pair(item, redact):
+                removed.append(f"{where}{i}.1")
+                kept.append([item[0], REDACTED])
+            else:
+                kept.append(_clean(item, redact, f"{where}{i}.", removed, depth + 1, mark))
         # Payload.of cuts a long list. What it leaves out needs no cleaning, but it has to see it.
-        items = enumerate(value[:MAX_RECORDS])
-        kept = [_clean(item, redact, f"{where}{i}.", removed, depth + 1) for i, item in items]
         return [*kept, *value[MAX_RECORDS:]]
     if isinstance(value, dict):
-        out = {}
+        out: dict[Any, Any] = {}
+        beside = _name_beside(value) if "value" in value else None
         for key, item in list(value.items()):
-            if isinstance(key, str) and (key in redact or is_secret(key)):
+            if _is_hidden(key, item, redact) or (key == "value" and _is_hidden(beside, item, redact)):
                 removed.append(where + key)
+                if mark:
+                    out[key] = REDACTED
                 continue
             try:
-                out[key] = _clean(item, redact, f"{where}{key}.", removed, depth + 1)
+                out[key] = _clean(item, redact, f"{where}{key}.", removed, depth + 1, mark)
             except ContractError:
                 if depth:
                     raise
@@ -134,7 +185,7 @@ def _clean(value: Any, redact: frozenset[str], where: str, removed: list[str], d
         return out
     if isinstance(value, str) and (record := _parsed(value)) is not None:
         before = len(removed)
-        cleaned = _clean(record, redact, where, removed, depth + 1)
+        cleaned = _clean(record, redact, where, removed, depth + 1, mark)
         return json.dumps(cleaned, ensure_ascii=False) if len(removed) > before else value
     if isinstance(value, str) and (safe := without_tokens(value)) != value:
         removed.append(where.removesuffix(".") or "text")
@@ -210,14 +261,18 @@ def safe_error(
 def _hidden(value: Any, redact: frozenset[str], hide: bool = False) -> Iterator[Any]:
     """The plain values below the redacted fields, and the names in them."""
     if isinstance(value, Mapping):
+        beside = _name_beside(value) if "value" in value else None
         for key, item in value.items():
             if hide:
                 yield key
-            named = isinstance(key, str) and (key in redact or is_secret(key))
+            named = _is_hidden(key, item, redact) or (key == "value" and _is_hidden(beside, item, redact))
             yield from _hidden(item, redact, hide or named)
     elif isinstance(value, (list, tuple, AbstractSet)):
         for item in value:
-            yield from _hidden(item, redact, hide)
+            if _is_hidden_pair(item, redact):
+                yield from _hidden(item[1], redact, True)
+            else:
+                yield from _hidden(item, redact, hide)
     elif hide:
         yield value
     elif isinstance(value, str):

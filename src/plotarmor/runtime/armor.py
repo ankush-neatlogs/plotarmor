@@ -202,7 +202,7 @@ class Armor:
         if known is not None and known.definition != tool.definition:
             raise ValueError(f"two different tools are called {name!r}. Give one of them another name")
         self._tools[name] = tool
-        note_wrapped(tool.definition)
+        note_wrapped(self._context, tool.definition)
         if self._context.mode is Mode.GUARD:
             self._advise(tool)
 

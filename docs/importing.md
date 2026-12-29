@@ -176,9 +176,9 @@ Codes include:
   unknown, never zero.
 
 **Secrets.** An import keeps to the rule of the recorder ([wrapping-tools.md](wrapping-tools.md#what-is-not-covered)).
-Values under names such as `db_password` or `Authorization`, and bearer tokens in free text, do not
-reach an event. They are taken out of arguments, results, messages, requests, effects and error texts.
-The payload is then `redacted` and lists what is gone. An error text is cut after 4,000 characters. A
+Values under names such as `db_password` or `Authorization`, and tokens, passwords in addresses and
+private keys in free text, do not reach an event. They are taken out of arguments, results, messages, requests, effects and error texts.
+The payload is then `redacted` and lists what is gone. A `clipped` one has `[redacted]` in its place. An error text is cut after 4,000 characters. A
 trace does not say which other fields its owner wants to keep out, so remove those from the source first.
 
 Large payloads follow `Payload.of`: values over 256 KiB become `state="too_large"` with the

@@ -23,7 +23,7 @@ from plotarmor.contract import Status
 from plotarmor.ingest import read
 from plotarmor.interfaces import FoundEffect, ToolTimeout, WriteRefused
 from plotarmor.runtime import SqliteEventStore, read_run
-from plotarmor.runtime.payloads import is_secret
+from plotarmor.runtime.payloads import is_secret, payload, safe_error, without_tokens
 from plotarmor.schema import VerificationState as V
 from plotarmor.shield import SqliteActionStore, settle
 from tests.action_store import NOW as CLAIMED_AT
@@ -80,7 +80,7 @@ class SecretTest(RuntimeCase):
     NAMES = (
         "db_password", "stripe_api_key", "prod_db_pwd", "openai_api_key", "aws_secret_access_key", "github_token", "pwd",
         "openaiApiKey", "OAuthToken", "GITHUB-TOKEN", "Proxy-Authorization", "http.request.header.authorization",
-        "client_secret_value", "password2", "dbpassword",
+        "client_secret_value", "password2", "dbpassword", "github_tokens", "userTokens", "tokens", "slacktoken",
     )  # fmt: skip
 
     def stored(self) -> str:
@@ -115,11 +115,21 @@ class SecretTest(RuntimeCase):
 
     def test_a_name_that_only_speaks_of_a_secret_stays_in_the_record(self) -> None:
         for name in (
-            "token_count", "max_tokens", "input_tokens", "secretary", "password_policy_url", "next_page_token",
+            "token_count", "max_tokens", "input_tokens", "cache_read_input_tokens", "maxtokens", "tokens_used", "secretary", "password_policy_url", "next_page_token",
             "nextPageToken", "nextpagetoken", "sync_token", "key", "order_key", "idempotency_key", "aws_access_key_id",
             "payment_authorization", "has_password", "token_type", "author", "monkey",
         ):  # fmt: skip
             self.assertFalse(is_secret(name), name)
+
+    def test_a_number_is_no_token_but_can_be_a_password(self) -> None:
+        for value in (900, 0.5, [101, 7592], {"input": 900, "output": 60}):
+            self.assertFalse(is_secret("tokens", value), value)
+            self.assertFalse(is_secret("spent_by_ana_tokens", value), value)
+        for value in ("900", ["900"], [], {"github": "x"}, {"input": 900, "github": "x"}, None):
+            self.assertTrue(is_secret("tokens", value), value)
+        self.assertTrue(is_secret("password", 123456))
+        kept = payload({"usage": {"tokens": {"input": 900}}, "tokens": 5, "password": 123456})
+        self.assertEqual((kept.value, kept.removed), ({"usage": {"tokens": {"input": 900}}, "tokens": 5}, ("password",)))
 
     def test_the_names_that_were_secrets_before_still_are(self) -> None:
         for name in (
@@ -135,6 +145,11 @@ class SecretTest(RuntimeCase):
             f"refused: authorization=Basic {SECRET}",
             f"refused: {{'Authorization': '{SECRET}', 'Accept': 'json'}}",
             f"refused: GET /orders?auth=bearer%20{SECRET}",
+            f"refused: postgresql://admin:{SECRET}@db.example/orders?ssl=1",
+            f"refused: https://{SECRET}@git.example/repo.git",
+            f"refused: 'Cookie: theme=dark; session={SECRET}'",
+            f"refused: -----BEGIN RSA PRIVATE KEY-----\n{SECRET}\n-----END RSA PRIVATE KEY----- in the file",
+            f"refused: -----BEGIN PRIVATE KEY-----\\n{SECRET}",
         ):
             with self.subTest(text):
                 self.store = MemoryEvents()
@@ -158,12 +173,42 @@ class SecretTest(RuntimeCase):
                 self.assertTrue(message.content.value.startswith("refused: "))
                 self.assertIn("refused: ", self.bodies("tool_result")[1].error.message)
 
-    def test_a_text_that_only_mentions_a_bearer_is_whole(self) -> None:
-        text = "The bearer of this voucher gets one refund. Bearer instruments are not accepted."
-        with self.armor.run() as run:
-            run.final(text)
-        (message,) = self.bodies("message")
-        self.assertEqual((message.content.value, message.content.has()), (text, True))
+    def test_a_text_without_a_secret_is_whole(self) -> None:
+        for text in (
+            "The bearer of this voucher gets one refund. Bearer instruments are not accepted.",
+            "See https://shop.example:8080/orders/1?by=ana@shop.example or http://ana@shop.example, or write to ana@shop.example",
+            "One cookie: chocolate. Your public key is -----BEGIN PUBLIC KEY-----",
+        ):
+            with self.subTest(text):
+                self.assertEqual(payload(text), s.Payload.of(text))
+
+    def test_the_text_patterns_take_linear_time(self) -> None:
+        """No clock: a pattern that tried every start against every end would never finish these."""
+        for part in ("bearer ", "authorization ", "authorization:", "cookie:a", "a", "a.", "://", "://a:", "://a:b", "-----BEGIN ",
+                     "-----BEGIN PRIVATE KEY-----", "-----BEGIN PRIVATE KEY", "A PRIVATE KEY"):  # fmt: skip
+            without_tokens(part * (2_000_000 // len(part)))
+
+    def test_a_secret_in_a_list_of_names_and_values_is_taken_out(self) -> None:
+        headers = [{"name": "Cookie", "value": SECRET}, {"name": "Accept", "value": "json"}]
+        pairs = [("X-Api-Key", SECRET), ("Accept", "json")]
+        kept = payload({"headers": headers, "pairs": pairs})
+        self.assertEqual(kept.value, {
+            "headers": [{"name": "Cookie"}, {"name": "Accept", "value": "json"}],
+            "pairs": [["X-Api-Key", "[redacted]"], ["Accept", "json"]],
+        })  # fmt: skip
+        self.assertEqual(kept.removed, ("headers.0.value", "pairs.0.1"))
+        for sent in ({"headers": headers}, {"pairs": pairs}):
+            error = safe_error("denied", f"refused {SECRET}", sent)
+            self.assertNotIn(SECRET, error.message)
+
+    def test_a_payload_that_its_source_had_cut_shows_what_was_taken_out(self) -> None:
+        kept = payload({"order": "order-1", "login": {"db_password": SECRET}, "note": f"Bearer {SECRET}"}, clipped=True)
+        self.assertIs(kept.state, s.PayloadState.CLIPPED)
+        self.assertEqual(kept.value, {"order": "order-1", "login": {"db_password": "[redacted]"}, "note": "Bearer [redacted]"})
+        # A list of gaps would say that the rest is whole, and nobody knows where the source cut it.
+        self.assertEqual((kept.removed, kept.has("order")), ((), False))
+        large = payload({"password": SECRET, "text": "x" * 300_000}, clipped=True)
+        self.assertEqual((large.state, large.removed), (s.PayloadState.TOO_LARGE, ("password",)))
 
     def test_an_import_takes_out_what_the_recorder_takes_out(self) -> None:
         call = {"order": "order-1", "db_password": SECRET, "headers": {"Authorization": f"Bearer {SECRET}"}}
@@ -287,6 +332,16 @@ class SecretTest(RuntimeCase):
             pass
         (request,) = self.bodies("run_started")[0].context.requests
         self.assertEqual(request.fields, {"order_id": "order-1"})
+
+    def test_a_tool_of_another_project_says_nothing_about_a_request_here(self) -> None:
+        """It has the same name, and its owner hides nothing. Here the email may be secret."""
+        for place in ({"organization": "org-other"}, {"project": "other"}):
+            self.make(**place).tool(lambda order_id, email: "sent", name="send_offer", side_effect="write")
+        fields = {"order_id": "order-1", "email": SECRET}
+        with self.assertLogs("plotarmor", logging.WARNING), self.armor.run(requests=[{"tool": "send_offer", "fields": fields}]):
+            pass
+        (request,) = self.bodies("run_started")[0].context.requests
+        self.assertEqual(request.fields, {})
 
     @known_gap("SEC-019")
     def test_the_log_holds_no_text_of_a_store_that_fails(self) -> None:

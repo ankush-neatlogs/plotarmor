@@ -534,13 +534,14 @@ class OneCall:
             self._run._log.end(outcome, f"one call outside a run {code}".strip())
 
 
-# The redacted fields of each tool name that this process has wrapped. A run can be asked for something
-# that only a sub-agent has a tool for, and that agent has its own Armor.
-_redacted: dict[str, set[str]] = {}
+# The redacted fields of each tool that this process has wrapped, by organization, project and name. A run
+# can be asked for something that only a sub-agent has a tool for, and that agent has its own Armor.
+_redacted: dict[tuple[str, str, str], set[str]] = {}
 
 
-def note_wrapped(tool: ToolDef) -> None:
-    _redacted.setdefault(tool.name, set()).update(tool.redact)
+def note_wrapped(scope: RunContext, tool: ToolDef) -> None:
+    """If several tools of the project have this name, the fields of all of them are kept out."""
+    _redacted.setdefault((scope.org_id, scope.project_id, tool.name), set()).update(tool.redact)
 
 
 def _without_secrets(context: RunContext, tools: tuple[ToolDef, ...]) -> RunContext:
@@ -549,8 +550,12 @@ def _without_secrets(context: RunContext, tools: tuple[ToolDef, ...]) -> RunCont
     what it asked for is `not_assessed`."""
     if context.requests is None:
         return context
-    redact = {**_redacted, **{tool.name: tool.redact for tool in tools}}
-    unknown = sorted({request.tool for request in context.requests if request.tool not in redact})
+    redact: dict[str, Iterable[str]] = {tool.name: tool.redact for tool in tools}
+    for name in {request.tool for request in context.requests} - redact.keys():
+        elsewhere = _redacted.get((context.org_id, context.project_id, name))
+        if elsewhere is not None:
+            redact[name] = elsewhere
+    unknown = sorted({request.tool for request in context.requests} - redact.keys())
     if unknown:
         logger.warning(
             "The requests for %s are recorded without their fields, because no tool of that name is wrapped yet. "

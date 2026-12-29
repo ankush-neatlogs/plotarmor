@@ -125,15 +125,22 @@ The agent and the tool always get the whole value. Only the record goes without 
 | What | How it is recognized | Proof |
 |---|---|---|
 | A field that the owner names in `redact` | By name, at any depth, also inside JSON text | `test_runtime_recording.RedactionTest` |
-| A secret | By the last words of its name. `db_password`, `openaiApiKey`, `GITHUB-TOKEN`, `client_secret_value` | `SecretTest.test_a_secret_under_any_name_for_one_never_reaches_the_events` |
-| A token in free text | The value of an `Authorization` header, and what follows `Bearer` if it has a digit or 20 characters | `SecretTest.test_a_token_in_free_text_is_taken_out_and_the_text_says_so` |
+| A secret | By the last words of its name. `db_password`, `openaiApiKey`, `github_tokens`, `client_secret_value` | `SecretTest.test_a_secret_under_any_name_for_one_never_reaches_the_events` |
+| The same in a list of names and values, such as headers | `{"name": "Cookie", "value": ...}` and `("X-Api-Key", ...)` | `SecretTest.test_a_secret_in_a_list_of_names_and_values_is_taken_out` |
+| A secret in free text | An `Authorization` or `Cookie` header, what follows `Bearer` if it has a digit or 20 characters, the password in `scheme://user:password@host`, a user of 20 characters or more in such an address, and a private key block | `SecretTest.test_a_token_in_free_text_is_taken_out_and_the_text_says_so`, `..._linear_time` |
 | A value from above that comes back in the text of an error | By its value, in every form that is known, also in parts | `test_runtime_recording...test_no_form_of_a_redacted_value_is_in_an_error` |
 | The same in an import | The same | `SecretTest.test_an_import_takes_out_what_the_recorder_takes_out`, `..._opentelemetry_...` |
-| The fields of a request for a tool that nobody has wrapped yet | All of them go, because `redact` is not known yet | `SecretTest.test_a_request_for_a_tool_that_is_wrapped_later_is_stored_without_its_fields` |
+| The fields of a request for a tool that nobody in this project has wrapped yet | All of them go, because `redact` is not known yet | `SecretTest.test_a_request_for_a_tool_that_is_wrapped_later_is_stored_without_its_fields` |
 
-**Decision about names.** The last words say what a value is. `password_policy_url` is a link, `token_count` a number and `next_page_token` a place in a list, so they stay: they are evidence, and they open nothing. If your link does open something, put it in `redact`.
+**Decision about names.** The last words say what a value is. `password_policy_url` is a link, `token_count` a number and `next_page_token` a place in a list, so they stay: they are evidence, and they open nothing. `tokens` are a secret, unless the word before says that they are counted (`max_tokens`, `input_tokens`) or the value is a number. If your link does open something, put it in `redact`.
 
-**Not found, so the owner must name them in `redact` or not send them:** secrets under names such as `pin`, `cvv`, `card_number` or `dsn`, a password in the text of a message or inside a URL, and a secret that a tool returns under another name.
+**Not found, so the owner must name them in `redact` or not send them:**
+
+- a secret under a name such as `pin`, `cvv`, `card_number`, `otp` or `dsn`, unless its text is one of the forms above;
+- a password in a sentence or after a name in free text, such as `password=...` or `?token=...`, and `user:password@host` without `scheme://`;
+- a bearer token of fewer than 20 letters without a digit, outside a header, and a key such as `sk-...` that stands alone in a text;
+- a secret that a tool returns under another name or in its own words;
+- a redacted field of a request, if another tool of the same project has the same name, was wrapped before, and does not hide that field. Give each tool a name of its own.
 
 Where values can still be, on purpose:
 
@@ -149,6 +156,7 @@ Where values can still be, on purpose:
 |---|---|
 | A value that cannot be searched, such as an object with a hidden field in an error | The whole text of the error goes |
 | A payload over 256 KiB | Its hash covers what is left after the redaction |
+| An import that its source had cut | The value keeps `[redacted]` in the place of a secret, and counts as not whole. A list of what is gone would say that the rest is whole |
 | An identity field is redacted | The write cannot be recognized from the record. The receipt is missing, and its checks are `not_assessed` |
 
 ## Personal data and how long it is kept (SEC-007)
