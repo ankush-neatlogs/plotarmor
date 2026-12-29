@@ -196,6 +196,7 @@ class Tool:
     input_fields: dict[str, JsonType]
     required_fields: Annotated[tuple[Name, ...], MaxItems(MAX_RECORDS)]
     not_applicable: dict[str, str]
+    status: dict[str, Any] | None = added(None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -654,6 +655,26 @@ def _parse_request(value: Any, where: str) -> Request:
     )
 
 
+def _parse_status(value: Any, where: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ContractError(where, "must be an object")
+    if set(value) != {"field", "done", "failed"}:
+        unknown = set(value) - {"field", "done", "failed"}
+        missing = {"field", "done", "failed"} - set(value)
+        if unknown:
+            raise ContractError(where, f"unknown key {next(iter(unknown))!r}")
+        raise ContractError(where, f"missing key {next(iter(missing))!r}")
+    field = _name(value["field"], f"{where}.field")
+    done = _list(value["done"], f"{where}.done", _text)
+    failed = _list(value["failed"], f"{where}.failed", _text)
+    values = (*done, *failed)
+    if not values:
+        raise ContractError(f"{where}.done", "or failed must name a value")
+    if len(set(values)) != len(values):
+        raise ContractError(f"{where}.failed", "done and failed must not repeat a value")
+    return {"field": field, "done": done, "failed": failed}
+
+
 def _parse_tool(value: Any, where: str) -> Tool:
     d = _obj(value, where, Tool)
 
@@ -670,6 +691,7 @@ def _parse_tool(value: Any, where: str) -> Tool:
         _map(d["input_fields"], f"{where}.input_fields", json_type),
         _list(d["required_fields"], f"{where}.required_fields", _name),
         _map(d["not_applicable"], f"{where}.not_applicable", _text),
+        _opt(_parse_status, d["status"], f"{where}.status"),
     )
     for name in tool.required_fields:
         if name not in tool.input_fields:

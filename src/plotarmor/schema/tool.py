@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from plotarmor.contract import TOOL_CHECKS, ContractError, added
-from plotarmor.schema.base import Positive, Record, ToolName
+from plotarmor.schema.base import FreeText, Positive, Record, ToolName
 
 
 class SideEffectKind(StrEnum):
@@ -37,6 +37,22 @@ class OnFailure(StrEnum):
 
     REFUSE = "refuse"
     ALLOW = "allow"
+
+
+@dataclass(frozen=True, slots=True)
+class RecordStatus(Record):
+    """The status field of a record and the values that settle its write."""
+
+    field: str
+    done: tuple[FreeText, ...]
+    failed: tuple[FreeText, ...]
+
+    def validate(self) -> None:
+        values = (*self.done, *self.failed)
+        if not values:
+            raise ContractError("done", "or failed must name a value")
+        if len(set(values)) != len(values):
+            raise ContractError("failed", "done and failed must not repeat a value")
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +144,7 @@ class ToolDef(Record):
     idempotency: Idempotency = Idempotency.UNKNOWN
     key_argument: str | None = None
     effect_id_field: str | None = None  # the field of the result that holds the id of the new record
+    status: RecordStatus | None = added(None)  # how a record status settles the write
     read_back: ReadBack | None = None
     errors: dict[str, ErrorMeaning] = field(default_factory=dict)  # error code -> meaning
     on_shield_failure: OnFailure = OnFailure.REFUSE

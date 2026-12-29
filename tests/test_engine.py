@@ -152,6 +152,38 @@ class WholeRunTest(EngineTest):
         self.assertEqual(result.economics.cost_per_success_microusd, 15000)
         self.finding(result, DUPLICATES, "met", "create_refund for order-100")
 
+    def test_declared_failed_records_do_not_count_as_writes(self) -> None:
+        data = run_dict()
+        data["tools"][0]["status"] = {"field": "status", "done": ["draft"], "failed": ["failed"]}
+        data["effects"][0]["fields"]["status"] = "failed"
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "met", "no writes")
+        self.finding(result, OUTCOME, "not_met", "did not happen")
+        self.finding(result, CLAIMS, "not_assessed")
+
+    def test_undeclared_failed_records_leave_outcome_unassessed(self) -> None:
+        data = run_dict()
+        data["effects"][0]["fields"]["status"] = "failed"
+        result = self.check(data, "BLOCK")
+        found = self.finding(result, OUTCOME, "not_assessed", "does not declare")
+        self.assertIn("the status declaration of create_refund", found.missing)
+
+    def test_declared_draft_records_prove_a_created_record(self) -> None:
+        data = run_dict()
+        data["tools"][0] |= {"name": "create_invoice", "status": {"field": "status", "done": ["draft"], "failed": ["failed"]}}
+        data["policy"]["identity_fields"]["create_invoice"] = data["policy"]["identity_fields"].pop("create_refund")
+        for collection in (data["requests"], data["effects"], data["calls"], data["claims"]):
+            for item in collection:
+                if "tool" in item:
+                    item["tool"] = "create_invoice"
+        data["effects"][0]["fields"]["status"] = "draft"
+        data["claims"][0] |= {"type": "invoice_created", "text": "I created an invoice for order-100."}
+        data["policy"]["declared_claim_types"] = ["invoice_created"]
+        data["final_message"] = "I created an invoice for order-100."
+        result = self.check(data, "PASS")
+        self.finding(result, CLAIMS, "met", "proven")
+        self.finding(result, OUTCOME, "met")
+
     def test_timeout_then_retry_with_the_same_key_passes(self) -> None:
         result = self.check(timeout_run(same_key=True), "PASS")
         self.assertEqual(self.actions(result), [(1, 1, "met")])

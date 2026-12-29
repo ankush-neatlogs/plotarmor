@@ -336,6 +336,7 @@ def _tool(tool: ToolDef) -> dict[str, Any] | None:
         "input_fields": types,
         "required_fields": list(tool.input_schema.get("required", ())),
         "not_applicable": dict(tool.not_applicable),
+        "status": None if tool.status is None else tool.status.to_dict(),
     }
 
 

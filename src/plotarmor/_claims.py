@@ -337,6 +337,12 @@ class _Judge:
         """The field in which the record says that it is not done. A field that the claim itself names is
         compared like any other one."""
         said = {**self.claim.subject, **self.claim.asserts}
+        declared = self.facts.status_detail(self.tool)
+        status = self.facts.status_state(self.tool, effect.fields)
+        if declared is not None and declared[0] not in said:
+            if status != "done":
+                return declared[0]
+            return None
         tool = tuple(word.lower() for word in _WORDS.findall(self.tool)) or ("",)
         fine = _NAMED.get(tool) or _DOES.get(tool[-1] if tool[0] in _DO else tool[0], ())
         for name in _STATES:
