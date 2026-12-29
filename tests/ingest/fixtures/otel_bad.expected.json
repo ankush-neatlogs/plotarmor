@@ -1,0 +1,304 @@
+{
+  "format": "otel",
+  "events": [
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 1,
+      "at_ms": 1700000000000,
+      "body": {
+        "context": {
+          "org_id": "org-demo",
+          "project_id": "project-demo",
+          "run_id": "run-1",
+          "agent": {
+            "name": "synthetic-support",
+            "version": "1.0",
+            "model": null,
+            "provider": null,
+            "prompt_sha256": null,
+            "config_sha256": null
+          },
+          "plane": "production",
+          "mode": "observe",
+          "task_id": null,
+          "parent_run_id": null,
+          "root_run_id": null,
+          "requests": null,
+          "certificate_id": null,
+          "synthetic": false
+        },
+        "tools": [
+          {
+            "name": "refund",
+            "version": "unknown",
+            "input_schema": {
+              "type": "object"
+            },
+            "side_effect": "unknown",
+            "output_schema": null,
+            "timeout_ms": null,
+            "permissions": [],
+            "identity_fields": [],
+            "content_fields": [],
+            "idempotency": "unknown",
+            "key_argument": null,
+            "effect_id_field": null,
+            "read_back": null,
+            "errors": {},
+            "on_shield_failure": "refuse",
+            "pagination": null,
+            "redact": [],
+            "not_applicable": {}
+          }
+        ],
+        "kind": "run_started"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "line 1",
+        "sha256": "57c749a1bff790ef4d58ec59e47d9b14151c23cb6abb8605542f6ce00507b047"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 2,
+      "at_ms": 1700000000000,
+      "body": {
+        "usage_id": "usage-model-bad-tokens",
+        "model": "gpt-synthetic",
+        "input_tokens": null,
+        "output_tokens": 3,
+        "cached_input_tokens": null,
+        "cost_microusd": null,
+        "chose": [],
+        "kind": "model_usage"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[5], line 80, column 13",
+        "sha256": "113d2cd2de88e04e87c3e4d91716bd161e4380d447bd6bfa03d4677131a97a47"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 3,
+      "at_ms": 1700000002000,
+      "body": {
+        "call_id": "call-a70d1ea50960aa2e",
+        "tool": "refund",
+        "tool_version": "unknown",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o2"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": null,
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1], line 20, column 13",
+        "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 4,
+      "at_ms": 1700000001000,
+      "body": {
+        "call_id": "call-a70d1ea50960aa2e",
+        "status": "ok",
+        "duration_ms": null,
+        "result": {
+          "state": "clipped",
+          "value": {
+            "ok": true,
+            "note": "[truncated]"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "error": null,
+        "effect_id": null,
+        "kind": "tool_result"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1], line 20, column 13",
+        "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 5,
+      "at_ms": 1700000004000,
+      "body": {
+        "call_id": "call-no-result",
+        "tool": "refund",
+        "tool_version": "unknown",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o3"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": "call-no-result",
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_bad.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[4], line 65, column 13",
+        "sha256": "024e8bc00c15cc3082685961bf0feed814ece1844a185b6bdcf879e01a86e71a"
+      }
+    }
+  ],
+  "problems": [
+    {
+      "code": "clock_backwards",
+      "line": 20,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
+      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+    },
+    {
+      "code": "missing_duration",
+      "line": 20,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
+      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+    },
+    {
+      "code": "missing_parent",
+      "line": 20,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
+      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+    },
+    {
+      "code": "missing_tool_call_id",
+      "line": 20,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[1]",
+      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+    },
+    {
+      "code": "clipped_value",
+      "line": 20,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[1].result",
+      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+    },
+    {
+      "code": "duplicate_span",
+      "line": 35,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[2]",
+      "sha256": "6f9734cdbae17749a58a673b14737f08176872a09a6836ffa5a924689a53a789"
+    },
+    {
+      "code": "missing_tool_name",
+      "line": 50,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[3]",
+      "sha256": "d907d3f1b6985ebe8563eeae19861c4d8bb85b77bd42ddbe703aa4a7b335f3fa"
+    },
+    {
+      "code": "result_without_call",
+      "line": 50,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[3]",
+      "sha256": "d907d3f1b6985ebe8563eeae19861c4d8bb85b77bd42ddbe703aa4a7b335f3fa"
+    },
+    {
+      "code": "call_without_result",
+      "line": 65,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[4]",
+      "sha256": "024e8bc00c15cc3082685961bf0feed814ece1844a185b6bdcf879e01a86e71a"
+    },
+    {
+      "code": "missing_tool_result",
+      "line": 65,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[4]",
+      "sha256": "024e8bc00c15cc3082685961bf0feed814ece1844a185b6bdcf879e01a86e71a"
+    },
+    {
+      "code": "invalid_token_count",
+      "line": 80,
+      "column": 13,
+      "path": "$.resourceSpans[0].scopeSpans[0].spans[5].gen_ai.usage.input_tokens",
+      "sha256": "113d2cd2de88e04e87c3e4d91716bd161e4380d447bd6bfa03d4677131a97a47"
+    }
+  ],
+  "supported": [
+    "errors",
+    "results",
+    "timings",
+    "tokens",
+    "tool_calls"
+  ],
+  "present": [
+    "results",
+    "tokens",
+    "tool_calls"
+  ],
+  "gaps": [
+    {
+      "capability": "errors",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "timings",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "idempotency_keys",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "final_message",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "requests",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "effects",
+      "cause": "format",
+      "status": "not_assessed"
+    }
+  ]
+}

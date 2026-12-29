@@ -1,0 +1,262 @@
+{
+  "format": "otel",
+  "events": [
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 1,
+      "at_ms": 1700000000000,
+      "body": {
+        "context": {
+          "org_id": "org-demo",
+          "project_id": "project-demo",
+          "run_id": "run-1",
+          "agent": {
+            "name": "synthetic-support",
+            "version": "1.0",
+            "model": null,
+            "provider": null,
+            "prompt_sha256": null,
+            "config_sha256": null
+          },
+          "plane": "production",
+          "mode": "observe",
+          "task_id": null,
+          "parent_run_id": null,
+          "root_run_id": null,
+          "requests": null,
+          "certificate_id": null,
+          "synthetic": false
+        },
+        "tools": [
+          {
+            "name": "refund",
+            "version": "unknown",
+            "input_schema": {
+              "type": "object"
+            },
+            "side_effect": "unknown",
+            "output_schema": null,
+            "timeout_ms": null,
+            "permissions": [],
+            "identity_fields": [],
+            "content_fields": [],
+            "idempotency": "unknown",
+            "key_argument": null,
+            "effect_id_field": null,
+            "read_back": null,
+            "errors": {},
+            "on_shield_failure": "refuse",
+            "pagination": null,
+            "redact": [],
+            "not_applicable": {}
+          }
+        ],
+        "kind": "run_started"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "line 1",
+        "sha256": "dccaddccd3f1da911e71a259090a15611a19744cb484c0ee6b20c923295edc76"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 2,
+      "at_ms": 1700000000000,
+      "body": {
+        "message_id": "span:trace-1:model-1:input:0",
+        "role": "user",
+        "content": {
+          "state": "complete",
+          "value": "Refund order o1",
+          "removed": [],
+          "sha256": null
+        },
+        "final": false,
+        "kind": "message"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1].gen_ai.input.messages[0], line 25, column 13",
+        "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 3,
+      "at_ms": 1700000000000,
+      "body": {
+        "usage_id": "usage-model-1",
+        "model": "gpt-synthetic",
+        "input_tokens": 12,
+        "output_tokens": 4,
+        "cached_input_tokens": null,
+        "cost_microusd": null,
+        "chose": [
+          "call-1"
+        ],
+        "kind": "model_usage"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1], line 25, column 13",
+        "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 4,
+      "at_ms": 1700000000500,
+      "body": {
+        "message_id": "span:trace-1:model-1:output:0",
+        "role": "agent",
+        "content": {
+          "state": "complete",
+          "value": "Calling refund",
+          "removed": [],
+          "sha256": null
+        },
+        "final": false,
+        "kind": "message"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[1].gen_ai.output.messages[0], line 25, column 13",
+        "sha256": "6872a841fd75a5443b2a5d0e51e0e9c4a2b600d2e5b522143f89f3859894cc3f"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 5,
+      "at_ms": 1700000001000,
+      "body": {
+        "call_id": "call-1",
+        "tool": "refund",
+        "tool_version": "v1",
+        "arguments": {
+          "state": "complete",
+          "value": {
+            "order": "o1",
+            "amount": 10
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "idempotency_key": null,
+        "model_call_id": "call-1",
+        "retry_of": null,
+        "fallback_for": null,
+        "kind": "tool_call"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[2], line 42, column 13",
+        "sha256": "2c3f309b9352766b7106abc0cfc86c25822e3da3076e4b1e19593b91b6f8da49"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 6,
+      "at_ms": 1700000001200,
+      "body": {
+        "call_id": "call-1",
+        "status": "ok",
+        "duration_ms": 200,
+        "result": {
+          "state": "complete",
+          "value": {
+            "refund_id": "r1"
+          },
+          "removed": [],
+          "sha256": null
+        },
+        "error": null,
+        "effect_id": null,
+        "kind": "tool_result"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[2], line 42, column 13",
+        "sha256": "2c3f309b9352766b7106abc0cfc86c25822e3da3076e4b1e19593b91b6f8da49"
+      }
+    },
+    {
+      "org_id": "org-demo",
+      "project_id": "project-demo",
+      "run_id": "run-1",
+      "seq": 7,
+      "at_ms": 1700000001300,
+      "body": {
+        "child_run_id": "run-1:agent:helper-1",
+        "child_agent": "refund-helper",
+        "call_id": "call-1",
+        "kind": "delegation"
+      },
+      "schema_version": "plotarmor.event/v1",
+      "source_ref": {
+        "source": "otel_good.json",
+        "position": "$.resourceSpans[0].scopeSpans[0].spans[3], line 59, column 13",
+        "sha256": "c1cba3603938353af5d6da9562a5db2dead4689521cfcf3d833706f9cb3ff9fe"
+      }
+    }
+  ],
+  "problems": [],
+  "supported": [
+    "errors",
+    "results",
+    "timings",
+    "tokens",
+    "tool_calls"
+  ],
+  "present": [
+    "results",
+    "timings",
+    "tokens",
+    "tool_calls"
+  ],
+  "gaps": [
+    {
+      "capability": "errors",
+      "cause": "run",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "idempotency_keys",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "final_message",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "requests",
+      "cause": "format",
+      "status": "not_assessed"
+    },
+    {
+      "capability": "effects",
+      "cause": "format",
+      "status": "not_assessed"
+    }
+  ]
+}

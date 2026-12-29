@@ -1,0 +1,6 @@
+{"ts":1700000000000,"kind":"requests","requests":[{"id":"req-1","source":"support","tool":"refund","fields":{"order":"o1","amount":10},"count":1}]}
+{"ts":1700000000000,"kind":"model_usage","model":"gpt-synthetic","input_tokens":20,"output_tokens":5,"chose":["mcall-1"]}
+{"ts":1700000000000,"kind":"tool_call","call_id":"c1","tool":"refund","tool_version":"v1","arguments":{"order":"o1","amount":10},"idempotency_key":"idem-1","model_call_id":"mcall-1"}
+{"ts":1700000000250,"kind":"tool_result","call_id":"c1","status":"ok","result":{"refund_id":"r1"},"duration_ms":250}
+{"ts":1700000000300,"kind":"message","role":"assistant","message":"Refund complete","final":true}
+{"ts":1700000000400,"level":"info","msg":"{\"kind\":\"message\",\"role\":\"agent\",\"content\":\"Embedded message works\"}"}
