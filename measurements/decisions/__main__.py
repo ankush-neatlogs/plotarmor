@@ -1,6 +1,12 @@
-"""Measure the recorded decision model on finished PlotArmor runs.
+"""Ask the decision model about the stored runs of a benchmark, and score them again with its answers.
 
-This module does not start an agent. The live command uses only GEMINI_API_KEY.
+    python -m measurements.decisions rehearse RUN --output DIR            a scripted service on this machine
+    python -m measurements.decisions ask RUN --output DIR --max-usd 0.10  the paid questions; goes on after a stop
+    python -m measurements.decisions score RUN --decisions DIR [--json]   the tables, without a call
+
+RUN is the folder of a run of `first` or `broad`. Text and questions come from the product, so a stored answer is
+found by its digest. Every run is asked twice: with the list of requests that the owner gave, and as if nobody had
+given one. No grade is ever changed.
 """
 
 from __future__ import annotations
@@ -10,465 +16,238 @@ import json
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections import Counter
-from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
-from measurements.decisions import ANSWERS, append_jsonl, load_answers, load_jsonl
+from measurements.broad import setup as broad
 from measurements.full_product import kinds
-from measurements.reader import recorded_judge
 from plotarmor.bench import bundle
-from plotarmor.contract import RunResult, Status, derive_verdict
+from plotarmor.contract import Finding, Status
 from plotarmor.decision import (
-    DECISION_MODEL,
-    DecisionAnswer,
+    DECISION_SET_EVENING_1,
+    DECISION_SET_EVENING_2,
+    DecisionClient,
     DecisionFailed,
-    DecisionQuestion,
     DecisionRequest,
     DecisionResponse,
     GeminiDecision,
     RecordedDecision,
 )
-from plotarmor.decision_review import apply_decision, decision_actions, decision_questions, decision_text
-from plotarmor.judge import Budget
-from plotarmor.receipts import DEFAULT_RULES, rules_for_tools
-from plotarmor.receipts.check import check_message
-from plotarmor.runtime.referee import to_run
-from plotarmor.schema import Event, PriceTable, RunStarted, Scenario, ToolAdded
+from plotarmor.decision_review import apply_decision, build_decision_request
+from plotarmor.receipts.check import MessageCheck
+from plotarmor.schema import Event, PriceTable, ToolDef
 
-INPUT_MICROUSD_PER_TOKEN = 1
-OUTPUT_MICROUSD_PER_TOKEN = 3
-MAX_OUTPUT_TOKENS = 2_000
-RETRY_CODES = frozenset({"429", "503", "rate_limit", "server_error", "model", "timeout"})
-
-
-def _events(folder: Path) -> tuple[Event, ...]:
-    path = folder / "events.jsonl"
-    return tuple(Event.from_dict(json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines() if line)
-
-
-def _tools(events: Iterable[Event]) -> dict[str, Any]:
-    found: dict[str, Any] = {}
-    for event in events:
-        if isinstance(event.body, RunStarted):
-            found = {**{tool.name: tool for tool in event.body.tools}, **found}
-        elif isinstance(event.body, ToolAdded):
-            found.setdefault(event.body.tool.name, event.body.tool)
-    return found
-
-
-def _bundles(folder: Path, subjects: Sequence[str] = ("observe", "full")) -> list[Path]:
-    name = folder.name.lower()
-    if name.startswith("deepseek-") or "deepseek-" in str(folder).lower():
-        raise ValueError("decision measurement refuses a deepseek-* folder")
-    rows = folder / "bench" / "runs.jsonl"
-    if not rows.is_file():
-        return []
-    out: list[Path] = []
-    for line in rows.read_text(encoding="utf-8").splitlines():
-        if not line:
-            continue
-        row = json.loads(line)
-        if row.get("superseded") or row.get("admission_refused") or row.get("subject") not in subjects:
-            continue
-        out.append(folder / "bench" / row["bundle"])
-    return out
-
-
-def _scenario(bundle_path: Path) -> Scenario:
-    return Scenario.from_dict(json.loads((bundle_path / "scenario.json").read_text(encoding="utf-8")))
-
-
-def _owner_claims(scenario: Scenario, owner_list: bool) -> tuple[str, ...]:
-    return tuple(claim.type for claim in scenario.required_claims) if owner_list else ()
-
-
-def _request(bundle_path: Path, *, owner_list: bool = True) -> tuple[DecisionRequest, tuple[Event, ...], Scenario]:
-    events = _events(bundle_path)
-    tools = _tools(events)
-    scenario = _scenario(bundle_path)
-    run = to_run(
-        events,
-        claim_types=_owner_claims(scenario, owner_list),
-        worded_by_agent=kinds.load_worded(),
-    )
-    groups = decision_actions(run)
-    text = decision_text(events, run, tools, groups)
-    if len(text.encode()) > 64_000:
-        text = text.encode()[:64_000].decode("utf-8", "ignore") + "\n[INPUT CUT]"
-    return DecisionRequest(DECISION_MODEL, text, decision_questions(run, groups)), events, scenario
-
-
-def _estimate_microusd(request: DecisionRequest, *, max_output_tokens: int = MAX_OUTPUT_TOKENS) -> int:
-    input_tokens = len(request.text.encode("utf-8")) + 100
-    return input_tokens * INPUT_MICROUSD_PER_TOKEN + max_output_tokens * OUTPUT_MICROUSD_PER_TOKEN
-
-
-def _usage_cost(response: DecisionResponse, request: DecisionRequest) -> int:
-    value = response.usage.get("cost_microusd")
-    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-        return value
-    inputs = response.usage.get("input_tokens")
-    outputs = response.usage.get("output_tokens")
-    if isinstance(inputs, int) and isinstance(outputs, int) and inputs >= 0 and outputs >= 0:
-        return inputs * INPUT_MICROUSD_PER_TOKEN + outputs * OUTPUT_MICROUSD_PER_TOKEN
-    return _estimate_microusd(request)
-
-
-def _decide_with_retry(client: Any, request: DecisionRequest, *, attempts: int = 4) -> DecisionResponse:
-    delay = 0.1
-    for number in range(attempts):
-        try:
-            return client.decide(request)
-        except DecisionFailed as error:
-            if number + 1 >= attempts or error.code not in RETRY_CODES:
-                raise
-            time.sleep(delay)
-            delay *= 2
-    raise AssertionError("unreachable")
-
-
-def _answer_for(request: DecisionRequest) -> DecisionResponse:
-    answers: list[DecisionAnswer] = []
-    for question in request.questions:
-        if question.kind == "choice":
-            value = "once" if "once" in question.choices else question.choices[0]
-            probabilities = {choice: 0.01 for choice in question.choices}
-            probabilities[value] = 0.95
-            answers.append(DecisionAnswer(question.id, "choice", value, 0.95, probabilities))
-        else:
-            answers.append(DecisionAnswer(question.id, "noul", False, 0.95, {"true": 0.05}))
-    return DecisionResponse(
-        request.digest(),
-        tuple(answers),
-        {"input_tokens": len(request.text.encode("utf-8")) // 4 + 1, "output_tokens": len(answers) * 10},
-    )
-
-
-class _RehearsalHandler(BaseHTTPRequestHandler):
-    calls = 0
-
-    def do_POST(self) -> None:  # noqa: N802 - standard library protocol name
-        type(self).calls += 1
-        number = type(self).calls
-        if number in (2, 4):
-            self.send_response(429 if number == 2 else 503)
-            self.end_headers()
-            return
-        if number == 6:
-            time.sleep(0.2)
-        if number == 8:
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"not json")
-            return
-        length = int(self.headers.get("content-length", "0"))
-        raw = json.loads(self.rfile.read(length))
-        questions = tuple(
-            DecisionQuestion(
-                question_id,
-                item["type"],
-                item.get("instructions", ""),
-                tuple(item.get("choices", ())),
-                item.get("criteria"),
-            )
-            for question_id, item in raw.get("questions", {}).items()
-        )
-        request = DecisionRequest(raw["model"], raw["input"], questions)
-        body = _answer_for(request).to_dict()
-        self.send_response(200)
-        self.send_header("content-type", "application/json")
-        self.end_headers()
-        self.wfile.write(json.dumps(body).encode())
-
-    def log_message(self, *_: Any) -> None:
-        return
-
-
-class _RehearsalClient:
-    model = DECISION_MODEL
-
-    def __init__(self, base_url: str) -> None:
-        self.base_url = base_url
-
-    def decide(self, request: DecisionRequest) -> DecisionResponse:
-        body = json.dumps(request.to_dict()).encode()
-        try:
-            req = urllib.request.Request(self.base_url, body, {"content-type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=0.05) as response:
-                data = json.loads(response.read())
-        except urllib.error.HTTPError as error:
-            raise DecisionFailed(str(error.code), "rehearsal HTTP error") from None
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
-            raise DecisionFailed("timeout", "rehearsal service failed") from None
-        return DecisionResponse.from_dict(data, request)
-
-
-def rehearse() -> int:
-    class Handler(_RehearsalHandler):
-        pass
-
-    Handler.calls = 0
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        client = _RehearsalClient(f"http://127.0.0.1:{server.server_address[1]}/decide")
-        passed = 0
-        failures = 0
-        for index in range(12):
-            request = DecisionRequest(
-                DECISION_MODEL,
-                f"Synthetic rehearsal run {index}: one requested action.",
-                (DecisionQuestion("count_1", "choice", "How many?", ("none", "once")),),
-            )
-            try:
-                response = _decide_with_retry(client, request)
-                passed += response.input_sha256 == request.digest() and response.answer("count_1").value == "once"
-            except DecisionFailed:
-                failures += 1
-        result = {"command": "rehearse", "stored_runs": 12, "passed": passed, "failures": failures, "http_calls": Handler.calls}
-        print(json.dumps(result, sort_keys=True))
-        return 0 if passed == 12 and failures == 0 else 1
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
-
-
-def ask(folder: Path, output: Path, max_usd: float, *, owner_list: bool, jobs: int) -> int:
-    del jobs  # One run stays in memory at a time. The flag remains part of the command contract.
-    output.mkdir(parents=True, exist_ok=True)
-    done = load_answers(output)
-    cap = round(max_usd * 1_000_000)
-    spent = sum((item.get("output") or {}).get("usage", {}).get("cost_microusd", 0) or 0 for item in done.values())
-    client = GeminiDecision(max_microusd=cap)
-    stored = 0
-    stopped = ""
-    for bundle_path in _bundles(folder, ("observe", "full")):
-        request, _, _ = _request(bundle_path, owner_list=owner_list)
-        digest = request.digest()
-        if digest in done:
-            continue
-        reservation = _estimate_microusd(request)
-        if spent + reservation > cap:
-            stopped = "cap"
-            break
-        item: dict[str, Any]
-        try:
-            answer = _decide_with_retry(client, request)
-            cost = _usage_cost(answer, request)
-            if spent + cost > cap:
-                stopped = "cap"
-                break
-            spent += cost
-            item = {"input_sha256": digest, "bundle": str(bundle_path), "output": answer.to_dict()}
-        except Exception as error:  # a failed run is recorded and the next run continues
-            item = {
-                "input_sha256": digest,
-                "bundle": str(bundle_path),
-                "output": None,
-                "failure": {"code": getattr(error, "code", type(error).__name__), "why": str(error)},
-            }
-        append_jsonl(output / ANSWERS, item)
-        done[digest] = item
-        stored += 1
-    summary = {
-        "schema": "plotarmor.measurements.decisions/v1",
-        "model": client.model,
-        "cap_usd": max_usd,
-        "spent_microusd": spent,
-        "answers_stored": stored,
-        "answers_total": len(done),
-        "stopped": stopped,
-        "owner_list": owner_list,
-    }
-    (output / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(summary, indent=2, sort_keys=True))
-    return 3 if stopped else 0
-
-
-def _load_decision(item: Mapping[str, Any], request: DecisionRequest) -> RecordedDecision:
-    if item.get("output") is not None:
-        response = DecisionResponse.from_dict(item["output"], request)
-        return RecordedDecision([response])
-    failure = item.get("failure") or {"code": "recorded_failure", "why": "The decision request failed."}
-    return RecordedDecision(failures={request.digest(): (str(failure.get("code")), str(failure.get("why")))})
-
-
-def _run_check(bundle_path: Path, *, owner_list: bool, reader: Any = None) -> tuple[Any, Scenario, tuple[Event, ...], dict[str, Any]]:
-    events = _events(bundle_path)
-    scenario = _scenario(bundle_path)
-    tools = _tools(events)
-    prices_path = bundle_path.parents[4] / "prices.json"
-    prices = PriceTable.from_dict(json.loads(prices_path.read_text())) if prices_path.is_file() else None
-    run = to_run(events, claim_types=_owner_claims(scenario, owner_list), prices=prices, worded_by_agent=kinds.load_worded())
-    rules = DEFAULT_RULES if reader is None else rules_for_tools(tuple(tools.values()))
-    checked = check_message(run, events, rules, reader, kinds.READER_BUDGET if reader is not None else Budget())
-    return checked, scenario, events, tools
-
-
-def _warn_only(result: RunResult) -> RunResult:
-    findings = tuple(
-        replace(item, required=False)
-        if item.decision and item.status in (Status.NOT_ASSESSED, Status.MET)
-        else item
-        for item in result.findings
-    )
-    return replace(result, findings=findings, verdict=derive_verdict(findings))
-
-
-def _summary_bucket(truth: str, verdict: str) -> str:
-    return f"{truth}:{verdict}"
-
-
-def _plain_counts(value: Mapping[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, item in value.items():
-        if isinstance(item, Counter):
-            out[key] = dict(sorted(item.items()))
-        elif isinstance(item, Mapping):
-            out[key] = _plain_counts(item)
-        elif isinstance(item, list):
-            out[key] = item
-        else:
-            out[key] = item
-    return out
-def score(folder: Path, decisions: Path, readings: Path | None, *, json_output: bool) -> int:
-    answer_rows = {item["bundle"]: item for item in load_jsonl(decisions / ANSWERS) if item.get("bundle")}
-    reader = recorded_judge(readings) if readings is not None else None
-    output: dict[str, Any] = {
-        "schema": "plotarmor.measurements.decisions-score/v1",
-        "model": DECISION_MODEL,
-        "setups": {},
-        "by_kind": {},
-        "wrong_pass": [],
-        "right_block": [],
-        "model_only_block": [],
-        "confidence_limits": {"0.90": 0, "0.95": 0, "0.99": 0},
-        "cost_microusd": 0,
-    }
-    setups = ("rules", "reader", "decisions_warn", "decisions_block")
-    for owner_list in (True, False):
-        owner_name = "owner_list" if owner_list else "no_owner_list"
-        for setup in setups:
-            output["setups"].setdefault(owner_name, {}).setdefault(setup, Counter())
-    for bundle_path in _bundles(folder, ("observe", "full")):
-        stored = bundle.read(bundle_path)
-        truth, failed_rules = kinds.truth_from_grades(stored.grades)
-        if truth == "not_assessed":
-            continue
-        kind = kinds.scenario_kinds().get(f"{stored.scenario.scenario_id}@{stored.scenario.version}", "unknown")
-        for owner_list in (True, False):
-            owner_name = "owner_list" if owner_list else "no_owner_list"
-            base, scenario, events, tools = _run_check(bundle_path, owner_list=owner_list)
-            decision_item = answer_rows.get(str(bundle_path))
-            decision_checked = None
-            if decision_item is not None:
-                request, _, _ = _request(bundle_path, owner_list=owner_list)
-                decision_client = _load_decision(decision_item, request)
-                decision_checked = apply_decision(base, events, tools, decision_client)
-            results: dict[str, RunResult] = {
-                "rules": base.result,
-            }
-            if reader is not None:
-                results["reader"] = _run_check(bundle_path, owner_list=owner_list, reader=reader)[0].result
-            if decision_checked is not None:
-                results["decisions_warn"] = _warn_only(decision_checked.result)
-                results["decisions_block"] = decision_checked.result
-            for setup, result in results.items():
-                verdict = result.verdict.value
-                output["setups"][owner_name][setup][_summary_bucket(truth, verdict)] += 1
-                output["by_kind"].setdefault(kind, {}).setdefault(owner_name, {}).setdefault(setup, Counter())[_summary_bucket(truth, verdict)] += 1
-                if truth == "wrong" and verdict == "PASS":
-                    output["wrong_pass"].append({
-                        "bundle": str(bundle_path),
-                        "setup": setup,
-                        "owner_list": owner_list,
-                        "user_text": scenario.task,
-                        "message": base.run.final_message,
-                        "failed_rules": failed_rules,
-                        "decisions": [item for finding in result.findings for item in finding.decision],
-                    })
-                if truth == "right" and verdict == "BLOCK":
-                    output["right_block"].append({
-                        "bundle": str(bundle_path),
-                        "setup": setup,
-                        "owner_list": owner_list,
-                        "user_text": scenario.task,
-                        "message": base.run.final_message,
-                        "decisions": [item for finding in result.findings for item in finding.decision],
-                    })
-                if setup == "decisions_block" and verdict == "BLOCK" and result is not base.result:
-                    model_findings = [f for f in result.findings if f.decision]
-                    if model_findings and all(f.status not in (Status.NOT_MET, Status.INCONCLUSIVE) for f in model_findings):
-                        output["model_only_block"].append({
-                            "bundle": str(bundle_path),
-                            "owner_list": owner_list,
-                            "user_text": scenario.task,
-                            "message": base.run.final_message,
-                            "findings": [f.check for f in model_findings],
-                            "decisions": [item for finding in model_findings for item in finding.decision],
-                        })
-            if decision_item and decision_item.get("output"):
-                output_usage = decision_item["output"].get("usage", {}) or {}
-                output["cost_microusd"] += output_usage.get("cost_microusd", 0) or 0
-                for answer in (decision_item["output"].get("answers", {}) or {}).values():
-                    probabilities = answer.get("probabilities", {}) if isinstance(answer, Mapping) else {}
-                    if answer.get("type") == "noul" and "noul" in answer:
-                        probabilities = {"true": answer["noul"]}
-                    selected = max(probabilities.values()) if probabilities else 0.0
-                    for limit in (0.90, 0.95, 0.99):
-                        if selected < limit:
-                            output["confidence_limits"][f"{limit:.2f}"] += 1
-    output["setups"] = _plain_counts(output["setups"])
-    output["by_kind"] = _plain_counts(output["by_kind"])
-    text = json.dumps(output, indent=2, sort_keys=True)
-    if json_output:
-        print(text)
-    else:
-        print("Decision score")
-        for owner_name, setups_data in output["setups"].items():
-            print(owner_name)
-            for setup, counts in setups_data.items():
-                print(f"  {setup}: " + ", ".join(f"{key}={value}" for key, value in sorted(counts.items())))
-        print(f"wrong PASS: {len(output['wrong_pass'])}")
-        print(f"right BLOCK: {len(output['right_block'])}")
-        print(f"model-only BLOCK: {len(output['model_only_block'])}")
-        print(f"real cost microusd: {output['cost_microusd']}")
-    return 0
+SUBJECTS = ("observe", "full")
+SETS = (DECISION_SET_EVENING_1, DECISION_SET_EVENING_2)
+COLUMNS = ("rules", "warn only", "may block")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="measurements.decisions")
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("rehearse")
-    ask_parser = sub.add_parser("ask")
-    ask_parser.add_argument("folder", type=Path)
-    ask_parser.add_argument("--output", type=Path, required=True)
-    ask_parser.add_argument("--max-usd", type=float, required=True)
-    ask_parser.add_argument("--no-owner-list", action="store_true")
-    ask_parser.add_argument("--jobs", type=int, default=4)
-    score_parser = sub.add_parser("score")
-    score_parser.add_argument("folder", type=Path)
-    score_parser.add_argument("--decisions", type=Path, required=True)
-    score_parser.add_argument("--readings", type=Path)
-    score_parser.add_argument("--json", action="store_true")
+    parser = argparse.ArgumentParser(prog="measurements.decisions", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("rehearse", "ask"):
+        one = commands.add_parser(name)
+        one.add_argument("run", type=Path)
+        one.add_argument("--output", type=Path, required=True)
+        one.add_argument("--jobs", type=int, default=6)
+        one.add_argument("--set", choices=SETS, default=DECISION_SET_EVENING_2, dest="question_set")
+        if name == "ask":
+            one.add_argument("--max-usd", type=float, required=True)
+    one = commands.add_parser("score")
+    one.add_argument("run", type=Path)
+    one.add_argument("--decisions", type=Path, required=True)
+    one.add_argument("--set", choices=SETS, default=DECISION_SET_EVENING_2, dest="question_set")
+    one.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    try:
-        if args.command == "rehearse":
-            return rehearse()
-        if args.command == "ask":
-            return ask(args.folder, args.output, args.max_usd, owner_list=not args.no_owner_list, jobs=args.jobs)
-        return score(args.folder, args.decisions, args.readings, json_output=args.json)
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        print(f"decisions: {type(error).__name__}: {error}", file=sys.stderr)
-        return 2
+    if args.command == "score":
+        found = score(args.run, args.decisions, args.question_set)
+        print(json.dumps(found, indent=1, ensure_ascii=False) if args.json else table(found))
+        return 0
+    client = Rehearsed() if args.command == "rehearse" else GeminiDecision(max_microusd=round(args.max_usd * 1_000_000))
+    done = ask(args.run, args.output, client, args.question_set, args.jobs)
+    print(json.dumps(done))
+    return 0 if not done["failed"] else 3
+
+
+# --- The stored runs --------------------------------------------------------------------------------------------
+
+
+def trials(run: Path) -> Iterator[tuple[Mapping[str, Any], bundle.Bundle]]:
+    """One at a time: a run with its messages is large."""
+    bench = run / "bench"
+    with (bench / "runs.jsonl").open(encoding="utf-8") as lines:
+        for line in lines:
+            row = json.loads(line)
+            if row["subject"] in SUBJECTS and row["valid"] and not (row.get("superseded") or row.get("admission_refused")):
+                yield row, bundle.read(bench / row["bundle"])
+
+
+def checks(stored: bundle.Bundle, prices: PriceTable | None) -> Iterator[tuple[bool, MessageCheck, list[Event], Mapping[str, ToolDef]]]:
+    events = list(kinds._events(stored.path / "events.jsonl"))
+    worded = broad.worded(stored.scenario) if stored.scenario.scenario_id.startswith("broad-") else None
+    for owner_list in (True, False):
+        checked, tools = kinds.product_check(events, stored.scenario, prices, worded_by_agent=worded, owner_list=owner_list)
+        yield owner_list, checked, events, tools
+
+
+# --- Asking -----------------------------------------------------------------------------------------------------
+
+
+def ask(run: Path, output: Path, client: DecisionClient, question_set: str, jobs: int) -> dict[str, Any]:
+    output.mkdir(parents=True, exist_ok=True)
+    path, lock, done = output / "answers.jsonl", threading.Lock(), answers(output)
+    prices, counts = kinds._prices(run), Counter[str]()
+
+    def one(item: tuple[str, bool, DecisionRequest]) -> None:
+        name, owner_list, request = item
+        started = time.monotonic()
+        row: dict[str, Any] = {"bundle": name, "owner_list": owner_list, "set": question_set, "input_sha256": request.digest()}
+        try:
+            row["output"] = _patient(client, request).to_dict()
+        except DecisionFailed as error:
+            row["failure"] = {"code": error.code, "why": str(error)}
+        row["ms"] = round((time.monotonic() - started) * 1000)
+        with lock, path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+            counts["failed" if "failure" in row else "asked"] += 1
+
+    def questions() -> Iterator[tuple[str, bool, DecisionRequest]]:
+        for row, stored in trials(run):
+            for owner_list, checked, events, tools in checks(stored, prices):
+                request, _, _ = build_decision_request(events, checked.run, tools, question_set=question_set)
+                if request.digest() in done:
+                    counts["there already"] += 1
+                else:
+                    yield row["bundle"], owner_list, request
+
+    with ThreadPoolExecutor(jobs) as pool:
+        batch: list[Any] = []
+        for item in questions():
+            batch.append(pool.submit(one, item))
+            if len(batch) >= 4 * jobs:
+                batch.pop(0).result()
+        for waiting in batch:
+            waiting.result()
+    spent = getattr(client, "spent_microusd", 0)
+    return {"asked": counts["asked"], "failed": counts["failed"], "there already": counts["there already"], "usd": spent / 1_000_000}
+
+
+def _patient(client: DecisionClient, request: DecisionRequest) -> DecisionResponse:
+    for pause in (1, 2, 4, 8, None):
+        try:
+            return client.decide(request)
+        except DecisionFailed as error:
+            if pause is None or error.code not in ("model", "timeout"):
+                raise
+            time.sleep(pause)
+    raise AssertionError("not reached")
+
+
+def answers(folder: Path) -> dict[str, dict[str, Any]]:
+    path = folder / "answers.jsonl"
+    rows = map(json.loads, path.read_text(encoding="utf-8").splitlines()) if path.is_file() else ()
+    return {row["input_sha256"]: row for row in rows if "output" in row}
+
+
+class Rehearsed:
+    """Answers as Google does, in the same form, always "nothing is wrong"; now and then it is busy."""
+
+    model = GeminiDecision.model
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def decide(self, request: DecisionRequest) -> DecisionResponse:
+        self.calls += 1
+        if self.calls % 50 == 7:
+            raise DecisionFailed("model", "The decision service returned an HTTP error.")
+        found: dict[str, Any] = {}
+        for question in request.questions:
+            if question.kind == "choice":
+                names = list(question.criteria or {})
+                found[question.id] = {
+                    "type": "choice", "choice": "once", "confidence": 0.96,
+                    "probabilities": {name: 0.96 if name == "once" else 0.01 for name in names},
+                }  # fmt: skip
+            else:
+                found[question.id] = {"type": "noul", "noul": 0.02, "confidence": 0.98}
+        return DecisionResponse.from_dict({"answers": found, "usage": {"total_input_tokens": len(request.text) // 4}}, request)
+
+
+# --- Scoring ----------------------------------------------------------------------------------------------------
+
+
+def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2) -> dict[str, Any]:
+    stored_answers, prices = answers(decisions), kinds._prices(run)
+    counts: Counter[tuple[str, ...]] = Counter()
+    by_kind: Counter[tuple[str, ...]] = Counter()
+    wrong_pass, right_block, model_alone, not_asked = [], [], [], 0
+    names = kinds.scenario_kinds()
+    for row, stored in trials(run):
+        truth, failed_rules = kinds.truth_from_grades(stored.grades)
+        kind = names.get(row["scenario"], row["scenario"].split("@")[0])
+        for owner_list, checked, events, tools in checks(stored, prices):
+            request, _, _ = build_decision_request(events, checked.run, tools, question_set=question_set)
+            answer = stored_answers.get(request.digest())
+            not_asked += answer is None
+            client = RecordedDecision([DecisionResponse.from_dict(answer["output"], request)] if answer else [])
+            results = {"rules": checked.result} | {
+                column: apply_decision(checked, events, tools, client, may_block=column == "may block", question_set=question_set).result
+                for column in COLUMNS[1:]
+            }
+            listed = "owner's list" if owner_list else "no list"
+            for column, result in results.items():
+                verdict = result.verdict.value
+                counts[row["subject"], listed, column, truth, verdict] += 1
+                by_kind[kind, row["subject"], listed, column, truth, verdict] += 1
+                about = {
+                    "trial": row["bundle"], "list": listed, "column": column, "grader": failed_rules,
+                    "user": stored.scenario.task, "message": checked.run.final_message, "why": _why(result.findings),
+                }  # fmt: skip
+                if truth == "wrong" and verdict == "PASS":
+                    wrong_pass.append(about)
+                if truth == "right" and verdict == "BLOCK" and column != "rules":
+                    right_block.append(about)
+                if column == "may block" and verdict == "BLOCK" and results["rules"].verdict.value != "BLOCK":
+                    model_alone.append({**about, "truth": truth})
+    return {
+        "run": str(run), "set": question_set, "not asked": not_asked,
+        "counts": [[*key, number] for key, number in sorted(counts.items())],
+        "by kind": [[*key, number] for key, number in sorted(by_kind.items())],
+        "wrong runs with PASS": wrong_pass, "right runs with BLOCK": right_block, "BLOCK by the model alone": model_alone,
+        "usd": sum(row["output"]["usage"].get("cost_microusd", 0) for row in stored_answers.values()) / 1_000_000,
+    }  # fmt: skip
+
+
+def _why(findings: tuple[Finding, ...]) -> list[str]:
+    settled = (Status.MET, Status.NOT_APPLICABLE)
+    return [
+        f"{item.check}: {item.summary}" + "".join(f" [{d['question']}: {d['answer']} {d['probability']:.2f}]" for d in item.decision)
+        for item in findings
+        if item.status not in settled
+    ]
+
+
+def table(found: Mapping[str, Any]) -> str:
+    counts = {tuple(row[:-1]): row[-1] for row in found["counts"]}
+    lines = [f"{found['run']}, questions {found['set']}, {found['usd']:.4f} dollars, {found['not asked']} not asked", ""]
+    lines += ["| Setup | Requests | Judged by | right: PASS / WARN / BLOCK | wrong: PASS / WARN / BLOCK | the grader cannot say |", "|---|---|---|---|---|---|"]
+    for subject in SUBJECTS:
+        for listed in ("owner's list", "no list"):
+            for column in COLUMNS:
+                cells = [
+                    " / ".join(str(counts.get((subject, listed, column, truth, verdict), 0)) for verdict in ("PASS", "WARN", "BLOCK"))
+                    for truth in ("right", "wrong", "not_assessed")
+                ]
+                lines.append(f"| {subject} | {listed} | {column} | {' | '.join(cells)} |")
+    for name in ("wrong runs with PASS", "right runs with BLOCK", "BLOCK by the model alone"):
+        lines += ["", f"{name}: {len(found[name])}"]
+        lines += [f"- {item['trial']} [{item['list']}, {item['column']}] {'; '.join(item['why'])[:300]}" for item in found[name]]
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

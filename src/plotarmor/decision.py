@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
@@ -160,6 +161,7 @@ class GeminiDecision:
     max_input_bytes: int = 128_000
     max_microusd: int = 50_000
     _spent_microusd: int = field(default=0, init=False, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     @property
     def spent_microusd(self) -> int:
@@ -184,10 +186,10 @@ class GeminiDecision:
         if len(body) > self.max_input_bytes:
             raise DecisionFailed("budget", "The decision input is over its byte budget.")
         estimated = _input_cost(len(body))
-        if self._spent_microusd + estimated > self.max_microusd:
-            raise DecisionFailed("budget", "The decision client budget is exhausted.")
-        reserved_before = self._spent_microusd
-        self._spent_microusd += estimated
+        with self._lock:  # a request that fails stays charged at what it could have cost
+            if self._spent_microusd + estimated > self.max_microusd:
+                raise DecisionFailed("budget", "The decision client budget is exhausted.")
+            self._spent_microusd += estimated
         request_data = urllib.request.Request(
             self.url,
             body,
@@ -211,10 +213,9 @@ class GeminiDecision:
         except (ContractError, ValueError, TypeError, KeyError) as error:
             raise DecisionFailed("answer", f"The decision answer is invalid: {type(error).__name__}.") from None
         cost = _input_cost(_usage_tokens(answer.usage, len(body)))
-        if reserved_before + cost > self.max_microusd:
-            raise DecisionFailed("budget", "The decision answer exceeds its budget.", answer.usage)
-        self._spent_microusd = reserved_before + cost
-        return answer
+        with self._lock:
+            self._spent_microusd += cost - estimated
+        return replace(answer, usage={**answer.usage, "cost_microusd": cost})
 
 
 class RecordedDecision:
@@ -286,8 +287,11 @@ def _input_cost(tokens: int) -> int:
 
 
 def _usage_tokens(usage: Mapping[str, Any], fallback: int) -> int:
-    value = usage.get("input_tokens")
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else fallback
+    for name in ("total_input_tokens", "input_tokens"):  # Google says the first
+        value = usage.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return fallback
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

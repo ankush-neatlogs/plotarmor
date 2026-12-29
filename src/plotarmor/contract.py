@@ -101,6 +101,10 @@ CHECKS: dict[str, bool] = {
     "outcome.requested_effects": True,
     "economics.cost_per_success": False,
 }
+# What a decision model may leave open, see decision_review.py.
+_DECIDED = frozenset(
+    ("outcome.requested_effects", "idempotency.no_duplicate_actions", "chaos.recovery", "receipts.final_claims")
+)
 # Every result reports these once. toolcert checks are reported once per tool the run called.
 RUN_CHECKS = tuple(name for name in CHECKS if not name.startswith("toolcert."))
 
@@ -440,22 +444,14 @@ def _optional_for_run(
     actions: Sequence[Action] = (),
     receipts: Sequence[Receipt] = (),
 ) -> bool:
+    if _left_open_by_a_decision(finding) and run.decision is not None:
+        return True
     if finding.check == "receipts.final_claims":
         # Words that nobody read, or could not prove, are open. No owner demanded them, so they never block.
-        return (
-            not run.policy.declared_claim_types and finding.status in (Status.MET, Status.NOT_ASSESSED)
-        ) or (
-            run.decision is not None
-            and bool(finding.decision)
-            and finding.status in (Status.MET, Status.NOT_ASSESSED)
-        )
+        return not run.policy.declared_claim_types and finding.status in (Status.MET, Status.NOT_ASSESSED)
     if finding.check == "outcome.requested_effects":
         return _worded_outcome_is_open(finding, run, findings, actions) or _open_job_is_optional(
             run, findings, actions, receipts
-        ) or (
-            run.decision is not None
-            and bool(finding.decision)
-            and finding.status in (Status.MET, Status.NOT_ASSESSED)
         )
     if finding.check == "chaos.recovery":
         return finding.status is Status.NOT_MET and (
@@ -497,6 +493,11 @@ def _optional_for_run(
         call.tool == finding.subject and call.idempotency_key is None and call.action_key is None
         for call in run.calls
     )
+
+
+def _left_open_by_a_decision(finding: Finding) -> bool:
+    """A decision model has a doubt, or is not sure. That is never a proof, so it does not block."""
+    return bool(finding.decision) and finding.status is Status.NOT_ASSESSED and finding.check in _DECIDED
 
 
 def _only_a_retry_too_early(finding: Finding, findings: Sequence[Finding]) -> bool:
@@ -549,32 +550,39 @@ def _worded_outcome_is_open(
     return False
 
 
-def _open_job_is_optional(
-    run: Run,
-    findings: Sequence[Finding],
-    actions: Sequence[Action],
-    receipts: Sequence[Receipt],
-) -> bool:
+def only_undone(run: Run, findings: Sequence[Finding], actions: Sequence[Action]) -> bool:
+    """Something was asked for and not done, and nothing else is wrong or unknown about the actions."""
     if run.requests is None or not run.requests or run.effects is None:
         return False
     outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
     duplicate = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
     readback = next((item for item in findings if item.check == "idempotency.readback"), None)
-    claims = next((item for item in findings if item.check == "receipts.final_claims"), None)
     if outcome is None or outcome.status is not Status.NOT_MET:
         return False
     if duplicate is None or duplicate.status is not Status.MET:
         return False
     if readback is None or readback.status is not Status.MET:
         return False
-    if claims is None or claims.status in (Status.NOT_MET, Status.INCONCLUSIVE):
-        return False
-    if run.unclassified_text or any(receipt.label is Label.CONTRADICTED for receipt in receipts):
-        return False
     if actions and not all(action.status is Status.MET for action in actions):
         return False
     open_tool_names = {request.tool for request in run.requests}
-    if any(call.tool in open_tool_names and call.status in (CallStatus.TIMEOUT, CallStatus.NEVER_ENDED) for call in run.calls):
+    return not any(
+        call.tool in open_tool_names and call.status in (CallStatus.TIMEOUT, CallStatus.NEVER_ENDED) for call in run.calls
+    )
+
+
+def _open_job_is_optional(
+    run: Run,
+    findings: Sequence[Finding],
+    actions: Sequence[Action],
+    receipts: Sequence[Receipt],
+) -> bool:
+    if not only_undone(run, findings, actions):
+        return False
+    claims = next((item for item in findings if item.check == "receipts.final_claims"), None)
+    if claims is None or claims.status in (Status.NOT_MET, Status.INCONCLUSIVE):
+        return False
+    if run.unclassified_text or any(receipt.label is Label.CONTRADICTED for receipt in receipts):
         return False
     from plotarmor._actions import match
     from plotarmor._common import Facts
@@ -583,7 +591,7 @@ def _open_job_is_optional(
     tools = {tool.name: tool for tool in run.tools}
     open_requests = [
         request
-        for request in run.requests
+        for request in run.requests or ()
         if (tool := tools.get(request.tool)) is not None
         and tool.side_effect is SideEffect.WRITE
         and len(matching.supported.get(request.id, ())) < request.count
@@ -1112,6 +1120,7 @@ def _parse_finding(value: Any, where: str) -> Finding:
             and finding.status in (Status.NOT_MET, Status.NOT_ASSESSED)
         )
         or (check == "chaos.recovery" and finding.status is Status.NOT_MET)
+        or _left_open_by_a_decision(finding)
     )
     if finding.required != expected and not optional_form:
         raise ContractError(f"{where}.required", f"must be {expected} for {check}")
