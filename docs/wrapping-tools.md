@@ -145,7 +145,7 @@ If the work was started again, the Shield may answer a call with the write of an
 |---|---|
 | A tool that you did not wrap, and HTTP, SQL or shell calls that the agent's code makes directly | Put them in a function and wrap it. PlotArmor cannot see that they are missing |
 | Tools that the model provider runs, such as hosted web search, code execution or remote MCP servers | Nothing in your process can see them. Do not use them for writes |
-| An agent in another program, such as a CLI agent | Wrap the tools on the side that runs them |
+| An agent in another program, such as a CLI agent | Wrap the tools on the side that runs them. If it reaches them through an MCP server over stdio, [put PlotArmor in between](mcp.md) |
 
 | Covered only in part | What happens |
 |---|---|
