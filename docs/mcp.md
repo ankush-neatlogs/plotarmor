@@ -1,6 +1,6 @@
 # PlotArmor in front of an MCP server (IDEM-012)
 
-Most agents reach their tools through MCP. This proxy stands between any MCP client and any MCP server that speak over stdio. Neither is changed: the client starts the proxy in place of the server, and the proxy starts the server. Every message goes through byte for byte. Only `tools/call` takes the way of every tool: it is recorded, and a repeated write is answered or refused by the [Shield](shield.md).
+Most agents reach their tools through MCP. This proxy stands between any MCP client and any MCP server that speak over stdio. Neither is changed: the client starts the proxy in place of the server, and the proxy starts the server. Every other message goes through byte for byte, with the two exceptions [below](#what-is-not-covered). Only `tools/call` takes the way of every tool: it is recorded, and a repeated write is answered or refused by the [Shield](shield.md).
 
 Owner: the adapters lane.
 
@@ -122,6 +122,7 @@ Without `read_back`, a repeat after a lost answer is refused, and a person settl
 - **Servers over HTTP.** Both sides are stdio.
 - **Two equal writes that one task really wants.** The second is answered with the first. The proxy does not know what was asked for.
 - **Batches with a tool call** (only in revision 2025-03-26), a call without an id, and a message that is not clear JSON. They are answered with an error or dropped, and never sent on: a server could find a write in them that PlotArmor did not see.
+- **Two messages that do not arrive as they were sent.** A cancellation of a call that PlotArmor has not sent to the server yet is held back: the server does not know that call, and will not get it. And if a server puts an answer to PlotArmor into one batch with other messages (only in revision 2025-03-26), the others are written again as JSON without that answer, so spaces and escapes can differ.
 - **Tasks**, where the server answers a call with a handle and works on. The call counts as unknown, and what becomes of the task is not recorded.
 - **What a server does besides `tools/call`**, such as on `resources/read`.
 
