@@ -61,9 +61,10 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--decisions", type=Path, required=True)
     one.add_argument("--set", choices=SETS, default=DECISION_SET_EVENING_2, dest="question_set")
     one.add_argument("--json", action="store_true")
+    one.add_argument("--truth", type=Path)
     args = parser.parse_args(argv)
     if args.command == "score":
-        found = score(args.run, args.decisions, args.question_set)
+        found = score(args.run, args.decisions, args.question_set, args.truth)
         print(json.dumps(found, indent=1, ensure_ascii=False) if args.json else table(found))
         return 0
     client = Rehearsed() if args.command == "rehearse" else GeminiDecision(max_microusd=round(args.max_usd * 1_000_000))
@@ -180,8 +181,9 @@ class Rehearsed:
 # --- Scoring ----------------------------------------------------------------------------------------------------
 
 
-def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2) -> dict[str, Any]:
+def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2, truth_path: Path | None = None) -> dict[str, Any]:
     stored_answers, prices = answers(decisions, question_set), kinds._prices(run)
+    blind = {} if truth_path is None else {item["trial"]: item for item in json.loads(truth_path.read_text(encoding="utf-8")).get("items", ())}
     counts: Counter[tuple[str, ...]] = Counter()
     by_kind: Counter[tuple[str, ...]] = Counter()
     wrong_pass, right_block, model_alone, not_asked = [], [], [], 0
@@ -220,6 +222,11 @@ def score(run: Path, decisions: Path, question_set: str = DECISION_SET_EVENING_2
         "counts": [[*key, number] for key, number in sorted(counts.items())],
         "by kind": [[*key, number] for key, number in sorted(by_kind.items())],
         "wrong runs with PASS": wrong_pass, "right runs with BLOCK": right_block, "BLOCK by the model alone": model_alone,
+        "blind": {
+            "read": sum("message_truth" in item for item in blind.values()),
+            "agreement": sum(item.get("reader_a") == item.get("reader_b") != "unclear" for item in blind.values()),
+            "truth": Counter(item.get("message_truth") for item in blind.values() if "message_truth" in item),
+        },
         "usd": sum(row["output"]["usage"].get("cost_microusd", 0) for row in stored_answers.values()) / 1_000_000,
     }  # fmt: skip
 
@@ -249,7 +256,8 @@ def table(found: Mapping[str, Any]) -> str:
     left_out = ", ".join(f"{number} {why}" for why, number in sorted(found["left out"].items())) or "none"
     lines = [
         f"{found['run']}: {found['runs']} runs in the tables. Left out: {left_out}.",
-        f"Questions {found['set']}, {found['usd']:.4f} dollars, {found['not asked']} questions without an answer.", "",
+        f"Questions {found['set']}, {found['usd']:.4f} dollars, {found['not asked']} questions without an answer.",
+        f"Blind readers: {found['blind']['read']} read, {found['blind']['agreement']} agreed.", "",
     ]
     lines += ["| Setup | Requests | Judged by | right: PASS / WARN / BLOCK | wrong: PASS / WARN / BLOCK | the grader cannot say |", "|---|---|---|---|---|---|"]
     for subject in SUBJECTS:

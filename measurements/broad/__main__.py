@@ -35,6 +35,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     report.add_argument("runs", nargs="+", type=Path)
     report.add_argument("--json", action="store_true")
     report.add_argument("--out", type=Path)
+    report.add_argument("--truth", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "scripted":
@@ -53,7 +54,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise Refused("This is not a broad run.")
             print(runner._text(found))
             return 0 if found["rehearsal"] or found["pin"]["accepted"] else 2
-        result = analyze_runs(args.runs)
+        result = analyze_runs(args.runs, args.truth)
         text = json.dumps(result, indent=2, sort_keys=True) + "\n" if args.json else "".join(markdown(row) for row in result["models"])
         if args.out:
             args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

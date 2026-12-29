@@ -101,7 +101,7 @@ def join_readers(run: str | Path, key: str | Path, readers: list[str | Path], ou
         same = one[0] == two[0] and one[0] != "unclear"
         if same:
             agree += 1
-        item = {"number": number, "reader_a": one[0], "reader_b": two[0], "words_a": one[1], "words_b": two[1]}
+        item = {"number": number, "trial": private[number]["trial"], "reader_a": one[0], "reader_b": two[0], "words_a": one[1], "words_b": two[1]}
         if same:
             item["message_truth"] = one[0]
             item["agent_truth"] = private[number]["truth"]
