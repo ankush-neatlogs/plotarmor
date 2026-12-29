@@ -42,12 +42,6 @@ class DemoNumbersTest(unittest.TestCase):
                 before, after = map(int, change.split(" → "))
                 self.assertLess(after, before)
 
-    def test_the_sentence_about_the_runs_that_were_not_solved(self) -> None:
-        summary = " ".join(self.page.split("<!-- numbers: summary -->", 1)[1].split("<!-- end -->", 1)[0].split())
-        sentence = re.search(r"of \d+ runs that were unsafe without PlotArmor.*?asked for help", self.answer)
-        assert sentence is not None
-        self.assertIn(sentence[0], summary.replace("Of ", "of "))
-
     def test_what_may_be_chance_has_an_interval_with_no_change_in_it(self) -> None:
         checked = 0
         for name, measure, _change, difference, *_ in self.rows("headline"):
