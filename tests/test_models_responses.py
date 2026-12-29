@@ -267,7 +267,7 @@ class ResponsesTest(unittest.TestCase):
     def test_errors_in_the_stream(self) -> None:
         begun = events(message("Hello"))[:-1]
         cases: list[tuple[dict[str, Any], str, str, int]] = [
-            ({"type": "error", "code": "server_error", "message": f"broke {KEY}"}, "provider_failed", r"\(server_error\) broke \[key\]", 2),
+            ({"type": "error", "code": "server_error", "message": f"broke {KEY}"}, "provider_failed", r"\(server_error\) broke \[redacted\]", 2),
             ({"type": "error", "error": {"code": None, "message": "nested"}}, "provider_failed", "nested", 2),
             ({"error": {"message": "bare"}}, "provider_failed", "bare", 2),
             ({"type": "response.failed", "response": {"error": {"code": "rate_limit_exceeded", "message": "slow"}}}, "rate_limit", "slow", 2),
