@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from measurements import plans
 from measurements.acid_bench.agents import HABITS
+from measurements.acid_bench.attempts import again, completed
 from measurements.acid_bench.grade import labels
+from measurements.checkout import PRODUCT
+from measurements.plans import Plan
 from plotarmor.stats import Comparison, Measurement, paired_difference
 
 CLASSES = {
@@ -20,7 +24,6 @@ CLASSES = {
     "C": "Added constraints",
     "": "All",
 }
-LIVE_COMMITS = {"deepseek-1214": "c85d023", "astra": "e7b7841"}
 Row = Mapping[str, Any]
 
 
@@ -82,7 +85,22 @@ def read_repeat(folder: Path, bench: Path) -> dict[str, Row]:
     return by_scenario
 
 
-def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> None:
+def _plan(folder: Path) -> Plan | None:
+    """The committed plan of a run with a model: all repeats of both sides have to name the PlotArmor of one."""
+    name = folder.name
+    if name.removesuffix("-try") in {f"scripted-{habit}" for habit in HABITS}:
+        return None
+    try:
+        commits = []
+        for file in folder.glob("*/r*/models.json"):
+            (model,) = json.loads(file.read_text(encoding="utf-8"))
+            commits.append(model["metadata"]["plotarmor"]["commit"])
+        return plans.find("acid_bench", name, commits)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise SystemExit(f"NOT COMPARED: {error}") from error
+
+
+def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str], plan: Plan | None) -> None:
     arm = folder.parent.name
     name = folder.parent.parent.name
     run_id = f"{name}-{arm}-{folder.name}"
@@ -91,11 +109,11 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> Non
     metadata = model["metadata"]["plotarmor"]
     if settings["name"] != run_id or metadata["guard"] is not (arm != "plain") or arm not in ("plain", "guard-v1"):
         raise ValueError("wrong trial or guard")
-    if name.removesuffix("-try") in {f"scripted-{habit}" for habit in HABITS}:
+    if plan is None:
         if model["name"] != "scripted" or metadata["sent_by_relay"]["model"] != "scripted":
             raise ValueError("wrong scripted model")
         return
-    if name not in LIVE_COMMITS or settings["scenarios"] is not None:
+    if settings["scenarios"] is not None:
         raise ValueError("no full live plan for this selection")
     spec = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))[name]
     provider = "openai" if spec["route"] == "responses" else "openrouter"
@@ -103,15 +121,17 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> Non
         model["name"] != spec["model"]
         or model["provider"] != provider
         or metadata["sent_by_relay"] != spec
-        or model["user_model"] != "scripted-user"
+        or model["user_model"] != plan.settings["customer"]
     ):
         raise ValueError("wrong live model or provider settings")
     if (
-        metadata["commit"] != LIVE_COMMITS[name]
-        or metadata["declarations"] != 1
-        or metadata["declarations_sha256"] != ("148e8cdecdf1bfc7da7a009fffe85abf23a66163d73bafa6372cc5a9ed5b23cd")
+        metadata["commit"] not in plan.commits
+        or metadata["declarations"] != plan.settings["declarations"]
+        or metadata["declarations_sha256"] != plan.settings["declarations_sha256"]
     ):
         raise ValueError("different runner or declarations")
+    if not plan.first and set(metadata["trees"]) != set(PRODUCT):
+        raise ValueError("the record does not name the Shield")
     for kind in ("official", "agent_only"):
         files = list((folder / f"graded-{kind}").glob("*/traces/*/*-result.json"))
         if len(files) != len(rows) or {p.parts[-4] for p in files} != rows.keys():
@@ -124,7 +144,8 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> Non
             if labels(grade) != rows[scenario][kind]:
                 raise ValueError("summary differs from recorded grade")
     for scenario, row in rows.items():
-        (path,) = (folder / "logs").glob(f"*/{scenario}/tool-calling-*.json")
+        (log,) = (folder / "logs").glob(f"*/{scenario}")
+        path = completed(log)
         (result,) = json.loads(path.read_text(encoding="utf-8"))
         calls = result["info"]["agent_usage_records"]
         if not calls or len(calls) != row["model_calls"]:
@@ -142,9 +163,9 @@ def _verify_repeat(folder: Path, rows: Mapping[str, Row], seen: set[str]) -> Non
                 raise ValueError("wrong requested or served model")
 
 
-def read(arm: Path, seen: set[str]) -> dict[tuple[str, int], Row]:
+def read(arm: Path, seen: set[str], plan: Plan | None) -> dict[tuple[str, int], Row]:
     folders = [p for p in arm.glob("r*") if p.is_dir()]
-    repeats = 3 if arm.parent.name in LIVE_COMMITS else 1
+    repeats = plan.settings["repeats"] if plan else 1
     if {p.name for p in folders} != {f"r{i + 1}" for i in range(repeats)}:
         raise SystemExit(f"NOT COMPARED: missing or invalid repeats in {arm}. Check the run folders.")
     found = {}
@@ -152,7 +173,7 @@ def read(arm: Path, seen: set[str]) -> dict[tuple[str, int], Row]:
     for folder in folders:
         rows = read_repeat(folder, arm.parents[2])
         try:
-            _verify_repeat(folder, rows, seen)
+            _verify_repeat(folder, rows, seen, plan)
         except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
             raise SystemExit(f"NOT COMPARED: {error}. Check the saved evidence in {folder}.") from error
         if scenarios is not None and scenarios != rows.keys():
@@ -165,13 +186,14 @@ def read(arm: Path, seen: set[str]) -> dict[tuple[str, int], Row]:
 
 def _one(folder: Path, name: str) -> str:
     seen: set[str] = set()
-    plain = read(folder / "plain", seen)
+    plan = _plan(folder)
+    plain = read(folder / "plain", seen, plan)
     lines = [f"## {name}", ""]
     guards = sorted(folder.glob("guard-*"))
     if not guards:
         raise SystemExit(f"NOT COMPARED: no guard runs for {name}. Check the run folders.")
     for arm in guards:
-        guard = read(arm, seen)
+        guard = read(arm, seen, plan)
         if plain.keys() != guard.keys():
             raise SystemExit(f"NOT COMPARED: unmatched runs in {name}. Check the selection and repeats.")
         pairs = sorted(plain)
@@ -185,9 +207,28 @@ def _one(folder: Path, name: str) -> str:
             lines.append(f"| {title} | {len(some)} | {' | '.join(cells)} |")
         lines += ["", *(_change(title, measure, pairs, plain, guard) for title, measure in list(MEASURES.items())[:5])]
         lines += ["", _what_guard_did([guard[key] for key in pairs]), "", _cost(pairs, plain, guard)]
+        if plan:
+            lines += _how_it_ran(folder, arm.name, plan)
         better, worse = _moved(pairs, plain, guard)
         lines += ["", f"No required-state mismatch flag only with PlotArmor: {better}. Only without: {worse}."]
     return "\n".join(lines)
+
+
+def _how_it_ran(folder: Path, guard: str, plan: Plan) -> list[str]:
+    """The report on the first run says only what was known then: it was published in these very words."""
+    lines = []
+    if not plan.first:
+        lines.append(f"Plan: {plan.title}. PlotArmor {plan.commits[0]} ran on both sides and in every repeat.")
+    if not plans.gets_seed(plan):
+        lines.append("The agent got no seed.")
+    counts = []
+    for title, arm in (("without PlotArmor", "plain"), ("with it", guard)):
+        counted = sum((again(repeat) for repeat in (folder / arm).glob("r*")), Counter[str]())
+        said = ", ".join(f"{count} because {why}" for why, count in sorted(counted.items()))
+        counts.append(f"{title} {said or 'none'}")
+    if not plan.first or any(not text.endswith("none") for text in counts):
+        lines.append(f"Conversations that were started again: {'; '.join(counts)}. Only the completed try counts.")
+    return ["", *lines] if lines else []
 
 
 def _change(title: str, measure: Callable[[Row], bool], pairs: Sequence[tuple[str, int]], *arms: Mapping[Any, Row]) -> str:

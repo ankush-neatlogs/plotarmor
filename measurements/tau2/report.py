@@ -14,11 +14,13 @@ import math
 import random
 import statistics
 from collections import Counter
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from measurements import plans
+from measurements.checkout import PRODUCT
 from measurements.tau2 import declarations, declarations_2, tasks
 from measurements.tau2.guard import sha256_of
 from plotarmor.stats import Comparison, Measurement, gate, paired_difference
@@ -26,6 +28,7 @@ from plotarmor.stats import Comparison, Measurement, gate, paired_difference
 MARGIN = 0.02  # docs/statistics.md: the loss in task success that the gate allows
 BROKEN = {"infrastructure_error", "unexpected_error"}  # of the provider or of the benchmark, not of the agent
 RECORD = "plotarmor.jsonl"
+STARTED = "plotarmor-run.json"  # which PlotArmor started a run, on both sides
 ASTRA = "gpt-6.3-astra"
 
 
@@ -36,18 +39,37 @@ class Plan:
     agent: str = "deepseek/deepseek-v4.1-flash-1214"
     customer: str = "deepseek/deepseek-v4.1-flash-1214"
     seed: int = 300
-    guard_commit: str = "aa530e7770e5a18323f50dd4aaecffd3a08dad5c"
+    guard_commit: str = ""
+    agent_args: Mapping[str, Any] = field(default_factory=lambda: {"temperature": 0.0})
+    customer_args: Mapping[str, Any] = field(default_factory=lambda: {"temperature": 0.0})
+    title: str | None = None  # of a plan whose runs recorded the PlotArmor of both sides
 
     @property
     def agent_llm(self) -> str:
         return ("openai/" if self.agent == ASTRA else "openrouter/") + self.agent
 
 
-# A saved folder cannot tell us whether the same trial is missing from both sides.
-DEEPSEEK_PLAN = Plan(tasks.CHOSEN, trials=4)
-# The Astra gate omits the unsupported model seed. The conversation seeds still apply.
-ASTRA_PLAN = replace(DEEPSEEK_PLAN, agent=ASTRA, guard_commit="a5553022ed061338a8e699ccce4faa35a8b9badd")
-RECORDED_PLANS = {plan.agent_llm: plan for plan in (DEEPSEEK_PLAN, ASTRA_PLAN)}
+def committed(agent_llm: str, commits: Iterable[Any]) -> Plan:
+    """The plan in measurements/plans.json for this agent and this PlotArmor. A saved folder cannot tell us
+    whether the same trial is missing from both sides."""
+    model = plans.short_name(agent_llm.partition("/")[2])
+    found = plans.find("tau2", model, commits)
+    ours = found.settings
+    if {name: len(ids) for name, ids in tasks.CHOSEN.items()} != ours["tasks"] or tasks.COMMIT != ours["commit"]:
+        raise ValueError("the committed tasks are not those of the plan")
+    if (declarations_2.VERSION, sha256_of(declarations_2)) != (ours["declarations"], ours["declarations_sha256"]):
+        raise ValueError("the committed declarations are not those of the plan")
+    return Plan(
+        tasks.CHOSEN,
+        ours["trials"],
+        agent=plans.models()[model]["model"],
+        customer=ours["customer"],
+        seed=ours["seed"],
+        guard_commit=found.commits[0],
+        agent_args=found.own["agent_args"],
+        customer_args=ours["customer_args"],
+        title=None if found.first else found.title,
+    )
 
 
 def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
@@ -58,7 +80,9 @@ def compare(folders: Sequence[Path], *, plan: Plan | None = None) -> str:
         activity = _what_guard_did(records, chosen)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
         return f"NOT COMPARED: {error}. Check both result folders and the guard records."
-    lines = []
+    lines = [f"plan: {chosen.title}. PlotArmor {chosen.guard_commit} started both sides"] if chosen.title else []
+    if chosen.agent == ASTRA:
+        lines.append(f"The agent got no seed; seed {chosen.seed} fixes only the customer and the pairing")
     broken = [f"{run['key']} in {run['folder']}" for run in (*raw, *guarded) if run["ended"] in BROKEN]
     if broken:
         return f"NOT COMPARED: {len(broken)} conversations were broken by the provider and must run again: {broken}"
@@ -130,9 +154,7 @@ def _pairs(
             raise ValueError("benchmark settings differ between domains")
         settings = common
         if plan is None:
-            plan = RECORDED_PLANS.get(info["agent_info"]["llm"])
-            if plan is None:
-                raise ValueError("no recorded plan for this agent")
+            plan = committed(info["agent_info"]["llm"], _guard_commits(folders[1::2]))
         if (
             info["git_commit"] != tasks.COMMIT
             or type(info["seed"]) is not int
@@ -145,6 +167,12 @@ def _pairs(
             raise ValueError("task set differs from the plan")
         if info["agent_info"]["llm"] != plan.agent_llm or info["user_info"]["llm"] != "openrouter/" + plan.customer:
             raise ValueError("agent or customer differs from the plan")
+        for who, planned in (("agent_info", plan.agent_args), ("user_info", plan.customer_args)):
+            if json.dumps(info[who]["llm_args"], sort_keys=True) != json.dumps(planned, sort_keys=True):
+                raise ValueError(f"the model settings in {who} are not those of the plan: {info[who]['llm_args']}")
+        if plan.title:
+            _check_start(before, plan, guard=False)
+            _check_start(after, plan, guard=True)
         rng = random.Random(plan.seed)
         seeds = [rng.randint(0, 1000000) for _ in range(plan.trials)]
         a, b = _runs(left), _runs(right)
@@ -174,6 +202,17 @@ def _pairs(
     if plan is None or domains != plan.domains.keys():
         raise ValueError("missing planned domain")
     return raw, guarded, records, plan
+
+
+def _guard_commits(folders: Sequence[Path]) -> set[Any]:
+    lines = [line for folder in folders for line in (folder / RECORD).read_text(encoding="utf-8").splitlines()]
+    return {json.loads(line)["commit"] for line in lines}
+
+
+def _check_start(folder: Path, plan: Plan, *, guard: bool) -> None:
+    started = json.loads((folder / STARTED).read_text(encoding="utf-8"))
+    if started["guard"] is not guard or started["commit"] != plan.guard_commit or set(started["trees"]) != set(PRODUCT):
+        raise ValueError(f"{folder.name} was started by another PlotArmor than that of the plan")
 
 
 def _time(value: Any) -> bool:

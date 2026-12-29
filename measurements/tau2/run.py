@@ -19,7 +19,6 @@ import argparse
 import importlib
 import json
 import os
-import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -30,11 +29,12 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]  # this is run as a script, from any folder
 
+from measurements import checkout  # noqa: E402
 from measurements.tau2 import replay, report, tasks  # noqa: E402
 from measurements.tau2.guard import put_in_front, sha256_of  # noqa: E402
 
 COMMIT = tasks.COMMIT
-RECORD = report.RECORD
+RECORD, STARTED = report.RECORD, report.STARTED
 
 
 def main() -> int:
@@ -83,20 +83,19 @@ def main() -> int:
         parser.error("a run needs --out FOLDER and then `run` with the options of the benchmark")
     if ours.chosen is not None:
         theirs += ["--task-ids", *tasks.front(_option(theirs, "--domain"), ours.chosen)]
-    record = keep_apart(ours.out, _option(theirs, "--save-to"), ours.guard)
+    about = {**checkout.product(ROOT, "tau2"), "guard": ours.guard}
+    if ours.guard:
+        about.update(declarations=declared.VERSION, declarations_sha256=sha256_of(declared))
+    record = keep_apart(ours.out, _option(theirs, "--save-to"), about)
     tau2 = load(repo, ours.out)
     if ours.guard:
-        put_guard_in_front(tau2, declared, record)
+        put_guard_in_front(tau2, about, record)
     sys.argv = ["tau2", *theirs]
     return int(tau2.main() or 0)
 
 
 def checked(repo: Path) -> Path:
-    git = ["git", "-C", str(repo)]
-    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True)
-    if commit != COMMIT or changed.stdout.strip():
-        raise SystemExit(f"tau2: {repo} is not the unchanged commit {COMMIT[:7]}")
+    checkout.unchanged(repo, COMMIT, "tau2")
     return repo.resolve()
 
 
@@ -108,7 +107,7 @@ def declarations(version: str) -> ModuleType:
 def load(repo: Path, out: Path | None) -> Any:
     """Their modules, from the pinned commit and without a change. Their data is read through a link in
     `out`, so that runs are saved there and not in the checkout."""
-    sys.dont_write_bytecode = True
+    checkout.read_no_caches()
     if out is not None:
         for name in ("tau2", "voice"):
             link = out / name
@@ -126,11 +125,12 @@ def load(repo: Path, out: Path | None) -> Any:
     return SimpleNamespace(main=theirs, build=build, registry=registry, ToolCall=ToolCall, ToolMessage=ToolMessage, Task=Task)
 
 
-def put_guard_in_front(tau2: Any, declared: ModuleType, record: Path) -> None:
+def put_guard_in_front(tau2: Any, about: dict[str, Any], record: Path) -> None:
     """One name in their module: the function that builds a conversation. The environment that it has
     built gets PlotArmor in front of its tools. The grader builds its own environments, without it."""
     build = tau2.build.build_text_orchestrator
-    about = {"commit": _commit(), "declarations": declared.VERSION, "declarations_sha256": sha256_of(declared)}
+    declared = declarations(about["declarations"])
+    about = {name: about[name] for name in ("commit", "declarations", "declarations_sha256")}
     lock = threading.Lock()
 
     def with_guard(config: Any, task: Any, **more: Any) -> Any:
@@ -154,20 +154,26 @@ def put_guard_in_front(tau2: Any, declared: ModuleType, record: Path) -> None:
     tau2.build.build_text_orchestrator = with_guard
 
 
-def keep_apart(out: Path, name: str, guard: bool) -> Path:
-    """A run with PlotArmor and one without never share a folder: resuming would mix them."""
+def keep_apart(out: Path, name: str, about: dict[str, Any]) -> Path:
+    """A run with PlotArmor and one without never share a folder: resuming would mix them. Both sides note
+    here which PlotArmor started them, because nobody can add that later, and go on only with the same one."""
     root = (out / "simulations").resolve()
     if not name or Path(name).name != name or name in (".", "..") or (root / name).is_symlink():
         raise SystemExit("tau2: give one run name, not a path, for --save-to")
     if os.environ.get("PLOTARMOR_TAU2_RUNS") != str(root):
         raise SystemExit("tau2: use the budget gate with the original --out folder")
     folder = root / name
-    record = folder / RECORD
-    if folder.exists() and record.exists() != guard:
-        other = "without" if guard else "with"
-        raise SystemExit(f"tau2: {folder} holds a run {other} PlotArmor. Take another name for --save-to")
-    if guard:
-        folder.mkdir(parents=True, exist_ok=True)
+    note, record = folder / STARTED, folder / RECORD
+    if folder.exists() and any(folder.iterdir()):
+        if record.exists() != about["guard"]:
+            other = "without" if about["guard"] else "with"
+            raise SystemExit(f"tau2: {folder} holds a run {other} PlotArmor. Take another name for --save-to")
+        if not note.is_file() or json.loads(note.read_text(encoding="utf-8")) != about:
+            raise SystemExit(f"tau2: {folder} was not started by this PlotArmor. Take another folder for --out")
+        return record
+    folder.mkdir(parents=True, exist_ok=True)
+    note.write_text(json.dumps(about), encoding="utf-8")
+    if about["guard"]:
         record.touch()
     return record
 
@@ -179,13 +185,6 @@ def _option(theirs: list[str], name: str) -> str:
     if value is None:
         raise SystemExit(f"tau2: give {name} to `run`")
     return str(value)
-
-
-def _commit() -> str:
-    git = ["git", "-C", str(ROOT)]
-    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
-    return commit + ("+changes" if changed.strip() else "")
 
 
 if __name__ == "__main__":

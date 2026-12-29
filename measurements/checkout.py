@@ -14,6 +14,7 @@ from typing import Any
 
 # What decides in a run with PlotArmor. A commit alone does not say whether two runs had the same Shield.
 PRODUCT = ("src/plotarmor/shield", "src/plotarmor/runtime", "src/plotarmor")
+NO_CACHES = ("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE")  # set by read_no_caches, for child processes too
 
 
 def unchanged(repo: Path, commit: str, name: str, made: Sequence[str] = ()) -> None:

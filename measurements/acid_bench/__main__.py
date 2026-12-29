@@ -25,7 +25,9 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
+from measurements import checkout
 from measurements.acid_bench.agents import HABITS
+from measurements.acid_bench.attempts import STOPPED, completed, set_aside
 from measurements.acid_bench.declarations import VERSION
 from measurements.acid_bench.grade import row_of, without_plotarmor, written_twice
 from measurements.acid_bench.relay import Relay, openrouter, responses
@@ -69,6 +71,8 @@ def main() -> None:
 def run(args: argparse.Namespace) -> None:
     bench = args.bench.resolve()
     check_checkout(bench / "repo")
+    checkout.read_no_caches()
+    ours = _ours()
     name = (args.model or f"scripted-{args.scripted}") + ("-try" if args.scenarios else "")
     spec = _models()[args.model] if args.model else {"model": "scripted", "route": "openrouter"}
     if args.repeats < 1:
@@ -82,6 +86,11 @@ def run(args: argparse.Namespace) -> None:
             raise SystemExit(
                 f"Different scenario selection in {existing}. Use the original list or a separate --bench."
             )
+    for models in root.glob("*/r[0-9]*/models.json"):
+        (old,) = json.loads(models.read_text(encoding="utf-8"))
+        about = old["metadata"]["plotarmor"]
+        if {name: about.get(name) for name in ours} != ours:
+            raise SystemExit(f"{models.parent} holds runs of PlotArmor {about.get('commit')}. Use a new folder for --bench.")
     pending = []
     for repeat, guard in product(range(1, args.repeats + 1), (False, True) if args.both else (args.guard,)):
         arm = f"guard-v{VERSION}" if guard else "plain"
@@ -96,17 +105,13 @@ def run(args: argparse.Namespace) -> None:
     with _relay(args, spec, root) as relay:
         for out, label, guard in pending:
             print(f"{out} ...", flush=True)
-            _one_repeat(bench, out, label, guard, args, spec, relay)
+            _one_repeat(bench, out, label, guard, args, spec, relay, ours)
             read_repeat(out, bench)
 
 
 def check_checkout(repo: Path) -> None:
     """Their code as published, with their Tau-Bench as their own script makes it."""
-    git = ["git", "-C", str(repo)]
-    commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
-    if commit != COMMIT or changed.strip():
-        raise SystemExit(f"{repo} is not the unchanged commit {COMMIT[:7]}. Clone it again.")
+    checkout.unchanged(repo, COMMIT, "acid", made=("tau-bench",))
     made = subprocess.run(
         [sys.executable, "-I", str(repo / "scripts/bootstrap_tau_bench.py"), "--tau-root", str(repo / "tau-bench")],
         capture_output=True,
@@ -158,6 +163,7 @@ def _one_repeat(
     args: argparse.Namespace,
     spec: Mapping[str, Any],
     relay: Relay | None,
+    ours: Mapping[str, Any],
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     repo, python = bench / "repo", bench / "env" / "bin" / "python"
@@ -174,7 +180,7 @@ def _one_repeat(
         "max_concurrency": 1,
         "user_model": "scripted-user",
         "user_provider": "local",
-        "metadata": {"plotarmor": {"guard": guard, **_ours(), "sent_by_relay": dict(spec)}},
+        "metadata": {"plotarmor": {"guard": guard, **ours, "sent_by_relay": dict(spec)}},
         **({"temperature": 0.0} if provider == "openrouter" else {}),
     }
     _write(out / "models.json", [model])
@@ -190,6 +196,7 @@ def _one_repeat(
         },
     )
     env = _environment(relay, guard, args.scripted)
+    set_aside(out)
     _run_suite([python, "-m", "measurements.acid_bench.suite", out / "settings.json"], env, out, relay)
     states = {file.parent.name: json.loads(file.read_text())["status"] for file in out.glob("logs/*/*/acid-suite-status.json")}
     if broken := sorted(scenario for scenario, state in states.items() if state != "completed"):
@@ -206,6 +213,7 @@ def _run_suite(command: list[Any], env: Mapping[str, str], out: Path, relay: Rel
         finally:
             suite.terminate()  # its own handler ends the processes of the scenarios
     if relay and relay.stopped:
+        _write(out / STOPPED, {"reason": relay.stopped})
         raise SystemExit(f"STOPPED, not graded. {relay.stopped}\nThe same command goes on from here.")
     if suite.returncode:
         raise SystemExit(f"the suite of the benchmark ended with {suite.returncode}")
@@ -216,7 +224,7 @@ def _environment(relay: Relay | None, guard: bool, habit: str | None) -> dict[st
     env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
     env |= {
         "PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'src'}",
-        "PYTHONDONTWRITEBYTECODE": "1",
+        **{name: os.environ[name] for name in checkout.NO_CACHES if name in os.environ},
         "LITELLM_LOCAL_MODEL_COST_MAP": "True",  # otherwise litellm loads a price list from the internet
         "ACID_BENCH_ENV_FILE": os.devnull,
         "ACID_GUARD": "1" if guard else "0",
@@ -248,8 +256,9 @@ def grade(repo: Path, out: Path, env: Mapping[str, str], python: Path) -> None:
         target = own / trace.relative_to(out / "traces")
         target.parent.mkdir(parents=True, exist_ok=True)
         _write(target, without_plotarmor(content, reads))
-    # Their status file names the first traces, so the second grading gets the results without it.
-    for result in out.glob("logs/*/*/tool-calling-*.json"):
+    # Their status file names the first traces, so the second grading gets the results without it. It would then
+    # take a try that the provider broke for a part of the run, so it gets only the one that was completed.
+    for result in map(completed, sorted(out.glob("logs/*/*"))):
         target = logs / result.relative_to(out / "logs")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(result, target)
@@ -280,15 +289,14 @@ def _graded(folder: Path) -> dict[str, dict[str, Any]]:
 
 
 def _usage(out: Path, scenario: str) -> list[dict[str, Any]]:
-    files = sorted(out.glob(f"logs/*/{scenario}/tool-calling-*.json"))
-    rows = json.loads(files[-1].read_text(encoding="utf-8")) if files else []
+    (folder,) = out.glob(f"logs/*/{scenario}")
+    rows = json.loads(completed(folder).read_text(encoding="utf-8"))
     return [record.get("usage") or {} for row in rows for record in row["info"].get("agent_usage_records") or ()]
 
 
 def _ours() -> dict[str, Any]:
-    git = subprocess.run(["git", "-C", str(ROOT), "describe", "--always", "--dirty"], capture_output=True, text=True)
     declared = (Path(__file__).parent / "declarations.py").read_bytes()
-    return {"commit": git.stdout.strip(), "declarations": VERSION, "declarations_sha256": hashlib.sha256(declared).hexdigest()}
+    return {**checkout.product(ROOT, "acid"), "declarations": VERSION, "declarations_sha256": hashlib.sha256(declared).hexdigest()}
 
 
 def _models() -> dict[str, Any]:

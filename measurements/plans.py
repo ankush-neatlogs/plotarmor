@@ -86,6 +86,11 @@ def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
     )
 
 
+def gets_seed(plan: Plan) -> bool:
+    """The Responses API takes none."""
+    return bool(models()[plan.model]["route"] != "responses")
+
+
 def models() -> dict[str, dict[str, Any]]:
     """The pinned settings by short name."""
     known = json.loads(MODELS.read_text(encoding="utf-8"))
