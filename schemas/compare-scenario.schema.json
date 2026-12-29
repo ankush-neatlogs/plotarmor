@@ -7,7 +7,8 @@
     "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
     "base": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "agent": {"type": "string", "minLength": 1},
+    "scenario": {"type": "string", "minLength": 1},
+    "agent": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
     "question": {"type": "string"},
     "fault": {"$ref": "#/$defs/Fault"},
     "expect": {"type": "array", "items": {"$ref": "#/$defs/Expected"}},
@@ -17,7 +18,7 @@
     "right_means": {"type": "string"},
     "finding_id": {"type": "string"}
   },
-  "required": ["id", "base", "head", "agent", "question", "fault", "expect", "direction", "runs_per_side", "rule", "right_means", "finding_id"],
+  "required": ["id", "base", "head", "question", "fault", "expect", "direction", "runs_per_side", "rule", "right_means", "finding_id"],
   "$defs": {
     "Fault": {
       "type": "object",

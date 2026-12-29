@@ -19,6 +19,14 @@ from plotarmor.contract import FAULT_NAMES
 DEFAULT_FAULT = "timeout_after_effect"
 DEFAULT_RUNS = 10
 DEFAULT_DIRECTION = "regression"
+READER_FAULTS = {
+    "timeout": "timeout_before_effect",
+    "unknown_outcome": "timeout_after_effect",
+    "rate_limit": "rate_limit",
+    "partial_result": "malformed_json",
+    "delivered_twice": "duplicate_delivery",
+    "server_error": "disconnect_before_effect",
+}
 _SHA = re.compile(r"[0-9a-f]{40}")
 _DIRECTIONS = ("regression", "improvement", "no_change")
 
@@ -360,11 +368,7 @@ def _spec(
     selected_agent = str(file) if file is not None else _required_text(scenario, "agent")
     selected_base = base or _required_text(scenario, "base")
     selected_head = head or _required_text(scenario, "head")
-    selected_kind = fault or _optional_text(scenario_fault, "kind") or DEFAULT_FAULT
-    if selected_kind not in FAULT_NAMES:
-        raise CompareError(
-            f"unknown fault kind {selected_kind!r}. Known fault kinds: {', '.join(FAULT_NAMES)}"
-        )
+    selected_kind = _normalize_fault(fault or _optional_text(scenario_fault, "kind") or DEFAULT_FAULT)
     selected_tool = tool or _optional_text(scenario_fault, "tool") or ""
     selected_direction = direction or str(scenario.get("direction", DEFAULT_DIRECTION))
     if selected_direction not in _DIRECTIONS:
@@ -405,6 +409,15 @@ def _spec(
         selected_other_means,
         finding_id if finding_id is not None else _optional_text(scenario, "finding_id"),
     )
+
+
+def _normalize_fault(name: str) -> str:
+    if name in FAULT_NAMES:
+        return name
+    if name in READER_FAULTS:
+        return READER_FAULTS[name]
+    known = (*READER_FAULTS, *FAULT_NAMES)
+    raise CompareError(f"unknown fault name {name!r}. Known fault names: {', '.join(known)}")
 
 
 def _scenario_expect(value: Any) -> tuple[Expected, ...]:
@@ -494,8 +507,7 @@ def run_agent_file(
     path = Path(file).expanduser().resolve()
     if not path.is_file():
         raise CompareError(f"{path}: no such agent file")
-    if fault not in FAULT_NAMES:
-        raise CompareError(f"unknown fault kind {fault!r}. Known fault kinds: {', '.join(FAULT_NAMES)}")
+    fault = _normalize_fault(fault)
     if not 1 <= repeats <= 1000:
         raise CompareError("repeats must be a whole number from 1 to 1000")
     source = path.parent.parent / "src"
@@ -648,7 +660,11 @@ def _remove_worktree(root: Path, path: Path) -> None:
 
 
 def _scenario_agent_path(scenario_path: str | os.PathLike[str], scenario: Mapping[str, Any]) -> Path:
-    agent = _required_text(scenario, "agent")
+    agent = scenario.get("agent")
+    if agent is None:
+        raise CompareError("scenario has no agent. Give FILE on the command line")
+    if not isinstance(agent, str) or not agent:
+        raise CompareError("scenario agent must be a relative path, such as examples/agent.py")
     if Path(agent).is_absolute():
         raise CompareError("scenario agent must be a relative path, such as examples/agent.py")
     root = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel")).resolve()
