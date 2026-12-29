@@ -13,6 +13,8 @@ Owner: the Storage lane. The Service lane owns HTTP: keys in requests, limits an
 | `run_ingest` | The explicit incomplete or final ingest boundary of a run | `PostgresEventStore` | `run_id` |
 | `action_slots` | One permitted write: the memory of the Shield | `PostgresActionStore` | `action_key`, `slot` |
 | `records` | A record that is computed from events, or that a person uploads | `PostgresRecordStore` | `kind`, `record_id` |
+| `audit_events` | An append-only change record without payload values | `add_audit` in the same transaction as the change | `audit_id` |
+| `certificate_keys` | A trusted public signing key for one project | `store_keys` | `key_id` |
 | `migrations` | A migration that ran, with the hash of its file | `migrate` | `version`. It holds nothing of a tenant |
 
 - **Input:** records of `plotarmor.schema`, which were checked when they were built. **Output:** the same records, read back through `from_dict`, so a row that no longer fits its contract cannot be read.
@@ -22,7 +24,7 @@ Owner: the Storage lane. The Service lane owns HTTP: keys in requests, limits an
 
 ### Tenants (SEC-002, SEC-011)
 
-Every table has `org_id` and `project_id` first in every key, and every query names both. Row-level security is forced on all five tables: a transaction sees and writes only the rows of the project that it named with `set_config('plotarmor.org_id', ...)` and `plotarmor.project_id`, and none if it named none. `Database.project` is the only way in which a store opens a transaction, and it names the project.
+Every table has `org_id` and `project_id` first in every key, and every query names both. Row-level security is forced on all seven tenant tables: a transaction sees and writes only the rows of the project that it named with `set_config('plotarmor.org_id', ...)` and `plotarmor.project_id`, and none if it named none. `Database.project` is the only way in which a store opens a transaction, and it names the project.
 
 The service connects as `plotarmor_service`, which owns nothing and cannot bypass the policies, and it refuses to start as a superuser. A key is looked up by its hash: a transaction that names a hash sees the one row with that hash, and cannot change it.
 

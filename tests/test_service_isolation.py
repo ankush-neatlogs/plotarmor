@@ -20,7 +20,7 @@ from tests.service_support import ServiceCase
 
 OURS, THEIRS = ("org-1", "project-1"), ("org-2", "project-1")
 SAME_ORG = ("org-1", "project-2")
-TABLES = ("api_keys", "events", "action_slots", "records", "run_ingest")
+TABLES = ("api_keys", "audit_events", "certificate_keys", "events", "action_slots", "records", "run_ingest")
 OPEN_POLICIES = "".join(
     f"DROP POLICY tenant ON plotarmor.{table}; CREATE POLICY tenant ON plotarmor.{table} USING (true); "
     for table in TABLES
@@ -33,6 +33,12 @@ class IsolationTest(ServiceCase):
         with mock.patch("plotarmor.service.runs._now_ms", lambda _: int(time.time() * 1000) + 120_000):
             self.run_id = self.refund_run(*OURS)  # with a final passport, a result and a receipt
             self.assertTrue(self.call("GET", f"/v1/runs/{self.run_id}/passport", self.key(*OURS))[1]["final"])
+        with psycopg.connect(self.admin_url) as connection:
+            connection.execute(
+                "INSERT INTO plotarmor.certificate_keys (org_id, project_id, key_id, public_key) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (*OURS, "certificate-key", "synthetic"),
+            )
         store = HttpActionStore(self.client(*OURS))
         self.record = store.claim(action(), attempt(), NOW).record
 
@@ -172,10 +178,13 @@ class IsolationTest(ServiceCase):
                     seen = connection.execute(f"SELECT count(*) FROM plotarmor.{table} WHERE {other}", mine)
                     if (seen.fetchone() or [0])[0]:
                         leaks.append(f"reads {table}")
-                    changed = connection.execute(f"UPDATE plotarmor.{table} SET org_id = org_id WHERE {other}", mine)
-                    if changed.rowcount:
+                    if table == "audit_events":
+                        changed = 0
+                    else:
+                        changed = connection.execute(f"UPDATE plotarmor.{table} SET org_id = org_id WHERE {other}", mine).rowcount
+                    if changed:
                         leaks.append(f"changes {table}")
-                    if table not in ("api_keys", "run_ingest"):  # the role may not delete a key or a boundary
+                    if table not in ("api_keys", "audit_events", "certificate_keys", "run_ingest"):  # the role may not delete a key, audit record or boundary
                         if connection.execute(f"DELETE FROM plotarmor.{table} WHERE {other}", mine).rowcount:
                             leaks.append(f"deletes from {table}")
             for table, columns, values in _ROWS:
@@ -205,7 +214,8 @@ class IsolationTest(ServiceCase):
         leaks = self.in_sql(THEIRS)
         for table in TABLES:
             self.assertIn(f"reads {table}", leaks)
-            self.assertIn(f"changes {table}", leaks)
+            if table != "audit_events":
+                self.assertIn(f"changes {table}", leaks)
             self.assertIn(f"writes into {table}", leaks)
         self.close_policies()
         self.assertEqual(self.in_sql(THEIRS), [])
@@ -239,7 +249,21 @@ _ROWS: tuple[tuple[str, str, str], ...] = (
         "org_id, project_id, key_id, key_sha256, scopes",
         f"'org-1', 'project-1', 'k', '{'a' * 64}', '{{admin}}'",
     ),
-    ("events", "org_id, project_id, run_id, seq, sha256, event", "'org-1', 'project-1', 'run-x', 1, 'x', '{}'"),
+    (
+        "audit_events",
+        "org_id, project_id, actor_key_id, action, subject_kind, subject_id, reason",
+        "'org-1', 'project-1', 'k', 'test', 'test', 'test', 'test'",
+    ),
+    (
+        "certificate_keys",
+        "org_id, project_id, key_id, public_key",
+        "'org-1', 'project-1', 'k', 'not-a-key'",
+    ),
+    (
+        "events",
+        "org_id, project_id, run_id, seq, sha256, event",
+        "'org-1', 'project-1', 'run-x', 1, 'x', '{}'",
+    ),
     (
         "action_slots",
         "org_id, project_id, action_key, slot, target_key, state, record, tool, settles_at_ms",

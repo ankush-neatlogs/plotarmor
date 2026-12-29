@@ -19,7 +19,16 @@ import socket
 import sys
 from pathlib import Path
 
-from plotarmor.storage import SCOPES, Database, StorageError, check_migrated, count_keys, create_key, migrate
+from plotarmor.storage import (
+    SCOPES,
+    Database,
+    StorageError,
+    check_migrated,
+    count_keys,
+    create_key,
+    migrate,
+    revoke_key,
+)
 from plotarmor.storage.database import set_service_password
 
 ADMIN_URL, SERVICE_URL, PASSWORD = (
@@ -49,10 +58,21 @@ def main(argv: list[str] | None = None) -> int:
     key.add_argument("--label", default="", help="what the key is for. With the scope settle: the name of the person")
     key.add_argument("--if-none", action="store_true", help="do nothing if the project has a key already")
 
+    revoke_key_command = commands.add_parser("revoke-key", help="revoke an API key")
+    revoke_key_command.add_argument("--organization", required=True)
+    revoke_key_command.add_argument("--project", required=True)
+    revoke_key_command.add_argument("--key-id", required=True)
+    revoke_key_command.add_argument("--reason", required=True)
+
+    revoke_certificate = commands.add_parser("revoke-certificate", help="revoke a certificate")
+    revoke_certificate.add_argument("--organization", required=True)
+    revoke_certificate.add_argument("--project", required=True)
+    revoke_certificate.add_argument("--certificate-id", required=True)
+    revoke_certificate.add_argument("--reason", required=True)
+
     first = commands.add_parser("setup", help="migrate, and make a key if the project has none")
     first.add_argument("--organization", required=True)
     first.add_argument("--project", required=True)
-
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -62,6 +82,10 @@ def main(argv: list[str] | None = None) -> int:
             return _migrate(args.to)
         if args.command == "setup":
             return _migrate(None) or _create_key(args.organization, args.project, "ingest,read", "first", True)
+        if args.command == "revoke-key":
+            return _revoke_key(args.organization, args.project, args.key_id, args.reason)
+        if args.command == "revoke-certificate":
+            return _revoke_certificate(args.organization, args.project, args.certificate_id, args.reason)
         return _create_key(args.organization, args.project, args.scopes, args.label, args.if_none)
     except (StorageError, ValueError) as exc:
         print(f"plotarmor: {exc}", file=sys.stderr)
@@ -114,6 +138,38 @@ def _create_key(organization: str, project: str, scopes: str, label: str, if_non
     print(f"A key for the project {who.project_id} of {who.org_id}, with {', '.join(sorted(who.scopes))}.")
     print("It is shown once, here. Keep it like a password:")
     print(key)
+    return 0
+
+
+def _revoke_key(organization: str, project: str, key_id: str, reason: str) -> int:
+    database = _database(SERVICE_URL, connections=1)
+    try:
+        changed = revoke_key(database, organization, project, key_id, reason=reason)
+    finally:
+        database.close()
+    print(f"{'Revoked' if changed else 'Already revoked or not found'} API key {key_id}.")
+    return 0
+
+
+def _revoke_certificate(organization: str, project: str, certificate_id: str, reason: str) -> int:
+    from plotarmor.service.certificates import revoke_certificate
+    from plotarmor.storage import PostgresRecordStore
+
+    database = _database(SERVICE_URL, connections=1)
+    try:
+        found = revoke_certificate(
+            PostgresRecordStore(database),
+            organization,
+            project,
+            certificate_id,
+            actor_key_id="service",
+            actor_label="",
+            reason=reason,
+        )
+    finally:
+        database.close()
+    if found is None:
+        raise ValueError(f"there is no certificate {certificate_id!r}")
     return 0
 
 

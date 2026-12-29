@@ -43,7 +43,10 @@ class ServiceCase(PostgresCase):
 
     def empty(self) -> None:
         with psycopg.connect(self.admin_url) as connection:
-            connection.execute("TRUNCATE plotarmor.action_slots, plotarmor.events, plotarmor.records, plotarmor.run_ingest")
+            connection.execute(
+                "TRUNCATE plotarmor.action_slots, plotarmor.events, plotarmor.records, plotarmor.run_ingest, "
+                "plotarmor.audit_events, plotarmor.certificate_keys"
+            )
 
     def serve(self, app: Any) -> str:
         listener = socket.create_server(("127.0.0.1", 0))

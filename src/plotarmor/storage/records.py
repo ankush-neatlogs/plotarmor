@@ -21,6 +21,7 @@ from plotarmor.schema import (
     UnverifiedCertificate,
     sha256_of,
 )
+from plotarmor.storage.audit import add_audit, record_hash
 from plotarmor.storage.database import Cursor, Database, StorageError
 
 R = TypeVar("R", bound="Record | RunResult")
@@ -132,6 +133,41 @@ class PostgresRecordStore:
             for record in records:
                 self._put(cursor, org_id, project_id, record)
 
+    def put_all_audited(
+        self,
+        org_id: str,
+        project_id: str,
+        records: Sequence[Record | RunResult],
+        *,
+        actor_key_id: str,
+        actor_label: str = "",
+        action: str,
+        reason: str,
+        subject_kind: str | None = None,
+        subject_id: str | None = None,
+        before_sha256: str | None = None,
+    ) -> None:
+        """Store records and append their audit event in one transaction."""
+        with self._database.project(org_id, project_id) as cursor:
+            for record in records:
+                self._put(cursor, org_id, project_id, record)
+            if not records:
+                raise ContractError("records", "must not be empty")
+            record = records[-1]
+            add_audit(
+                cursor,
+                org_id,
+                project_id,
+                actor_key_id=actor_key_id,
+                actor_label=actor_label,
+                action=action,
+                subject_kind=subject_kind or type(record).__name__,
+                subject_id=subject_id or record_id(record),
+                reason=reason,
+                before_sha256=before_sha256,
+                after_sha256=record_hash(record.to_dict()),
+            )
+
     def _put(self, cursor: Cursor, org_id: str, project_id: str, record: Record | RunResult) -> None:
         check_scope(org_id, project_id, record)
         kind, id, data = type(record).__name__, record_id(record), record.to_dict()
@@ -163,6 +199,35 @@ class PostgresRecordStore:
             "WHERE org_id = %s AND project_id = %s AND kind = %s AND record_id = %s",
             (sha256, json.dumps(fields_of(record)), canonical_json(data), *place),
         )
+
+    def audit_only(
+        self,
+        org_id: str,
+        project_id: str,
+        *,
+        actor_key_id: str,
+        actor_label: str = "",
+        action: str,
+        subject_kind: str,
+        subject_id: str,
+        reason: str,
+        before_sha256: str | None = None,
+        after_sha256: str | None = None,
+    ) -> None:
+        with self._database.project(org_id, project_id) as cursor:
+            add_audit(
+                cursor,
+                org_id,
+                project_id,
+                actor_key_id=actor_key_id,
+                actor_label=actor_label,
+                action=action,
+                subject_kind=subject_kind,
+                subject_id=subject_id,
+                reason=reason,
+                before_sha256=before_sha256,
+                after_sha256=after_sha256,
+            )
 
     def get(self, org_id: str, project_id: str, kind: type[R], id: str) -> R | None:
         with self._database.project(org_id, project_id) as cursor:

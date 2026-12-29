@@ -11,6 +11,7 @@ import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from plotarmor.storage.audit import add_audit, record_hash
 from plotarmor.storage.database import Database
 
 SCOPES = ("ingest", "read", "settle", "assess", "admin")
@@ -53,6 +54,17 @@ def create_key(
             "VALUES (%s, %s, %s, %s, %s, %s)",
             (org_id, project_id, key_id, sha256_of_key(key), sorted(scopes), label),
         )
+        add_audit(
+            cursor,
+            org_id,
+            project_id,
+            actor_key_id="service",
+            action="api_key.created",
+            subject_kind="api_key",
+            subject_id=key_id,
+            reason="created",
+            after_sha256=record_hash({"key_id": key_id, "scopes": sorted(scopes), "label": label}),
+        )
     return key, Principal(org_id, project_id, key_id, scopes, label)
 
 
@@ -84,12 +96,43 @@ def count_keys(database: Database, org_id: str, project_id: str) -> int:
     return int(row[0]) if row else 0
 
 
-def revoke_key(database: Database, org_id: str, project_id: str, key_id: str) -> bool:
-    """False if the project has no such key that can still be used."""
+def revoke_key(
+    database: Database,
+    org_id: str,
+    project_id: str,
+    key_id: str,
+    *,
+    actor_key_id: str = "service",
+    actor_label: str = "",
+    reason: str = "revoked",
+) -> bool:
+    """Revoke one key and append the audit event in the same transaction."""
     with database.project(org_id, project_id) as cursor:
+        cursor.execute(
+            "SELECT scopes, label, revoked_at, expires_at FROM plotarmor.api_keys "
+            "WHERE org_id = %s AND project_id = %s AND key_id = %s FOR UPDATE",
+            (org_id, project_id, key_id),
+        )
+        row = cursor.fetchone()
+        before = None if row is None else {"key_id": key_id, "scopes": row[0], "label": row[1]}
         cursor.execute(
             "UPDATE plotarmor.api_keys SET revoked_at = clock_timestamp() "
             "WHERE org_id = %s AND project_id = %s AND key_id = %s AND revoked_at IS NULL",
             (org_id, project_id, key_id),
         )
-        return cursor.rowcount == 1
+        changed = cursor.rowcount == 1
+        after = None if not changed or before is None else {**before, "revoked": True}
+        add_audit(
+            cursor,
+            org_id,
+            project_id,
+            actor_key_id=actor_key_id,
+            actor_label=actor_label,
+            action="api_key.revoked",
+            subject_kind="api_key",
+            subject_id=key_id,
+            reason=reason,
+            before_sha256=record_hash(before),
+            after_sha256=record_hash(after),
+        )
+        return changed

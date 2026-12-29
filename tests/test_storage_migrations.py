@@ -16,7 +16,7 @@ from plotarmor.storage.migrations import Migration, migrations
 from tests.action_store import NOW, action, attempt
 from tests.postgres_support import PostgresCase
 
-TABLES = ["action_slots", "api_keys", "events", "migrations", "records", "run_ingest"]
+TABLES = ["action_slots", "api_keys", "audit_events", "certificate_keys", "events", "migrations", "records", "run_ingest"]
 
 
 class MigrationTest(PostgresCase):
@@ -118,7 +118,7 @@ class MigrationTest(PostgresCase):
                     "record) VALUES (%s, %s, %s, 1, %s, %s, %s)",
                     (order.org_id, order.project_id, order.key, order.target_key, state, canonical_json(record.to_dict())),
                 )
-        self.assertEqual(migrate(self.admin), ["0004_jobs_and_totals"])
+        self.assertEqual(migrate(self.admin), ["0004_jobs_and_totals", "0005_audit_and_certificate_keys"])
         self.migrate()
         store = PostgresActionStore(self.database())
         for state, record in old.items():
@@ -133,7 +133,8 @@ class MigrationTest(PostgresCase):
 
         with self.assertRaisesRegex(psycopg.errors.RaiseException, "going back would forget it"):
             migrate(self.admin, to=3)
-        check_migrated(self.admin)
+        with self.assertRaisesRegex(StorageError, "is at migration 4, and this code needs 5"):
+            check_migrated(self.admin)
         self.assertEqual(len(store.find(first.record.org_id, first.record.project_id, first.record.action_key)), 1)
         with psycopg.connect(self.admin_url) as connection:
             connection.execute("DELETE FROM plotarmor.action_slots WHERE action_key = %s", (first.record.action_key,))
@@ -141,7 +142,7 @@ class MigrationTest(PostgresCase):
         with psycopg.connect(self.admin_url) as connection:
             rows = connection.execute("SELECT state, record FROM plotarmor.action_slots").fetchall()
         self.assertEqual(dict(rows), {state: canonical_json(record.to_dict()) for state, record in old.items()})
-        self.assertEqual(migrate(self.admin), ["0004_jobs_and_totals"])
+        self.assertEqual(migrate(self.admin), ["0004_jobs_and_totals", "0005_audit_and_certificate_keys"])
 
     def test_the_service_can_check_the_version_and_cannot_migrate(self) -> None:
         self.migrate()

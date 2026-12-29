@@ -2,7 +2,7 @@
 
 [architecture.md, section 11](architecture.md#11-threat-model-sec-001) has the threats. This page has the rules that answer them: who may read and change what, what is never stored, how long the rest is kept, and what is written down about changes. For each rule it names the code that enforces it and the test that proves it. **Where nothing enforces a rule, it says so and names the card.**
 
-"Service" means the code in [`service/`](../src/plotarmor/service/), [`storage/`](../src/plotarmor/storage/) and [`client/`](../src/plotarmor/client/) of `src/plotarmor/`, on main since 29 December 2026, with [service.md](service.md) and [storage.md](storage.md). It has no addresses for assessments and certificates yet, so what is said here about those in the service is a design.
+"Service" means the code in [`service/`](../src/plotarmor/service/), [`storage/`](../src/plotarmor/storage/) and [`client/`](../src/plotarmor/client/) of `src/plotarmor/`, on main since 29 December 2026, with [service.md](service.md) and [storage.md](storage.md). It has addresses for stored assessments, certificates, verification and drift, and it records certificate, key and settlement changes.
 
 Owner: the Security lane. Each table names who owns the code behind it.
 
@@ -14,8 +14,7 @@ Owner: the Security lane. Each table names who owns the code behind it.
 | The log of the Shield | It holds the text of an exception that the action store raised. The stores of PlotArmor put no values in theirs, but a store of your own may | SEC-019 |
 | An answer about the wrong assessment | `Revocations` does not say which assessment it is about. If a program asks about another one and passes the empty answer to `verify`, a revoked certificate is `valid`. The callers inside PlotArmor ask about the right one | SEC-020 |
 | Nothing is deleted | Every retention time below is a plan. Nothing enforces one, neither in a local file nor in the service | DATA-005, PASS-014, SEC-010 |
-| No audit log | Several changes leave no record of who made them | SEC-021 |
-| No command to revoke | A certificate and an API key can be revoked from Python only | SEC-022 |
+| No audit log for every read or erased record | Changes to certificates, keys and settlements are recorded; bulk reads and erasure remain open | SEC-021 |
 
 A test that reproduces a gap is marked `known_gap` in [tests/test_security_policy.py](../tests/test_security_policy.py). It is reported as an expected failure, and the suite fails as soon as the gap is closed and the marker is still there.
 
@@ -205,12 +204,12 @@ An audit event says who changed what, when and why. It is no evidence about an a
 
 | Change | On record today | Missing |
 |---|---|---|
-| `certificate.issued` | The certificate has the time and the key that signed it | Who asked for it |
-| `certificate.revoked` | `Revocation`: actor, reason, time. The first one stands and is never replaced | Whether the actor is who they say |
-| `key.withdrawn` | Time and reason in the list of keys | Who |
-| `action.settled` | `Settlement`: person, reason, time and what they found, on the slot for good. The next attempts keep it | Locally, whether the person is who they say. In the service the name is the label of the key |
+| `certificate.issued` | The certificate and its audit event are stored with the actor and time | Bulk evidence and read access are not audited |
+| `certificate.revoked` | `Revocation` and its audit event are stored in one transaction | Whether the actor is who they say |
+| `key.withdrawn` | Time and reason in the list of keys | Public signing-key withdrawal is not a service command |
+| `action.settled` | `Settlement` and its audit event are stored in one transaction | Locally, whether the person is who they say |
 | `action.allowed_unprotected` | `shield_decision` with `shield_failed` or `unprotected` in the events of the run | Nothing |
-| `api_key.created`, `api_key.revoked` | The time, in `api_keys` | Who, and why |
+| `api_key.created`, `api_key.revoked` | The key change and audit event are stored in one transaction | CLI creation uses the service actor |
 | `evidence.read` in bulk, `evidence.erased` | Nothing | All of it |
 
 Rules for the code that will write them (SEC-021):

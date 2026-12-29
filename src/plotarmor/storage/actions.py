@@ -38,6 +38,7 @@ from plotarmor.schema import (
     Payload,
     Settlement,
 )
+from plotarmor.storage.audit import add_audit, record_hash
 from plotarmor.storage.database import Cursor, Database, StorageError
 
 
@@ -159,6 +160,7 @@ class PostgresActionStore:
         confirmed_by: ConfirmedBy | None = None,
         settlement: Settlement | None = None,
         job: AcceptedJob | None = None,
+        audit_actor: tuple[str, str] | None = None,
     ) -> bool:
         rules.check_open(record)
         rules.check_person(
@@ -196,6 +198,20 @@ class PostgresActionStore:
             slots = rules.give_effect(ended, holders)
             for slot in slots:
                 target.save(slot)
+            if slots and audit_actor is not None and settlement is not None:
+                add_audit(
+                    target._cursor,
+                    record.org_id,
+                    record.project_id,
+                    actor_key_id=audit_actor[0],
+                    actor_label=audit_actor[1],
+                    action="action.settled",
+                    subject_kind="action_slot",
+                    subject_id=f"{record.action_key}:{record.slot}",
+                    reason=settlement.reason,
+                    before_sha256=record_hash(stored.to_dict()),
+                    after_sha256=record_hash(ended.to_dict()),
+                )
             return bool(slots)
 
     def find(self, org_id: str, project_id: str, action_key: str) -> Sequence[ActionRecord]:
