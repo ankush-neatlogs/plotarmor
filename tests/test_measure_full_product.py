@@ -22,7 +22,7 @@ from plotarmor.bench import report
 from plotarmor.bench.habits import BY_NAME, SCRIPTED_PRICES, ScriptedAgent
 from plotarmor.bench.registry import Registry
 from plotarmor.bench.trial import run_one
-from tests.test_bench_run import small_registry
+from tests.test_bench_run import bench, small_registry
 
 SUBJECTS = ["raw", "observe", "guard", "full"]
 DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214"
@@ -106,7 +106,12 @@ class ARehearsal(Case):
         self.assertEqual((asked["failed_and_charged_in_full"], asked["at_most"]), (0, 2 * 4 * 12))
         self.assertIn(f"Model requests: {turns} in the ledger, {turns} sent by the relay, {turns} answered", text)
         self.assertIn("REHEARSAL with the scripted habit retries-new-key, no model", text)
-        self.assertEqual((found["stopped"], found["numbers_from"], found["trials"]["started"]), (None, "model", 8))
+        self.assertEqual((found["stopped"], found["numbers_from"], found["trials"]["started"]), (None, "rehearsal", 8))
+        # No file of a rehearsal passes for a result of the model.
+        shown = (out / "bench" / "report.md").read_text(encoding="utf-8")
+        self.assertIn(f"Numbers from a REHEARSAL: a scripted provider answered in place of {DEEPSEEK}", shown)
+        self.assertNotIn("REAL model", shown + (out / "bench.txt").read_text(encoding="utf-8"))
+        self.assertEqual({record["agent_kind"] for record in report.read_records(out / "bench")}, {"rehearsal"})
         manifest = json.loads((out / "bench" / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual((manifest["subjects"], manifest["repeats"], manifest["jobs"], manifest["deadline_ms"]), (SUBJECTS, 1, 1, 45_000))
         # Each request went through the list of allowed models with what the plan pins for it.
@@ -129,6 +134,13 @@ class ARehearsal(Case):
         self.assertEqual(found["receipts_in_full"]["check"], {"met": 2})
         self.assertEqual(json.loads((out / "full-product.json").read_text(encoding="utf-8")), found)
         self.assertEqual(self.run_command("summary", str(out))[1].strip(), text.strip().split("\n", 2)[2])
+        # The answers are recorded, so every trial can be graded and run again with the provider gone.
+        code, again, _ = bench("replay", str(out / "bench"), "--rerun")
+        self.assertEqual(code, 0)
+        self.assertIn("8 trials graded and run again without a model call: 8 with the same result, 0 different.", again)
+        self.assertEqual(provider.requests, turns)
+        self.assertIn("--rehearsal is for a run with --model", bench("--suite", "small", "--scenarios", str(self.scenarios), "--rehearsal")[2])
+        self.assertIn("is a run without a model", bench("--suite", "small", "--scenarios", str(self.scenarios), "--replay-models", str(out / "bench"))[2])
 
     def test_the_gateway_model_goes_through_the_responses_api(self) -> None:
         code, _, errors = self.rehearse("astra", "run", "--habit", "looks-first")

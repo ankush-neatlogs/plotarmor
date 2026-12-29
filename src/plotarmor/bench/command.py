@@ -85,6 +85,7 @@ def _parser() -> argparse.ArgumentParser:
     live.add_argument("--max-output-tokens", type=int, default=1024, help="the output limit of each request. Default: %(default)s")
     live.add_argument("--model-timeout-s", type=float, default=60.0, help="the longest wait for one answer of the model, in seconds. Default: %(default)g")
     live.add_argument("--replay-models", metavar="DIR", help="run again from the model recordings of this earlier run, at no cost")
+    live.add_argument("--rehearsal", action="store_true", help="a scripted provider answers at --model-url, not a model. Every output says so")
     one.set_defaults(handler=_run)
 
     again = commands.add_parser("report", help="build the report files of a stored run again")
@@ -126,9 +127,11 @@ def _run(args: argparse.Namespace) -> int:
     prices: PriceTable | None = habits.SCRIPTED_PRICES
     if args.model and args.replay_models:
         raise Refused("Give --model for a live run or --replay-models for a recorded one, not both.")
+    if args.rehearsal and not args.model:
+        raise Refused("--rehearsal is for a run with --model and --model-url.")
     if args.model:
         agents, budget, prices, model = _live(args)
-        numbers_from = "model"
+        numbers_from = "rehearsal" if args.rehearsal else "model"
     elif args.replay_models:
         agents, prices, model = _recorded(Path(args.replay_models))
         numbers_from = "replay"
@@ -238,8 +241,8 @@ def _live(args: argparse.Namespace) -> tuple[tuple[AgentSpec, ...], Budget, Pric
     how = {"api": args.model_api, "model": args.model, "max_output_tokens": args.max_output_tokens, "recording": RECORDING}
     agent = AgentSpec(
         "support-agent",
-        f"Support agent on {args.model}",
-        "model",
+        f"Support agent on a scripted provider in place of {args.model}" if args.rehearsal else f"Support agent on {args.model}",
+        "rehearsal" if args.rehearsal else "model",
         lambda _, directory: live_agent(settings, budget, directory, max_output_tokens=args.max_output_tokens),
         how,
     )
@@ -249,8 +252,8 @@ def _live(args: argparse.Namespace) -> tuple[tuple[AgentSpec, ...], Budget, Pric
 def _recorded(earlier: Path) -> tuple[tuple[AgentSpec, ...], PriceTable | None, dict[str, Any] | None]:
     """The same trials as an earlier run with a model, answered from its recordings."""
     manifest = _manifest(earlier)
-    if manifest["numbers_from"] == "scripted":
-        raise Refused(f"{earlier} is a run with scripted agents. It has no model recordings to replay.")
+    if manifest["numbers_from"] in ("scripted", "rehearsal"):
+        raise Refused(f"{earlier} is a run without a model. It has no model recordings to replay.")
     first = next((path for path in sorted(earlier.glob("trials/**/manifest.json"))), None)
     prices = None if first is None else json.loads(first.read_text(encoding="utf-8"))["prices"]
 

@@ -153,6 +153,7 @@ def start(args: argparse.Namespace) -> int:
     command += ["--deadline-s", str(plan["deadline_s"]), "--model-timeout-s", str(plan["model_timeout_s"])]
     command += ["--model", spec["model"], "--model-api", "openai", "--key-env", WORD, "--prices", str(out / "prices.json")]
     command += ["--max-output-tokens", str(spec["max_output"]), "--cap-usd", f"{room:.6f}", "--out", str(out / "bench")]
+    command += ["--rehearsal"] if rehearsal else []
     calling = [entry.key for entry in entries]
     trials = len(calling) * len(plan["subjects"]) * plan["repeats"]
     print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{len(calling)} scenarios x {len(plan['subjects'])} subjects x {plan['repeats']} repeats = {trials} trials, {mine['jobs']} at a time.")
@@ -174,7 +175,7 @@ def start(args: argparse.Namespace) -> int:
         "requests": sum(line.get("kind") == "reserve" for line in lines),
         "requests_failed_and_charged_in_full": sum(not line["known"] for line in settled),
         "charged_usd": round(sum(line["usd"] for line in settled), 6),
-        "prices": "made up by a script" if rehearsal else "list prices",
+        "prices": "list prices on the token counts of a script" if rehearsal else "list prices",
     }
     run = {
         "model": args.model,

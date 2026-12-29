@@ -765,6 +765,8 @@ def origin(manifest: Mapping[str, Any]) -> str:
     name = f"{model.get('model', 'unknown')} through the {model.get('api', 'unknown')} API"
     if kind == "replay":
         return f"Numbers from RECORDED answers of a real model ({name}), replayed without a new call."
+    if kind == "rehearsal":
+        return f"Numbers from a REHEARSAL: a scripted provider answered in place of {name}. They say nothing about a model."
     return f"Numbers from a REAL model ({name}). Every answer is recorded in the bundles."
 
 
