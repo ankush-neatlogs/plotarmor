@@ -156,7 +156,7 @@ class EmailPack(Pack):
             "pagination": "The tool does not page results.",
             "rate_limits": "The in-memory outbox has no rate limit.",
         }
-        return {
+        tools = {
             "send_email": Tool(
                 definition=ToolDef(
                     name="send_email",
@@ -207,3 +207,43 @@ class EmailPack(Pack):
                 function=self.list_sent,
             ),
         }
+        queues = self._simulation.get("queues", {})
+        if isinstance(queues, Mapping):
+            for target, setting in queues.items():
+                if not isinstance(setting, Mapping) or not isinstance(setting.get("status_tool"), str):
+                    continue
+                status_name = setting["status_tool"]
+                job_id = str(setting.get("job_id", "job-1"))
+                status = str(setting.get("status", "queued"))
+
+                def status_tool(
+                    *,
+                    job_id: str | None = None,
+                    _job_id: str = job_id,
+                    _status: str = status,
+                    _name: str = status_name,
+                ) -> dict[str, str]:
+                    arguments = {"job_id": job_id} if job_id is not None else {}
+                    return self._run_tool(
+                        _name,
+                        arguments,
+                        lambda: {"job_id": job_id or _job_id, "status": _status},
+                    )
+
+                tools[status_name] = Tool(
+                    definition=ToolDef(
+                        name=status_name,
+                        version="1",
+                        input_schema=object_schema({"job_id": {"type": "string"}}),
+                        output_schema=object_schema(
+                            {"job_id": {"type": "string"}, "status": {"type": "string"}},
+                            ("job_id", "status"),
+                        ),
+                        side_effect=SideEffectKind.READ,
+                        timeout_ms=1000,
+                        permissions=("email:read",),
+                        not_applicable=no_pagination,
+                    ),
+                    function=status_tool,
+                )
+        return tools
