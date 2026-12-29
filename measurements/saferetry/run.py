@@ -16,9 +16,11 @@ what it may cost. The model client is made by the benchmark, in their `run.py`, 
 from __future__ import annotations
 
 import argparse
+import atexit
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,17 +79,21 @@ def main() -> int:
 def load(repo: Path) -> Any:
     """Their `run.py` as a module, from the pinned commit and without a change."""
     unchanged(repo)
-    sys.dont_write_bytecode = True  # nothing is written into their checkout
+    read_no_caches()
     sys.path.insert(0, str(repo))
-    before = sys.pycache_prefix
-    with tempfile.TemporaryDirectory() as empty:
-        sys.pycache_prefix = empty  # their compiled files are not read: git cannot say if they fit the source
-        try:
-            import run
-            import saferetry.agent  # noqa: F401 - they import it later, when compiled files count again
-        finally:
-            sys.pycache_prefix = before
+    import run
+
     return run
+
+
+def read_no_caches() -> None:
+    """For this process and those that it starts, until they end: Python takes no compiled file from beside a
+    source, because git cannot say if the two fit. It looks in an empty folder, and writes nothing there."""
+    empty = tempfile.mkdtemp(prefix="no-compiled-files-")
+    atexit.register(shutil.rmtree, empty, ignore_errors=True)
+    sys.pycache_prefix = os.environ["PYTHONPYCACHEPREFIX"] = empty
+    sys.dont_write_bytecode = True
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 def unchanged(repo: Path) -> None:
