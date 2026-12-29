@@ -185,6 +185,10 @@ test("a value that was sent stays out of every record of its error", async () =>
     ["text with NaN", (sent) => { sent.body = ""; throw fail(); }, { body: `{"password": "${secret}", "score": NaN}` }],
     ["second argument", () => { throw fail(); }, {}, { password: secret }],
     ["second argument, a class", () => { throw fail(); }, {}, new (class { password = secret; })()],
+    ["second argument, a function", () => { throw fail(); }, {}, Object.assign(() => {}, { password: secret })],
+    ["second argument, a function in it", () => { throw fail(); }, {}, { fetch: Object.assign(async () => {}, { auth: { token: secret } }) }],
+    ["second argument, a class itself", () => { throw fail(); }, {}, class { static password = secret; }],
+    ["second argument, a hidden field", () => { throw fail(); }, {}, Object.defineProperty({}, "password", { value: secret })],
     ["second argument, headers", () => { throw fail(); }, {}, { headers: new Headers({ authorization: secret }) }],
   ];
   for (const [what, execute, sent, options] of tools) {
@@ -195,6 +199,18 @@ test("a value that was sent stays out of every record of its error", async () =>
     assert.equal(sink.bodies().filter((body) => body.kind === "tool_result").length, 1);
     assert.ok(!(JSON.stringify(sink.events) + told.join()).includes(secret), what);
   }
+});
+
+test("the options of a framework do not cost an error its text", async () => {
+  const sink = new Memory();
+  const armor = make({ events: sink });
+  const tool = armor.tool({ name: "t", input_schema: { type: "object" } }, (_: object, _options: object) => { throw new Error("the card was declined"); });
+  const options = {
+    abortSignal: AbortSignal.timeout(60_000), toolCallId: "call-1", messages: [{ role: "user", content: "hello" }], log: console.log,
+    onStep() {}, old: function () {}, kind: class { static create() {} }, at: new Date(), size: Buffer.alloc(10),
+  };
+  await armor.run({}, () => assert.throws(() => tool({}, options)));
+  assert.equal(sink.bodies().flatMap((body) => (body.kind === "tool_result" ? [body.error?.message] : []))[0], "the card was declined");
 });
 
 test("a request for a tool that is not wrapped yet is stored without its fields", async () => {

@@ -96,6 +96,12 @@ export function withoutTokens(text: string): string {
   return safe;
 }
 
+const isObject = (value: unknown): value is object => (typeof value === "object" && value !== null) || typeof value === "function";
+
+/** Also those that a loop over the object does not show. */
+const ownFields = (value: object): [string, unknown][] =>
+  Object.getOwnPropertyNames(value).map((name) => [name, (value as Record<string, unknown>)[name]]);
+
 /**
  * Whether the arguments of a call hold a value under a secret name or one in `redact`. Asked before the
  * call: a tool may take such a field out of its arguments, and then put its value in an error text.
@@ -110,12 +116,13 @@ export function holdsSecret(value: unknown, redact: readonly string[], parsed: (
     while (waiting.length) {
       let next = waiting.pop();
       if (typeof next === "string") next = parsed(next);
-      if (typeof next !== "object" || next === null || seen.has(next) || ArrayBuffer.isView(next)) continue;
+      // A function can carry fields of its own, such as a client with its password.
+      if (!isObject(next) || seen.has(next) || ArrayBuffer.isView(next)) continue;
       if (seen.size > MAX_OBJECTS || (Array.isArray(next) && next.length > MAX_OBJECTS)) return true; // too much to look at
       seen.add(next);
       const entries: Iterable<[unknown, unknown]> = next instanceof Map || next instanceof Headers
         ? next.entries() as Iterable<[unknown, unknown]>
-        : next instanceof Set ? [...next].map((item) => [null, item]) : Object.entries(next);
+        : next instanceof Set ? [...next].map((item) => [null, item]) : ownFields(next);
       const beside = nameBeside(next as Record<string, unknown>);
       for (const [name, item] of entries) {
         if (named(name, item) || (name === "value" && named(beside, item))) return true;
