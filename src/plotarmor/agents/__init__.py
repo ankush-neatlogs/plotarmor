@@ -4,7 +4,7 @@ from plotarmor.agents.command import CommandAgent
 from plotarmor.agents.http import HttpAgent
 from plotarmor.agents.in_process import Answer, InProcessAgent
 from plotarmor.agents.mcp import McpAgent
-from plotarmor.agents.trial import DifferentInputs, Trial, run_trial, same_inputs
+from plotarmor.agents.trial import DifferentInputs, Trial, UnfinishedCall, run_trial, same_inputs
 
 __all__ = [
     "Answer",
@@ -14,6 +14,7 @@ __all__ = [
     "InProcessAgent",
     "McpAgent",
     "Trial",
+    "UnfinishedCall",
     "run_trial",
     "same_inputs",
 ]

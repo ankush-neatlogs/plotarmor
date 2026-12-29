@@ -316,6 +316,7 @@ class HttpAgentTest(unittest.TestCase):
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
+                self.rfile.read(int(self.headers["Content-Length"]))
                 seen.append(self.headers["Authorization"])
                 self.send_response(200)
                 self.end_headers()

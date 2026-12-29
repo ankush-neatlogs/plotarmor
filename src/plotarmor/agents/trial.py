@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from typing import Any
 from plotarmor.chain import Chain
 from plotarmor.contract import Effect
 from plotarmor.faults import FaultLayer
-from plotarmor.interfaces import AgentAdapter, AgentTool, Invocation, Tool, ToolPack
+from plotarmor.interfaces import AgentAdapter, AgentTool, Invocation, Tool, ToolError, ToolPack
 from plotarmor.runtime import Armor, SqliteEventStore
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
@@ -47,6 +48,7 @@ from plotarmor.schema import (
 from plotarmor.shield import SqliteActionStore
 
 ORGANIZATION, PROJECT = "local", "trials"
+FINISH_SECONDS = 2.0  # for a call that is under way when the agent ends
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +75,10 @@ class Trial:
 
 class DifferentInputs(ValueError):
     """Trials that differ in more than PlotArmor's switches cannot be compared."""
+
+
+class UnfinishedCall(RuntimeError):
+    """A tool was still at work when the run was over, so nobody can say what the run did."""
 
 
 def same_inputs(trials: Sequence[Trial]) -> None:
@@ -114,6 +120,9 @@ def run_trial(
     `directory` gets `events.db`, and `actions.db` for a subject with the Shield. Use a new one for
     each trial, or the Shield takes the trial for a repeat of the last one. The raw subject writes
     nothing.
+
+    Raises UnfinishedCall if a call outlasts the run. Such a trial has no result: the tool can still write
+    when everything has been counted.
 
     `packs` replaces the fresh sandboxes: for a target system that lives on after the process, as
     when a crashed run is started again. It is used as it is, without a reset. `task_id` names the
@@ -189,7 +198,10 @@ def _raw(
 
         return call
 
-    result = agent.run(scenario.task, _for_agent(tools, {n: through(t) for n, t in tools.items()}), deadline_ms)
+    gate = _Gate()
+    calls = {name: gate.guard(name, through(tool)) for name, tool in tools.items()}
+    result = agent.run(scenario.task, _for_agent(tools, calls), deadline_ms)
+    gate.close()
     return result, tuple(notes.faults)
 
 
@@ -222,7 +234,10 @@ def _recorded(
         run = armor.run(task_id=task_id, requests=scenario.requests, run_id=_run_id(), faults=scenario.fault_plan)
         with run:
             run.message(scenario.task)
-            result = agent.run(scenario.task, _for_agent(tools, wrapped), deadline_ms)
+            gate = _Gate()
+            calls = {name: gate.guard(name, call) for name, call in wrapped.items()}
+            result = agent.run(scenario.task, _for_agent(tools, calls), deadline_ms)
+            gate.close()
             for turn in result.usage or ():
                 run.usage(
                     turn.model,
@@ -245,6 +260,40 @@ def _recorded(
 
 
 # --- Parts -----------------------------------------------------------------------------------------
+
+
+class _Gate:
+    """Closed when the agent has ended. An agent, or an adapter that did not wait, can have threads that go
+    on, and what they write then would be in no result."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._running: list[str] = []
+        self._closed = False
+
+    def guard(self, name: str, function: Callable[..., Any]) -> Callable[..., Any]:
+        def call(**arguments: Any) -> Any:
+            with self._changed:
+                if self._closed:
+                    raise ToolError("run_ended", f"The run is over. {name} was not called.")
+                self._running.append(name)
+            try:
+                return function(**arguments)
+            finally:
+                with self._changed:
+                    self._running.remove(name)
+                    self._changed.notify_all()
+
+        return call
+
+    def close(self) -> None:
+        with self._changed:
+            self._closed = True
+            if not self._changed.wait_for(lambda: not self._running, FINISH_SECONDS):
+                raise UnfinishedCall(
+                    f"{', '.join(sorted(set(self._running)))} was still running {FINISH_SECONDS:g} seconds after the "
+                    "agent had ended. It can still write, so this trial has no result."
+                )
 
 
 class _Notes:

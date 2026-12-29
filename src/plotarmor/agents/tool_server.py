@@ -16,6 +16,7 @@ import contextvars
 import hmac
 import json
 import secrets
+import socket
 import threading
 import time
 from collections.abc import Sequence
@@ -30,9 +31,10 @@ MODERN = "2026-07-28"
 HANDSHAKE = ("2025-11-25", "2025-06-18", "2025-03-26")  # newest first
 MAX_BODY_BYTES = 10_000_000
 IDLE_SECONDS = 60.0
+HANG_UP_SECONDS = 0.5
 
 _META = "io.modelcontextprotocol/"
-_SERVER = {"name": "plotarmor-tools", "version": "1"}
+_SERVER = {"name": "tools", "version": "1"}  # the agent need not know who tests it
 _CAPABILITIES: dict[str, Any] = {"tools": {}}
 
 
@@ -53,7 +55,9 @@ class ToolServer:
         """`ends_at` is the deadline by `time.monotonic()`."""
         self._tools = {tool.name: tool for tool in tools}
         self._ends_at = ends_at
-        self._over = threading.Event()
+        self._calls = threading.Condition()  # guards the three below
+        self._over = self._hurry = False
+        self._open = 0
         self._context = contextvars.copy_context()
         self.token = secrets.token_urlsafe(24)
         self._http = _Http(("127.0.0.1", 0), _Handler)
@@ -71,10 +75,22 @@ class ToolServer:
         self._http.shutdown()
         self._thread.join()
         self._http.server_close()
+        self._http.hang_up()
 
     def end_calls(self) -> None:
-        """No call that comes from now on reaches a tool."""
-        self._over.set()
+        """No call that comes from now on reaches a tool, and `finish` does not wait any longer."""
+        with self._calls:
+            self._over = self._hurry = True
+            self._calls.notify_all()
+
+    def finish(self) -> bool:
+        """The agent has ended. Start no call any more, and wait for those that have started, until the
+        deadline. False if one still runs: it can write after the run, so the run did not end well."""
+        with self._calls:
+            self._over = True
+            left = max(0.0, self._ends_at - time.monotonic())
+            self._calls.wait_for(lambda: self._open == 0 or self._hurry, left)
+            return self._open == 0
 
     def described(self) -> list[dict[str, Any]]:
         return [
@@ -90,13 +106,19 @@ class ToolServer:
             return _failed("UnknownTool", f"There is no tool {name}.")
         if not isinstance(arguments, dict):
             return _failed("InvalidArguments", "The arguments must be an object.")
-        if self._over.is_set() or time.monotonic() >= self._ends_at:
-            return _failed("RunEnded", "The run is over. The tool was not called.")
+        with self._calls:  # from here on, `finish` knows of this call
+            if self._over or time.monotonic() >= self._ends_at:
+                return _failed("RunEnded", "The run is over. The tool was not called.")
+            self._open += 1
         try:
             result = self._context.copy().run(lambda: tool.call(**arguments))
             json.dumps(result, allow_nan=False)
         except Exception as error:  # noqa: BLE001 - the agent gets it, as it would in one process
             return _failed(type(error).__name__, str(error))
+        finally:
+            with self._calls:
+                self._open -= 1
+                self._calls.notify_all()
         return {"ok": True, "result": result}
 
     def mcp(self, message: Any, headers: Message) -> tuple[int, dict[str, Any] | None]:
@@ -193,6 +215,38 @@ class _Http(ThreadingHTTPServer):
     block_on_close = False  # a tool that still runs must not hold the end of the run
     tools: ToolServer
 
+    def __init__(self, *args: Any) -> None:
+        self._lock = threading.Lock()
+        self._connections: dict[socket.socket, threading.Thread] = {}
+        super().__init__(*args)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        worker = threading.Thread(target=self.process_request_thread, args=(request, client_address), daemon=True)
+        with self._lock:
+            self._connections[request] = worker
+        worker.start()
+
+    def shutdown_request(self, request: Any) -> None:
+        with self._lock:
+            self._connections.pop(request, None)
+        super().shutdown_request(request)
+
+    def hang_up(self) -> None:
+        """End the connections that are left. An answer that is on its way may still go out first. Only a
+        tool that has not returned keeps its thread."""
+        with self._lock:
+            left = dict(self._connections)
+        ends_at = time.monotonic() + HANG_UP_SECONDS
+        for how in (socket.SHUT_RD, socket.SHUT_RDWR):
+            for connection in left:
+                try:
+                    connection.shutdown(how)
+                except OSError:
+                    pass  # it has just ended by itself
+            for worker in left.values():
+                worker.join(max(0.0, ends_at - time.monotonic()))
+            ends_at += HANG_UP_SECONDS
+
     def handle_error(self, request: Any, client_address: Any) -> None:
         """A client that has gone is no news."""
 
@@ -205,7 +259,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         tools = self.server.tools
         given = self.headers.get("Authorization", "").encode()
-        length = self.headers.get("Content-Length", "")
+        lengths = self.headers.get_all("Content-Length", [])
+        length = lengths[0] if len(lengths) == 1 and "Transfer-Encoding" not in self.headers else ""
         if not hmac.compare_digest(given, f"Bearer {tools.token}".encode()):
             self._answer(401, None, close=True)
         elif self.headers.get("Origin") is not None:  # a web page, and none has business here
@@ -215,7 +270,11 @@ class _Handler(BaseHTTPRequestHandler):
         elif not (length.isascii() and length.isdigit()) or int(length) > MAX_BODY_BYTES:
             self._answer(413 if length.isdigit() else 411, None, close=True)
         else:
-            self._handle(tools, self.rfile.read(int(length)))
+            body = self.rfile.read(int(length))
+            if len(body) == int(length):
+                self._handle(tools, body)
+            else:  # the sender broke off, and what is here may not be what it wanted
+                self._answer(400, None, close=True)
 
     def _handle(self, tools: ToolServer, body: bytes) -> None:
         try:

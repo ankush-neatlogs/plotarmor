@@ -10,12 +10,16 @@ import queue
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from io import BufferedReader
+from pathlib import Path
 from typing import Any, BinaryIO, cast
 
+from plotarmor.agents.stopping import Runs, Stop
 from plotarmor.contract import NOT_BLANK
 from plotarmor.interfaces import AgentTool
 from plotarmor.schema import AgentResult, AgentVersion, ErrorInfo, ExitStatus, ModelUsage
@@ -29,9 +33,6 @@ SAFE_ENVIRONMENT = (
     "LC_ALL",
     "LC_CTYPE",
     "TZ",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
     "SYSTEMROOT",
     "PATHEXT",
 )
@@ -41,7 +42,9 @@ class CommandAgent:
     """Run a local command as an `AgentAdapter`.
 
     The command is an argument sequence and never runs through a shell. Only a small allowlist of
-    environment variables is passed to it. stdin and stdout speak JSON Lines, one object on each
+    environment variables is passed to it. Each run has a new, empty working folder, so the command does
+    not see where the records of a trial are, nor from their names what it runs under. An argument
+    that names a file is made absolute for that. stdin and stdout speak JSON Lines, one object on each
     line. The command writes `tool_call`, `final` and `error` events. The adapter returns its actual
     exit status, final answer and reported usage, and gives unknown usage and costs as None.
     """
@@ -53,23 +56,25 @@ class CommandAgent:
         if not arguments or any(not isinstance(part, str) or not part for part in arguments):
             raise ValueError("command must contain at least one non-empty string argument.")
         self._version = version
-        self._command = arguments
-        self._lock = threading.Lock()
-        self._stopped = threading.Event()
-        self._process: subprocess.Popen[bytes] | None = None
+        self._command = tuple(absolute(part) for part in arguments)
+        self._runs = Runs()
 
     def version(self) -> AgentVersion:
         return self._version
 
     def stop(self) -> None:
-        self._stopped.set()
-        with self._lock:
-            process = self._process
-        if process is not None:
-            _terminate(process)
+        self._runs.stop()
 
     def run(self, message: str, tools: Sequence[AgentTool], deadline_ms: int) -> AgentResult:
-        self._stopped.clear()
+        with self._runs.one() as stopped, run_folder() as folder:
+            return self.run_in(folder, message, tools, deadline_ms, stopped)
+
+    def run_in(
+        self, folder: Path, message: str, tools: Sequence[AgentTool], deadline_ms: int, stopped: Stop
+    ) -> AgentResult:
+        """A run in this working folder, which ends when `stopped` is set."""
+        if stopped.is_set():
+            return self._result(ExitStatus.STOPPED)
         if deadline_ms <= 0:
             return self._result(ExitStatus.TIMED_OUT)
         ends_at = time.monotonic() + deadline_ms / 1000
@@ -97,16 +102,15 @@ class CommandAgent:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 shell=False,
-                env=_environment(),
+                cwd=folder,
+                env=_environment(folder),
                 start_new_session=os.name == "posix",
             )
         except (OSError, ValueError) as error:
             return self._failed("start_failed", f"The command could not start: {error}.")
-        with self._lock:
-            self._process = process
-        if self._stopped.is_set():
+        stopped.then(lambda: _terminate(process))
+        if stopped.is_set():
             _finish(process, (), ())
-            self._release(process)
             return self._result(ExitStatus.STOPPED)
         out: queue.Queue[tuple[str, str]] = queue.Queue()
         readers = (
@@ -117,10 +121,9 @@ class CommandAgent:
             reader.start()
         writers: list[threading.Thread] = []
         try:
-            return self._converse(process, request, tools, out, ends_at, writers)
+            return self._converse(process, request, tools, out, ends_at, writers, stopped)
         finally:
             _finish(process, readers, writers)
-            self._release(process)
 
     def _converse(
         self,
@@ -130,6 +133,7 @@ class CommandAgent:
         out: queue.Queue[tuple[str, str]],
         ends_at: float,
         writers: list[threading.Thread],
+        stopped: Stop,
     ) -> AgentResult:
         by_name = {tool.name: tool for tool in tools}
         final_seen = False
@@ -155,7 +159,7 @@ class CommandAgent:
 
         def deadline_result() -> AgentResult:
             nonlocal exit_code
-            if self._stopped.is_set():
+            if stopped.is_set():
                 return unfinished(ExitStatus.STOPPED)
             if exit_code is None:
                 exit_code = process.poll()
@@ -172,15 +176,15 @@ class CommandAgent:
                     _terminate(process)
             return exit_code is not None
 
-        written = _write_before(process, request, ends_at, self._stopped, writers)
-        if self._stopped.is_set():
+        written = _write_before(process, request, ends_at, stopped, writers)
+        if stopped.is_set():
             return unfinished(ExitStatus.STOPPED)
         if written is not True:
             delivery_error = "The command did not accept the run input."
         if not observe_exit() and (written is None or time.monotonic() >= ends_at):
             return deadline_result()
         while True:
-            if self._stopped.is_set():
+            if stopped.is_set():
                 return unfinished(ExitStatus.STOPPED)
             if exit_code is not None and stdout_done:
                 block = 0.0
@@ -193,7 +197,7 @@ class CommandAgent:
                 kind, payload = out.get(timeout=block)
             except queue.Empty:
                 kind, payload = "", ""
-            if self._stopped.is_set():
+            if stopped.is_set():
                 return unfinished(ExitStatus.STOPPED)
             if kind == "stdout_eof":
                 stdout_done = True
@@ -230,14 +234,14 @@ class CommandAgent:
                     if isinstance(parsed_call, str):
                         return self._malformed(parsed_call)
                     call_id, name, arguments = parsed_call
-                    if self._stopped.is_set():
+                    if stopped.is_set():
                         return unfinished(ExitStatus.STOPPED)
                     if time.monotonic() >= ends_at:
                         return deadline_result()
                     response = _call_tool_before(
-                        by_name, call_id, name, arguments, ends_at, self._stopped
+                        by_name, call_id, name, arguments, ends_at, stopped
                     )
-                    if self._stopped.is_set():
+                    if stopped.is_set():
                         return unfinished(ExitStatus.STOPPED)
                     if response is None or time.monotonic() >= ends_at:
                         return deadline_result()
@@ -247,9 +251,9 @@ class CommandAgent:
                         )
                         continue
                     written = _write_before(
-                        process, _encode(response), ends_at, self._stopped, writers
+                        process, _encode(response), ends_at, stopped, writers
                     )
-                    if self._stopped.is_set():
+                    if stopped.is_set():
                         return unfinished(ExitStatus.STOPPED)
                     if written is False:
                         delivery_error = delivery_error or "The command did not accept a tool result."
@@ -272,7 +276,7 @@ class CommandAgent:
             if exit_code is None:
                 observe_exit()
             if exit_code is not None and stdout_done and kind == "":
-                if self._stopped.is_set():
+                if stopped.is_set():
                     return unfinished(ExitStatus.STOPPED)
                 if exit_code != 0:
                     return exit_failure()
@@ -283,11 +287,6 @@ class CommandAgent:
                         ExitStatus.COMPLETED, self._version, final_message, final_usage
                     )
                 return self._malformed("The command ended without a final result.")
-
-    def _release(self, process: subprocess.Popen[bytes]) -> None:
-        with self._lock:
-            if self._process is process:
-                self._process = None
 
     def _result(
         self, status: ExitStatus, usage: tuple[ModelUsage, ...] | None = None
@@ -301,8 +300,27 @@ class CommandAgent:
         return self._failed("malformed_result", message)
 
 
-def _environment() -> dict[str, str]:
-    return {name: os.environ[name] for name in SAFE_ENVIRONMENT if name in os.environ}
+@contextmanager
+def run_folder() -> Iterator[Path]:
+    """A new, empty folder for one run. Neither its name nor the folder around it says anything."""
+    with tempfile.TemporaryDirectory(prefix="run-", ignore_cleanup_errors=True) as around:
+        folder = Path(around, "work")
+        folder.mkdir()
+        yield folder
+
+
+def absolute(part: str) -> str:
+    """The run has another working folder than the program that names the file."""
+    try:
+        return os.path.abspath(part) if os.path.isfile(part) else part
+    except ValueError:  # such as a null character. The start of the command reports it
+        return part
+
+
+def _environment(folder: Path) -> dict[str, str]:
+    """The usual folder for temporary files is not passed on: records of trials can be there."""
+    allowed = {name: os.environ[name] for name in SAFE_ENVIRONMENT if name in os.environ}
+    return {**allowed, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(folder))}
 
 
 def _encode(payload: object) -> bytes:
@@ -313,7 +331,7 @@ def _write_before(
     process: subprocess.Popen[bytes],
     data: bytes,
     ends_at: float,
-    stopped: threading.Event,
+    stopped: Stop,
     writers: list[threading.Thread],
 ) -> bool | None:
     if stopped.is_set() or time.monotonic() >= ends_at:
@@ -574,7 +592,7 @@ def _call_tool_before(
     name: str,
     arguments: Mapping[str, Any],
     ends_at: float,
-    stopped: threading.Event,
+    stopped: Stop,
 ) -> dict[str, Any] | None:
     completed = threading.Event()
     results: list[dict[str, Any]] = []
