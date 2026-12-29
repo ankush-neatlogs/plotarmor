@@ -340,7 +340,9 @@ class ReviewFixTest(unittest.TestCase):
         self.assertEqual(statuses["receipts.final_claims"], Status.NOT_ASSESSED)
         self.assertEqual(statuses["outcome.requested_effects"], Status.NOT_ASSESSED)
         self.assertEqual(statuses["toolcert.idempotency"], Status.NOT_ASSESSED)
-        self.assertTrue(all(finding.status is Status.NOT_ASSESSED for finding in checked.findings))
+        # Nobody set a cost limit, so that check does not apply. All others are open.
+        self.assertIs(statuses.pop("economics.cost_per_success"), Status.NOT_APPLICABLE)
+        self.assertEqual(set(statuses.values()), {Status.NOT_ASSESSED})
 
 
 if __name__ == "__main__":

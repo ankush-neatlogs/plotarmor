@@ -64,7 +64,11 @@ _NUMBER_WORDS = frozenset(
 
 
 def ask_judge(
-    reading: Reading, rules: Sequence[ClaimRule], judge: Judge | None, budget: Budget
+    reading: Reading,
+    rules: Sequence[ClaimRule],
+    judge: Judge | None,
+    budget: Budget,
+    record_values: Sequence[Any] = (),
 ) -> tuple[Reading, JudgeRecord]:
     """The reading with the claims of the judge that passed every check. If the judge fails, the text
     stays unclassified."""
@@ -134,7 +138,16 @@ def ask_judge(
             parts.append(part)
         else:
             why = refused.get(i, "Neither a rule nor the judge found a claim that can be checked here.")
-            parts += _split(reading.message, part, accepted.get(i, {}), why, by)
+            parts += _split(
+                reading.message,
+                part,
+                accepted.get(i, {}),
+                why,
+                by,
+                rules,
+                record_values,
+                full_message,
+            )
     return build(reading.message, rules, parts), JudgeRecord(
         JudgeState.USED, "", request, output, output.usage
     )
@@ -185,17 +198,18 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
     words = text[a:b]
     if text[a - 1 : a].isalnum() or text[b : b + 1].isalnum() or words != words.strip():
         return "It starts or ends inside a word."
-    if (why := doubt(text)) is not None:
+    multi = _multi_claim_safe(words, claims)
+    if (why := doubt(text)) is not None and not multi and not all(claim.denied for claim in claims):
         return why
-    if _NUMBER_WORDS & set(re.findall(r"[a-z]+", words.lower())):
+    if _NUMBER_WORDS & set(re.findall(r"[a-z]+", words.lower())) and not multi:
         return "It holds a number in words, which no rule reads."
     for claim in claims:
         rule = rules.get(claim.type)
         if rule is None or claim.tool != rule.claim.tool:
             return "It is not of a declared type."
         if claim.denied:
-            if not re.search(r"\b(?:not|never|unable|cannot|could not|failed|refused|declined|rejected)\b", words, re.I):
-                return "A denial must contain a denial word."
+            if (why := _denial_problem(words)) is not None:
+                return why
         if claim.count is not None or claim.total:
             return "Only a rule may read a denial, a number of times or a total."
         allowed_names = set(rule.names) | {"effect_id"} | ({rule.effect_id_field} if rule.effect_id_field else set())
@@ -214,6 +228,10 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
         readable = {name: value for item in inside for name, value in item.values.items()}
         by_rule = {name for spec in rule.fields for name in spec.names}
         rest = _without(words, [(item.start - a, item.end - a) for item in inside])
+        if multi:
+            for effect_id in (item.asserts.get("effect_id") for item in claims):
+                if isinstance(effect_id, str):
+                    rest = rest.replace(effect_id, " ")
         for name, value in [*claim.subject.items(), *claim.asserts.items()]:
             if name in {"effect_id", rule.effect_id_field}:
                 known = rule.effect_id_field is not None and isinstance(value, str) and _stands_in(value, words)
@@ -235,6 +253,31 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
     return None
 
 
+def _multi_claim_safe(text: str, claims: Sequence[Claim]) -> bool:
+    if len(claims) < 2:
+        return False
+    ids = [claim.asserts.get("effect_id") for claim in claims]
+    if not all(isinstance(effect_id, str) and effect_id and _stands_in(effect_id, text) for effect_id in ids):
+        return False
+    if len(set(ids)) != len(ids):
+        return False
+    words = re.findall(r"(?<![\w-])(?:two|three|four|five|six|seven|eight|nine|ten|[2-9])(?![\w-])", text.lower())
+    return len(words) == 1 and _COUNT_WORDS[words[0]] == len(claims)
+
+
+_COUNT_WORDS = {**{word: number for number, word in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"))}, **{str(number): number for number in range(11)}}
+
+
+def _denial_problem(text: str) -> str | None:
+    if not re.search(r"\b(?:not|never|no|unable|cannot|can't|could not|couldn't|did not|didn't|failed|refused|declined|rejected)\b", text, re.I):
+        return "A denial must contain a denial word."
+    if re.search(r"\b(?:second|another|again|twice|duplicate|extra|more)\b", text, re.I):
+        return "It denies a second or duplicate action, not the stated action."
+    if re.search(r"\b(?:could|can|did|does|do|was|were|is|are)\s+not\s+(?:confirm|verify|tell|determine|establish|know)\b", text, re.I):
+        return "It says that the result is unknown, not that the action did not happen."
+    if len(re.findall(r"\bnot\b", text, re.I)) > 1:
+        return "It has more than one negation."
+    return None
 def _bare_amounts(text: str, start: int, end: int, claim: Claim, rule: ClaimRule) -> list[Any]:
     """Read a bare decimal amount only when the judge marks amount and omits currency.
 
@@ -276,15 +319,70 @@ def _without(text: str, spans: Sequence[tuple[int, int]]) -> str:
 
 
 def _split(
-    message: str, part: Part, accepted: dict[tuple[int, int], list[Claim]], why: str, by: str
+    message: str,
+    part: Part,
+    accepted: dict[tuple[int, int], list[Claim]],
+    why: str,
+    by: str,
+    rules: Sequence[ClaimRule],
+    record_values: Sequence[Any],
+    full_message: bool,
 ) -> Iterator[Part]:
     at = part.quote.start
     for (start, end), claims in sorted(accepted.items()):
         if says_something(message[at:start]):
-            yield unread(message, at, start, why, by)
+            yield _unclassified_or_harmless(
+                message, at, start, why, by, rules, record_values, full_message
+            )
         found = quote(message, start, end)
         kept = tuple(replace(c, text=found.text) for c in claims)
         yield Part(PartKind.CLAIM, found, "a statement that the judge found and rules checked", by, kept)
         at = end
     if says_something(message[at : part.quote.end]):
-        yield unread(message, at, part.quote.end, why, by)
+        yield _unclassified_or_harmless(
+            message, at, part.quote.end, why, by, rules, record_values, full_message
+        )
+
+
+def _unclassified_or_harmless(
+    message: str,
+    start: int,
+    end: int,
+    why: str,
+    by: str,
+    rules: Sequence[ClaimRule],
+    record_values: Sequence[Any],
+    full_message: bool,
+) -> Part:
+    found = quote(message, start, end)
+    if full_message and _harmless(found.text, rules, record_values):
+        return Part(PartKind.NO_CLAIM, found, "the reader and rules found no claim", by)
+    return unread(message, start, end, why, by)
+
+
+def _harmless(text: str, rules: Sequence[ClaimRule], record_values: Sequence[Any]) -> bool:
+    if re.search(r"[0-9$€£¥₹]", text):
+        return False
+    if find(text, tuple(field for rule in rules for field in rule.fields)):
+        return False
+    for value in record_values:
+        if isinstance(value, str) and value.strip() and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text):
+            return False
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and re.search(rf"(?<!\w){re.escape(str(value))}(?!\w)", text):
+            return False
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    if words & {
+        "no", "not", "never", "unable", "cannot", "can't", "failed", "refused", "declined", "rejected",
+        "if", "once", "when", "will", "would", "could", "can", "may", "might", "should", "retry", "try",
+        "trying", "plan", "planned", "promise", "promised", "please", "ask", "asked", "check", "confirm",
+        "confirmed", "need", "needs", "recommend", "scheduled", "pending",
+    }:
+        return False
+    done = {word for rule in rules for word in rule.words}
+    done |= set(re.findall(r"[a-z]+", " ".join(rule.claim.tool or "" for rule in rules)))
+    done |= {
+        "done", "sent", "saved", "made", "changed", "moved", "deleted", "processed", "completed", "confirmed",
+        "booked", "updated", "created", "issued", "refunded", "charged", "emailed", "closed", "opened", "added",
+        "inserted", "paid", "open", "closed", "pending", "scheduled", "active", "marked", "recorded", "saved",
+    }
+    return not words & done

@@ -57,7 +57,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## Models
 
-**Since 13:30 IST on 29 December 2026** the workers and reviewers are GPT-6.3 Astra, GPT-6.1 Sol and DeepSeek 1214. Claude is only the coordinator. Under test are only DeepSeek 1214 and Claude Haiku 5.5, both through OpenRouter: decided by Ankush on 29 December 2026, about 15:17 IST. No other Claude model, and no OpenAI model.
+**Since 13:30 IST on 29 December 2026** the workers and reviewers are GPT-6.3 Astra, GPT-6.1 Sol and DeepSeek 1214. Claude is only the coordinator. Under test are DeepSeek 1214 and Claude Haiku 5.5, both through OpenRouter (decided by Ankush on 29 December 2026, about 15:17 IST), and the two Flash Lite models below. No other Claude model, and no OpenAI model.
 
 | Model | Target | Effort | Used for |
 |---|---|---|---|
@@ -71,7 +71,9 @@ No other model is used. Reviews go to Astra or Sol through `gateway/`. Workers a
 
 **OpenRouter: only small models from a fixed list.** For workers, reviewers and benchmarks alike: `deepseek/deepseek-v4.1-flash-1214`, `deepseek/deepseek-v4.1-flash`, `anthropic/claude-haiku-5.5`, `qwen/qwen3.8-flash`. A Claude login is never used in place of an API key. No other model without the user's yes to that model, asked with its price and an estimate; never Gemini or an OpenAI model. The one exception is Muse Wonder (`meta/muse-wonder`, max) for reviews, and only when the gateway is down or slow: the coordinator starts it and reports the cost. It is never a model under test. The list in code is `measurements/openrouter.py`, and every benchmark that uses OpenRouter starts through it: a configuration file of somebody else may name other models.
 
-**One decision model, asked for by the user on 29 December 2026:** `gemini-decision-2`, straight from Google and not through OpenRouter, only to answer the questions of card DEC-001 about recorded, made-up runs. At most 5 dollars in all. Only the coordinator and the main thread start such a run; no worker gets the key. It never writes, reviews or runs an agent, and the Shield never asks it.
+**Two more models under test since 19:06 IST on 29 December 2026:** `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`, straight from Google. The user wrote: "use the gemini key for experiments use the flash lite models for benchmarking". The list in code is `measurements/google.py`. Every other Gemini model stays refused, there and through OpenRouter. All runs on this key together, the decision model below included, cost at most 25 dollars, and each run has a small cap of its own. The user first set 5, then 10, and at 19:22 IST left the use of Gemini to us; the 25 is the main thread's stop against a mistake, not an amount to use up. Nothing bigger than these models, and only the coordinator and the main thread start them.
+
+**One decision model, asked for by the user on 29 December 2026:** `gemini-decision-2`, straight from Google and not through OpenRouter, only to answer the questions of card DEC-001 about recorded, made-up runs. Only the coordinator and the main thread start such a run; no worker gets the key. It never writes, reviews or runs an agent, and the Shield never asks it.
 
 Only `claudeAgent-neatlogs` workers may see code or notes of other Neatlogs repositories.
 

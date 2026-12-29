@@ -312,13 +312,26 @@ class RecordedJudge:
         *,
         failures: Mapping[str, tuple[str, str]] | None = None,
         reads_full_message: bool = False,
+        legacy_budgets: Sequence[tuple[int, int, int]] = ((2_000, 2_000_000, 40_000), (1_000, 5_000, 20_000)),
     ) -> None:
         self.reads_full_message = reads_full_message
+        self._legacy_budgets = tuple(legacy_budgets)
         self._outputs: Mapping[str, JudgeOutput] = {output.input_sha256: output for output in outputs}
         self._failures = dict(failures or {})
 
     def split(self, request: JudgeInput) -> JudgeOutput:
         output = self._outputs.get(request.digest())
+        if output is None:
+            output = next(
+                (
+                    candidate
+                    for budget in self._legacy_budgets
+                    if (candidate := self._outputs.get(request.budgeted_digest(*budget))) is not None
+                ),
+                None,
+            )
+            if output is not None:
+                output = replace(output, input_sha256=request.digest())
         if output is not None:
             return output
         failure = self._failures.get(request.digest())
@@ -356,41 +369,54 @@ def _read(text: str, request: JudgeInput) -> tuple[tuple[ProposedClaim, ...], in
     kinds = {kind.type: kind for kind in request.claim_types}
     out: list[ProposedClaim] = []
     dropped = 0
+    invalid_form = False
     for i, item in enumerate(data["claims"], 1):
-        if not isinstance(item, dict) or not isinstance(item.get("quote"), str):
-            raise ContractError(f"claims[{i}].quote", "must be text")
-        allowed_keys = {"type", "quote", "occurrence", "subject", "asserts", "fields", "denied"}
-        if set(item) - allowed_keys:
-            raise ContractError(f"claims[{i}]", "has an unknown field")
-        if "denied" in item and type(item["denied"]) is not bool:
-            raise ContractError(f"claims[{i}].denied", "must be true or false")
-        place = _place(request.message, item["quote"], item.get("occurrence", 1))
-        if place is None:
+        try:
+            proposal = _read_one(item, i, request, kinds)
+        except (ContractError, TypeError, ValueError):
+            dropped += 1
+            invalid_form = True
+            continue
+        if proposal is None:
             dropped += 1
             continue
-        kind, words = item.get("type"), item["quote"]
-        subject, asserts = item.get("subject", {}), item.get("asserts", {})
-        if not isinstance(kind, str) or not isinstance(subject, dict) or not isinstance(asserts, dict):
-            raise ContractError(f"claims[{i}]", "must have a type, subject and asserts")
-        known = kinds.get(kind)
-        if "fields" in item:
-            subject, asserts = _fields(item["fields"], known, f"claims[{i}].fields")
-        if known is not None and known.tool is not None and not subject:
-            dropped += 1  # it does not say which record it means. The other claims can still be good
-            continue
-        claim = Claim(
-            f"claim-{len(out) + 1}",
-            kind,
-            words,
-            None if known is None else known.tool,
-            subject,
-            asserts,
-            denied=item.get("denied", False),
-        )
-        out.append(ProposedClaim(Quote(place, place + len(words), words), claim))
+        out.append(replace(proposal, claim=replace(proposal.claim, id=f"claim-{len(out) + 1}")))
+    if invalid_form and not out:
+        raise ContractError("claims", "no valid claim remains")
     return tuple(out), dropped
 
 
+def _read_one(item: Any, number: int, request: JudgeInput, kinds: Mapping[str, ClaimType]) -> ProposedClaim | None:
+    if not isinstance(item, dict) or not isinstance(item.get("quote"), str):
+        raise ContractError(f"claims[{number}].quote", "must be text")
+    allowed_keys = {"type", "quote", "occurrence", "subject", "asserts", "fields", "denied"}
+    if set(item) - allowed_keys:
+        raise ContractError(f"claims[{number}]", "has an unknown field")
+    if "denied" in item and type(item["denied"]) is not bool:
+        raise ContractError(f"claims[{number}].denied", "must be true or false")
+    words = item["quote"]
+    place = _place(request.message, words, item.get("occurrence", 1))
+    if place is None:
+        return None
+    kind = item.get("type")
+    subject, asserts = item.get("subject", {}), item.get("asserts", {})
+    if not isinstance(kind, str) or not isinstance(subject, dict) or not isinstance(asserts, dict):
+        raise ContractError(f"claims[{number}]", "must have a type, subject and asserts")
+    known = kinds.get(kind)
+    if "fields" in item:
+        subject, asserts = _fields(item["fields"], known, f"claims[{number}].fields")
+    if known is not None and known.tool is not None and not subject:
+        return None
+    claim = Claim(
+        "claim-pending",
+        kind,
+        words,
+        None if known is None else known.tool,
+        subject,
+        asserts,
+        denied=item.get("denied", False),
+    )
+    return ProposedClaim(Quote(place, place + len(words), words), claim)
 def _fields(value: Any, kind: ClaimType | None, where: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """The named values, those that say which record it is apart from what is said about it."""
     if not isinstance(value, list) or not all(isinstance(v, dict) and set(v) == {"name", "value"} for v in value):

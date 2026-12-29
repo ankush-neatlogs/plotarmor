@@ -79,7 +79,7 @@ contradicted | I refunded $60 for order-1042. | No create_refund record with ord
 not_met | The claim "I refunded $60 for order-1042." is contradicted: no create_refund record with order_id order-1042 has amount_minor 6000 and currency USD.
 ```
 
-`claim_types` names the types of claims that must be proven. Without it no run is `met`. `check_messages` does the same for many runs, and `report` sums them up.
+`claim_types` names the types of claims that must be proven. When it is empty, a complete final message uses every statement as an optional check: all proven is `met`, an unproven statement gives `WARN`, and a contradicted statement gives `BLOCK`. An incomplete message still gives `BLOCK`. `check_messages` does the same for many runs, and `report` sums them up.
 
 Three parts of PlotArmor do this for you. `armor.check(run)` puts them into the verdict on a run. `plotarmor assess` shows them in its line `Claims`, and `plotarmor receipts` shows only this line, for the built-in agent.
 
@@ -108,7 +108,7 @@ For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amoun
 
 | What you see | What to do |
 |---|---|
-| `The policy does not say which claims must be proven.` | Pass `claim_types` to `to_run`. `armor.check` does it by itself |
+| `The policy does not say which claims must be proven.` | Pass `claim_types` to `to_run`, or give a complete final message. A complete message uses every statement as an optional check |
 | No receipt, and text in `checked.reading.unclassified` | `part.quote.text` is the text, and `part.why` the reason. Let the agent say it plainly, or give the sentence with `says` or a `ClaimRule` |
 | `checked.reading` is None | No whole final message is on record. Call `run.final(text)` with the last message |
 | `... has the status processing: it is not done, so the statement is not proven.` | The record says itself that the refund is not made yet, so the agent spoke too early. Let it say what is true, such as "I have started the refund". If the record says that it failed, the refund was not made: [which records to return](wrapping-tools.md#say-what-a-tool-does) |
