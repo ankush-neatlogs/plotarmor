@@ -89,6 +89,18 @@ function mistake(tool: Definition): string | null {
     if (!Object.hasOwn(properties, field)) return `${JSON.stringify(field)} is not one of the properties of input_schema`;
   }
   if ((tool.key_argument !== null) !== (tool.idempotency === "key")) return 'key_argument goes together with idempotency "key"';
+  for (const field of tool.worded_by_agent ?? []) {
+    if (!Object.hasOwn(properties, field)) return `${JSON.stringify(field)} is not one of the properties of input_schema`;
+    if (tool.identity_fields.includes(field) && tool.identity_fields.length === 1) {
+      return `worded_by_agent must leave an identity field exact: ${JSON.stringify(field)} is the only one`;
+    }
+  }
+  if (new Set(tool.worded_by_agent ?? []).size !== (tool.worded_by_agent ?? []).length) {
+    return "worded_by_agent may list each field only once";
+  }
+  if (tool.identity_fields.length > 0 && tool.identity_fields.every((field) => tool.worded_by_agent?.includes(field))) {
+    return "worded_by_agent must leave at least one identity field exact";
+  }
   if (tool.key_argument !== null && named.includes(tool.key_argument)) {
     return "key_argument cannot be an identity or content field: the agent makes it up";
   }

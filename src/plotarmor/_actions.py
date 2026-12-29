@@ -36,6 +36,33 @@ _NO_REQUESTS = "the requests, which say what was asked for"
 _NO_EFFECTS = "the effects read back from the target system"
 
 
+def _free_text(value: Any) -> bool:
+    return isinstance(value, str) and (
+        any(char.isspace() for char in value)
+        or ("@" not in value and not any(char.isdigit() for char in value))
+    )
+
+
+def _worded_match(requested: Any, written: Any) -> bool:
+    return same(requested, written) or (_free_text(requested) and _free_text(written))
+
+
+def _worded_mask(
+    effects: list[Effect], candidates: int, request: Request, fields: tuple[str, ...]
+) -> int:
+    matched = 0
+    for position in positions(candidates):
+        effect = effects[position]
+        if all(
+            name not in request.fields
+            or name not in effect.fields
+            or _worded_match(request.fields[name], effect.fields[name])
+            for name in fields
+        ):
+            matched |= 1 << position
+    return matched
+
+
 @dataclass(slots=True)
 class Matching:
     """How the requests cover the effects.
@@ -105,9 +132,12 @@ def match(facts: Facts) -> Matching:
     for index_, (request, lacks, exact_unknown, worded_fields) in enumerate(open_requests):
         unknown = exact_unknown
         if worded_fields:
-            equal, _, unknown = index.compare(
+            equal, different, unknown = index.compare(
                 request.tool, asked[request.id], ignored=worded_fields
             )
+            equal_worded = _worded_mask(effects, equal, request, worded_fields)
+            different |= equal & ~equal_worded
+            equal = equal_worded
             if lacks:
                 equal, unknown = 0, equal | unknown
             for i in islice(positions(equal & free), request.count - len(out.supported[request.id])):
