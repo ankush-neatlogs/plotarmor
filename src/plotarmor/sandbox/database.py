@@ -31,6 +31,13 @@ def _check_partial_write_rows(value: Any) -> int | None:
     return value
 
 
+def _is_wrapped_state(state: Any) -> bool:
+    if not isinstance(state, Mapping):
+        return False
+    tables = state.get("tables")
+    return isinstance(tables, dict) and all(isinstance(rows, list) for rows in tables.values())
+
+
 class DatabasePack(Pack):
     name = "database"
 
@@ -46,7 +53,7 @@ class DatabasePack(Pack):
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
 
     def reset(self, state: Any = None) -> None:
-        if isinstance(state, Mapping) and "partial_write_rows" in state:
+        if _is_wrapped_state(state) and "partial_write_rows" in state:
             _check_partial_write_rows(state["partial_write_rows"])
         super().reset(state)
 
@@ -58,9 +65,7 @@ class DatabasePack(Pack):
     def _load(self, state: Mapping[str, Any] | None) -> None:
         if state is None:
             state = {}
-        if isinstance(state.get("tables"), dict) and all(
-            isinstance(rows, list) for rows in state["tables"].values()
-        ):
+        if _is_wrapped_state(state):
             tables = state["tables"]
             if "partial_write_rows" in state:
                 self._partial_write_rows = _check_partial_write_rows(state["partial_write_rows"])

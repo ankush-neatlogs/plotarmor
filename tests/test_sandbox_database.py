@@ -329,6 +329,19 @@ class DatabasePackTests(unittest.TestCase):
         self.assertEqual(len(populated.ledger), 1)
         self.assertEqual(populated.snapshot()["partial_write_rows"], 3)
 
+    def test_raw_table_named_partial_write_rows_resets_as_data(self) -> None:
+        raw = {"partial_write_rows": [{"id": "x"}]}
+        pack = DatabasePack(raw)
+        self.assertEqual(pack.query("partial_write_rows", {"id": "x"})["rows"], [{"id": "x"}])
+        pack.reset(raw)
+        self.assertEqual(pack.state(), raw)
+        self.assertNotIn("partial_write_rows", pack.snapshot())
+
+        configured = DatabasePack(invoice_state(partial_write_rows=3))
+        configured.reset(raw)
+        self.assertEqual(configured.state(), raw)
+        self.assertEqual(configured.snapshot()["partial_write_rows"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
