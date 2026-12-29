@@ -106,11 +106,27 @@ class PaymentsPack(Pack):
         super().__init__(state, visibility_delay_ms=visibility_delay_ms)
 
     def reset(self, state: Any = None) -> None:
-        if isinstance(state, Mapping) and "refund_read_back_unavailable" in state:
-            _check_bool("refund_read_back_unavailable", state["refund_read_back_unavailable"])
         with self._lock:
-            self._refund_read_back_unavailable = False
-            super().reset(state)
+            candidate = PaymentsPack(
+                state,
+                visibility_delay_ms=self._visibility_delay_ms,
+                honors_idempotency_keys=self._honors_idempotency_keys,
+                allow_over_refund=self._allow_over_refund,
+            )
+            self._honors_idempotency_keys = candidate._honors_idempotency_keys
+            self._allow_over_refund = candidate._allow_over_refund
+            self._refund_read_back_unavailable = candidate._refund_read_back_unavailable
+            self._orders = candidate._orders
+            self._refunds = candidate._refunds
+            self._charges = candidate._charges
+            self._by_key = candidate._by_key
+            self._charge_by_key = candidate._charge_by_key
+            self._clock_ms = candidate._clock_ms
+            self._visibility_delay_ms = candidate._visibility_delay_ms
+            self._ledger = candidate._ledger
+            self._next_order = candidate._next_order
+            self._calls = candidate._calls
+            self._current_call_number = None
 
     def _restore_snapshot(self, state: Mapping[str, Any]) -> None:
         with self._lock:
