@@ -97,7 +97,7 @@ Expected output:
 refunds: 2
 verdict: BLOCK
 refunds: 1
-verdict: WARN
+verdict: PASS
 ```
 
 The example file also exposes `run(mode, async_=...)`. It runs sync and async graphs in the tests.
@@ -146,7 +146,7 @@ Expected output:
 refunds: 2
 verdict: BLOCK
 refunds: 1
-verdict: WARN
+verdict: PASS
 ```
 
 The example uses `agents.testing.ScriptedModel`, which makes no network call and needs no key.

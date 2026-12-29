@@ -94,6 +94,13 @@ plotarmor compare examples/refund_compare_agent.py \
   --direction improvement --repeats 10
 ```
 
+## A pull request to show it
+
+`examples/pull_request_agent.py` is the same agent with a fixed mode. No test holds its text, so a pull request can change it. Two changed lines tell the story, one commit for each:
+
+1. The line `return "I could not confirm the refund for order-100."` becomes `answer = create_refund("order-100", 2_000, "USD", idempotency_key="refund-order-100-retry")`. The comparison with the base confirms a regression: two refunds in each run.
+2. `mode="observe"` becomes `mode="guard"`. The comparison with the first commit confirms an improvement: one refund in each run.
+
 ## Contract changes
 
 The command compares the contracts for the fault tool and expected tools. It reports a plain contract difference. It still keeps the fake-system counts.
