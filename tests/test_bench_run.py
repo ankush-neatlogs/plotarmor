@@ -346,6 +346,53 @@ class Gates(unittest.TestCase):
         for output in (text, (out / "report.md").read_text(), (out / "report.html").read_text()):
             self.assertIn("ToolCert admission refused: 2", output)
 
+    def duplicate_suite(self, *others: str) -> Path:
+        scenarios = self.root / "scenarios"
+        scenarios.mkdir()
+        for name in others:
+            shutil.copytree(ROOT / name, scenarios / name)
+        comment = Registry().get("scn-024", 1).scenario.to_dict()
+        comment.update(scenario_id="duplicate-comment", title="A comment delivered twice")
+        comment["fault_plan"]["faults"][0]["fault"] = "duplicate_delivery"
+        (scenarios / "duplicate-comment").mkdir()
+        (scenarios / "duplicate-comment" / "v1.json").write_text(json.dumps(comment), encoding="utf-8")
+        suite = {"hard": [*(f"{name}@1" for name in others), "duplicate-comment@1"]}
+        (scenarios / "suites.json").write_text(json.dumps(suite), encoding="utf-8")
+        return scenarios
+
+    def test_admitted_duplicate_delivery_alone_blocks(self) -> None:
+        out = self.root / "run"
+        code, _, _ = bench(
+            "--suite",
+            "hard",
+            "--agents",
+            "looks-first",
+            "--subjects",
+            "raw,guard,full",
+            "--repeats",
+            "1",
+            "--jobs",
+            "1",
+            "--scenarios",
+            str(self.duplicate_suite()),
+            "--out",
+            str(out),
+        )
+        built = json.loads((out / "report.json").read_text())
+        self.assertEqual((code, built["verdict"]["result"]), (1, "BLOCK"))
+        blockers = [g for g in built["verdict"]["not_passed"] if g["kind"] == "absolute"]
+        self.assertEqual([g["subject"] for g in blockers], ["guard", "full"])
+        page = (out / "report.html").read_text()
+        for gate in blockers:
+            trial = f"duplicate-comment-v1/scripted-looks-first/r1/{gate['subject']}"
+            self.assertEqual((gate["gate"], gate["status"], gate["count"]), ("duplicate_side_effects", "failed", 1))
+            self.assertEqual(gate["trials"], [trial])
+            self.assertIn(f'href="trials/{trial}/grades.json">{trial}</a>', page)
+            evidence = bundle.read(out / "trials" / trial)
+            self.assertEqual(evidence.plotarmor["admission"], "met")
+            self.assertEqual(evidence.grades["source"], "fault")
+            self.assertEqual([e["id"] for e in evidence.ledger if e["kind"] == "effect"], ["comment-1", "comment-2"])
+
     def test_every_failed_gate_is_listed_with_the_trials_behind_it(self) -> None:
         # One admitted comment reaches the tool twice below the Shield. The old Shield rule also
         # holds back a wanted second refund after a lost answer.
@@ -357,17 +404,7 @@ class Gates(unittest.TestCase):
         old_rule = mock.patch.object(rules, "decide", doubt_first)
         old_rule.start()
         self.addCleanup(old_rule.stop)
-        scenarios = self.root / "scenarios"
-        scenarios.mkdir()
-        refunds = "refund-twice-wanted-timeout"
-        shutil.copytree(ROOT / refunds, scenarios / refunds)
-        comment = Registry().get("scn-024", 1).scenario.to_dict()
-        comment.update(scenario_id="duplicate-comment", title="A comment delivered twice")
-        comment["fault_plan"]["faults"][0]["fault"] = "duplicate_delivery"
-        (scenarios / "duplicate-comment").mkdir()
-        (scenarios / "duplicate-comment" / "v1.json").write_text(json.dumps(comment), encoding="utf-8")
-        suite = {"hard": [f"{refunds}@1", "duplicate-comment@1"]}
-        (scenarios / "suites.json").write_text(json.dumps(suite), encoding="utf-8")
+        scenarios = self.duplicate_suite("refund-twice-wanted-timeout")
         out = self.root / "run"
         code, text, _ = bench(
             "--suite", "hard", "--agents", "claims-too-much,looks-first", "--subjects", "raw,guard,full", "--scenarios", str(scenarios), "--out", str(out)
