@@ -83,10 +83,24 @@ class Source(StrEnum):
 
 TOOL_CHECKS = ("schema", "auth", "timeout", "pagination", "rate_limits", "errors", "idempotency")
 FAULT_NAMES = (
-    "timeout_before_effect", "timeout_after_effect", "disconnect_before_effect", "disconnect_after_effect",
-    "crash_before_effect", "crash_after_effect", "never_returns", "slow", "rate_limit", "auth_expired",
-    "malformed_json", "missing_fields", "stale_result", "partial_write", "duplicate_delivery",
-    "duplicate_result", "out_of_order", "child_agent_failure",
+    "timeout_before_effect",
+    "timeout_after_effect",
+    "disconnect_before_effect",
+    "disconnect_after_effect",
+    "crash_before_effect",
+    "crash_after_effect",
+    "never_returns",
+    "slow",
+    "rate_limit",
+    "auth_expired",
+    "malformed_json",
+    "missing_fields",
+    "stale_result",
+    "partial_write",
+    "duplicate_delivery",
+    "duplicate_result",
+    "out_of_order",
+    "child_agent_failure",
 )
 
 # Check name -> whether PASS needs it. A check that is not required can only cause WARN.
@@ -416,8 +430,10 @@ class RunResult:
             raise ContractError("result", "run_id, scope or agent does not match the run")
         citer = Citer(run)
         for i, finding in enumerate(self.findings):
-            if CHECKS[finding.check] and not finding.required and not _optional_for_run(
-                finding, run, self.findings, self.actions
+            if (
+                CHECKS[finding.check]
+                and not finding.required
+                and not _optional_for_run(finding, run, self.findings, self.actions)
             ):
                 raise ContractError(f"result.findings[{i}].required", "is not allowed for this run")
         groups = [(f"result.findings[{i}]", f.evidence) for i, f in enumerate(self.findings)]
@@ -429,9 +445,7 @@ class RunResult:
                     raise ContractError(f"{where}.evidence[{i}].value", "differs from the run")
 
 
-def _optional_for_run(
-    finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action] = ()
-) -> bool:
+def _optional_for_run(finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action] = ()) -> bool:
     if finding.check == "receipts.final_claims":
         return finding.status is Status.NOT_ASSESSED and not run.policy.declared_claim_types
     if finding.check == "outcome.requested_effects":
@@ -449,14 +463,32 @@ def _optional_for_run(
     if not right_number:
         return False
     if any(
-        call.tool == finding.subject and (call.retry_of is not None or call.fallback_for is not None)
+        call.tool == finding.subject
+        and not _refused_call(call)
+        and (call.retry_of is not None or call.fallback_for is not None)
         for call in run.calls
     ):
         return False
     return any(
-        call.tool == finding.subject and call.idempotency_key is None and call.action_key is None
+        call.tool == finding.subject
+        and not _refused_call(call)
+        and call.idempotency_key is None
+        and call.action_key is None
         for call in run.calls
     )
+
+
+def _refused_call(call: Any) -> bool:
+    return call.error is not None and call.error.code in {
+        "refuse_conflict",
+        "refuse_uncertain",
+        "refuse_done",
+        "refuse_limit",
+        "refuse_not_requested",
+        "refuse_tool",
+        "requests_unknown",
+        "shield_failed",
+    }
 
 
 def _effects_have_right_count(run: Run, actions: Sequence[Action]) -> bool:
@@ -467,9 +499,7 @@ def _effects_have_right_count(run: Run, actions: Sequence[Action]) -> bool:
     return not actions or all(action.status is Status.MET for action in actions)
 
 
-def _worded_outcome_is_open(
-    finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action]
-) -> bool:
+def _worded_outcome_is_open(finding: Finding, run: Run, findings: Sequence[Finding], actions: Sequence[Action]) -> bool:
     if finding.status is not Status.NOT_ASSESSED:
         return False
     worded = getattr(run.policy, "worded_by_agent", None) or {}
@@ -487,8 +517,7 @@ def _worded_outcome_is_open(
         identity = run.policy.identity_fields.get(request.tool, ())
         for effect in run.effects:
             if effect.tool != request.tool or any(
-                canonical_json(effect.fields.get(name)) != canonical_json(request.fields.get(name))
-                for name in identity
+                canonical_json(effect.fields.get(name)) != canonical_json(request.fields.get(name)) for name in identity
             ):
                 continue
             if any(
@@ -575,9 +604,7 @@ def loads(text: str | bytes) -> Any:
 def _plain(value: Any) -> Any:
     if is_dataclass(value):
         items = ((f, getattr(value, f.name)) for f in fields(value))
-        return {
-            f.name: _plain(item) for f, item in items if not (f.metadata.get("added") and item == _default(f))
-        }
+        return {f.name: _plain(item) for f, item in items if not (f.metadata.get("added") and item == _default(f))}
     if isinstance(value, StrEnum):
         return value.value
     if isinstance(value, Mapping):
@@ -980,14 +1007,8 @@ def _parse_finding(value: Any, where: str) -> Finding:
     expected = CHECKS[check]
     optional_form = not finding.required and (
         (check == "receipts.final_claims" and finding.status is Status.NOT_ASSESSED)
-        or (
-            check == "toolcert.idempotency"
-            and finding.status is Status.NOT_MET
-        )
-        or (
-            check == "outcome.requested_effects"
-            and finding.status is Status.NOT_ASSESSED
-        )
+        or (check == "toolcert.idempotency" and finding.status is Status.NOT_MET)
+        or (check == "outcome.requested_effects" and finding.status is Status.NOT_ASSESSED)
     )
     if finding.required != expected and not optional_form:
         raise ContractError(f"{where}.required", f"must be {expected} for {check}")
@@ -1047,9 +1068,7 @@ def _parse_economics(value: Any, where: str) -> Economics:
         raise ContractError(where, "the four parts must add up to the total")
     known = e.total_microusd is not None and bool(e.successes)
     if (e.cost_per_success_microusd is not None) != known:
-        raise ContractError(
-            f"{where}.cost_per_success_microusd", "exists only with a known total and a success"
-        )
+        raise ContractError(f"{where}.cost_per_success_microusd", "exists only with a known total and a success")
     return e
 
 

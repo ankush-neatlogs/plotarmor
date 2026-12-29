@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from plotarmor.contract import CHECKS, Run, Status, Verdict
+from plotarmor.schema.events import Decision
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +107,26 @@ CHECK_WORDS: Mapping[str, Words] = {
     ),
 }
 assert CHECK_WORDS.keys() == CHECKS.keys()
+
+DECISION_WORDS: Mapping[Decision, str] = {
+    Decision.RUN: "The write was allowed.",
+    Decision.REPLAY: "PlotArmor answered from the earlier write.",
+    Decision.REFUSE_CONFLICT: "PlotArmor refused it because the same write used other values.",
+    Decision.REFUSE_UNCERTAIN: "PlotArmor refused it because the earlier write may have happened.",
+    Decision.REFUSE_DONE: "PlotArmor refused it because the write was already done.",
+    Decision.REFUSE_LIMIT: "PlotArmor refused it because a run limit was reached.",
+    Decision.REFUSE_NOT_REQUESTED: "PlotArmor refused it because nobody asked for it.",
+    Decision.REFUSE_TOOL: "PlotArmor refused it because the tool is not allowed in this run.",
+    Decision.REQUESTS_UNKNOWN: "PlotArmor could not check the request list.",
+    Decision.NOT_NEEDED: "The tool was allowed because its owner says repeats do no harm.",
+    Decision.UNPROTECTED: "The write was allowed without repeat protection.",
+    Decision.SHIELD_FAILED: "PlotArmor could not check the write.",
+}
+
+
+def decision_words(decision: Decision) -> str:
+    return DECISION_WORDS[decision]
+
 
 VERDICT_WORDS: Mapping[Verdict, str] = {
     Verdict.PASS: "Everything that was checked is proven.",

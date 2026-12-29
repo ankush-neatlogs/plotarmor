@@ -93,6 +93,18 @@ describe("marks", () => {
     expect(new Set(Object.values(VERDICT).map((mark) => mark.icon)).size).toBe(3);
   });
 
+  it("has words for every Shield decision", () => {
+    const decisions = [
+      "run", "replay", "refuse_conflict", "refuse_uncertain", "refuse_done",
+      "refuse_limit", "refuse_not_requested", "refuse_tool", "requests_unknown", "shield_failed",
+      "not_needed", "unprotected", "shield_failed",
+    ] as const;
+    for (const decision of decisions) {
+      expect(DECISION[decision].did.text).not.toBe("");
+      expect(DECISION[decision].would.text).not.toBe("");
+    }
+  });
+
   it("never says that a call was stopped when PlotArmor only watched", () => {
     for (const [name, { would }] of Object.entries(DECISION)) {
       if (!["run", "not_needed", "unprotected", "shield_failed"].includes(name)) expect(would.text).toMatch(/^Only watched/);

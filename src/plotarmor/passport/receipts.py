@@ -30,7 +30,15 @@ from plotarmor.schema import (
 )
 from plotarmor.schema.jsonschema import mismatches, unsupported
 
-_STOPPED = (Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE)
+_STOPPED = (
+    Decision.REPLAY,
+    Decision.REFUSE_CONFLICT,
+    Decision.REFUSE_UNCERTAIN,
+    Decision.REFUSE_DONE,
+    Decision.REFUSE_LIMIT,
+    Decision.REFUSE_NOT_REQUESTED,
+    Decision.REFUSE_TOOL,
+)
 
 
 def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:

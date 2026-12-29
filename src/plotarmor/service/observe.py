@@ -59,6 +59,10 @@ _LABELS = {
             "refuse_conflict",
             "refuse_uncertain",
             "refuse_done",
+            "refuse_limit",
+            "refuse_not_requested",
+            "refuse_tool",
+            "requests_unknown",
             "not_needed",
             "unprotected",
             "shield_failed",
@@ -155,7 +159,9 @@ def from_environment() -> Telemetry:
     address, nothing is sent."""
 
     def wanted(signal: str) -> bool:
-        address = os.environ.get(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+        address = os.environ.get(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or os.environ.get(
+            "OTEL_EXPORTER_OTLP_ENDPOINT"
+        )
         return bool(address) and os.environ.get(f"OTEL_{signal}_EXPORTER", "otlp") != "none"
 
     if not wanted("TRACES") and not wanted("METRICS"):
@@ -307,7 +313,11 @@ class Observed:
 
     def _tell(self, scope: Scope, method: str, status: int, seconds: float, request: _Request) -> None:
         route = route_of(scope)
-        labels: dict[str, Any] = {"http.request.method": method, "http.route": route, "http.response.status_code": status}
+        labels: dict[str, Any] = {
+            "http.request.method": method,
+            "http.route": route,
+            "http.response.status_code": status,
+        }
         request.begin(Context())  # without a valid key, a trace of its own
         here = Context() if request.span is None else trace.set_span_in_context(request.span, Context())
         request.telemetry.duration.record(seconds, labels, here)

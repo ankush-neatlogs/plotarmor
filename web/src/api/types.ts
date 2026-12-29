@@ -624,6 +624,11 @@ export type RunContext = {
   readonly parent_run_id: string | null;
   readonly root_run_id: string | null;
   readonly requests: readonly (Request)[] | null;
+  readonly requests_complete: boolean;
+  readonly allowed_tools: readonly (string)[] | null;
+  readonly max_calls: number | null;
+  readonly max_seconds: number | null;
+  readonly max_cost_usd: number | null;
   readonly certificate_id: string | null;
   readonly synthetic: boolean;
 };
@@ -707,7 +712,7 @@ export type Settlement = {
 
 export type ShieldDecision = {
   readonly call_id: string;
-  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "not_needed" | "unprotected" | "shield_failed";
+  readonly decision: "run" | "replay" | "refuse_conflict" | "refuse_uncertain" | "refuse_done" | "refuse_limit" | "refuse_not_requested" | "refuse_tool" | "requests_unknown" | "not_needed" | "unprotected" | "shield_failed";
   readonly enforced: boolean;
   readonly reason: string;
   readonly action_key: string | null;
@@ -718,6 +723,7 @@ export type ShieldDecision = {
   readonly ran_in_run: string | null;
   readonly extra_effect_ids: readonly (string)[];
   readonly total: TotalMoved | null;
+  readonly refused_by: string | null;
   readonly kind: "shield_decision";
 };
 

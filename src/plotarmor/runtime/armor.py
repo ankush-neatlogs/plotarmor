@@ -509,7 +509,7 @@ class Armor:
                 else handoff.requests_complete
                 if requests_complete is None and handoff is not None
                 else requests_complete
-            ),
+            ) or False,
             allowed_tools=(
                 self._context.allowed_tools
                 if allowed_tools is None and handoff is None
@@ -595,10 +595,10 @@ def _first_calls(faults: Mapping[str, FaultKind | str]) -> tuple[FaultSpec, ...]
 def _tool_names(names: Iterable[str] | None) -> tuple[str, ...] | None:
     if names is None:
         return None
-    values = tuple(dict.fromkeys(names))
+    values = tuple(names)
     if any(not isinstance(name, str) or not name.strip() for name in values):
         raise ValueError("tools must contain non-empty names")
-    return values
+    return tuple(dict.fromkeys(values))
 
 
 def _tool_of(function: Any) -> Tool | None:

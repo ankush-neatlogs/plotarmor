@@ -37,7 +37,7 @@ from plotarmor.schema import (
     ToolAdded,
     ToolDef,
 )
-from plotarmor.words import call_names, in_words, with_names
+from plotarmor.words import call_names, decision_words, in_words, with_names
 
 DUPLICATES = "idempotency.no_duplicate_actions"
 CLAIMS = "receipts.final_claims"
@@ -100,7 +100,9 @@ class Report:
         lines += _section("Wrong", bad, "x")
         missing = [a for a in self.answers if a.required and a.status is Status.NOT_ASSESSED]
         lines += _section("Not proven, and needed for a PASS or WARN", missing, "?")
-        lines += _section("Open checks that do not cause BLOCK", [a for a in self.answers if not a.required and not a.good], "-")
+        lines += _section(
+            "Open checks that do not cause BLOCK", [a for a in self.answers if not a.required and not a.good], "-"
+        )
         left_out = [a for a in self.answers if a.status is Status.NOT_APPLICABLE and a.tool]
         if left_out:
             lines += ["", "Not checked, because you said that it does not apply"]
@@ -124,15 +126,18 @@ def review(
 ) -> Report:
     """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
-        events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
+        events,
+        earlier,
+        says=says,
+        max_cost_usd=max_cost_usd,
+        tool_cost_usd=tool_cost_usd,
+        prices=prices,
         worded_by_agent=worded_by_agent,
         reader=reader,
     )
     run, result = checked.run, checked.result
     context = _Context(run, events, tools, find_gaps(events), can_read_claims)
-    ordered = sorted(
-        result.findings, key=lambda f: _ORDER.index(f.check) if f.check in _ORDER else len(_ORDER)
-    )
+    ordered = sorted(result.findings, key=lambda f: _ORDER.index(f.check) if f.check in _ORDER else len(_ORDER))
     answers = tuple(context.answer(finding) for finding in ordered)
     return Report(result.verdict, _summary(result, answers), answers, context.did(), run, result)
 
@@ -314,9 +319,7 @@ class _Context:
         self.can_read_claims = can_read_claims
         self.names = call_names(run)
         self.decisions = [e.body for e in events if isinstance(e.body, ShieldDecision)]
-        self.guard = any(
-            e.body.context.mode is Mode.GUARD for e in events[:1] if isinstance(e.body, RunStarted)
-        )
+        self.guard = any(e.body.context.mode is Mode.GUARD for e in events[:1] if isinstance(e.body, RunStarted))
 
     def answer(self, finding: Finding) -> Answer:
         why, todo = "", tuple[str, ...]()
@@ -338,7 +341,11 @@ class _Context:
 
     @staticmethod
     def _title(finding: Finding) -> str:
-        if finding.check == "outcome.requested_effects" and finding.status is Status.NOT_ASSESSED and not finding.required:
+        if (
+            finding.check == "outcome.requested_effects"
+            and finding.status is Status.NOT_ASSESSED
+            and not finding.required
+        ):
             return "What was asked for happened, in words that the agent chose."
         return in_words(finding.check, finding.status, finding.subject)
 
@@ -353,7 +360,7 @@ class _Context:
                 first = self.names.get(decision.ran_as or "", "a call in an earlier run")
                 text = f"It answered {call} with the result of {first}. The tool did not run again."
             else:
-                text = f"It refused {call}. {_REFUSED.get(decision.decision, 'PlotArmor could not check it.')}"
+                text = f"It refused {call}. {decision_words(decision.decision)}"
             out.append(text)
         return tuple(dict.fromkeys(out))
 
@@ -446,7 +453,10 @@ class _Context:
         if run.unclassified_text or not run.claims:
             text = (run.unclassified_text or (run.final_message,))[0]
             why = f"Not proven: what the agent said: {_quoted(text)}"
-            return why, (self._sentence_to_say(text), "For free text, supply a reader with armor.check(run, reader=...).")
+            return why, (
+                self._sentence_to_say(text),
+                "For free text, supply a reader with armor.check(run, reader=...).",
+            )
         # The sentence was read. What it says could not be compared.
         reasons = [_GAPS[gap.kind](self, gap) for gap in self.gaps if gap.kind in _COSTS_EFFECTS]
         why = with_names(finding.summary, self.names)
@@ -485,7 +495,7 @@ class _Context:
         if not self.run.usage:
             lacks.append("what the model and the tools cost")
             todo.append(
-                "Report each model turn with run.usage(\"model\", cost_usd=0.002), and give the price of a "
+                'Report each model turn with run.usage("model", cost_usd=0.002), and give the price of a '
                 "tool call: armor.check(run, tool_cost_usd=0)."
             )
         if self.run.policy.max_cost_per_success_microusd is None:
@@ -500,11 +510,6 @@ GUARD_STEP = (
     'Turn on guard mode: Armor.local(..., mode="guard"). A second try then gets the answer of the first, '
     "and the tool does not run again."
 )
-_REFUSED = {
-    Decision.REFUSE_CONFLICT: "The same thing was already done with other values.",
-    Decision.REFUSE_UNCERTAIN: "It may have been done already, and nothing could tell.",
-    Decision.REFUSE_DONE: "It was already done, and the first answer could not be given again.",
-}
 _COSTS_EFFECTS = (
     GapKind.NOT_ENDED,
     GapKind.INCOMPLETE,

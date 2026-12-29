@@ -155,11 +155,7 @@ class ActionTest(unittest.TestCase):
         for requests in cases:
             with self.subTest(requests=requests):
                 made = action(arguments, requests=requests)
-                self.assertEqual(
-                    (made.allowed, made.allowed_same, made.key, made.content_sha256), expected
-                    if requests in (None, (), cases[1])
-                    else (1, 0, expected[2], expected[3]),
-                )
+                self.assertEqual((made.allowed, made.allowed_same, made.key, made.content_sha256), expected)
 
     def test_worded_fields_stay_in_shield_content(self) -> None:
         tool = replace(
@@ -213,6 +209,7 @@ class ActionTest(unittest.TestCase):
     def test_a_write_without_its_identity_has_no_key(self) -> None:
         with self.assertRaisesRegex(s.NoIdentity, "no order_id"):
             action({"amount_minor": 5000})
+
 
 class PayloadTest(unittest.TestCase):
     def test_says_what_is_missing(self) -> None:

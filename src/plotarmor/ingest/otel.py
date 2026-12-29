@@ -376,8 +376,10 @@ def _classify(attrs: dict[str, Any], op: str | None) -> str:
     ) or any(key.startswith("gen_ai.usage.") for key in attrs)
     if op in _AGENT_OPS or (has_agent and op not in _TOOL_OPS and op not in _MODEL_OPS and tool_name is None):
         return "agent"
-    if op in _TOOL_OPS or tool_name is not None or (
-        "gen_ai.tool.call.id" in attrs and op not in _MODEL_OPS and not has_agent
+    if (
+        op in _TOOL_OPS
+        or tool_name is not None
+        or ("gen_ai.tool.call.id" in attrs and op not in _MODEL_OPS and not has_agent)
     ):
         return "tool"
     if op in _MODEL_OPS or has_model:
@@ -648,7 +650,17 @@ def _result_status(failed: bool, code: str) -> ResultStatus:
         return ResultStatus.OK
     if lowered in {"cancelled", "canceled", "context_cancelled", "context_canceled"}:
         return ResultStatus.CANCELLED
-    if lowered in {"refused", "refuse_conflict", "refuse_uncertain", "refuse_done"}:
+    if lowered in {
+        "refused",
+        "refuse_conflict",
+        "refuse_uncertain",
+        "refuse_done",
+        "refuse_limit",
+        "refuse_not_requested",
+        "refuse_tool",
+        "requests_unknown",
+        "shield_failed",
+    }:
         return ResultStatus.REFUSED
     if "timeout" in lowered or lowered in {"deadline_exceeded", "deadlineexceeded"}:
         return ResultStatus.TIMEOUT
@@ -684,7 +696,11 @@ def read_otel(source: SourceText, context: Any) -> Collector:
     try:
         document = loads(source.text)
     except ContractError as exc:
-        col.problem("malformed_json", f"OTLP document is not valid JSON: {exc.message.removeprefix('not valid JSON: ')}", source.ref)
+        col.problem(
+            "malformed_json",
+            f"OTLP document is not valid JSON: {exc.message.removeprefix('not valid JSON: ')}",
+            source.ref,
+        )
         return col
     if not isinstance(document, dict):
         col.problem("malformed_otlp", "OTLP root must be an object", source.ref)
@@ -764,9 +780,7 @@ def read_otel(source: SourceText, context: Any) -> Collector:
     for _, entry in selected:
         entry.attrs = _attributes(entry.span.get("attributes"), entry.ref, col)
         entry.clipped = _clipped_flag(entry.attrs)
-        _, operation_raw = _first_attr(
-            entry.attrs, "gen_ai.operation.name", "gen_ai.operation"
-        )
+        _, operation_raw = _first_attr(entry.attrs, "gen_ai.operation.name", "gen_ai.operation")
         operation = operation_raw.lower() if isinstance(operation_raw, str) else None
         entry.kind = _classify(entry.attrs, operation)
         entry.arguments = _normalize_tool_payload(entry.attrs, _ARGUMENT_KEYS)
@@ -825,12 +839,8 @@ def read_otel(source: SourceText, context: Any) -> Collector:
         entry.kind = _classify(entry.attrs, operation)
         if entry.clipped:
             col.problem("clipped_value", "span is marked clipped or truncated; payloads are clipped", entry.ref)
-        entry.start_ns = _time_field(
-            entry.span, ("startTimeUnixNano", "start_time_unix_nano"), entry.ref, col
-        )
-        entry.end_ns = _time_field(
-            entry.span, ("endTimeUnixNano", "end_time_unix_nano"), entry.ref, col
-        )
+        entry.start_ns = _time_field(entry.span, ("startTimeUnixNano", "start_time_unix_nano"), entry.ref, col)
+        entry.end_ns = _time_field(entry.span, ("endTimeUnixNano", "end_time_unix_nano"), entry.ref, col)
         entry.start_ms = ns_to_ms(entry.start_ns) if entry.start_ns is not None else None
         entry.end_ms = ns_to_ms(entry.end_ns) if entry.end_ns is not None else None
         if entry.span_id is None:
@@ -920,17 +930,13 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
             entry.ref,
         )
         return
-    tool = _nonempty_str(attrs.get("gen_ai.tool.name")) or _nonempty_str(
-        attrs.get("gen_ai.tool.call.name")
-    )
+    tool = _nonempty_str(attrs.get("gen_ai.tool.name")) or _nonempty_str(attrs.get("gen_ai.tool.call.name"))
     args_payload = entry.arguments
     arguments_present = args_payload.present
     arguments: Any = None
     arguments_clipped = entry.clipped or args_payload.marked
     if arguments_present:
-        arguments = _parse_embedded_field(
-            args_payload.raw, args_payload.key or "arguments", entry.ref, col
-        )
+        arguments = _parse_embedded_field(args_payload.raw, args_payload.key or "arguments", entry.ref, col)
         if args_payload.marked and not entry.clipped:
             col.problem(
                 "clipped_value",
@@ -972,9 +978,7 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
     span_status_error, span_status_ok, status_message = _status_info(entry.span)
     result_payload = entry.result
     result_key_name = result_payload.key
-    failed, error_code, error_message, exception_found = _error_from_span(
-        entry, span_status_error, status_message, col
-    )
+    failed, error_code, error_message, exception_found = _error_from_span(entry, span_status_error, status_message, col)
     if span_status_ok and exception_found and not span_status_error:
         col.problem(
             "conflicting_span_outcome",
@@ -1006,9 +1010,7 @@ def _process_tool(entry: _SpanEntry, col: Collector) -> None:
                 entry.ref,
             )
             return
-        result_value = _parse_embedded_field(
-            result_payload.raw, result_key_name or "result", entry.ref, col
-        )
+        result_value = _parse_embedded_field(result_payload.raw, result_key_name or "result", entry.ref, col)
         result_clipped = entry.clipped or result_payload.marked
         if result_payload.marked and not entry.clipped:
             col.problem(
@@ -1054,9 +1056,7 @@ def _process_model(
     chosen_ids: list[str],
 ) -> None:
     attrs = entry.attrs
-    model_name, model_raw = _first_attr(
-        attrs, "gen_ai.response.model", "gen_ai.request.model", "gen_ai.model"
-    )
+    model_name, model_raw = _first_attr(attrs, "gen_ai.response.model", "gen_ai.request.model", "gen_ai.model")
     model = _nonempty_str(model_raw)
     if model_name is not None and model_raw is not None and not isinstance(model_raw, str):
         col.problem("invalid_model", f"{model_name} must be text", entry.ref.with_path(model_name))
@@ -1091,11 +1091,11 @@ def _process_model(
     if cost_key is not None and cost_raw is not None:
         cost, error = parse_metric(cost_raw)
         if error is not None:
-            col.problem("invalid_cost", f"{cost_key} {error or 'is invalid'}; treated as unknown", entry.ref.with_path(cost_key))
+            col.problem(
+                "invalid_cost", f"{cost_key} {error or 'is invalid'}; treated as unknown", entry.ref.with_path(cost_key)
+            )
             cost = None
-    usage_id = (
-        f"usage-{entry.span_id}" if entry.span_id is not None else "usage-" + sha256_text(entry.signature)[:16]
-    )
+    usage_id = f"usage-{entry.span_id}" if entry.span_id is not None else "usage-" + sha256_text(entry.signature)[:16]
     children = sorted(children_by_parent.get(entry.span_key, []))
     col.usages.append(
         RawUsage(

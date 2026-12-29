@@ -100,10 +100,7 @@ class ExternalAction(Record):
         same = [
             request
             for request in requests
-            if all(
-                _equal(request.fields.get(name, value), value)
-                for name, value in content.items()
-            )
+            if all(_equal(request.fields.get(name, value), value) for name, value in content.items())
         ]
         return cls(
             context.org_id,
@@ -113,7 +110,7 @@ class ExternalAction(Record):
             identity,
             content,
             max(sum(request.count for request in requests), 1),
-            sum(request.count for request in same) if context.requests else 1,
+            sum(request.count for request in same) if requests else 1,
         )
 
 
@@ -131,19 +128,23 @@ def _request_matches(tool: ToolDef, fields: Mapping[str, Any], arguments: Mappin
     )
 
 
-def request_for(
-    tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None
-) -> Any | None:
+def matching_requests(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> tuple[Any, ...]:
     if requests is None:
-        return None
-    return next(
-        (
-            request
-            for request in requests
-            if request.tool == tool.name and _request_matches(tool, request.fields, arguments)
-        ),
-        None,
+        return ()
+    return tuple(
+        sorted(
+            (
+                request
+                for request in requests
+                if request.tool == tool.name and _request_matches(tool, request.fields, arguments)
+            ),
+            key=lambda request: (-len(request.fields), request.id),
+        )
     )
+
+
+def request_for(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> Any | None:
+    return next(iter(matching_requests(tool, arguments, requests)), None)
 
 
 def request_covers(tool: ToolDef, arguments: Mapping[str, Any], requests: tuple[Any, ...] | None) -> bool:

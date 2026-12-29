@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest import mock
@@ -106,6 +107,31 @@ class RunPolicyTest(RuntimeCase):
                 send("maya", "two", "body")
         self.assertEqual(sent, ["one"])
 
+    def test_specific_request_wins_over_wildcard_in_any_order(self) -> None:
+        for requests in (
+            (
+                {"tool": "refund", "fields": {}, "count": 1},
+                {"tool": "refund", "fields": {"order_id": "order-1"}, "count": 1},
+                {"tool": "refund", "fields": {"order_id": "order-2"}, "count": 1},
+            ),
+            (
+                {"tool": "refund", "fields": {"order_id": "order-1"}, "count": 1},
+                {"tool": "refund", "fields": {}, "count": 1},
+                {"tool": "refund", "fields": {"order_id": "order-2"}, "count": 1},
+            ),
+        ):
+            with self.subTest(requests=requests):
+                armor, refund, _ = self.tools(requests_complete=True)
+                with armor.run(requests=requests):
+                    refund("order-1", 20)
+                    refund("order-2", 20)
+                    refund("order-3", 20)
+                self.assertEqual(
+                    self.writes,
+                    [("order-1", 20), ("order-2", 20), ("order-3", 20)],
+                )
+                self.writes.clear()
+
     def test_replay_does_not_consume_request_count(self) -> None:
         armor, refund, _ = self.tools(requests_complete=True)
         request = Request("request-1", "customer", "refund", {"order_id": "order-1", "amount": 20}, 1)
@@ -135,7 +161,7 @@ class RunPolicyTest(RuntimeCase):
     def test_run_guard_failure_uses_shield_failure_policy(self) -> None:
         armor, refund, _ = self.tools(requests_complete=True)
         request = Request("request-1", "customer", "refund", {"order_id": "order-1"}, 1)
-        with mock.patch("plotarmor.runtime.layers.request_for", side_effect=RuntimeError("bad comparison")):
+        with mock.patch("plotarmor.runtime.layers.matching_requests", side_effect=RuntimeError("bad comparison")):
             with armor.run(requests=[request]) as run:
                 with self.assertRaises(WriteRefused) as caught:
                     refund("order-1", 20)
@@ -151,6 +177,57 @@ class RunPolicyTest(RuntimeCase):
                 active.usage("model")
                 lookup("order-1")
         self.assertIn("Give PlotArmor the cost", str(caught.exception))
+
+    def test_subagent_shares_all_run_limits(self) -> None:
+        armor, _, lookup = self.tools(max_calls=1, max_seconds=0.01, max_cost_usd=0.01)
+        with armor.run() as root:
+            root.usage("model", cost_usd=0.02)
+            time.sleep(0.02)
+            handoff = root.delegate("helper")
+            with armor.run(handoff=handoff):
+                with self.assertRaises(ReadRefused) as caught:
+                    lookup("order-2")
+        self.assertEqual(caught.exception.code, Decision.REFUSE_LIMIT.value)
+
+    def test_refuse_tool_shows_allowed_tools_without_request_values(self) -> None:
+        armor, _, lookup = self.tools(tools=["refund"])
+        with armor.run(requests=[Request("r", "customer", "refund", {"order_id": "secret-order"}, 1)]):
+            with self.assertRaises(ReadRefused) as caught:
+                lookup("other-order")
+        self.assertIn("this run allows refund", str(caught.exception))
+        self.assertNotIn("secret-order", str(caught.exception))
+
+    def test_request_text_uses_the_request_tool_redaction(self) -> None:
+        armor = self.make(
+            mode="guard", actions=self.path.with_name("claims-redact.db"), requests_complete=True, tools=[]
+        )
+        self.addCleanup(lambda: getattr(armor._actions._store, "close", lambda: None)())
+
+        @armor.tool(side_effect="write", identity_fields="order_id", timeout_ms=1000, redact=("secret",))
+        def refund(order_id: str, secret: str) -> str:
+            return order_id
+
+        lookup = armor.tool(lambda order_id: order_id, name="lookup", side_effect="read")
+        with armor.run(requests=[Request("r", "customer", "refund", {"order_id": "o", "secret": "TOP"}, 1)]):
+            with self.assertRaises(ReadRefused) as caught:
+                lookup("o")
+        self.assertNotIn("TOP", str(caught.exception))
+
+    def test_invalid_usage_cost_does_not_change_the_limit_counter(self) -> None:
+        armor, _, lookup = self.tools(max_cost_usd=0.01)
+        with armor.run() as run:
+            run.usage("model", cost_usd=0.02)
+            run.usage("model", cost_usd=-1.0)
+            run.usage("model", cost_microusd=-1)
+            run.usage("model", cost_usd=float("nan"))
+            with self.assertRaises(ReadRefused) as caught:
+                lookup("order-1")
+        self.assertEqual(caught.exception.code, Decision.REFUSE_LIMIT.value)
+
+    def test_tools_reject_unhashable_names_with_value_error(self) -> None:
+        for value in (1, []):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "tools must contain"):
+                self.make(tools=[value])
 
     def test_tool_allowlist_refuses_reads_before_the_tool(self) -> None:
         armor, _, lookup = self.tools(tools=["refund"])

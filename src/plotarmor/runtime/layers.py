@@ -9,7 +9,7 @@ import inspect
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from plotarmor.interfaces import Flow, Invocation, Layer, Next, ReadRefused, WriteRefused, error_code
@@ -29,7 +29,7 @@ from plotarmor.schema import (
     ToolCall,
     ToolResult,
 )
-from plotarmor.schema.action import request_for
+from plotarmor.schema.action import matching_requests
 from plotarmor.shield import messages
 
 _logger = logging.getLogger("plotarmor.runtime")
@@ -147,21 +147,26 @@ def _failure(call: Invocation, error: BaseException, ms: int) -> ToolResult:
 class RunGuard:
     """Applies run-wide tool, request, and limit policy before the Shield or the tool."""
 
-    def __init__(self, log: StoredRunLog, context: Any) -> None:
+    def __init__(self, log: StoredRunLog, context: Any, tools: Mapping[str, Any] | None = None) -> None:
         self._log = log
         self._context = context
+        self._tools = tools or {}
         self._unknown_told = False
         self._lock = threading.Lock()
         self._started = time.monotonic()
         self._calls = 0
         self._cost = 0.0
         self._unknown_cost = False
+        self._started_once = False
         self._request_used: dict[str, int] = {}
         self._request_actions: dict[str, set[str]] = {}
         self._request_inflight: dict[str, set[str]] = {}
 
     def start(self) -> None:
         with self._lock:
+            if self._started_once:
+                return
+            self._started_once = True
             self._started = time.monotonic()
 
     def add_cost(self, cost_usd: float | None) -> None:
@@ -172,27 +177,31 @@ class RunGuard:
                 self._cost += cost_usd
 
     def _reserve_request(self, call: Invocation) -> tuple[str, str | None, bool] | None:
-        request = request_for(call.tool.definition, call.arguments, call.context.requests)
-        if request is None:
+        requests = matching_requests(call.tool.definition, call.arguments, call.context.requests)
+        if not requests:
             return None
         try:
-            action_key = ExternalAction.of(
-                call.context, call.tool.definition, dict(call.arguments)
-            ).key
+            action_key = ExternalAction.of(call.context, call.tool.definition, dict(call.arguments)).key
         except NoIdentity:
             action_key = None
+        repeat = False
         with self._lock:
-            actions = self._request_actions.setdefault(request.id, set())
-            inflight = self._request_inflight.setdefault(request.id, set())
-            if action_key is not None and (action_key in actions or action_key in inflight):
-                return request.id, action_key, False
-            used = self._request_used.get(request.id, 0)
-            if used >= request.count:
-                return None
-            self._request_used[request.id] = used + 1
-            if action_key is not None:
-                inflight.add(action_key)
-        return request.id, action_key, True
+            for request in requests:
+                actions = self._request_actions.setdefault(request.id, set())
+                inflight = self._request_inflight.setdefault(request.id, set())
+                if action_key is not None and (action_key in actions or action_key in inflight):
+                    repeat = True
+                    continue
+                used = self._request_used.get(request.id, 0)
+                if used >= request.count:
+                    continue
+                self._request_used[request.id] = used + 1
+                if action_key is not None:
+                    inflight.add(action_key)
+                return request.id, action_key, True
+        if repeat and requests:
+            return requests[0].id, action_key, False
+        return None
 
     def _release_request(self, reservation: tuple[str, str | None, bool] | None) -> None:
         if reservation is None or not reservation[2]:
@@ -255,7 +264,9 @@ class RunGuard:
                 text = messages.policy_refusal(
                     decision,
                     tool.name,
-                    reason if decision is Decision.REFUSE_LIMIT else _allowed_text(context, tool, requests=True),
+                    reason
+                    if decision is Decision.REFUSE_LIMIT
+                    else _allowed_text(context, tool, self._tools, requests=decision is not Decision.REFUSE_TOOL),
                     writes=tool.writes,
                 )
                 if tool.writes:
@@ -270,10 +281,7 @@ class RunGuard:
         try:
             result = yield Next(call)
         except BaseException as exc:
-            no_effect = (
-                isinstance(exc, Exception)
-                and tool.errors.get(error_code(exc)) is ErrorMeaning.NO_EFFECT
-            )
+            no_effect = isinstance(exc, Exception) and tool.errors.get(error_code(exc)) is ErrorMeaning.NO_EFFECT
             if reservation is not None and (not getattr(call.execute, "ran", False) or no_effect):
                 self._release_request(reservation)
             elif reservation is not None:
@@ -285,9 +293,7 @@ class RunGuard:
             self._commit_request(reservation)
         return result
 
-    def _policy(
-        self, call: Invocation
-    ) -> tuple[Decision | None, str | None, str, tuple[str, str | None, bool] | None]:
+    def _policy(self, call: Invocation) -> tuple[Decision | None, str | None, str, tuple[str, str | None, bool] | None]:
         context, tool = call.context, call.tool.definition
         decision: Decision | None = None
         refused_by: str | None = None
@@ -298,9 +304,7 @@ class RunGuard:
             elapsed = time.monotonic() - self._started
             over_calls = context.max_calls is not None and self._calls > context.max_calls
             over_time = context.max_seconds is not None and elapsed > context.max_seconds
-            over_cost = context.max_cost_usd is not None and (
-                self._unknown_cost or self._cost > context.max_cost_usd
-            )
+            over_cost = context.max_cost_usd is not None and (self._unknown_cost or self._cost > context.max_cost_usd)
         if over_calls or over_time or over_cost:
             refused_by = "limit"
             decision = Decision.REFUSE_LIMIT
@@ -344,14 +348,16 @@ class RunGuard:
         return None, None, "", reservation
 
 
-def _allowed_text(context: Any, tool: Any, *, requests: bool = False) -> str:
+def _allowed_text(context: Any, tool: Any, tools: Mapping[str, Any], *, requests: bool = False) -> str:
+    if not requests and context.allowed_tools is not None:
+        return ", ".join(context.allowed_tools) or "no tools"
     if context.requests is None:
         return "the recorded request list, which is unknown"
-    if context.allowed_tools is not None and not requests:
-        return ", ".join(context.allowed_tools) or "no tools"
     visible = []
     for request in context.requests:
-        fields = [f"{name}={value!r}" for name, value in request.fields.items() if name not in tool.redact]
+        request_tool = tools.get(request.tool)
+        redact = request_tool.definition.redact if request_tool is not None else tuple(request.fields)
+        fields = [f"{name}={value!r}" for name, value in request.fields.items() if name not in redact]
         visible.append(f"{request.tool} ({', '.join(fields)})" if fields else request.tool)
     return ", ".join(visible) or "nothing"
 

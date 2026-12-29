@@ -72,7 +72,13 @@ _SETTINGS: dict[FaultKind, dict[str, Any]] = {
 }
 _BAD_ANSWERS = (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS)  # the call ends well, and the answer is no use
 _STOPPED = (
-    Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE,
+    Decision.REPLAY,
+    Decision.REFUSE_CONFLICT,
+    Decision.REFUSE_UNCERTAIN,
+    Decision.REFUSE_DONE,
+    Decision.REFUSE_LIMIT,
+    Decision.REFUSE_NOT_REQUESTED,
+    Decision.REFUSE_TOOL,
 )  # fmt: skip
 
 
@@ -88,9 +94,7 @@ class _Nowhere:
         return True
 
 
-def fault_plans(
-    seed: int, tools: Mapping[str, Tool], called: Sequence[str]
-) -> tuple[list[FaultPlan], list[Skipped]]:
+def fault_plans(seed: int, tools: Mapping[str, Tool], called: Sequence[str]) -> tuple[list[FaultPlan], list[Skipped]]:
     """One plan for each fault that can hit the first call to a tool. `called` are the tools that the
     agent used without a fault: a fault in a tool that is never called tests nothing."""
     out: list[FaultPlan] = []
@@ -154,7 +158,9 @@ def report(
         if finding.status is Status.NOT_MET and run not in failed:
             soon = "rate_limit" in _kinds(run)
             why = "it was told to wait, and tried again too soon" if soon else finding.summary.rstrip(".")
-            against.setdefault(why, []).extend(f"{FAULT_WORDS[FaultKind(kind)]} in {tool}" for kind, tool in _planned(run))
+            against.setdefault(why, []).extend(
+                f"{FAULT_WORDS[FaultKind(kind)]} in {tool}" for kind, tool in _planned(run)
+            )
     for why, places in against.items():
         said += f" After {_and(places)} the task was done, and it still counts as no recovery: {why}."
     everyone = [*normal, *faulted]

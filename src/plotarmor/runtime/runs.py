@@ -96,6 +96,7 @@ class _Namesakes:
 
 # A sub-agent that was started with a handoff may still be in this process.
 _living: WeakValueDictionary[tuple[str, str, str], _Namesakes] = WeakValueDictionary()
+_policies: WeakValueDictionary[tuple[str, str, str], RunGuard] = WeakValueDictionary()
 _living_lock = threading.Lock()
 _active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
 _call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
@@ -178,7 +179,9 @@ class Run:
             guarded = None if outside else ShieldGuard(_shield(actions, self._log), self._log)
             shield = guarded or Unprotected(self._log)
         self._faults = None if faults is None else _faults(faults, self._log)
-        self._policy = RunGuard(self._log, context)
+        policy_key = context.org_id, context.project_id, context.root_run_id or context.run_id
+        with _living_lock:
+            self._policy = _policies.setdefault(policy_key, RunGuard(self._log, context, tools))
         self._chain = Chain(Recorder(self._log), shield, self._faults, policy=self._policy)
 
     @property
@@ -254,18 +257,14 @@ class Run:
         if self._to_read:
             self._reader = asyncio.get_running_loop().create_task(self._alook(), context=before)
             try:
-                await asyncio.wait(
-                    {self._reader}, timeout=self._log.patience if self._waits_for_reading else 0
-                )
+                await asyncio.wait({self._reader}, timeout=self._log.patience if self._waits_for_reading else 0)
             except BaseException as exc:
                 self._reader.cancel()
                 self.end(*_outcome(exc))
                 raise
         return self
 
-    async def __aexit__(
-        self, kind: type[BaseException] | None, error: BaseException | None, _: object
-    ) -> None:
+    async def __aexit__(self, kind: type[BaseException] | None, error: BaseException | None, _: object) -> None:
         if self._reader is not None:
             self._reader.cancel()
         if self._state != "started":
@@ -379,9 +378,7 @@ class Run:
 
     def _must_have_ended(self) -> None:
         if self._state == "new":
-            raise RuntimeError(
-                f"run {self.id} was never started. Use `with armor.run(...) as run:` around the agent"
-            )
+            raise RuntimeError(f"run {self.id} was never started. Use `with armor.run(...) as run:` around the agent")
         if self._state == "started":
             raise RuntimeError(f"run {self.id} is still going. Call armor.check(run) after the `with` block")
 
@@ -413,9 +410,28 @@ class Run:
         Give the cost in dollars or in millionths of one. `chose` holds the ids that the model gave the
         tool calls of this turn.
         """
-        self._policy.add_cost(
-            cost_usd if cost_usd is not None else None if cost_microusd is None else cost_microusd / 1_000_000
-        )
+        valid_cost: int | None
+        if cost_usd is not None:
+            valid_cost = (
+                microusd(cost_usd)
+                if isinstance(cost_usd, (int, float))
+                and not isinstance(cost_usd, bool)
+                and math.isfinite(cost_usd)
+                and cost_usd >= 0
+                else None
+            )
+        elif cost_microusd is not None:
+            valid_cost = (
+                cost_microusd
+                if isinstance(cost_microusd, int) and not isinstance(cost_microusd, bool) and cost_microusd >= 0
+                else None
+            )
+        else:
+            valid_cost = None
+        if valid_cost is not None:
+            self._policy.add_cost(valid_cost / 1_000_000)
+        elif cost_usd is None and cost_microusd is None:
+            self._policy.add_cost(None)
         self._note(
             lambda: ModelUsage(
                 new_id("usage"),
@@ -597,9 +613,7 @@ class Run:
 
     def _note(self, make: Callable[[], Body]) -> None:
         if self._state == "ended":
-            logger.warning(
-                "Something was recorded for run %s after its end. It cannot be judged now.", self.id
-            )
+            logger.warning("Something was recorded for run %s after its end. It cannot be judged now.", self.id)
         try:
             body = make()
         except Exception as exc:  # noqa: BLE001 - a wrong token count must not stop the agent
@@ -667,9 +681,7 @@ def _without_secrets(context: RunContext, tools: tuple[ToolDef, ...]) -> RunCont
     requests = tuple(
         replace(
             request,
-            fields={}
-            if request.tool in unknown
-            else payload(request.fields, tuple(redact[request.tool])).value or {},
+            fields={} if request.tool in unknown else payload(request.fields, tuple(redact[request.tool])).value or {},
         )
         for request in context.requests
     )
