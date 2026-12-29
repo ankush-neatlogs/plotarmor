@@ -83,7 +83,11 @@ def run(plan: Plan, out: Path, grade: Grade, *, wrap: Any = None, stopped: list[
             # If the benchmark broke one half, the whole group runs again, once. The broken attempt
             # stays in the result.
             # A fault that never came up will not come up the next time either.
-            broken = [record for record in current if record["source"] == "benchmark" and not record["unfired_faults"]]
+            broken = [
+                record
+                for record in current
+                if record["source"] == "benchmark" and not record["unfired_faults"] and not record["admission_refused"]
+            ]
             if stopped or not broken or attempt == 2:
                 break
             for record in current:
@@ -148,6 +152,9 @@ def _record(
 ) -> dict[str, Any]:
     grades = settle(grades, done.subject, done.unfired)
     source, reason = grades["source"], grades["reason"]
+    refused = done.plotarmor is not None and done.plotarmor["admission"] == "not_assessed"
+    if refused:
+        reason = "ToolCert admission refused before the agent ran. Check the tool tests in plotarmor.json."
     relative = directory.relative_to(out).as_posix()
     bundle.write(
         directory,
@@ -191,6 +198,7 @@ def _record(
         "elapsed_ms": None if timing is None else timing["elapsed_ms"],
         "cost_microusd": None if usage is None else usage["cost_microusd"],
         "prices": None if plan.prices is None else plan.prices.version,
+        "admission_refused": refused,
         "crashed_at": done.crashed,
         "unfired_faults": list(done.unfired),
         "valid": source != "benchmark",

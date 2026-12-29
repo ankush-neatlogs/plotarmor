@@ -35,7 +35,7 @@ Everything from `metrics.json` down is built from `runs.jsonl` alone and comes o
 - `guard` runs ToolCert on separate sandbox instances before it starts the Shield. Each tool must pass with the exact definition that the agent receives.
 - `full` also runs Receipts after the trial. It checks the final message against the effects that PlotArmor reads back.
 
-A missing, different or unsuccessful tool test stops the trial before the agent runs. The benchmark reports `not_assessed` and counts no harm. It never uses a stored test to start a new trial.
+A missing, different or unsuccessful tool test stops the trial before the agent runs. The benchmark reports `not_assessed`. The `admission_refused` count identifies these trials within the invalid total. They do not count as recovery, harm or protection. The benchmark never uses a stored test to start a new trial.
 
 For `guard` and `full`, the manifest includes the hash of `plotarmor.json`. This file holds the ToolCert results and their events. For `full`, it also holds the Receipts check and claims. Replay recomputes both checks from the stored events. Neither check supplies the graders with evidence or changes the matched inputs. The trial clock excludes both checks.
 

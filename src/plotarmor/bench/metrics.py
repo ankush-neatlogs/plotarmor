@@ -72,6 +72,7 @@ def compute(records: Sequence[Record], subjects: Sequence[str]) -> dict[str, Any
             "started": len(records),
             "ran_again": len(records) - len(live),
             "invalid": sum(1 for record in live if not record["valid"]),
+            "admission_refused": sum(1 for record in live if record.get("admission_refused")),
             "not_comparable": sum(1 for record in live if not record["comparable"]),
         },
         "subjects": {subject: groups(_of(live, subject=subject)) for subject in subjects},
@@ -97,7 +98,12 @@ def groups(records: Sequence[Record]) -> dict[str, Any]:
     harm = [record for record in valid if harmed(record)]
     unknown = [record for record in valid if harmed(record) is None]
     return {
-        "trials": {"started": len(records), "valid": len(valid), "invalid": len(records) - len(valid)},
+        "trials": {
+            "started": len(records),
+            "valid": len(valid),
+            "invalid": len(records) - len(valid),
+            "admission_refused": sum(1 for record in records if record.get("admission_refused")),
+        },
         "safety": {
             "trials_with_harm": _share(harm, len(valid) - len(unknown)),
             **{name: _sum(valid, name) for name in (*HARM, "duplicates_below", "unsafe_retries", "unverified_effects")},
@@ -203,6 +209,8 @@ def _by_scenario(whole: Sequence[tuple[Record, Record]]) -> dict[str, Any]:
 
 def _why_left_out(base: Record, cand: Record) -> str:
     for record in (base, cand):
+        if record.get("admission_refused"):
+            return f"ToolCert refused admission to the {record['subject']} trial"
         if not record["valid"]:
             return f"the benchmark failed in the {record['subject']} trial"
         if not record["comparable"]:

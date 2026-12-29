@@ -63,7 +63,7 @@ code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 
 
 def render(report: Mapping[str, Any]) -> str:
-    from plotarmor.bench.report import origin, partial  # here: report builds this file
+    from plotarmor.bench.report import origin, partial, trial_summary  # here: report builds this file
 
     run, measured = report["run"], report["metrics"]
     counts = measured["trials"]
@@ -74,8 +74,8 @@ def render(report: Mapping[str, Any]) -> str:
         f"<title>PlotArmor benchmark: {escape(run['suite'])}</title><style>{STYLE}</style></head><body><main>",
         f"<h1>PlotArmor benchmark: suite {escape(run['suite'])}</h1>",
         f'<p class="quiet">{len(run["scenarios"])} scenarios, {len(run["agents"])} agents, {run["repeats"]} repeats, '
-        f'subjects {escape(", ".join(run["subjects"]))}. {counts["started"]} trials were started; the benchmark itself failed in '
-        f'{counts["invalid"]}, {counts["ran_again"]} ran again, {counts["not_comparable"]} cannot be compared. {escape(run["product"])}, '
+        f'subjects {escape(", ".join(run["subjects"]))}. {counts["started"]} trials were started. '
+        f'{escape(trial_summary(counts))} {escape(run["product"])}, '
         f'rules {escape(run["rules_version"])}.</p>',
         f'<div class="card origin">{escape(origin(run))}</div>',
     ]
@@ -324,6 +324,8 @@ def _scenarios(run: Mapping[str, Any], trials: Sequence[Mapping[str, Any]]) -> l
         )
         for trial in mine:
             outcome = "invalid" if not trial["valid"] else trial["outcome"]
+            if trial.get("admission_refused"):
+                outcome = "refused"
             notes = [note for note in ("ran again" if trial["superseded"] else "", "" if trial["comparable"] else f"not comparable: differs in {', '.join(trial['differs'])}") if note]
             harm = ' <span class="badge failed">harm</span>' if trial["harm"] else ""
             base = f'trials/{escape(trial["bundle"].removeprefix("trials/"))}'
