@@ -12,8 +12,8 @@
     },
     "declarations-2": {
       "about": "The SafeRetry version 2 declarations commit. It uses the same src/plotarmor/shield tree as the second Shield.",
-      "commit": null,
-      "shield_tree": null,
+      "commit": "fb3c799c8cccc8cc8a52c92a42263c2f4c56e543",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
     }
   },
