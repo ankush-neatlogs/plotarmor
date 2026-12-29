@@ -113,7 +113,9 @@ def read_stream(stream: http.client.HTTPResponse, timeout_s: float) -> dict[str,
                 failed = event.get("response")
                 raise _failure(failed.get("error") if isinstance(failed, dict) else None)
             elif kind in ("response.completed", "response.incomplete"):
-                response = dict(event["response"])
+                response = event["response"]
+                if not isinstance(response, dict):
+                    raise TypeError("response must be a JSON object")
                 # The last event may leave the items out. The reference says to use those that were done.
                 if len(done) >= len(response.get("output") or ()):
                     response["output"] = [done[index] for index in sorted(done)]

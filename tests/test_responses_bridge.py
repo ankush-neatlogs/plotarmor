@@ -73,6 +73,32 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.client()._ledger.spent, failed + 130)  # read again from the file
         self.assertNotIn(KEY, self.path.read_text())
 
+    def test_ambiguous_provider_fields_do_not_reduce_the_reservation(self) -> None:
+        response = wire(events(message("done")))
+        altered = response.replace(b'"model": "m-1"', b'"model": "wrong", "model": "m-1"')
+        self.assertNotEqual(altered, response)
+        self.provider.answers[:] = [stream(altered)]
+        with self.assertRaises(ProviderError):
+            self.ask(self.client(cap=1000))
+        reserve, settle = map(json.loads, self.path.read_text().splitlines())
+        self.assertFalse(settle["known"])
+        self.assertEqual(settle["usd"], reserve["usd"])
+
+    def test_response_must_be_an_object_not_a_list_of_pairs(self) -> None:
+        usage = {"input_tokens": 0, "output_tokens": 0}
+        for pairs in (
+            [["model", "wrong"], ["model", "m-1"], ["usage", usage]],
+            [["model", "m-1"], ["usage", {"input_tokens": 99999}], ["usage", usage]],
+        ):
+            with self.subTest(pairs=pairs):
+                frame = {"type": "response.completed", "response": pairs}
+                self.provider.answers[:] = [stream(wire([frame]))]
+                with self.assertRaises(ProviderError):
+                    self.ask(self.client(cap=1000))
+                reserve, settle = map(json.loads, self.path.read_text().splitlines()[-2:])
+                self.assertFalse(settle["known"])
+                self.assertEqual(settle["usd"], reserve["usd"])
+
     def test_no_request_that_could_pass_the_cap(self) -> None:
         client = self.client(cap=40)
         with self.assertRaises(CapReached):
