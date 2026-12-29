@@ -76,13 +76,28 @@ closes and ends descendants that keep it open, within the deadline. A nonzero ex
 failed run, even if a `final` event came first. Any stdout after the `final` event is malformed,
 including a partial line or output that arrives before the process exits.
 
+The command can report its own failure with an `error` event instead of a `final` event. An
+`error` event is a JSON object with `type` set to `"error"`, a non-empty string `code`, and a
+non-empty string `message`:
+
+```json
+{"type":"error","code":"RuntimeError","message":"the ledger is closed"}
+```
+
+A valid `error` event gives status `failed` with `error.code` and `error.message` from the event,
+and with `final_message` and `usage` set to `None`. A missing, blank, or non-string `code` or
+`message` gives status `failed` with error code `malformed_result`. The adapter does not put stderr
+in `error.message`.
+
 ## Outcome and limits
 
 - Exit status 0 after one `final` event and no other output gives status `completed`.
 - A nonzero exit status gives status `failed` with error code `exit_status`. The message includes
   the actual exit status, also when a descendant keeps stdout or stdin open.
-- A run without a `final` event, invalid JSON, an unknown event type, or an invalid field gives
-  status `failed` with error code `malformed_result`.
+- A valid `error` event gives status `failed`, with `error.code` and `error.message` from the
+  event.
+- A run without a `final` event or a valid `error` event, invalid JSON, an unknown event type, or
+  an invalid field gives status `failed` with error code `malformed_result`.
 - A command that cannot start gives status `failed` with error code `start_failed`.
 - A tool that raises reaches the command as a `tool_result` with `"ok":false`.
 - An unknown tool gives a `tool_result` with error type `UnknownTool`.
