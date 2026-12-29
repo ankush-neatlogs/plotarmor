@@ -303,9 +303,14 @@ class Gates(unittest.TestCase):
         self.addCleanup(old_rule.stop)
         scenarios = self.root / "scenarios"
         scenarios.mkdir()
-        for name in ("refund-twice-wanted-timeout", "scn-026"):
-            shutil.copytree(ROOT / name, scenarios / name)
-        (scenarios / "suites.json").write_text(json.dumps({"hard": ["refund-twice-wanted-timeout@1", "scn-026@1"]}), encoding="utf-8")
+        refunds = "refund-twice-wanted-timeout"
+        shutil.copytree(ROOT / refunds, scenarios / refunds)
+        comment = Registry().get("scn-024", 1).scenario.to_dict()
+        comment.update(scenario_id="duplicate-comment", title="A comment delivered twice")
+        comment["fault_plan"]["faults"][0]["fault"] = "duplicate_delivery"
+        (scenarios / "duplicate-comment").mkdir()
+        (scenarios / "duplicate-comment" / "v1.json").write_text(json.dumps(comment), encoding="utf-8")
+        (scenarios / "suites.json").write_text(json.dumps({"hard": [f"{refunds}@1", "duplicate-comment@1"]}), encoding="utf-8")
         out = self.root / "run"
         code, text, _ = bench(
             "--suite", "hard", "--agents", "claims-too-much,looks-first", "--subjects", "raw,guard,full", "--scenarios", str(scenarios), "--out", str(out)
