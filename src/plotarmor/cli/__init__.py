@@ -315,6 +315,8 @@ def _settle(args: argparse.Namespace) -> int:
         )
     except (ActionStoreError, CannotSettle) as exc:
         raise _InputError(f"settle: {exc}") from exc
+    except OSError as exc:
+        raise _InputError(f"settle: {args.file}: {exc.strerror or exc}") from exc
 
 
 def _assess(args: argparse.Namespace) -> int:

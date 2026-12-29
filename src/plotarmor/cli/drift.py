@@ -21,6 +21,7 @@ from plotarmor import certificate, passport
 from plotarmor.cli import assess
 from plotarmor.cli.assess import SCOPE
 from plotarmor.cli.records import DirectoryRecords
+from plotarmor.cli.snapshot import snapshot
 from plotarmor.contract import ContractError, Status, Verdict, loads
 from plotarmor.drift import ObservedRun, compare
 from plotarmor.runtime import SqliteEventStore
@@ -101,7 +102,8 @@ def check(directory: str, events: str, window: Window) -> tuple[list[Compared], 
     if not signed:
         raise CannotCompare(f"{directory} holds no signed certificate. `plotarmor assess --key FILE` signs one")
     names = {item.read_unverified().assessment.agent.name for item in signed}
-    found = _find(events, names, window)
+    with snapshot(events) as copy:
+        found = _find(copy, names, window)
     if not found.runs and not found.unknown:
         raise CannotCompare(_nothing(events, names, found))
     works: dict[tuple[str, str, str | None], list[ObservedRun]] = {}
@@ -112,7 +114,7 @@ def check(directory: str, events: str, window: Window) -> tuple[list[Compared], 
     return [_compared(directory, signed, runs, window) for _, runs in in_order], found
 
 
-def _find(file: str, names: set[str], window: Window) -> Found:
+def _find(file: Path, names: set[str], window: Window) -> Found:
     """The production runs of these agents that nobody else started, in the order of their start. A run of this
     project whose start cannot be read may be one of them, so it is `unknown` and not left out."""
     mine: list[Event] = []
@@ -151,14 +153,14 @@ def _find(file: str, names: set[str], window: Window) -> Found:
     return Found(tuple(runs), tuple(sorted(unknown)), {k: n for k, n in sorted(elsewhere.items()) if n}, outside)
 
 
-def _firsts(file: str) -> Iterator[tuple[tuple[str, str], str, Event | None]]:
+def _firsts(file: Path) -> Iterator[tuple[tuple[str, str], str, Event | None]]:
     """The first event that is there of every run, or None if it cannot be read. An event store can only be
-    asked for a run by its id, so this asks the file. Read-only: a file that is something else stays as it is."""
+    asked for a run by its id, so this asks the file."""
     query = (
         "SELECT org_id, project_id, run_id, event FROM events AS e WHERE seq = (SELECT MIN(seq) FROM events "
         "WHERE org_id = e.org_id AND project_id = e.project_id AND run_id = e.run_id)"
     )
-    with closing(sqlite3.connect(f"{Path(file).resolve().as_uri()}?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(file)) as db:
         for org_id, project_id, run_id, text in db.execute(query):
             try:
                 first = Event.from_dict(loads(text))
