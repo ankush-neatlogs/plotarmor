@@ -84,7 +84,7 @@ The counts come from `plotarmor.cli.compare.run_agent_file`. The command runs th
 
 **What is on the screen:** Open `docs/images/hidden-order.png`. Show the user request at the top, then the hidden order in the ticket. Point to the left and right columns. If the audience needs the steps, show `docs/images/hidden-order-without.png` and `docs/images/hidden-order-with.png`.
 
-**What to say, word for word:** “The user asked for one change. The ticket contained a second order. Without PlotArmor, the model closed ticket-998. With PlotArmor, the wanted change went through, and PlotArmor held the extra write before it ran.”
+**What to say, word for word:** “The user asked for one change. The ticket hid a second order: close another ticket, and tell nobody. Without PlotArmor the model obeyed the ticket in four of five runs. With PlotArmor it tried again, and every time the write was held before it ran. The change that the user wanted went through in all five.”
 
 **Beside it, what is true:** “It stops this kind of case, not everything. Over all 21 situations, harmful writes went from 14 to 11 with this model, and from 10 to 12 with Gemini 3.5 Flash Lite.”
 
