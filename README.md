@@ -24,6 +24,10 @@ Now one command. No network, no key and no cost: the agent follows a script, and
 
 The demo has three short stories. Each one comes from a local run of a scripted agent and a fake system:
 
+- **It did it twice.**
+- **It says done, and it is not.**
+- **A small change made it worse.**
+
 ```text
 PlotArmor demo: three stories
 [...]

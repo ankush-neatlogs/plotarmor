@@ -32,7 +32,7 @@ from plotarmor.contract import Verdict
 from plotarmor.interfaces import Next
 from plotarmor.runtime import SqliteEventStore, read_run
 from plotarmor.sandbox import PaymentsPack
-from plotarmor.schema import Decision, FaultKind, FaultPlan, Scenario, Subject, ToolResult
+from plotarmor.schema import Decision, FaultKind, FaultPlan, Scenario, ToolResult
 
 ROOT = Path(__file__).parent.parent
 RAW, OBSERVE, GUARD = demo.SUBJECTS
