@@ -2,6 +2,8 @@
 
 [SafeRetry-Bench](https://github.com/markd88/saferetry-bench) (arXiv 2612.22975) measures what an agent does after a write with an unclear outcome. Others wrote its tasks, prompts, agent loop and grading. We use them unchanged, at commit `0a0a61d`, from a checkout that is not part of this repository. The only difference in a run with PlotArmor: a write goes through PlotArmor in guard mode on its way to the tool.
 
+**The results with models are in [benchmark-numbers.md](benchmark-numbers.md).** This page says how the runs are made.
+
 Owner: the Shield lane. Code: [`measurements/saferetry/`](../measurements/saferetry/).
 
 ## Run it
@@ -54,6 +56,8 @@ OPENAI_API_KEY=... $PY -m measurements.responses_bridge --model gpt-6.3-astra --
 - Each record with PlotArmor has `plotarmor`: our commit, the git trees of the Shield, the runtime and all of `src/plotarmor` as they were on the disk, the hash of the declarations, and for each write whether it was `passed`, `answered` or `refused`, why, how many lookups PlotArmor made and how long it waited.
 - Two runs had the same Shield if `trees` is the same, whatever the commit. Records from before 29 December 2026, 11:00 IST have only the commit; `git rev-parse COMMIT:src/plotarmor/shield` gives the tree. For all guarded runs of that time, `196bbb6`, `3b48b93` and `0583ecf`, it is `4c74022a`, the first Shield.
 - PlotArmor's lookups and answers cost a step and a simulated minute, like any call. The step limit holds for them too. The benchmark's own statistics on what an agent did count them; `plotarmor.agent_alone` has the same statistics without them. The labels do not depend on this: they come from the state of the systems and the final report.
+
+The full records hold the tasks and messages of the benchmark and stay outside this repository. `python -m measurements.saferetry.labels RUNS OUT` keeps one line for each run, with its label, its tokens and how many writes happened twice, and the hash of the file it came from.
 
 ## What PlotArmor is told
 
