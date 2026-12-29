@@ -8,6 +8,7 @@ import json
 import shutil
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,9 @@ class VerifyCommandTest(unittest.TestCase):
 
     def command(self, *arguments: str) -> tuple[int, str, str]:
         out, errors = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
+        # What another test left open is collected at any time, and its warning is no answer of the command.
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors), warnings.catch_warnings():
+            warnings.simplefilter("ignore", ResourceWarning)
             try:
                 code: Any = cli.main(["verify", *arguments])
             except SystemExit as exc:

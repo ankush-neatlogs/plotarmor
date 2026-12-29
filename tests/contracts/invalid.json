@@ -69,5 +69,6 @@
   {"record": "receipt-report", "item": 0, "why": "fewer sampled runs than the minimum", "set": {"sample.run_ids": []}, "error_at": "ReceiptReport.sample.run_ids", "caught_by": "rules"},
   {"record": "drift", "item": 0, "why": "a check that is not about drift", "set": {"checks.1.check": "chaos.recovery"}, "error_at": "DriftReport.checks[1].check", "caught_by": "rules"},
   {"record": "run", "item": 0, "why": "an unknown version", "set": {"schema_version": "plotarmor.run/v9"}, "error_at": "run.schema_version", "caught_by": "schema"},
-  {"record": "run-result", "item": 0, "why": "a verdict that does not follow", "set": {"verdict": "WARN"}, "error_at": "result.verdict", "caught_by": "rules"}
+  {"record": "run-result", "item": 0, "why": "a verdict that does not follow", "set": {"verdict": "WARN"}, "error_at": "result.verdict", "caught_by": "rules"},
+  {"record": "event", "item": 27, "why": "a probability above one", "set": {"body.answers.0.probability": 1.4}, "error_at": "Event.body.answers[0].probability", "caught_by": "rules"}
 ]
