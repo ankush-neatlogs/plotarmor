@@ -22,6 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ${{ fromJSON(github.ref == 'refs/heads/main' && '["3.11", "3.13", "3.14"]' || '["3.13"]') }}
+    # The stores of the service are tested on a real Postgres 16. It holds synthetic data only, lives as
+    # long as the job, and its password opens nothing else.
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+        env:
+          POSTGRES_PASSWORD: only-for-this-job
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready --username=postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -42,9 +56,11 @@ jobs:
       - name: Install project and tools
         run: uv sync --locked --group dev --extra langgraph --extra openai-agents --extra anthropic
       - name: Run repository checks
+        env:
+          # Without this the tests of the stores fail here. They are skipped only on a laptop without Docker.
+          PLOTARMOR_TEST_POSTGRES: postgresql://postgres:only-for-this-job@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
         run: scripts/check.sh
 
-  # Add the Postgres service job here when the storage lane lands.
   web:
     name: Web app
     runs-on: ubuntu-latest
@@ -80,4 +96,32 @@ jobs:
       - name: Run the browser tests
         working-directory: web
         run: npx playwright test
-  # Add the TypeScript SDK job here when that lane lands.
+  typescript:
+    name: TypeScript client
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Install plotarmor, which checks the records
+        run: uv sync --locked
+      - name: Install the client
+        working-directory: sdk/typescript
+        run: npm ci
+      - name: Check the types
+        working-directory: sdk/typescript
+        run: npm run check
+      - name: Run the tests, which also build the package
+        working-directory: sdk/typescript
+        run: npm test

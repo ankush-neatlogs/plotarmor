@@ -22,3 +22,5 @@ The numbers of SafeRetry-Bench with version 1 of the guard were recomputed by an
 - The author of the declarations had read the source of the benchmark before, also its hidden parts. Three times in them are guesses (30 seconds for a request, 10 minutes for a job, 5 seconds until a write shows).
 - Our check against the published numbers: Qwen 52 against 54 UNSAFE of 240, the older DeepSeek build 13 against 24.
 - Requests that the provider broke are repeated by the benchmark and leave no trace in its records.
+
+**Later results:** GPT-6.3 Astra ran on 29 December 2026 and is not in the sentence above, which the reviewer signed for three models. [benchmark-numbers.md](benchmark-numbers.md) has all four, computed from the stored runs. Its intervals are slightly wider than those here, because they allow for skewed values.

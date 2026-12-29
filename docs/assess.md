@@ -9,8 +9,6 @@ plotarmor assess --serve               # and show the report as web pages
 
 It takes seconds, or about a quarter of a minute with `--guard`, because the guard waits before it repeats a write whose end is unknown. The built-in agent follows a script and the systems are fake: no network, no key, no cost. The prices are made up.
 
-`--serve` and `plotarmor show DIR` need the pages once: `cd web && npm ci && npm run build`.
-
 ## What it does
 
 1. **Tools:** calls each tool on purpose and compares it with its definition.
@@ -38,6 +36,8 @@ Each line has a mark: `ok`, `FAIL`, `??` when records conflict, and `open` when 
 `DIR` holds everything: `report.txt`, `report.json`, all events and all records. The assessment has the hash of every record and of all events that it rests on, and `plotarmor show` works them out again each time. If one was changed or deleted, a PASS ends. For the price table and the cost it becomes a WARN, because a PASS does not need them.
 
 The report calls a certificate signed only after it has checked the signature with `keys.json` in `DIR`. That is enough for your own directory. If you got the directory from somebody else, take their keys from them and use `verify` as in [certificates.md](certificates.md): whoever can change the certificate can change `keys.json` too.
+
+`plotarmor verify DIR CERTIFICATE_ID` checks one signed certificate in your own `DIR`. It prints the state and the reason, and exits 0 for `valid` and `not_certified`, 1 for another answer, and 2 when it cannot find or check the certificate. Signatures need the extra package: `uv pip install -e '.[sign]'`. Without it, the command exits 2 with state `not_checked` and prints this install command. A revoked certificate still exits 1 with state `revoked`. One that cannot be read or that somebody deleted gives `revocation_unknown` and exit 1: [certificates.md](certificates.md#keys) says what the check cannot see. It reads `keys.json` from `DIR`, so it does not prove a certificate from somebody else.
 
 ## The email task
 

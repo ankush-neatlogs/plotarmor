@@ -48,9 +48,9 @@ test("the agents page says what needs a look, and leads to the reason", async ({
   await app.goto("/");
   await expect(app.getByText("1 agent needs a look in production, 1 lost its certificate")).toBeVisible();
   const refund = app.getByRole("listitem").filter({ has: app.getByRole("heading", { name: "refund-agent" }) });
-  await expect(refund).toContainText("1.5.0 Blocked");
-  await expect(refund).toContainText("1.4.0 Certified");
-  await refund.getByRole("link", { name: "1.5.0 Blocked" }).click();
+  await expect(refund).toContainText("Version 1.5.0 Blocked");
+  await expect(refund).toContainText("Version 1.4.0 Certified");
+  await refund.getByRole("link", { name: "Version 1.5.0 Blocked" }).click();
   await expect(app.getByRole("heading", { level: 1 })).toHaveText("Blocked");
   await expect(app).toHaveTitle("Blocked: refund-agent 1.5.0 · PlotArmor");
   // From the verdict to the exact record behind it.

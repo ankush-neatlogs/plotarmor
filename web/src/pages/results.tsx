@@ -18,13 +18,13 @@ export function ResultsPage() {
       <Async query={query} what="the results">
         {({ records, next_cursor }) => (
           <>
-            {records.length === 0 && <Empty title="No results yet"><p>Run <code>plotarmor certify</code> to test a version of your agent.</p></Empty>}
+            {records.length === 0 && <Empty title="No results yet"><p>Run <code>plotarmor assess</code> to test an agent.</p></Empty>}
             <ul className="results">
               {records.map((item) => (
                 <li key={item.assessment_id}>
                   <MarkView mark={verdictMark(item)} />
                   <div>
-                    <h2><Link to="/results/$resultId" params={{ resultId: item.assessment_id }}><Text>{item.agent.name}</Text> <Text>{item.agent.version}</Text></Link></h2>
+                    <h2><Link to="/results/$resultId" params={{ resultId: item.assessment_id }}><Text>{item.agent.name}</Text>, version <Text>{item.agent.version}</Text></Link></h2>
                     <p><Text>{cause(item)}</Text></p>
                   </div>
                   <p className="quiet">{item.plane === "build" ? "Before release" : "In production"}<br /><Time at={item.created_at_ms} ago /></p>
