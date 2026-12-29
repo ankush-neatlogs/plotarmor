@@ -436,7 +436,7 @@ Stop the agents before you copy or move the file, or copy it with `sqlite3 claim
 ## Limits
 
 - A guarded write is slow: it waits for the disk twice. On the laptop of [overhead.md](overhead.md#against-the-budget) that added 34 to 58 ms at p95, over the budget of 10 ms.
-- A repeat of an unclear write can wait until the first one can no longer be running: up to the sum of `timeout_ms`, `settle_ms`, the `timeout_ms` of its `Job` and 2 seconds. So can [a corrected call after an error](#a-corrected-call-after-an-error). For a job, its own `timeout_ms` is added. `Job(wait_ms=...)` limits the wait, and the repeat is then refused with the time to come back. With `wait_ms=0` the status is never asked.
+- A repeat of an unclear write can wait until the first one can no longer be running: up to the sum of `timeout_ms`, `settle_ms`, the `timeout_ms` of its `Job` and 2 seconds. So can [a corrected call after an error](#a-corrected-call-after-an-error). For a job, its own `timeout_ms` is added. `Job(wait_ms=...)` limits the pause, and the repeat is then refused with the time to come back. With `wait_ms=0`, the Shield makes no pause but permits one status call for at most one second, and ignores a late answer.
 - With a total, many writes at the same time on one number stay in doubt.
 - Nothing is ever deleted from the claims file. It grows with each new write, and holds the results of the tools without the fields in `redact`.
 - If a process stands still just before the tool writes, for more than 1 second, a repeat in another process can be made as well. Only a target system that takes an idempotency key can stop that.

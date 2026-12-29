@@ -300,7 +300,7 @@ After a `claim` that is not RUN, the Shield asks `job_status` about the jobs of 
 - **A job need not name its effect.** So if either slot has a job or is still `claimed`, and there are not more effects of ours than rivals, the outcome is unknown: it could hear later that it succeeded, and then both would have the same effect.
 - If the slot in doubt is not the one that `claim` named, a total says nothing about it: the job that is at work overlaps with it.
 - If the store cannot keep what the system said, nothing runs, and the call is refused as `shield_failed`.
-- `Job.wait_ms` limits the wait for status calls and pauses. A zero limit skips the status call. The Shield ignores late answers. A synchronous lookup can continue on a worker thread. The limit does not interrupt the action store or the initial read.
+- `Job.wait_ms` limits the wait for status calls and pauses. A zero limit starts no pause but still allows one bounded status call for one second. The Shield ignores late answers. A synchronous lookup can continue on a worker thread. The limit does not interrupt the action store or the initial read.
 - An action receipt is made from the record of the run, which has no status of the job. So it stays `uncertain`, unless the effects of the run were read.
 
 ### How a write ends

@@ -178,6 +178,17 @@ class CallerTest(ScopedCase):
         self.assertEqual((again.record.effect_id, again.record.result), ("r-1", None))
         self.assertEqual((again.record.tool, again.record.attempt), (self.first.tool, self.first.attempt))
 
+    def test_a_caller_cannot_replace_an_accepted_job(self) -> None:
+        first = self.agent.claim(action("order-1"), attempt(), NOW).record
+        second = self.agent.claim(action("order-2"), attempt("call-2"), NOW).record
+        job_one = AcceptedJob("job-1", Payload.of({"answer": "one"}))
+        self.assertTrue(self.agent.finish(first, ActionState.ACCEPTED, NOW, job=job_one))
+        self.assertTrue(self.agent.finish(second, ActionState.ACCEPTED, NOW, job=job_one))
+        job_two = AcceptedJob("job-2", Payload.of({"answer": "two"}))
+        self.assertTrue(self.agent.finish(self.stored(), ActionState.UNCERTAIN, NOW, job=job_two))
+        kept = self.stored()
+        self.assertEqual((kept.job.job_id, kept.job.shared), ("job-1", True))
+
     def test_a_person_settles_with_a_key_of_their_own_and_gets_no_stored_result(self) -> None:
         place = ("org-1", "project-1", self.first.action_key, 1)
         with self.assertRaisesRegex(Exception, "lacks the scope `settle`"):

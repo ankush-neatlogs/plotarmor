@@ -64,8 +64,11 @@ def action_receipts(events: Iterable[Event]) -> tuple[ActionReceipt, ...]:
         if not ran:
             continue  # another run made this write, and has its receipt
         call = calls[ran[-1]]
+        arguments = call.arguments.value
+        if not isinstance(arguments, dict):
+            continue
         try:
-            action = ExternalAction.of(context, tools[call.tool], call.arguments.value or {})
+            action = ExternalAction.of(context, tools[call.tool], arguments)
         except NoIdentity:
             continue  # the identity was redacted, so nothing can be said about it
         stopped = tuple(b.call_id for _, b in decisions if b.enforced and b.decision in _STOPPED)

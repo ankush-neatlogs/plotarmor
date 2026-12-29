@@ -10,6 +10,8 @@ from typing import Any
 from plotarmor import passport as p
 from plotarmor import schema as s
 from plotarmor.contract import Effect, Label, Status, Verdict
+from plotarmor.engine import check_run
+from plotarmor.runtime import to_run
 from plotarmor.schema import SectionName as N
 from plotarmor.schema import SectionState as S
 from tests.certificate_support import (
@@ -358,6 +360,25 @@ class SettleTest(unittest.TestCase):
 
 def _never(_: Any) -> Any:
     raise AssertionError("must not be asked")
+
+
+class ActionReceiptTest(unittest.TestCase):
+    def test_non_object_arguments_leave_receipts_and_results_safe(self) -> None:
+        ctx = context()
+        action = s.ExternalAction.of(ctx, REFUND, {"order_id": "order-1", "amount_minor": 5000})
+        run = events(
+            ctx,
+            s.ToolCall("call-1", "create_refund", "1", s.Payload.of(["not", "an", "object"])),
+            s.ShieldDecision("call-1", s.Decision.RUN, True, "run", action.key, 1, 1),
+            s.ToolResult("call-1", s.ResultStatus.OK, 10, s.Payload.of({"refund_id": "refund-1"})),
+            final("done"),
+            ended(),
+        )
+        self.assertEqual(p.action_receipts(run), ())
+        result = check_run(to_run(run))
+        self.assertNotEqual(result.verdict, Verdict.PASS)
+        findings = {finding.check: finding.status for finding in result.findings}
+        self.assertIn(findings["toolcert.schema"], (Status.NOT_ASSESSED, Status.INCONCLUSIVE))
 
 
 class ReportTest(unittest.TestCase):

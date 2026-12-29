@@ -176,6 +176,7 @@ class PostgresActionStore:
             settles = stored.attempt.settles_at_ms
             if settles_at_ms is not None:
                 settles = max(settles, rules.moved(settles_at_ms, now_ms, now))
+            effective_job = stored.job if stored.job is not None else job
             ended = replace(
                 stored,
                 state=state,
@@ -185,12 +186,12 @@ class PostgresActionStore:
                 result=result,
                 confirmed_by=confirmed_by,
                 finished_at_ms=now,
-                job=job or stored.job,
+                job=effective_job,
             )
             if settlement is not None:
                 ended = rules.add_settlement(ended, settlement, now)
-            if job is not None:
-                ended = target.with_job(ended, job)
+            if effective_job is not None:
+                ended = target.with_job(ended, effective_job)
             holders = [other for other in target.others(stored) if other.effect_id == effect_id]
             slots = rules.give_effect(ended, holders)
             for slot in slots:
@@ -214,24 +215,33 @@ class PostgresActionStore:
     @contextmanager
     def _target_of(self, record: ActionRecord, job: AcceptedJob | None = None) -> Iterator[_Target]:
         """The target of a stored slot, which a slot keeps for good. If the slot is not stored, a target
-        without slots. With `job`, the other slots with its id are locked too."""
+        without slots. With `job`, the supplied and stored job ids, and their target slots, are locked."""
         with self._database.project(record.org_id, record.project_id) as cursor:
             cursor.execute(
-                "SELECT target_key FROM plotarmor.action_slots "
+                "SELECT target_key, record FROM plotarmor.action_slots "
                 "WHERE org_id = %s AND project_id = %s AND action_key = %s AND slot = %s",
                 _place(record),
             )
             row = cursor.fetchone()
             key = "" if row is None else str(row[0])
-            if job is not None:
-                scope = (record.org_id, record.project_id)
-                _lock(cursor, (*scope, "job", record.tool, job.job_id))
+            stored_job = None if row is None else _record(
+                (record.org_id, record.project_id), record.action_key, record.slot, row[1]
+            ).job
+            jobs = {
+                found.job_id
+                for found in (stored_job, job)
+                if found is not None
+            }
+            for job_id in sorted(jobs):
+                _lock(cursor, (record.org_id, record.project_id, "job", record.tool, job_id))
                 cursor.execute(
                     "SELECT DISTINCT target_key FROM plotarmor.action_slots "
                     "WHERE org_id = %s AND project_id = %s AND tool = %s AND job_id = %s",
-                    (*scope, record.tool, job.job_id),
+                    (record.org_id, record.project_id, record.tool, job_id),
                 )
-                _lock(cursor, *((*scope, target) for target in {key, *(str(found[0]) for found in cursor.fetchall())}))
+                _lock(cursor, *((record.org_id, record.project_id, target) for target in {
+                    key, *(str(found[0]) for found in cursor.fetchall())
+                }))
             yield _Target(cursor, record.org_id, record.project_id, key)
 
 
