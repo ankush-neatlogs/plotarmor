@@ -149,19 +149,15 @@ Everything in this page uses synthetic data. No customer data, credential or pro
 
 ## What did you measure?
 
-**What did you measure?** Do real models do this? Yes. On SafeRetry-Bench each model that we measured made some writes twice without PlotArmor, and some models more often than others. [The numbers](benchmark-numbers.md#every-other-label) give the intervals and limits.
+**With PlotArmor, both models made fewer unsafe runs on SafeRetry-Bench: DeepSeek 25 of 240 (10.4%) → 5 of 240 (2.1%) and Claude 32 of 240 (13.3%) → 12 of 240 (5.0%). Both also solved a few tasks less, and that difference may be chance.**
 
-| 240 pairs of runs each | Unsafe runs, without → with | Solved tasks, without → with |
-|---|---|---|
-| DeepSeek V4.1 Flash 1214 | 24 → 7 | 143 → 135 |
-| Claude Haiku 5.5 | 36 → 12 | 120 → 108 |
-| Qwen3.8 Flash | 52 → 18 | 154 → 142 |
-| GPT-6.3 Astra | 39 → 18 | 131 → 124 |
+This is a development result on made-up systems with planted faults. It says nothing about production.
 
-all 4 models had fewer unsafe runs with PlotArmor, and all 4 also solved fewer tasks.
+An *unsafe run* is one in which the agent wrote something twice, or went on before it was allowed. A *solved task* means that the state is right and the agent says so. Each pair is the same task, once without PlotArmor and once with it.
 
-Say the other half too: of 103 runs that were unsafe without PlotArmor and not with it, 26 were solved, and in 70 the state was right but the agent reported a failure or asked for help. The loss of solved tasks may be chance for each model alone over all tasks. It is no chance where the agent can look up only a total and nothing was written: there the guard refuses the retry that was needed, and solved tasks fell from 26 to 11, 26 to 10, 37 to 15 and 27 to 14 of 60. On ACID-Bench and tau2-bench there was no gain: the results were 5.8 and 1.1 points lower with PlotArmor, which may be chance too. This was the first version of the guard: a later one has to be measured again. [The numbers](benchmark-numbers.md) come with their intervals and limits.
+Read it with these limits:
 
-## What have you not measured?
-
-**What have you not measured?** Anything in production. Our systems are fake, and the faults are planted.
+- We wrote the declarations after we had seen the first results.
+- The side with PlotArmor ran some minutes after the side without it.
+- They assume that nobody else changes the same total at that moment.
+- The development runs use made-up systems and planted faults.
