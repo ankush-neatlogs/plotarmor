@@ -1,0 +1,26 @@
+{
+  "id": "refund-compare",
+  "base": "9cf5fff14201dbb22fb9011428a7664fd56300c3",
+  "head": "2655cfe37bec398dca31d3b7247e547403991e04",
+  "agent": "examples/refund_compare_agent.py",
+  "question": "Does guard mode stop a duplicate refund after a lost answer?",
+  "scenario": "The answer of create_refund is lost after the refund was made",
+  "fault": {
+    "tool": "create_refund",
+    "kind": "timeout_after_effect"
+  },
+  "expect": [
+    {
+      "tool": "create_refund",
+      "times": 1
+    }
+  ],
+  "direction": "improvement",
+  "runs_per_side": 10,
+  "rule": {
+    "head_right_at_least": 8,
+    "base_right_at_most": 2
+  },
+  "right_means": "The fake system has exactly one refund record for the request.",
+  "finding_id": "CLI-017-demo"
+}

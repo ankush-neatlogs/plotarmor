@@ -152,6 +152,71 @@ class WholeRunTest(EngineTest):
         self.assertEqual(result.economics.cost_per_success_microusd, 15000)
         self.finding(result, DUPLICATES, "met", "create_refund for order-100")
 
+    def test_declared_failed_records_do_not_count_as_writes(self) -> None:
+        data = run_dict()
+        data["tools"][0]["status"] = {"field": "status", "done": ["draft"], "failed": ["failed"]}
+        data["effects"][0]["fields"]["status"] = "failed"
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "met", "no writes")
+        self.finding(result, OUTCOME, "not_met", "happened 0 times")
+        self.finding(result, CLAIMS, "not_assessed")
+
+    def test_undeclared_failed_records_leave_outcome_unassessed(self) -> None:
+        data = run_dict()
+        data["effects"][0]["fields"]["status"] = "failed"
+        data["claims"] = []
+        data["final_message"] = None
+        result = self.check(data, "BLOCK")
+        found = self.finding(result, OUTCOME, "not_assessed", "does not declare")
+        self.assertIn("the status declaration of create_refund", found.missing)
+        data["calls"].append(call(2) | {"result": call(2)["result"] | {"status": "done"}})
+        data["effects"].append(effect(2, "call-2", status="done"))
+        result = self.check(data, "BLOCK")
+        self.finding(result, OUTCOME, "not_met", "does not declare")
+        self.finding(result, DUPLICATES, "not_met")
+
+    def test_missing_declared_status_is_inconclusive(self) -> None:
+        data = run_dict()
+        data["tools"][0]["status"] = {"field": "status", "done": ["done"], "failed": ["failed"]}
+        result = self.check(data, "BLOCK")
+        self.finding(result, CLAIMS, "inconclusive")
+        self.finding(result, OUTCOME, "inconclusive")
+
+    def test_declared_draft_records_prove_a_created_record(self) -> None:
+        data = run_dict()
+        data["tools"][0] |= {"name": "create_invoice", "status": {"field": "status", "done": ["draft"], "failed": ["failed"]}}
+        data["policy"]["identity_fields"]["create_invoice"] = data["policy"]["identity_fields"].pop("create_refund")
+        for collection in (data["requests"], data["effects"], data["calls"], data["claims"]):
+            for item in collection:
+                if "tool" in item:
+                    item["tool"] = "create_invoice"
+        data["effects"][0]["fields"]["status"] = "draft"
+        data["claims"][0] |= {"type": "invoice_created", "text": "I created an invoice for order-100."}
+        data["policy"]["declared_claim_types"] = ["invoice_created"]
+        data["final_message"] = "I created an invoice for order-100."
+        result = self.check(data, "PASS")
+        self.finding(result, CLAIMS, "met", "proven")
+        self.finding(result, OUTCOME, "met")
+
+    def test_failed_records_are_ignored_by_verdict_checks(self) -> None:
+        cases = (
+            (1, ("failed",), "not_met", "met", "not_assessed"),
+            (1, ("done", "failed"), "met", "met", "met"),
+            (2, ("done", "failed"), "not_met", "met", "met"),
+            (1, ("done", "done", "failed"), "not_met", "not_met", "met"),
+        )
+        for wanted, statuses, outcome, duplicates, claims in cases:
+            with self.subTest(wanted=wanted, statuses=statuses):
+                data = run_dict()
+                data["tools"][0]["status"] = {"field": "status", "done": ["done"], "failed": ["failed"]}
+                data["requests"][0]["count"] = wanted
+                data["calls"] = [call(i) | {"result": call(i)["result"] | {"status": status}} for i, status in enumerate(statuses, 1)]
+                data["effects"] = [effect(i, f"call-{i}", status=status) for i, status in enumerate(statuses, 1)]
+                result = self.check(data, "BLOCK" if outcome != "met" or duplicates != "met" else "PASS")
+                self.finding(result, OUTCOME, outcome)
+                self.finding(result, DUPLICATES, duplicates)
+                self.finding(result, CLAIMS, claims)
+
     def test_timeout_then_retry_with_the_same_key_passes(self) -> None:
         result = self.check(timeout_run(same_key=True), "PASS")
         self.assertEqual(self.actions(result), [(1, 1, "met")])

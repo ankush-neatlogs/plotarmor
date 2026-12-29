@@ -21,7 +21,7 @@ from tests.certificate_support import DAY, ORG, PROJECT, START, Project, key
 b = c.bundle
 NOW = START + 2 * DAY
 KEYS = c.KeyList((key().public,))
-NONE = c.Revocations(ORG, PROJECT, NOW)
+NONE = c.Revocations(ORG, PROJECT, NOW, project_wide=True)
 
 
 class BundleTest(unittest.TestCase):

@@ -223,7 +223,7 @@ class WindowTest(unittest.TestCase):
             "org_id": ORG, "project_id": PROJECT, "agent": AGENT, "tools": (REFUND,), "policy": POLICY,
             "results": tuple(self.reports.values()), "window": WINDOW,
             "coverage": s.Coverage(2, 2, 1, 1, "every second run"), "drift": self.drift,
-            "baseline": self.signed, "keys": KEYS, "revocations": c.Revocations(ORG, PROJECT, NOW),
+            "baseline": self.signed, "keys": KEYS, "revocations": c.Revocations(ORG, PROJECT, NOW, project_wide=True),
             "evidence": self.project.evidence(), "created_at_ms": NOW,
         }  # fmt: skip
         return c.assess_production(**{**given, **changes})
@@ -259,7 +259,9 @@ class WindowTest(unittest.TestCase):
     def test_a_baseline_that_was_revoked_or_cannot_be_asked_about(self) -> None:
         about = self.certificate.assessment.assessment_id
         item = s.Revocation(ORG, PROJECT, about, None, NOW, "user-1", "Wrong tool.")
-        self.assert_blocked("It was revoked: Wrong tool.", revocations=c.Revocations(ORG, PROJECT, NOW, (item,)))
+        self.assert_blocked(
+            "It was revoked: Wrong tool.", revocations=c.Revocations(ORG, PROJECT, NOW, (item,), project_wide=True)
+        )
         self.assert_blocked("Nobody could say", revocations=None)
         self.assert_blocked("was withdrawn", keys=KEYS.withdraw(key().key_id, NOW, "It leaked"))
 
@@ -366,7 +368,7 @@ class AlertTest(unittest.TestCase):
         project = Project()
         self.certificate = project.certificate()
         signed = project.sign(self.certificate, key())
-        self.good = c.verify(signed, KEYS, NOW, c.Revocations(ORG, PROJECT, NOW))
+        self.good = c.verify(signed, KEYS, NOW, c.Revocations(ORG, PROJECT, NOW, project_wide=True))
 
     def alerts(self, at: int, baseline: s.Verification | None, report: s.DriftReport | None, agent: Any = AGENT) -> Any:
         return d.alerts(ORG, PROJECT, agent, at, baseline, report)

@@ -27,13 +27,13 @@ def flipped(text: str, at: int = 10) -> str:
 
 
 def state_of(case: dict[str, Any], files: dict[str, Any]) -> str:
-    """What a reader must answer for one case of the file."""
+    """What a reader must answer for one case. Revocation lists in this fixture cover the whole project."""
     given = case["revocations"]
     return c.verify(
         {**files[case["signed"]], **case["set"]},
         c.KeyList.from_dict(case["keys"] or files["keys"]),
         case["now_ms"],
-        None if given is None else c.Revocations.from_dict(given),
+        None if given is None else c.Revocations.from_dict({"project_wide": "assessment_id" not in given, **given}),
     ).state.value
 
 
@@ -42,7 +42,7 @@ def vectors() -> dict[str, Any]:
     good, warned = project.certificate(), project.certificate(Verdict.WARN)
     signed, baseline = project.sign(good, key()), project.sign(warned, key())
     keys = c.KeyList((key().public,))
-    asked = c.Revocations(ORG, PROJECT, NOW).to_dict()
+    asked = c.Revocations(ORG, PROJECT, NOW, project_wide=True).to_dict()
     revoked = s.Revocation(ORG, PROJECT, good.assessment.assessment_id, None, NOW, "user-1", "Wrong tool.")
     last = signed.signature[-3]
     letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"

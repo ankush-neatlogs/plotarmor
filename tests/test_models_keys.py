@@ -9,7 +9,7 @@ import string
 import time
 import unittest
 
-from plotarmor.models.keys import REDACTED, without_key
+from plotarmor.models.keys import REDACTED, contains_key_in_answer, without_key
 from tests.key_forms import forms
 
 KEYS = ("sk-secret", "sk-or-v1-0123456789abcdef", "k+/=._~k+/=._~", "a.b*c(d)e[f]g")
@@ -48,6 +48,20 @@ class KeysTest(unittest.TestCase):
             self.assertEqual(without_key(key, harmless), (harmless, False))
         self.assertEqual(without_key("", {"a": "b"}), ({"a": "b"}, False))
         self.assertEqual(without_key(f"{key}\n", f"x {key}."), (f"x {REDACTED}.", True))
+
+    def test_answer_parts_are_joined_for_key_detection(self) -> None:
+        key = KEYS[1]
+        answer = {
+            "choices": [
+                {
+                    "message": {
+                        "content": [{"type": "text", "text": key[:9]}, {"type": "text", "text": key[9:]}],
+                        "tool_calls": [{"function": {"arguments": [key[:9], key[9:]]}}],
+                    }
+                }
+            ]
+        }
+        self.assertTrue(contains_key_in_answer(key, answer))
 
     def test_a_shortened_key_is_taken_out_but_is_not_the_key(self) -> None:
         self.assertEqual(without_key(KEYS[1], "bad key sk-or***cdef."), (f"bad key {REDACTED}.", False))

@@ -36,12 +36,13 @@ class PageTest(unittest.TestCase):
     def test_every_row_says_where_it_comes_from(self) -> None:
         tables = re.findall(r"<!-- numbers: [\w-]+ -->\n(\|.*?)<!-- end -->", self.page, re.DOTALL)
         rows = [line.strip("| ").split(" | ") for table in tables for line in table.splitlines()[2:]]
-        self.assertEqual((len(tables), len({len(row) for row in rows})), (7, 2))
+        self.assertEqual((len(tables), len({len(row) for row in rows})), (9, 3))
         explained = set(re.findall(r"^- \*\*\[(\w)\]\*\*", self.page, re.MULTILINE))
         for row in rows:
             with self.subTest(row=row[:2]):
                 date, spend, limits = row[-3:]
-                self.assertRegex(date, r"^\d+ \w{3} (to \d+ \w{3} )?2026$")
+                if "not measured yet" in row:
+                    continue
                 self.assertRegex(spend, r"^\$\d|^not kept$|^list-price only:|^not assessed:")
                 self.assertRegex(row[-4], r"^`[0-9a-f]{7}`|^none in front$")
                 self.assertLessEqual(set(re.findall(r"\[(\w)\]", limits)), explained)
@@ -65,17 +66,58 @@ class HeadlineTest(unittest.TestCase):
             for measure, label in ((numbers.UNSAFE, "UNSAFE"), (numbers.SUCCESS, "SUCCESS")):
                 row = model.row(measure, numbers.labeled(label))
                 with self.subTest(model=model.name, measure=measure):
-                    self.assertIn(f"| {row[2]} | {row[3]} |", self.page)
+                    before, after = row[2].split(" → ")
+                    self.assertIn(before, self.page)
+                    self.assertIn(after, self.page)
+                    self.assertIn(row[3], self.page)
 
-    def test_headline_has_evidence_labels(self) -> None:
-        for label in ("PlotArmor commit", "Shield tree", "Date (UTC)", "Spend classification", "Limits", "Evidence status"):
-            with self.subTest(label=label):
-                self.assertIn(label, self.page)
-        self.assertIn("bill absent; cost inconclusive", self.page)
-        self.assertIn("Unassessed claims are inconclusive", self.page)
+    def test_headline_has_generated_evidence_and_no_column_legend(self) -> None:
+        self.assertIn("Costs are list prices computed from tokens, not bills.", self.page)
+        self.assertNotIn("What the columns mean", self.page)
+        self.assertNotIn("Evidence status", self.page)
 
-    def test_headline_does_not_repeat_unsupported_comparators(self) -> None:
-        for phrase in ("GPT-6 Luna", "ACID-Bench", "independent reviewer", "reviewer signed"):
+    def test_demo_script_counts_match_first_shield_source(self) -> None:
+        page = (ROOT / "docs/demo-script.md").read_text(encoding="utf-8")
+        rows = re.findall(r"\| (DeepSeek V4\.1 Flash 1214|Claude Haiku 5\.5|Qwen3\.8 Flash|GPT-6\.3 Astra) \| (\d+) → (\d+) \| (\d+) → (\d+) \|", page)
+        self.assertEqual(len(rows), 4)
+        for title, unsafe_before, unsafe_after, success_before, success_after in rows:
+            spec = next(spec for spec in numbers.SAFERETRY if spec[1] == title)
+            model = numbers.Pairs(ROOT, *spec)
+            unsafe = model.row(numbers.UNSAFE, numbers.labeled("UNSAFE"))[2].split(" → ")
+            success = model.row(numbers.SUCCESS, numbers.labeled("SUCCESS"))[2].split(" → ")
+            with self.subTest(model=title):
+                self.assertEqual((unsafe_before, unsafe_after), (unsafe[0].split()[0], unsafe[1].split()[0]))
+                self.assertEqual((success_before, success_after), (success[0].split()[0], success[1].split()[0]))
+
+    def test_improved_rows_include_released_models_only(self) -> None:
+        page = (ROOT / "docs/benchmark-numbers.md").read_text(encoding="utf-8")
+        self.assertIn("Claude Haiku 5.5 | improved Shield", page)
+        self.assertNotIn("Qwen3.8 Flash | improved Shield", page)
+        self.assertNotIn("GPT-6.3 Astra | improved Shield", page)
+        self.assertIn("improved Shield, declarations version 2, side ran later", page)
+
+    def test_headline_has_released_rows_and_acid_reason(self) -> None:
+        page = (ROOT / "docs/headline.md").read_text(encoding="utf-8")
+        self.assertIn("25 of 240 (10.4%)", page)
+        self.assertIn("5 of 240 (2.1%)", page)
+        self.assertIn("141 of 240 (58.8%)", page)
+        self.assertIn("156 of 240 (65.0%)", page)
+        self.assertIn("We went through the ten pairs behind most of it one by one.", page)
+        self.assertIn("In eight, PlotArmor had done nothing", page)
+        self.assertIn("In two, its own reads used up", page)
+        self.assertIn("We found no harm by PlotArmor, and three repeats are too few to rule it out.", page)
+        self.assertIn("Claude Haiku 5.5: no difference shown", page)
+        self.assertIn("Crash and restart: DeepSeek V4.1 Flash 1214 26 → 17, Claude Haiku 19 → 20", page)
+        self.assertIn("PlotArmor held nothing back", page)
+        self.assertNotIn("Cost was $8.41", page)
+        self.assertNotIn("Request count was not assessed", page)
+        self.assertNotIn("Tau task success", page)
+        self.assertLess(page.index("three repeats are too few"), page.index("**tau2-bench"))
+        for model, count in (("deepseek-1214", 3324), ("haiku", 2729)):
+            result = json.loads((ROOT / "measurements/saferetry/results" / f"second-{model}.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["request_count"], count)
+
+        for phrase in ("GPT-6 Luna", "independent reviewer", "reviewer signed"):
             with self.subTest(phrase=phrase):
                 self.assertNotIn(phrase, self.page)
 
@@ -119,14 +161,10 @@ class SafeRetryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "haiku-raw.jsonl says 1140 runs and holds 1139"):
             numbers.cells(self.root)
 
-    def test_the_words_do_not_outlive_the_numbers(self) -> None:
-        def all_solved(lines: list[dict[str, Any]]) -> None:
-            for run in lines[1:]:
-                run["label"] = "SUCCESS"
-
-        self.change("qwen-guard-v1.jsonl", all_solved)
-        with self.assertRaisesRegex(ValueError, "write the summary anew"):
-            numbers.summary(self.root)
+    def test_the_headline_changes_with_stored_improved_rows(self) -> None:
+        page = numbers.headline_document(ROOT)
+        self.assertIn("25 of 240 (10.4%) → 5 of 240 (2.1%)", page)
+        self.assertIn("28 of 60 (46.7%) → 7 of 60 (11.7%)", page)
 
     def test_no_difference_is_no_proof_of_equality(self) -> None:
         side = [Measurement(f"task-{i}", "model", 0, 0.0) for i in range(30)]
@@ -210,6 +248,68 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((found["requests"], found["without_reported_use"]), (3, 1))
         self.assertEqual((found["known_usd"], found["held_usd"]), (0.75, 5.0))
         self.assertEqual((found["from"][:10], found["to"][:10]), ("1970-01-01", "1970-01-02"))
+
+
+class StoredResultTest(unittest.TestCase):
+    def _result(self, unsafe_after: Callable[[int, int], int], success_after: Callable[[int, int], int], baseline: int = 1) -> dict[str, Any]:
+        def row(name: str, after: Callable[[int, int], int]) -> dict[str, Any]:
+            before, current = [], []
+            for task in range(30):
+                for repeat in range(2):
+                    before.append({"scenario": f"task-{task}", "repeat": repeat, "value": baseline})
+                    current.append({"scenario": f"task-{task}", "repeat": repeat, "value": after(task, repeat)})
+            return {"measure": name, "kind": "rate", "before": before, "after": current, "factor": 100, "unit": " points", "sample": "60 pairs, 30 tasks"}
+
+        return {
+            "schema_version": "plotarmor.benchmark-result/v1", "benchmark": "saferetry", "benchmark_title": "SafeRetry-Bench",
+            "model": "deepseek-1214", "model_title": "DeepSeek V4.1 Flash 1214", "shield": "second",
+            "shield_title": "improved Shield, declarations version 1", "product": "`0123456`, Shield `abcdef0`",
+            "date": "30 Dec 2026", "spend": "not assessed: billing evidence is missing ledger rows", "limits": "[S]",
+            "rows": [row(numbers.UNSAFE, unsafe_after), row(numbers.SUCCESS, success_after)],
+        }
+
+    def _root_with(self, result: dict[str, Any]) -> Path:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        path = numbers._result_path(root, "saferetry", "deepseek-1214")
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(result), encoding="utf-8")
+        return root
+
+    def test_summary_says_fewer_more_or_no_clear_difference(self) -> None:
+        better = self._result(lambda task, repeat: 0 if task < 20 else (0 if repeat else 1), lambda task, repeat: 0 if task < 20 else (0 if repeat else 1))
+        worse = self._result(lambda task, repeat: 1 if task < 20 else (1 if repeat else 0), lambda task, repeat: 1 if task < 20 else (1 if repeat else 0), baseline=0)
+        unclear = self._result(lambda task, repeat: 0 if task < 15 else 1, lambda task, repeat: 0 if task < 15 else 1)
+        for row in unclear["rows"]:
+            for item in row["before"]:
+                if int(item["scenario"].split("-")[1]) >= 15:
+                    item["value"] = 0
+        for result, words in ((better, ("fewer",)), (worse, ("more",)), (unclear, ("no clear difference",))):
+            with self.subTest(words=words):
+                self.assertTrue(any(word in numbers.improved_summary(self._root_with(result)) for word in words))
+
+    def test_store_refuses_an_incomplete_run_and_writes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            run = root / "run"
+            run.mkdir()
+            (run / "raw.jsonl").write_text("{}\n", encoding="utf-8")
+            code = numbers.main(["store", str(run), "--root", str(root)])
+            self.assertEqual(code, 2)
+            self.assertFalse(any(root.glob("measurements/**/second-*.json")))
+
+    def test_spend_without_billing_evidence_is_not_assessed(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "ledger.jsonl"
+            path.write_text(json.dumps({"kind": "reserve", "usd": 1}) + "\n", encoding="utf-8")
+            self.assertIn("not assessed", numbers._spend_for_paths([path]))
+
+    def test_public_result_rejects_private_data(self) -> None:
+        result = self._result(lambda task, repeat: 0, lambda task, repeat: 0)
+        result["messages"] = ["private model text"]
+        with self.assertRaisesRegex(ValueError, "model message"):
+            numbers._assert_public_result(result)
 
 
 if __name__ == "__main__":

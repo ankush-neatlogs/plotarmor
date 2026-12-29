@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,28 @@ class GateTest(unittest.TestCase):
             with self.assertRaises(CapReached):
                 openrouter.read_answer(ledger, held, b'{"model":"qwen/qwen3.8-flash"}', "sk-secret")
             self.assertEqual(ledger.spent, held)
+
+    def test_split_answer_parts_end_the_run_before_the_answer_is_used(self) -> None:
+        key = "sk-router-synthetic-0123456789"
+        model = "qwen/qwen3.8-flash"
+        answer = {
+            "model": model,
+            "choices": [
+                {
+                    "message": {
+                        "content": [{"type": "text", "text": key[:12]}, {"type": "text", "text": key[12:]}],
+                        "tool_calls": [{"function": {"arguments": [key[:12], key[12:]]}}],
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = Ledger(Path(folder) / "ledger", 1, 0.15, 0.47, 4096, model=model)
+            held = ledger.hold(1)
+            with self.assertRaisesRegex(CapReached, "sent our API key back in an answer"):
+                openrouter.read_answer(ledger, held, json.dumps(answer).encode(), key)
+            self.assertNotIn(key, (Path(folder) / "ledger").read_text())
 
     def test_duplicate_fields_in_an_answer_consume_the_hold_and_stop_the_run(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

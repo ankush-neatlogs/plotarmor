@@ -253,6 +253,37 @@ Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | -
 
 Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when it could not be decided.
 
+### compare
+
+Run one agent at two full commits with the same injected fault. The agent file controls its mode for each commit. The fake system decides right and wrong.
+
+Usage: `plotarmor compare [FILE] [--scenario FILE] [--base COMMIT] [--head COMMIT] [--fault NAME] [--tool TOOL] [--repeats N] [--direction {regression,improvement,no_change}] [--head-wrong-at-least N] [--head-right-at-least N] [--base-right-at-most N] [--expect TOOL=TIMES] [--question QUESTION] [--scenario-text SCENARIO_TEXT] [--right-means RIGHT_MEANS] [--other-means OTHER_MEANS] [--finding-id FINDING_ID] [--id ID] [--output-dir DIR]`
+
+| Argument or option | Meaning |
+|---|---|
+| `FILE` | The agent file that `plotarmor assess FILE` takes. The scenario file can supply it |
+| `--scenario FILE` | A compare scenario JSON file |
+| `--base COMMIT` | The full base commit. The scenario file can supply it |
+| `--head COMMIT` | The full head commit. The scenario file can supply it |
+| `--fault NAME` | The injected fault kind |
+| `--tool TOOL` | The write tool to fault |
+| `--repeats N` | Runs per side. Default: `10` |
+| `--direction {regression,improvement,no_change}` | Criterion direction. Default: `regression` |
+| `--head-wrong-at-least N` | Regression threshold count |
+| `--head-right-at-least N` | Improvement or no-change threshold count |
+| `--base-right-at-most N` | Improvement base threshold count |
+| `--expect TOOL=TIMES` | Expected fake-system records. Repeat this option for more tools |
+| `--question QUESTION` | The question for the result reader |
+| `--scenario-text SCENARIO_TEXT` | Plain words for what this comparison tries |
+| `--right-means RIGHT_MEANS` | What a right run means |
+| `--other-means OTHER_MEANS` | What an other run means |
+| `--finding-id FINDING_ID` | The finding ID |
+| `--include-wrong-answer` | Put the agent's wrong answer in the public result file. Use this only when that text is safe to publish |
+| `--id ID` | Result ID. Default: the agent file stem |
+| `--output-dir DIR` | Directory for `<id>.run_result.json`. `--dir` is an alias |
+
+Exit codes: 0 when no regression is confirmed, 1 for a confirmed regression, 2 when it could not be decided.
+
 ### chaosbench
 
 Run the built-in synthetic assessment and show only its ChaosBench report.

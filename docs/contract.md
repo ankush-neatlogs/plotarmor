@@ -141,9 +141,10 @@ Take the first row that applies. Null on either side counts as a field that is l
 - Only whole words count, in any spelling: `refund_failed`, `In progress`, `ON-HOLD` and `paymentFailed` have one. `no_error`, `error_free` and `not_required` are fine as the whole value.
 - **What the tool itself does is no failure.** `canceled` is done for `cancel_*`, `delete_*`, `terminate_*` and `process_cancellation`, `running`, `queued` and `in progress` for `start_*`, `launch_*` and `trigger_*`, `queued` and `waiting` for `queue_*` and `enqueue_*`, `hold` for `hold_*` and `place_hold`, and `requested`, `voided`, `blocked` and the like for the tool with that verb. The first word of the tool's name has to be the verb, or the last one after `place`, `put`, `create`, `make` or `add`. Three more pairs are known by name: `submit_request` with `requested`, `create_run` with `queued`, and `process_cancellation`. If it is not clear, as in `orders_cancel`, or in `run_payroll` with `running`, the claim stays unproven. **Write the verb first:** `draft_send` with `draft` and `hold_release` with `hold` pass, and wrongly so.
 - **Every other value counts as done,** also a word that is not known here: `captured`, and just as well `submitted`, `sending`, `invalid`, `disputed`, `in_transit`, `skipped` or `stopped`.
-- **Only text in `status` or `state` is read.** Booleans, numbers and other fields are not, such as `failed: true`, `success: false` or `refund_status`.
+- **Declared record status controls the write checks.** A `ToolDef` may name the record field and the values that mean `done` or `failed`. A declared failed record is no effect. A value in neither list is `inconclusive`. Without this declaration, claims keep the word rule above, and outcome and duplicate checks keep the record and name the missing declaration when it says `failed`.
+- **Only text in `status` or `state` is read by the old claim word rule.** Booleans, numbers and other fields are not, such as `failed: true`, `success: false` or `refund_status`. Declared `RecordStatus` uses its named field.
 - Such an effect contradicts no denial and is in no sum or count: the claim is `unproven`. A field that the claim itself names is compared as usual.
-- No other check looks at these fields: for `outcome.requested_effects`, the duplicates and the Shield, every record that `read_back` returns is an effect that happened.
+- The outcome and duplicate checks use declared `RecordStatus`. The Shield tree is frozen and does not use it yet.
 
 This rule began on 29 December 2026, with the same version of the engine. A run that was stored before, with such a status, is judged more strictly when it is checked again: a claim that was `proven` can become `unproven`.
 
@@ -227,6 +228,7 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
 | `plotarmor init [FILE]` | Write a commented Python file with a made-up agent and two tools, which `plotarmor assess FILE` runs as it is, and say what to run next. Default: `plotarmor_agent.py`. It never replaces a file, and refuses a name that would hide a Python module. Exit 0 when it is written, 2 when nothing was |
 | `plotarmor assess [FILE] [--guard] [--task refund|email] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent, run it several times, break its tools on purpose, check what it said and what it cost, and say PASS, WARN or BLOCK. `FILE` is a Python file with your own agent and tools. [assess.md](assess.md) explains the report |
+| `plotarmor compare [FILE] --base COMMIT --head COMMIT [--scenario FILE] [--fault NAME] [--tool NAME] [--repeats N] [--direction regression\|improvement\|no_change] [--head-wrong-at-least N] [--head-right-at-least N] [--base-right-at-most N]` | Run the agent from each commit with the same injected fault. Count right, wrong, errors and other from the fake system, write `<id>.run_result.json`, and apply the requested count rule. [compare.md](compare.md) explains the result |
 | `plotarmor chaosbench [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the ChaosBench fault report |
 | `plotarmor stability [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Stability repeat report |
 | `plotarmor receipts [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Receipts claim report |
@@ -254,6 +256,8 @@ The commands use no network and no real system. `--guard` changes the same asses
 **Exit codes:** every command uses the same three. 0: good, or nothing to judge. 1: it was judged and is not good, or evidence is missing. 2: nothing was decided, because the input is wrong or PlotArmor itself failed; stderr says why. `assess` is explained in [assess.md](assess.md#the-answer), and the others here.
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
+
+Exit codes for `compare`: 0 when no regression is confirmed, including an improvement; 1 for a confirmed regression; and 2 when no result can be said, the input is wrong, or PlotArmor failed.
 
 Exit codes for the focused claim commands: 0 for PASS, 1 for BLOCK, and 2 when input or execution stops the assessment. They run the same built-in synthetic assessment as `plotarmor assess`, and they do not accept a customer agent, scenario or network target.
 
