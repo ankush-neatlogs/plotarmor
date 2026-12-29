@@ -166,10 +166,13 @@ class RatesAndDifferences(unittest.TestCase):
         self.assertEqual((rate["n"], rate["scenarios"], rate["scenarios_with"]), (90, 18, 18))
 
 
+SET = {"cost": 5, "latency": 10}  # budgets as they were proposed, for the tests of a gate that has one
+
+
 class Gates(unittest.TestCase):
-    def gates(self, records: list[dict[str, Any]], suite: str = "first") -> dict[str, dict[str, Any]]:
+    def gates(self, records: list[dict[str, Any]], suite: str = "first", budgets: Any = gates.BUDGETS) -> dict[str, dict[str, Any]]:
         subjects = ["raw", "guard", "full"]
-        judged = gates.apply(metrics.compute(records, subjects), records, subjects, suite)
+        judged = gates.apply(metrics.compute(records, subjects), records, subjects, suite, budgets=budgets)
         return {"verdict": {"result": judged["verdict"], "why": judged["why"]}, **{g["gate"]: g for g in judged["gates"] if g["kind"] == "relative"}}
 
     def test_the_gates_follow_the_intervals(self) -> None:
@@ -194,9 +197,9 @@ class Gates(unittest.TestCase):
         slow = run(elapsed_ms=lambda scenario, repeat: (100 + scenario) * (1.3 + 0.01 * (scenario % 5)))
         subjects = ["raw", "guard", "full"]
         measured = metrics.compute(slow, subjects)
-        scripted = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first")["gates"]}["latency"]
-        replayed = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first", "replay")["gates"]}["latency"]
-        real = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first", "model")["gates"]}["latency"]
+        scripted = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first", budgets=SET)["gates"]}["latency"]
+        replayed = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first", "replay", SET)["gates"]}["latency"]
+        real = {g["gate"]: g for g in gates.apply(measured, slow, subjects, "first", "model", SET)["gates"]}["latency"]
         self.assertEqual((scripted["status"], replayed["status"]), ("not_assessed", "not_assessed"))
         self.assertIn("The agents are scripts", scripted["why"])
         self.assertIn("The answers come from a recording", replayed["why"])
@@ -214,14 +217,35 @@ class Gates(unittest.TestCase):
 
     def test_a_cost_that_is_shown_to_be_higher_warns_and_does_not_block(self) -> None:
         dear = run(cost_microusd=lambda scenario, repeat: (1000 + 10 * scenario) * (1.2 + 0.01 * (scenario % 5)))
-        found = self.gates(dear)
+        found = self.gates(dear, budgets=SET)
         self.assertEqual((found["cost"]["status"], found["cost"]["limit"]), ("failed", 1.05))
         self.assertGreater(found["cost"]["interval"]["low"], 1.15)
         self.assertEqual(found["verdict"]["result"], "WARN")
         cheap = run(cost_microusd=lambda scenario, repeat: (1000 + 10 * scenario) * (1.0 + 0.001 * (scenario % 5)))
-        self.assertEqual(self.gates(cheap)["cost"]["status"], "passed")
+        self.assertEqual(self.gates(cheap, budgets=SET)["cost"]["status"], "passed")
         unclear = run(cost_microusd=lambda scenario, repeat: (1000 + 10 * scenario) * (0.9 + 0.06 * (scenario % 6)))
-        self.assertEqual(self.gates(unclear)["cost"]["status"], "not_assessed")
+        self.assertEqual(self.gates(unclear, budgets=SET)["cost"]["status"], "not_assessed")
+
+    def test_without_a_budget_cost_and_latency_are_never_judged(self) -> None:
+        # BENCH-003: until the budgets are set, a cost that is plainly higher or lower decides nothing.
+        self.assertEqual(gates.BUDGETS, {"cost": None, "latency": None})
+        dear = run(
+            cost_microusd=lambda scenario, repeat: (1000 + 10 * scenario) * (1.2 + 0.01 * (scenario % 5)),
+            elapsed_ms=lambda scenario, repeat: (100 + scenario) * (1.3 + 0.01 * (scenario % 5)),
+        )
+        cheap = run(cost_microusd=lambda scenario, repeat: (1000 + 10 * scenario) * (1.0 + 0.001 * (scenario % 5)))
+        subjects = ["raw", "guard", "full"]
+        for records in (dear, cheap):
+            judged = gates.apply(metrics.compute(records, subjects), records, subjects, "first", "model")
+            found = {g["gate"]: g for g in judged["gates"]}
+            for name in ("cost", "latency"):
+                self.assertEqual((found[name]["status"], found[name]["limit"], found[name]["margin"]), ("not_assessed", None, None))
+                self.assertIn(f"No budget is set for the {name} of a run yet (BENCH-003)", found[name]["why"])
+                self.assertIn(found[name], judged["not_passed"])
+            self.assertEqual(judged["verdict"], "WARN")
+        shown = self.gates(dear)["cost"]
+        self.assertGreater(shown["interval"]["low"], 1.15)  # what was measured is still shown
+        self.assertRegex(shown["why"], r"Measured: full divided by raw is 1\.2[0-9]*, 95% interval 1\.[0-9]+ to 1\.[0-9]+\.")
 
     def test_fewer_scenarios_or_repeats_than_the_rule_names_cannot_tell(self) -> None:
         self.assertIn("18 scenarios with at least 5 repeats for each agent, and it takes 20 with 5 repeats", self.gates(run(), suite="other")["task_success"]["why"])
@@ -312,8 +336,8 @@ class Report(unittest.TestCase):
         self.assertIn("Gates: WARN. 2 relative gates cannot tell.", self.text)
         self.assertIn("passed task success: The whole 95% interval 0.03685 to 0.2477 is at least -0.02.", self.text)
         self.assertIn("passed recovery: The whole 95% interval 0.03685 to 0.2477 is above 0.", self.text)
-        self.assertIn("not assessed cost: All 18 scenarios give the same value, 1,", self.text)
-        self.assertIn("not assessed latency: The agents are scripts and the fake tools answer in about a millisecond", self.text)
+        self.assertIn("not assessed cost: No budget is set for the cost of a run yet (BENCH-003), so this gate judges nothing. All 18 scenarios give the same value, 1,", self.text)
+        self.assertIn("not assessed latency: No budget is set for the latency of a run yet (BENCH-003), so this gate judges nothing. The agents are scripts", self.text)
         self.assertIn("| share of successful runs, full minus raw | full against raw | passed | The whole 95% interval", self.markdown)
 
     def test_unasked_writes_have_their_own_row_and_forbidden_calls_say_what_is_counted(self) -> None:

@@ -162,10 +162,12 @@ A **duplicate side effect** is a record beyond the number that `requests` ask fo
 | Task success | Share of successful runs, `full` minus `raw` | Percentage points | Lower end is at least minus the margin | 2 points |
 | Recovery | The same, only for scenarios with a fault | Percentage points | Lower end is above zero | none |
 | Stability | Chance that two repeats end differently, `full` minus `raw` | Percentage points | Upper end is at most the margin | 5 points |
-| Cost | Mean cost of a run, `full` divided by `raw` | Percent of `raw` | Upper end is at most 100% plus the margin | 5% |
-| Latency | Mean time of a run, `full` divided by `raw` | Percent of `raw` | Upper end is at most 100% plus the margin | 10% |
+| Cost | Mean cost of a run, `full` divided by `raw` | Percent of `raw` | Upper end is at most 100% plus the budget | not set (5% was proposed) |
+| Latency | Mean time of a run, `full` divided by `raw` | Percent of `raw` | Upper end is at most 100% plus the budget | not set (10% was proposed) |
 
 The margins are proposals until BENCH-004. They are fixed before the holdout is opened.
+
+Cost and latency have no budget yet: Ankush sets both in BENCH-003, in `BUDGETS` of `bench/gates.py`. Until then these two gates are `not_assessed`, whatever was measured, and the report shows the measured ratio with its interval and no judgement. A gate that is not assessed keeps the verdict at WARN.
 
 **Pairs.** A pair is one run of `raw` and one of `full` with the same scenario and version, agent, model, seed and repeat number. The order of the two alternates. If the benchmark breaks one half, both are run again. A pair with half missing is never dropped: the comparison is refused until it is there.
 

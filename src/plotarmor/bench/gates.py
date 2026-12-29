@@ -35,6 +35,10 @@ RELATIVE = (
     ("cost", "cost of a run, full divided by raw, in a typical scenario", "percent", 5, "cost", False),
     ("latency", "time of a run, full divided by raw, in a typical scenario", "percent", 10, "latency", False),
 )
+# What a run may cost and take more with PlotArmor, in percent. Ankush sets both (BENCH-003). Until
+# then they are None: the gate is not assessed, and what was measured is shown without a judgement.
+# The margins of cost and latency in RELATIVE are only what was proposed, and decide nothing.
+BUDGETS: dict[str, float | None] = {"cost": None, "latency": None}
 # Recovery has no margin: it passes only if it is shown to be better.
 MUST_IMPROVE = ("recovery",)
 # A relative gate that fails here blocks, because it shows the agent to be worse at its task.
@@ -45,16 +49,25 @@ FIRST_SUITE_MIN = 18  # decided for the suite `first`, which has 18 numbered sce
 
 
 def apply(
-    metrics: Mapping[str, Any], records: Sequence[Mapping[str, Any]], subjects: Sequence[str], suite: str = "", numbers_from: str = "scripted"
+    metrics: Mapping[str, Any],
+    records: Sequence[Mapping[str, Any]],
+    subjects: Sequence[str],
+    suite: str = "",
+    numbers_from: str = "scripted",
+    budgets: Mapping[str, float | None] = BUDGETS,
 ) -> dict[str, Any]:
+    """`budgets` is for the tests of a gate whose budget is not set yet."""
     gates: list[dict[str, Any]] = []
     for subject in GATED:
         for name, title, counts in ABSOLUTE:
             gates.append({"gate": name, "kind": "absolute", "subject": subject, "title": title, **_absolute(records, subject, counts, subjects)})
-    for name, title, unit, margin, measure, higher in RELATIVE:
-        found = _relative(metrics, subjects, suite, name, measure, margin / 100, higher)
+    for name, title, unit, proposed, measure, higher in RELATIVE:
+        margin: float | None = budgets.get(name) if name in BUDGETS else proposed
+        found = _relative(metrics, subjects, suite, name, measure, (proposed if margin is None else margin) / 100, higher)
         if name == "latency" and numbers_from != "model":
             found = _no_latency(metrics, subjects, numbers_from)
+        if margin is None:
+            found = _no_budget(name, found)
         gates.append({"gate": name, "kind": "relative", "subject": "full against raw", "title": title, "unit": unit, "margin": margin, **found})
     absolute = [gate for gate in gates if gate["kind"] == "absolute" and gate["status"] != "passed"]
     relative = [gate for gate in gates if gate["kind"] == "relative" and gate["status"] != "passed"]
@@ -103,6 +116,17 @@ def _relative(
     judged = intervals.gate(compared, margin, higher, must_improve=name in MUST_IMPROVE)
     shown = {key: compared[key] for key in ("estimate", "low", "high", "p_value", "p_value_adjusted", "scenarios") if key in compared}
     return {"status": STATUS[judged["verdict"]], "why": judged["why"], "limit": judged["limit"], "interval": shown or None}
+
+
+def _no_budget(name: str, found: Mapping[str, Any]) -> dict[str, Any]:
+    """A gate without a budget judges nothing. It keeps the interval, and says why else it could not tell."""
+    why = f"No budget is set for the {name} of a run yet (BENCH-003), so this gate judges nothing."
+    shown = found.get("interval")
+    if found["status"] == "not_assessed":
+        why += f" {found['why']}"
+    elif shown and "low" in shown and "high" in shown:
+        why += f" Measured: full divided by raw is {shown['estimate']:.4g}, 95% interval {shown['low']:.4g} to {shown['high']:.4g}."
+    return {"status": "not_assessed", "why": why, "limit": None, "interval": shown}
 
 
 def _no_latency(metrics: Mapping[str, Any], subjects: Sequence[str], numbers_from: str) -> dict[str, Any]:
