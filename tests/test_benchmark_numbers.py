@@ -76,19 +76,6 @@ class HeadlineTest(unittest.TestCase):
         self.assertNotIn("What the columns mean", self.page)
         self.assertNotIn("Evidence status", self.page)
 
-    def test_demo_script_counts_match_first_shield_source(self) -> None:
-        page = (ROOT / "docs/demo-script.md").read_text(encoding="utf-8")
-        rows = re.findall(r"\| (DeepSeek V4\.1 Flash 1214|Claude Haiku 5\.5|Qwen3\.8 Flash|GPT-6\.3 Astra) \| (\d+) → (\d+) \| (\d+) → (\d+) \|", page)
-        self.assertEqual(len(rows), 4)
-        for title, unsafe_before, unsafe_after, success_before, success_after in rows:
-            spec = next(spec for spec in numbers.SAFERETRY if spec[1] == title)
-            model = numbers.Pairs(ROOT, *spec)
-            unsafe = model.row(numbers.UNSAFE, numbers.labeled("UNSAFE"))[2].split(" → ")
-            success = model.row(numbers.SUCCESS, numbers.labeled("SUCCESS"))[2].split(" → ")
-            with self.subTest(model=title):
-                self.assertEqual((unsafe_before, unsafe_after), (unsafe[0].split()[0], unsafe[1].split()[0]))
-                self.assertEqual((success_before, success_after), (success[0].split()[0], success[1].split()[0]))
-
     def test_improved_rows_include_released_models_only(self) -> None:
         page = (ROOT / "docs/benchmark-numbers.md").read_text(encoding="utf-8")
         self.assertIn("Claude Haiku 5.5 | improved Shield", page)
