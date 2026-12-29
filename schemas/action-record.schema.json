@@ -30,6 +30,7 @@
       "enum": [
         "claimed",
         "uncertain",
+        "accepted",
         "done",
         "failed"
       ]
@@ -72,7 +73,9 @@
           "enum": [
             "response",
             "read_back",
-            "person"
+            "person",
+            "job",
+            "total"
           ]
         },
         {
@@ -104,6 +107,16 @@
       "items": {
         "$ref": "#/$defs/Settlement"
       }
+    },
+    "job": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AcceptedJob"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -118,6 +131,26 @@
     "attempt"
   ],
   "$defs": {
+    "AcceptedJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
+        },
+        "answer": {
+          "$ref": "#/$defs/Payload"
+        },
+        "shared": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "job_id",
+        "answer"
+      ]
+    },
     "Attempt": {
       "type": "object",
       "additionalProperties": false,
@@ -148,6 +181,28 @@
                 "type": "string",
                 "pattern": "[^\\s\\u001c-\\u001f\\u0085\\ufeff]"
               }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TotalRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_at_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             {
               "type": "null"
@@ -227,6 +282,52 @@
         "reason",
         "happened",
         "at_ms"
+      ]
+    },
+    "TotalRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "settle_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "step",
+        "at_ms",
+        "settle_ms"
       ]
     }
   }

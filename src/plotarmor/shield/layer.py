@@ -6,9 +6,15 @@ does what they say, one call at a time.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import inspect
 import logging
+import math
+import threading
 import time
 from collections.abc import Callable, Generator, Iterable
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -18,11 +24,14 @@ from plotarmor.interfaces import (
     Flow,
     FoundEffect,
     Invocation,
+    JobState,
+    JobStatus,
     Next,
     RunLog,
     Sleep,
     Step,
     WriteRefused,
+    error_code,
 )
 from plotarmor.schema import (
     ActionRecord,
@@ -41,7 +50,10 @@ from plotarmor.schema import (
     PayloadState,
     ShieldDecision,
     ToolDef,
+    TotalMoved,
+    TotalRead,
 )
+from plotarmor.schema.action import NEVER_MS
 from plotarmor.schema.base import copy_json
 from plotarmor.shield import messages, rules
 from plotarmor.shield.rules import Meaning
@@ -64,6 +76,8 @@ class Shield:
     ) -> None:
         """`clock` counts seconds and must be steady. The time of day is not used for anything."""
         self._store, self._log, self._clock = store, log, clock
+        self._errors: dict[tuple[str, int], str] = {}  # by slot, the error that left it in doubt in this run
+        self._told: set[tuple[str, str]] = set()
 
     def handle(self, call: Invocation) -> Flow:
         tool = call.tool.definition
@@ -98,7 +112,21 @@ class Shield:
             return (yield Next(call))
         if verdict.decision is Decision.REPLAY:
             return verdict.result
-        text = messages.refusal(verdict.decision, action, tool, verdict.slots, verdict.found)
+        try:
+            text = messages.refusal(
+                verdict.decision,
+                action,
+                tool,
+                verdict.slots,
+                verdict.found,
+                moved=verdict.moved,
+                because=verdict.because,
+                again_in_ms=verdict.again_in_ms,
+                error_code=verdict.error_code,
+            )
+        except Exception as exc:  # noqa: BLE001 - it stays refused, also if we cannot say why
+            _logger.error("the refusal of %s could not be explained: %s", tool.name, type(exc).__name__)
+            text = messages.not_checked(action, tool)
         raise WriteRefused(verdict.decision.value, text)
 
     # --- Deciding ---
@@ -107,49 +135,93 @@ class Shield:
         """Guard mode. Each round reads first and claims then, so the claim knows the slot of every
         effect that the read found."""
         pause = FIRST_PAUSE
+        read_pause = 0.5
+        first_early_read = True
         answer: _Verdict | None = None  # to a repeat, when nothing is left to be made
         while True:
-            read_at = job.read_at = job.now()
+            job.read_at, job.could_not_look = job.now(), False
+            if job.call.tool.read_back is not None:
+                job.read_at_store = self._store.now_ms()
             found = yield from _read_back(job)
-            attempt = job.attempt(found)
+            total = yield from self._read_total(job)
+            attempt = job.attempt(found, total)
             claim = self._store.claim(job.action, attempt, job.now())
-            # Never too much: time has passed since the claim, and both clocks are cut to milliseconds.
-            to_store_time = claim.now_ms - job.now() - 1
-            read_at += to_store_time
-            if claim.outcome is ClaimOutcome.CONFLICT:
-                return _conflict(claim, found, self._look_up(job, claim, found, read_at))
-            if claim.outcome is ClaimOutcome.REPLAY:
-                return answer or _replay(claim, found)
             if claim.outcome is ClaimOutcome.RUN:
                 return _run(claim, found)
+            # Never too much: time has passed since the claim, and both clocks are cut to milliseconds.
+            to_store_time = claim.now_ms - job.now() - 1
+            read_at = job.read_at + to_store_time
             job.earlier = claim.record
+            asked = yield from self._ask_about_jobs(job, claim)
+            if asked is None:
+                continue  # a job could have made its effect during the status call
+            # `claim.others` has what moved the total since the first slot was tried, and not since another.
+            total_is_about_it = asked.record.slot == claim.record.slot
+            claim = asked
+            if claim.outcome is ClaimOutcome.CONFLICT:
+                total = total if total_is_about_it else None
+                freed, wait_until = self._free_empty_slots(job, claim, found, total, read_at)
+                if freed:
+                    continue
+                if wait_until is not None:
+                    yield from self._wait_for(job, claim.record, wait_until)
+                    continue
+                return self._conflict(job, claim, found, total, read_at)
+            if claim.outcome is ClaimOutcome.REPLAY:
+                return answer or _replay(claim, found)
             running = claim.record.state is ActionState.CLAIMED
             if running and claim.record.attempt.settles_at_ms > read_at:
-                yield from self._wait_for(
-                    job, claim.record, claim.record.attempt.settles_at_ms - to_store_time
-                )
+                if job.now() >= job.gives_up_at:
+                    over_in_ms = claim.record.attempt.settles_at_ms - claim.now_ms
+                    return _uncertain(claim, found, "it may still be at work", again_in_ms=over_in_ms)
+                until = min(claim.record.attempt.settles_at_ms - to_store_time, job.gives_up_at)
+                yield from self._wait_for(job, claim.record, until)
                 continue
-            reading = rules.meaning(job.action, job.tool, claim, found, read_at)
-            if reading.meaning is Meaning.HAPPENED and reading.effect is not None:
-                stored = self._confirm(job, claim.record, reading.effect, reading.extra_effect_ids)
+            reading = _meaning(job, claim, found, total, read_at)
+            if job.tool.total is not None and not total_is_about_it:
+                reading = rules.OVERLAPS  # with the job that is at work
+            if reading.meaning is Meaning.HAPPENED:
+                stored = self._confirm(job, claim.record, reading)
                 if stored is False:
                     continue
-                answer = _found(claim, found, reading.effect, reading.extra_effect_ids)
+                answer = _found(claim, found, reading)
                 # If another write of these is in doubt too, it may be the one that this call is for.
                 if stored is None or not any(_in_doubt(slot, claim.record) for slot in claim.others):
                     return answer
             elif reading.meaning is Meaning.DID_NOT_HAPPEN:
                 again = self._store.retry(claim.record, attempt, job.now())
                 if again is not None:
-                    return _Verdict(Decision.RUN, f"{_by(claim.record)} had no effect.", again, found)
+                    self._errors.pop((claim.record.action_key, claim.record.slot), None)
+                    reason = f"{_by(claim.record)} had no effect{_as_shown(reading.moved)}."
+                    return _Verdict(Decision.RUN, reason, again, found, moved=reading.moved)
             elif reading.meaning is Meaning.UNKNOWN:
-                return _uncertain(claim, found, "nothing can tell")
+                why = "nothing can tell"
+                if job.tool.total is not None and reading.why is not None:
+                    why = f"{job.tool.total.field} cannot show it, because {reading.why}"
+                soon = 0 if job.could_not_look else None
+                return _uncertain(claim, found, why, because=reading.why, again_in_ms=soon)
+            if reading.meaning is Meaning.TOO_EARLY:
+                left = min(reading.settled_at_ms - to_store_time, job.gives_up_at) - job.now()
+                if job.now() >= job.gives_up_at:
+                    over_in_ms = reading.settled_at_ms - claim.now_ms
+                    return _uncertain(claim, found, "it may still happen", again_in_ms=over_in_ms)
+                if first_early_read and job.tool.job is not None:
+                    delay = left / 2000
+                else:
+                    delay = min(read_pause, left / 1000)
+                yield Sleep(max(0.001, delay))
+                read_pause = min(read_pause * 2, LONGEST_PAUSE)
+                first_early_read = False
+                continue
+            elif job.now() >= job.gives_up_at and reading.settled_at_ms > claim.now_ms:
+                over_in_ms = reading.settled_at_ms - claim.now_ms
+                return _uncertain(claim, found, "it may still happen", again_in_ms=over_in_ms)
             else:
-                left = (reading.settled_at_ms - to_store_time - job.now()) / 1000
-                yield Sleep(max(0.001, min(pause, left)))
+                left = min(reading.settled_at_ms - to_store_time, job.gives_up_at) - job.now()
+                yield Sleep(max(0.001, min(pause, left / 1000)))
                 pause *= 2
 
-    def _wait_for(self, job: _Job, record: ActionRecord, until: int) -> Generator[Step, Any, None]:
+    def _wait_for(self, job: _Job, record: ActionRecord, until: float) -> Generator[Step, Any, None]:
         """Until the write of another call ends or is past its settle time."""
         pause = FIRST_PAUSE
         while (left := until - job.now()) > 0:
@@ -159,37 +231,139 @@ class Shield:
             if rules.has_moved_on(next((slot for slot in slots if slot.slot == record.slot), None), record):
                 return
 
-    def _look_up(
-        self, job: _Job, claim: Claim, found: tuple[FoundEffect, ...] | None, read_at: int
-    ) -> tuple[ActionRecord, ...]:
-        """The slots of this action, with what this one read says about those that were in doubt. An agent
-        that is refused must be told what has happened, but it does not wait for that."""
-        slots = [claim.record, *claim.others]
-        for i, slot in enumerate(slots):
-            over = slot.state is ActionState.UNCERTAIN or slot.attempt.settles_at_ms <= read_at
-            if slot.action_key != claim.record.action_key or slot.state not in rules.OPEN or not over:
-                continue
-            others = (*slots[:i], *slots[i + 1 :])
-            reading = rules.meaning(job.action, job.tool, replace(claim, record=slot, others=others), found, read_at)
-            if reading.effect is not None:
-                if self._confirm(job, slot, reading.effect, reading.extra_effect_ids) is not False:
-                    slots[i] = _done(slot, reading.effect, reading.extra_effect_ids, read_at - 1)
-        return _of_this_action(claim, slots)
+    def _read_total(self, job: _Job) -> Generator[Step, Any, TotalRead | None]:
+        """The total that this write moves. The time of the store comes first: what was over by then is
+        in the number."""
+        if job.tool.total is None:
+            return None
+        at_ms, answer = self._store.now_ms(), None
+        if job.call.tool.read_total is not None:
+            try:
+                answer = yield from job.ask(job.call.tool.read_total, copy_json(job.action.identity))
+                return rules.total_read(job.action, job.tool, answer, at_ms)
+            except Exception as exc:  # noqa: BLE001 - it is the owner's code
+                _logger.warning("the total of %s could not be read: %s", job.tool.name, type(exc).__name__)
+        return rules.total_read(job.action, job.tool, None, at_ms)
 
-    def _confirm(
-        self, job: _Job, record: ActionRecord, effect: FoundEffect, extra: tuple[str, ...]
-    ) -> bool | None:
+    def _ask_about_jobs(self, job: _Job, claim: Claim) -> Generator[Step, Any, Claim | None]:
+        """What the system says about the jobs of this action. In the claim that comes back, `accepted` means
+        at work this moment, and what nobody can tell about is `uncertain`. None if a job has ended: the
+        store knows it now, so claim again."""
+        asked, ended = {}, False
+        slots = (claim.record, *claim.others)
+        ids = [
+            slot.job.job_id
+            for slot in slots
+            if slot.tool == job.tool.name and slot.job and slot.state is not ActionState.FAILED
+        ]
+        for slot in slots:
+            if slot.action_key != claim.record.action_key or slot.job is None or slot.state not in rules.OPEN:
+                continue
+            status = JobStatus(JobState.UNKNOWN)
+            can_ask = not slot.job.shared and ids.count(slot.job.job_id) == 1
+            if can_ask and not slot.attempt.never_settles:
+                status = yield from _job_status(job, slot.job.job_id)
+            if status.state is JobState.FAILED:
+                self._store.finish(slot, ActionState.FAILED, job.now())
+                ended = True
+            elif status.state is JobState.SUCCEEDED and not rules.is_about(job.action, status.result):
+                # Like such an answer of the tool. From now on nothing that this job says is about our write.
+                now = job.now()
+                over_at = max(slot.attempt.settles_at_ms - claim.now_ms, 0) + now
+                self._store.finish(slot, ActionState.UNCERTAIN, now, settles_at_ms=over_at + NEVER_MS)
+                ended = True
+            elif status.state is JobState.SUCCEEDED:
+                self._store.finish(
+                    slot,
+                    ActionState.DONE,
+                    job.now(),
+                    effect_id=status.effect_id,
+                    result=slot.job.answer if status.result is None else rules.to_store(job.tool, status.result),
+                    confirmed_by=ConfirmedBy.JOB,
+                )
+                ended = True
+            elif status.state is JobState.RUNNING:
+                asked[slot.slot] = replace(slot, state=ActionState.ACCEPTED)
+            else:
+                if slot.state is ActionState.ACCEPTED:  # from now on a person can settle it
+                    self._store.finish(slot, ActionState.UNCERTAIN, job.now())
+                asked[slot.slot] = replace(slot, state=ActionState.UNCERTAIN)
+        if ended:
+            return None
+        return rules.after_asking(job.action, claim, asked) if asked else claim
+
+    def _free_empty_slots(
+        self,
+        job: _Job,
+        claim: Claim,
+        found: tuple[FoundEffect, ...] | None,
+        total: TotalRead | None,
+        read_at: int,
+    ) -> tuple[bool, int | None]:
+        """A call with other values comes after an error of the tool. Free each slot in doubt whose write did
+        not happen, by the same proof that lets a repeat write again. Also returns until when it is too
+        early to say, by our own clock."""
+        slots = [claim.record, *claim.others]
+        mine = [slot for slot in slots if slot.action_key == claim.record.action_key]
+        after_error = any(self._errors.get((s.action_key, s.slot), "timeout") != "timeout" for s in mine)
+        if job.action.allowed_same <= 0 or not after_error:
+            return False, None
+        freed, wait_until = False, None
+        for slot in mine:
+            if slot.state not in rules.IN_DOUBT or slot.attempt.never_settles:
+                continue
+            if job.tool.total is not None and slot is not claim.record:
+                continue  # `claim.others` has what moved the total since the attempt of `claim.record`
+            about = replace(claim, record=slot, others=tuple(other for other in slots if other is not slot))
+            reading = _meaning(job, about, found, total, read_at)
+            if reading.meaning is Meaning.TOO_EARLY:
+                wait_until = max(wait_until or 0, reading.settled_at_ms)
+            elif reading.meaning is Meaning.DID_NOT_HAPPEN:
+                freed = self._store.finish(slot, ActionState.FAILED, job.now()) or freed
+        if wait_until is not None:
+            wait_until -= claim.now_ms - job.now() - 1
+        return freed, wait_until if wait_until is not None and wait_until > job.now() else None
+
+    def _conflict(
+        self,
+        job: _Job,
+        claim: Claim,
+        found: tuple[FoundEffect, ...] | None,
+        total: TotalRead | None,
+        read_at: int,
+    ) -> _Verdict:
+        """With what this one read says about the slots of this action that were in doubt. An agent that is
+        refused must be told what has happened, but it does not wait for that."""
+        slots, moved = [claim.record, *claim.others], None
+        for i, slot in enumerate(slots):
+            if job.tool.total is not None and slot is not claim.record:
+                continue  # `claim.others` has what moved the total since the attempt of `claim.record`
+            over = slot.state is ActionState.UNCERTAIN or slot.attempt.settles_at_ms <= read_at
+            if slot.action_key != claim.record.action_key or slot.state not in rules.IN_DOUBT or not over:
+                continue
+            about = replace(claim, record=slot, others=(*slots[:i], *slots[i + 1 :]))
+            reading = _meaning(job, about, found, total, read_at)
+            if reading.meaning is Meaning.HAPPENED and self._confirm(job, slot, reading) is not False:
+                slots[i], moved = _done(slot, reading, read_at - 1), reading.moved
+        verdict = _conflict(claim, found, _of_this_action(claim, slots), moved)
+        for slot in verdict.slots:
+            if code := self._errors.get((slot.action_key, slot.slot)):
+                return replace(verdict, error_code=code)
+        return verdict
+
+    def _confirm(self, job: _Job, record: ActionRecord, reading: rules.Reading) -> bool | None:
         """False if the slot has moved on or the effect has another slot. None if the store fails: the
         effect is there all the same, and a later call finds it again."""
+        effect = reading.effect
         try:
             return self._store.finish(
                 record,
                 ActionState.DONE,
                 job.now(),
-                effect_id=effect.effect_id,
-                extra_effect_ids=extra,
-                result=None if effect.result is None else rules.to_store(job.tool, effect.result),
-                confirmed_by=ConfirmedBy.READ_BACK,
+                effect_id=effect.effect_id if effect else None,
+                extra_effect_ids=reading.extra_effect_ids,
+                result=rules.to_store(job.tool, effect.result) if effect and effect.result is not None else None,
+                confirmed_by=ConfirmedBy.READ_BACK if effect else ConfirmedBy.TOTAL,
             )
         except Exception as exc:  # noqa: BLE001
             _logger.warning("the result of a read-back was not stored: %s", exc)
@@ -198,13 +372,15 @@ class Shield:
     def _look(self, job: _Job) -> _Verdict:
         """Observe mode: the same decision, as far as it can be made without a read and without waiting."""
         job.read_at = job.now()
-        claim = self._store.claim(job.action, job.attempt(None), job.now())
+        # A total is not read here. But the write moves one, and others that compare it must know.
+        total = rules.total_read(job.action, job.tool, None, 0)
+        claim = self._store.claim(job.action, job.attempt(None, total), job.now())
         if claim.outcome is ClaimOutcome.RUN:
             return _run(claim, None)
         if claim.outcome is ClaimOutcome.REPLAY:
             return _replay(claim, None)
         if claim.outcome is ClaimOutcome.CONFLICT:
-            return _conflict(claim, None, ())
+            return _conflict(claim, None)
         if claim.outcome is ClaimOutcome.WAIT:
             return _uncertain(claim, None, "it is still running, and observe mode does not wait")
         return _uncertain(claim, None, "observe mode does not read back")
@@ -221,7 +397,7 @@ class Shield:
             if rules.may_start(job.tool, job.claimed, job.now()):
                 return slot
             start_ms *= 2  # a slow store gets more time in each round
-            again = job.attempt_with(slot.attempt.known_effect_ids, start_ms)
+            again = job.attempt_with(slot.attempt.known_effect_ids, slot.attempt.total, start_ms)
             renewed = self._store.retry(slot, again, job.now())
             if renewed is None:
                 return None
@@ -242,10 +418,20 @@ class Shield:
     def _end(
         self, job: _Job, slot: ActionRecord, ending: Callable[[ExternalAction, ToolDef, Any], rules.Ending], came: Any
     ) -> None:
-        """Store how the write ended. The agent gets the tool's answer in any case. If this fails, the
-        slot stays claimed, and a repeat is resolved by read-back."""
+        """Store how the write ended. The agent gets what the tool gave in any case, whatever goes wrong
+        here. If the store fails, the slot stays claimed, and a repeat is resolved by read-back."""
         try:
-            end, now = ending(job.action, job.tool, came), job.now()
+            end = ending(job.action, job.tool, came)
+        except Exception as exc:  # noqa: BLE001 - a mistake of ours, or an answer that fails when it is read
+            _logger.error("the end of %s could not be judged, so it is unclear: %s", job.tool.name, type(exc).__name__)
+            # After an answer the write was made, as far as anybody knows, so nothing found proves nothing.
+            answered = ending is not rules.after_error
+            end = rules.Ending(ActionState.UNCERTAIN, about_another=answered)
+        if isinstance(came, Exception) and end.state is ActionState.UNCERTAIN:
+            self._note(job, slot, came)
+        try:
+            now = job.now()
+            more: dict[str, Any] = {} if end.job is None else {"job": end.job}
             self._store.finish(
                 slot,
                 end.state,
@@ -254,9 +440,21 @@ class Shield:
                 effect_id=end.effect_id,
                 result=end.result,
                 confirmed_by=ConfirmedBy.RESPONSE if end.state is ActionState.DONE else None,
+                **more,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - the store may fail after the target answered
             _logger.warning("the end of a write was not stored: %s", exc)
+
+    def _note(self, job: _Job, slot: ActionRecord, error: Exception) -> None:
+        """Remember an error that left the write in doubt, and tell the owner once if declaring it may help."""
+        try:
+            code = error_code(error)
+        except Exception:  # noqa: BLE001 - `code` can be made by code that fails
+            code = type(error).__name__
+        self._errors[slot.action_key, slot.slot] = code
+        if (job.tool.name, code) not in self._told and messages.may_be_declared(job.tool, code):
+            self._told.add((job.tool.name, code))
+            _logger.warning("%s failed, and nobody knows if it wrote something. %s", job.tool.name, messages.declare(code))
 
     # --- Failing and recording ---
 
@@ -277,6 +475,8 @@ class Shield:
             raise WriteRefused(Decision.SHIELD_FAILED.value, text) from exc
 
     def _announce(self, job: _Job, verdict: _Verdict) -> None:
+        total = job.tool.total
+        hidden = total is not None and not {total.field, total.step_field}.isdisjoint(job.tool.redact)
         self._record(
             job.call,
             verdict.decision,
@@ -285,6 +485,7 @@ class Shield:
             record=verdict.record,
             found=verdict.found,
             extra=verdict.extra,
+            moved=None if hidden else verdict.moved,
         )
 
     def _record(
@@ -297,6 +498,7 @@ class Shield:
         record: ActionRecord | None = None,
         found: tuple[FoundEffect, ...] | None = None,
         extra: tuple[str, ...] = (),
+        moved: TotalMoved | None = None,
     ) -> None:
         """An event that cannot be stored never stops a call. The log counts it."""
         relies_on_earlier = record is not None and decision is not Decision.RUN
@@ -316,6 +518,7 @@ class Shield:
                     found_effect_ids=seen,
                     ran_in_run=None if its_run == call.context.run_id else its_run,
                     extra_effect_ids=tuple(effect_id for effect_id in extra if effect_id in (seen or ())),
+                    total=moved,
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -334,25 +537,40 @@ class _Job:
     clock: Callable[[], float]
     claimed: Attempt = field(init=False)  # the last attempt that the store was asked for, by our clock
     read_at: int = 0  # when the last read-back started
+    read_at_store: int | None = None
+    could_not_look: bool = False  # the target system was asked since then, and did not answer
+    gives_up_at: float = field(init=False)  # it then stops waiting for a job
     earlier: ActionRecord | None = None  # an attempt that may have made this write already
+
+    def __post_init__(self) -> None:
+        wait_ms = self.tool.job.wait_ms if self.tool.job else None
+        self.gives_up_at = math.inf if wait_ms is None else self.now() + wait_ms
 
     def now(self) -> int:
         return int(self.clock() * 1000)
 
-    def attempt(self, found: tuple[FoundEffect, ...] | None) -> Attempt:
-        known = None if found is None else tuple(effect.effect_id for effect in found)
-        return self.attempt_with(known, rules.START_MS)
+    def ask(self, function: Callable[[Any], Any], about: Any) -> Generator[Step, Any, Any]:
+        """One of the owner's functions that ask the target system."""
+        try:
+            return (yield Do(function, (about,)))
+        except Exception:
+            self.could_not_look = True
+            raise
 
-    def attempt_with(self, known: tuple[str, ...] | None, start_ms: int) -> Attempt:
+    def attempt(self, found: tuple[FoundEffect, ...] | None, total: TotalRead | None) -> Attempt:
+        known = None if found is None else tuple(effect.effect_id for effect in found)
+        return self.attempt_with(known, total, rules.START_MS)
+
+    def attempt_with(self, known: tuple[str, ...] | None, total: TotalRead | None, start_ms: int) -> Attempt:
         now = self.now()
         self.claimed = Attempt(
             run_id=self.call.context.run_id,
             call_id=self.call.call_id,
-            # The store takes this for a time before its own now, but the claim can take a while to get
-            # there: up to `start_ms`, or it is made again. So this is never later than the read.
             at_ms=max(0, self.read_at - start_ms),
+            read_at_ms=self.read_at_store,
             settles_at_ms=rules.settles_at(self.tool, now, start_ms),
             known_effect_ids=known,
+            total=total,
         )
         return self.claimed
 
@@ -362,11 +580,65 @@ def _read_back(job: _Job) -> Generator[Step, Any, tuple[FoundEffect, ...] | None
     if job.call.tool.read_back is None:
         return None
     try:
-        answer = yield Do(job.call.tool.read_back, (copy_json(job.action.identity),))
+        answer = yield from job.ask(job.call.tool.read_back, copy_json(job.action.identity))
         return rules.check_effects(job.action, job.tool, answer)
     except Exception as exc:  # noqa: BLE001 - it is the owner's code
         _logger.warning("the read-back of %s failed: %s", job.tool.name, type(exc).__name__)
         return None
+
+
+def _job_status(job: _Job, job_id: str) -> Generator[Step, Any, JobStatus]:
+    status = job.call.tool.job_status
+    unknown = JobStatus(JobState.UNKNOWN)
+    left = job.gives_up_at - job.now()
+    if status is None or left <= 0:
+        return unknown
+    try:
+        ask = status if math.isinf(left) else _limited_status(status, left / 1000)
+        answer = yield from job.ask(ask, job_id)
+        return rules.check_status(job.tool, answer) if job.now() < job.gives_up_at else unknown
+    except TimeoutError:
+        if not math.isinf(job.gives_up_at):
+            job.gives_up_at = job.now()
+    except Exception as exc:  # noqa: BLE001 - it is the owner's code
+        _logger.warning("the status of a job of %s failed: %s", job.tool.name, type(exc).__name__)
+    return unknown
+
+
+def _limited_status(status: Callable[[str], Any], seconds: float) -> Callable[[str], Any]:
+    """The owner can block before returning an awaitable, or while we await it."""
+
+    async def ask_async(job_id: str) -> Any:
+        async with asyncio.timeout(seconds):
+            return await status(job_id)
+
+    def ask(job_id: str) -> Any:
+        end = time.monotonic() + seconds
+        result: Future[Any] = Future()
+        context = contextvars.copy_context()
+
+        def run() -> None:
+            try:
+                result.set_result(context.run(status, job_id))
+            except BaseException as exc:  # noqa: BLE001 - the caller receives the owner's exception
+                result.set_exception(exc)
+
+        # A blocked lookup must not keep the process alive. Only the caller can update the slot.
+        threading.Thread(target=run, daemon=True, name="plotarmor-status").start()
+        answer = result.result(timeout=max(0, end - time.monotonic()))
+        if inspect.isawaitable(answer):
+            return asyncio.wait_for(answer, max(0, end - time.monotonic()))
+        return answer
+
+    return ask_async if inspect.iscoroutinefunction(status) else ask
+
+
+def _meaning(
+    job: _Job, claim: Claim, found: tuple[FoundEffect, ...] | None, total: TotalRead | None, read_at: int
+) -> rules.Reading:
+    if job.tool.total is not None:
+        return rules.total_meaning(job.tool, claim, total)
+    return rules.meaning(job.action, job.tool, claim, found, read_at)
 
 
 # --- What is decided ------------------------------------------------------------------------------
@@ -375,7 +647,8 @@ def _read_back(job: _Job) -> Generator[Step, Any, tuple[FoundEffect, ...] | None
 
 @dataclass(frozen=True, slots=True)
 class _Verdict:
-    """`slots` are those of this action, for the text that the agent gets with a refusal."""
+    """`slots` are those of this action, for the text that the agent gets with a refusal. `again_in_ms` is
+    when it is worth to try again, or None if that would not help."""
 
     decision: Decision
     reason: str
@@ -384,6 +657,10 @@ class _Verdict:
     result: Any = None
     extra: tuple[str, ...] = ()
     slots: tuple[ActionRecord, ...] = ()
+    error_code: str | None = None
+    moved: TotalMoved | None = None
+    because: str | None = None  # a total cannot show what became of the write
+    again_in_ms: int | None = None
 
 
 _Found = tuple[FoundEffect, ...] | None
@@ -402,13 +679,17 @@ def _in_doubt(slot: ActionRecord, like: ActionRecord) -> bool:
     return same and slot.state in rules.OPEN
 
 
-def _done(record: ActionRecord, effect: FoundEffect, extra: tuple[str, ...], at_ms: int) -> ActionRecord:
+def _as_shown(moved: TotalMoved | None) -> str:
+    return f", as far as {moved.field} shows" if moved else ""
+
+
+def _done(record: ActionRecord, reading: rules.Reading, at_ms: int) -> ActionRecord:
     return replace(
         record,
         state=ActionState.DONE,
-        effect_id=effect.effect_id,
-        extra_effect_ids=extra,
-        confirmed_by=ConfirmedBy.READ_BACK,
+        effect_id=reading.effect.effect_id if reading.effect else None,
+        extra_effect_ids=reading.extra_effect_ids,
+        confirmed_by=ConfirmedBy.READ_BACK if reading.effect else ConfirmedBy.TOTAL,
         finished_at_ms=max(at_ms, 0),
     )
 
@@ -423,40 +704,72 @@ def _run(claim: Claim, found: _Found) -> _Verdict:
     return _Verdict(Decision.RUN, reason, claim.record, found)
 
 
+_SAYS = {
+    ConfirmedBy.PERSON: ", as a person has confirmed",
+    ConfirmedBy.JOB: ", as the status of its job says",
+    ConfirmedBy.TOTAL: ", as a total has shown",
+}
+
+
+def _answer(record: ActionRecord) -> Payload | None:
+    """What a repeat gets: the stored result, or what the tool said when it accepted the job."""
+    return record.result or (record.job.answer if record.job else None)
+
+
 def _replay(claim: Claim, found: _Found) -> _Verdict:
     record = claim.record
-    says = ", as a person has confirmed" if record.confirmed_by is ConfirmedBy.PERSON else ""
-    reason, extra = f"{_by(record)} made this write{says}.", record.extra_effect_ids
-    if record.result is not None and rules.can_replay(record.result):
-        return _Verdict(Decision.REPLAY, reason, record, found, copy_json(record.result.value), extra)
-    reason += f" {_lost(record.result)}"
+    result, extra = _answer(record), record.extra_effect_ids
+    if record.state is ActionState.ACCEPTED:
+        reason = f"{_by(record)} has started a job for this write, and nothing says that it failed."
+    else:
+        reason = f"{_by(record)} made this write{_SAYS.get(record.confirmed_by or ConfirmedBy.RESPONSE, '')}."
+    if result is not None and rules.can_replay(result):
+        return _Verdict(Decision.REPLAY, reason, record, found, copy_json(result.value), extra)
+    if record.state is ActionState.ACCEPTED:
+        return _uncertain(claim, found, "its job has not ended, and its answer cannot be given again")
+    reason += f" {_lost(result)}"
     slots = _of_this_action(claim, (record, *claim.others))
     return _Verdict(Decision.REFUSE_DONE, reason, record, found, None, extra, slots)
 
 
-def _found(claim: Claim, found: _Found, effect: FoundEffect, extra: tuple[str, ...]) -> _Verdict:
-    record = claim.record
+def _found(claim: Claim, found: _Found, reading: rules.Reading) -> _Verdict:
+    record, effect, extra = claim.record, reading.effect, reading.extra_effect_ids
+    slots = _of_this_action(claim, (_done(record, reading, claim.now_ms), *claim.others))
+    if effect is None:
+        reason = f"{_by(record)} made this write{_as_shown(reading.moved)}: it moved by exactly this one."
+        return _without_result(_Verdict(Decision.REFUSE_DONE, reason, record, found, slots=slots, moved=reading.moved))
     reason = f"{_by(record)} made this write: effect {effect.effect_id} is in the target system."
     if extra:
         reason += f" There are more effects than writes: nobody asked for {', '.join(extra)}."
     if effect.result is None:
         reason += " Its result cannot be rebuilt."
-        slots = _of_this_action(claim, (_done(record, effect, extra, claim.now_ms), *claim.others))
-        return _Verdict(Decision.REFUSE_DONE, reason, record, found, None, extra, slots)
+        return _without_result(_Verdict(Decision.REFUSE_DONE, reason, record, found, None, extra, slots))
     return _Verdict(Decision.REPLAY, reason, record, found, effect.result, extra)
 
 
-def _conflict(claim: Claim, found: _Found, slots: tuple[ActionRecord, ...]) -> _Verdict:
+def _without_result(verdict: _Verdict) -> _Verdict:
+    """The write was found, and not its result. If a job made it, the answer that accepted that job will do."""
+    answer = _answer(verdict.record)
+    if answer is None or not rules.can_replay(answer):
+        return verdict
+    return replace(verdict, decision=Decision.REPLAY, result=copy_json(answer.value))
+
+
+def _conflict(
+    claim: Claim, found: _Found, slots: tuple[ActionRecord, ...] = (), moved: TotalMoved | None = None
+) -> _Verdict:
     reason = f"{_by(claim.record)} used this action with other content."
-    return _Verdict(Decision.REFUSE_CONFLICT, reason, claim.record, found, slots=slots)
+    if moved is not None:
+        reason += f" It made its write{_as_shown(moved)}."
+    return _Verdict(Decision.REFUSE_CONFLICT, reason, claim.record, found, slots=slots, moved=moved)
 
 
-def _uncertain(claim: Claim, found: _Found, why: str) -> _Verdict:
+def _uncertain(claim: Claim, found: _Found, why: str, **more: Any) -> _Verdict:
     if claim.record.attempt.never_settles:
         why = f"the tool answered about something else, and {why}"
     reason = f"{_by(claim.record)} may have made this write: {why}."
     slots = _of_this_action(claim, (claim.record, *claim.others))
-    return _Verdict(Decision.REFUSE_UNCERTAIN, reason, claim.record, found, slots=slots)
+    return _Verdict(Decision.REFUSE_UNCERTAIN, reason, claim.record, found, slots=slots, **more)
 
 
 def _lost(result: Payload | None) -> str:
