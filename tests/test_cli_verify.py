@@ -114,6 +114,27 @@ class VerifyCommandTest(unittest.TestCase):
                 self.assertEqual((code, err), (1, ""))
                 self.assertEqual(out, f"{state}: {reason}\n")
 
+    def test_an_unreadable_revocation_is_not_valid(self) -> None:
+        directory = self.copy(self.good, "unreadable-revocation")
+        certificate.revoke(
+            DirectoryRecords(directory), ORGANIZATION, PROJECT, self.good_assessment,
+            at_ms=1, actor="a-tester", reason="The tool changed.",
+        )  # fmt: skip
+        next((directory / "records" / "Revocation").glob("*.json")).write_text("{}", encoding="utf-8")
+        code, out, err = self.command(str(directory), self.good_id)
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(
+            out,
+            "revocation_unknown: The revocation record cannot be read, so nobody can say whether it was revoked.\n",
+        )
+        with without_signatures():
+            code, out, err = self.command(str(directory), self.good_id)
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(
+            out,
+            "revocation_unknown: The revocation record cannot be read, so nobody can say whether it was revoked.\n",
+        )
+
     def test_missing_evidence_is_never_valid(self) -> None:
         for name, missing in (("no-record", "record"), ("no-events", "event")):
             with self.subTest(missing=missing):

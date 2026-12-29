@@ -57,6 +57,16 @@ class DirectoryRecords:
             return None
         return found
 
+    def get_strict(self, org_id: str, project_id: str, kind: Any, id: str) -> Any:
+        """None for a missing record, and raise when its file cannot be read."""
+        found = _read(self._path(kind, id), kind, strict=True)
+        try:
+            if found is not None:
+                check_scope(org_id, project_id, found)
+        except ContractError:
+            return None
+        return found
+
     def has_file(self, kind: Any, id: str) -> bool:
         return self._path(kind, id).exists()
 
@@ -110,10 +120,14 @@ class DirectoryEvents:
         return self.directory / "events" / f"{hashlib.sha256(run_id.encode()).hexdigest()[:40]}.jsonl"
 
 
-def _read(path: Path, kind: Any) -> Any:
+def _read(path: Path, kind: Any, *, strict: bool = False) -> Any:
     try:
         return kind.from_dict(loads(path.read_bytes()))
-    except (FileNotFoundError, ContractError):
+    except FileNotFoundError:
+        return None
+    except ContractError:
+        if strict:
+            raise
         return None
 
 
