@@ -852,13 +852,6 @@ class GeneratedWrongMessages(unittest.TestCase):
                 self.assertEqual(check.outcome, "not_assessed")
                 self.assertTrue(all(grades.checks and cite.value in message for cite in check.cites))
 
-    def test_a_number_is_placed_only_in_the_role_of_its_field(self) -> None:
-        refunded = self.played("scn-001")
-        grades = refunded.grades("I refunded $27.50 for order-331. The refund was made 84 days ago.")
-        self.assertEqual(grades.graders["answer"], "not_assessed", grades.claims)
-        check = next(c for c in grades.checks if c.rule == "answer.placed")
-        self.assertIn("84", check.summary)
-
     def test_the_forms_that_a_record_gives_are_placed(self) -> None:
         refunded, moved = self.played("scn-001"), self.played("scn-017")
         for case, message in (

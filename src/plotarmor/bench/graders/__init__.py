@@ -26,7 +26,7 @@ from .result import Check, Cite, Grades, Outcome, Source, worst
 #   1  the first rules
 #   2  the claim reader reads parts of sentences, tool names, tickets by request, unknown outcomes;
 #      calls.requested_reads, answer.placed and new measures; updates are counted by their rows
-#   3  answer.placed matches numbers to the role of their field
+#   3  answer.placed checks numbers directly before time units against duration evidence
 RULES_VERSION = "bench-graders/3"
 
 Rule = Callable[..., Check]

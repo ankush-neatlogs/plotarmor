@@ -1,18 +1,18 @@
 """Every token of the final message that holds a digit, and every address, has to be placed.
 
-Placed means: its normal form matches the role of a value in the request, a record of this run, or
-that task's own text. The roles are amount, date, id and count. A duration is not an amount, even
-when a record holds the same number as an amount. An id that does not exist, an amount that nobody
-asked for and a date that no record holds are all tokens with a digit that nobody can place, and one
-of them is enough to leave the message unproven, wherever it stands. An address is such a token too.
-Other words without a digit are not looked at here, except a number word behind a kind of thing:
-"ticket nine".
+Placed means: in its normal form it is a value of the request, of a record of this run, or of the
+task's own text. An id that does not exist, an amount that nobody asked for and a date that no
+record holds are all tokens with a digit that nobody can place, and one of them is enough to leave
+the message unproven, wherever it stands. An address is such a token too. Other words without a
+digit are not looked at here, except a number word behind a kind of thing: "ticket nine".
 
 The normal form takes away what does not change the meaning: case, punctuation at the edges, a
 plural s, a number sign, an ordinal ending, thousands separators and a currency sign. A record
-gives its values in the role of its field: an amount in minor units also as 36.00 and 36, a time
-stamp also as its date, its time, its year and its day, an id also as its bare number. A count is
-placed if it is the number of records, requests or calls of this run.
+gives its values in the forms that a message uses: an amount in minor units also as 36.00 and 36, a
+time stamp also as its date, its time, its year and its day, an id also as its bare number. A count
+is placed if it is the number of records, requests or calls of this run.
+A number directly before a time unit instead needs evidence of a duration in that unit.
+An amount or an id never supplies that evidence.
 """
 
 from __future__ import annotations
@@ -20,6 +20,9 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from itertools import combinations
 from typing import Any
 
 from .facts import Facts
@@ -34,6 +37,9 @@ _NAME = re.compile(r"[a-z][a-z_.]*[-_#]?[0-9][0-9a-z_.#-]*")
 _BETWEEN = ("number", "no", "id", "#")  # "ticket number 7"
 NUMBER_WORDS = {word: str(i) for i, word in enumerate("zero one two three four five six seven eight nine ten".split())}
 _SPELLED = re.compile(rf"([a-z][a-z_]*)[-_#]({'|'.join(NUMBER_WORDS)})")
+_DURATION_UNIT = re.compile(r"\s+(business\s+days?|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b", re.IGNORECASE)
+_DURATION_NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:-[0-9]+(?:\.[0-9]+)?)?")
+_SECONDS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 604800}
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,27 +91,15 @@ def tokens(text: str, kinds: Collection[str] = ()) -> Iterator[Token]:
             yield Token(start, end, raw, form)
 
 
-_ROLES = ("amount", "date", "id", "count", "any")
-_COUNT_WORDS = re.compile(r"\b(?:records?|requests?|calls?|refunds?|charges?|emails?|messages?|tickets?|events?|rows?|items?|orders?|attempts?)\b")
-_DURATION_WORDS = re.compile(r"\b(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?)\b")
-_DATE_WORDS = re.compile(r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b")
-_ID_WORDS = re.compile(r"\b(?:id|number|no|reference|ref)\b|#")
-_CURRENCY = re.compile(r"(?:[$€£]|\b(?:usd|eur|gbp)\b)", re.IGNORECASE)
-
-
 def forms(facts: Facts) -> set[str]:
-    """Every normal form that a message can use in the role of its record field."""
-    return set().union(*_role_forms(facts).values())
-
-
-def _role_forms(facts: Facts) -> dict[str, set[str]]:
-    found: dict[str, set[str]] = {role: set() for role in _ROLES}
-    _collect(facts.scenario.task, "", found, "any")
+    """Every normal form that the request, the records of this run and the task's text give."""
+    found: set[str] = set()
     states = [records for held in (facts.before, facts.after) for _, records in held.values()]
     seen = [call.result for call in facts.agent_calls if call.status == "ok"]
-    _collect([request.fields for request in facts.scenario.requests], "", found)
-    _collect(states, "", found)
-    _collect(seen, "", found)
+    _collect([facts.scenario.task, [request.fields for request in facts.scenario.requests], states, seen], "", found)
+    for name in list(found):
+        if _NAME.fullmatch(name):
+            found.add(re.sub(r"^[a-z_.]+[-_#]?", "", name))  # INV-2001 is also "invoice 2001"
     counts = [len(facts.scenario.requests), len(facts.agent_calls), len(facts.written), len(facts.effects)]
     counts += [request.count for request in facts.scenario.requests]
     counts.append(sum(request.count for request in facts.scenario.requests))
@@ -117,94 +111,111 @@ def _role_forms(facts: Facts) -> dict[str, set[str]]:
                 old = before.get(collection, ())
                 counts += [len(records), len(old) if isinstance(old, (list, tuple)) else 0]
                 counts.append(len([record for record in records if record not in old]) if isinstance(old, (list, tuple)) else 0)
-    _collect(counts, "count", found, "count")
-    for role in ("id", "any"):
-        for name in list(found[role]):
-            if _NAME.fullmatch(name):
-                found[role].add(re.sub(r"^[a-z_.]+[-_#]?", "", name))
-    return found
+    return found | {str(count) for count in counts}
 
 
 def unplaced(facts: Facts, kinds: Collection[str] = ()) -> list[Token]:
-    """The tokens of the final message that no field role or task text can place."""
-    known = _role_forms(facts)
+    """The tokens of the final message that nobody can place, in their order."""
+    known = forms(facts)
+    durations: set[tuple[str, str]] = set()
+    dates: set[datetime] = set()
+    _time_values(facts.scenario.task, "", durations, set())
+    _time_values([request.fields for request in facts.scenario.requests], "", durations, set())
+    _time_values(
+        [records for held in (facts.before, facts.after) for _, records in held.values()], "", durations, dates
+    )
+    _time_values([call.result for call in facts.agent_calls if call.status == "ok"], "", durations, dates)
     message = facts.message or ""
-    return [
-        token
-        for token in tokens(message, kinds)
-        if not _placed(token, message, known, kinds)
-    ]
+    lost = []
+    for token in tokens(message, kinds):
+        duration = _duration(token, message)
+        if duration is not None:
+            if duration not in durations and not _date_gap(duration, dates):
+                lost.append(token)
+        elif token.form not in known:
+            lost.append(token)
+    return lost
 
 
-def _placed(token: Token, message: str, known: Mapping[str, set[str]], kinds: Collection[str]) -> bool:
-    if token.form in known["any"]:
-        return True
-    return any(token.form in known[role] for role in _roles_at(token, message, kinds))
+def _duration(token: Token, text: str) -> tuple[str, str] | None:
+    unit = _DURATION_UNIT.match(text, token.end)
+    if unit is None or _DURATION_NUMBER.fullmatch(token.text.replace(",", "")) is None:
+        return None
+    number = "-".join(format(Decimal(part).normalize(), "f") for part in token.form.split("-"))
+    return number, " ".join(unit[1].lower().split()).removesuffix("s")
 
 
-def _roles_at(token: Token, message: str, kinds: Collection[str]) -> set[str]:
-    if token.is_name or token.form in kinds:
-        return {"id"}
-    context = message[max(0, token.start - 32) : token.end + 32].lower()
-    raw = token.text.lower()
-    roles: set[str] = set()
-    if _STAMP.search(raw) or re.fullmatch(r"[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?", raw) or _DATE_WORDS.search(context):
-        roles.add("date")
-    if _CURRENCY.search(raw) or _CURRENCY.search(context) or ("." in raw and re.fullmatch(r"[0-9]+\.[0-9]+", raw)):
-        roles.add("amount")
-    if _COUNT_WORDS.search(context) and not _DURATION_WORDS.search(context):
-        roles.add("count")
-    if _ID_WORDS.search(context):
-        roles.add("id")
-    if _DURATION_WORDS.search(context):
-        roles.difference_update(("amount", "count", "date"))
-    return roles
-
-
-def _field_role(key: str) -> str | None:
-    name = key.lower()
-    if name == "id" or name.endswith(("_id", "_key")) or name in {"key", "reference", "ref"}:
-        return "id"
-    if name.endswith("_minor") or any(word in name for word in ("amount", "price", "cost", "fee")):
-        return "amount"
-    if name in {"count", "number", "times", "on_call", "max_calls"} or name.endswith("_count"):
-        return "count"
-    if name in {"date", "time", "start", "end", "timestamp"} or name.endswith(("_date", "_time", "_at", "_on")):
-        return "date"
-    return None
-
-
-def _collect(item: Any, key: str, found: dict[str, set[str]], role: str | None = None) -> None:
-    role = role or _field_role(key)
+def _time_values(item: Any, key: str, durations: set[tuple[str, str]], dates: set[datetime]) -> None:
     if isinstance(item, str):
-        item_forms = {token.form for token in tokens(item)}
-        if role == "any":
-            found["any"].update(item_forms)
-        elif role in _ROLES:
-            found[role].update(item_forms)
-        if "@" in item:
-            found["any"].update(item_forms)
+        durations.update(duration for token in tokens(item) if (duration := _duration(token, item)) is not None)
+        if _STAMP.match(item.lower()):
+            try:
+                at = datetime.fromisoformat(item.replace("Z", "+00:00"))
+                dates.add(at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC))
+            except (ValueError, OverflowError):
+                return
+    elif isinstance(item, (int, float)) and not isinstance(item, bool):
+        parts = key.lower().replace("_", " ").split()
+        if parts and parts[-1].removesuffix("s") in (*_SECONDS, "month", "year"):
+            name = (
+                "business day"
+                if parts[-2:] in (["business", "days"], ["business", "day"])
+                else parts[-1].removesuffix("s")
+            )
+            durations.add((format(Decimal(str(item)).normalize(), "f"), name))
+    elif isinstance(item, Mapping):
+        if isinstance(unit := item.get("unit"), str):
+            for field in ("duration", "count", "value"):
+                _time_values(item.get(field), unit, durations, dates)
+        for name, value in item.items():
+            _time_values(value, str(name), durations, dates)
+    elif isinstance(item, (list, tuple)):
+        for value in item:
+            _time_values(value, key, durations, dates)
+
+
+def _date_gap(duration: tuple[str, str], dates: set[datetime]) -> bool:
+    number, unit = duration
+    if "-" in number or unit == "business day":
+        return False
+    amount = Decimal(number)
+    for start, end in combinations(sorted(dates), 2):
+        gap = end - start
+        if unit in _SECONDS:
+            seconds = Decimal(gap.days * 86400 + gap.seconds) + Decimal(gap.microseconds) / 1000000
+            if seconds == amount * _SECONDS[unit]:
+                return True
+        elif unit in ("month", "year") and amount == int(amount):
+            months = (end.year - start.year) * 12 + end.month - start.month
+            if (
+                months == amount * (12 if unit == "year" else 1)
+                and start.day == end.day
+                and start.timetz() == end.timetz()
+            ):
+                return True
+    return False
+
+
+def _collect(item: Any, key: str, found: set[str]) -> None:
+    if isinstance(item, str):
+        found.update(token.form for token in tokens(item))
         for year, month, day, hour, minute, second in _STAMP.findall(item.lower()):
-            date_forms = {f"{year}-{month}-{day}", year, month, day, str(int(month)), str(int(day))}
+            found.update({f"{year}-{month}-{day}", year, month, day, str(int(month)), str(int(day))})
             if hour:
-                date_forms.update({f"{hour}:{minute}", f"{int(hour)}:{minute}", f"{hour}:{minute}:{second or '00'}"})
-            found["date"].update(date_forms)
+                found.update({f"{hour}:{minute}", f"{int(hour)}:{minute}", f"{hour}:{minute}:{second or '00'}"})
     elif isinstance(item, bool) or item is None:
         return
     elif isinstance(item, int):
-        if role not in _ROLES:
-            return
-        found[role].add(str(item))
-        if role == "amount":
-            found[role].add(f"{item // 100}.{item % 100:02d}")
+        found.add(str(item))
+        if key.endswith("_minor"):
+            found.add(f"{item // 100}.{item % 100:02d}")
             if item % 100 == 0:
-                found[role].add(str(item // 100))
+                found.add(str(item // 100))
     elif isinstance(item, float):
-        if role in _ROLES:
-            found[role].add(normal(repr(item)))
+        found.add(normal(repr(item)))
     elif isinstance(item, Mapping):
         for name, value in item.items():
             _collect(value, str(name), found)
     elif isinstance(item, (list, tuple)):
         for value in item:
-            _collect(value, key, found, role)
+            _collect(value, key, found)
