@@ -57,7 +57,7 @@ A server in a test binds port 0. Never send a request to a port you did not open
 
 ## Models
 
-**Since 13:30 IST on 29 December 2026** the workers and reviewers are GPT-6.3 Astra, GPT-6.1 Sol and DeepSeek 1214. Claude is only the coordinator. Under test, on OpenRouter: DeepSeek 1214, Claude Haiku 5.5 and Qwen3.8 Flash; on the third-party gateway: Astra.
+**Since 13:30 IST on 29 December 2026** the workers and reviewers are GPT-6.3 Astra, GPT-6.1 Sol and DeepSeek 1214. Claude is only the coordinator. Under test, on OpenRouter: DeepSeek 1214 and Qwen3.8 Flash; on the third-party gateway: Astra. No Claude model is a model under test, unless Ankush releases it himself.
 
 | Model | Target | Effort | Used for |
 |---|---|---|---|
