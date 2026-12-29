@@ -3,7 +3,9 @@
     records/KIND/HASH.json    one record, named after the hash of its id
     events/HASH.jsonl         the events of one run
 
-It follows `RecordStore`. Two processes should not write to one directory at the same time.
+It follows `RecordStore`. A record that is not there is None, and one that is there and cannot be read raises
+`Unreadable`: whoever took the two for the same would call a revoked certificate valid. Two processes should
+not write to one directory at the same time.
 """
 
 from __future__ import annotations
@@ -17,9 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor import schema
+from plotarmor.certificate import StoredEvidence
 from plotarmor.contract import RunResult, canonical_json, loads
 from plotarmor.interfaces import Conflict, Page, check_scope
-from plotarmor.schema import ContractError, Event, Passport
+from plotarmor.schema import ContractError, Event, Passport, RecordType
 
 KINDS: dict[str, Any] = {
     cls.__name__: cls
@@ -29,6 +32,10 @@ KINDS: dict[str, Any] = {
         schema.Scenario, schema.ToolDef, schema.UnverifiedCertificate,
     )
 }  # fmt: skip
+
+
+class Unreadable(Exception):
+    """Something is stored in this place, and nobody can say what. The message names the file."""
 
 
 class DirectoryRecords:
@@ -48,28 +55,53 @@ class DirectoryRecords:
         _write(path, text)
 
     def get(self, org_id: str, project_id: str, kind: Any, id: str) -> Any:
-        """None also for a file that was changed so that it can no longer be read."""
-        found = _read(self._path(kind, id), kind)
-        try:
-            if found is not None:
-                check_scope(org_id, project_id, found)
-        except ContractError:
+        if kind is schema.Revocation:
+            return self._revocation(org_id, project_id, id)
+        path = self._path(kind, id)
+        found = _read(path, kind)
+        if found is None or not _belongs(org_id, project_id, found):
             return None
+        if id_of(found) != id:
+            raise Unreadable(f"{path} holds another record than its name says")
         return found
 
+    def _revocation(self, org_id: str, project_id: str, assessment_id: str) -> schema.Revocation | None:
+        """None means "not revoked", so nothing in the folder may be in doubt: every file must be readable, and
+        one that names this assessment counts under any file name."""
+        expected, mine = self._path(schema.Revocation, assessment_id), None
+        for path in self._files(schema.Revocation):
+            found = _read(path, schema.Revocation)
+            if found is None:
+                raise Unreadable(f"{path} was removed while it was read")
+            if found.assessment_id == assessment_id and _belongs(org_id, project_id, found):
+                mine = found
+            elif found.assessment_id == assessment_id or path == expected:
+                raise Unreadable(f"{path} holds another record than its name says")
+        return mine
+
     def has_file(self, kind: Any, id: str) -> bool:
-        return self._path(kind, id).exists()
+        return os.path.lexists(self._path(kind, id))
 
     def all(self, kind: Any) -> list[Any]:
-        folder = self.directory / "records" / kind.__name__
-        found = [_read(path, kind) for path in sorted(folder.glob("*.json"))]
+        found = [_read(path, kind) for path in self._files(kind)]
         return [record for record in found if record is not None]
+
+    def _files(self, kind: Any) -> list[Path]:
+        folder = self.directory / "records" / kind.__name__
+        try:
+            # Not glob(): it says nothing about a folder that it cannot read.
+            return sorted(folder / name for name in os.listdir(folder) if name.endswith(".json"))
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError) and not _leads_nowhere(folder):
+                return []
+            raise Unreadable(f"{folder} cannot be read: {exc.strerror or exc}") from exc
 
     def list(
         self, org_id: str, project_id: str, kind: Any, *, where: Mapping[str, str] | None = None,
         cursor: str | None = None, limit: int = 50,
     ) -> Page:  # fmt: skip
-        found = [r for r in self.all(kind) if all(getattr(r, k) == v for k, v in (where or {}).items())]
+        mine = [r for r in self.all(kind) if _belongs(org_id, project_id, r)]
+        found = [r for r in mine if all(getattr(r, k) == v for k, v in (where or {}).items())]
         found.sort(key=lambda record: (_made_at(record), id_of(record)), reverse=True)
         start = int(cursor or 0)
         end = start + min(limit, 200)
@@ -98,11 +130,11 @@ class DirectoryEvents:
 
     def read(self, org_id: str, project_id: str, run_id: str, after_seq: int = 0) -> Sequence[Event]:
         if run_id not in self._read:
+            lines = _bytes(path := self.path(run_id)) or b""
             try:
-                lines = self.path(run_id).read_bytes().splitlines()
-                self._read[run_id] = [Event.from_dict(loads(line)) for line in lines]
-            except (FileNotFoundError, ContractError):  # deleted, or changed beyond reading
-                self._read[run_id] = []
+                self._read[run_id] = [Event.from_dict(loads(line)) for line in lines.splitlines()]
+            except ContractError as exc:
+                raise Unreadable(f"{path} cannot be read: {exc}") from exc
         mine = [e for e in self._read[run_id] if (e.org_id, e.project_id) == (org_id, project_id)]
         return [event for event in mine if event.seq > after_seq][:1000]
 
@@ -110,11 +142,59 @@ class DirectoryEvents:
         return self.directory / "events" / f"{hashlib.sha256(run_id.encode()).hexdigest()[:40]}.jsonl"
 
 
+class DirectoryEvidence(StoredEvidence):
+    """What a file that cannot be read says is no evidence, just like one that was deleted: the check that
+    cites it is then open."""
+
+    def __init__(self, directory: str | os.PathLike[str], org_id: str, project_id: str) -> None:
+        super().__init__(DirectoryEvents(directory), DirectoryRecords(directory), org_id, project_id)
+
+    def event(self, run_id: str, seq: int) -> dict[str, Any] | None:
+        try:
+            return super().event(run_id, seq)
+        except Unreadable:
+            return None
+
+    def record(self, kind: RecordType, record_id: str) -> dict[str, Any] | None:
+        try:
+            return super().record(kind, record_id)
+        except Unreadable:
+            return None
+
+
 def _read(path: Path, kind: Any) -> Any:
-    try:
-        return kind.from_dict(loads(path.read_bytes()))
-    except (FileNotFoundError, ContractError):
+    """None only if there is nothing in this place."""
+    if (raw := _bytes(path)) is None:
         return None
+    try:
+        found = kind.from_dict(loads(raw))
+        if isinstance(found, schema.UnverifiedCertificate):
+            found.read_unverified()  # its payload is JSON of its own
+    except ContractError as exc:
+        raise Unreadable(f"{path} cannot be read: {exc}") from exc
+    return found
+
+
+def _bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        if isinstance(exc, FileNotFoundError) and not (_leads_nowhere(path) or _leads_nowhere(path.parent)):
+            return None
+        raise Unreadable(f"{path} cannot be read: {exc.strerror or exc}") from exc
+
+
+def _leads_nowhere(path: Path) -> bool:
+    """A link to a place that is not there, such as a disk that is not connected."""
+    return path.is_symlink() and not path.exists()
+
+
+def _belongs(org_id: str, project_id: str, record: Any) -> bool:
+    try:
+        check_scope(org_id, project_id, record)
+    except ContractError:
+        return False
+    return True
 
 
 def id_of(record: Any) -> str:

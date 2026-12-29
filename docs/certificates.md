@@ -56,6 +56,7 @@ The signature is Ed25519 over the UTF-8 bytes of `payload`. `tests/contracts/sig
 - Readers need `c.KeyList((key.public,))`. A key id is made from the public key.
 - If a key leaks: `keys.withdraw(key_id, now, reason)`, publish the list, and sign the stored assessments again with a new key. This does not make them last longer.
 - `c.revoke(records, org_id, project_id, assessment_id, ...)` takes back one assessment.
+- In the directory of `plotarmor assess`, a revocation that cannot be read gives `revocation_unknown`. A revocation that somebody deleted leaves no trace, so keep the directory where only you can write.
 
 ## The evidence bundle
 

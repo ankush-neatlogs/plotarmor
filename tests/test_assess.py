@@ -323,6 +323,18 @@ class SamePlacesTest(ServedCase):
                 self.assertEqual(report["state"], "unknown_key" if what == "another key" else "invalid")
                 self.assertIn("The certificate is not valid.", assess.text(again))
 
+    def test_the_report_calls_no_certificate_signed_while_its_revocation_cannot_be_read(self) -> None:
+        done = self.assess(agent=careful_agent, key=certificate.LocalKey.create(self.folder / "key.pem"))
+        about = done.assessment.assessment_id
+        certificate.revoke(assess.DirectoryRecords(done.directory), *assess.SCOPE, about, at_ms=1, actor="ana",
+                           reason="The tool changed.")  # fmt: skip
+        next((done.directory / "records" / "Revocation").glob("*.json")).write_text("{}", encoding="utf-8")
+        again = assess.load(done.directory, about)
+        assert again is not None
+        self.assertEqual(assess.as_json(again)["certificate"]["state"], "revocation_unknown")
+        self.assertFalse(again.signed)
+        self.assertIn("The certificate is not valid. Nobody could say whether it was revoked.", assess.text(again))
+
     def test_an_assessment_that_was_rewritten_is_blocked(self) -> None:
         done = self.assess()
         path = next((done.directory / "records" / "Assessment").glob("*.json"))
