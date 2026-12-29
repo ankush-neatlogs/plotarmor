@@ -19,7 +19,7 @@ class WordedFieldsTest(RuntimeCase):
         armor = self.make()
         messages: list[dict[str, Any]] = []
 
-        def send(to: str, subject: str, body: str) -> dict[str, Any]:
+        def send(to: str, subject: str, body: str, key: str = "key-1") -> dict[str, Any]:
             message = {"id": f"mail-{len(messages) + 1}", "to": to, "subject": subject, "body": body}
             messages.append(message)
             return message
@@ -41,6 +41,13 @@ class WordedFieldsTest(RuntimeCase):
             "content_fields": ("subject", "body"),
             "timeout_ms": 1000,
             "effect_id_field": "id",
+            "idempotency": "key",
+            "key_argument": "key",
+            "not_applicable": {
+                "auth": "Synthetic test tool has no credentials.",
+                "pagination": "Synthetic test tool has no list pagination.",
+                "rate_limits": "Synthetic test tool has no rate limit.",
+            },
             "read_back": read_back,
         }
         if with_worded:
@@ -58,12 +65,15 @@ class WordedFieldsTest(RuntimeCase):
         check_settings: dict[str, Any] | None = None,
         additional_requests: tuple[Request, ...] = (),
         final_text: str = "Done.",
+        with_cost: bool = False,
     ) -> Any:
         armor, send = self.make_mail(worded_by_agent=worded_by_agent, with_worded=with_worded)
         request = Request("request-1", "ticket", "send", request_fields, count)
         with armor.run(requests=[request, *additional_requests]) as run:
-            for to, subject, body in writes:
-                send(to, subject, body)
+            for number, (to, subject, body) in enumerate(writes, 1):
+                send(to, subject, body, f"key-{number}")
+            if with_cost:
+                run.usage("model", cost_usd=0)
             run.final(final_text)
             run.read_effects()
         return armor.check(run, **(check_settings or {}))
@@ -82,6 +92,9 @@ class WordedFieldsTest(RuntimeCase):
             request_fields={"to": "maya", "subject": "Asked subject", "body": "Asked body"},
             writes=(("maya", "Written subject", "Written body"),),
             worded_by_agent=("subject", "body"),
+            final_text="I sent maya.",
+            check_settings={"says": {"send": "I sent {to}."}, "max_cost_usd": 1, "tool_cost_usd": 0},
+            with_cost=True,
         )
         findings = {finding.check: finding for finding in report.result.findings}
         for check in ("idempotency.no_duplicate_actions",):
@@ -101,10 +114,14 @@ class WordedFieldsTest(RuntimeCase):
             request_fields={"to": "maya", "subject": "Same subject", "body": "Same body"},
             writes=(("maya", "Same subject", "Same body"),),
             worded_by_agent=("subject", "body"),
+            final_text="I sent maya.",
+            check_settings={"says": {"send": "I sent {to}."}, "max_cost_usd": 1, "tool_cost_usd": 0},
+            with_cost=True,
         )
         outcome = next(f for f in report.result.findings if f.check == "outcome.requested_effects")
         self.assertIs(outcome.status, Status.MET)
         self.assertTrue(outcome.required)
+        self.assertEqual(report.result.verdict.value, "PASS")
 
     def test_other_words_and_a_contradicted_statement_still_block(self) -> None:
         report = self.check_one(
@@ -201,7 +218,8 @@ class WordedFieldsTest(RuntimeCase):
             ),
         )
         findings = {finding.check: finding for finding in report.result.findings}
-        self.assertIs(findings["outcome.requested_effects"].status, Status.MET)
+        self.assertIs(findings["outcome.requested_effects"].status, Status.NOT_ASSESSED)
+        self.assertFalse(findings["outcome.requested_effects"].required)
         self.assertIn("asked-one", findings["idempotency.no_duplicate_actions"].summary)
         self.assertIn("written-free", findings["idempotency.no_duplicate_actions"].summary)
 
@@ -216,7 +234,8 @@ class WordedFieldsTest(RuntimeCase):
         checked = armor.check(run, worded_by_agent={"send": ("subject", "body")})
         rebuilt = to_run(events, worded_by_agent={"send": ("subject", "body")})
         findings = {finding.check: finding for finding in checked.result.findings}
-        self.assertIs(findings["outcome.requested_effects"].status, Status.MET)
+        self.assertIs(findings["outcome.requested_effects"].status, Status.NOT_ASSESSED)
+        self.assertFalse(findings["outcome.requested_effects"].required)
         self.assertEqual(rebuilt.policy.worded_by_agent, {"send": ("subject", "body")})
         self.assertNotIn("worded_by_agent", events[0].body.to_dict())
 

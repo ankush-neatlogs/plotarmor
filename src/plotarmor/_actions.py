@@ -371,7 +371,7 @@ def _delivered(facts: Facts, matching: Matching, request: Request, gaps: tuple[s
             identity = facts.run.policy.identity_fields.get(request.tool, ())
             what = describe(request.tool, {name: effect.fields[name] for name in identity if name in effect.fields})
             summary = f"{what} happened {times(len(done))}, as asked. {_worded_unclear(facts, matching, effect)}"
-            return Part(Status.NOT_ASSESSED, summary, evidence)
+            return Part(Status.NOT_ASSESSED, summary, evidence, ("the meaning of the agent's chosen words",))
         return Part(Status.MET, "", evidence)
     what = describe(request.tool, request.fields)
     if not done:
