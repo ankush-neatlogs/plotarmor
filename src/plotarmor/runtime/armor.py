@@ -343,8 +343,9 @@ class Armor:
         if not isinstance(run, str):
             run._must_have_ended()
             waiting = [gap.tool for gap in find_gaps(self.read(run_id)) if gap.kind is GapKind.NOT_READ]
-            later = [n for n in waiting if inspect.iscoroutinefunction(run._tools[n or ""].read_back)]
-            if later:
+            tools, _ = run._read_backs() if waiting else ({}, None)
+            later = [n for n in waiting if n in tools and inspect.iscoroutinefunction(tools[n].read_back)]
+            if later and not run._read_async:  # what `aread_effects` had to leave out stays unknown
                 raise RuntimeError(
                     f"{', '.join(map(str, later))}: read_back is async. "
                     "Use `await run.aread_effects()` before armor.check(run)"
