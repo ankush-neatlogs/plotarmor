@@ -47,14 +47,19 @@ def sign(certificate: Certificate, signer: Signer, evidence: EvidenceSource) -> 
 @dataclass(frozen=True, slots=True)
 class Revocations(Record):
     """The answer about one assessment's revocations, as it was at `at_ms`. An empty list says that
-    this assessment has none. If nobody could be asked, use None instead of this. `None` for
-    `assessment_id` reads an older project-wide answer for compatibility."""
+    this assessment has none. `project_wide=True` explicitly covers the whole project instead.
+    Without either scope, the answer cannot establish that a certificate is valid."""
 
     org_id: str
     project_id: str
     at_ms: int
     items: tuple[Revocation, ...] = ()
     assessment_id: str | None = None
+    project_wide: bool = False
+
+    def validate(self) -> None:
+        if self.project_wide and self.assessment_id is not None:
+            raise ContractError("assessment_id", "must be absent for a project-wide revocation answer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +208,13 @@ def _judge(
         return State.EXPIRED, "It has expired. Assess the version again.", None
     if revocations is None:
         return State.REVOCATION_UNKNOWN, "Nobody could say whether it was revoked.", None
+    if revocations.assessment_id is None and not revocations.project_wide:
+        return (
+            State.REVOCATION_UNKNOWN,
+            "The answer about revocations has no scope. Ask again with revocations_of(records, org_id, "
+            "project_id, assessment_id, now_ms), or supply an explicit project-wide list.",
+            None,
+        )
     if not -CLOCK_SKEW_MS <= now_ms - revocations.at_ms <= REVOCATIONS_LAST_MS:
         return State.REVOCATION_UNKNOWN, "The answer about revocations is not from the last day.", None
     if certificate.kind == "baseline":

@@ -425,10 +425,37 @@ class RevokedTest(unittest.TestCase):
         file.write_text(file.read_text(encoding="utf-8")[:-20], encoding="utf-8")
         self.assertIs(self.state(), V.REVOCATION_UNKNOWN)
 
+    def test_an_old_unscoped_empty_answer_does_not_make_it_valid(self) -> None:
+        self.revoke()
+        for given in (c.Revocations(ORG, PROJECT, NOW), c.Revocations.from_dict({
+            "org_id": ORG, "project_id": PROJECT, "at_ms": NOW, "items": [],
+        })):
+            with self.subTest(given=given):
+                answer = c.verify(self.signed, KEYS, NOW, given)
+                self.assertIs(answer.state, V.REVOCATION_UNKNOWN)
+                self.assertIn("revocations_of", answer.reason)
+
+    def test_scoped_answers_and_explicit_project_lists_keep_their_meaning(self) -> None:
+        scoped = c.Revocations(ORG, PROJECT, NOW, assessment_id=self.about.assessment_id)
+        project = c.Revocations(ORG, PROJECT, NOW, project_wide=True)
+        for given in (scoped, c.Revocations.from_dict(scoped.to_dict()), project):
+            with self.subTest(given=given):
+                self.assertIs(c.verify(self.signed, KEYS, NOW, given).state, V.VALID)
+        self.revoke()
+        self.assertIs(c.verify(self.signed, KEYS, NOW, project).state, V.VALID)
+        found = self.ask(self.about.assessment_id)
+        assert found is not None
+        project = replace(project, items=found.items)
+        self.assertIs(c.verify(self.signed, KEYS, NOW, project).state, V.REVOKED)
+
+    def test_a_project_list_cannot_also_name_one_assessment(self) -> None:
+        with self.assertRaises(s.ContractError):
+            c.Revocations(ORG, PROJECT, NOW, assessment_id=self.about.assessment_id, project_wide=True)
+
     def test_an_answer_about_another_assessment_does_not_make_it_valid(self) -> None:
         self.revoke()
         self.assertIs(self.state(), V.REVOKED)
-        must(self.state("assessment-other") is not V.VALID, "an answer about another assessment counts for this one")
+        self.assertIs(self.state("assessment-other"), V.REVOCATION_UNKNOWN)
 
 
 # --- Projects --------------------------------------------------------------------------------------------

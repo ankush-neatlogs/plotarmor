@@ -427,11 +427,12 @@ class BuildEvidenceTest(unittest.TestCase):
             signed = c.sign(certificate, key, built.evidence)
             keys = c.KeyList((key.public,))
             now = START + 20
-            found = c.verify(signed, keys, now, c.Revocations(ORG, PROJECT, now))
+            revocations = c.Revocations(ORG, PROJECT, now, assessment_id=built.assessment.assessment_id)
+            found = c.verify(signed, keys, now, revocations)
             self.assertIs(found.state, s.VerificationState.VALID, found.reason)
             self.assertTrue(found.certified)
             files = c.bundle.build(signed, built.evidence, key)
-            checked = c.bundle.check(files, keys, now, c.Revocations(ORG, PROJECT, now))
+            checked = c.bundle.check(files, keys, now, revocations)
             self.assertTrue(checked.certified, checked.problems)
 
     def test_a_faulty_tool_is_not_certified_and_blocks_the_build(self) -> None:
