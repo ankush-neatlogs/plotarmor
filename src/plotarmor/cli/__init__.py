@@ -40,6 +40,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _settle(args)
         if args.command == "assess":
             return _assess(args)
+        if args.command in ("chaosbench", "stability", "receipts"):
+            return _claim(args)
         if args.command == "show":
             return _show(args.dir, args.port, sys.stdout)
     except _InputError as exc:
@@ -153,6 +155,25 @@ def _parser() -> argparse.ArgumentParser:
     assess.add_argument("--json", action="store_true", help="print the report as JSON")
     assess.add_argument("--serve", action="store_true", help="then show the report as web pages")
     assess.add_argument("--port", type=_port, default=0, help="for --serve; default: a free one")
+
+    for name, help_text in (
+        ("chaosbench", "break the built-in agent's tools and show the fault report"),
+        ("stability", "repeat the built-in task and show the stability report"),
+        ("receipts", "check the built-in agent's final claims and show the receipts report"),
+    ):
+        claim = commands.add_parser(
+            name,
+            help=help_text,
+            description=f"Run the built-in synthetic assessment and show only its {name} report. No network or real system is used.",
+            epilog="Exit codes: 0 for PASS, 1 for BLOCK, 2 when the assessment could not run.",
+        )
+        claim.add_argument("--task", choices=("refund", "email"), default="refund", help="a built-in task; default: %(default)s")
+        claim.add_argument("--guard", action="store_true", help="run the built-in agent with PlotArmor's guard switched on")
+        claim.add_argument("--repeats", type=_repeats, default=5, metavar="N", help="default: %(default)s, at least 2")
+        claim.add_argument(
+            "--dir", metavar="DIR", help="keep all records here, in a new or empty directory; default: a new temporary one"
+        )
+        claim.add_argument("--json", action="store_true", help="print the selected claim report as JSON")
 
     show = commands.add_parser("show", help="show the records of an assessment as web pages")
     show.add_argument("dir", metavar="DIR", help="the directory that `plotarmor assess` filled")
@@ -299,6 +320,28 @@ def _assess(args: argparse.Namespace) -> int:
         # With --json, stdout holds the report and nothing else.
         _show(str(done.directory), args.port, sys.stderr, f"results/{done.assessment.assessment_id}")
     return assess.exit_code(done)
+
+
+def _claim(args: argparse.Namespace) -> int:
+    from plotarmor.cli import claims
+
+    try:
+        return claims.main(
+            args.command,
+            directory=args.dir,
+            task=args.task,
+            guard=args.guard,
+            repeats=args.repeats,
+            as_json=args.json,
+            tell=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    except OSError as exc:
+        raise _InputError(f"{args.command}: {exc.filename or args.dir}: {exc.strerror or exc}") from exc
+    except (claims.ClaimCommandError, ContractError, ValueError, TypeError) as exc:
+        raise _InputError(f"{args.command}: {exc}") from exc
+    except Exception as exc:
+        detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+        raise _InputError(f"{args.command}: internal error, nothing is decided: {detail}") from exc
 
 
 _NO_PAGES = "the web pages are not built yet. Run once: cd web && npm ci && npm run build"
