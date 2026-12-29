@@ -21,10 +21,24 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from plotarmor import receipts, toolcert
 from plotarmor.agents import run_trial
+from plotarmor.agents.trial import trial_inputs
+from plotarmor.bench import sandbox_tools
 from plotarmor.bench.environment import Environment, World, Wrap, environment, packs_of
+from plotarmor.contract import Status
 from plotarmor.interfaces import AgentAdapter, AgentTool, error_code
-from plotarmor.schema import AgentResult, AgentVersion, ExitStatus, PriceTable, Scenario, Subject, sha256_of
+from plotarmor.runtime import to_run
+from plotarmor.schema import (
+    AgentResult,
+    AgentVersion,
+    Event,
+    ExitStatus,
+    PriceTable,
+    Scenario,
+    Subject,
+    sha256_of,
+)
 
 Entry = dict[str, Any]
 GRACE_MS = 5_000  # how long a trial may run past the agent's deadline before it is given up
@@ -50,6 +64,7 @@ class Done:
     unfired: tuple[str, ...] = ()
     transcript: tuple[Entry, ...] | None = None
     crashed: str | None = None  # the step at which the benchmark failed
+    plotarmor: Entry | None = None
 
 
 @dataclass
@@ -67,6 +82,38 @@ class _Parts:
     step: str = "build"
     error: str | None = None
     trace: str | None = None
+    plotarmor: Entry | None = None
+
+
+def _test_tools(scenario: Scenario) -> list[toolcert.ToolCertResult]:
+    """The same disposable test systems as assess, one per tool. No access to the trial world."""
+    tests = {
+        test.tool.definition.name: test for pack in scenario.initial_state for test in sandbox_tools.sandbox_tests(pack)
+    }
+    tested: list[toolcert.ToolCertResult] = []
+    for name in scenario.tools:
+        if name in tests:
+            result = toolcert.certify(tests[name])
+            result.verify()
+            tested.append(result)
+    return tested
+
+
+def admission(results: Sequence[toolcert.ToolCertResult], tools_sha256: str) -> Status:
+    """Require a successful sandbox test with complete evidence for every tool definition."""
+    if not results or sha256_of([result.tool.to_dict() for result in results]) != tools_sha256:
+        return Status.NOT_ASSESSED
+    if not all(result.admissible() for result in results):
+        return Status.NOT_ASSESSED
+    return Status.MET
+
+
+def receipt_evidence(scenario: Scenario, events: Sequence[Event]) -> Entry:
+    """Use the final message and the read-back on record, never the benchmark ledger."""
+    run = to_run(events, claim_types=[claim.type for claim in scenario.required_claims])
+    checked = receipts.check_message(run, events, receipts.DEFAULT_RULES)
+    return {"check": checked.check.to_dict(), "claims": [claim.to_dict() for claim in checked.receipts]}
+
 
 
 def run_one(
@@ -80,12 +127,18 @@ def run_one(
     deadline_ms: int = 30_000,
     wrap: Wrap | None = None,
     clock: Callable[[], float] = time.perf_counter,
+    without_admission: bool = False,
 ) -> Done:
     """Run `agent` once on `scenario`, in a new world, and return the ledger.
 
     `directory` must be new for every trial. `prices` turns the model turns into a cost; a model that
     it does not list has an unknown cost. `wrap` plants a layer around every tool, for tests of the
     graders.
+
+    `without_admission` lets guard and full run a tool that ToolCert did not admit. That is not what
+    the product does, and no run of the benchmark sets it: it is for tests of the graders and of the
+    Shield, and for an unpaid view of the Shield alone. ToolCert still tests the tools, and the
+    product evidence of the trial says what it found and that the trial ran all the same.
     """
     subject = Subject(subject)
     parts = _Parts()
@@ -95,6 +148,31 @@ def run_one(
         try:
             parts.world = World(scenario, wrap)
             parts.tap = Tap(agent, parts.world, scenario.max_calls)
+            task_id = f"{scenario.scenario_id}/v{scenario.version}/{version.name}/{repeat}"
+            packs = packs_of(parts.world)
+            if subject in (Subject.GUARD, Subject.FULL):
+                parts.step = "prepare"
+                available = parts.world.tools()
+                tools = {name: available[name][1] for name in scenario.tools}
+                definitions = sha256_of([tool.definition.to_dict() for tool in tools.values()])
+                try:
+                    tested = _test_tools(scenario)
+                except Exception:  # noqa: BLE001 - a test that cannot run proves nothing
+                    tested = []
+                status = admission(tested, definitions)
+                parts.plotarmor = {
+                    "run_id": None,
+                    "admission": status.value,
+                    "toolcert": [r.to_dict() for r in tested],
+                    "receipts": None,
+                }
+                if without_admission:
+                    parts.plotarmor["without_admission"] = True
+                elif status is not Status.MET:
+                    parts.trial_inputs = trial_inputs(parts.tap, version, scenario, tools, packs, task_id, deadline_ms)
+                    parts.unfired = tuple(spec.fault_id for spec in scenario.fault_plan.faults)
+                    parts.error = "The trial could not start. Check the separate product evidence."
+                    return
             parts.step = "run"
             started = clock()
             trial = run_trial(
@@ -102,8 +180,8 @@ def run_one(
                 scenario,
                 subject,
                 directory,
-                packs=packs_of(parts.world),
-                task_id=f"{scenario.scenario_id}/v{scenario.version}/{version.name}/{repeat}",
+                packs=packs,
+                task_id=task_id,
                 deadline_ms=deadline_ms,
             )
             parts.elapsed_ms = max(0, round((clock() - started) * 1000))
@@ -113,6 +191,14 @@ def run_one(
             parts.events = tuple(event.to_dict() for event in trial.events)
             parts.faults = tuple(fault.to_dict() for fault in trial.faults)
             parts.unfired = tuple(spec.fault_id for spec in trial.unfired)
+            if parts.plotarmor is not None:
+                parts.plotarmor["run_id"] = trial.run_id
+                if subject is Subject.FULL:
+                    try:
+                        parts.plotarmor["receipts"] = receipt_evidence(scenario, trial.events)
+                    except Exception:  # noqa: BLE001 - product errors must not enter the ledger or grades
+                        parts.error = "The trial record is incomplete. Check the separate product evidence."
+                        return
             if parts.world.network_attempts:
                 raise RuntimeError(f"A fake system tried to use the network: {', '.join(parts.world.network_attempts)}.")
             mine = [note["error"] for note in parts.tap.calls if note["error"] and note["error"]["type"] in OWN_ERRORS]
@@ -152,6 +238,7 @@ def run_one(
         parts.unfired,
         getattr(agent, "transcript", None),
         crashed,
+        parts.plotarmor,
     )
 
 

@@ -45,6 +45,7 @@ logger = logging.getLogger("plotarmor")
 T = TypeVar("T")
 F = TypeVar("F", bound=Callable[..., Any])
 StorePath = str | os.PathLike[str]
+DEFAULT_PROJECT = "default"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +73,7 @@ class Armor:
         events: EventStore | StorePath | None = None,
         actions: ActionStore | StorePath | None = None,
         organization: str = "local",
-        project: str = "default",
+        project: str = DEFAULT_PROJECT,
         mode: Mode | str = Mode.OBSERVE,
         plane: Plane | str = Plane.PRODUCTION,
         synthetic: bool = False,

@@ -10,6 +10,7 @@ This page lists the `plotarmor` commands and the HTTP addresses of the service. 
 - An invalid option or missing argument exits `2`.
 - Exit code `0` means that the command ran and its result is good or accepted. Exit code `1` means that a result is bad (`BLOCK`, a failed tool, a drift, or a failed proof). Exit code `2` means that the command could not decide or could not run.
 - The service uses JSON over HTTP. Send a key as `Authorization: Bearer pa_...`.
+- `plotarmor assess`, `Armor`, `plotarmor drift` and `plotarmor show` use project `default` by default. Directories and event files made with project `trials` remain readable.
 - The key sets the organization and the project of every request. The request cannot choose another project.
 - Every service error has the shape `{"error": {"code": "...", "message": "..."}}`. An invalid record adds `path` and `problem`.
 - A service response carries `X-Request-Id`. The same ID is in the service log.
@@ -74,6 +75,7 @@ Usage: `plotarmor bench run [OPTIONS]`
 | `--agents AGENTS` | Scripted habits by name, or `all`. Default: `all` |
 | `--repeats REPEATS` | Trials for each scenario, agent and subject. A gate needs 5. Default: `5` |
 | `--jobs JOBS` | Trials at a time. `1` gives the cleanest times. Default: `4` |
+| `--deadline-s DEADLINE_S` | Longest time of the agent for one trial in seconds. Default: `30` |
 | `--out DIR` | A new or empty directory for the report. Default: a new temporary directory |
 | `--continue DIR` | Continue an earlier run directory. Run only what has not ended there |
 | `--first N` | Only the first N scenarios of the suite |
@@ -96,6 +98,7 @@ Usage: `plotarmor bench run [OPTIONS]`
 | `--prices FILE` | Price table that lists the model. Required with `--model` |
 | `--max-output-tokens MAX_OUTPUT_TOKENS` | Output limit of each request. Default: `4096`, or the model maximum from the price file |
 | `--replay-models DIR` | Run again from the model recordings of an earlier run, at no cost |
+| `--rehearsal` | A scripted provider answers at `--model-url`, not a model. Every output says so |
 
 Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when the command could not run.
 
@@ -210,6 +213,8 @@ Usage: `plotarmor settle FILE [WRITE] [--happened | --did-not-happen] [--by NAME
 | `--reason TEXT` | How the person knows |
 | `--effect-id ID` | The ID of the record in the target system |
 
+When the list contains a write that still needs time, its line ends with `can be settled from YYYY-MM-DDTHH:MM:SSZ`. Wait until that time before you settle it.
+
 Exit codes: 0 when it is done, 2 when nothing was changed.
 
 ### init
@@ -323,6 +328,19 @@ Usage: `plotarmor drift DIR EVENTS [--days N] [--json]`
 | `--json` | Print the full reports as JSON |
 
 Exit codes: 0 if everything is as it was tested, 1 if something drifted, is not known, or has no usable certificate, 2 when nothing could be compared.
+
+### passport
+
+Say what one recorded run shows in plain words.
+
+Usage: `plotarmor passport FILE [RUN]`
+
+| Argument | Meaning |
+|---|---|
+| `FILE` | The event file that `Armor` gets |
+| `RUN` | The run ID. Default: the newest run |
+
+Exit codes: 0 when the passport is printed, 2 when the file or run cannot be read.
 
 ### show
 

@@ -108,7 +108,16 @@ class Ledger:
     """What was spent at list prices, with durable reservations for requests in flight."""
 
     def __init__(
-        self, path: Path, cap_usd: float, price_in: float, price_out: float, max_output: int, *, model: str
+        self,
+        path: Path,
+        cap_usd: float,
+        price_in: float,
+        price_out: float,
+        max_output: int,
+        *,
+        model: str,
+        all_limit_usd: float | None = None,
+        all_ledger_paths: Sequence[Path] = (),
     ) -> None:
         if not isinstance(model, str) or not model or model != model.strip():
             raise ValueError("give the exact model name")
@@ -121,6 +130,10 @@ class Ledger:
         self._max = max_output
         self._input_price, self._output_price = Fraction(str(self._in)), Fraction(str(self._out))
         self._budget = {"model": model, "cap": self._cap, "in": self._in, "out": self._out, "max": self._max}
+        self._all_limit = None if all_limit_usd is None else _amount(all_limit_usd, "all_limit_usd")
+        self._all_paths = tuple(item.resolve() for item in all_ledger_paths)
+        if self._all_limit is not None and self._path not in self._all_paths:
+            self._all_paths = (*self._all_paths, self._path)
         self._binding: _RunBudget | None = None
         self._lock = _lock_for(self._path)
         self._pending: dict[str, _Reservation] = {}
@@ -132,6 +145,40 @@ class Ledger:
     @property
     def output_limit(self) -> int:
         return self._max
+
+    def _all_used(self, current: Fraction) -> Fraction:
+        if self._all_limit is None:
+            return current
+        used = current
+        for path in self._all_paths:
+            if path == self._path or path.name.startswith("rehearsal-") or not path.is_file():
+                continue
+            open_reservations: dict[str, Fraction] = {}
+            with path.open(encoding="utf-8") as file:
+                for number, line in enumerate(file, 1):
+                    record = budget_object(line)
+                    kind = record.get("kind")
+                    if kind == "reserve":
+                        budget = record.get("budget")
+                        if not isinstance(budget, dict) or budget.get("model") != self._budget["model"]:
+                            continue
+                        reservation = record.get("reservation")
+                        if not isinstance(reservation, str) or not reservation:
+                            raise ValueError(f"invalid ledger reservation on line {number}")
+                        open_reservations[reservation] = Fraction(str(_amount(record.get("usd"), "ledger usd")))
+                    elif kind == "settle":
+                        reservation = record.get("reservation")
+                        if reservation in open_reservations:
+                            used += Fraction(str(_amount(record.get("usd"), "ledger usd")))
+                            del open_reservations[reservation]
+                    elif kind is not None:
+                        raise ValueError(f"invalid ledger record on line {number}")
+            used += sum(open_reservations.values(), Fraction())
+        return used
+
+    def _check_all_limit(self, current: Fraction, most: float) -> None:
+        if self._all_limit is not None and self._all_used(current) + Fraction(str(most)) > Fraction(str(self._all_limit)):
+            raise CapReached(f"the model's all-run limit of ${self._all_limit:.2f} would be exceeded")
 
     def check_model(self, model: str) -> None:
         if model != self._budget["model"]:
@@ -231,6 +278,7 @@ class Ledger:
             if spent + reserved + Fraction(str(most)) > Fraction(str(self._cap)):
                 occupied = float(spent + reserved)
                 raise CapReached(f"${occupied:.2f} spent; the next request could pass the cap of ${self._cap:.2f}")
+            self._check_all_limit(spent + reserved, most)
             reservation = secrets.token_hex(16)
             self._append(
                 file,

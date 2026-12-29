@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from plotarmor import schema
+from plotarmor.agents.trial import LEGACY_PROJECT, ORGANIZATION, PROJECT
 from plotarmor.certificate import StoredEvidence
 from plotarmor.contract import RunResult, canonical_json, loads
 from plotarmor.interfaces import Conflict, Page, check_scope
@@ -172,6 +173,35 @@ class DirectoryRecords:
     def _path(self, kind: Any, id: str) -> Path:
         # An id can be any text, so it never becomes a file name itself.
         return self.directory / "records" / kind.__name__ / f"{hashlib.sha256(id.encode()).hexdigest()[:40]}.json"
+
+
+def scopes(directory: str | os.PathLike[str]) -> set[tuple[str, str]]:
+    """Find project scopes in stored record files without trusting their file names."""
+    found: set[tuple[str, str]] = set()
+    root = Path(directory) / "records"
+    if not root.is_dir():
+        return found
+    for path in root.glob("*/*.json"):
+        try:
+            data = loads(path.read_bytes())
+        except (OSError, ContractError):
+            continue
+        owner = data.get("assessment", data) if isinstance(data, dict) else None
+        if isinstance(owner, dict):
+            org_id, project_id = owner.get("org_id"), owner.get("project_id")
+            if isinstance(org_id, str) and isinstance(project_id, str):
+                found.add((org_id, project_id))
+    return found
+
+
+def scope_for(directory: str | os.PathLike[str]) -> tuple[str, str]:
+    """Use the current scope, or the old local/trials scope for records made before CLI-016."""
+    found = scopes(directory)
+    current = (ORGANIZATION, PROJECT)
+    legacy = (ORGANIZATION, LEGACY_PROJECT)
+    if current in found or legacy not in found:
+        return current
+    return legacy
 
 
 class DirectoryEvents:

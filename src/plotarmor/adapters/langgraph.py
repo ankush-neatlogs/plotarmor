@@ -68,6 +68,7 @@ def _wrap_tool(armor: Armor, tool: Any, settings: dict[str, Any], ensure_config:
             f"{tool.name!r} is a {type(tool).__name__} without a Python function. "
             "Wrap the function before the framework makes the tool"
         )
+    settings = {"name": tool.name, **settings}
     updates: dict[str, Any] = {}
     if func is not None:
         updates["func"] = _with_call_id(armor.tool(func, **settings), False, ensure_config)
