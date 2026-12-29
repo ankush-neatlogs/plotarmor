@@ -94,11 +94,12 @@ function StoryColumns({ story, number }: { story: DemoStory; number: number }) {
     <section className="demo-story" id={story.story_id} aria-labelledby={`${story.story_id}-title`}>
       <StoryHeading story={story} number={number} />
       {!afterCode && <p className="demo-story-context"><Text>{story.context}</Text></p>}
-      {afterCode && <p className="demo-retry-count">The same lost answer, 10 runs each:</p>}
+      {afterCode && <p className="demo-story-context">A developer adds a retry, so that the agent no longer gives up when an answer gets lost.</p>}
       {story.diff.length > 0 && (
         <pre className="demo-diff" aria-label="Two changed lines of code"><code>{story.diff.join("\n")}</code></pre>
       )}
       {afterCode && <p className="demo-story-context"><Text>{story.context}</Text></p>}
+      {afterCode && <p className="demo-retry-count">The same lost answer, 10 runs each:</p>}
       <div className="demo-columns">
         {story.columns.map((column) => <Column key={column.label} column={column} />)}
       </div>

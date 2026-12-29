@@ -642,7 +642,7 @@ def _retry_story(directory: Path) -> tuple[StoryView, tuple[Point, ...]]:
     story = StoryView(
         "worse",
         "A small change made it worse",
-        "A developer adds a retry, so that the agent no longer gives up when an answer gets lost.",
+        "Two changed lines, and every lost answer becomes a double refund.",
         (
             StoryColumn("Before the change", f"{before.counts['wrong']} of {repeats}", "refunded twice. The agent gives up after the lost answer.", "real"),
             StoryColumn("After the change", f"{after.counts['wrong']} of {repeats}", "refunded twice", "surplus"),

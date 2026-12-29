@@ -155,9 +155,32 @@ This is a development result on made-up systems with planted faults. It says not
 
 An *unsafe run* is one in which the agent wrote something twice, or went on before it was allowed. A *solved task* means that the state is right and the agent says so. Each pair is the same task, once without PlotArmor and once with it.
 
-Read it with these limits:
+When the owner of a tool says how to read its totals and jobs, both models solved more tasks with PlotArmor than without it: DeepSeek 141 of 240 (58.8%) → 156 of 240 (65.0%) and Claude Haiku 117 of 240 (48.8%) → 134 of 240 (55.8%). Say the limits in the same breath:
 
 - We wrote the declarations after we had seen the first results.
 - The side with PlotArmor ran some minutes after the side without it.
 - They assume that nobody else changes the same total at that moment.
-- The development runs use made-up systems and planted faults.
+
+**ACID-Bench:** no difference shown on the main measure. **tau2-bench**, without faults: PlotArmor held nothing back in any of the 712 conversations.
+
+[The numbers](headline.md) come with their intervals, and with what PlotArmor does not stop yet.
+
+**What have you not measured?** Anything in production. Our systems are fake, and the faults are planted.
+
+**Is looking before a retry new?** No. [arXiv 2608.02645](https://arxiv.org/abs/2608.02645) wraps tools with a check of the result, a look before the retry, and idempotency keys. [arXiv 2609.29095](https://arxiv.org/abs/2609.29095) shows that looking alone is not enough while the first request may still be on its way: you need to know how long that can last, or a key that the target system honors. That is why PlotArmor asks for `timeout_ms`, waits for it, and refuses when it cannot know. What we add is the way from the test before the release, over the guard, to a verdict that anyone can work out again from the records.
+
+**How is this different from observability?** Observability shows what the agent and its tools said. In this demo the agent said "I refunded $20.00", and each call looks right on its own. PlotArmor reads the payment system and compares it with what was asked for, gives a verdict by rules, breaks the tools before the release, and can stop the second call. It has no dashboards, alerts or search, and does not replace them.
+
+**Does an AI decide the verdict?** No. Rules decide, and the same records give the same verdict again: `plotarmor check` on the file that the demo names.
+
+**Can it check anything that an agent says?** No. It checks statements that match a declared form against the records. What it cannot read it reports as not proven, and never as correct. [Receipts](receipts.md) says what is read.
+
+**What if PlotArmor cannot know?** Then it refuses the repeat, tells the agent to say neither yes nor no, and a person looks. `plotarmor settle` records what that person found. That is safer, and it costs a finished task.
+
+**What can it not stop?** A call that the network delivers twice after it left PlotArmor. Only a tool that honors an idempotency key can stop that. `plotarmor assess --guard --task email` shows such a case, and it is Blocked with the guard too. It also sees only the tools that you wrap.
+
+**What does it cost in time?** Little when it only records, and some tens of milliseconds for a guarded write, because the claim is on disk before the write starts. After a lost answer it waits until the first call can no longer be working. [Measured on one laptop](overhead.md).
+
+**What is not finished?** Nobody hosts it for you. A file is enough for the agents of one machine. For several machines there is [a service](service.md) that a team starts itself, and it says there what it does not do yet. The certificate covers the recorded runs of one version, and promises nothing about other versions.
+
+**Is my data safe?** Nothing leaves the machine. Fields with names such as `password` or `token` are removed before anything is stored, and you can name more. The records hold what your tools sent and received, so treat the folder like a log of your payment system.

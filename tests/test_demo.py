@@ -86,7 +86,7 @@ class CommandTest(DemoCase):
         self.assertIn("2 refunds, $40.00", text)
         self.assertIn("2. The agent says it refunded $34. No refund was made.", text)
         self.assertIn("The system holds    No refund", text)
-        self.assertIn("3. A developer adds a retry, so that the agent no longer gives up when an answer gets lost.", text)
+        self.assertIn("3. Two changed lines, and every lost answer becomes a double refund.", text)
         self.assertIn("Before change", text)
         self.assertIn("The proof holds. 17 checks, computed again from the stored records, all hold.", text)
         self.assertNotIn("FAIL", text)
@@ -111,7 +111,7 @@ class CommandTest(DemoCase):
         self.assertEqual([story["sentence"] for story in document["stories"]], [
             "The customer asked for one refund and got two.",
             "The agent says it refunded $34. No refund was made.",
-            "A developer adds a retry, so that the agent no longer gives up when an answer gets lost.",
+            "Two changed lines, and every lost answer becomes a double refund.",
         ])
         self.assertTrue(document["proof"]["holds"])
         self.assertTrue(all(point["ok"] for point in document["proof"]["points"]))
