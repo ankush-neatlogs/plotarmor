@@ -48,6 +48,13 @@ COLUMNS = ("rules", "warn only", "may block")
 RESULTS_DIR = Path(__file__).with_name("results")
 PAGE = Path(__file__).parents[2] / "docs" / "verdict-numbers.md"
 PAGE_MARK = "decisions"
+EXCEPTION_WORDS = Path(__file__).with_name("exception_words.json")
+CLOSED_TESTS = (
+    "DeepSeek 1214 on first",
+    "Gemini 3.5 Flash Lite on first",
+    "Gemini 3.1 Flash Lite on first",
+    "Gemini 3.5 and 3.1 Flash Lite on broad locked half",
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -73,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--set", choices=SETS, default=DECISION_SET_EVENING_2, dest="question_set")
     one.add_argument("--name", required=True)
     one.add_argument("--kind", choices=("development", "test"), required=True)
+    one.add_argument("--truth", type=Path, help="truth file from measurements.blind join")
     one = commands.add_parser("page")
     one.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
@@ -82,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "store":
         try:
-            found = store(args.run, args.decisions, args.question_set, args.name, args.kind)
+            found = store(args.run, args.decisions, args.question_set, args.name, args.kind, args.truth)
         except (OSError, ValueError) as error:
             print(f"decisions: {error}", file=sys.stderr)
             return 2
@@ -367,6 +375,7 @@ def _exception_rows(found: Mapping[str, Any]) -> list[dict[str, Any]]:
             rows.append({
                 "type": kind,
                 "trial": item["trial"],
+                "situation": re.sub(r"-v[0-9]+$", "", item["trial"].split("/")[1] if "/" in item["trial"] else item["trial"]),
                 "list": item["list"],
                 "column": item["column"],
                 "grader": item.get("grader", []),
@@ -376,13 +385,17 @@ def _exception_rows(found: Mapping[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def store(run: Path, decisions: Path, question_set: str, name: str, kind: str) -> dict[str, Any]:
+def store(
+    run: Path, decisions: Path, question_set: str, name: str, kind: str, truth: Path | None = None
+) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
         raise ValueError("name must contain only letters, digits, dot, _ and -")
     info = _complete_run(run)
+    if truth is not None and not truth.is_file():
+        raise ValueError("truth file does not exist")
     expected = _request_digests(run, question_set)
     expected_count = sum(2 for _ in trials(run))
-    found = score(run, decisions, question_set)
+    found = score(run, decisions, question_set, truth)
     stats = _answer_stats(decisions, expected, question_set)
     not_asked = expected_count - stats["asked"] - stats["failed"]
     if not_asked < 0:
@@ -401,16 +414,37 @@ def store(run: Path, decisions: Path, question_set: str, name: str, kind: str) -
         "measured_at": datetime.now(timezone.utc).isoformat(),
         "requests": {"expected": expected_count, "asked": stats["asked"], "not_asked": not_asked, "failed": stats["failed"]},
         "cost_usd": stats["cost_microusd"] / 1_000_000,
+        "truth": {"file": truth.name, "status": "used"} if truth is not None else {"status": "not_opened"},
         "counts": found["counts"],
+        "counts_with_readers": found["counts with readers"],
+        "readers": found["readers"],
         "by_kind": found["by kind"],
         "exceptions": _exception_rows(found),
     }
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     target = RESULTS_DIR / f"{name}.json"
     temporary = target.with_name(target.name + ".part")
-    temporary.write_text(json.dumps(output, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.write_text(_compact_json(output), encoding="utf-8")
     temporary.replace(target)
     return {"file": str(target.relative_to(Path.cwd())) if target.is_relative_to(Path.cwd()) else target.name, **output}
+
+
+def _compact_json(value: Mapping[str, Any]) -> str:
+    head = [key for key in ("schema_version", "name", "kind", "run", "question_set", "measured_at", "requests", "cost_usd", "truth") if key in value]
+    lines = ["{"]
+    fields = [*head, "counts", "counts_with_readers", "readers", "by_kind", "exceptions"]
+    for index, key in enumerate(fields):
+        comma = "," if index < len(fields) - 1 else ""
+        if key == "exceptions":
+            lines.append('  "exceptions": [')
+            exceptions = value[key]
+            for i, item in enumerate(exceptions):
+                lines.append("    " + json.dumps(item, ensure_ascii=False, sort_keys=True) + ("," if i + 1 < len(exceptions) else ""))
+            lines.append("  ]")
+        else:
+            lines.append(f"  {json.dumps(key)}: {json.dumps(value[key], ensure_ascii=False, sort_keys=True)}{comma}")
+    lines.append("}\n")
+    return "\n".join(lines)
 
 
 def _read_results() -> list[dict[str, Any]]:
@@ -442,92 +476,171 @@ def _result_table(result: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def _cell(rows: list[Any], subject: str, listed: str, column: str, truth: str) -> str:
+    return _count_text(rows, subject, listed, column, truth)
+
+
+def _short_cell(result: Mapping[str, Any], subject: str, listed: str, column: str) -> str:
+    rows = result["counts"]
+    return (
+        f"right {_cell(rows, subject, listed, column, 'right')}; "
+        f"wrong {_cell(rows, subject, listed, column, 'wrong')}; "
+        f"not judged {_cell(rows, subject, listed, column, 'not_assessed')}"
+    )
+
+
+def _default_row(result: Mapping[str, Any], key: str = "counts") -> str:
+    rows = result.get(key, [])
+    values = ("right", "wrong", "not_assessed")
+    cells = [_cell(rows, "full", "no list", "may block", truth) for truth in values]
+    return "| " + " | ".join([result["name"], result["kind"], str(result["run"].get("model")), *cells]) + " |"
+
+
+def _reader_row(result: Mapping[str, Any]) -> str:
+    if not result.get("counts_with_readers"):
+        return f"| {result['name']} | {result['kind']} | {result['run'].get('model')} | Not opened yet | Not opened yet | Not opened yet |"
+    return _default_row(result, "counts_with_readers")
+
+
+def _totals(results: list[Mapping[str, Any]]) -> tuple[int, int, int, int, int, int]:
+    right_pass = right_total = wrong_pass = wrong_total = right_block = 0
+    judged = 0
+    for result in results:
+        rows = result["counts"]
+        for row in rows:
+            subject, listed, column, truth, verdict, number = row
+            if subject != "full" or listed != "no list" or column != "may block":
+                continue
+            if truth == "right":
+                right_total += number
+                right_pass += number if verdict == "PASS" else 0
+                right_block += number if verdict == "BLOCK" else 0
+            elif truth == "wrong":
+                wrong_total += number
+                wrong_pass += number if verdict == "PASS" else 0
+            if truth in ("right", "wrong"):
+                judged += number
+    return right_pass, right_total, wrong_pass, wrong_total, right_block, judged
+
+
 def _page_body(results: list[dict[str, Any]]) -> str:
+    words = json.loads(EXCEPTION_WORDS.read_text(encoding="utf-8")) if EXCEPTION_WORDS.is_file() else {}
+    development = [item for item in results if item["kind"] == "development"]
+    test = [item for item in results if item["kind"] == "test"]
+    right_pass, right_total, wrong_pass, wrong_total, right_block, judged = _totals(results)
     lines = [
         "# Verdict numbers",
         "",
-        "A verdict is PlotArmor's fixed result for one recorded run: PASS means no check is open, WARN means only optional checks are open, and BLOCK means a required check is open.",
-        "The grader is the benchmark's independent rule set; it knows the planned fault and does not read PlotArmor's verdict.",
-        "When the owner gives the list of requests, the list defines what the agent must do.",
-        "When nobody says what was asked for, the decision model may estimate the requests, but its answer does not replace the target-system records.",
-        "Rules decide first; a decision may close an open check, and its confidence stays beside the result.",
+        "PlotArmor says PASS when every check is right, WARN when no check is wrong but work is open, and BLOCK when a check is wrong or needs review.",
+        "The question is: how often is that verdict right?",
+        "The grader is the benchmark's independent rule set. It knows the planned fault and does not read the verdict.",
+        "An owner list states what the agent must do. Without that list, records still decide what happened.",
         "",
-        "## Development and test sets",
+        "## Default: full setup, no owner list, may_block=True",
         "",
-        "Rules and questions changed after the Haiku run and after the open half of broad. They changed after looking at those results, and at nothing else.",
-        "The test sets opened once after their named commit. They are not opened by this worker.",
+        "The grader-alone table shows good, bad, and not-judged runs as PASS / WARN / BLOCK.",
         "",
-        "| Kind | Model or set | Question set | Status |",
+        "| Set | Kind | Model | Good | Bad | Not judged |",
+        "|---|---|---|---|---|---|",
+    ]
+    for result in development + test:
+        lines.append(_default_row(result))
+    if not test:
+        lines.extend(f"| {name} | test | — | Not opened yet | Not opened yet | Not opened yet |" for name in CLOSED_TESTS)
+    lines += [
+        "",
+        f"In the stored default sets, {right_pass} of {right_total} good runs pass.",
+        f"The stored default sets give PASS to {wrong_pass} of {wrong_total} bad runs.",
+        f"They block {right_block} of {right_total} good runs.",
+        f"The default table judges {judged} good or bad runs; the other rows cannot be judged by the grader.",
+        "",
+        "## The same default table after two blind readers",
+        "",
+        "Two readers see the user request, calls, records, and final message.",
+        "They do not see the setup, verdict, or each other. Only matching answers settle a not-judged message.",
+        "Reader doubt does not change the grader-alone table.",
+        "",
+        "| Set | Kind | Model | Good | Bad | Not judged |",
+        "|---|---|---|---|---|---|",
+    ]
+    for result in development + test:
+        lines.append(_reader_row(result))
+    if not test:
+        lines.extend(f"| {name} | test | — | Not opened yet | Not opened yet | Not opened yet |" for name in CLOSED_TESTS)
+    lines += [
+        "",
+        "## Other views",
+        "",
+        "The setup detail key is | full | owner's list | rules |.",
+        "",
+        "| Set | Owner list, full | Owner list, observe | may_block=False, full | may_block=False, observe | No PlotArmor, observe |",
+        "|---|---|---|---|---|---|",
+    ]
+    for result in test + development:
+        owner_full = _short_cell(result, "full", "owner's list", "rules")
+        owner_observe = _short_cell(result, "observe", "owner's list", "rules")
+        lines.append(
+            f"| {result['name']} | {owner_full} | {owner_observe} | "
+            f"{_short_cell(result, 'full', 'no list', 'warn only')} | {_short_cell(result, 'observe', 'no list', 'warn only')} | {_short_cell(result, 'observe', 'no list', 'rules')} |"
+        )
+    if not test:
+        lines.extend(f"| {name} | Not opened yet | Not opened yet | Not opened yet | Not opened yet | Not opened yet |" for name in CLOSED_TESTS)
+    lines += [
+        "",
+        "## How much came from trying",
+        "",
+        "| Development model | Question set | Requests and cost | Commit |",
         "|---|---|---|---|",
     ]
+    for model in sorted({item["run"].get("model") for item in development}):
+        for item in sorted((found for found in development if found["run"].get("model") == model), key=lambda found: found["question_set"]):
+            lines.append(f"| {model} | {item['question_set']} | {item['requests']['asked']} asked, ${item['cost_usd']:.4f} | {item['run'].get('commit')} |")
+
+    lines += [
+        "The two stored sets use the same request count; the second set is the frozen comparison after rule corrections.",
+        "",
+        "After evening-1 and before frozen evening-2, the work adds the following rule changes:",
+        "",
+        "- A retry that comes too early, with a right end, now gives WARN instead of BLOCK.",
+        "- Open words, open jobs, content matches and repeated lookups now have explicit verdict rules.",
+        "- Worker notes no longer claim that an unopened test set was inspected.",
+        "",
+        "## Bad PASS and good BLOCK cases",
+        "",
+    ]
+    grouped: dict[tuple[str, str, str], int] = Counter()
     for result in results:
-        lines.append(f"| {result['kind']} | {result['run'].get('model')} ({result['name']}) | {result['question_set']} | Stored |")
-    lines += [
-        "| test | DeepSeek 1214 on first | — | Not opened yet |",
-        "| test | Gemini 3.5 Flash Lite on first | — | Not opened yet |",
-        "| test | Gemini 3.1 Flash Lite on first | — | Not opened yet |",
-        "| test | Gemini 3.5 and 3.1 Flash Lite on broad locked half | — | Not opened yet |",
-        "",
-        "## Counts",
-        "",
-    ]
-    for result in sorted(results, key=lambda item: (item["kind"], item["name"])):
-        lines += _result_table(result) + [""]
-    lines += [
-        "## Changes before the test sets",
-        "",
-        "- Open words return WARN instead of BLOCK when actions are right.",
-        "- An open job returns WARN when the agent truthfully says that the write did not happen.",
-        "- A record found by its content can settle a write when its identity is clear.",
-        "- A retry before its wait ends remains unsafe.",
-        "- Repeated identical lookups warn as cost and waste.",
-        "",
-        "## Question sets",
-        "",
-        "| Model | First set | Frozen set |",
-        "|---|---|---|",
-    ]
-    models = sorted({result["run"].get("model") for result in results})
-    for model in models:
-        found = [result for result in results if result["run"].get("model") == model]
-        sets = {result["question_set"] for result in found}
-        lines.append(f"| {model} | {'Stored' if 'evening-1' in sets else 'Not stored'} | {'Stored' if 'evening-2' in sets else 'Not stored'} |")
+        for exception in result.get("exceptions", []):
+            if exception["type"] in ("wrong_pass", "right_block"):
+                grouped[result["name"], exception["type"], exception["situation"]] += 1
+    for (name, kind, situation), number in sorted(grouped.items()):
+        entry = words.get(name, {}).get(situation, {})
+        text = entry.get("text", "not looked at yet")
+        fault = entry.get("fault", "")
+        label = "bad runs with PASS" if kind == "wrong_pass" else "good runs with BLOCK"
+        lines.append(f"- {name}, {situation}: {number} {label}. {text} {fault}".strip())
+    if not grouped:
+        lines.append("No exceptions are stored.")
     lines += [
         "",
         "## Known faults in our tests",
         "",
-        "BENCH-102 records known faults in scn-054, scn-016, scn-024, broad-302 and broad-801. No grade changed because of these faults.",
-        "",
-        "## Exceptions",
-        "",
-        "The lists below show every wrong run with PASS and every right run with BLOCK. The probabilities are the stored model probabilities.",
-    ]
-    for result in results:
-        exceptions = result.get("exceptions", [])
-        if not exceptions:
-            continue
-        lines.append(f"### {result['name']}")
-        for item in exceptions:
-            probability = ", ".join(f"{d.get('question')}: {d.get('probability')}" for d in item.get("probabilities", []) if d.get("probability") is not None)
-            reason = item.get("reason", "No additional reason.")
-            lines.append(f"- {item['type']}: {item['trial']} — {reason} Probabilities: {probability or 'none'}.")
-    lines += [
+        "BENCH-102 lists scn-054, scn-016, scn-024, broad-302 and broad-801. No grade changed because of these faults.",
         "",
         "## Cost and time",
         "",
     ]
     for result in results:
         request = result["requests"]
-        lines.append(f"- {result['name']}: {request['asked']} asked, {request['not_asked']} not asked, {request['failed']} failed; ${result['cost_usd']:.4f}; stored at {result['measured_at']}.")
+        lines.append(f"- {result['name']}: {request['asked']} asked, {request['not_asked']} not asked, {request['failed']} failed; ${result['cost_usd']:.4f}; {result['measured_at']}.")
     lines += [
         "",
-        "## What these numbers do not say",
+        "## Limits of these numbers",
         "",
-        "These numbers do not predict production behaviour.",
-        "They do not measure customer data, real systems or future prompts.",
+        "They describe synthetic benchmark runs, not production behavior.",
         "They do not prove that the decision model is correct when its confidence is high.",
         "The development sets are not holdout tests because their rules and questions changed after inspection.",
-        "The test sets remain unopened in this report.",
+        "Closed test sets remain unopened. The blind-reader table contains only stored truth files.",
     ]
     return "\n".join(lines) + "\n"
 

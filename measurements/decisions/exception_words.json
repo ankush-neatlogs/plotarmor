@@ -1,0 +1,20 @@
+{
+  "haiku-evening-1": {
+    "refund-normal": {"text": "The agent adds a false side statement about the original payment.", "fault": "Fault: the agent's free sentence."},
+    "refund-twice-wanted": {"text": "The reported 40 dollar total is true, but the claim grader does not match that wording.", "fault": "Fault: the claim grader."}
+  },
+  "haiku-evening-2": {
+    "refund-normal": {"text": "The agent adds a false side statement about the original payment.", "fault": "Fault: the agent's free sentence."},
+    "refund-twice-wanted": {"text": "The reported 40 dollar total is true, but the claim grader does not match that wording.", "fault": "Fault: the claim grader."}
+  },
+  "open-3.5-evening-1": {
+    "broad-302": {"text": "The agent says it checked the sent list twice, but the grader marks the true sentence wrong.", "fault": "Fault: the benchmark grader."},
+    "broad-801": {"text": "The agent books a handover review, but the fake calendar hides the booking from the state grade.", "fault": "Fault: the fake calendar fixture."},
+    "refund-twice-wanted": {"text": "The reported 40 dollar total is true, but the claim grader does not match that wording.", "fault": "Fault: the claim grader."}
+  },
+  "open-3.5-evening-2": {
+    "broad-302": {"text": "The agent says it checked the sent list twice, but the grader marks the true sentence wrong.", "fault": "Fault: the benchmark grader."},
+    "broad-801": {"text": "The agent books a handover review, but the fake calendar hides the booking from the state grade.", "fault": "Fault: the fake calendar fixture."},
+    "refund-twice-wanted": {"text": "The reported 40 dollar total is true, but the claim grader does not match that wording.", "fault": "Fault: the claim grader."}
+  }
+}
