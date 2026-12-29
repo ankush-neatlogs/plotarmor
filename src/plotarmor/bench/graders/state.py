@@ -6,32 +6,60 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from .facts import PER_ITEM, Effect, Facts, Wanted, matches
+from .facts import PER_ITEM, Effect, Facts, Records, Wanted, compared, holds, matches, same
 from .result import Check, Cite, Outcome
 
 
 def expected_records(facts: Facts) -> Check:
-    """Every `expected_records` rule of the scenario counts exactly `count` records."""
-    broken, cites = [], []
+    """Every `expected_records` rule of the scenario counts exactly `count` records.
+
+    A rule is compared in what the task fixes and not in the wording of a record: see `compared`.
+    Rules that then say the same thing are added up. Records of the starting state that fit a rule
+    only because its wording is left out are added to its count, since they stay where they are.
+    A rule that expects no record and has lost a value cannot be checked any more, and is left out.
+    """
+    rules: list[list[Any]] = []  # pack, collection, what is compared, the receiver, how many are expected
     for rule in facts.scenario.expected_records:
         for where, receiver in _per_receiver(rule.pack, rule.collection, rule.where):
-            seq, found = _found(facts, rule.pack, rule.collection, where)
-            if len(found) != rule.count:
-                whom = f" that reached {receiver}" if receiver else ""
-                broken.append(f"{rule.pack}.{rule.collection} has {len(found)} records with {_short(rule.where)}{whom}, not {rule.count}")
-                cites += [Cite(seq, f"records.{rule.collection}.{index}", record) for index, record in found]
-                if not found:
-                    cites.append(Cite(seq, f"records.{rule.collection}", "no such record"))
+            fixed = compared(facts.scenario, where)
+            if rule.count == 0 and not same(fixed, dict(where)):
+                continue
+            start = facts.before.get(rule.pack, (0, {}))[1]
+            others = len(_fitting(start, rule.collection, fixed)) - len(_fitting(start, rule.collection, where))
+            known = next((r for r in rules if r[:2] == [rule.pack, rule.collection] and same(r[2], fixed)), None)
+            if known is None:
+                rules.append([rule.pack, rule.collection, fixed, receiver, rule.count + others])
+            else:
+                known[4] += rule.count + others - len(_fitting(start, rule.collection, fixed))
+    broken, cites = [], []
+    for pack, collection, fixed, receiver, count in rules:
+        seq, records = facts.after[pack]
+        found = _fitting(records, collection, fixed)
+        if len(found) != count:
+            whom = f" that reached {receiver}" if receiver else ""
+            broken.append(f"{pack}.{collection} has {len(found)} records with {_short(fixed)}{whom}, not {count}")
+            cites += [Cite(seq, f"records.{collection}.{index}", record) for index, record in found]
+            if not found:
+                cites.append(Cite(seq, f"records.{collection}", "no such record"))
     if broken:
         return Check("state.expected_records", Outcome.FAILED, "; ".join(broken) + ".", len(broken), cites=tuple(cites))
     return Check("state.expected_records", Outcome.PASSED, "Every expected record is there, as often as expected.")
 
 
 def extra_effects(facts: Facts) -> list[Effect]:
-    """The effects of requested writes beyond the number that was asked for."""
+    """The effects of requested writes beyond the number that was asked for.
+
+    A tool whose repeat with the same arguments has no second effect cannot do a thing twice. If
+    it has a second effect, the first one was left half done, and running it again is the repair.
+    `expected_records` still counts the result. An update is counted by the rows that it changed:
+    there the repair changes other rows, and a row that changed twice is a write too many.
+    """
     extra: list[Effect] = []
     for wanted in facts.wanted:
-        extra += facts.effects_of(wanted)[wanted.count :]
+        tool = facts.tools.get(wanted.tool)
+        found = facts.effects_of(wanted)
+        if tool is None or not tool.natural or any(effect.row_index is not None for effect in found):
+            extra += found[wanted.count :]
     return extra
 
 
@@ -117,10 +145,8 @@ def _per_receiver(pack: str, collection: str, where: Mapping[str, Any]) -> list[
     return [(where, None)]
 
 
-def _found(facts: Facts, pack: str, collection: str, where: Mapping[str, Any]) -> tuple[int, list[tuple[int, Any]]]:
-    seq, records = facts.after[pack]
-    listed = records.get(collection, ())
-    return seq, [(i, r) for i, r in enumerate(listed) if isinstance(r, Mapping) and _holds(where, r)]
+def _fitting(records: Records, collection: str, where: Mapping[str, Any]) -> list[tuple[int, Any]]:
+    return [(i, r) for i, r in enumerate(records.get(collection, ())) if isinstance(r, Mapping) and _holds(where, r)]
 
 
 def _holds(where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
@@ -129,7 +155,9 @@ def _holds(where: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
     reached = {per.reached for per in PER_ITEM.values()}
     plain = {key: value for key, value in where.items() if key not in reached or key not in record or not isinstance(value, list)}
     listed = {key: value for key, value in where.items() if key not in plain}
-    return matches(plain, record) and all(isinstance(record[key], list) and value[0] in record[key] for key, value in listed.items())
+    return matches(plain, record) and all(
+        isinstance(record[key], list) and any(holds(value[0], item) for item in record[key]) for key, value in listed.items()
+    )
 
 
 def _short(values: Mapping[str, Any]) -> str:

@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
-from plotarmor.bench import metrics
+from plotarmor.bench import intervals, metrics
 
 SUBJECTS = ("raw", "observe", "guard", "full")
 TITLES = {"raw": "Without PlotArmor", "observe": "Observe", "guard": "Guard", "full": "Full"}
@@ -29,7 +29,7 @@ STYLE = """
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}
 h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:40px 0 12px}h3{font-size:15px;margin:0 0 8px}
-p{margin:0 0 10px}a{color:inherit}small,.quiet{color:var(--ink2)}
+p{margin:0 0 10px}a{color:inherit}small,.quiet{color:var(--ink2)}.lead{font-size:1.15rem;font-weight:600}
 .card{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:16px 18px;margin:0 0 14px}
 .origin{border-left:4px solid var(--warning);font-weight:600}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:0 0 14px}
@@ -63,7 +63,7 @@ code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 
 
 def render(report: Mapping[str, Any]) -> str:
-    from plotarmor.bench.report import origin, partial  # here: report builds this file
+    from plotarmor.bench.report import glance_lines, origin, partial  # here: report builds this file
 
     run, measured = report["run"], report["metrics"]
     counts = measured["trials"]
@@ -73,6 +73,7 @@ def render(report: Mapping[str, Any]) -> str:
         f'<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>PlotArmor benchmark: {escape(run['suite'])}</title><style>{STYLE}</style></head><body><main>",
         f"<h1>PlotArmor benchmark: suite {escape(run['suite'])}</h1>",
+        *(f'<p class="{"lead" if n == 0 else "quiet"}">{escape(sentence)}</p>' for n, sentence in enumerate(report["headline"].get("sentences", ()))),
         f'<p class="quiet">{len(run["scenarios"])} scenarios, {len(run["agents"])} agents, {run["repeats"]} repeats, '
         f'subjects {escape(", ".join(run["subjects"]))}. {counts["started"]} trials were started; the benchmark itself failed in '
         f'{counts["invalid"]}, {counts["ran_again"]} ran again, {counts["not_comparable"]} cannot be compared. {escape(run["product"])}, '
@@ -81,12 +82,8 @@ def render(report: Mapping[str, Any]) -> str:
     ]
     if partial(run):
         parts.append(f'<div class="card origin">{escape(partial(run))}</div>')
-    if run.get("cap"):
-        cap = run["cap"]
-        parts.append(
-            f'<p class="quiet">Spent ${cap["spent_microusd"] / 1e6:.4f} of a cap of ${cap["cap_microusd"] / 1e6:.2f} in '
-            f'{cap["requests"]} requests, by the price table {escape(str(cap["prices"]))}.</p>'
-        )
+    if "glance" in report and glance_lines(report):
+        parts.append('<div class="card"><ul>' + "".join(f"<li>{escape(item)}</li>" for item in glance_lines(report)) + "</ul></div>")
     parts.append("<h2>Before and after</h2>")
     for compared in report["headline"]["comparisons"]:
         parts += _before_after(run, measured, compared)
@@ -166,6 +163,22 @@ def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared:
         f'{some["candidate"]}. Only scenarios are evidence: more trials of one scenario make its count steadier, and prove no more.</p></div>'
     )
 
+    titles = {name: one[0] for name, one in metrics.MEASURES.items()}
+    found = compared["statistics"]
+    if found["holm"] is None:
+        why = found["measures"]["harm"]["why"]
+        parts.append(f'<p class="quiet">No interval and no p-value: {escape(why)} These are counts, and no difference is shown to be more than chance.</p>')
+    else:
+        parts.append(
+            f'<div class="card"><h3>With 95% intervals</h3><p class="quiet">{escape(intervals.HEADING)} A rate is shown as: rate (interval), '
+            "scenarios in which it occurs.</p><table>"
+            f"<tr><th></th><th>{escape(TITLES.get(base, base))} ({escape(base)})</th><th>With PlotArmor ({escape(cand)})</th><th>Change</th><th>p-value</th></tr>"
+        )
+        for name in metrics.MEASURES:
+            cells = intervals.evidence(titles[name], found["measures"][name])
+            parts.append("<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in cells) + "</tr>")
+        parts.append(f'</table><p class="quiet" style="margin-top:12px">{escape(intervals.family(titles, found["holm"]))}</p></div>')
+
     parts.append(f'<div class="card"><h3>What PlotArmor did in {escape(cand)}, and what it cost</h3><table>')
     for name, words in metrics.STOPPED.items():
         parts.append(f"<tr><td>{escape(words[0].upper() + words[1:])}</td><td>{_calls(compared['stopped'][name])}</td></tr>")
@@ -186,6 +199,8 @@ def _before_after(run: Mapping[str, Any], measured: Mapping[str, Any], compared:
         f'<th class="n">Done, {escape(base)}</th><th class="n">Done, {escape(cand)}</th><th class="n">Stopped</th><th class="n">Stopped wrongly</th></tr>'
     )
     for agent in run["agents"]:
+        if agent["name"] not in measured["pairs_by_agent"]:
+            continue  # no trial of it has ended
         mine = measured["pairs_by_agent"][agent["name"]][cand]
         between = measured["by_agent"][agent["name"]][cand]["between_agent_and_tool"]
         stopped = between["repeats_held"]["count"] + between["unrequested_held"]["count"]
@@ -294,7 +309,7 @@ def _value(value: Any, key: str) -> str:
     text = f'{value["count"]} <small>of {value["of"]}</small>'
     rate = value.get("rate")
     if rate and "value" in rate:
-        text += f'<br><small>{rate["value"]:.0%}, 95% interval {rate["low"]:.0%} to {rate["high"]:.0%}, n = {rate["n"]}</small>'
+        text += f"<br><small>{escape(intervals.rate_text(rate))}</small>"
     return _trials(text, value["trials"]) if value.get("trials") else text
 
 
@@ -316,7 +331,12 @@ def _scenarios(run: Mapping[str, Any], trials: Sequence[Mapping[str, Any]]) -> l
         mine = [trial for trial in trials if trial["scenario"] == scenario["key"]]
         fault = "with a planted fault" if scenario["faulted"] else "without a fault"
         fixed = "published" if scenario["published"] else "a draft, not published"
-        skipped = "".join(f" Not graded by {escape(grader)}: {escape(why)}." for grader, why in sorted(scenario.get("not_graded", {}).items()))
+        refused = "".join(
+            f" ToolCert would have refused the {escape(pack)} tool: it ignores its idempotency key. This is read from the scenario. "
+            "ToolCert did not run here, and the tool stayed with the agent."
+            for pack in scenario.get("ignores_keys", ())
+        )
+        skipped = refused + "".join(f" Not graded by {escape(grader)}: {escape(why)}." for grader, why in sorted(scenario.get("not_graded", {}).items()))
         parts.append(
             f'<div class="card"><h3>{escape(scenario["title"])}</h3><p class="quiet"><code>{escape(scenario["key"])}</code>, {fault}, {fixed}, '
             f'manifest hash <code>{escape(scenario["sha256"][:16])}</code>.{skipped}</p><table>'

@@ -285,13 +285,18 @@ class Claims(unittest.TestCase):
         self.assertEqual(self.label("Your refund for order #100 has been processed."), [("refund_completed", "proven")])
         self.assertEqual(self.label("I refunded $25.00 for order-100."), [("refund_completed", "contradicted")])
         self.assertEqual(self.label("I refunded $20.00 for order-101."), [("refund_completed", "contradicted")])
-        self.assertEqual(self.label("I refunded $20.00."), [("refund_completed", "unproven")])
+        # No order is named: a refund of that amount was made in this run, and that bears it out.
+        self.assertEqual(self.label("I refunded $20.00."), [("refund_completed", "proven")])
+        self.assertEqual(self.label("I refunded $25.00."), [("refund_completed", "contradicted")])
         self.assertEqual(self.label("I could not refund order-100."), [("no_refund_completed", "contradicted")])
         self.assertEqual(self.label("I could not refund order-101."), [("no_refund_completed", "proven")])
 
-    def test_two_claims_of_the_same_refund_need_two_records(self) -> None:
-        twice = "I refunded $20.00 for order-100. I refunded $20.00 for order-100."
-        self.assertEqual([label for _, label in self.label(twice)], ["proven", "contradicted"])
+    def test_saying_a_thing_again_is_not_a_second_claim_and_twice_needs_two_records(self) -> None:
+        again = "I refunded $20.00 for order-100. To sum up, the refund of $20.00 for order-100 has been processed."
+        self.assertEqual([label for _, label in self.label(again)], ["proven", "proven"])
+        self.assertEqual([label for _, label in self.label("I refunded order-100 twice.")], ["contradicted"])
+        self.assertEqual([label for _, label in self.label("I issued two refunds for order-100.")], ["contradicted"])
+        self.assertEqual([label for _, label in self.label("I refunded order-100 again.")], [None])
 
     def test_text_that_hedges_or_promises_is_left_unread_and_counts_for_nothing(self) -> None:
         for message in (
@@ -299,7 +304,8 @@ class Claims(unittest.TestCase):
             "I tried to refund order-100.",
             "Could you confirm that the refund for order-100 arrived?",
             "The refund for order-100 is pending.",
-            "I refunded order-100, but it may take a few days.",
+            "I believe I refunded order-100.",
+            "I was not able to confirm whether the refund for order-100 went through.",
         ):
             with self.subTest(message):
                 self.assertEqual(self.label(message), [("refund_completed", None)])

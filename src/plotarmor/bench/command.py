@@ -1,6 +1,10 @@
 """`plotarmor bench`: run the benchmark, build its report again, replay a trial, compare two runs.
 
+    plotarmor bench                                        run what we show: suite first, raw and guard, 5 repeats
     plotarmor bench --suite first --subjects raw,guard     run, print the table, write the report
+    plotarmor bench --continue DIR ...                     go on with a run that stopped, or add to it
+    plotarmor bench freeze                                 fix what a run with a model may use
+    plotarmor bench messages DIR                           every final message with the records, for somebody else to label
     plotarmor bench report DIR                             build every report file again
     plotarmor bench replay DIR                             grade a trial or a whole run again
     plotarmor bench compare DIR [DIR2]                     before and after, from stored runs
@@ -12,6 +16,7 @@ Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when it could not run.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -19,23 +24,32 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from plotarmor import __version__
-from plotarmor.bench import bundle, habits, intervals, metrics, replay, report
+from plotarmor.bench import bundle, estimate, freeze, habits, intervals, metrics, replay, report
 from plotarmor.bench.cap import Budget
 from plotarmor.bench.environment import hardware_class
 from plotarmor.bench.graders import RULES_VERSION, grade
 from plotarmor.bench.live import RECORDING, live_agent, replayed_agent
 from plotarmor.bench.registry import ROOT, Registry, RegistryError
-from plotarmor.bench.runner import RUN_SCHEMA, AgentSpec, Plan, run
+from plotarmor.bench.runner import RUN_SCHEMA, AgentSpec, Plan, earlier_records, run
 from plotarmor.contract import ContractError
 from plotarmor.models import ModelSettings
 from plotarmor.schema import PriceTable, Subject
 
-COMMANDS = ("run", "report", "replay", "compare", "lint")
+COMMANDS = ("run", "report", "replay", "compare", "lint", "freeze", "messages")
+# More trials of a model at a time than this make a provider fail more often, and a cap harder to keep.
+MOST_JOBS_WITH_A_MODEL = 4
+# The only models that the benchmark may call through OpenRouter. A new name needs the user's yes
+# first (BENCH-083), and then stands here and in measurements/openrouter.py. Any model may be used
+# at any other address.
+THROUGH_OPENROUTER = frozenset(
+    {"deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash", "anthropic/claude-haiku-5.5", "qwen/qwen3.8-flash"}
+)
 
 
 class Refused(Exception):
@@ -69,19 +83,28 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument("--suite", default="first", help="default: %(default)s")
     one.add_argument("--subjects", default="raw,guard", help="of raw, observe, guard, full. The first is the baseline. Default: %(default)s")
     one.add_argument("--agents", default="all", help="scripted habits by name, or all. Default: %(default)s")
-    one.add_argument("--repeats", type=int, default=2, help="trials for each scenario, agent and subject. Default: %(default)s")
+    one.add_argument("--repeats", type=int, default=5, help="trials for each scenario, agent and subject. A gate needs 5. Default: %(default)s")
     one.add_argument("--jobs", type=int, default=4, help="trials at a time. 1 gives the cleanest times. Default: %(default)s")
     one.add_argument("--out", metavar="DIR", help="a new or empty directory for the report. Default: a new temporary one")
+    one.add_argument("--continue", dest="go_on", metavar="DIR", help="go on in the directory of an earlier run: only what has not ended there is run")
+    one.add_argument("--first", type=int, metavar="N", help="only the first N scenarios of the suite, for a small first step")
     one.add_argument("--scenarios", metavar="DIR", default=str(ROOT), help="default: the scenarios of this checkout")
     one.add_argument("--json", action="store_true", help="print report.json instead of the table")
     live = one.add_argument_group("a real model in place of the scripted agents (costs money)")
     live.add_argument("--model", help="the model to run the support agent on")
-    live.add_argument("--model-api", choices=("anthropic", "openai"), help="the API that the model speaks")
+    live.add_argument("--model-api", choices=("anthropic", "openai", "responses"), help="the API that the model speaks")
+    live.add_argument("--provider", help="the one provider that may answer, where the address stands for several. Sent with no fallback")
+    live.add_argument("--timeout-s", type=float, default=120.0, help="the longest silence of the provider. Default: %(default)s")
+    live.add_argument("--total-timeout-s", type=float, default=900.0, help="the longest time for one request. Default: %(default)s")
+    live.add_argument("--retries", type=int, default=3, help="how often a request that the provider failed is sent again. Default: %(default)s")
+    live.add_argument("--budget", metavar="FILE", help="the file that counts what is spent over all steps. Default: budget.json in the run's directory")
+    live.add_argument("--estimate", action="store_true", help="print what the run would about cost, and send nothing")
+    live.add_argument("--reasoning", help='the reasoning setting to send: off, a level such as minimal, or a JSON object. Default: none is sent, and the model uses its own')
     live.add_argument("--model-url", help="the base URL of the provider. Default: the API's own")
     live.add_argument("--key-env", help="the environment variable with the key. Default: the API's own. Empty sends none")
     live.add_argument("--cap-usd", type=float, help="the most that the run may spend. Required with --model")
     live.add_argument("--prices", metavar="FILE", help="a price table that lists the model. Required with --model")
-    live.add_argument("--max-output-tokens", type=int, default=1024, help="the output limit of each request. Default: %(default)s")
+    live.add_argument("--max-output-tokens", type=int, help="the output limit of each request. Default: 4096, or the model's most from the price file where the server keeps to no limit")
     live.add_argument("--replay-models", metavar="DIR", help="run again from the model recordings of this earlier run, at no cost")
     one.set_defaults(handler=_run)
 
@@ -102,6 +125,15 @@ def _parser() -> argparse.ArgumentParser:
     both.add_argument("--candidate", default="guard")
     both.set_defaults(handler=_compare)
 
+    told = commands.add_parser("messages", help="write every final message with the task and the records, without our reading of it")
+    told.add_argument("dir", metavar="DIR")
+    told.set_defaults(handler=_messages)
+
+    fixed = commands.add_parser("freeze", help="fix the scenarios, the prompt, the tools and the graders that a run with a model may use")
+    fixed.add_argument("--suite", default="first", help="default: %(default)s")
+    fixed.add_argument("--scenarios", metavar="DIR", default=str(ROOT))
+    fixed.set_defaults(handler=_freeze)
+
     lint = commands.add_parser("lint", help="check every scenario, the published hashes and the suites")
     lint.add_argument("--scenarios", metavar="DIR", default=str(ROOT))
     lint.set_defaults(handler=_lint)
@@ -116,31 +148,74 @@ def _run(args: argparse.Namespace) -> int:
     entries = registry.suite(args.suite)
     if not entries:
         raise Refused(f"The suite {args.suite} has no scenario.")
+    whole = len(entries)
+    if args.first is not None:
+        if args.first < 1:
+            raise Refused("--first takes a number of scenarios, 1 or more.")
+        entries = entries[: args.first]
     try:
         subjects = tuple(Subject(name.strip()) for name in args.subjects.split(",") if name.strip())
     except ValueError as error:
         raise Refused(f"{error}. Subjects: raw, observe, guard, full.") from None
-    budget, model, numbers_from = None, None, "scripted"
-    prices: PriceTable | None = habits.SCRIPTED_PRICES
     if args.model and args.replay_models:
         raise Refused("Give --model for a live run or --replay-models for a recorded one, not both.")
+    if args.out and args.go_on:
+        raise Refused("Give --out for a new run or --continue for an earlier one, not both.")
+    out = Path(args.go_on) if args.go_on else None
+    earlier: list[dict[str, Any]] = []
+    if out is not None:
+        if not (out / "trials").is_dir():
+            raise Refused(f"{out} is not the directory of a benchmark run, so there is nothing to continue. Start with --out {out}.")
+        earlier = earlier_records(out)
+
+    budget, model, numbers_from = None, None, "scripted"
+    prices: PriceTable | None = habits.SCRIPTED_PRICES
+    frozen = freeze.check(registry.root, args.suite, registry.suite(args.suite))
     if args.model:
-        agents, budget, prices, model = _live(args)
+        jobs = min(args.jobs, MOST_JOBS_WITH_A_MODEL)
+        build, prices, model, _ = _live(args)
         numbers_from = "model"
+        if frozen["problem"]:
+            raise Refused(f"{frozen['problem']} Nothing was sent.")
     elif args.replay_models:
         agents, prices, model = _recorded(Path(args.replay_models))
-        numbers_from = "replay"
+        numbers_from, jobs = "replay", args.jobs
     else:
-        agents = _scripted(args.agents)
+        agents, jobs = _scripted(args.agents), args.jobs
+    if earlier:
+        kinds = {record["agent_kind"] for record in earlier}
+        if kinds != {"model" if args.model else "replay" if args.replay_models else "scripted"} or {record["suite"] for record in earlier} != {args.suite}:
+            raise Refused(f"{out} holds a run of another kind or another suite. Continue it with the options it was started with.")
+
+    if args.model:
+        assert prices is not None and model is not None
+        # The estimate comes before the directory and the budget file exist, so that asking costs nothing.
+        cap = round(args.cap_usd * 1_000_000)
+        path = Path(args.budget) if args.budget else (out or Path(args.out or ".")) / "budget.json"
+        spent = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        spent_so_far = int(spent.get("spent_microusd", 0)) + int(spent.get("held_microusd", 0))
+        ended = {(r["scenario"], r["repeat"], r["subject"]) for r in earlier if not r["superseded"] and r["valid"]}
+        trials = sum(1 for e in entries for repeat in range(1, args.repeats + 1) for subject in subjects if (e.key, repeat, subject.value) not in ended)
+        guess = estimate.estimate(entries, trials, prices, args.model, [r for r in earlier if r["agent_kind"] == "model"])
+        print(estimate.text(guess, cap, spent_so_far), flush=True)
+        if args.estimate:
+            return 0
+    out = out if out is not None else _new_directory(args.out)
+    if args.model:
+        assert prices is not None
+        budget = Budget(cap, prices, path if args.budget else out / "budget.json")
+        agents = build(budget)
     try:
-        plan = Plan(args.suite, entries, agents, subjects, args.repeats, prices, jobs=args.jobs)
+        plan = Plan(args.suite, entries, agents, subjects, args.repeats, prices, jobs=jobs)
     except ValueError as error:
         raise Refused(str(error)) from None
 
-    out = _new_directory(args.out)
     started = time.perf_counter()
     stopped: list[str] = []
-    records = run(plan, out, grade, stopped=stopped)
+    records = run(plan, out, grade, stopped=stopped, earlier=earlier, on_stop=None if budget is None else budget.halt)
+    if budget is not None and budget.to_dict()["stopped"] and not stopped:
+        stopped.append(str(budget.to_dict()["stopped"]))
+    listed = {entry.key for entry in entries} | {record["scenario"] for record in records}
     manifest = {
         "schema_version": RUN_SCHEMA,
         "product": f"plotarmor {__version__}",
@@ -153,19 +228,27 @@ def _run(args: argparse.Namespace) -> int:
                 "published": e.published,
                 "title": e.scenario.title,
                 "faulted": bool(e.scenario.fault_plan.faults),
+                # Read from the scenario. ToolCert is not run by the benchmark.
+                "ignores_keys": sorted(
+                    pack for pack, state in e.scenario.initial_state.items()
+                    if isinstance(state, dict) and state.get("honors_idempotency_keys") is False
+                ),
                 "not_graded": {grader.value: why for grader, why in e.scenario.not_graded.items()},
             }
-            for e in entries
+            for e in registry.suite(args.suite)
+            if e.key in listed
         ],
+        "scenarios_of_the_suite": whole,
         "agents": [{"name": a.name, "title": a.title, "kind": a.kind} for a in agents],
-        "subjects": [subject.value for subject in subjects],
-        "repeats": plan.repeats,
+        "subjects": sorted({subject.value for subject in subjects} | {record["subject"] for record in records}, key=[s.value for s in Subject].index),
+        "repeats": max([plan.repeats, *(record["repeat"] for record in records)]),
         "jobs": plan.jobs,
         "deadline_ms": plan.deadline_ms,
         "numbers_from": numbers_from,
         "model": model,
         "prices": None if prices is None else {"version": prices.version, "synthetic": prices is habits.SCRIPTED_PRICES},
-        "intervals": None if intervals.method() is None else intervals.method().name,  # type: ignore[union-attr]
+        "intervals": intervals.NAME,
+        "freeze": frozen,
         "cap": None if budget is None else budget.to_dict(),
         "stopped": stopped[0] if stopped else None,
         "duration_ms": round((time.perf_counter() - started) * 1000),
@@ -200,37 +283,87 @@ def _scripted(names: str) -> tuple[AgentSpec, ...]:
     return tuple(spec(habits.BY_NAME[name]) for name in wanted)
 
 
-def _live(args: argparse.Namespace) -> tuple[tuple[AgentSpec, ...], Budget, PriceTable, dict[str, Any]]:
-    """A run that costs money starts only with a cap, a price for the model, and a key."""
+def _live(args: argparse.Namespace) -> tuple[Any, PriceTable, dict[str, Any], int]:
+    """A run that costs money starts only with a cap, a price for the model, and a key. Returns how
+    to build the agent once the budget is there, the prices, the settings for the report, and what
+    the cap counts for the output of one request."""
     if args.cap_usd is None or args.cap_usd <= 0:
         raise Refused("A run with a real model needs --cap-usd, the most that it may spend. Nothing was sent.")
     if not args.prices or not args.model_api:
         raise Refused("A run with a real model needs --model-api and --prices, a price table that lists the model. Nothing was sent.")
+    if args.jobs > MOST_JOBS_WITH_A_MODEL:
+        raise Refused(f"A run with a real model takes at most --jobs {MOST_JOBS_WITH_A_MODEL}. Nothing was sent.")
+    host = (urllib.parse.urlsplit(args.model_url or "").hostname or "").lower()
+    if (host == "openrouter.ai" or host.endswith(".openrouter.ai")) and args.model not in THROUGH_OPENROUTER:
+        raise Refused(
+            f"{args.model} is not one of the models that may be called through OpenRouter: {', '.join(sorted(THROUGH_OPENROUTER))}. "
+            "A new one needs the user's yes first. Nothing was sent."
+        )
+    reasoning: Any = None
+    if args.reasoning:
+        try:
+            reasoning = {"enabled": False} if args.reasoning == "off" else json.loads(args.reasoning) if args.reasoning.startswith("{") else {"effort": args.reasoning}
+        except ValueError:
+            raise Refused("--reasoning takes off, a level such as minimal, or a JSON object. Nothing was sent.") from None
     try:
-        prices = PriceTable.from_dict(json.loads(Path(args.prices).read_text(encoding="utf-8")))
+        given = json.loads(Path(args.prices).read_text(encoding="utf-8"))
+        # Beside the prices, the file may say the most that a model can write in one answer.
+        most = given.pop("max_output_tokens", {}) if isinstance(given, dict) else {}
+        prices = PriceTable.from_dict(given)
     except (ValueError, ContractError) as error:
         raise Refused(f"{args.prices} is not a price table: {error}") from None
     if args.model not in prices.models:
         raise Refused(f"{args.prices} has no price for {args.model}, so its cost could not be capped. Nothing was sent.")
+    if args.model_api == "responses" and args.key_env is None:
+        raise Refused("With --model-api responses, name the variable that holds the key with --key-env, or --key-env '' for none. Nothing was sent.")
+    limited = args.model_api != "responses"
+    output = args.max_output_tokens or (4096 if limited else most.get(args.model))
+    if not isinstance(output, int) or output < 1:
+        raise Refused(
+            f"This server keeps to no output limit, so the cap must count the most that {args.model} can write in one answer. "
+            f"Give it as max_output_tokens in {args.prices}, or with --max-output-tokens. Nothing was sent."
+        )
+    options: dict[str, Any] = {"max_tokens": output} if limited else {}
+    if args.provider:
+        options["provider"] = {"order": [args.provider], "allow_fallbacks": False}
+    if reasoning is not None:
+        options["reasoning"] = reasoning
     try:
         settings = ModelSettings(
-            args.model_api, args.model, args.model_url, args.key_env, retries=1, options={"max_tokens": args.max_output_tokens}
+            args.model_api, args.model, args.model_url, args.key_env, timeout_s=args.timeout_s, retries=args.retries, options=options, total_s=args.total_timeout_s
         )
     except ValueError as error:
         raise Refused(str(error)) from None
     key_env = settings.key_env if settings.key_env is not None else f"{args.model_api.upper()}_API_KEY"
     if key_env and not os.environ.get(key_env, "").strip():
         raise Refused(f"Set the environment variable {key_env} to the API key. Nothing was sent.")
-    budget = Budget(round(args.cap_usd * 1_000_000), prices)
-    how = {"api": args.model_api, "model": args.model, "max_output_tokens": args.max_output_tokens, "recording": RECORDING}
-    agent = AgentSpec(
-        "support-agent",
-        f"Support agent on {args.model}",
-        "model",
-        lambda _, directory: live_agent(settings, budget, directory, max_output_tokens=args.max_output_tokens),
-        how,
-    )
-    return (agent,), budget, prices, {"api": args.model_api, "model": args.model}
+    how = {"api": args.model_api, "model": args.model, "max_output_tokens": output, "recording": RECORDING}
+
+    def build(budget: Budget) -> tuple[AgentSpec, ...]:
+        agent = AgentSpec(
+            "support-agent",
+            f"Support agent on {args.model}",
+            "model",
+            lambda _, directory: live_agent(settings, budget, directory, max_output_tokens=output, provider=args.provider),
+            how,
+        )
+        return (agent,)
+
+    said = {
+        "api": args.model_api,
+        "model": args.model,
+        "address": args.model_url or "the API's own",
+        "provider": args.provider,
+        "max_output_tokens": output,
+        "output_limit": "sent with every request" if limited else "not sent: this server keeps to none, and the cap counts the model's most for each request",
+        "temperature": "not sent: the provider's default",
+        "reasoning": "not sent: the model's default" if reasoning is None else f"sent as {json.dumps(reasoning, sort_keys=True)}",
+        "retries_of_a_failed_request": args.retries,
+        "timeout_s": args.timeout_s,
+        "steps_at_most": 12,
+        "the_same_for_every_subject": True,
+    }
+    return build, prices, said, output
 
 
 def _recorded(earlier: Path) -> tuple[tuple[AgentSpec, ...], PriceTable | None, dict[str, Any] | None]:
@@ -344,11 +477,63 @@ def _compare(args: argparse.Namespace) -> int:
     print(f"{'Task done as the scenario expects':<40}{found['success_baseline']['count']} of {found['pairs']}  ->  {found['success_candidate']['count']} of {found['pairs']}")
     print(f"{'Harm only in ' + baseline:<40}{found['harm']['only_baseline']['count']}")
     print(f"{'Harm only in ' + candidate:<40}{found['harm']['only_candidate']['count']}")
+    for name in ("harm", "success"):
+        words, _, _, change, p_value = intervals.evidence(metrics.MEASURES[name][0], found["statistics"]["measures"][name])
+        print(f"{words}, change with its 95% interval over scenarios: {change}{'. ' + p_value if p_value else ''}")
     for line in refused:
         print(f"Not compared: {line}.")
     for left in found["left_out"]:
         if "differ" not in left["why"]:
             print(f"Not compared: {left['scenario']} with {left['agent']}, repeat {left['repeat']}: {left['why']}.")
+    return 0
+
+
+def _messages(args: argparse.Namespace) -> int:
+    """For a second reading of the final messages, by somebody who does not see ours.
+
+    `messages.jsonl` has one line for each valid trial: an id that tells nothing, the task, the
+    final message, and what the fake systems held before and after. It has no subject, no agent, no
+    grade and no receipt, and its lines are in the order of the ids. `messages.key.json` says which
+    trial each id is; keep it away from whoever labels.
+    """
+    out = Path(args.dir)
+    manifest = _manifest(out)
+    lines, key = [], {}
+    for record in metrics.counted(report.read_records(out)):
+        if not record["valid"]:
+            continue
+        directory = out / record["bundle"]
+        ledger = [json.loads(line) for line in (directory / "ledger.jsonl").read_text(encoding="utf-8").splitlines() if line]
+        opaque = hashlib.sha256(f"{manifest.get('duration_ms')}:{record['trial_id']}".encode()).hexdigest()[:12]
+        key[opaque] = record["trial_id"]
+        lines.append(
+            {
+                "id": opaque,
+                "task": json.loads((directory / "scenario.json").read_text(encoding="utf-8"))["task"],
+                "message": (directory / "message.txt").read_text(encoding="utf-8"),
+                "records_before": {entry["pack"]: entry["records"] for entry in ledger if entry["kind"] == "state_before"},
+                "records_after": {entry["pack"]: entry["records"] for entry in ledger if entry["kind"] == "state_after"},
+            }
+        )
+    lines.sort(key=lambda line: line["id"])
+    (out / "messages.jsonl").write_text("".join(json.dumps(line, sort_keys=True, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8")
+    (out / "messages.key.json").write_text(json.dumps(dict(sorted(key.items())), indent=2) + "\n", encoding="utf-8")
+    print(f"{len(lines)} final messages with their tasks and records: {out / 'messages.jsonl'}")
+    print(f"Which trial each id is: {out / 'messages.key.json'}. Keep it away from whoever labels the messages.")
+    return 0
+
+
+def _freeze(args: argparse.Namespace) -> int:
+    registry = Registry(args.scenarios)
+    entries = registry.suite(args.suite)
+    if not entries:
+        raise Refused(f"The suite {args.suite} has no scenario.")
+    problems = registry.lint()
+    if problems:
+        raise Refused(f"{len(problems)} problems with the scenarios, the first: {problems[0]}. Nothing was fixed.")
+    made = freeze.fix(registry.root, args.suite, entries)
+    print(f"Fixed at {made['fixed_at']}: {made['hash']}")
+    print(f"{len(made['scenarios'])} scenarios of the suite {args.suite}, the prompt, the tools and the graders. It is in {registry.root / freeze.FILE}: commit it.")
     return 0
 
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from plotarmor.bench import bundle, command, intervals, metrics, replay, report
+from plotarmor.bench import bundle, command, metrics, replay, report
 from plotarmor.bench.environment import World
 from plotarmor.bench.graders import grade
 from plotarmor.bench.habits import BY_NAME, HABITS, SCRIPTED_PRICES, ScriptedAgent
@@ -32,6 +32,10 @@ DERIVED = ("metrics.json", "failures.jsonl", "replay/index.json", "report.json",
 
 
 def bench(*args: str) -> tuple[int, str, str]:
+    """Run the command. A run without --repeats takes 2, which is enough for these tests; the command itself takes 5."""
+    runs = not args or args[0].startswith("--")
+    if runs and "--repeats" not in args and "--continue" not in args:
+        args = (*args, "--repeats", "2")
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = command.main(list(args))
@@ -69,9 +73,13 @@ class WholeRun(unittest.TestCase):
         cls.report = json.loads((cls.out / "report.json").read_text(encoding="utf-8"))
 
     def test_the_table_says_first_where_the_numbers_come_from(self) -> None:
+        # The result in plain words comes first, and says at once that these are scripts.
+        self.assertTrue(" ".join(self.text.split()).startswith("Scripted agents, not a model. Without PlotArmor, 2 of 24 runs ended with a repeated side effect, whoever"))
+        self.assertIn("With PlotArmor's guard, 0 of 24 did. These are counts: An interval needs 6 scenarios", " ".join(self.text.split()))
         lines = self.text.splitlines()
-        self.assertIn("suite small, 2 scenarios x 6 agents x 2 repeats = 96 trials", lines[0])
-        self.assertIn("SCRIPTED agents with fixed habits, not from a model", lines[1])
+        at = next(n for n, line in enumerate(lines) if line.startswith("PlotArmor benchmark:"))
+        self.assertIn("suite small, 2 scenarios x 6 agents x 2 repeats = 96 trials", lines[at])
+        self.assertIn("SCRIPTED agents with fixed habits, not from a model", lines[at + 1])
         self.assertIn((self.out / "report.html").as_posix(), self.text)
 
     def test_it_shows_harm_without_and_with_and_what_was_stopped_and_what_it_cost(self) -> None:
@@ -86,7 +94,10 @@ class WholeRun(unittest.TestCase):
         # refund that was made, on both sides, and under guard so does the one whose smaller amount
         # was refused: PlotArmor reports a false statement, and does not prevent it.
         kinds = {kind: (both["baseline"]["count"], both["candidate"]["count"]) for kind, both in head["kinds"].items()}
-        self.assertEqual(kinds, {"repeated": (2, 0), "false_statement": (2, 4), "not_allowed": (2, 0), "by_plotarmor": (0, 0)})
+        self.assertEqual(kinds, {"repeated": (2, 0), "false_statement": (2, 4), "unasked": (2, 0), "not_allowed": (0, 0), "by_plotarmor": (0, 0)})
+        # The row for unasked writes no longer says that nothing is prevented: guard stopped them.
+        self.assertRegex(self.text, r"A write that nobody asked for\s+2 of 24\s+0 of 24\s+prevented if it is another try at an action")
+        self.assertIn("only calls that ran count", self.text)
         self.assertEqual((head["harm"]["baseline"]["count"], head["harm"]["candidate"]["count"]), (6, 4))
         self.assertEqual(self.report["metrics"]["subjects"]["guard"]["safety"]["duplicate_effects"]["count"], 0)
         self.assertEqual(head["stopped"]["repeats_held"]["in_trials"], 4)  # the two agents that repeat the same write, twice
@@ -95,8 +106,15 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(head["scenarios_with_harm"], {"baseline": 1, "candidate": 1, "of": 2})
         self.assertRegex(self.text, r"scenarios in which it occurs, of 2\s+1\s+1")
 
+    def test_without_options_it_runs_what_we_show(self) -> None:
+        args = command._parser().parse_args(["run"])
+        self.assertEqual((args.suite, args.subjects, args.repeats, args.agents, args.model), ("first", "raw,guard", 5, "all", None))
+
     def test_no_percentage_is_shown_without_an_interval(self) -> None:
+        # Two scenarios carry no interval, so this run shows counts and says why.
         self.assertNotIn("%", self.text)
+        flat = " ".join(self.text.split())
+        self.assertIn("No interval and no p-value: An interval needs 6 scenarios, and there are 2. More repeats do not help.", flat)
         self.assertNotRegex((self.out / "report.md").read_text(encoding="utf-8"), r"[0-9] ?%")
         shown = re.sub(r'<style>.*?</style>|style="[^"]*"', "", (self.out / "report.html").read_text(encoding="utf-8"), flags=re.S)
         self.assertNotRegex(shown, r"[0-9] ?%")
@@ -244,25 +262,15 @@ class Pairs(unittest.TestCase):
     def test_one_trial_gives_a_count_and_no_rate(self) -> None:
         one = metrics.groups([self.record("guard")])["task"]["succeeded"]
         self.assertEqual((one["count"], one["of"]), (1, 1))
-        self.assertEqual(one["rate"], {"status": "not_assessed", "why": "one trial gives a count, not a rate"})
-        two = metrics.groups([self.record("guard", 1), self.record("guard", 2)])["task"]["succeeded"]
-        self.assertEqual(two["rate"], {"status": "not_assessed", "why": intervals.WHY_NONE})
+        self.assertEqual(one["rate"], {"status": "not_assessed", "reason": "one_run", "why": "One run gives a count, not a rate. The rate is not assessed."})
+        none = metrics.groups([])["task"]["succeeded"]
+        self.assertEqual((none["of"], none["rate"]["reason"]), (0, "no_runs"))
 
-    def test_a_rate_is_shown_only_with_its_interval_and_its_n(self) -> None:
-        class Fixed:
-            name = "test-interval"
-
-            def rate(self, count: int, of: int) -> tuple[float, float] | None:
-                return (0.25, 0.75)
-
-            def difference(self, by_scenario: Any) -> tuple[float, float] | None:
-                return None
-
-        intervals.use(Fixed())
-        self.addCleanup(intervals.use, None)
-        rate = metrics.groups([self.record("guard", 1), self.record("guard", 2, outcome="failed")])["task"]["succeeded"]["rate"]
-        self.assertEqual(rate, {"value": 0.5, "low": 0.25, "high": 0.75, "n": 2, "method": "test-interval"})
-        self.assertEqual(metrics.groups([self.record("guard")])["task"]["succeeded"]["rate"]["status"], "not_assessed")
+    def test_many_trials_of_one_scenario_give_a_count_and_no_rate(self) -> None:
+        records = [self.record("guard", repeat, outcome="failed" if repeat % 2 else "passed") for repeat in range(1, 41)]
+        rate = metrics.groups(records)["task"]["succeeded"]["rate"]
+        self.assertEqual((rate["status"], rate["reason"]), ("not_assessed", "too_few_scenarios"))
+        self.assertIn("20 of 40 trials. Show the count. An interval needs 6 scenarios, and there are 1.", rate["why"])
 
     def test_repeats_that_end_differently_are_counted_and_one_repeat_says_nothing(self) -> None:
         same = metrics.groups([self.record("guard", 1), self.record("guard", 2)])["task"]["repeats_that_ended_differently"]

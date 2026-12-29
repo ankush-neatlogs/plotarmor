@@ -276,6 +276,7 @@ def _ledger(
                     "writes": definition.writes,
                     "permissions": list(definition.permissions),
                     "key_argument": definition.key_argument,
+                    "idempotency": definition.idempotency.value,
                 }
             )
         entries += [_state("state_before", name, records) for name, records in world.before.items()]
