@@ -1,7 +1,8 @@
 {
   "about": "The rules, the questions and the limit that judge the test sets. This file is on main before a test set is opened, and each one is opened once. What comes out goes on the page, also if it is worse. Afterwards nobody changes a rule, a question or a limit because of it.",
-  "commit": "ef9efc9bf5b2c2d16d83dc3345b4614bca23b90c",
-  "source_tree": "5180841d81c9fd06c24cbe346abb2d7f09fae3a0",
+  "commit": "9ee354ab7481b1a9dc431c3bbe5c21a57f5bcf90",
+  "source_tree": "ce98f272a78d4afe35b1c65c843fb644f5d0c578",
+  "moved_once": "From ef9efc9b. The questions were asked with that commit. Its scoring stopped with an error at the first test set, before it gave a number, because our own contract refused to store 2 of 570 checked runs. Only that is repaired. The words of the rules, the questions and the limit are the same, and so is every verdict of the development sets.",
   "question_set": "evening-2",
   "questions_sha256": "9edf67297596b3f56f2057cb75dfe0965aa117ddd39a687e69a129ba7a6ee7ab",
   "limit": 0.9,
