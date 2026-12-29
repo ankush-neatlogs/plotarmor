@@ -24,14 +24,15 @@ A run with a model costs money. No request leaves this machine unless its larges
 
 ```sh
 export OPENROUTER_API_KEY=...
-RUNS=runs/deepseek-1214-NAME                                     # a new folder, with nothing in it
-ONE="--repo $BENCH --model deepseek-1214 --cap-usd 5 --conditions C0"
-$PY $RUN $ONE --out $RUNS/raw.jsonl                              # without PlotArmor
-$PY $RUN $ONE --out $RUNS/guard.jsonl --guard                    # with it
+RUNS=$HOME/saferetry-runs/deepseek-1214-NAME     # a new folder, outside this repository, with nothing in it
+$PY $RUN --repo $BENCH --model deepseek-1214 --cap-usd 5 --conditions C0 --out $RUNS/raw.jsonl
+$PY $RUN --repo $BENCH --model deepseek-1214 --cap-usd 5 --conditions C0 --out $RUNS/guard.jsonl --guard
 ```
 
+That is 300 runs a side. On 28 December 2026 both sides together used $0.71 at list prices with DeepSeek 1214.
+
 - The model, its provider, reasoning, longest answer and prices come from [`models.json`](../measurements/tau2/models.json). `--config`, `--models` and `--base-url` are refused, so what a record says about its model is what was sent.
-- Another model, a fallback model, more than one answer, or a request that could pass the cap is refused before anything is sent. Then nothing more is sent, the command ends with 3, and the same command goes on later. An answer of another model than the one asked for stops the run as well.
+- Another model, a fallback model, more than one answer, or a request that could pass the cap is refused before anything is sent. An answer of another model than the one asked for stops the run as well. After a stop nothing more is sent, and the command ends with 3. The same command goes on where it stopped, but not past the cap, and the cap of a folder cannot be raised.
 - The ledger is `$RUNS.ledger.jsonl`, or `--ledger`. The folder is tied to it: with another ledger, cap or price, or without one, the run does not go on. Put logs elsewhere, because a folder that holds files and no ledger is refused.
 - The benchmark gets a random word in place of the key.
 - Claude Haiku is refused, as in every benchmark here, until Ankush releases it.
