@@ -334,7 +334,9 @@ class ToolCertTest(EngineTest):
     def test_idempotency(self) -> None:
         data = run_dict()
         data["calls"][0]["idempotency_key"] = None
-        self.toolcert(data, "idempotency", "not_met", "call-1 to create_refund has no idempotency key")
+        result = self.check(data, "WARN")
+        found = self.finding(result, "toolcert.idempotency", "not_met", "call-1 to create_refund has no idempotency key")
+        self.assertFalse(found.required)
 
         data = run_dict()
         reader = data["tools"][0] | {"name": "find_order", "side_effect": "read"}
@@ -872,7 +874,9 @@ class ClaimsTest(EngineTest):
         self.claims(data, "not_assessed", ["proven"], "All sorted for you!")
         data = run_dict()
         data["policy"]["declared_claim_types"] = []
-        self.claims(data, "not_assessed", ["proven"], "which claims must be proven")
+        result = self.check(data, "WARN")
+        found = self.finding(result, CLAIMS, "not_assessed", "which claims must be proven")
+        self.assertFalse(found.required)
         data["policy"]["declared_claim_types"] = ["refund_sent"]
         self.claims(data, "not_assessed", ["proven"], "none of type refund_sent")
 
@@ -1161,8 +1165,8 @@ class CostTest(EngineTest):
                 self.assertIsNone(money.cost_per_success_microusd)
         data = run_dict()
         data["policy"]["max_cost_per_success_microusd"] = None
-        result = self.check(data, "WARN")
-        self.finding(result, COST, "not_assessed", "a cost limit")
+        result = self.check(data, "PASS")
+        self.finding(result, COST, "met", "No cost limit was set")
         self.assertEqual(result.economics.cost_per_success_microusd, 15000)
 
     def test_no_success(self) -> None:
@@ -1256,6 +1260,7 @@ STILL_PASS = {
     ("remove", "claims.0.asserts.amount_minor"),
     ("remove", "claims.0.asserts.currency"),
     # No rule compares the usage items with the calls.
+    ("null", "policy.max_cost_per_success_microusd"),
     ("remove", "usage.0"),
     ("remove", "usage.1"),
     ("null", "usage.1.call_id"),

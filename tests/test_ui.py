@@ -439,12 +439,18 @@ class BrowserTest(unittest.TestCase):
             for text in finding["missing"]:
                 self.assertIn(text, shown[name]["lines"][1])
         for status in ("not_met", "inconclusive", "not_assessed"):
-            found = [f for f in result["findings"] if f["status"] == status]
+            found = [f for f in result["findings"] if f["status"] == status and f["required"]]
             groups = [group for group in page["reasons"] if group["label"] == STATUS_WORDS[status]]
             self.assertEqual(len(groups), bool(found))
             if found:
                 self.assertIn(f"{len(found)} check", groups[0]["text"])
                 self.assertTrue(any(f["summary"] in groups[0]["text"] for f in found))
+        open_found = [f for f in result["findings"] if f["status"] not in ("met", "not_applicable") and not f["required"]]
+        open_groups = [group for group in page["reasons"] if group["label"] is None and group["text"].startswith("Open")]
+        self.assertEqual(len(open_groups), bool(open_found))
+        if open_found:
+            self.assertIn(f"{len(open_found)} check", open_groups[0]["text"])
+            self.assertTrue(any(f["summary"] in open_groups[0]["text"] for f in open_found))
 
         self.assertEqual(
             [(row["label"], row["tags"], row["title"], row["lines"]) for row in page["claims"]],

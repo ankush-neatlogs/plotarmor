@@ -443,6 +443,13 @@ function cause(view) {
       more > 0 && ` ${plural(more, "other request")} also fell short.`,
     ];
   }
+  const open = result.verdict === "WARN" ? view.problems.filter((finding) => !finding.required) : [];
+  if (open.length) {
+    return [
+      "Everything that was asked for happened, and nothing more.",
+      ...open.slice(0, MAX_REASONS).map((finding) => `${checkTitle(finding.check)}: ${finding.summary}`),
+    ];
+  }
   const bad = view.problems[0];
   const { cost_per_success_microusd: cost, limit_microusd: limit } = result.economics;
   if (bad?.check === "economics.cost_per_success" && bad.status === "not_met" && cost !== null && limit !== null) {
@@ -457,17 +464,17 @@ function cause(view) {
 function tally(view) {
   const required = view.problems.filter((finding) => finding.required);
   const optional = view.problems.filter((finding) => !finding.required);
-  const parts = (list) =>
+  const parts = (list, open = false) =>
     [
-      ["not_met", "failed"],
-      ["inconclusive", "conflicting"],
-      ["not_assessed", "without evidence"],
+      ["not_met", open ? "open" : "failed"],
+      ["inconclusive", open ? "open" : "conflicting"],
+      ["not_assessed", open ? "open" : "without evidence"],
     ]
       .map(([status, word]) => [list.filter((finding) => finding.status === status).length, word])
       .filter(([n]) => n)
       .map(([n, word]) => `${n} ${word}`)
       .join(", ");
-  const rest = optional.length ? ` Optional checks: ${parts(optional)}.` : "";
+  const rest = optional.length ? ` Open checks: ${parts(optional, true)}.` : "";
   if (required.length) return `Required checks: ${parts(required)}.${rest}`;
   if (view.result.verdict === "BLOCK") return "No required check was met, so there is nothing to trust yet.";
   if (optional.length) return `All required checks were met.${rest}`;
@@ -476,13 +483,19 @@ function tally(view) {
 }
 
 function reasons(view) {
-  return ["not_met", "inconclusive", "not_assessed"].map((status) => {
-    const found = view.problems.filter((finding) => finding.status === status);
+  const groups = [
+    ...["not_met", "inconclusive", "not_assessed"].map((status) => ({
+      status,
+      found: view.problems.filter((finding) => finding.required && finding.status === status),
+    })),
+    { status: "open", found: view.problems.filter((finding) => !finding.required) },
+  ];
+  return groups.map(({ status, found }) => {
     if (!found.length) return null;
     return el(
       "div",
       { class: "reasons" },
-      el("h2", null, statusBadge(status), el("span", { class: "count" }, plural(found.length, "check"))),
+      el("h2", null, status === "open" ? "Open" : statusBadge(status), el("span", { class: "count" }, plural(found.length, "check"))),
       el(
         "ul",
         null,

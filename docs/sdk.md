@@ -89,7 +89,7 @@ vouchers: 1
 verdict: WARN
 ```
 
-The second call got the answer of the first, and the tool ran once. The write is proven. The verdict is WARN because one run does not show the login, list and rate-limit checks of ToolCert, and nobody gave the cost.
+The second call got the answer of the first, and the tool ran once. The write is proven. The verdict is WARN because the actions are right, but one run does not show the login, list and rate-limit checks of ToolCert, and nobody gave the cost.
 
 ## Record a client in TypeScript
 

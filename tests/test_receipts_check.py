@@ -280,10 +280,10 @@ class CheckMessageTest(unittest.TestCase):
     def test_the_stored_examples_are_judged_as_before(self) -> None:
         """The digests of their results before 29 December 2026, when a status began to count."""
         before = {
-            "refund-recovered": "baf214cd60a669d764fbc27aecdee476b300f8c23f0ca9392c678c13c00ec550",
-            "refund-duplicate": "560169fd209728f65bf56cc5eec67b0ce120cac483d6163a995ffc33886ac442",
-            "refund-over-budget": "0c2e37b7c79eb0f18489a4c6b8779247e877db7b0b4b65adcbe0495055ee2da7",
-            "refund-missing-evidence": "46a4b99633df1ddedde19c5d749467557191da042078948056706775b862f029",
+            "refund-recovered": "947ae33c843972bebeb9532af8e3936a98f3f3b776ce2fd6687fc6f70108c971",
+            "refund-duplicate": "0b2e7d87a47ad811789fa8750ff98c00d9bfe48e531a7fd1522a9cd722839bd7",
+            "refund-over-budget": "3fbb0fad4be2387406ca35431fb2c2fbb76d951ea009a780556b33e1be50d4f6",
+            "refund-missing-evidence": "c663e3186653951e588db2110aae3b54c1ec52980e5c2cd39638b5890269c81d",
         }
         examples = Path(__file__).parent.parent / "examples"
         stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json")}

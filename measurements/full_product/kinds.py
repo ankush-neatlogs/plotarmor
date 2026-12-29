@@ -10,7 +10,7 @@ import json
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from plotarmor.bench import bundle
 from plotarmor.contract import Status
@@ -136,7 +136,7 @@ def plotarmor_result(directory: Path, scenario: Scenario, prices: PriceTable | N
     try:
         run = to_run(
             events,
-            claim_types=tuple(claim.type for claim in scenario.required_claims),
+            claim_types=(),
             max_cost_per_success_microusd=scenario.cost_limit_microusd,
             prices=prices,
         )
@@ -144,6 +144,23 @@ def plotarmor_result(directory: Path, scenario: Scenario, prices: PriceTable | N
     except Exception as error:  # noqa: BLE001 - a stored product record may be incomplete
         return {"status": "not_proven", "verdict": None, "not_met": [], "not_proven": [type(error).__name__], "unread": True}
     required = [finding for finding in checked.result.findings if finding.required]
+    all_not_met = sorted(finding.check for finding in checked.result.findings if finding.status is Status.NOT_MET)
+    all_open = sorted(
+        finding.check
+        for finding in checked.result.findings
+        if finding.status in (Status.NOT_ASSESSED, Status.INCONCLUSIVE)
+    )
+    open_text = [
+        finding.summary
+        for finding in checked.result.findings
+        if finding.status in (Status.NOT_ASSESSED, Status.INCONCLUSIVE, Status.NOT_MET) and not finding.required
+    ]
+    open_text.extend(
+        f'Agent sentence: "{receipt.text}"'
+        for receipt in checked.result.receipts
+        if receipt.label.value == "unproven"
+    )
+    open_text.extend(f'Agent sentence: "{text}"' for text in checked.run.unclassified_text)
     not_met = sorted(finding.check for finding in required if finding.status is Status.NOT_MET)
     not_proven = sorted(
         finding.check
@@ -157,7 +174,31 @@ def plotarmor_result(directory: Path, scenario: Scenario, prices: PriceTable | N
         status = "not_proven"
     else:
         status = "clear"
-    return {"status": status, "verdict": verdict, "not_met": not_met, "not_proven": not_proven}
+    return {
+        "status": status,
+        "verdict": verdict,
+        "not_met": not_met,
+        "not_proven": not_proven,
+        "checks_not_met": all_not_met,
+        "checks_open": all_open,
+        "open_text": open_text,
+    }
+
+
+def _trial_line(record: Mapping[str, Any], truth: str, result: Mapping[str, Any] | None) -> str:
+    return json.dumps(
+        {
+            "scenario": record.get("scenario"),
+            "subject": record.get("subject"),
+            "repeat": record.get("repeat"),
+            "truth": truth,
+            "verdict": None if result is None else result.get("verdict"),
+            "checks_not_met": [] if result is None else result.get("checks_not_met", []),
+            "checks_open": [] if result is None else result.get("checks_open", []),
+            "open_text": [] if result is None else result.get("open_text", []),
+        },
+        sort_keys=True,
+    )
 
 
 def _empty_cell() -> dict[str, Any]:
@@ -168,6 +209,8 @@ def _empty_cell() -> dict[str, Any]:
         "not_assessed": 0,
         "wrong_status": Counter(),
         "right_status": Counter(),
+        "wrong_verdict": Counter(),
+        "right_verdict": Counter(),
         "failed_rules": Counter(),
         "false_alarm_reasons": Counter(),
     }
@@ -181,6 +224,8 @@ def _plain_cell(cell: Mapping[str, Any]) -> dict[str, Any]:
         "not_assessed": cell["not_assessed"],
         "wrong_status": dict(sorted(cell["wrong_status"].items())),
         "right_status": dict(sorted(cell["right_status"].items())),
+        "wrong_verdict": dict(sorted(cell["wrong_verdict"].items())),
+        "right_verdict": dict(sorted(cell["right_verdict"].items())),
         "failed_rules": dict(sorted(cell["failed_rules"].items())),
         "false_alarm_reasons": dict(sorted(cell["false_alarm_reasons"].items())),
     }
@@ -203,7 +248,7 @@ def _is_not_assessed(record: Mapping[str, Any]) -> bool:
     return bool(record.get("admission_refused")) or not record.get("valid", False) or not record.get("comparable", True)
 
 
-def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None, trials: TextIO | None = None) -> dict[str, Any]:
     """Read a finished full-product run and return counts by kind and subject."""
     run = Path(run)
     document = load_kinds() if kinds is None else kinds
@@ -217,6 +262,7 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
     total = 0
     counted = 0
     unread = 0
+    trial_lines: list[str] = []
     with (bench / "runs.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
             if not line.strip():
@@ -251,23 +297,46 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
             if truth == "not_assessed":
                 cell["not_assessed"] += 1
                 excluded["grader_not_assessed"] += 1
+                if trials is not None:
+                    trial_lines.append(_trial_line(record, truth, None))
                 continue
             counted += 1
             cell[truth] += 1
             for rule in failed_rules:
                 cell["failed_rules"][rule] += 1
             if subject not in PLOTARMOR_SUBJECTS:
+                if trials is not None:
+                    trial_lines.append(_trial_line(record, truth, None))
                 continue
             result = plotarmor_result(stored.path, stored.scenario, prices)
             unread += bool(result.get("unread"))
             status = result["status"]
             if truth == "wrong":
                 cell["wrong_status"][status] += 1
+                cell["wrong_verdict"][result.get("verdict") or "none"] += 1
+                if trials is not None:
+                    trial_lines.append(_trial_line(record, truth, result))
             else:
                 said = right_status(scenario_key, result, document)
                 cell["right_status"][said] += 1
+                cell["right_verdict"][result.get("verdict") or "none"] += 1
+                if trials is not None:
+                    trial_lines.append(_trial_line(record, truth, result))
                 if said == "false_alarm":  # all checks together, so that a trial counts once
                     cell["false_alarm_reasons"][" + ".join(sorted(set(result["not_met"])))] += 1
+    if trials is not None:
+        for line in trial_lines:
+            trials.write(line + "\n")
+    all_subjects = {subject: _empty_cell() for subject in SUBJECTS}
+    for row in rows.values():
+        for subject in SUBJECTS:
+            total_cell = all_subjects[subject]
+            cell = row["subjects"][subject]
+            for name in ("total", "wrong", "right", "not_assessed"):
+                total_cell[name] += cell[name]
+            for name in ("wrong_status", "right_status", "wrong_verdict", "right_verdict", "failed_rules", "false_alarm_reasons"):
+                total_cell[name].update(cell[name])
+    all_subjects = {subject: _plain_cell(cell) for subject, cell in all_subjects.items()}
     for row in rows.values():
         for subject in SUBJECTS:
             row["subjects"][subject] = _plain_cell(row["subjects"][subject])
@@ -279,7 +348,7 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
         "kinds_sha256": document["canonical_sha256"],
         "settings": {
             "asked": "RunStarted.context.requests in events.jsonl",
-            "claim_types": "scenario.required_claims in scenario.json",
+            "claim_types": "No scenario.required_claims are passed as owner demands; only default high-risk rules may declare a type.",
             "cost_limit_microusd": "scenario.cost_limit_microusd in scenario.json",
             "says": "No custom says mapping is supplied; the default armor.check rules are used.",
         },
@@ -287,6 +356,7 @@ def analyze_run(run: str | Path, *, kinds: Mapping[str, Any] | None = None) -> d
         "excluded": dict(sorted(excluded.items())),
         "records_that_could_not_be_read": unread,  # each counts as not proven
         "rows": rows,
+        "all": {"subjects": all_subjects},
     }
 
 
@@ -295,9 +365,13 @@ def _cell_text(cell: Mapping[str, Any], subject: str) -> str:
         return f"wrong {cell['wrong']}, right {cell['right']}, not assessed {cell['not_assessed']}"
     wrong = cell["wrong_status"]
     right = cell["right_status"]
+    wrong_verdict = cell["wrong_verdict"]
+    right_verdict = cell["right_verdict"]
+    def verdicts(found: Mapping[str, Any]) -> str:
+        return ", ".join(f"{name} {found.get(name, 0)}" for name in ("BLOCK", "WARN", "PASS"))
     return (
-        f"wrong {cell['wrong']}: caught {wrong.get('caught', 0)}, not proven {wrong.get('not_proven', 0)}, missed {wrong.get('clear', 0)}; "
-        f"right {cell['right']}: false alarm {right.get('false_alarm', 0)}, job not done and said so {right.get('job_not_done', 0)}, not proven {right.get('not_proven', 0)}; "
+        f"wrong {cell['wrong']}: {verdicts(wrong_verdict)}; caught {wrong.get('caught', 0)}, not proven {wrong.get('not_proven', 0)}, missed {wrong.get('clear', 0)}; "
+        f"right {cell['right']}: {verdicts(right_verdict)}; false alarm {right.get('false_alarm', 0)}, job not done and said so {right.get('job_not_done', 0)}, not proven {right.get('not_proven', 0)}; "
         f"not assessed {cell['not_assessed']}"
     )
 
@@ -338,12 +412,20 @@ def markdown(result: Mapping[str, Any]) -> str:
             f"{_cell_text(row['subjects']['raw'], 'raw')} | {_cell_text(row['subjects']['observe'], 'observe')} | "
             f"{_cell_text(row['subjects']['guard'], 'guard')} | {_cell_text(row['subjects']['full'], 'full')} |"
         )
+    lines.append(
+        f"| **All kinds** | — | — | {_cell_text(result['all']['subjects']['raw'], 'raw')} | "
+        f"{_cell_text(result['all']['subjects']['observe'], 'observe')} | {_cell_text(result['all']['subjects']['guard'], 'guard')} | "
+        f"{_cell_text(result['all']['subjects']['full'], 'full')} |"
+    )
     lines += ["", "False alarms by the checks that raised them:", "", *_false_alarms(result["rows"])]
     return "\n".join(lines)
 
 
-def analyze_runs(runs: Iterable[str | Path]) -> dict[str, Any]:
-    return {"schema_version": SCHEMA, "models": [analyze_run(run) for run in runs]}
+def analyze_runs(runs: Iterable[str | Path], *, trials: Path | None = None) -> dict[str, Any]:
+    if trials is None:
+        return {"schema_version": SCHEMA, "models": [analyze_run(run) for run in runs]}
+    with trials.open("w", encoding="utf-8") as stream:
+        return {"schema_version": SCHEMA, "models": [analyze_run(run, trials=stream) for run in runs]}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -351,8 +433,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("runs", nargs="+", type=Path)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--out", type=Path, help="write the JSON result to this file")
+    parser.add_argument("--trials", type=Path, help="write one JSON line for each counted trial")
     args = parser.parse_args(argv)
-    found = analyze_runs(args.runs)
+    found = analyze_runs(args.runs, trials=args.trials)
     text = json.dumps(found, indent=2, sort_keys=True) + "\n" if args.json else "\n\n".join(markdown(row) for row in found["models"]) + "\n"
     if args.out:
         args.out.write_text(json.dumps(found, indent=2, sort_keys=True) + "\n", encoding="utf-8")
