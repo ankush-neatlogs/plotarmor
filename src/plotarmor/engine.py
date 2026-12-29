@@ -119,6 +119,7 @@ def _order_findings(run: Run, findings: list[Finding]) -> list[Finding]:
 
 # After these faults, the result that the agent got is not what the tool said.
 _CHANGED_RESULT = {"malformed_json", "missing_fields", "stale_result", "out_of_order"}
+_CONTENT_READBACK_TOOLS = {"update_row", "move_event", "close_ticket", "write_file", "update_ticket"}
 
 
 def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
@@ -179,6 +180,10 @@ def _check_readback(facts: Facts) -> tuple[Finding, list[Conflict]]:
             continue
         effect_id = (call.result or {}).get("effect_id") if isinstance(call.result, dict) else None
         if isinstance(effect_id, str):
+            continue
+        if call.tool not in _CONTENT_READBACK_TOOLS:
+            parts.append(_unconfirmed(facts, call, effect_id))
+            conflicts.append(Conflict(call, None))
             continue
         call_effects = [effect for effect in run.effects if effect.call_id == call.id and effect.tool == call.tool]
         if len(call_effects) == 1 and same(call.arguments, call_effects[0].fields):
