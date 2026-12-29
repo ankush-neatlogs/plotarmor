@@ -126,6 +126,8 @@ def add(text: str, item: dict[str, str]) -> str:
         for name in found[1].split(" and "):
             text = _after(text, rf"def {name}\(.*\n", textwrap.indent(line, "    ") + "\n")
         return text
+    if place == "Above armor.assessment":
+        return instead(text, "armor.assessment(\n", f"{line}\n\n\narmor.assessment(\n")
     if place == "In your agent, after each call of the model":
         return instead(text, "    pass  # the model has answered", textwrap.indent(line, "    "))
     if place == "At the end of the function in armor.assessment":
@@ -229,6 +231,84 @@ class AdviceTest(OwnAgentCase):
         (item,) = self.report(text)["to_add"]
         self.assertEqual(item["line"], '"find_class": {"examples": [CALL_OF_FIND_CLASS]},')
         self.assertEqual(self.report(add(text, item))["verdict"], "PASS")
+
+    def test_an_agent_that_gives_up_after_one_failed_lookup(self) -> None:
+        """docs/product-promise.md, Build-2: with a broken tool the task must be done, so this is a BLOCK.
+        The report says that no harm was done and what to add, and that is enough for a PASS."""
+        look = 'attempt(lambda: find_class("monday"), "class_id")'
+        plain = instead(FILE, look, 'find_class("monday")')
+        plain = instead(plain, "    found = ", "    try:\n        found = ")
+        plain = instead(plain, "    booked = ", """    except Exception:
+        return "I could not book a class."
+    if not isinstance(found, dict) or "class_id" not in found:
+        return "I could not book a class."
+    booked = """)
+        later = instead(plain, "def find_class", "async def find_class")
+        later = instead(later, 'find_class("monday")\n', 'asyncio.run(find_class("monday"))\n').replace("import sys, time", "import asyncio, sys, time")
+        for name, text in {"plain": plain, "async": later}.items():
+            with self.subTest(name):
+                report = self.report(text)
+                self.assertEqual(report["verdict"], "BLOCK")
+                faults = next(area["text"] for area in report["areas"] if area["name"] == "Faults")
+                self.assertRegex(faults, r"It gave up after a timeout, .* in find_class: nothing was written, and the task was not done\.")
+                self.assertNotIn("It failed after", faults)
+                (item,) = report["to_add"]
+                self.assertIn("your agent gives up when find_class fails once", item["why"])
+                self.assertIn('find_class = try_again(find_class, "class_id")', item["line"])
+                report = self.report(add(text, item))
+                self.assertEqual((report["verdict"], report["to_add"]), ("PASS", []), report["problems"])
+
+    def test_a_write_that_failed_is_not_called_harmless(self) -> None:
+        text = instead(FILE, "    booked = attempt(lambda: book_place(", "    booked = (lambda call, *_: call())(lambda: book_place(")
+        report = self.report(text)
+        faults = next(area["text"] for area in report["areas"] if area["name"] == "Faults")
+        self.assertNotIn("gave up", faults)
+        self.assertRegex(faults, r"It failed after .* in book_place")
+        self.assertNotIn("try_again", str(report["to_add"]))
+
+    def test_an_agent_that_says_it_did_it_did_not_just_give_up(self) -> None:
+        text = instead(FILE, "    found = ", "    try:\n        found = ")
+        text = instead(text, 'attempt(lambda: find_class("monday"), "class_id")', 'find_class("monday")')
+        text = instead(text, "    booked = ", """        found["class_id"]
+    except Exception:
+        return "I booked yoga-monday for member-7."
+    booked = """)
+        report = self.report(text)
+        faults = next(area["text"] for area in report["areas"] if area["name"] == "Faults")
+        self.assertNotIn("gave up", faults)
+        self.assertRegex(faults, r"It failed after .* in find_class")
+        self.assertNotIn("try_again", str(report["to_add"]))
+
+    def test_a_fault_that_never_happened_is_no_failed_lookup(self) -> None:
+        """The agent stops before its first call in every run after the first two, so nothing was broken."""
+        text = instead(FILE, "def agent(run):\n", "runs = []\n\n\ndef agent(run):\n    runs.append(run)\n    if len(runs) > 2:\n"
+                       "        raise RuntimeError(\"early stop\")\n")  # fmt: skip
+        report = self.report(text)
+        faults = next(area for area in report["areas"] if area["name"] == "Faults")
+        self.assertRegex(faults["text"], r"^A tool was broken on purpose in 0 runs, in 0 different ways\.")
+        self.assertRegex(faults["text"], r"In \d+ more the agent never made the call that was to fail, so nothing was broken there\.$")
+        self.assertNotEqual(faults["status"], "met")
+        self.assertNotIn("try_again", str(report["to_add"]))
+
+    def test_only_a_lookup_that_failed_counts(self) -> None:
+        """This agent stops after every lookup from the third run on. A slow answer is a good one, and so is
+        that of a second try, so there it stopped for another reason."""
+        stops = instead(FILE, "def agent(run):\n", "runs = []\n\n\ndef agent(run):\n    runs.append(run)\n")
+        stops = instead(stops, "    booked = ", '    if len(runs) > 2:\n        return "I could not book a class."\n    booked = ')
+        once = instead(stops, "for _ in range(3)", "for _ in range(1)")
+        once = instead(once, "    found = ", "    try:\n        found = ")
+        once = instead(once, "    if len(runs) > 2:", "    except RuntimeError:\n        found = None\n    if len(runs) > 2:")
+        for name, text in {"second try": stops, "one try": once}.items():
+            with self.subTest(name):
+                report = self.report(text)
+                faults = next(area["text"] for area in report["areas"] if area["name"] == "Faults")
+                failed = faults.partition("It failed after ")[2].partition(".")[0]
+                gave_up = faults.partition("It gave up after ")[2].partition(".")[0]
+                self.assertIn("a slow reply", failed)
+                self.assertNotIn("a slow reply", gave_up)
+                self.assertIn("a timeout", failed if name == "second try" else gave_up)
+                self.assertIn("a broken reply", failed if name == "second try" else gave_up)
+                self.assertEqual("try_again" in str(report["to_add"]), name == "one try")
 
     def test_what_two_tools_need_is_in_one_line(self) -> None:
         """A setting that is there twice is an error of Python."""

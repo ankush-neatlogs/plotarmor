@@ -42,7 +42,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     "shield.rules": BASE,  # the decision table, which every store uses
     "faults": BASE,
     # `armor.check` hands the stored events to `review`, and loads it only then.
-    "runtime": BASE | {"chain", "shield", "faults", "review"},
+    "runtime": BASE | {"chain", "shield", "faults", "review", "runtime.payloads"},
+    "runtime.payloads": BASE,  # what is never stored. An import keeps to the same rule
     # What a person reads about a run: the words for the checks, and the verdict with its reasons.
     "words": BASE,
     "review": ENGINE | {"runtime", "receipts", "words"},
@@ -54,7 +55,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "agents": BASE | {"runtime", "sandbox", "chain", "faults", "shield"},
     # What is concluded from the records.
     "stats": set(),
-    "toolcert": BASE | {"chain", "faults", "runtime"},
+    "toolcert": BASE | {"chain", "faults", "runtime", "runtime.payloads"},
     # Repeats with and without a fault are counted by the same rule.
     "chaosbench": ENGINE | {"agents", "runtime", "stats", "faults", "stability"},
     "stability": ENGINE | {"agents", "runtime", "stats"},
@@ -65,8 +66,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     "certificate": BASE,
     "drift": BASE | {"stats"},
     # The outside.
-    "adapters": BASE | {"runtime"},
-    "ingest": BASE,
+    "adapters": BASE | {"runtime", "runtime.payloads"},
+    "ingest": BASE | {"runtime.payloads"},
     "storage": BASE | {"shield.rules"},
     "client": BASE,
     # The runner hands each ledger to the graders, so it may import them. They may not import it.

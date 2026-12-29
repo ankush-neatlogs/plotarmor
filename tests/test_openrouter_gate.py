@@ -73,7 +73,7 @@ class GateTest(unittest.TestCase):
             self.assertIn(name.encode(), data)
             self.assertEqual(ledger.spent, held)
             with self.assertRaises(CapReached):
-                openrouter.read_answer(ledger, held, b'{"model":"qwen/qwen3.8-flash"}')
+                openrouter.read_answer(ledger, held, b'{"model":"qwen/qwen3.8-flash"}', "sk-secret")
             self.assertEqual(ledger.spent, held)
 
     def test_duplicate_fields_in_an_answer_consume_the_hold_and_stop_the_run(self) -> None:
@@ -89,7 +89,7 @@ class GateTest(unittest.TestCase):
                     before = ledger.spent
                     held = ledger.hold(1)
                     with self.assertRaises(CapReached):
-                        openrouter.read_answer(ledger, held, raw)
+                        openrouter.read_answer(ledger, held, raw, "sk-secret")
                     self.assertAlmostEqual(ledger.spent, before + held)
 
     def test_unbudgeted_script_stops_before_it_can_run(self) -> None:

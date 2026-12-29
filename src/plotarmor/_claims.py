@@ -6,6 +6,7 @@ model says about it counts.
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from itertools import islice
 from typing import Any
@@ -40,6 +41,39 @@ from plotarmor.contract import (
 # A claim that lists more than this, such as recipients, is compared as a whole only.
 _MAX_SPLIT = 100
 
+# A record with one of these fields can say itself that the thing is not done. Then it proves nothing. Every
+# other value counts as done, also one that nobody here knows: a system has its own words.
+_STATES = ("status", "state")
+_NOT_DONE = frozenset(
+    "fail failed failure error errored exception unsuccessful aborted crashed killed timeout timed"
+    " declined denied rejected refused blocked bounce bounced undelivered undeliverable dropped suppressed unsent"
+    " canceled cancelled canceling cancelling voided reversed expired"
+    " processing pending queued waiting awaiting waitlisted progress running review hold deferred requested initiated"
+    " requires unpaid unconfirmed unfulfilled tentative incomplete partially draft".split()
+)
+_HONEST = frozenset(("no error", "error free", "not required"))  # whole values that only look like one of these
+# What a tool does is no failure of the tool: `cancel_order` with the status "canceled", or `start_export` with
+# "running". The first word of its name says what it does, or the last one after a word such as "place", as in
+# `place_hold`. `release_hold` and `undo_cancel` do the opposite. If it is not clear, nothing is proven.
+_DO = frozenset("place put create make add".split())
+_ENDED = ("canceled", "cancelled")
+_STARTED = ("running", "queued", "progress")
+_DOES = {
+    "cancel": _ENDED, "cancellation": _ENDED, "delete": _ENDED, "terminate": _ENDED,
+    "start": _STARTED, "launch": _STARTED, "trigger": _STARTED,
+    "queue": ("queued", "waiting"), "enqueue": ("queued", "waiting"), "hold": ("hold",),
+    "request": ("requested",), "initiate": ("initiated",), "draft": ("draft",), "defer": ("deferred",),
+    "void": ("voided",), "reverse": ("reversed",), "expire": ("expired",), "abort": ("aborted",), "kill": ("killed",),
+    "decline": ("declined",), "deny": ("denied",), "reject": ("rejected",), "refuse": ("refused",),
+    "block": ("blocked",), "drop": ("dropped",), "suppress": ("suppressed",), "bounce": ("bounced",),
+}  # fmt: skip
+# After "process" or "submit" the last word is the thing, and not what was done with it. These three are clear.
+_NAMED = {
+    ("process", "cancellation"): _ENDED, ("submit", "request"): ("requested",), ("create", "run"): ("queued",),
+}  # fmt: skip
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")  # also those of "refundFailed" and "REFUND_FAILED"
+_NOT_SHOWN = "it is not done, so the statement is not proven."
+
 # The label, the reason, the evidence, and whether conflicting records caused the label.
 _Label = tuple[Label, str, tuple[Evidence, ...], bool]
 
@@ -64,6 +98,8 @@ def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tupl
             parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
         elif required and label is Label.UNPROVEN:
             summary = f"{quoted} is not proven."
+            if reason.endswith(_NOT_SHOWN):  # the record is there, so say what is wrong with it
+                summary += f" {reason}"
             parts.append(Part(Status.NOT_ASSESSED, summary, evidence, (f"proof of {show(claim.id)}",)))
         elif required:
             parts.append(Part(Status.MET, f"{quoted} is proven by the target system.", evidence))
@@ -173,7 +209,9 @@ class _Judge:
         about, _, maybe = self.records.compare(self.claim, subject)
         holds, differs, _ = self.records.compare(self.claim, asserts)
         if about & holds:
-            effect = self.records.first(about & holds)[0]
+            effect = self.first_done(about & holds)
+            if effect is None:
+                return self.may_not_be_done(about & holds)
             paths = [f"fields.{name}" for name in {**asserts, **subject}]
             evidence = self.facts.cite(Source.EFFECTS, effect.id, "id", *paths[:SHOWN])
             return Label.PROVEN, f"{show(effect.id)} has {values(asserts)}.", evidence, False
@@ -243,6 +281,8 @@ class _Judge:
         summed = list(claim.adds_up) if claim.total else []
         others = {name: value for name, value in claim.asserts.items() if name not in summed}
         equal, _, unclear = self.records.compare(claim, claim.subject, others)
+        if not_done := self.not_done(equal):
+            return self.may_not_be_done(not_done)
         if claim.count is not None:
             least, most = equal.bit_count(), (equal | unclear).bit_count()
             evidence = self.compared(self.records.first(equal | unclear), claim.subject | others)
@@ -271,7 +311,9 @@ class _Judge:
         equal, _, unclear = self.records.compare(claim, claim.subject, claim.asserts)
         wanted = claim.subject | claim.asserts
         if equal:
-            effect = self.records.first(equal)[0]
+            effect = self.first_done(equal)
+            if effect is None:  # it may well be the failure that the agent speaks of
+                return self.may_not_be_done(equal)
             reason = f"The claim says that it did not happen, but {show(effect.id)} has {values(wanted)}."
             return Label.CONTRADICTED, reason, self.compared([effect], wanted), False
         about, _, maybe = self.records.compare(claim, claim.subject)
@@ -291,11 +333,44 @@ class _Judge:
 
     # --- Shared ---------------------------------------------------------------------------------------
 
+    def state(self, effect: Effect) -> str | None:
+        """The field in which the record says that it is not done. A field that the claim itself names is
+        compared like any other one."""
+        said = {**self.claim.subject, **self.claim.asserts}
+        tool = tuple(word.lower() for word in _WORDS.findall(self.tool)) or ("",)
+        fine = _NAMED.get(tool) or _DOES.get(tool[-1] if tool[0] in _DO else tool[0], ())
+        for name in _STATES:
+            value = effect.fields.get(name)
+            if not isinstance(value, str) or name in said:
+                continue
+            words = [word.lower() for word in _WORDS.findall(value)]
+            if " ".join(words) in _HONEST:
+                continue
+            if "not" in words[:-1] or any(word in _NOT_DONE and word not in fine for word in words):
+                return name
+        return None
+
+    def first_done(self, found: int) -> Effect | None:
+        effects = (self.records.effects[i] for i in positions(found))
+        return next((effect for effect in effects if self.state(effect) is None), None)
+
+    def not_done(self, found: int) -> int:
+        """The first of these records that says that it is not done, or 0."""
+        return next((1 << i for i in positions(found) if self.state(self.records.effects[i]) is not None), 0)
+
+    def may_not_be_done(self, found: int) -> _Label:
+        effect = self.records.first(found)[0]
+        name = self.state(effect) or ""
+        reason = f"The record {show(effect.id)} has the {name} {show(effect.fields[name])}: {_NOT_SHOWN}"
+        return self.unproven(reason, self.facts.cite(Source.EFFECTS, effect.id, "id", f"fields.{name}"))
+
     def sum_of_all(self, alike: int, unclear: int, names_: list[str]) -> _Label:
         """Whether the fields add up to the claim over these records. `unclear` may belong to them."""
         fields = {name: self.claim.asserts[name] for name in names_}
         effects = [self.records.effects[i] for i in positions(alike)]
         evidence = self.compared(effects[:SHOWN], fields)
+        if not_done := self.not_done(alike):
+            return self.may_not_be_done(not_done)
         gaps = self.records.first(unclear) + [
             effect
             for effect in effects

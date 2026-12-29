@@ -35,7 +35,7 @@ from plotarmor.runtime.effects import (
 from plotarmor.runtime.layers import Execution, Recorder, ShieldGuard, Unprotected
 from plotarmor.runtime.log import StoredRunLog
 from plotarmor.runtime.patience import Patience, submit
-from plotarmor.runtime.payloads import payload
+from plotarmor.runtime.payloads import must_be_there, payload
 from plotarmor.runtime.store import read_work
 from plotarmor.runtime.tools import same_system, trying
 from plotarmor.schema import (
@@ -380,10 +380,12 @@ class Run:
 
     def message(self, content: Any, role: Role | str = Role.USER) -> None:
         """Record a message that is part of the run, such as the task."""
+        must_be_there(content, "run.message(...)")
         self._note(lambda: Message(new_id("message"), Role(role), payload(content)))
 
     def final(self, content: Any) -> None:
         """Record the message that the user received at the end. Its claims are checked."""
+        must_be_there(content, "run.final(...)")
         self._note(lambda: Message(new_id("message"), Role.AGENT, payload(content), final=True))
 
     def usage(
@@ -606,13 +608,41 @@ class OneCall:
             self._run._log.end(outcome, f"one call outside a run {code}".strip())
 
 
+# The redacted fields of each tool that this process has wrapped, by organization, project and name. A run
+# can be asked for something that only a sub-agent has a tool for, and that agent has its own Armor.
+_redacted: dict[tuple[str, str, str], set[str]] = {}
+
+
+def note_wrapped(scope: RunContext, tool: ToolDef) -> None:
+    """If several tools of the project have this name, the fields of all of them are kept out."""
+    _redacted.setdefault((scope.org_id, scope.project_id, tool.name), set()).update(tool.redact)
+
+
 def _without_secrets(context: RunContext, tools: tuple[ToolDef, ...]) -> RunContext:
-    """For storage. A request repeats the arguments of its tool, so the same fields are taken out."""
+    """For storage. A request repeats the arguments of its tool, so the same fields are taken out. If
+    nobody has wrapped the tool yet, nobody knows which: then the request is stored without any field, and
+    what it asked for is `not_assessed`."""
     if context.requests is None:
         return context
-    redact = {tool.name: tool.redact for tool in tools}
+    redact: dict[str, Iterable[str]] = {tool.name: tool.redact for tool in tools}
+    for name in {request.tool for request in context.requests} - redact.keys():
+        elsewhere = _redacted.get((context.org_id, context.project_id, name))
+        if elsewhere is not None:
+            redact[name] = elsewhere
+    unknown = sorted({request.tool for request in context.requests} - redact.keys())
+    if unknown:
+        logger.warning(
+            "The requests for %s are recorded without their fields, because no tool of that name is wrapped yet. "
+            "Wrap the tools before the run starts.",
+            ", ".join(unknown),
+        )
     requests = tuple(
-        replace(request, fields=payload(request.fields, redact.get(request.tool, ())).value or {})
+        replace(
+            request,
+            fields={}
+            if request.tool in unknown
+            else payload(request.fields, tuple(redact[request.tool])).value or {},
+        )
         for request in context.requests
     )
     return replace(context, requests=requests)

@@ -74,7 +74,9 @@ The store checks the project, record identity and digest on each read. A final p
 | One statement, and the wait for a lock | 5 seconds | The request fails with 503, and the Shield follows `on_shield_failure` |
 | A connection from the pool | 2 seconds | The same |
 
-The caller of `retry` and `finish` sends a record, and only its place, its state and its attempt number are used, to say which attempt is meant. What is saved is made from the stored record. So a caller cannot remove a settlement, or change the tool, the hash of the content or the times of a slot. A person's decision has the name that is the label of the key. It is stored whole or not at all: `confirmed_by: person` needs a settlement, and its `happened` must fit the state.
+The caller of `retry` and `finish` sends a record, and only its place, its state and its attempt number are used, to say which attempt is meant. What is saved is made from the stored record. So a caller cannot remove a settlement, or change the tool, the hash of the content or the times of a slot. If the tool answered about something else, the write may have happened and no lookup can deny it. Then `retry`, and `finish` as `failed`, get 409 without a settlement: a person decides, or an effect that is found.
+
+A person's decision has the name that is the label of the key. It is stored whole or not at all: `confirmed_by: person` needs a settlement, and its `happened` must fit the state.
 
 The stored result of a write is given to a key with the scope `ingest` only, through the methods of the action store. No address for reading returns it, and an action receipt does not hold it.
 

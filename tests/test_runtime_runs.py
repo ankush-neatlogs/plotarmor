@@ -7,7 +7,11 @@ import contextvars
 import logging
 import sys
 import threading
+import warnings
+from dataclasses import replace
+from typing import Any
 
+from plotarmor.adapters import anthropic, langgraph, openai_agents
 from plotarmor.runtime import current_run, to_run
 from plotarmor.schema import Request, Role
 from tests.runtime_support import RuntimeCase
@@ -16,10 +20,45 @@ REQUEST = Request("request-1", "ticket", "create_refund", {"order_id": "order-1"
 
 
 class ContextTest(RuntimeCase):
+    def test_an_answer_that_nobody_awaited_is_refused(self) -> None:
+        """The agent has not run, and the program would end as if it had."""
+        ran = []
+
+        async def agent() -> str:
+            ran.append(1)
+            return "It is on its way."
+
+        for name in ("final", "message"):
+            with self.subTest(name), warnings.catch_warnings(), self.armor.run() as run:
+                warnings.simplefilter("error")
+                with self.assertRaisesRegex(TypeError, rf"the agent has not run .*: run\.{name}\(await \.\.\.\)"):
+                    getattr(run, name)(agent())
+            self.assertNotIn("message", self.kinds(run.id))
+
+        async def whole() -> None:
+            async with self.armor.run() as run:
+                with self.assertRaisesRegex(TypeError, "still to be awaited"):
+                    run.final(task := asyncio.ensure_future(agent()))
+                run.final(await task)
+                self.assertEqual(self.kinds(run.id)[-1], "message")
+
+        asyncio.run(whole())
+        self.assertEqual(ran, [1])
+
+    def test_adapters_refuse_a_result_that_nobody_awaited(self) -> None:
+        async def result() -> dict[str, Any]:
+            return {"messages": []}
+
+        for adapter in (langgraph, openai_agents, anthropic):
+            with self.subTest(adapter.__name__), self.armor.run() as run:
+                with self.assertRaisesRegex(TypeError, r"record\(run, await \.\.\.\)"):
+                    adapter.record(run, result())
+
     def test_the_context_is_what_the_program_said(self) -> None:
         armor = self.make(
             organization="org-demo", project="support", plane="build", synthetic=True, certificate_id="cert-1"
         )
+        armor.tool(lambda order_id: "refunded", name="create_refund")
         with armor.run(task_id="ticket-1", requests=[REQUEST], run_id="run-1") as run:
             self.assertIs(current_run(), run)
         self.assertIsNone(current_run())
@@ -32,6 +71,16 @@ class ContextTest(RuntimeCase):
         self.assertEqual(
             (context.plane, context.synthetic, context.certificate_id), ("build", True, "cert-1")
         )
+
+    def test_a_request_is_stored_without_its_fields_if_nobody_has_wrapped_its_tool(self) -> None:
+        """Nobody can know then which of them must never be stored. The program and the Shield keep them."""
+        armor = self.make(organization="org-demo", project="nothing-wrapped")
+        with self.assertLogs("plotarmor", logging.WARNING) as logged:
+            with armor.run(requests=[REQUEST]) as run:
+                pass
+        self.assertIn("Wrap the tools before the run starts", logged.output[0])
+        self.assertEqual(run.context.requests, (REQUEST,))
+        self.assertEqual(self.bodies("run_started")[0].context.requests, (replace(REQUEST, fields={}),))
 
     def test_an_invalid_context_is_refused(self) -> None:
         for settings in ({"task_id": " "}, {"run_id": ""}, {"requests": [{"id": "request-1"}]}):

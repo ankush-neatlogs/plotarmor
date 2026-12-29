@@ -240,17 +240,17 @@ class Shield:
         return result
 
     def _end(
-        self, job: _Job, slot: ActionRecord, ending: Callable[[ToolDef, Any], rules.Ending], came: Any
+        self, job: _Job, slot: ActionRecord, ending: Callable[[ExternalAction, ToolDef, Any], rules.Ending], came: Any
     ) -> None:
         """Store how the write ended. The agent gets the tool's answer in any case. If this fails, the
         slot stays claimed, and a repeat is resolved by read-back."""
         try:
-            end, now = ending(job.tool, came), job.now()
+            end, now = ending(job.action, job.tool, came), job.now()
             self._store.finish(
                 slot,
                 end.state,
                 now,
-                settles_at_ms=rules.settles_after_end(job.tool, now),
+                settles_at_ms=rules.settles_after_end(job.tool, job.claimed, end, now),
                 effect_id=end.effect_id,
                 result=end.result,
                 confirmed_by=ConfirmedBy.RESPONSE if end.state is ActionState.DONE else None,
@@ -452,6 +452,8 @@ def _conflict(claim: Claim, found: _Found, slots: tuple[ActionRecord, ...]) -> _
 
 
 def _uncertain(claim: Claim, found: _Found, why: str) -> _Verdict:
+    if claim.record.attempt.never_settles:
+        why = f"the tool answered about something else, and {why}"
     reason = f"{_by(claim.record)} may have made this write: {why}."
     slots = _of_this_action(claim, (claim.record, *claim.others))
     return _Verdict(Decision.REFUSE_UNCERTAIN, reason, claim.record, found, slots=slots)

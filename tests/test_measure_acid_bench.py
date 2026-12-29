@@ -26,6 +26,8 @@ from measurements.acid_bench.guard import Guard
 from measurements.acid_bench.relay import Relay, openrouter
 from measurements.acid_bench.report import TASKS, report
 from measurements.responses_bridge import Ledger
+from plotarmor.models.keys import without_key
+from tests.key_forms import forms
 from tests.plans_support import STARTED, pinned
 
 LOST = {"status": "error", "error": {"code": 504, "message": "Gateway timeout"}}
@@ -208,8 +210,10 @@ class Provider(BaseHTTPRequestHandler):
         usage = {"prompt_tokens": 1000, "completion_tokens": 100}
         model = "another" if getattr(self.server, "wrong_model", False) else body["model"]
         data = json.dumps(
-            {"model": model, "choices": [], "usage": usage, "error": {"message": "key sk-secret, why it failed"}}
+            {"model": model, "choices": [], "usage": usage, "error": {"message": "key sk-***ret, why it failed"}}
         ).encode()
+        if form := getattr(self.server, "sends_back", None):
+            data = data.replace(b"sk-***ret", form.encode())
         if getattr(self.server, "ambiguous", False):
             data = data.replace(b'"completion_tokens": 100', b'"completion_tokens": 99999, "completion_tokens": 0')
         self.send_response(self.status)
@@ -309,7 +313,26 @@ class RelayTest(unittest.TestCase):
             status, text = self.ask(self.relay())
             self.assertEqual(status, Provider.status)
             self.assertIn(says, text)
-            self.assertNotIn("sk-secret", text)
+            self.assertNotIn("sk-***ret", text)
+
+    def test_an_answer_or_an_error_with_the_key_is_not_passed_on_and_ends_the_run(self) -> None:
+        self.addCleanup(setattr, Provider, "status", 200)
+        for Provider.status, where in ((200, "an answer"), (500, "an error with HTTP 500"), (401, "an error with HTTP 401")):
+            some = forms("sk-secret") if Provider.status == 200 else {"plain": "sk-secret", **dict([forms("sk-secret").popitem()])}
+            for name, form in some.items():
+                with self.subTest(status=Provider.status, form=name):
+                    self.setUp()
+                    self.provider.sends_back = form  # type: ignore[attr-defined]
+                    relay = self.relay()
+                    answers = [self.ask(relay) for _ in range(2)]
+                    self.assertEqual(([status for status, _ in answers], len(self.seen)), ([402, 402], 1))
+                    self.assertIn(f"sent our API key back in {where}", relay.stopped or "")
+                    ledger = self.ledger._path.read_text()
+                    self.assertIn(f"the key came back in {where}", ledger)
+                    self.assertGreater(self.ledger.spent, 0.11)  # the whole reservation
+                    for text in (ledger, relay.stopped, *(text for _, text in answers)):
+                        self.assertNotIn(form, text)
+                        self.assertFalse(without_key("sk-secret", text)[1])
 
     def test_a_refusal_that_all_would_get_ends_the_run_and_a_passing_one_does_not(self) -> None:
         self.addCleanup(setattr, Provider, "status", 200)

@@ -118,12 +118,32 @@ Each claim gets one receipt.
 | Label | When |
 |---|---|
 | `unproven` | `tool` is null (no rule can match it), the claim says nothing to compare, `effects` is null, the records it depends on conflict (see read-back), or the tool only reads |
+| `unproven` | Every effect that would settle it as below has a `status` or `state` that says it is not done (see below) |
 | `proven` | An effect of that tool matches `subject` and has every value in `asserts`. Cite that effect |
 | By the next table | The claim is about several records, or says that something did not happen |
 | `contradicted` | An effect that matches `subject` has a field in `asserts` with a different value, or every effect of that tool has a different value in a field of `subject` |
 | `unproven` | The records cannot settle it, because they lack a field that `subject` or `asserts` names |
 
 Take the first row that applies. Null on either side counts as a field that is lacking. `effects` that hold no record of the tool show that it wrote nothing, so the claim is `contradicted`. A receipt leaves out values of more than 200 characters that the claim does not repeat, and shows at most 10 fields of records, or of each item in a list.
+
+**A record that says that it is not done.** An effect proves nothing if its field `status` or `state` is a text with one of these words:
+
+| | |
+|---|---|
+| It went wrong | `fail`, `failed`, `failure`, `error`, `errored`, `exception`, `unsuccessful`, `aborted`, `crashed`, `killed`, `timeout`, `timed` (out) |
+| Somebody or something stopped it | `declined`, `denied`, `rejected`, `refused`, `blocked`, `bounce`, `bounced`, `undelivered`, `undeliverable`, `dropped`, `suppressed`, `unsent` |
+| It was taken back | `canceled`, `cancelled`, `canceling`, `cancelling`, `voided`, `reversed`, `expired` |
+| It is not over | `processing`, `pending`, `queued`, `waiting`, `awaiting`, `waitlisted`, `progress`, `running`, `review`, `hold`, `deferred`, `requested`, `initiated`, `requires`, `unpaid`, `unconfirmed`, `unfulfilled`, `tentative`, `incomplete`, `partially`, `draft` |
+| Any of them | `not` before another word |
+
+- Only whole words count, in any spelling: `refund_failed`, `In progress`, `ON-HOLD` and `paymentFailed` have one. `no_error`, `error_free` and `not_required` are fine as the whole value.
+- **What the tool itself does is no failure.** `canceled` is done for `cancel_*`, `delete_*`, `terminate_*` and `process_cancellation`, `running`, `queued` and `in progress` for `start_*`, `launch_*` and `trigger_*`, `queued` and `waiting` for `queue_*` and `enqueue_*`, `hold` for `hold_*` and `place_hold`, and `requested`, `voided`, `blocked` and the like for the tool with that verb. The first word of the tool's name has to be the verb, or the last one after `place`, `put`, `create`, `make` or `add`. Three more pairs are known by name: `submit_request` with `requested`, `create_run` with `queued`, and `process_cancellation`. If it is not clear, as in `orders_cancel`, or in `run_payroll` with `running`, the claim stays unproven. **Write the verb first:** `draft_send` with `draft` and `hold_release` with `hold` pass, and wrongly so.
+- **Every other value counts as done,** also a word that is not known here: `captured`, and just as well `submitted`, `sending`, `invalid`, `disputed`, `in_transit`, `skipped` or `stopped`.
+- **Only text in `status` or `state` is read.** Booleans, numbers and other fields are not, such as `failed: true`, `success: false` or `refund_status`.
+- Such an effect contradicts no denial and is in no sum or count: the claim is `unproven`. A field that the claim itself names is compared as usual.
+- No other check looks at these fields: for `outcome.requested_effects`, the duplicates and the Shield, every record that `read_back` returns is an effect that happened.
+
+This rule began on 29 December 2026, with the same version of the engine. A run that was stored before, with such a status, is judged more strictly when it is checked again: a claim that was `proven` can become `unproven`.
 
 **Several records.** Optional fields of a claim say what kind of statement it is.
 

@@ -215,17 +215,18 @@ test("the options of a framework do not cost an error its text", async () => {
 
 test("a request for a tool that is not wrapped yet is stored without its fields", async () => {
   const sink = new Memory();
-  await make({ events: sink }).run({ requests: [{ tool: "later", fields: { card: "4242" } }] }, () => {});
-  assert.ok(!JSON.stringify(sink.events).includes("4242"));
+  await make({ events: sink }).run({ requests: [{ tool: "later", fields: { card: "visa 4242" } }] }, () => {});
+  assert.ok(!JSON.stringify(sink.events).includes("visa")); // not the digits: a random run id can have them
   assert.match(told.join(), /requests for later are recorded without their fields/);
   told = [];
   // Another agent of the project has it, so its fields are known. The one of another project says nothing.
   const settings = { name: "mail", redact: "card", input_schema: { type: "object" } };
   make({ project: "elsewhere" }).tool({ ...settings, redact: [] }, () => 1);
   make().tool(settings, () => 1);
-  await make({ events: sink }).run({ requests: [{ tool: "mail", fields: { card: "4242", to: "ana" } }] }, () => {});
+  await make({ events: sink }).run({ requests: [{ tool: "mail", fields: { card: "visa 4242", to: "ana" } }] }, () => {});
   assert.deepEqual(told, []);
-  assert.ok(!JSON.stringify(sink.events).includes("4242") && JSON.stringify(sink.events).includes("ana"));
+  assert.ok(!JSON.stringify(sink.events).includes("visa"));
+  assert.ok(JSON.stringify(sink.events).includes("ana"));
 });
 
 test("a folder that cannot be used does not stop the agent", async () => {

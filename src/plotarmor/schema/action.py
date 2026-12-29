@@ -6,12 +6,14 @@ other arguments never enter it.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal
 
-from plotarmor.contract import ContractError, added
+from plotarmor.contract import ContractError, added, canonical_json
 from plotarmor.schema.base import Positive, Record, Sha256, ToolName, copy_json, sha256_of
 from plotarmor.schema.events import Payload
 from plotarmor.schema.run import RunContext
@@ -19,6 +21,7 @@ from plotarmor.schema.tool import ToolDef
 
 ACTION_SCHEMA = "plotarmor.action/v1"
 TARGET_SCHEMA = "plotarmor.target/v1"
+NEVER_MS = 2**52  # as a time it is over 100,000 years away. See `Attempt`
 
 
 class NoIdentity(Exception):
@@ -81,12 +84,12 @@ class ExternalAction(Record):
             request
             for request in context.requests or ()
             if request.tool == tool.name
-            and all(normal(request.fields.get(name)) == value for name, value in identity.items())
+            and all(_equal(request.fields.get(name), value) for name, value in identity.items())
         ]
         same = [
             request
             for request in requests
-            if all(normal(request.fields.get(name, value)) == value for name, value in content.items())
+            if all(_equal(request.fields.get(name, value), value) for name, value in content.items())
         ]
         # Without a request record, one is all that can be justified.
         return cls(
@@ -115,6 +118,36 @@ def normal(value: Any) -> Any:
     return value
 
 
+def _equal(value: Any, known: Any) -> bool:
+    """`known` is in its normal form. For Python 1 equals true, and for JSON it does not."""
+    return canonical_json(normal(value)) == canonical_json(known)
+
+
+def clearly_same(value: Any, known: Any) -> bool:
+    """Whether a value in the answer of a tool is for sure the one of the call, which is `known` in its
+    normal form. A system may answer 20 or "20.00" for "20". Whatever nobody but the owner can tell, such as
+    another case, a day with a time or a list in another order, is not clear, and so is a value without a
+    JSON form."""
+    try:
+        if _equal(value, known):
+            return True
+        shown, asked = _decimal(normal(value)), _decimal(known)
+    except (ContractError, RecursionError):
+        return False
+    return shown is not None and shown == asked
+
+
+# "007" and "12E3" are ids that look like numbers, and so is "+49": they are not 7, 12000 and 49.
+_PLAIN = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?")
+
+
+def _decimal(value: Any) -> Decimal | None:
+    """A number, or a text that is nothing but a plain decimal."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return Decimal(repr(value))
+    return Decimal(value) if isinstance(value, str) and _PLAIN.fullmatch(value) else None
+
+
 class ActionState(StrEnum):
     CLAIMED = "claimed"  # stored before the write. After `settles_at_ms` nobody is working on it any more
     UNCERTAIN = "uncertain"  # the call ended without saying whether the write happened
@@ -137,6 +170,10 @@ class Attempt(Record):
     than the start of that read-back, if the write was started. `settles_at_ms`: from then on, an effect
     that cannot be found did not happen. The write must start early enough for that to be true.
 
+    If the tool answered with success, but about another thing, the write did happen, and nobody knows
+    where. A read-back that does not find it then says nothing, however late. So that time never comes, and
+    NEVER_MS is added to it. `over_at_ms` still says when nobody is working on the write any more.
+
     In a record both times are by the clock of the store. They are for comparing, not for showing.
     """
 
@@ -145,6 +182,14 @@ class Attempt(Record):
     at_ms: int
     settles_at_ms: int
     known_effect_ids: tuple[str, ...] | None = None
+
+    @property
+    def never_settles(self) -> bool:
+        return self.settles_at_ms >= NEVER_MS
+
+    @property
+    def over_at_ms(self) -> int:
+        return self.settles_at_ms - NEVER_MS if self.never_settles else self.settles_at_ms
 
 
 @dataclass(frozen=True, slots=True)

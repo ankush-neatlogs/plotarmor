@@ -78,6 +78,18 @@ def send_letter(to: str) -> str:
 
 `read_back` can run in another thread than the tool. A database connection that only works in the thread that made it, as in SQLite, has to be opened anew in each `read_back`.
 
+**Which records to return.** For PlotArmor each returned record is a write that happened: guard mode does not make it again, and it counts as done for what was asked.
+
+| The record in the target system | Return it? |
+|---|---|
+| Done | Yes |
+| Still going on, such as a refund that is `processing` | Yes, with its `status`. If you leave it out, guard mode takes the write for lost and makes a second one |
+| Failed, declined or cancelled, so that nothing was done | No. If you return it, guard mode does not let the agent try again, and the run looks as if the refund had been made |
+
+If the tool itself answers with a record that says `failed`, guard mode takes that answer as the end of the write, and does not let the agent try again, also if `read_back` leaves the record out. Raise an error instead, and declare it as `no_effect` in `errors` if nothing was written.
+
+If a record has a `status` or `state` that says it is not done, such as `processing` or `refund_failed`, the agent's "I refunded it" is not proven, and the verdict is BLOCK. The reason names the value. [contract.md](contract.md#receipts-receiptsfinal_claims) has the words. Any other word, also one of your own system, counts as done. Only text in these two fields is read: `failed: true`, `success: false` or a `refund_status` is not seen, so leave such a record out.
+
 Every record needs an id of its own. If a target system uses an id again, for example a fake one in memory that was restarted, guard mode takes the new record for the old one. `Armor.local` forgets with it.
 
 `ToolDef` in [tool.py](../src/plotarmor/schema/tool.py) explains every field. For tools from elsewhere: `armor.wrap(tools, {"search": {"side_effect": "read"}})`.
@@ -119,7 +131,7 @@ It prints `met`. `print(report)` shows the verdict, the reasons in plain words a
 | Tell PlotArmor | With | Otherwise |
 |---|---|---|
 | What was asked for, from a source outside the agent | `armor.run(requests=[...])` | Nobody can tell if a write was wanted: BLOCK |
-| The last message of the agent | `run.final(text)` | Its claims are not proven: BLOCK |
+| The last message of the agent | `run.final(text)`, or `run.final(await agent())`. Something that is still to be awaited is refused with a `TypeError`: the agent has not run | Its claims are not proven: BLOCK |
 | How the agent words what a tool did | `armor.check(run, says={...})`. Sentences about refunds, charges, emails and tickets of the sandbox tools [are known](receipts.md) | The same |
 | What it cost, and your limit | `run.usage("model", cost_usd=0.002)`, `armor.check(run, tool_cost_usd=0, max_cost_usd=0.05)` | Not known: WARN |
 
@@ -157,7 +169,9 @@ If the work was started again, the Shield may answer a call with the write of an
 | A write without `identity_fields`, or outside a run | It goes through. With `actions` set, it is recorded as `unprotected` |
 | A value that is not JSON, such as an object or a whole number over 2^53 | The agent gets it. It is taken out of the record by name, and the rest is kept (`partial`). Of a list, the first 1,000 items are kept. Over 256 KiB, only the hash is (`too_large`) |
 | A write whose `identity_fields` hold a whole number over 2^53, such as a 64-bit id | It counts as a write without an identity. Pass such ids as text |
-| A value under a secret name such as `password`, `token` or `authorization` | It is removed before storage, also inside JSON text |
+| A value under a secret name such as `password`, `db_password`, `openaiApiKey` or `authorization` | It is removed before storage, also inside JSON text. The last words of the name decide: `password_policy_url`, `token_count` and `next_page_token` stay. Names such as `pin`, `cvv` or `card_number` are not recognized: put them in `redact` |
+| A secret in free text | `Authorization` and `Cookie` headers, bearer tokens, the password in `scheme://user:password@host` and private key blocks are removed, also from error texts. Others are not found: [security.md](security.md#what-is-never-stored-sec-006) lists them |
+| A request for a tool that is not wrapped when the run starts | Its fields are not stored, because nobody knows yet what `redact` says. A tool that another `Armor` of the same project has wrapped is known. Whether it was carried out is then `not_assessed`, and a warning says so. Wrap the tools first |
 | A redacted value that comes back elsewhere | It is taken out of error texts, also in part. A result is searched by field names only: name every field that holds it. A piece of 3 characters or fewer is not found |
 | The hash of a payload that is `too_large` | It covers the value without the redacted fields, so nobody can use it to try out short secrets |
 

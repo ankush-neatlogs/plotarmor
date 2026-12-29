@@ -58,7 +58,7 @@ from measurements.responses_bridge import (  # noqa: E402
     same_settings,
 )
 from plotarmor.contract import loads  # noqa: E402
-from plotarmor.models.http import _hide  # noqa: E402
+from plotarmor.models.keys import without_key  # noqa: E402
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 MODELS = Path(__file__).with_name("models.json")
@@ -130,9 +130,9 @@ class Gate:
         status, answer = 502, _error("the provider gave no answer")
         try:
             with _direct.open(urllib.request.Request(self.openrouter_url, data, headers), timeout=600) as reply:
-                status, answer = reply.status, openrouter.read_answer(model.ledger, held, reply.read())
+                status, answer = reply.status, openrouter.read_answer(model.ledger, held, reply.read(), key)
         except urllib.error.HTTPError as error:
-            status, answer = error.code, _error(f"the provider answered HTTP {error.code}{_said(error, key)}")
+            status, answer = error.code, _error(f"the provider answered HTTP {error.code}{openrouter.read_error(model.ledger, held, error, key)}")
         except (OSError, ValueError):
             pass
         used = answer.get("usage") if status == 200 else None
@@ -193,21 +193,10 @@ def _as_json(done: Any, model: str) -> dict[str, Any]:
     }
 
 
-def _said(error: urllib.error.HTTPError, key: str) -> str:
-    """The provider's own words without the key. After 401 and 403 they are left out: providers quote
-    parts of the key there."""
-    if error.code in (401, 403):
-        return ""
-    try:
-        return f": {_hide(key, error.read(1 << 16).decode(errors='replace'))}"[:2000]
-    except OSError:
-        return ""
-
-
 def _inside(answer: Any, key: str) -> str:
     """OpenRouter can answer 200 with the error of its provider inside."""
     said = answer.get("error") if isinstance(answer, dict) else None
-    return f": {_hide(key, json.dumps(said))}"[:2000] if said else ""
+    return f": {without_key(key, json.dumps(said))[0]}"[:2000] if said else ""
 
 
 def _error(message: str) -> dict[str, Any]:
