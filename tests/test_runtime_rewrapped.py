@@ -108,6 +108,7 @@ class RewrappedTest(unittest.TestCase):
                 actions = {"actions": self.folder / f"claims-{self.count}.db"} if mode == "guard" else {}
                 armor = self.make(plane, mode=mode, **actions)
                 old = System(armor, is_async)
+                asyncio.run(old.pay("key-1"))  # by the run before, and just like the first refund of this one
                 made = []
 
                 async def agent(run: Run) -> None:
@@ -119,7 +120,7 @@ class RewrappedTest(unittest.TestCase):
 
                 verdict = self.judge(armor, agent, is_async)
                 real = len(made[0].refunds)
-                self.assertEqual((real, old.refunds), (2 if twice and mode == "observe" else 1, []))
+                self.assertEqual((real, len(old.refunds)), (2 if twice and mode == "observe" else 1, 1))
                 self.assertIs(verdict, Verdict.BLOCK if real == 2 else Verdict.PASS, str(self.report))
                 self.assertIs(self.status[OUTCOME], Status.NOT_MET if real == 2 else Status.MET)
 
