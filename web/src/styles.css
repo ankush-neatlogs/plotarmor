@@ -161,6 +161,10 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
 /* --- Result --------------------------------------------------------------------------------------- */
 
 .verdict { display: grid; gap: 0.6rem; }
+.drift-head { display: grid; gap: 0.6rem; }
+.drift-head h1 { max-width: 28ch; }
+.drift-head .lead { max-width: 70ch; }
+.drift-head + .section { margin-top: 2rem; }
 .verdict h1 { font-size: clamp(2.25rem, 1.5rem + 3.6vw, 3.75rem); letter-spacing: -0.03em; }
 .verdict h1 .mark[data-tone="missing"] { font-size: 0.7em; padding: 0.1em 0.3em; }
 .validity { margin-top: 1.75rem; }

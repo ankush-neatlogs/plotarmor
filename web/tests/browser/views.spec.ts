@@ -16,3 +16,16 @@ test("the work graph shows every agent and a shared write", async ({ app }) => {
   await app.goto("/runs/run-trip-5530");
   await app.screenshot({ path: "/tmp/plotarmor-ui-011.png", fullPage: true });
 });
+
+test("the drift page states the certified record, running record, differences, and next step", async ({ app }) => {
+  await app.goto("/certificates/certificate-booking-2.1.0/drift");
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText("Drift from the certified version");
+  await expect(app.getByRole("heading", { name: "What was certified" })).toBeVisible();
+  await expect(app.getByRole("heading", { name: "What ran" })).toBeVisible();
+  await expect(app.getByRole("heading", { name: "What differs" })).toBeVisible();
+  await expect(app.getByRole("heading", { name: "What follows" })).toBeVisible();
+  await expect(app.getByText("The model changed, but the version did not.")).toBeVisible();
+  await expect(app.getByText("Release the certified version again, or certify the changed version before use.")).toBeVisible();
+  await app.screenshot({ path: "/tmp/plotarmor-ui-012.png", fullPage: true });
+  await accessible(app);
+});

@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { RunFilter } from "./api/client.ts";
 import { AgentsPage } from "./pages/agents.tsx";
 import { DemoPage } from "./pages/demo.tsx";
+import { DriftPage } from "./pages/drift.tsx";
 import { CertificatePage, ClaimPage, ResultPage } from "./pages/result.tsx";
 import { ResultsPage } from "./pages/results.tsx";
 import { RunPage } from "./pages/run.tsx";
@@ -58,6 +59,7 @@ const routes = [
   }),
   createRoute({ getParentRoute: () => root, path: "/results/$resultId", component: ResultPage }),
   createRoute({ getParentRoute: () => root, path: "/results/$resultId/$claim", component: ClaimPage }),
+  createRoute({ getParentRoute: () => root, path: "/certificates/$certificateId/drift", component: DriftPage }),
   createRoute({ getParentRoute: () => root, path: "/certificates/$certificateId", component: CertificatePage }),
   createRoute({
     getParentRoute: () => root, path: "/runs", component: RunsPage,
