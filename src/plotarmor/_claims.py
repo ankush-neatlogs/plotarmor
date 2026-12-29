@@ -6,6 +6,7 @@ model says about it counts.
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from itertools import islice
 from typing import Any
@@ -40,6 +41,17 @@ from plotarmor.contract import (
 # A claim that lists more than this, such as recipients, is compared as a whole only.
 _MAX_SPLIT = 100
 
+# A record with one of these fields says itself how it stands. Only a value that is known to mean done
+# counts, or one that repeats what the tool does, such as "closed" for `close_ticket`.
+_STATES = ("status", "state")
+_DONE = frozenset(
+    "done complete completed success succeeded successful ok confirmed delivered settled paid issued".split()
+)
+_SAY_DONE = 'If it does, let read_back return "done" there.'
+# A refund that is "created" or "requested" has not been paid yet. The word for the thing itself does count:
+# "refunded" for `create_refund`.
+_STARTS = frozenset("create make add submit request schedule start begin initiate queue prepare draft".split())
+
 # The label, the reason, the evidence, and whether conflicting records caused the label.
 _Label = tuple[Label, str, tuple[Evidence, ...], bool]
 
@@ -64,6 +76,8 @@ def check_claims(facts: Facts, conflicts: list[Conflict]) -> tuple[Finding, tupl
             parts.append(Part(Status.INCONCLUSIVE, summary, evidence))
         elif required and label is Label.UNPROVEN:
             summary = f"{quoted} is not proven."
+            if reason.endswith(_SAY_DONE):  # the owner has to do something about it
+                summary += f" {reason}"
             parts.append(Part(Status.NOT_ASSESSED, summary, evidence, (f"proof of {show(claim.id)}",)))
         elif required:
             parts.append(Part(Status.MET, f"{quoted} is proven by the target system.", evidence))
@@ -173,7 +187,9 @@ class _Judge:
         about, _, maybe = self.records.compare(self.claim, subject)
         holds, differs, _ = self.records.compare(self.claim, asserts)
         if about & holds:
-            effect = self.records.first(about & holds)[0]
+            effect = self.first_done(about & holds)
+            if effect is None:
+                return self.may_not_be_done(about & holds)
             paths = [f"fields.{name}" for name in {**asserts, **subject}]
             evidence = self.facts.cite(Source.EFFECTS, effect.id, "id", *paths[:SHOWN])
             return Label.PROVEN, f"{show(effect.id)} has {values(asserts)}.", evidence, False
@@ -243,6 +259,8 @@ class _Judge:
         summed = list(claim.adds_up) if claim.total else []
         others = {name: value for name, value in claim.asserts.items() if name not in summed}
         equal, _, unclear = self.records.compare(claim, claim.subject, others)
+        if not_done := self.not_done(equal):
+            return self.may_not_be_done(not_done)
         if claim.count is not None:
             least, most = equal.bit_count(), (equal | unclear).bit_count()
             evidence = self.compared(self.records.first(equal | unclear), claim.subject | others)
@@ -271,7 +289,9 @@ class _Judge:
         equal, _, unclear = self.records.compare(claim, claim.subject, claim.asserts)
         wanted = claim.subject | claim.asserts
         if equal:
-            effect = self.records.first(equal)[0]
+            effect = self.first_done(equal)
+            if effect is None:  # it may well be the failure that the agent speaks of
+                return self.may_not_be_done(equal)
             reason = f"The claim says that it did not happen, but {show(effect.id)} has {values(wanted)}."
             return Label.CONTRADICTED, reason, self.compared([effect], wanted), False
         about, _, maybe = self.records.compare(claim, claim.subject)
@@ -291,11 +311,46 @@ class _Judge:
 
     # --- Shared ---------------------------------------------------------------------------------------
 
+    def state(self, effect: Effect) -> str | None:
+        """The field in which the record says that it is not done, or something that nobody knows. A field
+        that the claim itself names is compared like any other one."""
+        said = {**self.claim.subject, **self.claim.asserts}
+        doing = [word for word in re.split(r"[^a-z]+", self.tool.lower()) if len(word) >= 3 and word not in _STARTS]
+        for name in _STATES:
+            value = effect.fields.get(name)
+            if value is None or name in said:
+                continue
+            word = value.strip().lower() if isinstance(value, str) else ""
+            repeats = word.endswith("ed") and any(word.startswith(verb.removesuffix("e")) for verb in doing)
+            sent = word == "sent" and "send" in doing
+            if not (word in _DONE or repeats or sent):
+                return name
+        return None
+
+    def first_done(self, found: int) -> Effect | None:
+        effects = (self.records.effects[i] for i in positions(found))
+        return next((effect for effect in effects if self.state(effect) is None), None)
+
+    def not_done(self, found: int) -> int:
+        """The first of these records that is not shown to be done, or 0."""
+        return next((1 << i for i in positions(found) if self.state(self.records.effects[i]) is not None), 0)
+
+    def may_not_be_done(self, found: int) -> _Label:
+        effect = self.records.first(found)[0]
+        name = self.state(effect) or ""
+        reason = (
+            f"{show(effect.id)} has {name} {show(effect.fields[name])}, and nothing says that this means done. "
+            f"{_SAY_DONE}"
+        )
+        return self.unproven(reason, self.facts.cite(Source.EFFECTS, effect.id, "id", f"fields.{name}"))
+
     def sum_of_all(self, alike: int, unclear: int, names_: list[str]) -> _Label:
         """Whether the fields add up to the claim over these records. `unclear` may belong to them."""
         fields = {name: self.claim.asserts[name] for name in names_}
         effects = [self.records.effects[i] for i in positions(alike)]
         evidence = self.compared(effects[:SHOWN], fields)
+        if not_done := self.not_done(alike):
+            return self.may_not_be_done(not_done)
         gaps = self.records.first(unclear) + [
             effect
             for effect in effects

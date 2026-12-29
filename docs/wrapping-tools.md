@@ -78,6 +78,16 @@ def send_letter(to: str) -> str:
 
 `read_back` can run in another thread than the tool. A database connection that only works in the thread that made it, as in SQLite, has to be opened anew in each `read_back`.
 
+**Which records to return.** For PlotArmor each returned record is a write that happened: guard mode does not make it again, and it counts as done for what was asked.
+
+| The record in the target system | Return it? |
+|---|---|
+| Done | Yes |
+| Still going on, such as a refund that is `processing` | Yes, with its `status`. If you leave it out, guard mode takes the write for lost and makes a second one |
+| Failed, declined or cancelled, so that nothing was done | No. If you return it, guard mode does not let the agent try again, and the run looks as if the refund had been made |
+
+If a record has a field `status` or `state`, the agent's "I refunded it" is proven only by a value that is known to mean done, such as `succeeded`, `completed` or `refunded`. With `processing`, or a word of your own system, the verdict is BLOCK, and the reason names the value. If your word means done, return `"done"` in its place. [contract.md](contract.md#receipts-receiptsfinal_claims) has the list.
+
 Every record needs an id of its own. If a target system uses an id again, for example a fake one in memory that was restarted, guard mode takes the new record for the old one. `Armor.local` forgets with it.
 
 `ToolDef` in [tool.py](../src/plotarmor/schema/tool.py) explains every field. For tools from elsewhere: `armor.wrap(tools, {"search": {"side_effect": "read"}})`.
