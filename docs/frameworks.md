@@ -14,6 +14,8 @@ Each example makes a refund twice in observe mode and once in guard mode. The ex
 scripted model, a fake ledger and a fake transport. It makes no network call and uses no key.
 All data is synthetic.
 
+An agent that reaches its tools through an MCP server needs no adapter for its framework: see [mcp.md](mcp.md).
+
 ## Prerequisites
 
 You need macOS or Linux, `uv`, Python 3.11 or later, and this repository. Start in the repository
