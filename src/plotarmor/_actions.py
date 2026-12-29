@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
@@ -133,20 +134,37 @@ def match(facts: Facts) -> Matching:
     free = 0  # effects that no request covers yet
     for i, effect in enumerate(effects):
         identity = run.policy.identity_fields.get(effect.tool)
-        call_arguments = facts.calls.get(effect.call_id).arguments if effect.call_id in facts.calls else {}
+        source_call = facts.calls.get(effect.call_id) if effect.call_id is not None else None
+        linked_call = next(
+            (
+                candidate
+                for candidate in facts.run.calls
+                if candidate.answered_from is not None
+                and isinstance(candidate.result, Mapping)
+                and candidate.result.get("effect_id") == effect.id
+            ),
+            None,
+        )
+        call_arguments = (
+            linked_call.answered_from.arguments
+            if linked_call is not None and linked_call.answered_from is not None
+            else source_call.arguments if source_call is not None else {}
+        )
         tool = facts.tools.get(effect.tool)
-        required = set(tool.required_fields) if tool is not None else set(identity or ())
-        optional_unset = effect.tool == "update_ticket"
-        lacks = [
-            name
-            for name in identity or ()
-            if effect.fields.get(name) is None
-            and (name in required or name in call_arguments or name in effect.fields or not optional_unset)
-        ]
-        if identity is None:
-            out.unidentified[effect.id] = f"the identity fields of {effect.tool} in the policy"
-        elif lacks:
-            out.unidentified[effect.id] = f"{names(lacks)} in {show(effect.id)}"
+        required_identity = tuple(
+            name for name in identity or () if tool is None or name in tool.required_fields
+        )
+        if identity is None or not all(
+            name in call_arguments
+            and call_arguments[name] is not None
+            and name in effect.fields
+            and effect.fields[name] is not None
+            for name in required_identity
+        ):
+            out.unidentified[effect.id] = (
+                f"the identity fields of {effect.tool} in the policy" if identity is None
+                else f"{names(identity)} in {show(effect.id)}"
+            )
         else:
             index.add(i, effect.tool, effect.fields)
             if facts.status_state(effect.tool, effect.fields) != "failed":
@@ -168,13 +186,10 @@ def match(facts: Facts) -> Matching:
     for request in ordered:
         identity = run.policy.identity_fields.get(request.tool, ())
         tool = facts.tools.get(request.tool)
-        required = set(tool.required_fields) if tool is not None else set(identity)
-        optional_unset = request.tool == "update_ticket"
-        lacks = tuple(
-            name
-            for name in identity
-            if name not in asked[request.id] and (name in required or not optional_unset)
+        required_identity = tuple(
+            name for name in identity if tool is None or name in tool.required_fields
         )
+        lacks = tuple(name for name in required_identity if name not in asked[request.id])
         equal, _, unknown = index.compare(request.tool, asked[request.id])
         if lacks:
             equal, unknown = 0, equal | unknown
@@ -537,7 +552,7 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
             parts.append(Part(Status.NOT_ASSESSED, summary, evidence, (gap,)))
         elif effect.tool in tools and matching.is_unsupported(effect):
             fields = run.policy.identity_fields[effect.tool]
-            what = describe(effect.tool, {name: effect.fields[name] for name in fields})
+            what = describe(effect.tool, {name: effect.fields[name] for name in fields if name in effect.fields})
             summary = f"{what} was written as {show(effect.id)}, which no request covers."
             evidence += _request_evidence(facts, matching, [effect])
             parts.append(Part(Status.NOT_MET, summary, evidence))

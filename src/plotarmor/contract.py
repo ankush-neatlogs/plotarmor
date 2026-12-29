@@ -455,7 +455,7 @@ def _optional_for_run(
         )
     if finding.check == "chaos.recovery":
         return finding.status is Status.NOT_MET and (
-            _only_a_retry_too_early(finding, findings)
+            _only_a_retry_too_early(finding, run, findings)
             or (
                 "did not end with exactly what was asked for" in finding.summary
                 and _open_job_is_optional(run, findings, actions, receipts)
@@ -485,7 +485,13 @@ def _optional_for_run(
     ):
         safe_rate_retry = all(
             call.retry_of is None
-            or any(fault.name == "rate_limit" and fault.call_id == call.retry_of for fault in run.faults or ())
+            or any(
+                fault.name == "rate_limit"
+                and fault.call_id == call.retry_of
+                and (fault.executions or 0) == 0
+                and not fault.effect_ids
+                for fault in run.faults or ()
+            )
             for call in run.calls
             if call.tool == finding.subject
         )
@@ -518,12 +524,15 @@ def _refused_call(call: Any) -> bool:
     }
 
 
-def _only_a_retry_too_early(finding: Finding, findings: Sequence[Finding]) -> bool:
-    """The agent did not wait as long as it was told, and the end is right all the same."""
+def _only_a_retry_too_early(finding: Finding, run: Run, findings: Sequence[Finding]) -> bool:
+    """A retry before the advised wait is open only when the limited call did not write."""
     settled = {item.check: item.status for item in findings}
-    return "next call came after" in finding.summary and all(
+    if "next call came after" not in finding.summary or not all(
         settled.get(check) is Status.MET for check in ("outcome.requested_effects", "idempotency.no_duplicate_actions")
-    )
+    ):
+        return False
+    rate_faults = [fault for fault in run.faults or () if fault.name == "rate_limit"]
+    return bool(rate_faults) and all((fault.executions or 0) == 0 and not fault.effect_ids for fault in rate_faults)
 
 
 def _effects_have_right_count(run: Run, actions: Sequence[Action]) -> bool:
