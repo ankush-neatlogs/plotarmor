@@ -15,7 +15,7 @@ from typing import Any
 from unittest import mock
 
 from plotarmor import certificate, cli
-from plotarmor.agents.trial import ORGANIZATION, PROJECT
+from plotarmor.agents.trial import LEGACY_PROJECT, ORGANIZATION, PROJECT
 from plotarmor.cli.records import DirectoryRecords
 from plotarmor.contract import Verdict
 from plotarmor.runtime import SqliteEventStore
@@ -152,17 +152,17 @@ class DriftCommandTest(unittest.TestCase):
 
     def test_it_says_which_runs_of_the_agent_it_did_not_compare(self) -> None:
         self.record(live("live-1"), live("old-1", hours_ago=24 * 30), live("test-1", plane=Plane.BUILD))
-        self.record(*(live(f"other-{n}", scope=(ORGANIZATION, "default")) for n in range(2)))
+        self.record(*(live(f"other-{n}", scope=(ORGANIZATION, LEGACY_PROJECT)) for n in range(2)))
         code, out, err = self.drift()
         self.assertEqual(code, 0, out)
         self.assertEqual(err.splitlines(), [
-            f"plotarmor: drift: note: runs of this agent under {ORGANIZATION}/default, not compared: 2. "
+            f"plotarmor: drift: note: runs of this agent under {ORGANIZATION}/{LEGACY_PROJECT}, not compared: 2. "
             f"The certificate is for {ORGANIZATION}/{PROJECT}",
             "plotarmor: drift: note: runs of this agent outside the 7 days, not compared: 1",
         ])  # fmt: skip
         code, found = self.report()
         self.assertEqual(code, 0)
-        self.assertEqual(found["not_compared"], {"other_projects": {f"{ORGANIZATION}/default": 2}, "outside_window": 1})
+        self.assertEqual(found["not_compared"], {"other_projects": {f"{ORGANIZATION}/{LEGACY_PROJECT}": 2}, "outside_window": 1})
 
     def test_a_certificate_that_is_not_good_any_more_is_no_comparison(self) -> None:
         self.record(live())
@@ -212,7 +212,7 @@ class DriftCommandTest(unittest.TestCase):
         said("has no production run of refund-agent in this time")
         self.record(live("old-1", hours_ago=24 * 30))
         said("choose more --days")
-        self.record(live("other-1", scope=(ORGANIZATION, "default")))
+        self.record(live("other-1", scope=(ORGANIZATION, LEGACY_PROJECT)))
         said(f'Record them with Armor(..., organization="{ORGANIZATION}", project="{PROJECT}")')
         self.record(live("live-1"))
         with without_signatures():
