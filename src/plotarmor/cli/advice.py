@@ -206,7 +206,8 @@ class Advice:
                 return
 
     def _cost(self) -> None:
-        if COST not in self._open_points:
+        # A build still needs a limit even when the single-run cost check does not apply.
+        if self._said.max_cost_usd is not None and COST not in self._open_points:
             return
         said, usage = self._said, [event.body for event in self._events if isinstance(event.body, ModelUsage)]
         if not usage:

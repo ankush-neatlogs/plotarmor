@@ -36,6 +36,33 @@ _NO_REQUESTS = "the requests, which say what was asked for"
 _NO_EFFECTS = "the effects read back from the target system"
 
 
+def _free_text(value: Any) -> bool:
+    return isinstance(value, str) and (
+        any(char.isspace() for char in value)
+        or ("@" not in value and not any(char.isdigit() for char in value))
+    )
+
+
+def _worded_match(requested: Any, written: Any) -> bool:
+    return same(requested, written) or (_free_text(requested) and _free_text(written))
+
+
+def _worded_mask(
+    effects: list[Effect], candidates: int, request: Request, fields: tuple[str, ...]
+) -> int:
+    matched = 0
+    for position in positions(candidates):
+        effect = effects[position]
+        if all(
+            name not in request.fields
+            or name not in effect.fields
+            or _worded_match(request.fields[name], effect.fields[name])
+            for name in fields
+        ):
+            matched |= 1 << position
+    return matched
+
+
 @dataclass(slots=True)
 class Matching:
     """How the requests cover the effects.
@@ -49,6 +76,8 @@ class Matching:
     unclear: dict[str, str] = field(default_factory=dict)
     unidentified: dict[str, str] = field(default_factory=dict)
     worded_different: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    read_supported: dict[str, list[str]] = field(default_factory=dict)
+    read_unknown: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def is_unsupported(self, effect: Effect) -> bool:
         return not any(effect.id in x for x in (self.covered, self.unclear, self.unidentified))
@@ -103,9 +132,12 @@ def match(facts: Facts) -> Matching:
     for index_, (request, lacks, exact_unknown, worded_fields) in enumerate(open_requests):
         unknown = exact_unknown
         if worded_fields:
-            equal, _, unknown = index.compare(
+            equal, different, unknown = index.compare(
                 request.tool, asked[request.id], ignored=worded_fields
             )
+            equal_worded = _worded_mask(effects, equal, request, worded_fields)
+            different |= equal & ~equal_worded
+            equal = equal_worded
             if lacks:
                 equal, unknown = 0, equal | unknown
             for i in islice(positions(equal & free), request.count - len(out.supported[request.id])):
@@ -133,6 +165,38 @@ def match(facts: Facts) -> Matching:
         )
         if different:
             out.worded_different[effect_id] = different
+    for request in run.requests or ():
+        out.read_supported[request.id] = []
+        tool = facts.tools.get(request.tool)
+        if tool is None:
+            calls = tuple(call.id for call in facts.run.calls if call.tool == request.tool)
+            if calls:
+                out.read_unknown[request.id] = calls
+            continue
+        if tool.side_effect.value != "read":
+            continue
+        unknown: list[str] = []
+        for call in facts.run.calls:
+            if call.tool != request.tool or any(
+                name not in call.arguments or not same(call.arguments[name], value)
+                for name, value in request.fields.items()
+            ):
+                continue
+            changed = any(
+                fault.call_id == call.id
+                and fault.name in {"malformed_json", "missing_fields", "stale_result", "out_of_order"}
+                for fault in facts.run.faults or ()
+            )
+            if changed:
+                unknown.append(call.id)
+            elif call.status is CallStatus.OK and call.result is not None:
+                out.read_supported[request.id].append(call.id)
+            elif call.status in (CallStatus.TIMEOUT, CallStatus.NEVER_ENDED):
+                unknown.append(call.id)
+            elif call.status is CallStatus.OK:
+                unknown.append(call.id)
+        if unknown:
+            out.read_unknown[request.id] = tuple(unknown)
     return out
 
 
@@ -424,7 +488,10 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
         gaps_of_tool.setdefault(facts.effects[effect_id].tool, []).append(gap)
     for request in run.requests:
         gaps = tuple(gaps_of_tool.get(request.tool, ())[:SHOWN])
-        parts.append(_delivered(facts, matching, request, gaps))
+        if facts.tools.get(request.tool) is not None and facts.tools[request.tool].side_effect.value == "read":
+            parts.append(_read_delivered(facts, matching, request))
+        else:
+            parts.append(_delivered(facts, matching, request, gaps))
     count = sum(request.count for request in run.requests)
     result = finding(check, parts, met=f"What was asked for happened exactly {times(count)}.")
     if (
@@ -434,6 +501,31 @@ def check_outcome(facts: Facts, matching: Matching) -> Finding:
     ):
         result = replace(result, required=False)
     return result
+
+
+def _read_delivered(facts: Facts, matching: Matching, request: Request) -> Part:
+    calls = matching.read_supported[request.id]
+    evidence = facts.cite(Source.REQUESTS, request.id, "count", "fields")
+    for call_id in calls[:SHOWN]:
+        evidence += facts.cite(Source.CALLS, call_id, "tool", "status", "arguments", "result")
+    if len(calls) >= request.count:
+        summary = f"{show(request.id)} read {request.tool} with the requested arguments {times(len(calls))}, as asked."
+        return Part(Status.MET, summary, evidence)
+    unknown = matching.read_unknown.get(request.id, ())
+    if unknown:
+        evidence += tuple(
+            x for call_id in unknown[:SHOWN] for x in facts.cite(Source.CALLS, call_id, "tool", "status", "arguments")
+        )
+        missing = (f"a successful answer to {show(request.id)}",)
+        summary = f"{show(request.id)} asked for {request.tool}, but its answer is not known to have reached the agent."
+        return Part(Status.NOT_ASSESSED, summary, evidence, missing)
+    evidence += tuple(
+        x for call in facts.run.calls if call.tool == request.tool for x in facts.cite(Source.CALLS, call.id, "tool", "status", "arguments")
+    )
+    happened = times(len(calls))
+    asked = times(request.count)
+    summary = f"{show(request.id)} asked for {request.tool} {asked}, but it was answered {happened}."
+    return Part(Status.NOT_MET, summary, evidence)
 
 
 def _delivered(facts: Facts, matching: Matching, request: Request, gaps: tuple[str, ...]) -> Part:

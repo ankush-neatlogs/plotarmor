@@ -442,8 +442,7 @@ def _check_cost(facts: Facts, matching: Matching, outcome: Finding) -> tuple[Fin
     each = total if successes else None
     if limit is None:
         evidence += facts.cite(Source.POLICY, None, "max_cost_per_success_microusd")
-        summary = "No cost limit was set, so the cost check was not run."
-        part = Part(Status.MET, summary, evidence)
+        part = Part(Status.NOT_APPLICABLE, "Nobody set a cost limit.", evidence)
     elif gaps or total is None:
         summary = f"The cost per success is unknown without {names(gaps)}."
         part = Part(Status.NOT_ASSESSED, summary, evidence, tuple(gaps))

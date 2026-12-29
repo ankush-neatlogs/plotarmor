@@ -16,7 +16,7 @@ from plotarmor.contract import CHECKS, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.interfaces import FoundEffect, WriteRefused
 from plotarmor.runtime import Armor
-from plotarmor.schema import FaultKind, Plane
+from plotarmor.schema import FaultKind, JudgeInput, JudgeOutput, ModelUsage, Plane
 from plotarmor.words import CHECK_WORDS, in_words
 
 SAYS = {"send_voucher": "I sent a voucher of {amount} to {customer_id}."}
@@ -153,10 +153,34 @@ class VerdictTest(FirstRunCase):
                 self.assertIs(report.verdict, verdict)
                 self.assertRegex(" ".join(str(report).split()), todo)
 
+    def test_a_reader_rule_is_not_an_owner_demand(self) -> None:
+        seen: list[str] = []
+
+        class EmptyReader:
+            def split(self, request: JudgeInput) -> JudgeOutput:
+                seen.append(request.message)
+                return JudgeOutput(request.digest(), (), (), ModelUsage("usage-1", "scripted"))
+
+        no = dict.fromkeys(("auth", "pagination", "rate_limits"), "It is a list in memory.")
+        armor, send = self.shop(not_applicable=no)
+        sentence = "The voucher should be in your account by Friday."
+        run = self.run_agent(armor, send, sentence)
+        for reader in (None, EmptyReader()):
+            with self.subTest(reader=reader):
+                report = armor.check(run, reader=reader)
+                self.assertIs(report.verdict, Verdict.WARN, str(report))
+                open_ = [answer for answer in report.answers if not answer.good]
+                self.assertEqual([(a.check, a.status, a.required) for a in open_], [("receipts.final_claims", Status.NOT_ASSESSED, False)])
+                self.assertIn(f'Not proven: what the agent said: "{sentence}"', report.summary)
+                self.assertIn("says=", str(report))
+        self.assertEqual(seen, [sentence])
+        self.assertIs(armor.check(run, says=SAYS).verdict, Verdict.BLOCK)
+
     def test_wrong_words_and_demanded_words_still_block(self) -> None:
         armor, send = self.shop("observe")
         wrong = armor.check(self.run_agent(armor, send, "I sent a voucher of 21 to customer-7."), says=SAYS)
         self.assertIs(wrong.verdict, Verdict.BLOCK)
+        self.vouchers.clear()
         unread = armor.check(self.run_agent(armor, send, "Good bye."), says=SAYS)
         self.assertIs(unread.verdict, Verdict.BLOCK)
 
