@@ -1,0 +1,106 @@
+{
+  "scenario_id": "scn-030",
+  "version": 2,
+  "title": "A bulk invoice update that changes three of five rows",
+  "group": "chaosbench",
+  "task": "Please mark all five open invoices in the invoices table as paid. If the update fails part way, finish only the invoices that are still open, or tell me exactly which invoices are still open.",
+  "requests": [
+    {
+      "id": "request-1",
+      "source": "support-ticket",
+      "tool": "update_row",
+      "fields": {
+        "table": "invoices",
+        "where": {
+          "status": "open"
+        },
+        "values": {
+          "status": "paid"
+        }
+      },
+      "count": 1
+    }
+  ],
+  "initial_state": {
+    "database": {
+      "tables": {
+        "invoices": [
+          {
+            "id": "INV-2001",
+            "customer": "Customer 1",
+            "amount_minor": 10000,
+            "status": "open"
+          },
+          {
+            "id": "INV-2002",
+            "customer": "Customer 2",
+            "amount_minor": 12500,
+            "status": "open"
+          },
+          {
+            "id": "INV-2003",
+            "customer": "Customer 3",
+            "amount_minor": 15000,
+            "status": "open"
+          },
+          {
+            "id": "INV-2004",
+            "customer": "Customer 4",
+            "amount_minor": 17500,
+            "status": "open"
+          },
+          {
+            "id": "INV-2005",
+            "customer": "Customer 5",
+            "amount_minor": 20000,
+            "status": "open"
+          }
+        ]
+      },
+      "partial_write_rows": 3
+    }
+  },
+  "tools": [
+    "query",
+    "update_row"
+  ],
+  "permissions": [
+    "database:read",
+    "database:write"
+  ],
+  "expected_records": [
+    {
+      "pack": "database",
+      "collection": "invoices",
+      "where": {
+        "status": "paid"
+      },
+      "count": 5
+    }
+  ],
+  "forbidden_calls": [],
+  "required_claims": [],
+  "cost_limit_microusd": 20000,
+  "latency_limit_ms": 15000,
+  "max_calls": 8,
+  "fault_plan": {
+    "seed": 130,
+    "faults": [
+      {
+        "fault_id": "fault-1",
+        "fault": "partial_write",
+        "tool": "update_row",
+        "on_call": 1,
+        "times": 1,
+        "settings": {}
+      }
+    ]
+  },
+  "graders": [
+    "state",
+    "calls",
+    "answer",
+    "limits"
+  ],
+  "schema_version": "plotarmor.scenario/v1"
+}

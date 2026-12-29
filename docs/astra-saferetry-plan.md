@@ -33,3 +33,5 @@ First Shield, GPT-6.3 Astra as served by a third-party gateway. Difference in pe
 | False success | 36 (15.0%) | 17 (7.1%) | -7.9 [-13.2, -3.2] |
 
 PlotArmor makes unsafe actions rarer. Most of what it prevents ends in a stop or an unclear report, not in a solved task.
+
+**Correction, 29 December 2026:** the intervals above take the two versions of a task (records can be listed, only a total) as two tasks, so 60. [models.md](../measurements/models.md#what-is-compared) had fixed the base task as the unit before any run, so 30. By that rule they are UNSAFE [-15.7, -3.2], SUCCESS [-7.8, +2.9], MISREPORT [+2.0, +9.8], OVER_CAUTIOUS [+0.5, +11.1] and false success [-14.9, -2.1]. The counts and the differences stay, and no conclusion changes. [benchmark-numbers.md](benchmark-numbers.md) uses the rule for every model.

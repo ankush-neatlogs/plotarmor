@@ -204,12 +204,49 @@ class HttpModelTest(unittest.TestCase):
         self.assertEqual(self.model().complete([user("Hi")]).text, "Hi")
         self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [7.0, 1.0])
 
+    def test_an_error_or_nothing_in_an_answer_with_status_200_is_a_failure_of_the_provider(self) -> None:
+        # A server that stands for several providers answers 200 and puts the provider's failure in the body.
+        self.answer({"error": {"code": 502, "message": f"upstream down {KEY}"}})
+        self.answer(openai_answer({"content": None}))  # a provider that is starting up answers with nothing
+        self.answer({"choices": [{"message": {"content": "partial"}, "finish_reason": "error", "error": {"code": 503, "message": "cut"}}]})
+        self.answer(openai_answer({"content": "Hi"}))
+        response = self.model(retries=3).complete([user("Hi")])
+        self.assertEqual((response.text, response.failed_attempts, len(self.provider.seen)), ("Hi", 3, 4))
+        self.provider.seen.clear()
+        self.answer({"error": {"code": 400, "message": f"bad request {KEY}"}})
+        error = self.failure(self.model())
+        self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("provider_failed", 400, 1))
+        self.assertIn("bad request [key]", str(error))
+        for _ in range(3):
+            self.answer(openai_answer({"content": ""}))
+        self.assertEqual(self.failure(self.model()).kind, "provider_failed")
+        # An answer that the output limit cut to nothing is the model's, and trying again does not help.
+        self.answer(openai_answer({"content": None}, "length"))
+        self.assertEqual(self.model().complete([user("Hi")]).finish_reason, "length")
+
+    def test_the_cost_the_provider_and_the_reasoning_of_an_answer_are_kept(self) -> None:
+        details = [{"type": "reasoning.text", "text": "The customer wants a refund.", "id": "r-1", "index": 0}]
+        call = {"id": "c1", "type": "function", "function": {"name": "act", "arguments": "{}"}}
+        usage = {"prompt_tokens": 100, "completion_tokens": 40, "completion_tokens_details": {"reasoning_tokens": 25}, "cost": 0.0000391}
+        self.answer(openai_answer({"content": None, "reasoning": "The customer wants a refund.", "reasoning_details": details, "tool_calls": [call]}, "tool_calls", usage=usage, provider="DeepSeek"))
+        self.answer(openai_answer({"content": "Done."}))
+        model = self.model(options={"provider": {"order": ["DeepSeek"], "allow_fallbacks": False}})
+        first = model.complete([user("Hi")])
+        self.assertEqual((first.provider, first.usage.cost_microusd, first.usage.reasoning_tokens, first.usage.output_tokens), ("DeepSeek", 40, 25, 40))
+        model.complete([user("Hi"), first.message(), {"role": "tool", "tool_call_id": "c1", "name": "act", "content": "ok", "is_error": False}])
+        sent = [body for _, _, body in self.provider.seen]
+        self.assertEqual(sent[0]["provider"], {"order": ["DeepSeek"], "allow_fallbacks": False})
+        # The reasoning goes back as it came, before the results of the calls.
+        self.assertEqual(sent[1]["messages"][1]["reasoning_details"], details)
+        self.assertNotIn("reasoning", sent[1]["messages"][1])
+        self.assertNotIn("temperature", sent[0])
+
     def test_it_gives_up_after_the_retries(self) -> None:
         for _ in range(3):
             self.answer({"error": {"message": f"overloaded {KEY}"}}, 503)
         error = self.failure(self.model())
         self.assertEqual((error.kind, error.status, len(self.provider.seen)), ("provider_failed", 503, 3))
-        self.assertIn("overloaded [key]", str(error))
+        self.assertIn("overloaded [redacted]", str(error))
 
     def test_a_timeout_says_so(self) -> None:
         self.answer("hang")
@@ -337,11 +374,11 @@ class HttpModelTest(unittest.TestCase):
                     for _ in range(2):
                         with self.assertRaises(ModelError) as caught:
                             recorder.complete([user("Hi")])
-                        self.assertTrue(str(caught.exception).endswith("bad key [key]."), caught.exception)
+                        self.assertTrue(str(caught.exception).endswith("bad key [redacted]."), caught.exception)
                     response = recorder.complete([user("Hi")])
-                    self.assertEqual(response.text, "It is [key].")
-                    self.assertEqual(response.tool_calls[0].arguments, {"[key]": ["[key]"]})
-                    self.assertEqual(response.tool_calls[1].arguments, '{"a": "[key]')
+                    self.assertEqual(response.text, "It is [redacted].")
+                    self.assertEqual(response.tool_calls[0].arguments, {"[redacted]": ["[redacted]"]})
+                    self.assertEqual(response.tool_calls[1].arguments, '{"a": "[redacted]')
                     for each in (key, escaped(key), form):
                         self.assertNotIn(each, path.read_text())
                         self.assertNotIn(each, str(response))

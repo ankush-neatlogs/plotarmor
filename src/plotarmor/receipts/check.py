@@ -6,7 +6,7 @@ trust the recorder to list them all, and ties its evidence to the stored events.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -62,8 +62,10 @@ def check_message(
     rules: Sequence[ClaimRule],
     judge: Judge | None = None,
     budget: Budget = Budget(),  # noqa: B008 - it is frozen
+    read_on: Callable[[Reading], Reading] | None = None,
 ) -> MessageCheck:
     """`run` is `to_run(events)`. Claims and unclassified text that it already holds are replaced.
+    `read_on` gets what the rules and the judge have read, and can read more of it, by other rules.
 
     A type is required if `run.policy` declares it or its rule says high risk, and so is a statement
     beside it that such a thing did not happen. A record that was read
@@ -80,6 +82,8 @@ def check_message(
             run, result, None, JudgeRecord(JudgeState.NOT_NEEDED), (), _check(result, (), log)
         )
     reading, asked = ask_judge(read_message(run.final_message, rules), rules, judge, budget)
+    if read_on is not None:
+        reading = read_on(reading)
     run = with_claims(run, reading)
     result = check_run(run)
     read_by = {claim.id: part for part in reading.parts for claim in part.claims}

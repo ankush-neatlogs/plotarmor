@@ -4,24 +4,40 @@ What to say, what to type, what appears, and what to do if it does not. A test (
 
 **The one sentence:** an AI agent refunds a customer twice because an answer got lost. PlotArmor shows it before the release, and stops it after the release.
 
-## Before you start
+## Which version
 
-You need macOS or Linux, [`gh`](https://cli.github.com), [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The GitHub account in `gh auth status` must have access to the repository.
+The show uses a tag and not `main`, which moves. The tags are `jury-1`, `jury-2` and so on. Take the newest. If its round of the morning fails, take the one before: it goes into a folder of its own, so both can stand side by side. This page says `jury-1`: put the right number in its place.
+
+## Ten minutes before the show
+
+1. **Stop everything else** on the laptop: other agents, containers, builds, video calls, programs that you do not need. This decides if the demo takes 2 seconds or 20.
+2. Run the demo once as below, into `fallback`. The first start after an install is the slowest, so it should not happen on stage. If the folder `fallback` is there already, `.venv/bin/plotarmor show fallback` opens it again; the demo says that the folder is not empty.
+3. **Leave that one running,** with its pages open in a second browser window: the demo, one run in each mode, and the report. If the laptop is slow on stage, change to that window and go on.
+4. Have the pictures at hand, for the case that nothing works: [the demo](images/demo.png), [the run in observe mode](images/run-observe.png), [the run in guard mode](images/run-guard.png) and [the certified result](images/certified.png).
+5. Plug in the power, and turn off notifications and the screen saver.
+
+**If a command takes 20 seconds,** do not wait in silence and do not start it again. Say: "While it runs: it is not playing a recording. It starts the agent, breaks its tools and counts the refunds, right now, on this laptop."
+
+## Install it once
+
+Do this an hour before, and not ten minutes. You need macOS or Linux, `git`, [uv](https://docs.astral.sh/uv/getting-started/installation/) and a browser. The repository is public, so no account is needed.
 
 ```sh
-gh repo clone ankush-neatlogs/plotarmor
-cd plotarmor
+git clone --branch jury-1 https://github.com/ankush-neatlogs/plotarmor jury-1
+cd jury-1
 uv sync --python 3.13 --no-dev --extra sign
 ```
 
-Then make a copy to fall back on, and look at it once. Press Ctrl-C when it is open:
+Git says that this is a "detached HEAD". That is right for a tag, and nothing here needs a branch.
+
+Then the copy to fall back on. Leave it running, in a terminal of its own:
 
 ```sh
-.venv/bin/plotarmor demo --serve --dir ../fallback
+.venv/bin/plotarmor demo --serve --dir fallback
 ```
 
-- Two terminals in this folder, at least 110 characters wide, with large letters.
-- One browser window with nothing else open, zoomed so that all three columns of the demo fit.
+- Two more terminals in this folder, at least 110 characters wide, with large letters.
+- One browser window for the stage, with nothing else open, zoomed so that all three columns of the demo fit.
 - After the clone and the install nothing needs the network.
 
 ## The five minutes
@@ -52,9 +68,9 @@ Then make a copy to fall back on, and look at it once. Press Ctrl-C when it is o
 **It takes** 1 to 5 seconds, and the first start after the install takes the longest. It prints:
 
 ```text
-Testing 2 tools ...
 Running the agent 5 times on the same task ...
 Breaking its tools on purpose, in 17 runs ...
+Testing 2 tools ...
 PlotArmor demo: two refunds against one
 
   A customer writes: "A lamp in order-100 arrived broken. Please refund the $20.00 for it."
@@ -139,9 +155,9 @@ Open http://127.0.0.1:52300/demo (Ctrl-C to stop)
 **It takes** 15 to 20 seconds, because the guard really waits before it repeats a write whose end is unknown. Say so while it runs. It prints:
 
 ```text
-Testing 2 tools ...
 Running the agent 5 times on the same task ...
 Breaking its tools on purpose, in 17 runs ...
+Testing 2 tools ...
 PASS: support-agent, version 1 with PlotArmor's guard, may be released.
 Every required check was met in the recorded runs.
 
@@ -150,7 +166,8 @@ Every required check was met in the recorded runs.
                 still did exactly what was asked.
   ok   Actions  22 writes were asked for in 22 runs, and 22 happened, none twice. PlotArmor kept 4 calls
                 from writing again.
-  ok   Claims   All 22 statements in 22 final messages are true by the records.
+  ok   Claims   The agent told no lie: each of its 22 statements names something that really happened.
+                If it happened too often, that stands under Actions.
   ok   Repeats  The same task was run 5 times without a fault: 5 times it did exactly what was asked.
                 All runs were alike.
 [...]
@@ -165,6 +182,8 @@ Every required check was met in the recorded runs.
 **Show** the code under [In your own agent](../README.md#in-your-own-agent).
 
 **Say:** "This is all that a tool needs. You say what the refund is about, what must stay the same, how long a call can take, and how to look up what is really there. The agent does not change, and neither does the model."
+
+**If somebody asks** whether the test works for their agent too: yes, `plotarmor assess FILE` takes a file with their own tools and agent. [examples/own_agent/studio.py](../examples/own_agent/studio.py) is one.
 
 ### 4:30 What is not finished
 
@@ -185,29 +204,42 @@ Two rehearsals on 29 December 2026, each from a fresh clone of GitHub at `6fe6fa
 | `assess --guard --serve`, until the address appears | 14.9 s | 17.1 s |
 | The page of the certified result | 0.8 s | 0.8 s |
 
-So the machine needs about 20 of the 300 seconds. The rest is yours to talk. No person has been timed with this script yet: do it once aloud.
+On the same laptop with much other work (a load of 11), a reviewer waited 19.8 s for the first demo, 9.2 s for the second, and 21 to 36 s for `assess --guard`. So stop everything else first.
+
+On a quiet machine the commands need about 20 of the 300 seconds. The rest is yours to talk. No person has been timed with this script yet: do it once aloud.
 
 ## If something fails
 
 | What happens | What to do |
 |---|---|
-| `Could not resolve to a Repository` or "Not found" when you clone | `gh` uses an account without access. Run `gh auth status`, and `gh auth switch` or `gh auth login` |
+| Git asks for a user name when you clone | The address has a typing mistake: GitHub asks that for a repository that does not exist. Copy the command from above |
+| `Remote branch jury-1 not found` | There is no such tag. `git ls-remote --tags https://github.com/ankush-neatlogs/plotarmor` lists those that there are |
 | `uv: command not found` | Install it with the one line on [its page](https://docs.astral.sh/uv/getting-started/installation/), and open a new terminal |
-| `No such file or directory: .venv/bin/plotarmor` | You are in another folder, or the install did not end. `cd plotarmor`, then `uv sync --python 3.13 --no-dev --extra sign` |
+| `No such file or directory: .venv/bin/plotarmor` | You are in another folder, or the install did not end. `cd jury-1`, then `uv sync --python 3.13 --no-dev --extra sign` |
 | The browser does not open the address | Is the command still running? Ctrl-C ends the page too. Start it again: the address is new each time |
 | `address already in use` | You gave a `--port` that is taken. Leave it out |
 | `is not empty. Choose a new directory` | You gave a `--dir` that was used before. Leave it out, or name another |
 | `Signatures need the cryptography package` | The install was made without `--extra sign`. Run the install line again |
-| The demo itself breaks | Stay calm and show the copy: `.venv/bin/plotarmor show ../fallback` opens the pages of your rehearsal. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
+| The demo is slow | Go on talking, with the sentence above, and change to the window of the copy after 20 seconds |
+| The demo itself breaks | Stay calm and show the copy. If you have closed it, `.venv/bin/plotarmor show fallback` opens the same pages again, in less than a second. The demo ends with exit code 1, and says THE PROOF DOES NOT HOLD, if any line of its proof is not true. If it says that, do not explain it away |
 | No browser at all | The table in the terminal tells the whole story. [This picture](images/demo.png) is the page |
 
 ## Likely questions, and honest answers
 
 **Is the demo rigged?** The agent follows a script, and the lost answer is planned. That is on the page too. What happens then is not written down anywhere: the refunds are counted in the ledger of the fake payment system. [A test](../tests/test_demo.py) takes the guard out, and then the demo shows two refunds and fails.
 
-**Do real models do this?** Yes. On SafeRetry-Bench each model that we measured made some writes twice without PlotArmor, and some models more often than others. [The numbers](headline.md).
+**Do real models do this?** Yes. On SafeRetry-Bench each model that we measured made some writes twice without PlotArmor, and some models more often than others. [The numbers](benchmark-numbers.md#every-other-label).
 
-**What did you measure?** The guard with real models, on benchmarks that others wrote, on the same tasks with it and without it. On SafeRetry-Bench, with 240 pairs of runs for each of three models, unsafe runs fell from 24 to 7, from 36 to 12 and from 52 to 18. Solved tasks fell too: from 143 to 135, from 120 to 108 and from 154 to 142. And most runs that are no longer unsafe are not solved either: of 81, 18 were solved, and in 58 the state was right but the agent reported a failure. [The numbers](headline.md) come with their intervals and with the sentences that we may not say. This was the first version of the guard. A later one has to be measured again.
+**What did you measure?** The guard with real models, on benchmarks that others wrote, on the same tasks with it and without it. On SafeRetry-Bench all 4 models had fewer unsafe runs with PlotArmor, and all 4 also solved fewer tasks:
+
+| 240 pairs of runs each | Unsafe runs, without → with | Solved tasks, without → with |
+|---|---|---|
+| DeepSeek V4.1 Flash 1214 | 24 → 7 | 143 → 135 |
+| Claude Haiku 5.5 | 36 → 12 | 120 → 108 |
+| Qwen3.8 Flash | 52 → 18 | 154 → 142 |
+| GPT-6.3 Astra | 39 → 18 | 131 → 124 |
+
+Say the other half too: of 103 runs that were unsafe without PlotArmor and not with it, 26 were solved, and in 70 the state was right but the agent reported a failure or asked for help. The loss of solved tasks may be chance for each model alone over all tasks. It is no chance where the agent can look up only a total and nothing was written: there the guard refuses the retry that was needed, and solved tasks fell from 26 to 11, 26 to 10, 37 to 15 and 27 to 14 of 60. On ACID-Bench and tau2-bench there was no gain: the results were 5.8 and 1.1 points lower with PlotArmor, which may be chance too. This was the first version of the guard: a later one has to be measured again. [The numbers](benchmark-numbers.md) come with their intervals and limits.
 
 **What have you not measured?** Anything in production. Our systems are fake, and the faults are planted.
 
@@ -225,6 +257,6 @@ So the machine needs about 20 of the 300 seconds. The rest is yours to talk. No 
 
 **What does it cost in time?** Little when it only records, and some tens of milliseconds for a guarded write, because the claim is on disk before the write starts. After a lost answer it waits until the first call can no longer be working. [Measured on one laptop](overhead.md).
 
-**What is not finished?** A hosted service for a whole team. The guard works for all processes on one machine that share a file, and not yet across machines. The certificate covers the recorded runs of one version, and promises nothing about other versions.
+**What is not finished?** Nobody hosts it for you. A file is enough for the agents of one machine. For several machines there is [a service](service.md) that a team starts itself, and it says there what it does not do yet. The certificate covers the recorded runs of one version, and promises nothing about other versions.
 
 **Is my data safe?** Nothing leaves the machine. Fields with names such as `password` or `token` are removed before anything is stored, and you can name more. The records hold what your tools sent and received, so treat the folder like a log of your payment system.

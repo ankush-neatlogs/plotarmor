@@ -233,6 +233,15 @@ class InProcessAgentTest(unittest.TestCase):
         # The next run starts afresh.
         self.assertIs(agent(lambda m, t: Answer("hello")).run("go", self.tools, 60_000).status, ExitStatus.COMPLETED)
 
+    def test_an_async_agent_is_refused_and_not_called_an_answer(self) -> None:
+        async def later(message: str, tools: Sequence[AgentTool]) -> Answer:
+            tools[0].call()
+            return Answer("done")
+
+        with self.assertRaisesRegex(TypeError, r"is async, so the agent has not run.*asyncio\.run"):
+            agent(later).run("go", self.tools, 60_000)  # type: ignore[arg-type]
+        self.assertEqual(self.ran, [])
+
     def test_past_the_deadline_no_tool_runs(self) -> None:
         def calls(message: str, tools: Sequence[AgentTool]) -> Answer:
             tools[0].call()

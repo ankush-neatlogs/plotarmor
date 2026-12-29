@@ -14,7 +14,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from measurements.responses_bridge import CapReached, ChatClient, Ledger, ProviderError
+from measurements.responses_bridge import CapReached, ChatClient, KeyCameBack, Ledger, ProviderError
+from plotarmor.models.keys import without_key
+from tests.key_forms import forms
 from tests.test_models_responses import KEY, Provider, call, events, message, refuse, stream, wire
 
 TOOLS = [{"type": "function", "function": {"name": "look_up", "description": "Look up", "parameters": {"type": "object"}}}]
@@ -95,6 +97,36 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(client._ledger.spent, failed + 130)
         self.assertEqual(self.client(cap=1e9)._ledger.spent, failed + 130)  # read again from the file
         self.assertNotIn(KEY, self.path.read_text())
+
+    def test_an_answer_or_an_error_with_the_key_is_not_passed_on_and_nothing_more_is_sent(self) -> None:
+        for name, form in forms(KEY).items():
+            form = json.loads(f'"{form}"')
+            called = {"type": "function_call", "call_id": "c", "name": "pay", "arguments": json.dumps({"note": form})}
+            failed = {"type": "error", "code": "server_error", "message": f"broke {form}"}
+            for where, send in (
+                ("an answer", stream(wire(events(message(f"It is {form}."))))),
+                ("an answer", stream(wire(events(called)))),
+                ("an answer", stream(wire(events(message("ok"), id=form)))),
+                ("an error", stream(wire([failed]))),
+                ("an error", refuse(500, f"bad {form}")),
+                ("an error", refuse(401, f"bad {form}")),
+            ):
+                with self.subTest(form=name, where=where):
+                    self.path.unlink(missing_ok=True)
+                    self.provider.seen.clear()
+                    self.provider.answers[:] = [send]
+                    client = self.client(cap=1e9)
+                    # The benchmark makes a client for each run, and they share the ledger.
+                    for again in (client, ChatClient(client._ledger, client._base_url)):
+                        with self.assertRaisesRegex(KeyCameBack, f"sent our API key back in {where}") as caught:
+                            self.ask(again)
+                        self.assertNotIn(form, str(caught.exception))
+                    self.assertEqual(len(self.provider.seen), 1)
+                    ledger = self.path.read_text()
+                    self.assertIn(f"the key came back in {where}", ledger)
+                    self.assertNotIn(form, ledger)
+                    self.assertFalse(without_key(KEY, ledger)[1])
+                    self.assertGreater(client._ledger.spent, 130)  # the whole reservation
 
     def test_ambiguous_provider_fields_do_not_reduce_the_reservation(self) -> None:
         response = wire(events(message("done")))

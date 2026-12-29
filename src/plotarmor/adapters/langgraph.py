@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from plotarmor.adapters._common import declarations, missing_extra, take, unknown_declarations
 from plotarmor.runtime import Armor, Run, current_run
+from plotarmor.runtime.payloads import must_be_there
 
 
 def _load() -> tuple[Any, Any]:
@@ -117,6 +118,7 @@ def record(run: Run, result: Any, *, model: str | None = None) -> None:
     `result` is the state returned by the graph, with `messages`, or a list of messages. `model`
     names the model when the messages do not carry its name.
     """
+    must_be_there(result, "record(run, ...)")
     messages = _messages(result)
     for message in messages:
         if _kind(message) in ("ai", "assistant"):

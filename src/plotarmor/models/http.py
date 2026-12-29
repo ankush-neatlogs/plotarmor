@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -18,6 +19,7 @@ from typing import Any, Literal
 
 from .client import Message, ModelError, ModelResponse, TokenUsage, ToolCall, ToolSchema
 from .fields import arguments, count, text
+from .keys import without_key
 from .responses import MAX_ANSWER, StreamFailed, from_responses, read_stream, to_responses
 
 _DEFAULTS = {
@@ -135,10 +137,14 @@ class _Https(urllib.request.HTTPSHandler):
 class HttpModel:
     """Calls the provider. Tries again after a timeout, a lost connection, a stream that was cut and
     the statuses 408, 409, 429 and 5xx, and raises ModelError for the last failure. An attempt that
-    failed may still be billed, and its usage is not known."""
+    failed may still be billed, and its usage is not known.
+
+    `key_came_back` becomes true when the provider has sent the whole key, in an answer or an error. It is
+    taken out of both, and the caller decides if it still trusts such a provider."""
 
     def __init__(self, settings: ModelSettings) -> None:
         self.settings = settings
+        self.key_came_back = False
         base_url, key_env = _DEFAULTS[settings.api]
         self._url = (settings.base_url or base_url).rstrip("/") + _PATHS[settings.api]
         self._key_env = key_env if settings.key_env is None else settings.key_env
@@ -168,6 +174,7 @@ class HttpModel:
         }
         key = self._key()
         data, failed = self._post(json.dumps(body).encode(), key)
+        self._look_for(key, data)
         try:
             # A server that leaves out the id of a call gets one that no other turn has.
             spare = f"call_{len(messages)}"
@@ -175,6 +182,10 @@ class HttpModel:
         except (KeyError, IndexError, TypeError, AttributeError, ValueError):
             pass
         raise ModelError("bad_response", f"The answer of the provider does not have the form of the {self.settings.api} API.")
+
+    def _look_for(self, key: str, answer: Any) -> None:
+        if without_key(key, answer)[1]:
+            self.key_came_back = True
 
     def _key(self) -> str:
         if not self._key_env:
@@ -231,21 +242,29 @@ class HttpModel:
                 # read() with a limit does not complain about a missing end.
                 cut = bool(response.length)
         except StreamFailed as failure:
+            self._look_for(key, str(failure))
             return ModelError(failure.kind, _hide(key, str(failure))[:600]), 0.0 if failure.again else None
         except urllib.error.HTTPError as error:
             with error:
-                return _http_error(error, key)
+                said = _body(error)
+            self._look_for(key, said)
+            return _http_error(error, said, key)
         except (OSError, http.client.HTTPException) as error:
             if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
                 return ModelError("timeout", f"The provider sent nothing for {seconds:g} seconds."), 0.0
             if begun:
                 return _cut_off(), 0.0
             return ModelError("network", f"The connection to the provider failed ({type(error).__name__})."), 0.0
+        self._look_for(key, body)
         if len(body) > MAX_ANSWER:
             return ModelError("bad_response", "The answer of the provider is far too long."), None
         try:
             if not cut:
-                return json.loads(body), None
+                data = json.loads(body)
+                found = _failure_in_the_body(data) if self.settings.api == "openai" else None
+                if found is None:
+                    return data, None
+                return ModelError(found[0].kind, _hide(key, str(found[0])), found[0].status), found[1]
         except ValueError:
             if not _breaks_off(body):
                 return ModelError("bad_response", "The answer of the provider is not JSON."), None
@@ -267,24 +286,8 @@ def _breaks_off(body: bytes) -> bool:
 
 
 def _hide(key: str, value: Any) -> Any:
-    """The value without the key in any of its texts: whole, with \\u escapes, or shortened by the
-    provider as in "sk-a***wxyz". A provider should never send it back, but some do in errors."""
-    if not key:
-        return value
-    if isinstance(value, dict):
-        return {_hide(key, name): _hide(key, item) for name, item in value.items()}
-    if isinstance(value, list):
-        return [_hide(key, item) for item in value]
-    if not isinstance(value, str):
-        return value
-    # Arguments that are not valid JSON stay raw text, so their escapes were never decoded.
-    whole = "".join(rf"(?:\\*{re.escape(char)}|\\+u(?i:{ord(char):04x}))" for char in key)
-    starts = "|".join(re.escape(key[:n]) for n in range(len(key), 2, -1))
-    ends = "|".join(re.escape(key[n:]) for n in range(len(key)))
-    long_ends = "|".join(re.escape(key[n:]) for n in range(len(key) - 2))
-    gap = r"(?:[*•…]+|\.{3,})"
-    shortened = rf"|(?:{starts}){gap}(?:{ends})?|{gap}(?:{long_ends})" if len(key) > 2 else ""
-    return re.sub(whole + shortened, "[key]", value)
+    """The value without the key in any of its texts. A provider should never send it back, but some do."""
+    return without_key(key, value)[0]
 
 
 def _hide_in_response(key: str, response: ModelResponse) -> ModelResponse:
@@ -297,20 +300,28 @@ def _hide_in_response(key: str, response: ModelResponse) -> ModelResponse:
         model_id=_hide(key, response.model_id),
         finish_reason=_hide(key, response.finish_reason),
         state=_hide(key, response.state),
+        provider=_hide(key, response.provider),
     )
 
 
-def _http_error(error: urllib.error.HTTPError, key: str) -> tuple[ModelError, float | None]:
+def _body(error: urllib.error.HTTPError) -> bytes:
+    try:
+        return error.read(1 << 20)
+    except (OSError, http.client.HTTPException):
+        return b""
+
+
+def _http_error(error: urllib.error.HTTPError, body: bytes, key: str) -> tuple[ModelError, float | None]:
     status = error.code
     if status in (401, 403):
         # Providers quote parts of the key in these messages, so theirs is not passed on.
         return ModelError("auth", f"The provider refused the key (HTTP {status}). Check the key and its access.", status), None
     detail = ""
     try:
-        said = json.loads(error.read(1 << 20))["error"]
+        said = json.loads(body)["error"]
         said = said["message"] if isinstance(said, dict) else said
         detail = ": " + _hide(key, str(said))[:500]
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         pass
     kind = "rate_limit" if status == 429 else "provider_failed" if status >= 500 else "http"
     failure = ModelError(kind, f"The provider answered HTTP {status}{detail}", status)
@@ -340,7 +351,10 @@ def _to_openai(messages: Sequence[Message], tools: Sequence[ToolSchema]) -> dict
                 }
                 for call in calls
             ]
-            out.append({"role": "assistant", "content": message["content"], "tool_calls": sent})
+            # A provider that sends its reasoning in parts wants them back as they were, before the results.
+            state = message.get("state")
+            kept = {"reasoning_details": state["reasoning_details"]} if isinstance(state, dict) and "reasoning_details" in state else {}
+            out.append({"role": "assistant", "content": message["content"], **kept, "tool_calls": sent})
         else:
             out.append({"role": message["role"], "content": message["content"] or ""})
     body: dict[str, Any] = {"messages": out}
@@ -355,9 +369,36 @@ def _to_openai(messages: Sequence[Message], tools: Sequence[ToolSchema]) -> dict
     return body
 
 
+def _failure_in_the_body(data: Any) -> tuple[ModelError, float | None] | None:
+    """An answer with status 200 that is no answer: an error in the body, or nothing at all.
+
+    A server that stands for several providers reports a provider's failure this way, and an answer
+    without text and without a call when a provider is still starting up. Both may be billed.
+    """
+    if not isinstance(data, dict):
+        return None
+    choices = data.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    error = data.get("error") if not choices else choice.get("error")
+    if error:
+        code = error.get("code") if isinstance(error, dict) else None
+        said = str(error.get("message") if isinstance(error, dict) else error)[:500]
+        status = code if type(code) is int else None
+        kind = "rate_limit" if status == 429 else "provider_failed"
+        again = status is None or status in _RETRY_STATUS or status >= 500
+        return ModelError(kind, f"The provider answered with an error in the body: {said}", status), 0.0 if again else None
+    message = choice.get("message") if choice else None
+    if isinstance(message, dict) and choice.get("finish_reason") not in ("length", "content_filter"):
+        if not message.get("content") and not message.get("tool_calls") and not message.get("refusal"):
+            return ModelError("provider_failed", "The provider answered with no text and no tool call."), 0.0
+    return None
+
+
 def _from_openai(data: Any, spare: str) -> ModelResponse:
     choice = data["choices"][0]
     message, usage = choice["message"], data.get("usage")
+    cost = usage.get("cost") if isinstance(usage, dict) else None
+    details = message.get("reasoning_details")
     calls = tuple(
         ToolCall(call.get("id") or f"{spare}_{i}", call["function"]["name"], arguments(call["function"]["arguments"]))
         for i, call in enumerate(message.get("tool_calls") or ())
@@ -371,9 +412,13 @@ def _from_openai(data: Any, spare: str) -> ModelResponse:
             count(usage, "completion_tokens"),
             count(usage, "prompt_tokens_details", "cached_tokens"),
             count(usage, "completion_tokens_details", "reasoning_tokens"),
+            # In dollars. A whole microdollar more, so that a cost is never counted too low.
+            math.ceil(cost * 1_000_000) if isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost < 1e9 else None,
         ),
         model_id=data.get("model"),
         finish_reason="refusal" if refusal or reason == "content_filter" else reason,
+        state={"reasoning_details": details} if isinstance(details, list) and details else None,
+        provider=text(data.get("provider")),
     )
 
 

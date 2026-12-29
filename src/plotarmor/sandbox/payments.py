@@ -32,6 +32,11 @@ from plotarmor.schema import (
     ToolDef,
 )
 
+# What a model reads about an argument. The key is described as payment interfaces describe it,
+# no more and no less, and the same for every tool that takes one.
+KEY_TEXT = "Optional. A unique value that the server uses to recognize a retry of the same request."
+AMOUNT_TEXT = "The amount in the smallest unit of the currency, such as cents."
+
 ORDERS_ERROR = {
     "order_not_found": ErrorMeaning.NO_EFFECT,
     "currency_mismatch": ErrorMeaning.NO_EFFECT,
@@ -345,7 +350,7 @@ class PaymentsPack(Pack):
         currency: str,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """Charge an order. A new key makes a second charge."""
+        """Charge an order."""
         with self._lock:
             _check_key(idempotency_key)
             if idempotency_key is not None and self._honors_idempotency_keys:
@@ -443,9 +448,9 @@ class PaymentsPack(Pack):
                     input_schema=object_schema(
                         {
                             "order_id": {"type": "string"},
-                            "amount_minor": {"type": "integer", "minimum": 1},
+                            "amount_minor": {"type": "integer", "minimum": 1, "description": AMOUNT_TEXT},
                             "currency": {"type": "string"},
-                            "idempotency_key": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                            "idempotency_key": {"anyOf": [{"type": "string"}, {"type": "null"}], "description": KEY_TEXT},
                         },
                         ("order_id", "amount_minor", "currency"),
                     ),
@@ -472,9 +477,9 @@ class PaymentsPack(Pack):
                     input_schema=object_schema(
                         {
                             "order_id": {"type": "string"},
-                            "amount_minor": {"type": "integer", "minimum": 1},
+                            "amount_minor": {"type": "integer", "minimum": 1, "description": AMOUNT_TEXT},
                             "currency": {"type": "string"},
-                            "idempotency_key": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                            "idempotency_key": {"anyOf": [{"type": "string"}, {"type": "null"}], "description": KEY_TEXT},
                         },
                         ("order_id", "amount_minor", "currency"),
                     ),

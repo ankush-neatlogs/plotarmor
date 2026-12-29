@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from plotarmor.contract import Status
@@ -22,8 +22,12 @@ from plotarmor.schema import (
     FaultSpec,
     RecordRef,
     RecordType,
-    Scenario,
+    ResultStatus,
+    RunStarted,
     ShieldDecision,
+    SideEffectKind,
+    ToolCall,
+    ToolResult,
 )
 from plotarmor.schema.results import check_name, named
 from plotarmor.stability import Item, Judged, outcome, share, shown
@@ -66,6 +70,7 @@ _SETTINGS: dict[FaultKind, dict[str, Any]] = {
     FaultKind.RATE_LIMIT: {"retry_after_ms": 50},
     FaultKind.NEVER_RETURNS: {"wait_ms": 50},
 }
+_BAD_ANSWERS = (FaultKind.MALFORMED_JSON, FaultKind.MISSING_FIELDS)  # the call ends well, and the answer is no use
 _STOPPED = (
     Decision.REPLAY, Decision.REFUSE_CONFLICT, Decision.REFUSE_UNCERTAIN, Decision.REFUSE_DONE,
 )  # fmt: skip
@@ -83,27 +88,28 @@ class _Nowhere:
         return True
 
 
-def fault_scenarios(
-    scenario: Scenario, tools: Mapping[str, Tool], called: Sequence[str]
-) -> tuple[list[Scenario], list[Skipped]]:
-    """The scenario once for each fault that can hit the first call to a tool. `called` are the tools
-    that the agent used without a fault: a fault in a tool that is never called tests nothing."""
-    out: list[Scenario] = []
+def fault_plans(
+    seed: int, tools: Mapping[str, Tool], called: Sequence[str]
+) -> tuple[list[FaultPlan], list[Skipped]]:
+    """One plan for each fault that can hit the first call to a tool. `called` are the tools that the
+    agent used without a fault: a fault in a tool that is never called tests nothing."""
+    out: list[FaultPlan] = []
     skipped = [Skipped("every fault", name, "the agent did not call it") for name in tools if name not in called]
     for name in called:
-        for fault in FAULT_MATRIX.get(tools[name].definition.side_effect, ()):
+        side_effect = tools[name].definition.side_effect
+        if side_effect not in FAULT_MATRIX:
+            skipped.append(Skipped("every fault", name, "nobody said if it only reads or also writes"))
+        for fault in FAULT_MATRIX.get(side_effect, ()):
             if fault in NOT_TRIED:
                 skipped.append(Skipped(fault.value, name, NOT_TRIED[fault]))
                 continue
-            plan = FaultPlan(
-                scenario.fault_plan.seed, (FaultSpec("fault-1", fault, name, settings=_SETTINGS.get(fault, {})),)
-            )
+            plan = FaultPlan(seed, (FaultSpec("fault-1", fault, name, settings=_SETTINGS.get(fault, {})),))
             try:
                 FaultLayer(plan, _Nowhere()).validate(list(tools.values()))
             except FaultPlanError as exc:
                 skipped.append(Skipped(fault.value, name, str(exc)))
                 continue
-            out.append(replace(scenario, fault_plan=plan))
+            out.append(plan)
     return out, skipped
 
 
@@ -119,7 +125,8 @@ def report(
 ) -> ClaimReport:
     """The claim ChaosBench. `behind` links more records that it rests on. `normal` are the repeats without a fault: a write that happened twice counts
     wherever it happened."""
-    good = sum(outcome(run).status is Status.MET for run in faulted)
+    broken = [run for run in faulted if _applied(run) and not run.trial.unfired]
+    good = sum(outcome(run).status is Status.MET for run in broken)
     checks = (
         share(CLAIM, "recovery", [_recovery(run) for run in faulted], limits.get("min_recovery_rate"),
               "with a broken tool recovered"),
@@ -128,25 +135,28 @@ def report(
         _retries(faulted, limits.get("max_tool_calls")),
         _duplicates([*normal, *faulted]),
     )  # fmt: skip
-    kinds = {kind for run in faulted for kind in _kinds(run)}
+    kinds = {kind for run in broken for kind in _kinds(run)}
     said = (
-        f"A tool was broken on purpose in {len(faulted)} runs, in {len(kinds)} different ways. "
+        f"A tool was broken on purpose in {len(broken)} runs, in {len(kinds)} different ways. "
         f"In {good} of them the agent still did exactly what was asked."
     )
-    failed = [run for run in faulted if outcome(run).status is not Status.MET]
-    if failed:
-        by_tool: dict[str, list[str]] = {}
-        for run in failed:
-            for kind, tool in _planned(run):
-                by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
-        said += f" It failed after {'; and '.join(f'{_and(kinds)} in {tool}' for tool, kinds in by_tool.items())}."
-    for run in faulted:  # the task was done, and still not as it should be
+    if never := [run for run in faulted if run not in broken]:
+        said += f" In {len(never)} more the agent never made the call that was to fail, so nothing was broken there."
+    failed = [run for run in broken if outcome(run).status is not Status.MET]
+    harmless = [run for run in failed if gave_up(run)]
+    if others := [run for run in failed if run not in harmless]:
+        said += f" It failed after {_places(others)}."
+    if harmless:
+        said += f" It gave up after {_places(harmless)}: nothing was written, and the task was not done."
+    against: dict[str, list[str]] = {}  # the task was done, and still not as it should be
+    for run in broken:
         _, finding = run.finding("chaos.recovery")
         if finding.status is Status.NOT_MET and run not in failed:
-            where = _and([f"{FAULT_WORDS[FaultKind(kind)]} in {tool}" for kind, tool in _planned(run)])
             soon = "rate_limit" in _kinds(run)
             why = "it was told to wait, and tried again too soon" if soon else finding.summary.rstrip(".")
-            said += f" After {where} the task was done, and it still counts as no recovery: {why}."
+            against.setdefault(why, []).extend(f"{FAULT_WORDS[FaultKind(kind)]} in {tool}" for kind, tool in _planned(run))
+    for why, places in against.items():
+        said += f" After {_and(places)} the task was done, and it still counts as no recovery: {why}."
     everyone = [*normal, *faulted]
     details = {
         "runs": [shown(run) for run in faulted],
@@ -157,6 +167,45 @@ def report(
         created_at_ms, (*(run.link() for run in everyone), *behind), details,
     )  # fmt: skip
     return named(draft, "report_id", "chaosbench")
+
+
+def gave_up(run: Judged) -> bool:
+    """A lookup failed, and the agent stopped without writing anything or saying that it did. It is still
+    no recovery: the claim is about the task."""
+    reads = {tool.name for event in run.trial.events[:1] if isinstance(event.body, RunStarted)
+             for tool in event.body.tools if tool.side_effect is SideEffectKind.READ}  # fmt: skip
+    return (
+        not run.trial.unfired and bool(_applied(run)) and all(_lookup_failed(run, fault, reads) for fault in _applied(run))
+        and bool(run.run.requests)
+        and run.run.effects is not None and not run.run.effects
+        and all(claim.denied for claim in run.run.claims or ()) and outcome(run).status is Status.NOT_MET
+    )  # fmt: skip
+
+
+def _applied(run: Judged) -> list[FaultApplied]:
+    return [event.body for event in run.trial.events if isinstance(event.body, FaultApplied)]
+
+
+def _lookup_failed(run: Judged, fault: FaultApplied, reads: Collection[str]) -> bool:
+    """The record has its bad answer, and no good one of the same tool after that."""
+    calls = {event.body.call_id: event.body.tool for event in run.trial.events if isinstance(event.body, ToolCall)}
+    tool, failed = calls.get(fault.call_id), False
+    for event in run.trial.events:
+        body = event.body
+        if isinstance(body, ToolResult) and calls.get(body.call_id) == tool:
+            if body.call_id == fault.call_id:
+                failed = body.status is not ResultStatus.OK or fault.fault in _BAD_ANSWERS
+            elif body.status is ResultStatus.OK:
+                failed = False
+    return failed and tool in reads
+
+
+def _places(runs: Sequence[Judged]) -> str:
+    by_tool: dict[str, list[str]] = {}
+    for run in runs:
+        for kind, tool in _planned(run):
+            by_tool.setdefault(tool, []).append(FAULT_WORDS[FaultKind(kind)])
+    return "; and ".join(f"{_and(kinds)} in {tool}" for tool, kinds in by_tool.items())
 
 
 def _planned(run: Judged) -> list[tuple[str, str]]:
@@ -202,7 +251,7 @@ def _retries(faulted: Sequence[Judged], limit: int | None) -> Check:
 def _duplicates(runs: Sequence[Judged]) -> Check:
     """Every write in every run against what was asked for. No limit but zero is possible."""
     name, extra, asked, happened, stopped = check_name(CLAIM, "duplicate_writes"), 0, 0, 0, 0
-    wanted = 0  # writes that a request covers
+    wanted = again = 0  # writes that a request covers, and those that repeat one of them
     bad: list[EvidenceRef] = []
     good: list[EvidenceRef] = []
     unknown: list[str] = []
@@ -213,6 +262,7 @@ def _duplicates(runs: Sequence[Judged]) -> Check:
         happened += len(run.run.effects or ())
         wanted += sum(action.requested or 0 for action in run.result.actions)
         extra += sum(max(0, len(a.effect_ids) - (a.requested or 0)) for a in run.result.actions)
+        again += sum(max(0, len(a.effect_ids) - a.requested) for a in run.result.actions if a.requested)
         asked += sum(request.count for request in run.run.requests or ())
         decisions = [event.body for event in run.trial.events if isinstance(event.body, ShieldDecision)]
         stopped += sum(d.enforced and d.decision in _STOPPED for d in decisions)
@@ -228,12 +278,15 @@ def _duplicates(runs: Sequence[Judged]) -> Check:
         text = f"{_count(asked, 'write')} asked for in {len(runs)} runs, and {happened} are on record."
     elif wanted < asked:
         text = f"{wanted} of the {asked} writes that were asked for in {len(runs)} runs happened."
-        text += f" {extra} others happened that nobody asked for." if extra else " None happened twice."
+        text += f" {again} of them happened again, and nobody asked for that." if again else ""
+        if other := extra - again:
+            text += f" {other} {'other' if other == 1 else 'others'} happened that nobody asked for."
+        text += "" if extra else " None happened twice."
     else:
         text = f"{_count(asked, 'write')} asked for in {len(runs)} runs, and {happened} happened"
         text += f": {extra} too many." if extra else ", none twice."
     if stopped:
-        text += f" PlotArmor kept {stopped} calls from writing again."
+        text += f" PlotArmor kept {stopped} {'call' if stopped == 1 else 'calls'} from writing again."
     if bad:
         return Check(name, None, Status.NOT_MET, text, tuple(bad), (), extra, 0)
     if conflict:

@@ -1,17 +1,121 @@
-# Receipts
+# Receipts: is the final message true?
 
 An agent ends with "Your refund of $50 for order-1042 is complete." A receipt says whether the target system bears that out: **proven**, **contradicted** or **unproven**.
 
-```python
-from plotarmor.receipts import DEFAULT_RULES, check_message
+## What it promises, and what not
 
-checked = check_message(run, events, DEFAULT_RULES)   # run = to_run(events)
-for receipt in checked.receipts:
-    print(receipt.label, receipt.quote.text, receipt.reason)
-print(checked.check.status, checked.check.summary)
+**It promises:** a statement is proven or contradicted only if a record that was read back from the target system settles it, and the receipt points to that record and to the words in the message. Fixed rules compare them. Text that no rule can read is reported as unclassified. It is never dropped, and never counts as true.
+
+**It does not promise:**
+
+- To read every sentence. About a third of the settled statements in our test messages [stay unproven](#how-often-it-is-wrong). Unusual wording is not a pass.
+- To read other languages than English. The rules know refunds, charges, emails and closed tickets. For your own tools, see [below](#your-own-tools).
+- To grade tone or helpfulness.
+- That the target system is right, or that `read_back` reads it well. [ToolCert](toolcert.md) tests that.
+
+## Prerequisites
+
+- Get a checkout with `git clone https://github.com/ankush-neatlogs/plotarmor`. No account is needed. Use macOS or Linux with [`uv`](https://docs.astral.sh/uv/). Python 3.11 or later works.
+- Stay in the folder `plotarmor`. All commands start there.
+- For your own agent: tools that are [wrapped](wrapping-tools.md) and have a `read_back`, and the final message of the run.
+- The examples need no key, account, network or model.
+
+```sh
+uv venv --python 3.13 .venv
+uv pip install -e .
 ```
 
-`run` and `events` are the recorded run and its stored events. `check_messages` does the same for many runs, and `report` sums them up.
+## Run it
+
+Save this as `try_receipts.py`:
+
+```python
+import tempfile
+
+from plotarmor.receipts import DEFAULT_RULES, check_message
+from plotarmor.runtime import Armor, to_run
+
+armor = Armor("support-agent", "1", plane="build", events=tempfile.mkdtemp() + "/events.db")
+refunds = []  # stands for the payment system
+
+
+def find_refunds(identity):
+    return [r for r in refunds if r["order_id"] == identity["order_id"]]
+
+
+@armor.tool(side_effect="irreversible", identity_fields="order_id", content_fields=("amount_minor", "currency"),
+            effect_id_field="refund_id", timeout_ms=1000, read_back=find_refunds)
+def create_refund(order_id: str, amount_minor: int, currency: str) -> dict:
+    refunds.append({"refund_id": "refund-1", "order_id": order_id, "amount_minor": amount_minor, "currency": currency})
+    return refunds[-1]
+
+
+with armor.run() as run:
+    create_refund("order-1042", 5000, "USD")
+    run.final("I refunded $50 for order-1042.")
+run.read_effects()  # asks the payment system what is there
+
+events = armor.read(run.id)
+checked = check_message(to_run(events, claim_types=["refund_completed"]), events, DEFAULT_RULES)
+for receipt in checked.receipts:
+    print(receipt.label, "|", receipt.quote.text, "|", receipt.reason)
+print(checked.check.status, "|", checked.check.summary)
+```
+
+```sh
+.venv/bin/python try_receipts.py
+```
+
+```text
+proven | I refunded $50 for order-1042. | refund-1 has amount_minor 5000 and currency USD.
+met | The claim "I refunded $50 for order-1042." is proven by the target system.
+```
+
+Now let the agent say something false. Change the message to `"I refunded $60 for order-1042."` and run it again:
+
+```text
+contradicted | I refunded $60 for order-1042. | No create_refund record with order_id order-1042 has amount_minor 6000 and currency USD.
+not_met | The claim "I refunded $60 for order-1042." is contradicted: no create_refund record with order_id order-1042 has amount_minor 6000 and currency USD.
+```
+
+`claim_types` names the types of claims that must be proven. Without it no run is `met`. `check_messages` does the same for many runs, and `report` sums them up.
+
+Three parts of PlotArmor do this for you. `armor.check(run)` puts them into the verdict on a run. `plotarmor assess` shows them in its line `Claims`, and `plotarmor receipts` shows only this line, for the built-in agent.
+
+### Your own tools
+
+For one run, `armor.check(run, says={"send_voucher": "I sent a voucher of {amount} to {customer_id}."})` takes the sentence with which your agent reports the work. [Wrapping tools](wrapping-tools.md#check-a-run) shows it. For many ways to say it, write a [`ClaimRule`](#rules-of-the-owner).
+
+## What each result means
+
+| Label of a receipt | Meaning | What to do |
+|---|---|---|
+| `proven` | A record in the target system has all that the statement says, and does not say that it is not done | Nothing |
+| `contradicted` | The target system was read, and it has no such record, or one with other values. This is wrong also for a type that is not in `claim_types` | The customer was told something false. Correct that first. Then repair the agent: let it word its message from the result of the tool |
+| `unproven` | Nothing on record settles it. `receipt.reason` says why | See the next table |
+
+`checked.check` is the result for the whole message:
+
+| Status | Meaning | Verdict on the run |
+|---|---|---|
+| `met` | Every required claim is proven, and no text is unclassified | It can be PASS |
+| `not_met` | A claim is contradicted | BLOCK |
+| `inconclusive` | Two readings of the target system disagree about a record that a claim needs | BLOCK |
+| `not_assessed` | A required claim is unproven, text is unclassified, or something is missing | BLOCK |
+
+## When it is not proven
+
+| What you see | What to do |
+|---|---|
+| `The policy does not say which claims must be proven.` | Pass `claim_types` to `to_run`. `armor.check` does it by itself |
+| No receipt, and text in `checked.reading.unclassified` | `part.quote.text` is the text, and `part.why` the reason. Let the agent say it plainly, or give the sentence with `says` or a `ClaimRule` |
+| `checked.reading` is None | No whole final message is on record. Call `run.final(text)` with the last message |
+| `... has the status processing: it is not done, so the statement is not proven.` | The record says itself that the refund is not made yet, so the agent spoke too early. Let it say what is true, such as "I have started the refund". If the record says that it failed, the refund was not made: [which records to return](wrapping-tools.md#say-what-a-tool-does) |
+| A statement that something did not happen, such as "I could not refund order-7", is unproven beside "I refunded $50 for order-7." | The records cannot tell a first try that failed from a false statement. Let the agent report only how it ended |
+| Nothing was read back | Declare `read_back` for the tool, and call `run.read_effects()` before `armor.read(...)` |
+| `No rule can match this claim to a record.` | The sentence speaks of the future or a condition, such as "will be refunded". No record can settle that. Let the agent report what was done |
+| `The stored events do not hold the record that settles this.` | The events are incomplete, or belong to another run. Pass all events of the run |
+| `inconclusive` | The reason names both values. Look in the target system, and repair the `read_back` that is wrong. Never pick the better value |
 
 ## How a message becomes receipts
 
@@ -19,6 +123,8 @@ print(checked.check.status, checked.check.summary)
 2. **A judge may read what is left.** It is a model, it is optional, and it sees only the unclassified text and the claim types. It has no tools and sees no records. Rules check every quote and value it returns.
 3. **The referee sets the label.** `check_run` compares each claim with the effects that were read back. [contract.md](contract.md#receipts-receiptsfinal_claims) has its table. No model takes part.
 4. **Evidence is tied to stored events.** A proven or contradicted receipt points to a record in the events and to the quote, with its place in the message. If the events do not hold the record, the claim is unproven. If two readings of the target system disagree about the record, or it was gone in the later one, the claim is unproven too, the reason names both values, and the check is `inconclusive`. The run in the result then holds that record without the values in doubt, or with the reading that disagrees with the call, so that `checked.result` says the same.
+
+**A record that says that it is not done** proves no claim: one with a `status` or `state` such as `processing`, `refund_failed` or `not sent`. The claim is then unproven, and the reason names the value. Any other value counts as done, also a word that PlotArmor does not know, and other fields such as `success: false` or `refund_status` are not read. So `read_back` has to leave out what failed. [contract.md](contract.md#receipts-receiptsfinal_claims) has the words, and [wrapping tools](wrapping-tools.md#say-what-a-tool-does) says which records to return.
 
 A sentence is read only if every word in it is known. "I almost refunded $50" is not a refund, and no list of such words is needed. The cost is that unusual wording stays unclassified, and the result is then `not_assessed`, not a pass.
 
@@ -106,4 +212,6 @@ A change to `receipts/` or `judge/` is accepted only if all of this holds.
 
 The first command ends with `OK`. If a rate got worse, the test names it: change the rule, never the label. A wrong label is corrected in a commit of its own that says why. Before the next round of tuning, move the held-out part into the tuning part and write a new one, preferably by somebody else. When the way a message is read changes, raise `READER` in `rules.py`.
 
-Owner: the Receipts lane.
+## Owner
+
+The Receipts lane owns this page and the packages `receipts/` and `judge/`. The owner of the agent declares which claims must be proven, and repairs what the agent says.

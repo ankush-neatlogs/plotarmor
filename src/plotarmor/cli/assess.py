@@ -13,15 +13,15 @@ import os
 import tempfile
 import textwrap
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from plotarmor import certificate, chaosbench, passport, receipts, stability
-from plotarmor.agents import run_trial
+from plotarmor.agents import Trial, run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
-from plotarmor.cli.demo import ReferenceAgent, refund_scenario
+from plotarmor.cli.demo import ReferenceAgent, command, refund_scenario
 from plotarmor.cli.records import DirectoryEvents, DirectoryEvidence, DirectoryRecords, Unreadable, write_json
 from plotarmor.cli.sandbox_tools import sandbox_tests
 from plotarmor.cli.tasks import TASK_PRICES
@@ -31,6 +31,7 @@ from plotarmor.interfaces import AgentAdapter, Tool
 from plotarmor.runtime import to_run
 from plotarmor.sandbox import PACKS
 from plotarmor.schema import (
+    AgentVersion,
     Assessment,
     Certificate,
     Check,
@@ -38,8 +39,10 @@ from plotarmor.schema import (
     ClaimReport,
     ContractError,
     FaultKind,
+    FaultPlan,
     Passport,
     PriceTable,
+    Record,
     RecordType,
     Revocation,
     Scenario,
@@ -72,6 +75,7 @@ class Done:
     directory: Path
     not_tried: tuple[dict[str, str], ...]
     guarded: bool
+    to_add: tuple[dict[str, str], ...] = ()  # what the owner can write to close what is open
     delivered_twice: tuple[str, ...] = ()  # tools that wrote twice because one call reached them twice
 
     @property
@@ -80,11 +84,83 @@ class Done:
         return self.verification is not None and self.verification.usable
 
 
+class Job(Protocol):
+    """What is assessed: an agent on one task, and the tools that it uses."""
+
+    @property
+    def version(self) -> AgentVersion: ...
+    @property
+    def tools(self) -> Mapping[str, Tool]: ...
+    @property
+    def records(self) -> Sequence[Record]:
+        """Stored as they are, and part of what the result rests on."""
+    @property
+    def limits(self) -> Mapping[str, Any]:
+        """Those that only the owner of the agent can know."""
+    @property
+    def prices(self) -> PriceTable: ...
+    @property
+    def seed(self) -> int: ...
+    @property
+    def warning(self) -> str | None:
+        """Said before anything runs."""
+    @property
+    def gaps(self) -> Sequence[Check]:
+        """Why the runs cannot be compared with each other, after they were made."""
+
+    def run(self, plan: FaultPlan, home: str) -> Trial:
+        """Run the agent once, from a fresh start. `home` is an empty directory."""
+
+    def judge(self, trial: Trial) -> receipts.MessageCheck: ...
+
+    def tests(self, normal: Sequence[Judged]) -> tuple[list[ToolCertResult], list[Check]]:
+        """The results of ToolCert, and an open check for each thing that could not be tested. `normal`
+        are the runs without a fault."""
+
+    def to_add(self, normal: Sequence[Judged], checks: Sequence[Check]) -> list[dict[str, str]]:
+        """What the owner can write to close what is open: `line` is what to add, and `why` what for."""
+
+
+class FakeJob:
+    """An agent on a scenario with the fake systems of `plotarmor.sandbox`."""
+
+    warning = None
+    gaps = ()
+
+    def __init__(self, agent: Callable[[], AgentAdapter], scenario: Scenario, guard: bool, prices: PriceTable) -> None:
+        self._agent, self._subject = agent, Subject.GUARD if guard else Subject.OBSERVE
+        self._scenario = replace(scenario, fault_plan=replace(scenario.fault_plan, faults=()))
+        self.version, self.prices, self.seed = agent().version(), prices, scenario.fault_plan.seed
+        self.tools = _tools(scenario)
+        self.records = (self._scenario,)
+        self.limits = {"max_tool_calls": scenario.max_calls, certificate.COST_LIMIT: scenario.cost_limit_microusd}
+
+    def run(self, plan: FaultPlan, home: str) -> Trial:
+        return run_trial(self._agent(), replace(self._scenario, fault_plan=plan), self._subject, home)
+
+    def judge(self, trial: Trial) -> receipts.MessageCheck:
+        one = self._scenario
+        run = to_run(
+            trial.events, claim_types=[claim.type for claim in one.required_claims],
+            max_cost_per_success_microusd=one.cost_limit_microusd, prices=self.prices,
+            title=title_of(one.title, trial),
+        )  # fmt: skip
+        return receipts.check_message(run, trial.events, receipts.DEFAULT_RULES)
+
+    def tests(self, normal: Sequence[Judged]) -> tuple[list[ToolCertResult], list[Check]]:
+        tests = [test for name in self._scenario.initial_state for test in sandbox_tests(name)]
+        return [certify(test) for test in tests if test.tool.definition.name in self._scenario.tools], []
+
+    def to_add(self, normal: Sequence[Judged], checks: Sequence[Check]) -> list[dict[str, str]]:
+        return []
+
+
 def assess(
     directory: str | os.PathLike[str],
     *,
     agent: Callable[[], AgentAdapter] = ReferenceAgent,
     scenario: Scenario | None = None,
+    own: Job | None = None,
     guard: bool = False,
     repeats: int = REPEATS,
     prices: PriceTable = TASK_PRICES,
@@ -94,41 +170,27 @@ def assess(
     """Assess one version. `directory` must be new or empty, and gets every record.
 
     `agent` makes the agent, and each run gets a fresh one. `scenario` is one task without a fault, for
-    the fake systems of `plotarmor.sandbox`. With `guard` the Shield protects every run, and the result
-    is about the agent with the Shield.
+    the fake systems of `plotarmor.sandbox`. `own` takes the place of both, for tools of somebody's own.
+    With `guard` the Shield protects every run, and the result is about the agent with the Shield.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if any(directory.iterdir()):
         raise OSError(errno.ENOTEMPTY, "is not empty. Choose a new directory", str(directory))
-    scenario = scenario or refund_scenario(None)
-    scenario = replace(scenario, fault_plan=replace(scenario.fault_plan, faults=()))
+    job: Job = own or FakeJob(agent, scenario or refund_scenario(None), guard, prices)
+    if job.warning is not None:
+        tell(job.warning)
     records, events = DirectoryRecords(directory), DirectoryEvents(directory)
     # The limits come first. A run that started before them would prove nothing.
-    policy = _policy(scenario, guard, repeats)
-    subject = Subject.GUARD if guard else Subject.OBSERVE
-    tools = _tools(scenario)
+    policy = _policy(job, guard, repeats)
+    behind = [link(record) for record in job.records]  # what every run rests on, besides its result
 
-    tell(f"Testing {_count(len(tools), 'tool')} ...")
-    tested = [certify(test) for test in _tests(scenario)]
-    tests = [passport.finalize(result.events, result.run_id) for result in tested]
-    for result, test in zip(tested, tests, strict=True):
-        events.keep(result.events)
-        for record in (result.tool, test):
-            records.put(*SCOPE, record)
-    tool_report = _tool_report(tested, tests)
-    behind = [link(scenario)]  # what every run rests on, besides its result
-
-    def run_all(scenarios: Sequence[Scenario]) -> tuple[list[Judged], list[receipts.MessageCheck]]:
+    def run_all(plans: Sequence[FaultPlan]) -> tuple[list[Judged], list[receipts.MessageCheck]]:
         judged, read = [], []
-        for one in scenarios:
+        for plan in plans:
             with tempfile.TemporaryDirectory(prefix="plotarmor-run-") as home:  # the Shield starts afresh
-                trial = run_trial(agent(), one, subject, home)
-            run = to_run(
-                trial.events, claim_types=[claim.type for claim in one.required_claims],
-                max_cost_per_success_microusd=one.cost_limit_microusd, prices=prices, title=_title(one),
-            )  # fmt: skip
-            checked = receipts.check_message(run, trial.events, receipts.DEFAULT_RULES)
+                trial = job.run(plan, home)
+            checked = job.judge(trial)
             events.keep(trial.events)
             records.put(*SCOPE, checked.result)
             actions = passport.action_receipts(trial.events) if guard else ()
@@ -142,30 +204,38 @@ def assess(
         return judged, read
 
     tell(f"Running the agent {_count(repeats, 'time')} on the same task ...")
-    normal, read = run_all([scenario] * repeats)
-    called = [name for name in tools if any(name in _called(run) for run in normal)]
-    broken, skipped = chaosbench.fault_scenarios(scenario, tools, called)
+    normal, read = run_all([FaultPlan(job.seed)] * repeats)
+    called = [name for name in job.tools if any(name in _called(run) for run in normal)]
+    broken, skipped = chaosbench.fault_plans(job.seed, job.tools, called)
     tell(f"Breaking its tools on purpose, in {_count(len(broken), 'run')} ...")
     faulted, more = run_all(broken)
+    tell(f"Testing {_count(len(job.tools), 'tool')} ...")
+    tested, untested = job.tests(normal)
+    tests = [passport.finalize(result.events, result.run_id) for result in tested]
+    for result, test in zip(tested, tests, strict=True):
+        events.keep(result.events)
+        for record in (result.tool, test):
+            records.put(*SCOPE, record)
 
+    tool_checks = [*(check for result in tested for check in result.checks), *untested]
     now, everyone = _now(), [*normal, *faulted]
     chaos = chaosbench.report(*SCOPE, faulted, normal, skipped, policy.limits, now, behind)
-    costs = summarize([run.run for run in everyone], limit_microusd=scenario.cost_limit_microusd,
-                      price_table_sha256=prices.digest())  # fmt: skip
+    costs = summarize([run.run for run in everyone], limit_microusd=policy.limits.get(certificate.COST_LIMIT),
+                      price_table_sha256=job.prices.digest())  # fmt: skip
     reports = (
-        tool_report,
+        _tool_report(tested, tests, untested, len(job.tools), job.to_add(normal, tool_checks)),
         chaos,
-        stability.report(*SCOPE, normal, policy.limits, now, behind),
+        stability.report(*SCOPE, normal, policy.limits, now, behind, job.gaps),
         receipts.report(*SCOPE, [*read, *more]),
         named(costs.to_outcome_economics("none", *SCOPE), "economics_id", "economics"),
     )
-    for stored in (*reports, prices, scenario):
+    for stored in (*reports, job.prices, *job.records):
         records.put(*SCOPE, stored)
     evidence = certificate.StoredEvidence(events, records, *SCOPE)
     assessment = certificate.assess_build(
-        org_id=ORGANIZATION, project_id=PROJECT, agent=agent().version(),
-        tools=[tool.definition for tool in tools.values()], policy=policy, results=reports, evidence=evidence,
-        created_at_ms=_now(),
+        org_id=ORGANIZATION, project_id=PROJECT, agent=job.version,
+        tools=[tool.definition for tool in job.tools.values()], policy=policy, results=reports,
+        evidence=evidence, created_at_ms=_now(),
     )  # fmt: skip
     records.put(*SCOPE, assessment)
     given = certificate.issue(assessment, _now())
@@ -182,8 +252,8 @@ def assess(
 # --- The parts -----------------------------------------------------------------------------------------
 
 
-def _policy(scenario: Scenario, guard: bool, repeats: int) -> certificate.Policy:
-    """The limits of the owner. Those that the scenario does not name are the strictest: every run must do
+def _policy(job: Job, guard: bool, repeats: int) -> certificate.Policy:
+    """The limits of the owner. Those that the job does not name are the strictest: every run must do
     what was asked. An agent with a real model will need lower ones, and then somebody has to choose them."""
     limits = {
         "shield": "guard" if guard else "observe",
@@ -194,9 +264,8 @@ def _policy(scenario: Scenario, guard: bool, repeats: int) -> certificate.Policy
         "max_cost_spread": 0.2,
         "min_recovery_rate": 1.0,
         "min_success_under_faults": 1.0,
-        "max_tool_calls": scenario.max_calls,
         "max_duplicate_writes": 0,
-        certificate.COST_LIMIT: scenario.cost_limit_microusd,
+        **job.limits,
     }
     compared = (certificate.Comparable("completion_rate", "stability.completion", lowest=0.95),)
     return certificate.Policy(_now(), limits, repeats, compared)
@@ -214,28 +283,27 @@ def _tools(scenario: Scenario) -> dict[str, Tool]:
     return {name: found[name] for name in scenario.tools}
 
 
-def _tests(scenario: Scenario) -> list[Any]:
-    tests = [test for name in scenario.initial_state for test in sandbox_tests(name)]
-    return [test for test in tests if test.tool.definition.name in scenario.tools]
-
-
-def _tool_report(results: Sequence[ToolCertResult], tests: Sequence[Passport]) -> ClaimReport:
-    checks = tuple(check for result in results for check in result.checks)
+def _tool_report(
+    results: Sequence[ToolCertResult], tests: Sequence[Passport], untested: Sequence[Check], total: int,
+    to_add: Sequence[Mapping[str, str]],
+) -> ClaimReport:  # fmt: skip
+    checks = (*(check for result in results for check in result.checks), *untested)
     calls = sum(isinstance(event.body, ToolCall) for result in results for event in result.events)
-    good = [result for result in results if result.certified]
-    if len(good) < len(results):
-        said = f"{len(good)} of {_count(len(results), 'tool')} proved that they do what they declare, in {calls} test calls."
-    elif len(good) == 1:
+    good = {result.tool.name for result in results if result.certified} - {check.subject for check in untested}
+    if len(good) < total:
+        said = f"{len(good)} of {_count(total, 'tool')} proved that they do what they declare, in {calls} test calls."
+        rest = dict.fromkeys([*(r.tool.name for r in results), *(c.subject or "" for c in untested)])
+        said += f" Not proven: {', '.join(name for name in rest if name not in good)}."
+    elif total == 1:
         said = f"The one tool does what it declares, in {calls} test calls."
     else:
-        said = f"All {len(good)} tools do what they declare, in {calls} test calls."
-    if len(good) < len(results):
-        said += f" Not proven: {', '.join(result.tool.name for result in results if not result.certified)}."
+        said = f"All {total} tools do what they declare, in {calls} test calls."
     details = {
         "tools": [
             {"tool": r.tool.name, "status": r.status.value, "effects": r.effects, "run_id": r.run_id}
             for r in results
-        ]
+        ],
+        "to_add": [dict(item) for item in to_add],
     }
     draft = ClaimReport(
         "none", *SCOPE, ClaimName.TOOLCERT, "toolcert/1", tuple(result.run_id for result in results), checks,
@@ -248,9 +316,9 @@ def _called(run: Judged) -> set[str]:
     return {call.tool for call in run.run.calls}
 
 
-def _title(scenario: Scenario) -> str:
-    faults = [f"{fault.fault.value.replace('_', ' ')} in {fault.tool}" for fault in scenario.fault_plan.faults]
-    return f"{scenario.title}: {', '.join(faults) or 'no fault'}"
+def title_of(task: str, trial: Trial) -> str:
+    faults = [f"{f['fault'].replace('_', ' ')} in {f['tool']}" for f in trial.inputs["fault_plan"]["faults"]]
+    return f"{task}: {', '.join(faults) or 'no fault'}"
 
 
 def _now() -> int:
@@ -362,6 +430,11 @@ def text(done: Done) -> str:
             lines += [f"     {line}" for line in _where(done, check)]
         if len(open_) > 8:
             lines += [f"  And {len(open_) - 8} more in report.json."]
+    if done.to_add:
+        lines += ["", "What to add"]
+        for item in done.to_add:
+            lines += _wrapped("  -> ", item["why"])
+            lines += [f"     {line}" for line in item["line"].splitlines()]
     if done.not_tried:
         tools: dict[str, list[str]] = {}
         for item in done.not_tried:
@@ -373,7 +446,7 @@ def text(done: Done) -> str:
     lines += ["", given(done)]
     if (step := next_step(done)) is not None:
         lines += [f"Next: {step}"]
-    lines += [f"All records: {done.directory}", f"As web pages: plotarmor show {done.directory}"]
+    lines += [f"All records: {done.directory}", f"As web pages: {command()} show {done.directory}"]
     return "\n".join(lines)
 
 
@@ -422,6 +495,7 @@ def as_json(done: Done) -> dict[str, Any]:
             for a in areas(done.assessment)
         ],
         "problems": [{"claim": claim.value, **check.to_dict()} for claim, check in problems(done.assessment)],
+        "to_add": list(done.to_add),
         "not_tried": list(done.not_tried),
         "certificate": None if given is None else {
             "id": given.certificate_id, "kind": given.kind, "signed": done.signed,
@@ -466,7 +540,8 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
     held = replace(stored, claims=claims, verdict=decide(claims))
     made = certificate.issue(stored, stored.created_at_ms) if held == stored else None
     answer = None if made is None else verify(directory, made.certificate_id)
-    chaos = _parts(directory, stored)[ClaimName.CHAOSBENCH.value]
+    parts = _parts(directory, stored)
+    chaos = parts[ClaimName.CHAOSBENCH.value]
     not_tried = tuple(chaos["details"]["not_tried"]) if chaos else ()
     guarded = stored.limits.get("limits", {}).get("shield") == "guard"
     fault = ": duplicate_delivery"
@@ -475,7 +550,9 @@ def load(directory: str | os.PathLike[str], assessment_id: str) -> Done | None:
         for run in (chaos["details"]["runs"] if chaos else ()) if run["outcome"] == "not_met"
         for planned in run["faults"] if planned.endswith(fault)
     }  # fmt: skip
-    return Done(held, made, answer, directory, not_tried, guarded, tuple(sorted(delivered)))
+    tools = parts[ClaimName.TOOLCERT.value]
+    to_add = tuple(tools["details"].get("to_add", ())) if tools and held.verdict is not Verdict.PASS else ()
+    return Done(held, made, answer, directory, not_tried, guarded, to_add, tuple(sorted(delivered)))
 
 
 def verify(directory: str | os.PathLike[str], certificate_id: str) -> Verification | None:
