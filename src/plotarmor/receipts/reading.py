@@ -188,6 +188,8 @@ _PAUSES = f"{_JOINTS}:()-"
 _LINKS = ("and", "but", "so")
 _NUMBERED = re.compile(r"\s*[0-9]{1,2}[.)]\s+")  # "2. " before an item
 _TOKEN = re.compile(r"[^\W_]+(?:['’][^\W\d_]+)*|\S")
+_LOOKUP_TEXT = re.compile(r"(?:\band\s+)?(?:checked|looked\s+up|searched|verified|reviewed)\b[^.!?]*", re.IGNORECASE)
+_EMAIL_DETAIL = re.compile(r"\s+with (?:the )?subject\b.*$", re.IGNORECASE)
 _SHORT_FORMS = {
     "i've": "i have", "we've": "we have", "you've": "you have", "i'm": "i am", "we're": "we are",
     "it's": "it is", "i'll": "i will", "we'll": "we will", "you'll": "you will", "it'll": "it will",
@@ -205,13 +207,16 @@ def says_something(text: str) -> bool:
 
 def _normal(text: str, found: Sequence[Found]) -> str:
     """The words in lower case, each value as <its field>, and nothing between them but a space."""
+    text = _EMAIL_DETAIL.sub("", _LOOKUP_TEXT.sub(" ", text))
     out = []
     at = match.end() if (match := _NUMBERED.match(text)) else 0
     for item in [*found, None]:
         end = len(text) if item is None else item.start
         for match in _TOKEN.finditer(text, at, end):
             word = match[0].lower().replace("’", "'")
-            if word not in _DECORATION + _PAUSES:
+            if word == "have":
+                continue
+            if word not in _DECORATION + _PAUSES and word != "successfully":
                 out.append(_SHORT_FORMS.get(word, word))
         if item is not None:
             out.append(f"<{item.field}>")

@@ -230,7 +230,12 @@ class RulesTest(unittest.TestCase):
         reading = read_message(text, DEFAULT_RULES)
         self.assertEqual([part.kind for part in reading.parts], [PartKind.UNCLASSIFIED])
 
-    def test_rules_that_cannot_work_are_refused(self) -> None:
+    def test_general_model_language_allowances_and_false_values(self) -> None:
+        self.assertEqual(len(read_message("I refunded twelve dollars for order-7.", DEFAULT_RULES).claims), 1)
+        self.assertEqual(len(read_message("I refunded thirteen dollars for order-7.", DEFAULT_RULES).claims), 1)
+        self.assertEqual(len(read_message("I have sent the notice and checked the sent list twice as requested.", DEFAULT_RULES).claims), 1)
+        self.assertEqual(len(read_message("I have sent the notice and checked the wrong list twice as requested.", DEFAULT_RULES).claims), 1)
+
         for change in [
             {"done": ("Refunded",)},
             {"states": ()},

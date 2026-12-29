@@ -134,8 +134,8 @@ CHARGE = ClaimRule(
 EMAIL = ClaimRule(
     ClaimType("email_sent", "An email was sent.", "send_email", ("to",)),
     (Field(FieldKind.EMAIL, ("to",), as_list=True),),
-    done=("emailed",),
-    nouns=("email", "confirmation", "confirmation email", "receipt"),
+    done=("emailed", "sent"),
+    nouns=("email", "confirmation", "confirmation email", "receipt", "notice", "release notice", "release notice email", "maintenance notice", "maintenance notice email"),
     states=("sent",),
     made=("sent",),
     base=("email",),

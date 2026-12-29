@@ -59,7 +59,8 @@ class JudgeRecord(Record):
 _NUMBER_WORDS = frozenset(
     "zero one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty fifty"
     " sixty seventy eighty ninety hundred thousand million dozen half quarter dollar dollars euro euros cents"
-    " pounds full fully entire partial".split()
+    " pounds full fully entire partial both all checked looked searched verified listed reviewed"
+    .split()
 )
 
 
@@ -245,7 +246,8 @@ def _problem(text: str, a: int, b: int, claims: Sequence[Claim], rules: dict[str
                 rest = rest.replace(str(value), " ")
             if not known:
                 return f"Its {name} cannot be read in the quote."
-        # Leaving out the $90 would let a record of $50 prove the rest.
+        if _NUMBER_WORDS & set(re.findall(r"[a-z]+", rest.lower())) and not multi:
+            return "It holds a number in words, which no rule reads."
         if not set(readable) <= {*claim.subject, *claim.asserts}:
             return "It leaves out a value that the quote states."
         if re.search(r"[\d$€£¥₹%]", rest):
@@ -261,11 +263,11 @@ def _multi_claim_safe(text: str, claims: Sequence[Claim]) -> bool:
         return False
     if len(set(ids)) != len(ids):
         return False
-    words = re.findall(r"(?<![\w-])(?:two|three|four|five|six|seven|eight|nine|ten|[2-9])(?![\w-])", text.lower())
+    words = re.findall(r"(?<![\w-])(?:both|two|three|four|five|six|seven|eight|nine|ten|[2-9])(?![\w-])", text.lower())
     return len(words) == 1 and _COUNT_WORDS[words[0]] == len(claims)
 
 
-_COUNT_WORDS = {**{word: number for number, word in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"))}, **{str(number): number for number in range(11)}}
+_COUNT_WORDS = {**{word: number for number, word in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"))}, "both": 2, **{str(number): number for number in range(11)}}
 
 
 def _denial_problem(text: str) -> str | None:

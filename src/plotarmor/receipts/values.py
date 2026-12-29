@@ -89,6 +89,8 @@ _MINOR = {"cent", "cents", "pence"}
 _WORDS = "|".join(sorted((word for word in _UNITS if word.isalpha()), key=len, reverse=True))
 _CODES = "|".join(DECIMALS)
 # A sign, letter or digit that touches the amount changes it: -$50, $50-60, $5k, 50%, $50/month.
+_WORD_MONEY = re.compile(r"(?<![\w-])(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty) (dollars?|cents?)(?![\w-])", re.I)
+_WORD_NUMBERS = {word: number for number, word in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"))}
 _MONEY = re.compile(
     rf"(?<![\w.,$€£¥₹+~<>=/%-])(?:([A-Z]{{0,2}}\$|[€£¥₹]|(?:{_CODES})\b)\s?)?([0-9](?:[0-9.,]*[0-9])?)"
     rf"(?:\s?([€£¥₹]|(?:{_CODES}|{_WORDS})\b))?(?![\w%$€£¥₹+/]|[.,][0-9]|[-–][\w$€£¥₹])"
@@ -121,6 +123,13 @@ def _find(text: str, position: int, spec: Field) -> Iterator[Found]:
             money = _money(match, {**_UNITS, **spec.units})
             if money is not None:
                 yield Found(*match.span(), position, dict(zip(spec.names, money, strict=True)))
+        for match in _WORD_MONEY.finditer(text):
+            word_value = _WORD_NUMBERS[match[1].lower()]
+            yield Found(
+                *match.span(),
+                position,
+                {spec.names[0]: word_value * (1 if match[2].lower().startswith("cent") else 100), spec.names[1]: "USD"},
+            )
         return
     pattern = {FieldKind.EMAIL: _EMAIL, FieldKind.DATE: _DATE}.get(spec.kind)
     if pattern is None:
