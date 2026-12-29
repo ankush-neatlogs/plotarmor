@@ -289,6 +289,46 @@ class DatabasePackTests(unittest.TestCase):
         paid_ids = {row["id"] for row in pack.query("invoices", {"status": "paid"})["rows"]}
         self.assertEqual(len(paid_ids), 5)
 
+    def test_rejected_snapshot_reset_changes_no_ledger_or_setting(self) -> None:
+        populated = DatabasePack(invoice_state(partial_write_rows=3))
+        tool = populated.tools()["update_row"]
+        assert tool.write_part is not None
+        with self.assertRaises(ToolError) as caught:
+            tool.write_part(UPDATE_OPEN_INVOICES, random.Random(130))
+        self.assertEqual(caught.exception.code, "partial_write")
+        populated_snapshot = populated.snapshot()
+        self.assertEqual(len(populated.ledger), 1)
+
+        empty = DatabasePack(invoice_state())
+        empty_snapshot = empty.snapshot()
+        empty_state = empty.state()
+        bad_snapshot = {**populated_snapshot, "partial_write_rows": -1}
+        with self.assertRaisesRegex(ValueError, "partial_write_rows"):
+            empty.reset(bad_snapshot)
+        self.assertEqual(empty.snapshot(), empty_snapshot)
+        self.assertEqual(empty.state(), empty_state)
+        self.assertEqual(empty.ledger, [])
+        self.assertEqual(populated.snapshot(), populated_snapshot)
+        self.assertEqual(len(populated.ledger), 1)
+
+    def test_rejected_raw_reset_preserves_the_existing_ledger_and_setting(self) -> None:
+        populated = DatabasePack(invoice_state(partial_write_rows=3))
+        tool = populated.tools()["update_row"]
+        assert tool.write_part is not None
+        with self.assertRaises(ToolError) as caught:
+            tool.write_part(UPDATE_OPEN_INVOICES, random.Random(130))
+        self.assertEqual(caught.exception.code, "partial_write")
+        before_snapshot = populated.snapshot()
+        before_state = populated.state()
+        self.assertEqual(len(populated.ledger), 1)
+
+        with self.assertRaisesRegex(ValueError, "partial_write_rows"):
+            populated.reset(invoice_state(partial_write_rows=-1))
+        self.assertEqual(populated.snapshot(), before_snapshot)
+        self.assertEqual(populated.state(), before_state)
+        self.assertEqual(len(populated.ledger), 1)
+        self.assertEqual(populated.snapshot()["partial_write_rows"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
