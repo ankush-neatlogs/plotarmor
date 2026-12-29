@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import random
+import tempfile
 import unittest
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from plotarmor.contract import ContractError, Label, Status
 from plotarmor.receipts import DEFAULT_RULES, REFUND, MessageCheck, PartKind, check_message, read_message
+from plotarmor.runtime import Armor
 from plotarmor.schema import EffectsRead, Message
 from tests.measure_receipts import load
 from tests.receipts_support import R50, recorded, refund
@@ -176,6 +179,65 @@ class CheckMessageTest(unittest.TestCase):
             with self.subTest(status):
                 found = check("I closed ticket-7.", closed(status), declared=("ticket_closed",))
                 self.assertEqual(labels(found), [label])
+
+    def test_a_denial_beside_a_claim_must_be_proven_too(self) -> None:
+        once, twice = [refund("order-200", 2000)], [refund("order-200", 2000)] * 2
+        other = refund("order-300", 500)
+        done = "I refunded $20.00 for order-200."
+        for message, records, status in [
+            # The records cannot tell a first try that failed from a refund that the agent keeps quiet about.
+            (f"I could not refund order-200. {done}", twice, "not_assessed"),
+            (f"I could not refund order-200. {done}", once, "not_assessed"),
+            (f"{done} I could not refund order-200.", once, "not_assessed"),
+            (f"{done} Order-300 was not refunded.", [*once, other], "not_assessed"),
+            (f"{done} I could not refund order-300.", [*once, other], "not_met"),
+            (f"{done} I could not refund order-300.", once, "met"),
+            (f"{done} I could not close ticket-7.", once, "met"),  # nobody declared that
+            (f"{done} You will be refunded $5 for order-300.", once, "met"),  # a promise is no denial
+            ("I could not refund order-300.", once, "not_assessed"),
+        ]:
+            with self.subTest(message, records=len(records)):
+                self.assertEqual(check(message, records).check.status.value, status)
+        receipts = check(f"I could not refund order-200. {done}", twice).receipts
+        self.assertEqual([(r.label.value, r.required) for r in receipts], [("unproven", True), ("proven", True)])
+
+    def test_a_denial_beside_a_sentence_of_the_owner(self) -> None:
+        says = {"create_refund": "I refunded {amount_minor} for {order_id}."}
+        done, no = "I refunded 2000 for order-200.", "I could not refund {}."
+
+        def status(message: str, *orders: str) -> tuple[str, list[str]]:
+            refunds: list[dict[str, Any]] = []
+            with tempfile.TemporaryDirectory() as folder:
+                armor = Armor("agent", "1", plane="build", events=Path(folder, "events.db"))
+
+                @armor.tool(
+                    side_effect="write", identity_fields="order_id", content_fields="amount_minor", timeout_ms=1000,
+                    effect_id_field="refund_id", read_back=lambda who: [r for r in refunds if r["order_id"] == who["order_id"]],
+                )  # fmt: skip
+                def create_refund(order_id: str, amount_minor: int) -> dict[str, Any]:
+                    refunds.append({"refund_id": f"r-{len(refunds)}", "order_id": order_id, "amount_minor": amount_minor})
+                    return refunds[-1]
+
+                with armor.run() as run:
+                    for order in orders:
+                        create_refund(order, 2000)
+                    run.final(message)
+                result = armor.check(run, says=says).result
+                armor.events.close()  # type: ignore[attr-defined]
+            found = next(f for f in result.findings if f.check == "receipts.final_claims")
+            return found.status.value, sorted(receipt.label.value for receipt in result.receipts)
+
+        for one, two in ((done, no), (no, done)):
+            other = f"{one} {two}".format("order-300")
+            same = f"{one} {two}".format("order-200")
+            with self.subTest(other):
+                self.assertEqual(status(other, "order-200"), ("met", ["proven", "proven"]))
+                self.assertEqual(status(other, "order-200", "order-300"), ("not_met", ["contradicted", "proven"]))
+                unread = f"{other} Then it worked after all."
+                self.assertEqual(status(unread, "order-200"), ("not_assessed", ["proven", "unproven"]))
+            with self.subTest(same):
+                self.assertEqual(status(same, "order-200"), ("not_assessed", ["proven", "unproven"]))
+                self.assertEqual(status(same, "order-200", "order-200"), ("not_assessed", ["proven", "unproven"]))
 
     def test_two_recipients(self) -> None:
         def mail(*to: str) -> dict[str, Any]:
