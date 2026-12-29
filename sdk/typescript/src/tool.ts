@@ -1,6 +1,6 @@
 // What the owner says about a tool. The names are those of the contract, as in Python and in schemas/.
 import { check } from "./check.ts";
-import type { RecordStatus, ToolDef } from "./contract.ts";
+import type { ToolDef } from "./contract.ts";
 import { type Fields, isJson } from "./payload.ts";
 
 /** All records in the target system that have this identity, such as `{ order_id: "order-1" }`. */
@@ -29,7 +29,8 @@ export type ToolSettings =
     readonly settle_ms?: number;
   };
 
-export type Definition = Required<Omit<Known, "status">> & { readonly status?: RecordStatus | null };
+type Optional = "status" | "worded_by_agent";
+export type Definition = Required<Omit<Known, Optional>> & Pick<Known, Optional>;
 
 export type Tool = { readonly definition: Definition; readonly readBack: ReadBack | null };
 
