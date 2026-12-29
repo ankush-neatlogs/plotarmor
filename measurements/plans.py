@@ -44,8 +44,17 @@ class Plan:
         return self.shield == "first"
 
     @property
+    def declarations(self) -> str:
+        return str(self.own.get("declarations", self.settings.get("declarations", "")))
+
+    @property
+    def guard_only(self) -> bool:
+        return bool(self.own.get("guard_only", False))
+
+    @property
     def title(self) -> str:
-        return f"{self.model}, {self.shield} Shield"
+        shield = "first Shield" if self.first else "second Shield"
+        return f"{self.model}, {shield}" + (f", declarations version {self.declarations}" if self.guard_only else "")
 
 
 class NoPlan(ValueError):
@@ -82,18 +91,20 @@ def read(content: bytes) -> tuple[Plan, ...]:
                 _sha256(data, given),
             )
         )
-    taken = [(plan.benchmark, plan.model, commit) for plan in plans for commit in plan.commits]
-    names = [(plan.benchmark, plan.model, plan.shield) for plan in plans]
+    taken = [(plan.benchmark, plan.model, plan.declarations, commit) for plan in plans for commit in plan.commits]
+    names = [(plan.benchmark, plan.model, plan.shield, plan.declarations) for plan in plans]
     if len(set(taken)) != len(taken) or len(set(names)) != len(names):
         raise NoPlan("plans: two plans describe the same runs")
     return tuple(plans)
 
 
-def find(benchmark: str, model: str, commits: Iterable[Any]) -> Plan:
-    """The plan of these runs. `commits` are all that the runs recorded, and must be all of the plan."""
+def find(benchmark: str, model: str, commits: Iterable[Any], declarations: str | None = None) -> Plan:
+    """The plan of these runs, including their declaration version when one is named."""
     recorded = set(commits)
     ours = [plan for plan in load() if (plan.benchmark, plan.model) == (benchmark, model)]
     for plan in ours:
+        if declarations is not None and plan.declarations != declarations:
+            continue
         if plan.commits and recorded == set(plan.commits):
             return plan
     still_open = "".join(

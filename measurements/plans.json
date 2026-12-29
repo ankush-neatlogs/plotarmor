@@ -6,15 +6,22 @@
     },
     "second": {
       "about": "The large Shield with IDEM-019 to IDEM-022. It is pinned when it is clean, by 30 December 2026, 10:00 IST at the latest. IDEM-021 and IDEM-022 came from what the first runs showed.",
-      "commit": null,
-      "shield_tree": null,
+      "commit": "9c318fb1fb6a57165da9f5ce9c5ca90d37d82f2e",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
+      "stop_at": "2026-12-30T13:00:00+05:30"
+    },
+    "second-later": {
+      "about": "The same Shield, the same git tree of src/plotarmor/shield, at a later commit of PlotArmor: the first one that lets Claude Haiku 5.5 through and has version 2 of the SafeRetry declarations.",
+      "commit": "173808a73047e36900b1a76a9fa0b054f715cd91",
+      "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
       "stop_at": "2026-12-30T13:00:00+05:30"
     }
   },
   "limits_usd": {
     "about": "The most at list prices over all runs of a model, set by Ankush. On 29 December 2026, before the first call of the second Shield, the one for GPT-6.3 Astra was raised from 2,500 to 25,000: a request that its gateway refuses holds the cost of the longest possible answer, 5.12 dollars, and 57 such requests took 292 of 300 dollars in the first run. The one for DeepSeek stays at 200.",
     "astra": 25000,
-    "deepseek-1214": 200
+    "deepseek-1214": 200,
+    "haiku": 30
   },
   "models": {
     "deepseek-1214": {
@@ -87,12 +94,15 @@
     {"benchmark": "tau2", "model": "astra", "shield": "first", "commits": ["a5553022ed061338a8e699ccce4faa35a8b9badd"], "agent_args": {}},
 
     {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
-    {"benchmark": "saferetry", "model": "haiku", "shield": "second", "at_a_time": 8, "caps_usd": {"haiku": 5}, "folder": "saferetry/runs/second-shield-haiku"},
-    {"benchmark": "saferetry", "model": "qwen", "shield": "second", "at_a_time": 8, "caps_usd": {"qwen": 5}, "folder": "saferetry/runs/second-shield-qwen"},
     {"benchmark": "saferetry", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 1500}, "folder": "saferetry/runs/second-shield-astra", "config": {"id": "gpt-6.3-astra", "provider": null, "price_per_mtok": {"prompt": 8.0, "completion": 40.0}, "rpm": 240}},
+    {"benchmark": "saferetry", "model": "haiku", "shield": "second-later", "at_a_time": 8, "caps_usd": {"haiku": 5}, "folder": "saferetry/runs/second-shield-haiku"},
+    {"benchmark": "saferetry", "model": "deepseek-1214", "shield": "second-later", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 8, "caps_usd": {"deepseek-1214": 5}, "folder": "saferetry/runs/second-shield-deepseek-1214"},
+    {"benchmark": "saferetry", "model": "haiku", "shield": "second-later", "declarations": "2", "declarations_sha256": "f49f49a11bc57ec6056ae2e576478b10907e26d66f474d0510765057802a2f6d", "guard_only": true, "guard_file": "guard-2", "at_a_time": 8, "caps_usd": {"haiku": 5}, "folder": "saferetry/runs/second-shield-haiku"},
     {"benchmark": "acid_bench", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 20}, "folder": "acid-bench-second-shield"},
     {"benchmark": "acid_bench", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 4000}, "folder": "acid-bench-second-shield"},
+    {"benchmark": "acid_bench", "model": "haiku", "shield": "second-later", "at_a_time": 4, "caps_usd": {"haiku": 7}, "folder": "acid-bench-second-shield"},
     {"benchmark": "tau2", "model": "deepseek-1214", "shield": "second", "at_a_time": 4, "caps_usd": {"deepseek-1214": 30}, "agent_args": {"temperature": 0.0}, "folder": "tau2/runs/second-shield-deepseek-1214"},
+    {"benchmark": "tau2", "model": "haiku", "shield": "second-later", "at_a_time": 4, "caps_usd": {"haiku": 10, "deepseek-1214": 20}, "agent_args": {"temperature": 0.0}, "folder": "tau2/runs/second-shield-haiku"},
     {"benchmark": "tau2", "model": "astra", "shield": "second", "at_a_time": 4, "caps_usd": {"astra": 6000, "deepseek-1214": 20}, "agent_args": {}, "folder": "tau2/runs/second-shield-astra"}
   ]
 }
