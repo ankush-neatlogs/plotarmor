@@ -42,7 +42,7 @@ The tool is not called, and the Shield makes no claim, so the same write can be 
 
 The messages of the user, the results of lookups (marked as data, never as an order), the earlier writes, and the planned call with the description of the tool. Fields in `redact` and [the secrets that PlotArmor recognizes](security.md#what-is-never-stored-sec-006) are taken out, and the model is told which are missing. It does not recognize a password in a plain sentence. If the text is too long, the oldest lookups go first, and then a missing request alone never holds a write.
 
-In our tests an answer took about a quarter of a second and cost about a hundredth of a cent.
+In our tests an answer took about a quarter of a second and cost less than a hundredth of a cent.
 
 ## What it cannot do
 

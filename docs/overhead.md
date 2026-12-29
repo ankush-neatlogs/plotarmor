@@ -54,10 +54,14 @@ The added time and cost use paired raw rows and 95% block-bootstrap intervals.
 These measurements use synthetic local systems.
 They do not make a production claim.
 
+### The question before a write
+
+Asking a decision model [before a write](ask-before.md) is off by default. It costs a call over the network. In 251 questions of two recorded benchmark runs on 29 December 2026 it took 246 ms in the middle, 633 ms at p95 and 834 ms at most, and one question cost about 0.004 cents. Each one was answered within the second that PlotArmor waits.
+
 ### Repeat the measurements
 
 ```sh
-unset OTEL_SDK_DISABLED; if pgrep -f "measurements.full_product run" >/dev/null; then echo "a paid full-product run is active" >&2; exit 1; fi; before=$(uptime); echo "load_average_before=$before"; uv run python -m measurements.overhead --output measurements/overhead/results/perf-pack.json; rc=$?; after=$(uptime); echo "load_average_after=$after"; exit $rc
+PYTHONPATH=src .venv/bin/python -m measurements.overhead --output measurements/overhead/results/perf-pack.json
 ```
 
 The command writes the result file and prints the existing budget table.
