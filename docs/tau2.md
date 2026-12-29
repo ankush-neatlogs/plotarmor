@@ -33,7 +33,7 @@ OPENROUTER_API_KEY=... $PY $PA/measurements/tau2/gate.py --ledgers $RUNS/ledgers
 - `--chosen` runs the committed tasks of the domain, `--chosen 0.66` that share from the front of each list. Everything after `run` is an option of `tau2 run`.
 - `$PY $RUN --repo $BENCH --compare RAW_FOLDER GUARD_FOLDER ...` compares success and reports guard actions and added time. The folders are in `$RUNS/simulations/`. Give one pair per domain. The command checks the recorded DeepSeek plan: retail and airline, four trials per task, seed 300. Both roles use DeepSeek 1214. A different experiment needs its own plan before the run.
 - The report checks the tasks, trial seeds and served model IDs against that plan. It rejects duplicate provider response IDs. It requires matching settings and seeds. Each conversation needs a database reward. Each guarded conversation needs one record with the same write calls. If evidence is missing or conflicts, the command prints `NOT COMPARED` and exits with status 1. Check the folders before you retry.
-- For GPT-6.3 Astra: `--cap astra=150 --responses-url http://127.0.0.1:18765/v1`, `OPENAI_API_KEY`, `--agent-llm openai/gpt-6.3-astra --agent-llm-args '{}'`. The Responses API takes no temperature, and the benchmark sends 0.0 unless it is told otherwise.
+- For GPT-6.3 Astra: `--cap astra=150 --responses-url http://127.0.0.1:18765/v1`, `OPENAI_API_KEY`, `--agent-llm openai/gpt-6.3-astra --agent-llm-args '{}'`. The Responses API takes no temperature, and the benchmark sends 0.0 unless it is told otherwise. It takes no seed either, so the gate leaves the seed out for this model; the customer still gets it.
 
 ## The tasks, and what they can show
 

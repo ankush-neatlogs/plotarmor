@@ -835,7 +835,7 @@ class GateTest(unittest.TestCase):
         self.serve(provider)
         provider.answers[:] = [stream(wire(events(message("Done."), model=ASTRA)))]
         door = self.gate("astra", cap=1e9, responses_url=f"http://127.0.0.1:{provider.server_port}/v1")
-        status, text = self.ask(door, model=ASTRA, tool_choice="auto")
+        status, text = self.ask(door, model=ASTRA, tool_choice="auto", seed=300)  # it has no seed, so it is left out
         answer = json.loads(text)
         self.assertEqual(
             (status, answer["choices"][0]["message"], answer["usage"]["prompt_tokens"]),

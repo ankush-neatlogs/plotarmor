@@ -150,7 +150,9 @@ class Gate:
             raise Refused("give --responses-url for a model of the local proxy")
         if body.get("tool_choice", "auto") != "auto":
             raise Refused(f"not translated: tool_choice {body['tool_choice']}")
-        if more := sorted(set(body) - {"model", "messages", "tools", "tool_choice"}):
+        # The Responses API has no seed. The benchmark sends its own with every request; it still fixes the
+        # customer and the pairs, and only the agent does not get it.
+        if more := sorted(set(body) - {"model", "messages", "tools", "tool_choice", "seed"}):
             raise Refused(f"not translated for the Responses API: {more}. Give the benchmark no such option")
         try:
             done = ChatClient(model.ledger, self.responses_url).create(
