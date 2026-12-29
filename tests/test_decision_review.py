@@ -81,7 +81,7 @@ class DecisionReviewTest(RuntimeCase):
             effect_id_field="id", idempotency="key", key_argument="key", read_back=found, not_applicable=nothing,
         )  # fmt: skip
         look = self.armor.tool(read_inbox, side_effect="read", timeout_ms=1000, not_applicable=nothing)
-        with self.armor.run(requests=requests, read_before=bool(before)) as run:
+        with self.armor.run(requests=requests) as run:
             if asked is not None:
                 run.message(asked)
             if inbox:
@@ -181,6 +181,7 @@ class DecisionReviewTest(RuntimeCase):
         self.assertIs(self.verdict(run, Model(open_job_1=0.99, false_done=0.99)), Verdict.BLOCK)
 
     def test_the_model_reads_the_records_from_before_and_every_lookup(self) -> None:
+        self.armor = self.make(plane="build")  # it waits for the look at the system before the run
         old = [{"id": "mail-1", "to": "maya@example.test", "subject": "Your reminder"}]
         run = self.run_agent([("maya@example.test", "Once more")], requests=WANTED, before=old, inbox="Maya wrote yesterday.")
         model = Model(already=0.97)
