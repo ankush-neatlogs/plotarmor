@@ -75,6 +75,7 @@ Usage: `plotarmor bench run [OPTIONS]`
 | `--agents AGENTS` | Scripted habits by name, or `all`. Default: `all` |
 | `--repeats REPEATS` | Trials for each scenario, agent and subject. A gate needs 5. Default: `5` |
 | `--jobs JOBS` | Trials at a time. `1` gives the cleanest times. Default: `4` |
+| `--deadline-s DEADLINE_S` | Longest time of the agent for one trial in seconds. Default: `30` |
 | `--out DIR` | A new or empty directory for the report. Default: a new temporary directory |
 | `--continue DIR` | Continue an earlier run directory. Run only what has not ended there |
 | `--first N` | Only the first N scenarios of the suite |
@@ -97,6 +98,7 @@ Usage: `plotarmor bench run [OPTIONS]`
 | `--prices FILE` | Price table that lists the model. Required with `--model` |
 | `--max-output-tokens MAX_OUTPUT_TOKENS` | Output limit of each request. Default: `4096`, or the model maximum from the price file |
 | `--replay-models DIR` | Run again from the model recordings of an earlier run, at no cost |
+| `--rehearsal` | A scripted provider answers at `--model-url`, not a model. Every output says so |
 
 Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when the command could not run.
 
