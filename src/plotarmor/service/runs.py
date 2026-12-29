@@ -88,13 +88,20 @@ def _branch(work: Sequence[Event], run_id: str) -> Sequence[Event]:
 
 
 def _is_due(snapshot: object, work: Sequence[Event], org_id: str, project_id: str, now_ms: int) -> bool:
-    """Do not close an unfinished run while a recent batch may still be on its way."""
-    received = getattr(snapshot, "latest_received_ms", None)
-    latest = received(org_id, project_id, tuple(sorted({event.run_id for event in work}))) if received else None
+    """Close a run only after its explicit ingest boundary, or by the legacy quiet-period rule."""
     started = {event.run_id for event in work}
     ended = {event.run_id for event in work if isinstance(event.body, RunEnded)}
     named = {event.body.child_run_id for event in work if isinstance(event.body, Delegation)}
-    if latest is not None and not (started | named <= ended) and now_ms - latest < passport.CLOSE_AFTER_MS:
+    run_ids = started | named
+    state = getattr(snapshot, "ingest_state", None)
+    states = state(org_id, project_id, tuple(sorted(run_ids))) if state else {}
+    if any(states.get(run_id) is False for run_id in run_ids):
+        return False
+    if states and all(states.get(run_id) is True for run_id in run_ids):
+        return run_ids <= ended or passport.is_due(work, now_ms)
+    received = getattr(snapshot, "latest_received_ms", None)
+    latest = received(org_id, project_id, tuple(sorted(run_ids))) if received else None
+    if latest is not None and not run_ids <= ended and now_ms - latest < passport.CLOSE_AFTER_MS:
         return False
     return passport.is_due(work, now_ms)
 

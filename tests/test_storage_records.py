@@ -102,7 +102,7 @@ class StoredIdentityTest(unittest.TestCase):
 class StoreCase(PostgresCase):
     def setUp(self) -> None:
         with psycopg.connect(self.admin_url) as connection:
-            connection.execute("TRUNCATE plotarmor.events, plotarmor.records")
+            connection.execute("TRUNCATE plotarmor.events, plotarmor.records, plotarmor.run_ingest")
         self.pool = self.database()
         self.events, self.records = PostgresEventStore(self.pool), PostgresRecordStore(self.pool)
 

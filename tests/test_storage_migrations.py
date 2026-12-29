@@ -13,7 +13,7 @@ from plotarmor.storage import Database, StorageError, check_migrated, migrate
 from plotarmor.storage.migrations import Migration, migrations
 from tests.postgres_support import PostgresCase
 
-TABLES = ["action_slots", "api_keys", "events", "migrations", "records"]
+TABLES = ["action_slots", "api_keys", "events", "migrations", "records", "run_ingest"]
 
 
 class MigrationTest(PostgresCase):

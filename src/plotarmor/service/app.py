@@ -318,13 +318,13 @@ def create_app(database: Database, *, max_body_bytes: int = MAX_BODY_BYTES) -> F
 
     @app.post("/v1/runs/{run_id:path}/events")
     def add_events(run_id: str, body: Json, who: Ingest) -> dict[str, Any]:
-        (given,) = read(body, {"events": list})
+        given, complete = read(body, {"events": list, "complete?": bool})
         if len(given) > MAX_EVENTS:
             raise Refused(413, "too_large", f"Send at most {MAX_EVENTS} events at once.")
         batch = [Event.from_dict(item) for item in given]
         for event in batch:
             own(who, event)
-        stored = events.add(who.org_id, who.project_id, run_id, batch)
+        stored = events.add(who.org_id, who.project_id, run_id, batch, complete=complete)
         runs.opened(records, batch)
         return {"stored": stored}
 

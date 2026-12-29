@@ -1,6 +1,6 @@
 # How the service keeps its data
 
-[service.md](service.md) says how to run the service. This page says how its data is kept in Postgres, and why. The code wins if the two differ: [`0001_first.sql`](../src/plotarmor/storage/sql/0001_first.sql) has the tables, and [`plotarmor.storage`](../src/plotarmor/storage/) the stores.
+[service.md](service.md) says how to run the service. This page says how its data is kept in Postgres, and why. The code wins if the two differ: [`sql/`](../src/plotarmor/storage/sql/) has the tables, and [`plotarmor.storage`](../src/plotarmor/storage/) has the stores.
 
 Owner: the Storage lane. The Service lane owns HTTP: keys in requests, limits and errors.
 
@@ -10,6 +10,7 @@ Owner: the Storage lane. The Service lane owns HTTP: keys in requests, limits an
 |---|---|---|---|
 | `api_keys` | A key, as its SHA-256 with its scopes | `create_key` | `key_id`, and `key_sha256` |
 | `events` | One event of a run | `PostgresEventStore` | `run_id`, `seq` |
+| `run_ingest` | The explicit incomplete or final ingest boundary of a run | `PostgresEventStore` | `run_id` |
 | `action_slots` | One permitted write: the memory of the Shield | `PostgresActionStore` | `action_key`, `slot` |
 | `records` | A record that is computed from events, or that a person uploads | `PostgresRecordStore` | `kind`, `record_id` |
 | `migrations` | A migration that ran, with the hash of its file | `migrate` | `version`. It holds nothing of a tenant |
@@ -21,7 +22,7 @@ Owner: the Storage lane. The Service lane owns HTTP: keys in requests, limits an
 
 ### Tenants (SEC-002, SEC-011)
 
-Every table has `org_id` and `project_id` first in every key, and every query names both. Row-level security is forced on all four tables: a transaction sees and writes only the rows of the project that it named with `set_config('plotarmor.org_id', ...)` and `plotarmor.project_id`, and none if it named none. `Database.project` is the only way in which a store opens a transaction, and it names the project.
+Every table has `org_id` and `project_id` first in every key, and every query names both. Row-level security is forced on all five tables: a transaction sees and writes only the rows of the project that it named with `set_config('plotarmor.org_id', ...)` and `plotarmor.project_id`, and none if it named none. `Database.project` is the only way in which a store opens a transaction, and it names the project.
 
 The service connects as `plotarmor_service`, which owns nothing and cannot bypass the policies, and it refuses to start as a superuser. A key is looked up by its hash: a transaction that names a hash sees the one row with that hash, and cannot change it.
 
@@ -55,7 +56,7 @@ The lock is `pg_advisory_xact_lock` on a number that is made of the project and 
 
 ### Final passports (PASS-012, API-009, API-010)
 
-The service reads the run, its sub-agents and earlier writes in one read-only Postgres snapshot (`REPEATABLE READ`). The result and action receipts use those events. Later events do not change a final passport. An unfinished run uses server `received_at` for its 24-hour quiet period, because agent event times can be stale during replay.
+The service reads the run, its sub-agents and earlier writes in one read-only Postgres snapshot (`REPEATABLE READ`). The result and action receipts use those events. Later events do not change a final passport. An explicit `complete: true` ingest boundary closes the delivery window after all batches arrive, even when `RunEnded` is not the last event. A batch with `complete: false` is incomplete and keeps the passport open. A legacy client that omits `complete` uses server `received_at` for its 24-hour quiet period, because agent event times can be stale during replay.
 
 The record store commits the final passport, result and receipts in one transaction. If a receipt fails, the transaction rolls back. The next request can try again. A concurrent request that loses the race uses the winner's passport, not its own evidence.
 
@@ -106,4 +107,4 @@ When PERF-009 misses its limits, `events` is partitioned by month of the run's f
 
 Plain SQL files in [`sql/`](../src/plotarmor/storage/sql/), numbered without a gap. Each runs in one transaction with the row that says it ran. One session migrates at a time, so two services that start together are safe. The service does not start on a database whose migration files were changed after they ran, or that a newer version has migrated.
 
-Every migration has a `.down.sql`. `migrate --to N` goes back, and **going back drops what the later migrations made, with the data in it**: back from `0001_first` drops all four tables. [tests/test_storage_migrations.py](../tests/test_storage_migrations.py) goes back and forward again, and plants a migration that fails half way.
+Every migration has a `.down.sql`. `migrate --to N` goes back, and **going back drops what the later migrations made, with the data in it**: back from `0001_first` drops all four base tables, and back from `0002_run_ingest` drops the ingest boundary table. [tests/test_storage_migrations.py](../tests/test_storage_migrations.py) goes back and forward again, and plants a migration that fails half way.

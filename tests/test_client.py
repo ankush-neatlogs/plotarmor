@@ -35,6 +35,7 @@ class FakeService:
         self.events: dict[str, dict[int, Any]] = {}
         self.requests: list[tuple[str, str]] = []
         self.batches: list[int] = []
+        self.completes: list[bool] = []
         self.sizes: list[int] = []
         self.max_body = 2 * 1024 * 1024
         self.down = False
@@ -111,6 +112,7 @@ class FakeService:
                 return 413, {"error": {"code": "too_large", "message": "Send less at once."}}
             stored = self.events.setdefault(path.split("/")[3], {})
             self.batches.append(len(body["events"]))
+            self.completes.append(bool(body.get("complete")))
             for event in body["events"]:
                 stored[event["seq"]] = event
             return 200, {"stored": len(body["events"])}
@@ -303,6 +305,32 @@ class EventSenderTest(ClientCase):
         self.assertTrue(sender.flush())
         self.assertEqual(self.service.batches, [200, 102])
         self.assertEqual([event["seq"] for event in self.sent(run_id)], list(range(1, 303)))
+
+    def test_close_marks_only_the_final_ingest_batch_complete(self) -> None:
+        sender = self.sender(every=30)
+        run_id = self.run_agent(sender, calls=150)
+        self.assertTrue(sender.close())
+        self.assertEqual(self.service.batches, [200, 102])
+        self.assertEqual(self.service.completes, [False, True])
+        self.assertEqual([event["seq"] for event in self.sent(run_id)], list(range(1, 303)))
+
+    def test_run_ended_is_not_the_ingest_boundary(self) -> None:
+        sender = self.sender(every=30)
+        armor = Armor("agent", "1", organization="org-1", project="project-1", events=sender)
+        read = armor.tool(lambda order_id: {"order_id": order_id}, name="get_order", side_effect="read")
+        run = armor.run()
+        run.start()
+        for number in range(150):
+            read(f"order-{number}")
+        run.end()
+        run.read_effects()
+        self.assertTrue(sender.close())
+        stored = self.sent(str(run.id))
+        kinds = [event["body"]["kind"] for event in stored]
+        self.assertLess(kinds.index("run_ended"), kinds.index("effects_read"))
+        self.assertTrue(self.service.completes[-1])
+        self.assertTrue(all(not complete for complete in self.service.completes[:-1]))
+        self.assertEqual([event["seq"] for event in stored], list(range(1, len(stored) + 1)))
 
     def test_unicode_batches_fit_the_byte_limit_including_the_envelope(self) -> None:
         sender = self.sender(every=30)

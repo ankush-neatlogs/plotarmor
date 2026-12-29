@@ -78,6 +78,18 @@ class StagedDelivery(SnapshotEvents):
         self.received_ms = received_ms
 
 
+class ExplicitDelivery(StagedDelivery):
+    def __init__(self, work: list[Event], received_ms: int, first_batch: int) -> None:
+        super().__init__(work, received_ms, first_batch)
+        self.finalized = False
+
+    def ingest_state(self, org_id: str, project_id: str, run_ids: tuple[str, ...]) -> dict[str, bool]:
+        return {run_id: self.finalized for run_id in run_ids}
+
+    def finalize_ingest(self) -> None:
+        self.finalized = True
+
+
 class Records(MemoryRecords):
     interrupted = False
 
@@ -137,6 +149,32 @@ class EvidenceTest(unittest.TestCase):
 
         events.deliver_remaining(now + 1)
         with patch.object(runs, "_now_ms", return_value=now + 1):
+            final = runs.settle(None, events, records, ORG, PROJECT, "run-1")
+        self.assertTrue(final.final)
+        self.assertEqual(final.last_seq, len(old))
+        self.assertIsNotNone(final.result_sha256)
+        self.assertEqual(len(passport.action_receipts(old)), 1)
+
+    def test_a_run_ended_before_a_late_effect_waits_for_the_ingest_boundary(self) -> None:
+        work = write_events()
+        old = [replace(event, at_ms=event.at_ms - 25 * 60 * 60 * 1000) for event in work]
+        events = ExplicitDelivery(old, START + 1_000, first_batch=6)
+        records = Records()
+        records.put(ORG, PROJECT, passport.open_passport(old[0]))
+        now = START + 2_000
+
+        with patch.object(runs, "_now_ms", return_value=now):
+            first = runs.settle(None, events, records, ORG, PROJECT, "run-1")
+        self.assertFalse(first.final)
+        self.assertEqual(first.last_seq, 1)
+
+        events.deliver_remaining(now + 1)
+        with patch.object(runs, "_now_ms", return_value=now + 1):
+            still_open = runs.settle(None, events, records, ORG, PROJECT, "run-1")
+        self.assertFalse(still_open.final)
+
+        events.finalize_ingest()
+        with patch.object(runs, "_now_ms", return_value=now + 2):
             final = runs.settle(None, events, records, ORG, PROJECT, "run-1")
         self.assertTrue(final.final)
         self.assertEqual(final.last_seq, len(old))

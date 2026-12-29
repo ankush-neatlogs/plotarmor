@@ -55,25 +55,58 @@ class _Snapshot:
             raise StorageError("the snapshot lacks the event arrival time. Check the event store before use")
         return int(row[0])
 
+    def ingest_state(self, org_id: str, project_id: str, run_ids: Sequence[str]) -> dict[str, bool]:
+        if not run_ids:
+            return {}
+        self._cursor.execute(
+            "SELECT run_id, complete FROM plotarmor.run_ingest "
+            "WHERE org_id = %s AND project_id = %s AND run_id = ANY(%s)",
+            (org_id, project_id, list(run_ids)),
+        )
+        return {run_id: bool(complete) for run_id, complete in self._cursor.fetchall()}
+
 
 class PostgresEventStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
     def append(self, event: Event) -> None:
-        if self._insert(event.org_id, event.project_id, event.run_id, [event]) == 0:
-            raise ContractError("Event.seq", f"run {event.run_id!r} already has event {event.seq}")
+        with self._database.project(event.org_id, event.project_id) as cursor:
+            self._reject_after_boundary(cursor, event.org_id, event.project_id, event.run_id, [event])
+            if self._insert(cursor, event.org_id, event.project_id, event.run_id, [event]) == 0:
+                raise ContractError("Event.seq", f"run {event.run_id!r} already has event {event.seq}")
 
-    def add(self, org_id: str, project_id: str, run_id: str, events: Sequence[Event]) -> int:
-        """Store the events of one run that are not stored yet, all or none, and return how many were
-        new. An event that is sent again changes nothing. Raises Conflict if another event is stored
-        under one of the numbers, and ContractError if an event is not of this run."""
+    def add(
+        self,
+        org_id: str,
+        project_id: str,
+        run_id: str,
+        events: Sequence[Event],
+        *,
+        complete: bool | None = None,
+    ) -> int:
+        """Store one run batch, and optionally mark its explicit ingest boundary, all or none.
+
+        `complete` is None for a legacy client, False for an incomplete batch, and True for the
+        final batch. A final boundary rejects new events but accepts an identical replay.
+        """
         for event in events:
             if (event.org_id, event.project_id, event.run_id) != (org_id, project_id, run_id):
                 raise ContractError("events", f"event {event.seq} belongs to another run or project")
         if len({event.seq for event in events}) != len(events):
             raise ContractError("events", "holds one seq twice")
-        return self._insert(org_id, project_id, run_id, events, same_is_fine=True)
+        with self._database.project(org_id, project_id) as cursor:
+            self._reject_after_boundary(cursor, org_id, project_id, run_id, events)
+            new = self._insert(cursor, org_id, project_id, run_id, events, same_is_fine=True)
+            if complete is not None:
+                cursor.execute(
+                    "INSERT INTO plotarmor.run_ingest (org_id, project_id, run_id, complete) "
+                    "VALUES (%s, %s, %s, %s) "
+                    "ON CONFLICT (org_id, project_id, run_id) DO UPDATE SET complete = "
+                    "plotarmor.run_ingest.complete OR EXCLUDED.complete",
+                    (org_id, project_id, run_id, complete),
+                )
+        return new
 
     @contextmanager
     def snapshot(self, org_id: str, project_id: str) -> Iterator[_Snapshot]:
@@ -84,30 +117,55 @@ class PostgresEventStore:
         with self._database.project(org_id, project_id) as cursor:
             return _Snapshot(cursor).read(org_id, project_id, run_id, after_seq, limit)
 
+    def _reject_after_boundary(
+        self, cursor: Cursor, org_id: str, project_id: str, run_id: str, events: Sequence[Event]
+    ) -> None:
+        if not events:
+            return
+        cursor.execute(
+            "SELECT complete FROM plotarmor.run_ingest WHERE org_id = %s AND project_id = %s AND run_id = %s",
+            (org_id, project_id, run_id),
+        )
+        row = cursor.fetchone()
+        if row is None or not row[0]:
+            return
+        cursor.execute(
+            "SELECT seq FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = %s "
+            "AND seq = ANY(%s::bigint[])",
+            (org_id, project_id, run_id, [event.seq for event in events]),
+        )
+        if len(cursor.fetchall()) != len(events):
+            raise Conflict(f"run {run_id!r} has a final ingest boundary")
+
     def _insert(
-        self, org_id: str, project_id: str, run_id: str, events: Sequence[Event], same_is_fine: bool = False
+        self,
+        cursor: Cursor,
+        org_id: str,
+        project_id: str,
+        run_id: str,
+        events: Sequence[Event],
+        same_is_fine: bool = False,
     ) -> int:
         if not events:
             return 0
         rows = [event.to_dict() for event in events]
         seqs, hashes = [event.seq for event in events], [sha256_of(row) for row in rows]
-        with self._database.project(org_id, project_id) as cursor:
+        cursor.execute(
+            "INSERT INTO plotarmor.events (org_id, project_id, run_id, seq, sha256, event) "
+            "SELECT %s, %s, %s, * FROM unnest(%s::bigint[], %s::text[], %s::text[]) "
+            "ON CONFLICT (org_id, project_id, run_id, seq) DO NOTHING",
+            (org_id, project_id, run_id, seqs, hashes, [canonical_json(row) for row in rows]),
+        )
+        new = cursor.rowcount
+        if new < len(events) and same_is_fine:
             cursor.execute(
-                "INSERT INTO plotarmor.events (org_id, project_id, run_id, seq, sha256, event) "
-                "SELECT %s, %s, %s, * FROM unnest(%s::bigint[], %s::text[], %s::text[]) "
-                "ON CONFLICT (org_id, project_id, run_id, seq) DO NOTHING",
-                (org_id, project_id, run_id, seqs, hashes, [canonical_json(row) for row in rows]),
+                "SELECT seq FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = %s "
+                "AND (seq, sha256) NOT IN (SELECT * FROM unnest(%s::bigint[], %s::text[])) "
+                "AND seq = ANY(%s::bigint[]) ORDER BY seq LIMIT 1",
+                (org_id, project_id, run_id, seqs, hashes, seqs),
             )
-            new = cursor.rowcount
-            if new < len(events) and same_is_fine:
-                cursor.execute(
-                    "SELECT seq FROM plotarmor.events WHERE org_id = %s AND project_id = %s AND run_id = %s "
-                    "AND (seq, sha256) NOT IN (SELECT * FROM unnest(%s::bigint[], %s::text[])) "
-                    "AND seq = ANY(%s::bigint[]) ORDER BY seq LIMIT 1",
-                    (org_id, project_id, run_id, seqs, hashes, seqs),
-                )
-                other = cursor.fetchone()
-                if other is not None:
-                    # Raising ends the transaction without a commit, so nothing of the batch is stored.
-                    raise Conflict(f"run {run_id!r} already has another event {other[0]}")
+            other = cursor.fetchone()
+            if other is not None:
+                # Raising ends the transaction without a commit, so nothing of the batch is stored.
+                raise Conflict(f"run {run_id!r} already has another event {other[0]}")
         return new

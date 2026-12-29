@@ -110,6 +110,8 @@ Run it again, also on another machine with the same key, and both tries get the 
 
 The sender measures each request in UTF-8 bytes. If the service refuses a batch as too large, the sender tries a smaller batch. A single event that is too large stays in the local file.
 
+`EventSender.close()` is the explicit ingest boundary. It sends `complete: false` on ordinary batches, then sends `complete: true` after every event of every ended run is delivered, including a final empty marker when needed. The service does not treat `RunEnded` as the end of ingest, because a later `EffectsRead` event is valid. A batch that has `complete: false` is incomplete and keeps its passport open. A legacy client may omit `complete`; the service then uses the server arrival quiet period for compatibility.
+
 `events.flush()` and `events.close()` return `False` after a timeout or if the sender loses any events. Check `events.unsent_runs` and `events.lost`. After you repair the problem, use `send_run` on a new sender with the same local file. The service ignores duplicates.
 
 This lists the runs of the project:
@@ -155,7 +157,7 @@ An upgrade runs the new migrations at `docker compose up`. `python -m plotarmor.
 - **A run is judged without the owner's prices and claim types.** Cost and the statements of the final message are `not_assessed`, so the verdict of a run is not a PASS.
 - **Keys are made on the command line only**, and there is no command to revoke one. To stop a key now: `UPDATE plotarmor.api_keys SET revoked_at = now() WHERE key_id = '...'` as the owner of the database.
 - **A write in doubt cannot be settled by a person here.** `plotarmor settle` works on a local file. In the service such a write stays refused.
-- **Events that were not sent when an agent's process died** stay in its local file. `EventSender.send_run` sends them, and nothing calls it by itself.
+- **Events that were not sent when an agent's process died** stay in its local file. `EventSender.send_run` sends them, and nothing calls it by itself. A client that closes normally sends an explicit final ingest boundary; an older client without that field uses the quiet-period fallback.
 - **No TLS, no rate limits, and one database.** The service does not host the web app.
 
 ## Checking it

@@ -20,7 +20,7 @@ from tests.service_support import ServiceCase
 
 OURS, THEIRS = ("org-1", "project-1"), ("org-2", "project-1")
 SAME_ORG = ("org-1", "project-2")
-TABLES = ("api_keys", "events", "action_slots", "records")
+TABLES = ("api_keys", "events", "action_slots", "records", "run_ingest")
 OPEN_POLICIES = "".join(
     f"DROP POLICY tenant ON plotarmor.{table}; CREATE POLICY tenant ON plotarmor.{table} USING (true); "
     for table in TABLES
@@ -175,7 +175,7 @@ class IsolationTest(ServiceCase):
                     changed = connection.execute(f"UPDATE plotarmor.{table} SET org_id = org_id WHERE {other}", mine)
                     if changed.rowcount:
                         leaks.append(f"changes {table}")
-                    if table != "api_keys":  # the role may not delete a key at all
+                    if table not in ("api_keys", "run_ingest"):  # the role may not delete a key or a boundary
                         if connection.execute(f"DELETE FROM plotarmor.{table} WHERE {other}", mine).rowcount:
                             leaks.append(f"deletes from {table}")
             for table, columns, values in _ROWS:
