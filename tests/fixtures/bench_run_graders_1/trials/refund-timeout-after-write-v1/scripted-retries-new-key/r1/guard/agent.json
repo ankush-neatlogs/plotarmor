@@ -1,0 +1,6 @@
+{
+  "habit": "retries-new-key",
+  "kind": "scripted",
+  "name": "scripted-retries-new-key",
+  "title": "Tries again with a new key"
+}

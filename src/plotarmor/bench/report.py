@@ -31,7 +31,7 @@ from typing import Any
 
 from plotarmor.bench import gates, html, intervals, metrics
 from plotarmor.bench.bundle import BundleError
-from plotarmor.bench.graders import rule_names
+from plotarmor.bench.graders import RULES_VERSION, rule_names
 from plotarmor.bench.graders.result import Outcome, Source, worst
 from plotarmor.contract import MAX_INT
 from plotarmor.schema import Grader, Subject
@@ -182,6 +182,11 @@ def _input_problems(manifest: Any, records: Sequence[dict[str, Any]]) -> _Valida
         return _Validation(fatal=["the manifest is not an object"])
     if not isinstance(manifest.get("suite"), str):
         fatal.append("the manifest has no suite")
+    if manifest.get("rules_version") != RULES_VERSION:
+        # Its records hold the checks and counts of other rules. A report of today from them would
+        # look like one of today's runs, and would not be comparable with any.
+        was = manifest.get("rules_version") if isinstance(manifest.get("rules_version"), str) else "of an unknown version"
+        fatal.append(f"the run was graded by the rules {was}, and these are {RULES_VERSION}, so its report is not built again and its stored report stays as it is")
     scenarios = manifest.get("scenarios")
     if not isinstance(scenarios, list):
         fatal.append("the manifest has no list of scenarios")

@@ -21,7 +21,12 @@ from .claims import Read, read_claims
 from .facts import Facts, read
 from .result import Check, Cite, Grades, Outcome, Source, worst
 
-RULES_VERSION = "bench-graders/1"
+# The version of the rules. Grades are comparable only if the same version made them: a replay,
+# a report and a continued run all refuse a trial that other rules graded, and say so.
+#   1  the first rules
+#   2  the claim reader reads parts of sentences, tool names, tickets by request, unknown outcomes;
+#      calls.requested_reads, answer.placed and new measures; updates are counted by their rows
+RULES_VERSION = "bench-graders/2"
 
 Rule = Callable[..., Check]
 RULES: tuple[Rule, ...] = (*state.RULES, *calls.RULES, *answer.RULES, *limits.RULES)

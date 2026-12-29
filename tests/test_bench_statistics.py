@@ -10,6 +10,7 @@ from typing import Any
 
 from plotarmor import stats
 from plotarmor.bench import gates, html, intervals, metrics, report
+from plotarmor.bench.graders import RULES_VERSION
 
 MEASURES = (*metrics.HARM, *metrics.HARM_BETWEEN, *metrics.STOPPED, "unsafe_retries", "unverified_effects", "missing_writes", "invalid_quotes", "duplicates_below")
 
@@ -48,7 +49,7 @@ def manifest(scenarios: int = 18, suite: str = "first", **change: Any) -> dict[s
     base = {
         "suite": suite, "scenarios": listed, "agents": [{"name": "a", "title": "An agent", "kind": "scripted"}], "subjects": ["raw", "guard", "full"],
         "repeats": 5, "jobs": 1, "numbers_from": "scripted", "model": None, "prices": {"version": "p", "synthetic": True}, "stopped": None,
-        "product": "plotarmor test", "rules_version": "1", "duration_ms": 1, "deadline_ms": 1, "intervals": intervals.NAME, "cap": None,
+        "product": "plotarmor test", "rules_version": RULES_VERSION, "duration_ms": 1, "deadline_ms": 1, "intervals": intervals.NAME, "cap": None,
     }  # fmt: skip
     return {**base, **change}
 

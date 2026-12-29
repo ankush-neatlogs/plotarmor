@@ -167,6 +167,13 @@ def _run(args: argparse.Namespace) -> int:
         if not (out / "trials").is_dir():
             raise Refused(f"{out} is not the directory of a benchmark run, so there is nothing to continue. Start with --out {out}.")
         earlier = earlier_records(out)
+        graded = {replay.rules_of(path.parent) or "of an unknown version" for path in out.glob("trials/**/grades.json")}
+        other = sorted(graded - {RULES_VERSION})
+        if other:
+            raise Refused(
+                f"{out} has trials that were graded by the rules {', '.join(other)}, and these are {RULES_VERSION}. "
+                f"Old and new trials of one run would not be comparable. Start a new run with --out."
+            )
 
     budget, model, numbers_from = None, None, "scripted"
     prices: PriceTable | None = habits.SCRIPTED_PRICES
@@ -423,9 +430,15 @@ def _replay(args: argparse.Namespace) -> int:
         directories = [target]
     else:
         raise Refused(f"{target} is neither a run directory nor the bundle of a trial.")
-    differing = unable = 0
+    differing = unable = other = 0
     for directory in directories:
-        found = replay.regrade(directory)
+        try:
+            found = replay.regrade(directory)
+        except replay.OtherRules as error:
+            # Never a silent difference, and never "the same result" for what was not compared.
+            other += 1
+            print(f"NOT COMPARED  {directory}\n    {error}")
+            continue
         if args.rerun:
             again = replay.rerun(directory)
             if again is None:
@@ -438,10 +451,13 @@ def _replay(args: argparse.Namespace) -> int:
             for difference in found[:8]:
                 print(f"    {difference}")
     how = "graded and run again" if args.rerun else "graded again"
-    print(f"{len(directories)} trials {how} without a model call: {len(directories) - differing} with the same result, {differing} different.")
+    compared = len(directories) - other
+    print(f"{compared} trials {how} without a model call: {compared - differing} with the same result, {differing} different.")
+    if other:
+        print(f"{other} trials were not compared: other rules graded them than {RULES_VERSION}. That is not a replay that holds.")
     if unable:
         print(f"{unable} could not be run again: their agent cannot be built from the bundle.")
-    return 1 if differing else 0
+    return 1 if differing or other else 0
 
 
 def _compare(args: argparse.Namespace) -> int:
