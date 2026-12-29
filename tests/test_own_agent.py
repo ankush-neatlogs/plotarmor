@@ -174,6 +174,7 @@ class ResultTest(OwnAgentCase):
         problem = next(item for item in report["problems"] if item["check"] == "toolcert.timeout")
         self.assertEqual(problem["status"], "not_met", report["problems"])
 
+    def test_the_guard_works_for_tools_of_your_own(self) -> None:
         text = self.small(declare='test_system=True, fresh=notes.clear, asked=ASKED, says={"add_note": "I noted {who}."}',
                           agent=RETRYING)  # fmt: skip
         _, seen, _ = self.assess(text)
