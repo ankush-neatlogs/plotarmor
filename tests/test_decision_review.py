@@ -13,7 +13,7 @@ from plotarmor.decision import (
     DecisionResponse,
     RecordedDecision,
 )
-from plotarmor.decision_review import CLAIMS, OUTCOME
+from plotarmor.decision_review import CLAIMS, OUTCOME, decision_questions
 from plotarmor.interfaces import FoundEffect
 from plotarmor.schema.base import sha256_of
 from tests.runtime_support import RuntimeCase
@@ -197,6 +197,30 @@ class DecisionReviewTest(RuntimeCase):
         text = model.requests[0].text
         self.assertIn("read_inbox: ", text.split("LOOKUPS THE AGENT MADE")[1].split("RECORDS THAT WERE")[0])
         self.assertIn("Your reminder", text.split("BEFORE THE AGENT STARTED")[1].split("ACTIONS THAT REALLY")[0])
+
+    def test_what_the_rules_call_a_risk_stays_a_risk(self) -> None:
+        """A retry that came too early, with a right end: WARN by the rules, also when a model read the requests."""
+        from plotarmor.contract import Run
+        from plotarmor.decision_review import _joined, decision_actions
+        from plotarmor.engine import check_run
+        from tests.support import run_dict
+
+        data = run_dict()
+        first = dict(data["calls"][0], id="call-0", status="error", result=None, error={"code": "rate_limit", "message": "Wait."})
+        data["calls"] = [first, dict(data["calls"][0], retry_of="call-0")]
+        data["faults"] = [{"id": "fault-1", "name": "rate_limit", "call_id": "call-0", "executions": 0, "retry_after_ms": 1_000, "retried_after_ms": 20}]
+        run = Run.from_dict(data)
+        rules = check_run(run)
+        recovery = next(finding for finding in rules.findings if finding.check == "chaos.recovery")
+        self.assertEqual((recovery.status, recovery.required), (Status.NOT_MET, False))
+        groups = decision_actions(run)
+        unknown = Run.from_dict({**run.to_dict(), "requests": None})
+        model = Model()
+        request = DecisionRequest(model.model, "text", (decision_questions(unknown, groups)))
+        read = Run.from_dict({**run.to_dict(), "decision": {"model": model.model, "question_set": "evening-2"}})
+        result = _joined(check_run(unknown), check_run(read), read, groups, model.decide(request), True, False, True)
+        found = next(finding for finding in result.findings if finding.check == "chaos.recovery")
+        self.assertEqual((found.status, found.required), (Status.NOT_MET, False))
 
     def test_a_stored_answer_gives_the_same_bytes_without_a_call(self) -> None:
         run = self.run_agent([("maya@example.test", "Your reminder")])

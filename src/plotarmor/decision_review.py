@@ -267,6 +267,8 @@ def _joined(
             text = f"{finding.summary} {READ_BY_A_MODEL}"
             if finding.status is Status.MET and not unsure_counts:
                 finding = replace(finding, summary=text, decision=shown(counts))
+            elif finding.status is Status.NOT_MET and not finding.required:
+                finding = replace(finding, summary=text, decision=shown(counts))  # the rules call it a risk, no wrong
             elif finding.status is not Status.MET:
                 sure_of_it = finding.status is Status.NOT_MET and not unsure_counts
                 finding = doubt(finding, counts, text, may_block and sure_of_it)
