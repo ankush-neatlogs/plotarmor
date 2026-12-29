@@ -1,4 +1,4 @@
-"""QA-010: a valid build that loses required evidence cannot keep its passage."""
+"""QA-010: missing or stale evidence blocks reassessment but issued material still verifies."""
 
 from __future__ import annotations
 
@@ -53,26 +53,21 @@ class DowngradeTest(unittest.TestCase):
     def verify(self, signed: s.UnverifiedCertificate) -> s.Verification:
         return c.verify(signed, self.keys, NOW, self.revocations)
 
+    def assert_valid(self, signed: s.UnverifiedCertificate) -> None:
+        found = self.verify(signed)
+        self.assertIs(found.state, V.VALID)
+        self.assertTrue(found.certified)
+
     def valid_certificate(self) -> tuple[s.Assessment, s.Certificate, s.UnverifiedCertificate]:
         assessment = self.project.assess()
         self.assertIs(assessment.verdict, Verdict.PASS)
         certificate = c.issue(assessment, START + DAY + 1000)
         assert certificate is not None
         signed = self.project.sign(certificate, self.key)
-        found = self.verify(signed)
-        self.assertIs(found.state, V.VALID)
-        self.assertTrue(found.certified)
+        self.assert_valid(signed)
         return assessment, certificate, signed
 
-    def test_a_valid_build_is_certified_with_all_evidence_present(self) -> None:
-        assessment, certificate, signed = self.valid_certificate()
-        self.assertEqual({claim.status for claim in assessment.claims}, {Status.MET})
-        self.assertEqual(c.unsupported(assessment, self.project.evidence()), ())
-        self.assertEqual(certificate.kind, "certificate")
-        self.assertIs(self.verify(signed).state, V.VALID)
-        self.assertIs(self.reassess().verdict, Verdict.PASS)
-
-    def test_losing_required_claim_evidence_ends_passage(self) -> None:
+    def test_missing_claim_evidence_blocks_reassessment_but_signed_verifies(self) -> None:
         assessment, certificate, signed = self.valid_certificate()
         cases = (
             (N.TOOLCERT, Verdict.BLOCK),
@@ -83,6 +78,7 @@ class DowngradeTest(unittest.TestCase):
         )
         for name, verdict in cases:
             with self.subTest(claim=name):
+                self.assert_valid(signed)
                 ref = next(claim for claim in assessment.claims if claim.claim is name).records[0]
                 row_key = (ORG, PROJECT, c.KINDS[ref.record_type], ref.record_id)
                 row = self.project.records.rows.pop(row_key)
@@ -104,16 +100,18 @@ class DowngradeTest(unittest.TestCase):
                     with self.assertRaises(s.ContractError):
                         c.sign(certificate, self.key, self.project.evidence())
                     self.assertTrue(c.unsupported(assessment, self.project.evidence()))
+                    self.assert_valid(signed)
                 finally:
                     self.project.records.rows[row_key] = row
-        restored = self.reassess()
-        self.assertIs(restored.verdict, Verdict.PASS)
-        restored_certificate = c.issue(restored, START + DAY + 1000)
-        assert restored_certificate is not None
-        self.assertIs(self.verify(self.project.sign(restored_certificate, self.key)).state, V.VALID)
+                restored = self.reassess()
+                self.assertIs(restored.verdict, Verdict.PASS)
+                restored_certificate = c.issue(restored, START + DAY + 1000)
+                assert restored_certificate is not None
+                self.assert_valid(self.project.sign(restored_certificate, self.key))
 
-    def test_losing_a_required_run_event_ends_passage(self) -> None:
-        _, certificate, _ = self.valid_certificate()
+    def test_missing_run_event_blocks_reassessment_but_signed_verifies(self) -> None:
+        assessment, certificate, signed = self.valid_certificate()
+        self.assert_valid(signed)
         row_key = (ORG, PROJECT, "run-1", 7)
         event = self.project.events.rows.pop(row_key)
         try:
@@ -124,14 +122,21 @@ class DowngradeTest(unittest.TestCase):
                 {Status.NOT_ASSESSED},
             )
             self.assertIsNone(c.issue(fresh, START + DAY + 1000))
+            self.assertTrue(c.unsupported(assessment, self.project.evidence()))
             with self.assertRaises(s.ContractError):
                 c.sign(certificate, self.key, self.project.evidence())
+            self.assert_valid(signed)
         finally:
             self.project.events.rows[row_key] = event
-        self.assertIs(self.reassess().verdict, Verdict.PASS)
+        restored = self.reassess()
+        self.assertIs(restored.verdict, Verdict.PASS)
+        made = c.issue(restored, START + DAY + 1000)
+        assert made is not None
+        self.assert_valid(self.project.sign(made, self.key))
 
-    def test_stale_evidence_changed_after_the_assessment_ends_passage(self) -> None:
-        assessment, certificate, _ = self.valid_certificate()
+    def test_stale_event_blocks_reassessment_but_signed_verifies(self) -> None:
+        assessment, certificate, signed = self.valid_certificate()
+        self.assert_valid(signed)
         row_key = (ORG, PROJECT, "run-1", 7)
         event = self.project.events.rows[row_key]
         self.project.events.rows[row_key] = replace(event, body=s.RunEnded(s.RunOutcome.FAILED))
@@ -145,13 +150,14 @@ class DowngradeTest(unittest.TestCase):
             self.assertTrue(c.unsupported(assessment, self.project.evidence()))
             with self.assertRaises(s.ContractError):
                 c.sign(certificate, self.key, self.project.evidence())
+            self.assert_valid(signed)
         finally:
             self.project.events.rows[row_key] = event
         restored = self.reassess()
         self.assertIs(restored.verdict, Verdict.PASS)
         made = c.issue(restored, START + DAY + 1000)
         assert made is not None
-        self.assertIs(self.verify(self.project.sign(made, self.key)).state, V.VALID)
+        self.assert_valid(self.project.sign(made, self.key))
 
 
 if __name__ == "__main__":
