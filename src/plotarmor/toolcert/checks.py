@@ -30,7 +30,7 @@ from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import unsupported
 from plotarmor.toolcert.facts import Call, Evidence, Facts, Step, is_time, is_valid, listed
 from plotarmor.toolcert.lines import check_line, count, not_here, seen_schema, show, upper
-from plotarmor.toolcert.plan import Probe, key_like
+from plotarmor.toolcert.plan import Probe, key_like, same_json
 from plotarmor.toolcert.probes import new
 from plotarmor.toolcert.setup import AUTH_CASES, NO_PERMISSION, Policy
 
@@ -242,7 +242,9 @@ def _wrong_input(facts: Facts, step: Step) -> Part:
         if following and following[0].probe == Probe.ODD_KEY and following[0].calls:
             again = following[0]
             evidence += facts.call(again.calls[0]) + facts.seen(again)
-            if again.calls[0].made.arguments == call.made.arguments and again.wrote_again is not None:
+            if again.wrote_again is not None and same_json(
+                again.calls[0].made.arguments.to_dict(), call.made.arguments.to_dict()
+            ):
                 if not again.wrote_again:
                     return Part(MET, "", evidence)
                 text = f"{tool.name} accepted {step.about}, and the same key again had a second effect."
@@ -345,7 +347,7 @@ def _alike(a: Any, b: Any) -> bool:
     if isinstance(a, (str, int, float)) and isinstance(b, (str, int, float)):
         ours, theirs = (str(normal(value)).strip().casefold() for value in (a, b))
         return ours == theirs
-    return type(a) is not type(b) or canonical_json(normal(a)) == canonical_json(normal(b))
+    return type(a) is not type(b) or same_json(normal(a), normal(b))
 
 
 def _errors(facts: Facts) -> Iterator[Part]:
@@ -739,7 +741,7 @@ def _effect(facts: Facts, step: Step, effect: Effect) -> Part:
     for name in named:
         ours, theirs = ({**action.identity, **action.content}[name] for action in (sent, found))
         # What the call left out, the tool may choose. For the Shield it must be there all the same.
-        if ours is not None and canonical_json(ours) != canonical_json(theirs):
+        if ours is not None and not same_json(ours, theirs):
             text = f"read_back lists an effect with {name} {show(theirs)}, but the call had {show(ours)}."
             return Part(NOT_MET, text, evidence)
         if name not in effect.fields and tool.idempotency is not Idempotency.NATURAL:
@@ -770,7 +772,7 @@ def _replays(facts: Facts, step: Step) -> Iterator[Part]:
         if call is None or not isinstance(answer, dict) or not isinstance(stored, dict):
             continue
         for name in (*tool.identity_fields, *tool.content_fields, tool.effect_id_field):
-            if name in answer and answer[name] != stored.get(name):
+            if name in answer and not same_json(answer[name], stored.get(name)):
                 text = f"The `result` in read_back has {name} {show(stored.get(name))}, but the tool returned {show(answer[name])}."
                 yield Part(NOT_MET, text, where + facts.cite(call.ended, "body.result"))
 
@@ -811,6 +813,8 @@ def _side_effect(facts: Facts) -> Iterator[Part]:
             step, record = deleted[0]
             text = f'It is declared as "write", but {step.about} deleted {record}. Declare `side_effect="destructive"`.'
             yield Part(NOT_MET, text, declared + facts.call(step.calls[0]) + facts.seen(step))
+        elif tool.side_effect is SideEffectKind.WRITE and any(step.changed is None for step in steps):
+            yield Part(OPEN, "Without state, read_back cannot rule out a deletion.", declared, _STATE)
         elif not changed:
             yield Part(OPEN, "No call was seen to write.", declared, "an example whose effect can be seen")
         else:
@@ -932,7 +936,7 @@ def _pages(facts: Facts, step: Step, items_field: str, cursor_field: str) -> Ite
     if repeated is not None:
         yield repeated
     if cursors[-1] not in (None, ""):
-        why = "goes in a circle" if cursors[-1] in cursors[:-1] else "does not end"
+        why = "goes in a circle" if any(same_json(cursors[-1], earlier) for earlier in cursors[:-1]) else "does not end"
         yield Part(NOT_MET, f"The list {why}: page {len(cursors)} still gives a cursor.", everything)
     if len(step.calls) < 2:
         yield Part(OPEN, "The list has only one page.", everything, "an example with more than one page")

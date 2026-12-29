@@ -28,7 +28,7 @@ from plotarmor.schema import (
     ToolResult,
     sha256_of,
 )
-from plotarmor.toolcert.plan import Probe
+from plotarmor.toolcert.plan import Probe, same_json
 from plotarmor.toolcert.probes import NOTE, new, probe_request
 
 Evidence = tuple[EvidenceRef, ...]
@@ -113,12 +113,61 @@ class Step:
         return not (listing and all(newer(i.get("before"), i.get("after")) for i in self.changed or ()))
 
     def request(self) -> dict[str, Any]:
-        dynamic = {"probe", "about", "identity", "identity_number", "changed_before", "read_back_problem"}
+        dynamic = {"changed_before", "read_back_problem"}
         if self.probe == Probe.PAGES:
             dynamic.update(("expected", "expected_problem"))
         facts = {name: value for name, value in self.facts.items() if name not in dynamic}
         calls = self.calls[:1] if self.probe == Probe.PAGES else self.calls
-        return probe_request(self.probe, self.about, facts, [call.made.arguments for call in calls])
+        return probe_request(facts, [call.made.arguments for call in calls])
+
+    def covers(self, stop: int, calls_before: int) -> bool:
+        """No event can be discarded or assigned to another step. Parallel calls may interleave."""
+        call_ids = {f"call-{calls_before + i + 1}" for i in range(len(self.calls))}
+        if {c.made.call_id for c in self.calls} != call_ids:
+            return False
+        calls = sorted(event.seq for call in self.calls for event in (call.started, call.ended) if event)
+        before = [self.before.seq] if self.before else []
+        after = [event.seq for event in (self.after, self.seen_note) if event]
+        return [*before, *calls, *after] == list(range(self.note.seq + 1, stop))
+
+    def _pages_match(self, tool: ToolDef) -> bool:
+        paging = tool.pagination
+        listing = self.calls[0].made.arguments.value
+        if paging is None or not isinstance(listing, dict):
+            return False
+        for previous, call in zip(self.calls, self.calls[1:], strict=False):
+            result = previous.result.result if previous.result else None
+            if not result or not isinstance(result.value, dict):
+                return False
+            cursor = result.value.get(paging.next_cursor_field)
+            expected = {**listing, paging.cursor_argument: cursor}
+            if cursor in (None, "") or not same_json(call.made.arguments.value, expected):
+                return False
+        return True
+
+    def observe(self, event: Event, observed: Any) -> None:
+        self.seen_note = event
+        if not isinstance(observed, dict) or not isinstance(observed.get("answers"), list):
+            return
+        calls = {call.made.call_id: call for call in self.calls}
+        for answer in observed["answers"]:
+            if (
+                not isinstance(answer, dict)
+                or not isinstance(answer.get("call_id"), str)
+                or not isinstance(answer.get("ended"), bool)
+                or not isinstance(answer.get("unfinished"), bool)
+                or not isinstance(answer.get("problems"), list)
+                or not all(isinstance(item, str) for item in answer["problems"])
+                or "retry" not in answer
+            ):
+                return
+            call = calls.pop(answer["call_id"], None)
+            if call is None or (call.ended is None) != (not answer["ended"] or answer["unfinished"]):
+                return
+            call.hung, call.retry = not answer["ended"], answer["retry"]
+            call.problems = tuple(answer["problems"])
+        if not calls:
+            self.seen = observed
 
     def complete(self, tool: ToolDef) -> bool:
         if not {"identity", "identity_number", "changed_before", "read_back_problem"} <= self.facts.keys():
@@ -136,18 +185,11 @@ class Step:
             return False
         if lookup and self.after is None and not self.seen["read_back_problem"]:
             return False
-        answers = {answer["call_id"]: answer for answer in self.seen["answers"]}
-        if len(answers) != len(self.seen["answers"]) or not self.calls or len(self.calls) != len(answers):
+        if not self.calls or (self.probe == Probe.PARALLEL and len(self.calls) != 2):
             return False
-        if self.probe == Probe.PARALLEL and len(self.calls) != 2:
+        if any((call.made.tool, call.made.tool_version) != (tool.name, tool.version) for call in self.calls):
             return False
-        for call in self.calls:
-            if (call.made.tool, call.made.tool_version) != (tool.name, tool.version):
-                return False
-            answer = answers.get(call.made.call_id)
-            if not answer or (call.ended is None and not answer.get("unfinished") and not call.hung):
-                return False
-        return True
+        return self.probe != Probe.PAGES or self._pages_match(tool)
 
     def restores(self, first: Step, intervening: Step) -> bool:
         """A shared setting may return to its first value after another call changed it."""
@@ -155,7 +197,7 @@ class Step:
         between = {item["record"]: item.get("after") for item in intervening.changed or ()}
         return bool(self.changed) and not self.new and all(
             item.get("before") is not None
-            and item["before"] == between.get(item["record"])
+            and same_json(item["before"], between.get(item["record"]))
             and newer(original.get(item["record"]), item.get("after"))
             for item in self.changed or ()
         )
@@ -165,7 +207,7 @@ def newer(before: Any, after: Any) -> bool:
     """Both are records, and they differ only in times."""
     if not isinstance(before, dict) or not isinstance(after, dict) or before.keys() != after.keys():
         return False
-    return all(is_time(before[k], k) and is_time(after[k], k) for k in before if before[k] != after[k])
+    return all(is_time(before[k], k) and is_time(after[k], k) for k in before if not same_json(before[k], after[k]))
 
 
 def is_time(value: Any, name: str = "") -> bool:
@@ -237,30 +279,56 @@ class Facts:
             return "The record lacks events."
         if self.evidence_sha256 != sha256_of([event.to_dict() for event in self.events[:-2]]):
             return "The record lacks the original probe evidence. Run ToolCert again."
+        if self.context.agent.config_sha256 != sha256_of([self.tool.digest(), self.opening]):
+            return "The record lacks the original probe plan. Run ToolCert again."
         planned = self.opening.get("planned")
         if not isinstance(planned, dict) or "key_lasts_ms" not in planned:
             return "The record lacks the probe plan."
-        if self.stopped or self.left_out:
+        if self.stopped:
             return ""  # The checks report what stopped the test and any defects they already saw.
+        if self.left_out:
+            skipped = [[probe] for probe in Probe]
+            if any(note["left_out"] not in skipped for _, note in self.left_out):
+                return "The record does not say which probe was skipped."
+            return ""  # Each skipped probe keeps its check open.
         probes = [s for s in self.steps if s.probe not in (Probe.ODD_KEY, Probe.LATE)]
-        if [*(step.probe for step in probes), Probe.LATE] != planned.get("probes"):
+        if [step.probe for step in probes] + [Probe.LATE] != planned.get("probes"):
             return "The recorded probes do not match the plan."
         if sha256_of([step.request() for step in probes]) != planned.get("requests_sha256"):
             return "The recorded calls do not match the planned requests."
         if self.tool.idempotency is Idempotency.KEY:
             waits = [s.facts.get("wait_ms") for s in self.of(Probe.AGAIN_LATER)]
             expected = [None, planned["key_lasts_ms"]] if planned.get("key_lasts_ms") else [None]
-            if waits != expected:
+            if not same_json(waits, expected):
                 return "The record lacks the old-key test."
-        for step in self.steps:
-            if not step.complete(self.tool):
+        if not self.steps or self.steps[0].note.seq != 3:
+            return "The record lacks the start of the test."
+        calls_before = 0
+        for index, step in enumerate(self.steps):
+            stop = self.steps[index + 1].note.seq if index + 1 < len(self.steps) else len(self.events) - 1
+            if not step.covers(stop, calls_before) or not step.complete(self.tool):
                 return f"The record lacks calls or observations for {step.about}."
-        identities = {s.facts["identity_number"] for s in self.steps if s.probe != Probe.LATE}
+            calls_before += len(step.calls)
+            if step.probe == Probe.ODD_KEY and not self._repeats_wrong_key(index):
+                return "The record does not repeat the accepted key."
+        identities = {
+            step.facts["identity_number"]: step.facts["identity"] for step in probes
+            if step.facts["identity_number"] is not None
+        }
         last = takewhile(lambda s: s.probe == Probe.LATE, reversed(self.steps))
-        final = {s.facts["identity_number"] for s in last}
-        if final != (identities - {None} or {None}):
+        final = [(s.facts["identity_number"], s.facts["identity"]) for s in last]
+        if not same_json(final[::-1], list(identities.items()) or [(None, None)]):
             return "The record lacks the final state of the test."
         return ""
+
+    def _repeats_wrong_key(self, index: int) -> bool:
+        if not index:
+            return False
+        previous = self.steps[index - 1]
+        if previous.probe != Probe.INVALID or previous.facts["field"] != self.tool.key_argument:
+            return False
+        expected = {**previous.request(), "probe": Probe.ODD_KEY, "about": f"{previous.about}, sent again"}
+        return previous.calls[0].ok and same_json(expected, self.steps[index].request())
 
     def _note(self, event: Event, note: dict[str, Any]) -> None:
         if "format" in note:
@@ -268,16 +336,7 @@ class Facts:
         elif "probe" in note:
             self.steps.append(Step(event, note))
         elif "observed" in note and self.steps:
-            step = self.steps[-1]
-            step.seen_note, step.seen = event, note["observed"]
-            for answer in step.seen.get("answers", ()):
-                if not {"call_id", "ended", "retry", "problems"} <= answer.keys():
-                    step.seen = {}
-                    return
-                for call in step.calls:
-                    if call.made.call_id == answer["call_id"]:
-                        call.hung, call.retry = not answer["ended"], answer["retry"]
-                        call.problems = tuple(answer["problems"])
+            self.steps[-1].observe(event, note["observed"])
         elif "left_out" in note:
             self.left_out.append((event, note))
         elif "left_behind" in note:

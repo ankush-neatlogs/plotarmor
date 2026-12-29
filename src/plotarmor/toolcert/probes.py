@@ -44,7 +44,7 @@ from plotarmor.schema import (
 )
 from plotarmor.schema.action import normal
 from plotarmor.schema.jsonschema import mismatches
-from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere
+from plotarmor.toolcert.plan import Plan, Planned, Probe, nowhere, same_json
 from plotarmor.toolcert.recording import Answer, Caller, Clock, Log, retry_hint
 from plotarmor.toolcert.setup import ToolTest
 
@@ -69,17 +69,33 @@ class _Look:
     records: Records | None
 
 
-def probe_request(probe: str, about: str, facts: dict[str, Any], calls: Sequence[Payload]) -> dict[str, Any]:
-    """The planned part of a request. Further page cursors come from the tool, not the plan."""
-    return {"probe": probe, "about": about, **facts, "calls": [call.to_dict() for call in calls]}
+def probe_request(facts: dict[str, Any], calls: Sequence[Payload]) -> dict[str, Any]:
+    """Only the first page request is known before the tool returns a cursor."""
+    return {**facts, "calls": [call.to_dict() for call in calls]}
+
+
+def _number(
+    identities: list[dict[str, Any]], identity: dict[str, Any] | None, probe: Probe | None = None
+) -> int | None:
+    if identity is None or probe is Probe.OTHER_IDENTITY:
+        return None
+    for index, known in enumerate(identities):
+        if same_json(identity, known):
+            return index
+    identities.append(identity)
+    return len(identities) - 1
 
 
 class Probes:
     def __init__(self, test: ToolTest, plan: Plan) -> None:
         self._test, self._plan = test, plan
         self._tool, self._def = test.tool, test.tool.definition
+        limit = self._def.timeout_ms
+        self._patience_ms = 60_000 if limit is None else 2 * limit + 1_000
+        self._other_identity: dict[str, Any] | None = None
+        self._settings = self._opening()
         run_id = f"toolcert-{uuid.uuid4().hex}"
-        agent = AgentVersion("toolcert", "1")
+        agent = AgentVersion("toolcert", "1", config_sha256=sha256_of([self._def.digest(), self._settings]))
         context = RunContext("local", "trials", run_id, agent, Plane.BUILD, Mode.OBSERVE, synthetic=True)
         self._clock = Clock(test.now_ms, test.wait_ms)
         self._log = Log(context, self._clock)
@@ -94,8 +110,6 @@ class Probes:
         self._listed: dict[int, list[FoundEffect]] = {}  # the last list, by the number of the identity
         self._new: dict[str, FoundEffect] = {}
         self._records: Records | None = None
-        limit = self._def.timeout_ms
-        self._patience_ms = 60_000 if limit is None else 2 * limit + 1_000
 
     def run(self) -> tuple[Event, ...]:
         try:
@@ -103,13 +117,13 @@ class Probes:
             again = self._state()
         except _Stop as stop:
             raise ValueError(f"{self._def.name}: {stop}") from stop
-        if start != again:
+        if not same_json(start, again):
             raise ValueError(
                 f"{self._def.name}: `state` changes without any call. Leave out what changes by itself, "
                 "such as a time, and let nobody else use the test system"
             )
         self._log.record(RunStarted(self._log.context, (self._def,)))
-        self._note(self._opening())
+        self._note(self._settings)
         outcome, reason, todo = RunOutcome.COMPLETED, "", list(self._plan.steps)
         try:
             while todo:
@@ -118,12 +132,14 @@ class Probes:
         except _Stop as stop:
             outcome, reason = RunOutcome.FAILED, str(stop)
             self._note({"left_out": sorted({step.probe for step in todo}), "why": reason})
-        self._note({
-            "left_behind": self._left_behind(start),
-            "effects": self._made,
-            "events_before": len(self._log.events),
-            "evidence_sha256": sha256_of([event.to_dict() for event in self._log.events]),
-        })
+        self._note(
+            {
+                "left_behind": self._left_behind(start),
+                "effects": self._made,
+                "events_before": len(self._log.events),
+                "evidence_sha256": sha256_of([event.to_dict() for event in self._log.events]),
+            }
+        )
         self._log.record(RunEnded(outcome, self._log.lost, reason))
         self._log.close()
         self._caller.close()
@@ -131,10 +147,24 @@ class Probes:
 
     def _opening(self) -> dict[str, Any]:
         test, plan = self._test, self._plan
-        requests = [
-            probe_request(step.probe, step.about, step.facts, [payload(args, self._def.redact) for args in step.calls])
-            for step in plan.steps if step.probe is not Probe.LATE
-        ]
+        identities: list[dict[str, Any]] = []
+        requests = []
+        for step in plan.steps:
+            if step.probe is Probe.LATE:
+                continue
+            if step.probe is Probe.OTHER_IDENTITY:
+                self._other_identity = nowhere(identities[0]) if identities else None
+                identity = self._other_identity
+            else:
+                identity = None if step.probe is Probe.PAGES else self._identity(step.calls[0])
+            facts = {
+                "probe": step.probe,
+                "about": step.about,
+                "identity": self._clean(identity),
+                "identity_number": _number(identities, identity, step.probe),
+                **step.facts,
+            }
+            requests.append(probe_request(facts, [payload(args, self._def.redact) for args in step.calls]))
         return {
             "format": NOTE,
             "environment": test.environment,
@@ -154,7 +184,7 @@ class Probes:
 
     def _from_hints(self) -> bool:
         """The input schema says no more than the type hints of the function, so nobody declared one."""
-        return self._def.input_schema == input_schema(self._tool.function)
+        return same_json(self._def.input_schema, input_schema(self._tool.function))
 
     # --- Steps -----------------------------------------------------------------------------------
 
@@ -162,8 +192,8 @@ class Probes:
         if step.probe is Probe.LATE:
             self._look_later()
         elif step.probe is Probe.OTHER_IDENTITY:
-            if self._tool.read_back is not None and self._identities:
-                self._begin(step, nowhere(self._identities[0]))
+            if self._tool.read_back is not None and self._other_identity is not None:
+                self._begin(step, self._other_identity)
         elif step.probe is Probe.INVALID and self._accepted >= MAX_ACCEPTED:
             self._leave_out(step, f"{MAX_ACCEPTED} other bad calls had already gone through")
         elif self._made + len(step.calls) > self._plan.max_effects:
@@ -232,7 +262,7 @@ class Probes:
             answers |= page
             result = next(iter(page.values())).result
             cursor = result.get(paging.next_cursor_field) if isinstance(result, dict) else None
-            if cursor in (None, "") or cursor in cursors:
+            if cursor in (None, "") or any(same_json(cursor, earlier) for earlier in cursors):
                 break
             cursors.append(cursor)
         self._end(None, answers)
@@ -253,12 +283,8 @@ class Probes:
     def _begin(self, step: Planned, identity: dict[str, Any] | None) -> bool:
         """Look, and record it. True if something appeared since the last look."""
         look = self._look(identity)
-        number, known = None, None
-        if identity is not None and step.probe is not Probe.OTHER_IDENTITY:
-            if identity not in self._identities:
-                self._identities.append(identity)
-            number = self._identities.index(identity)
-            known = self._listed.get(number)
+        number = _number(self._identities, identity, step.probe)
+        known = self._listed.get(number) if number is not None else None
         changed = _changes(self._records, look.records)
         self._note(
             {
@@ -284,7 +310,7 @@ class Probes:
         hung = sum(not a.ended for a in answers.values())
         if self._def.read_back is not None and (accepted or hung or self._records is None):
             self._clock.wait(self._def.read_back.settle_ms)
-        number = None if identity is None else self._identities.index(identity)
+        number = _number(self._identities, identity)
         before = None if number is None else self._listed.get(number)
         look = self._look(identity)
         changed = _changes(self._records, look.records)
@@ -486,7 +512,7 @@ def _changes(before: Records | None, after: Records | None) -> dict[str, tuple[A
     return {
         name: (before.get(name), after.get(name))
         for name in dict.fromkeys((*before, *after))
-        if before.get(name) != after.get(name)
+        if not same_json(before.get(name), after.get(name))
     }
 
 
