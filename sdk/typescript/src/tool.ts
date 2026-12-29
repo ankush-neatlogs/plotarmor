@@ -1,6 +1,6 @@
 // What the owner says about a tool. The names are those of the contract, as in Python and in schemas/.
 import { check } from "./check.ts";
-import type { RecordStatus, ToolDef } from "./contract.ts";
+import type { ToolDef } from "./contract.ts";
 import { type Fields, isJson } from "./payload.ts";
 
 /** All records in the target system that have this identity, such as `{ order_id: "order-1" }`. */
@@ -29,10 +29,8 @@ export type ToolSettings =
     readonly settle_ms?: number;
   };
 
-export type Definition = Required<Omit<Known, "status" | "worded_by_agent">> & {
-  readonly status?: RecordStatus | null;
-  readonly worded_by_agent?: readonly string[];
-};
+type Optional = "status" | "worded_by_agent";
+export type Definition = Required<Omit<Known, Optional>> & Pick<Known, Optional>;
 
 export type Tool = { readonly definition: Definition; readonly readBack: ReadBack | null };
 
@@ -96,9 +94,6 @@ function mistake(tool: Definition): string | null {
     if (tool.identity_fields.includes(field) && tool.identity_fields.length === 1) {
       return `worded_by_agent must leave an identity field exact: ${JSON.stringify(field)} is the only one`;
     }
-    if ((properties as Record<string, any>)[field]?.type !== "string") {
-      return `worded_by_agent field ${JSON.stringify(field)} must have a string schema`;
-    }
   }
   if (new Set(tool.worded_by_agent ?? []).size !== (tool.worded_by_agent ?? []).length) {
     return "worded_by_agent may list each field only once";
@@ -106,7 +101,6 @@ function mistake(tool: Definition): string | null {
   if (tool.identity_fields.length > 0 && tool.identity_fields.every((field) => tool.worded_by_agent?.includes(field))) {
     return "worded_by_agent must leave at least one identity field exact";
   }
-
   if (tool.key_argument !== null && named.includes(tool.key_argument)) {
     return "key_argument cannot be an identity or content field: the agent makes it up";
   }

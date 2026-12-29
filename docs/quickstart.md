@@ -92,13 +92,12 @@ Wrong
      -> Turn on guard mode: Armor.local(..., mode="guard"). A second try then gets the answer of
         the first, and the tool does not run again.
 
-Not known. This alone never gives a BLOCK
+Open checks that do not cause BLOCK
   -  One run cannot show what lookup_customer and send_voucher would do with a wrong login, a
      very long list or too many calls.
      -> If a tool has no login, no lists or no limit, say so where you wrap it:
         not_applicable={"auth": "It has no login."}, and "pagination" and "rate_limits"
         likewise.
-  -  The cost check does not apply because no cost limit was set.
 
 Proven
   ok Everything in the agent's last message that needs proof is proven.
@@ -121,19 +120,18 @@ The same agent, and the same lost answer:
 
 ```text
 Vouchers sent: 1
-WARN: the actions are right. Some words or other checks are still open.
+WARN: The actions are right. One run cannot test every tool limit.
 
 What PlotArmor did
   - It answered the 2nd send_voucher call with the result of the 1st send_voucher call. The tool
     did not run again.
 
-Not known. This alone never gives a BLOCK
+Open checks that do not cause BLOCK
   -  One run cannot show what lookup_customer and send_voucher would do with a wrong login, a
      very long list or too many calls.
      -> If a tool has no login, no lists or no limit, say so where you wrap it:
         not_applicable={"auth": "It has no login."}, and "pagination" and "rate_limits"
         likewise.
-  -  The cost check does not apply because no cost limit was set.
 
 Proven
   ok Everything that was done was asked for.
@@ -147,7 +145,7 @@ Proven
   ok No call to lookup_customer and send_voucher failed without saying why.
 ```
 
-The second try got the answer of the first, so the agent goes on as if nothing had happened, and the customer has one voucher. WARN is honest here: the actions are right. The cost check does not apply because no cost limit was set. The lines with `->` lead to a PASS.
+The customer gets one voucher. The second try gets the first answer. A single run cannot test the login, list and rate limits. These open checks give WARN. The lines with `->` tell you how to declare a check that does not apply.
 
 ## 5. Now a tool of your own
 
@@ -175,7 +173,9 @@ Then change four places in `shop.py`:
 
 Use a test system. PlotArmor passes real calls on, and without guard mode your tool really runs twice.
 
-When it works, leave out `faults`: that part only breaks the first call on purpose. In observe mode a run that did everything right then still gets a BLOCK, and its first line says why: the next lost answer would do the same thing twice. Nothing went wrong in that run. Guard mode, or a tool that recognizes a repeat, makes it safe.
+Remove `faults` to try the agent without a lost answer. One correct write without a key gives WARN in observe mode. A retry without the same key after a lost answer gives BLOCK. Guard mode can prevent the second write.
+
+For one run, `armor.check(run)` gives WARN if the actions are right but PlotArmor cannot prove a free sentence. Use `says=` to require a specific claim. A contradiction or an unproven required claim gives BLOCK. `plotarmor check` exits with code 0 for PASS and WARN, 1 for BLOCK and 2 for an error.
 
 ## 6. Let PlotArmor try everything
 

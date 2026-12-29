@@ -97,10 +97,10 @@ class Report:
             for text in self.did:
                 lines += _wrap(text, "  - ", "    ")
         bad = [a for a in self.answers if a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
-        open_ = [a for a in self.answers if a.status not in (Status.MET, Status.NOT_APPLICABLE) and a not in bad]
         lines += _section("Wrong", bad, "x")
-        lines += _section("Not proven, and needed for a PASS or WARN", [a for a in open_ if a.required], "?")
-        lines += _section("Open, but the actions are right", [a for a in open_ if not a.required], "-")
+        missing = [a for a in self.answers if a.required and a.status is Status.NOT_ASSESSED]
+        lines += _section("Not proven, and needed for a PASS or WARN", missing, "?")
+        lines += _section("Open checks that do not cause BLOCK", [a for a in self.answers if not a.required and not a.good], "-")
         left_out = [a for a in self.answers if a.status is Status.NOT_APPLICABLE and a.tool]
         if left_out:
             lines += ["", "Not checked, because you said that it does not apply"]
@@ -158,7 +158,7 @@ def judge(
     run = to_run(
         events,
         earlier=earlier,
-        claim_types=tuple(dict.fromkeys([*(s.tool for s in sentences), *(rule.claim.type for rule in rules)])),
+        claim_types=tuple(dict.fromkeys(s.tool for s in sentences)),
         max_cost_per_success_microusd=None if max_cost_usd is None else microusd(max_cost_usd),
         prices=price_tables(prices, tool_cost_usd, tools),
         title=title,
@@ -328,10 +328,16 @@ class _Context:
             finding.subject,
             finding.status,
             finding.required,
-            in_words(finding.check, finding.status, finding.subject),
+            self._title(finding),
             why,
             todo,
         )
+
+    @staticmethod
+    def _title(finding: Finding) -> str:
+        if finding.check == "outcome.requested_effects" and finding.status is Status.NOT_ASSESSED and not finding.required:
+            return "What was asked for happened, in words that the agent chose."
+        return in_words(finding.check, finding.status, finding.subject)
 
     def did(self) -> tuple[str, ...]:
         """What the Shield did to calls. Letting one through is not worth a line."""
@@ -352,6 +358,8 @@ class _Context:
 
     def _wrong(self, finding: Finding) -> str:
         if finding.check == "toolcert.idempotency" and finding.status is Status.NOT_MET:
+            if not finding.required:
+                return "No second try occurred. A second try could repeat the write."
             return "Nothing marks a second try as the same work, so the target system does it again."
         # The duplicate says it already.
         said = finding.check in ("outcome.requested_effects", "chaos.recovery") and self._done_twice()
@@ -434,8 +442,8 @@ class _Context:
             )
         if run.unclassified_text or not run.claims:
             text = (run.unclassified_text or (run.final_message,))[0]
-            why = f'Not proven: what the agent said: "{_short(text)}". PlotArmor cannot read this.'
-            return why, (self._sentence_to_say(text),)
+            why = f"Not proven: what the agent said: {_quoted(text)}"
+            return why, (self._sentence_to_say(text), "For free text, supply a reader with armor.check(run, reader=...).")
         # The sentence was read. What it says could not be compared.
         reasons = [_GAPS[gap.kind](self, gap) for gap in self.gaps if gap.kind in _COSTS_EFFECTS]
         why = with_names(finding.summary, self.names)
@@ -568,14 +576,14 @@ def _summary(result: RunResult, answers: Sequence[Answer]) -> str:
     if result.verdict is Verdict.PASS:
         return "everything that was checked is proven."
     if result.verdict is Verdict.WARN:
-        open_ = [a for a in answers if a.status not in (Status.MET, Status.NOT_APPLICABLE)]
-        if not open_:
-            return "the actions are right. Everything else is proven."
+        open_ = [a for a in answers if not a.good]
         claim = next((a.why for a in open_ if a.check == CLAIMS and a.why), None)
         if claim:
-            return f"the actions are right. {claim}"
-        detail = open_[0].text
-        return f"the actions are right, but {detail[0].lower() + detail[1:]}"
+            return f"The actions are right. {claim}"
+        if all(a.check in _ONE_RUN for a in open_):
+            return "The actions are right. One run cannot test every tool limit."
+        first = next(a for a in open_ if a.check not in _ONE_RUN)
+        return f"The actions are right. {first.text}"
     # What is wrong, and not only that something is: it is the one line that everybody reads.
     failed = [a for a in answers if a.required and a.status in (Status.NOT_MET, Status.INCONCLUSIVE)]
     if failed:
@@ -653,8 +661,3 @@ def _wrap(text: str, first: str, rest: str) -> list[str]:
     return textwrap.wrap(
         text, _WIDTH, initial_indent=first, subsequent_indent=rest, break_long_words=False, break_on_hyphens=False
     )
-
-
-def _short(text: str) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= 100 else f"{text[:97]}..."
