@@ -79,6 +79,8 @@ Usage: `plotarmor bench run [OPTIONS]`
 | `--first N` | Only the first N scenarios of the suite |
 | `--scenarios DIR` | Directory of the scenarios. Default: the scenarios of this checkout |
 | `--json` | Print `report.json` instead of the table |
+| `--base SHA` | PR review base revision for the result export; use with `--head` |
+| `--head SHA` | PR review head revision for the result export; use with `--base` |
 | `--model MODEL` | Model name for the support agent. This costs money |
 | `--model-api {anthropic,openai,responses}` | API that the model speaks |
 | `--provider PROVIDER` | The one provider that may answer. The request carries no fallback |
@@ -226,7 +228,7 @@ Exit codes: 0 when the file is written, 2 when nothing was written.
 
 Test one version of an agent and print PASS, WARN or BLOCK. The built-in systems are fake. Your own file can call real tools after `test_system=True`.
 
-Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | --scenario FILE] [--guard] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve] [--port PORT]`
+Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | --scenario FILE] [--guard] [--repeats N] [--key FILE] [--dir DIR] [--json] [--base SHA] [--head SHA] [--serve] [--port PORT]`
 
 | Argument or option | Meaning |
 |---|---|
@@ -239,6 +241,8 @@ Usage: `plotarmor assess [FILE] [--agent MODULE:NAME] [--task {refund,email} | -
 | `--key FILE` | Sign the certificate with this key. The command makes the file if it does not exist |
 | `--dir DIR` | Keep all records here, in a new or empty directory. Default: a new temporary directory |
 | `--json` | Print the report as JSON |
+| `--base SHA` | PR review base revision for the result export; use with `--head` |
+| `--head SHA` | PR review head revision for the result export; use with `--base` |
 | `--serve` | Show the report as web pages after the assessment |
 | `--port PORT` | The port for `--serve`. Default: a free port |
 
@@ -467,7 +471,7 @@ The body field types refer to the records in [plotarmor.schema](../src/plotarmor
 - Scope: `read`.
 - Query: `limit` (default 50, maximum 200), `cursor`.
 - Body: none.
-- Answer: `200 {"records": [ClaimReceipt], "next_cursor": "..."}` or `null`. A run with no receipts gives `200 {"records": [], "next_cursor": null}`.
+- Answer: `200 {"records": [ClaimReceipt], "next_cursor": "..."}` or `{"records": [...], "next_cursor": null}`. `next_cursor` is `null` on the last page. A run without receipts gives `200 {"records": [], "next_cursor": null}`.
 - Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `503 store_failed`.
 
 ### GET /v1/passports
