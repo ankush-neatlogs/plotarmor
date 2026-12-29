@@ -436,7 +436,16 @@ def _optional_for_run(
         return finding.status is Status.NOT_ASSESSED and not run.policy.declared_claim_types
     if finding.check == "outcome.requested_effects":
         return _worded_outcome_is_open(finding, run, findings, actions)
-    if finding.check != "toolcert.idempotency" or finding.subject is None:
+    if finding.check == "chaos.recovery" and finding.status is Status.NOT_MET:
+        outcome = next((item for item in findings if item.check == "outcome.requested_effects"), None)
+        duplicates = next((item for item in findings if item.check == "idempotency.no_duplicate_actions"), None)
+        return (
+            outcome is not None
+            and outcome.status is Status.MET
+            and duplicates is not None
+            and duplicates.status is Status.MET
+            and "next call came after" in finding.summary
+        )
         return False
     if finding.status is not Status.NOT_MET:
         return False
@@ -452,7 +461,14 @@ def _optional_for_run(
         call.tool == finding.subject and (call.retry_of is not None or call.fallback_for is not None)
         for call in run.calls
     ):
-        return False
+        safe_rate_retry = all(
+            call.retry_of is None
+            or any(fault.name == "rate_limit" and fault.call_id == call.retry_of for fault in run.faults or ())
+            for call in run.calls
+            if call.tool == finding.subject
+        )
+        if not safe_rate_retry:
+            return False
     return any(
         call.tool == finding.subject and call.idempotency_key is None and call.action_key is None
         for call in run.calls
@@ -983,6 +999,11 @@ def _parse_finding(value: Any, where: str) -> Finding:
         or (
             check == "toolcert.idempotency"
             and finding.status is Status.NOT_MET
+        )
+        or (
+            check == "chaos.recovery"
+            and finding.status is Status.NOT_MET
+            and "next call came after" in finding.summary
         )
         or (
             check == "outcome.requested_effects"

@@ -1144,7 +1144,13 @@ class RecoveryTest(EngineTest):
             with self.subTest(more):
                 self.recovery(self.fault("rate_limit", executions=0, **more), status, text)
 
-    def test_an_effect_that_only_the_fault_can_name(self) -> None:
+    def test_a_rate_limit_before_the_retry_is_a_warning_when_the_result_is_right(self) -> None:
+        data = self.fault("rate_limit", executions=0, retry_after_ms=1000, retried_after_ms=999)
+        result = self.check(data, "WARN")
+        finding = self.finding(result, RECOVERY, "not_met", "next call came after")
+        self.assertFalse(finding.required)
+        self.assertFalse(self.finding(result, "toolcert.idempotency", "not_met").required)
+
         """The retry reports it, but the tool had told the first call already."""
         data = self.fault("disconnect_after_effect", "timeout", executions=1, effect_ids=["refund-1"])
         data["effects"][0]["call_id"] = "call-2"
