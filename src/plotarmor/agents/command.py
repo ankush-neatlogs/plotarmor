@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from io import BufferedReader
 from typing import Any, BinaryIO, cast
 
 from plotarmor.contract import NOT_BLANK
@@ -135,25 +136,42 @@ class CommandAgent:
         final_usage: tuple[ModelUsage, ...] | None = None
         stdout_done = False
         stdin_open = True
+
+        def unfinished(status: ExitStatus) -> AgentResult:
+            usage = final_usage if final_seen else _queued_usage(out)
+            return self._result(status, usage)
+
         written = _write_before(process, request, ends_at, self._stopped, writers)
         if self._stopped.is_set():
-            return self._result(ExitStatus.STOPPED, final_usage)
-        if written is None or time.monotonic() >= ends_at:
-            return self._result(ExitStatus.TIMED_OUT, final_usage)
+            return unfinished(ExitStatus.STOPPED)
+        exit_code = process.poll()
+        if exit_code is not None:
+            _terminate(process)
+        elif written is None or time.monotonic() >= ends_at:
+            return unfinished(ExitStatus.TIMED_OUT)
         while True:
             if self._stopped.is_set():
-                return self._result(ExitStatus.STOPPED, final_usage)
-            remaining = ends_at - time.monotonic()
-            if remaining <= 0:
-                return self._result(ExitStatus.TIMED_OUT, final_usage)
+                return unfinished(ExitStatus.STOPPED)
+            if exit_code is not None and stdout_done:
+                block = 0.0
+            else:
+                remaining = ends_at - time.monotonic()
+                if remaining <= 0:
+                    return unfinished(ExitStatus.TIMED_OUT)
+                block = min(POLL_SECONDS, remaining)
             try:
-                kind, payload = out.get(timeout=min(POLL_SECONDS, remaining))
+                kind, payload = out.get(timeout=block)
             except queue.Empty:
                 kind, payload = "", ""
+            if self._stopped.is_set():
+                return unfinished(ExitStatus.STOPPED)
             if kind == "stdout_eof":
                 stdout_done = True
             elif kind == "malformed":
                 return self._malformed(payload)
+            elif kind == "partial":
+                if final_seen:
+                    return self._malformed("The command wrote data after its final result.")
             elif kind == "line":
                 if final_seen:
                     return self._malformed("The command wrote data after its final result.")
@@ -176,49 +194,60 @@ class CommandAgent:
                     parsed_call = _parse_tool_call(event)
                     if isinstance(parsed_call, str):
                         return self._malformed(parsed_call)
+                    if exit_code is not None:
+                        continue
                     call_id, name, arguments = parsed_call
                     if self._stopped.is_set():
-                        return self._result(ExitStatus.STOPPED, final_usage)
+                        return unfinished(ExitStatus.STOPPED)
                     if time.monotonic() >= ends_at:
-                        return self._result(ExitStatus.TIMED_OUT, final_usage)
+                        return unfinished(ExitStatus.TIMED_OUT)
                     response = _call_tool_before(
                         by_name, call_id, name, arguments, ends_at, self._stopped
                     )
                     if self._stopped.is_set():
-                        return self._result(ExitStatus.STOPPED, final_usage)
+                        return unfinished(ExitStatus.STOPPED)
+                    code = process.poll()
+                    if code is not None:
+                        exit_code = code
+                        _terminate(process)
+                        continue
                     if response is None or time.monotonic() >= ends_at:
-                        return self._result(ExitStatus.TIMED_OUT, final_usage)
+                        return unfinished(ExitStatus.TIMED_OUT)
                     written = _write_before(
                         process, _encode(response), ends_at, self._stopped, writers
                     )
                     if self._stopped.is_set():
-                        return self._result(ExitStatus.STOPPED, final_usage)
+                        return unfinished(ExitStatus.STOPPED)
+                    code = process.poll()
+                    if code is not None:
+                        exit_code = code
+                        _terminate(process)
+                        continue
                     if written is None or time.monotonic() >= ends_at:
-                        return self._result(ExitStatus.TIMED_OUT, final_usage)
+                        return unfinished(ExitStatus.TIMED_OUT)
                     continue
                 return self._malformed("The command wrote an event that is not tool_call or final.")
-            code = process.poll()
-            if code is None:
-                continue
-            if final_seen:
-                if code == 0:
-                    return AgentResult(ExitStatus.COMPLETED, self._version, final_message, final_usage)
-                return AgentResult(
-                    ExitStatus.FAILED,
-                    self._version,
-                    None,
-                    final_usage,
-                    ErrorInfo("exit_status", f"The command exited with status {code}."),
-                )
-            if code != 0:
-                return AgentResult(
-                    ExitStatus.FAILED,
-                    self._version,
-                    None,
-                    None,
-                    ErrorInfo("exit_status", f"The command exited with status {code}."),
-                )
-            if stdout_done or kind == "":
+            if exit_code is None:
+                code = process.poll()
+                if code is not None:
+                    exit_code = code
+                    _terminate(process)
+                    continue
+            if exit_code is not None and stdout_done and kind == "":
+                if self._stopped.is_set():
+                    return unfinished(ExitStatus.STOPPED)
+                if exit_code != 0:
+                    return AgentResult(
+                        ExitStatus.FAILED,
+                        self._version,
+                        None,
+                        final_usage,
+                        ErrorInfo("exit_status", f"The command exited with status {exit_code}."),
+                    )
+                if final_seen:
+                    return AgentResult(
+                        ExitStatus.COMPLETED, self._version, final_message, final_usage
+                    )
                 return self._malformed("The command ended without a final result.")
 
     def _release(self, process: subprocess.Popen[bytes]) -> None:
@@ -280,7 +309,7 @@ def _write_before(
             return None
         if completed.wait(min(remaining, POLL_SECONDS)):
             return not failed
-        if stopped.is_set():
+        if stopped.is_set() or process.poll() is not None:
             return None
 
 
@@ -296,18 +325,43 @@ def _close_stdin(process: subprocess.Popen[bytes]) -> None:
 def _read_stdout(stream: BinaryIO | None, out: queue.Queue[tuple[str, str]]) -> None:
     try:
         if stream is not None:
+            reader = cast(BufferedReader, stream)
+            pending = bytearray()
             while True:
-                raw = stream.readline(MAX_LINE_BYTES + 1)
-                if not raw:
+                chunk = reader.read1(65536)
+                if not chunk:
                     break
+                pending.extend(chunk)
+                while True:
+                    newline = pending.find(b"\n")
+                    if newline < 0:
+                        break
+                    raw = bytes(pending[: newline + 1])
+                    del pending[: newline + 1]
+                    if len(raw) > MAX_LINE_BYTES:
+                        out.put(("malformed", "The command wrote more than the line limit."))
+                        return
+                    try:
+                        text = raw.decode("utf-8")
+                    except UnicodeDecodeError:
+                        out.put(("malformed", "The command wrote output that is not UTF-8."))
+                        return
+                    out.put(("line", text))
+                if len(pending) > MAX_LINE_BYTES:
+                    out.put(("malformed", "The command wrote more than the line limit."))
+                    return
+                if pending:
+                    out.put(("partial", ""))
+            if pending:
+                raw = bytes(pending)
                 if len(raw) > MAX_LINE_BYTES:
                     out.put(("malformed", "The command wrote more than the line limit."))
-                    break
+                    return
                 try:
                     text = raw.decode("utf-8")
                 except UnicodeDecodeError:
                     out.put(("malformed", "The command wrote output that is not UTF-8."))
-                    break
+                    return
                 out.put(("line", text))
     except (OSError, ValueError):
         pass
@@ -326,8 +380,7 @@ def _read_stderr(stream: BinaryIO | None) -> None:
 
 
 def _decode(line: str) -> dict[str, Any]:
-    stripped = line.strip()
-    if not stripped:
+    if not line.strip(" \t\r\n"):
         raise ValueError("The command wrote an empty result line.")
 
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -340,12 +393,41 @@ def _decode(line: str) -> dict[str, Any]:
         raise ValueError(f"The command wrote the invalid JSON value {name}.")
 
     try:
-        value = json.loads(stripped, object_pairs_hook=pairs, parse_constant=constant)
+        value = json.loads(line, object_pairs_hook=pairs, parse_constant=constant)
     except (ValueError, RecursionError) as error:
         raise ValueError("The command wrote a result that is not JSON.") from error
     if not isinstance(value, dict):
         raise ValueError("The command wrote a result that is not a JSON object.")
     return cast(dict[str, Any], value)
+
+
+def _queued_usage(
+    out: queue.Queue[tuple[str, str]],
+) -> tuple[ModelUsage, ...] | None:
+    while True:
+        try:
+            kind, payload = out.get_nowait()
+        except queue.Empty:
+            return None
+        if kind in ("partial", "stdout_eof"):
+            continue
+        if kind != "line":
+            return None
+        try:
+            event = _decode(payload)
+        except ValueError:
+            return None
+        event_type = event.get("type")
+        if event_type == "final":
+            parsed = _parse_final(event)
+            if isinstance(parsed, str):
+                return None
+            return parsed[1]
+        if event_type == "tool_call":
+            if isinstance(_parse_tool_call(event), str):
+                return None
+            continue
+        return None
 
 
 def _parse_final(event: Mapping[str, Any]) -> tuple[str, tuple[ModelUsage, ...] | None] | str:

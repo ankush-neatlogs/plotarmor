@@ -508,6 +508,171 @@ sys.exit(7)
         self.assertIs(result.status, ExitStatus.COMPLETED)
         self.assertEqual(result.final_message, "again")
 
+    def test_invalid_json_whitespace_does_not_reach_a_tool_or_pass(self) -> None:
+        cases = {
+            "before_tool_call": (
+                "print(chr(12) + json.dumps({'type': 'tool_call', 'id': 'c1', "
+                "'name': 'record_note', 'arguments': {}}), flush=True)\n"
+                "sys.stdin.readline()\n"
+                + send({"type": "final", "message": "done"})
+            ),
+            "before_final": (
+                "print(chr(12) + json.dumps({'type': 'final', 'message': 'done'}), flush=True)"
+            ),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                calls: list[dict[str, Any]] = []
+
+                def record_note(**arguments: Any) -> dict[str, Any]:
+                    calls.append(arguments)
+                    return {}
+
+                tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+                result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 60_000)
+                self.assertIs(result.status, ExitStatus.FAILED)
+                self.assertIsNone(result.final_message)
+                assert result.error is not None
+                self.assertEqual(result.error.code, "malformed_result")
+                self.assertEqual(calls, [])
+
+    def test_output_after_final_is_malformed_when_a_descendant_holds_stdout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid_file = Path(directory) / "child-pid"
+            body = (
+                "import subprocess\n"
+                "child = subprocess.Popen(\n"
+                "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+                "    stdin=subprocess.DEVNULL,\n"
+                "    stdout=sys.stdout,\n"
+                "    stderr=subprocess.DEVNULL,\n"
+                ")\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
+                "sys.stdout.write(json.dumps({'type': 'final', 'message': 'first'}) + '\\n')\n"
+                "sys.stdout.write(json.dumps({'type': 'final', 'message': 'second'}))\n"
+                "sys.stdout.flush()\n"
+            )
+            result = CommandAgent(VERSION, fixture(body)).run("go", [], 5_000)
+            child_pid = int(child_pid_file.read_text(encoding="utf-8"))
+            try:
+                self.assertIs(result.status, ExitStatus.FAILED)
+                self.assertIsNone(result.final_message)
+                assert result.error is not None
+                self.assertEqual(result.error.code, "malformed_result")
+                _assert_dead(child_pid)
+            finally:
+                _kill_if_alive(child_pid)
+
+    def test_reported_usage_is_kept_when_a_tool_call_blocks_past_the_deadline(self) -> None:
+        usage = [{"model": "model-one", "input_tokens": 3, "output_tokens": 4, "cost_microusd": 5}]
+        events = [
+            {"type": "tool_call", "id": "c1", "name": "record_note", "arguments": {}},
+            {"type": "final", "message": "done", "usage": usage},
+        ]
+        body = (
+            f"events = {events!r}\n"
+            "for event in events:\n"
+            "    sys.stdout.write(json.dumps(event) + '\\n')\n"
+            "sys.stdout.flush()\n"
+            "time.sleep(30)\n"
+        )
+        started = threading.Event()
+        release = threading.Event()
+        calls: list[dict[str, Any]] = []
+
+        def record_note(**arguments: Any) -> dict[str, Any]:
+            calls.append(arguments)
+            started.set()
+            release.wait(30)
+            return {}
+
+        tool = AgentTool("record_note", "Record one note.", NOTE_SCHEMA, record_note)
+        try:
+            result = CommandAgent(VERSION, fixture(body)).run("go", [tool], 1_000)
+        finally:
+            release.set()
+        self.assertTrue(started.is_set(), "the tool call did not start")
+        self.assertEqual(calls, [{}])
+        self.assertIs(result.status, ExitStatus.TIMED_OUT)
+        self.assertIsNone(result.final_message)
+        self.assertEqual(
+            result.usage,
+            (
+                ModelUsage(
+                    "usage-1",
+                    "model-one",
+                    input_tokens=3,
+                    output_tokens=4,
+                    cached_input_tokens=None,
+                    cost_microusd=5,
+                ),
+            ),
+        )
+
+    def test_a_nonzero_exit_is_reported_when_a_descendant_holds_stdin(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid_file = Path(directory) / "child-pid"
+            code = (
+                "import subprocess, sys\n"
+                "child = subprocess.Popen(\n"
+                "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+                "    stdin=sys.stdin,\n"
+                "    stdout=subprocess.DEVNULL,\n"
+                "    stderr=subprocess.DEVNULL,\n"
+                ")\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
+                "sys.exit(7)\n"
+            )
+            result = CommandAgent(VERSION, command(code)).run("x" * (256 * 1024), [], 2_000)
+            child_pid = int(child_pid_file.read_text(encoding="utf-8"))
+            try:
+                self.assertIs(result.status, ExitStatus.FAILED)
+                self.assertIsNone(result.final_message)
+                assert result.error is not None
+                self.assertEqual(result.error.code, "exit_status")
+                self.assertIn("7", result.error.message)
+                _assert_dead(child_pid)
+            finally:
+                _kill_if_alive(child_pid)
+
+    def test_stop_is_not_overridden_by_a_command_that_exits_zero_after_final(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "eof"
+            body = (
+                "import signal\n"
+                "signal.signal(signal.SIGTERM, lambda *arguments: sys.exit(0))\n"
+                + send({"type": "final", "message": "done"})
+                + "\nsys.stdin.read()\n"
+                f"open({str(marker)!r}, 'w').write('eof')\n"
+                "time.sleep(30)\n"
+            )
+            adapter = CommandAgent(VERSION, fixture(body))
+            finished: list[Any] = []
+
+            def work() -> None:
+                try:
+                    finished.append(adapter.run("go", [], 60_000))
+                except BaseException as error:  # noqa: BLE001 - the worker must report failures to the test
+                    finished.append(error)
+
+            worker = threading.Thread(target=work, daemon=True)
+            worker.start()
+            try:
+                deadline = time.monotonic() + 5
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(marker.exists(), "the command did not reach stdin EOF after final")
+                adapter.stop()
+            finally:
+                if worker.is_alive():
+                    adapter.stop()
+                worker.join(5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(len(finished), 1)
+            result = finished[0]
+            self.assertIs(result.status, ExitStatus.STOPPED)
+            self.assertIsNone(result.final_message)
+
 
 def _assert_dead(pid: int) -> None:
     try:

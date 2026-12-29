@@ -44,8 +44,8 @@ stdin:
 ```
 
 The command writes events to stdout. The adapter reads strict JSON only. `NaN`, `Infinity`,
-duplicate object keys, and deeply nested input are malformed results. A `tool_call` event asks for
-one tool call:
+duplicate object keys, deeply nested input, and control characters that are not JSON whitespace are
+malformed results. A `tool_call` event asks for one tool call:
 
 ```json
 {"type":"tool_call","id":"call-1","name":"record_note","arguments":{"text":"hello"}}
@@ -71,25 +71,26 @@ has a `model` and optional `input_tokens`, `output_tokens`, `cached_input_tokens
 `usage_id` and `chose`. A missing or null token count or cost stays `None`. The adapter never
 invents a cost.
 
-After the `final` event, the command must exit with status 0. The adapter reads all queued output
-until the process exits, within the deadline. A nonzero exit status is a failed run, even if a
-`final` event came first. Any stdout after the `final` event is malformed, also when it arrived
-before the process exited.
+After the `final` event, the command must exit with status 0. The adapter drains stdout until it
+closes and ends descendants that keep it open, within the deadline. A nonzero exit status is a
+failed run, even if a `final` event came first. Any stdout after the `final` event is malformed,
+including a partial line or output that arrives before the process exits.
 
 ## Outcome and limits
 
-- Exit status 0 after one `final` event gives status `completed`.
+- Exit status 0 after one `final` event and no other output gives status `completed`.
 - A nonzero exit status gives status `failed` with error code `exit_status`. The message includes
-  the actual exit status, also when a descendant keeps stdout open.
+  the actual exit status, also when a descendant keeps stdout or stdin open.
 - A run without a `final` event, invalid JSON, an unknown event type, or an invalid field gives
   status `failed` with error code `malformed_result`.
 - A command that cannot start gives status `failed` with error code `start_failed`.
 - A tool that raises reaches the command as a `tool_result` with `"ok":false`.
 - An unknown tool gives a `tool_result` with error type `UnknownTool`.
 - The deadline gives status `timed_out`. The adapter ends the process group. If the command
-  reported usage before the deadline, the result keeps that usage.
+  reported usage before the deadline, also while a tool call is blocked, the result keeps that usage.
 - The deadline also ends a blocked write to the command's stdin.
-- `stop()` gives status `stopped`. The adapter ends the process group. The next run starts fresh.
+- `stop()` gives status `stopped`, also when the command exits with status 0 after the signal. The
+  adapter ends the process group. The next run starts fresh.
 
 On POSIX, the adapter starts the command in its own process group. It ends that process group when
 the run ends, including after a normal exit. This stops descendants that the command leaves alive.
