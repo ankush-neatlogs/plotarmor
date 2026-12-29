@@ -228,6 +228,7 @@ When `usage` is null or empty, every amount is null. When `requests` or `effects
 | `plotarmor serve [FILE] [--host 127.0.0.1] [--port 8765]` | Start the local UI, and print its address. Port 0 picks a free port |
 | `plotarmor init [FILE]` | Write a commented Python file with a made-up agent and two tools, which `plotarmor assess FILE` runs as it is, and say what to run next. Default: `plotarmor_agent.py`. It never replaces a file, and refuses a name that would hide a Python module. Exit 0 when it is written, 2 when nothing was |
 | `plotarmor assess [FILE] [--guard] [--task refund|email] [--agent MODULE:NAME] [--scenario FILE] [--repeats N] [--key FILE] [--dir DIR] [--json] [--serve]` | Test the tools of an agent, run it several times, break its tools on purpose, check what it said and what it cost, and say PASS, WARN or BLOCK. `FILE` is a Python file with your own agent and tools. [assess.md](assess.md) explains the report |
+| `plotarmor compare [FILE] --base COMMIT --head COMMIT [--scenario FILE] [--fault NAME] [--tool NAME] [--repeats N] [--direction regression\|improvement\|no_change] [--head-wrong-at-least N] [--head-right-at-least N] [--base-right-at-most N]` | Run the agent from each commit with the same injected fault. Count right, wrong, errors and other from the fake system, write `<id>.run_result.json`, and apply the requested count rule. [compare.md](compare.md) explains the result |
 | `plotarmor chaosbench [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the ChaosBench fault report |
 | `plotarmor stability [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Stability repeat report |
 | `plotarmor receipts [--guard] [--task refund|email] [--repeats N] [--dir DIR] [--json]` | Run the built-in synthetic assessment and show only the Receipts claim report |
@@ -255,6 +256,8 @@ The commands use no network and no real system. `--guard` changes the same asses
 **Exit codes:** every command uses the same three. 0: good, or nothing to judge. 1: it was judged and is not good, or evidence is missing. 2: nothing was decided, because the input is wrong or PlotArmor itself failed; stderr says why. `assess` is explained in [assess.md](assess.md#the-answer), and the others here.
 
 Exit codes for `check`: 0 for PASS and WARN, 1 for BLOCK, 2 when the input is missing or malformed, or the check itself failed. Errors go to stderr, never to stdout.
+
+Exit codes for `compare`: 0 when no regression is confirmed, including an improvement; 1 for a confirmed regression; and 2 when no result can be said, the input is wrong, or PlotArmor failed.
 
 Exit codes for the focused claim commands: 0 for PASS, 1 for BLOCK, and 2 when input or execution stops the assessment. They run the same built-in synthetic assessment as `plotarmor assess`, and they do not accept a customer agent, scenario or network target.
 
