@@ -21,8 +21,10 @@ from plotarmor.contract import (
     Status,
     Verdict,
 )
-from plotarmor.receipts import DEFAULT_RULES, MessageCheck, PartKind, Reading, check_message
+from plotarmor.interfaces import Judge
+from plotarmor.receipts import MessageCheck, PartKind, Reading, check_message
 from plotarmor.receipts.reading import build, doubt
+from plotarmor.receipts.rules import rules_for_tools
 from plotarmor.runtime.referee import Gap, GapKind, find_gaps, to_run
 from plotarmor.runtime.runs import microusd
 from plotarmor.schema import (
@@ -118,11 +120,13 @@ def review(
     tool_cost_usd: float | Mapping[str, float] | None = None,
     prices: PriceTable | Iterable[PriceTable] | None = None,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
+    reader: Judge | None = None,
 ) -> Report:
     """See `Armor.check`. `events` are those of one run and its sub-agents."""
     checked, tools, can_read_claims = judge(
         events, earlier, says=says, max_cost_usd=max_cost_usd, tool_cost_usd=tool_cost_usd, prices=prices,
         worded_by_agent=worded_by_agent,
+        reader=reader,
     )
     run, result = checked.run, checked.result
     context = _Context(run, events, tools, find_gaps(events), can_read_claims)
@@ -143,13 +147,14 @@ def judge(
     prices: PriceTable | Iterable[PriceTable] | None = None,
     title: str | None = None,
     worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
+    reader: Judge | None = None,
 ) -> tuple[MessageCheck, dict[str, ToolDef], bool]:
     """The referee's result for a run with the sentences of its owner, the tools of the run, and whether
     any rule can read a claim about them."""
     tools = _definitions(events)
     sentences = [_Sentence(tools, tool, text) for tool, texts in (says or {}).items() for text in _list(texts)]
     # A rule for the refunds of another tool would find no record, and call a true sentence false.
-    rules = [rule for rule in DEFAULT_RULES if rule.claim.tool in tools]
+    rules = list(rules_for_tools(tuple(tools.values())))
     run = to_run(
         events,
         earlier=earlier,
@@ -160,7 +165,11 @@ def judge(
         worded_by_agent=worded_by_agent,
     )
     checked = check_message(
-        run, events, rules, read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading
+        run,
+        events,
+        rules,
+        reader,
+        read_on=lambda reading: _with_sentences(reading, sentences, rules) if sentences else reading,
     )
     return checked, tools, bool(sentences or rules)
 

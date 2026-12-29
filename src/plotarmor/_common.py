@@ -76,9 +76,10 @@ class Facts:
 
     def cite(self, source: Source, id: str | None, *paths: str) -> tuple[Evidence, ...]:
         for path in paths:
-            if (source, id, path) not in self._cited:
-                self._cited[source, id, path] = self._citer.cite(source, id, path)
-        return tuple(self._cited[source, id, path] for path in paths)
+            actual = "id" if source is Source.EFFECTS and path == "fields.effect_id" else path
+            if (source, id, actual) not in self._cited:
+                self._cited[source, id, actual] = self._citer.cite(source, id, actual)
+        return tuple(self._cited[source, id, "id" if source is Source.EFFECTS and path == "fields.effect_id" else path] for path in paths)
 
     def short(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
         """Leave out long values. For evidence that several receipts or findings repeat."""

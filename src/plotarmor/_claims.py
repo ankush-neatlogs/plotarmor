@@ -146,7 +146,7 @@ class _Records:
         self.effect_index = Index(members=True)
         self.conflict_index = Index(members=True)
         for i, effect in enumerate(self.effects):
-            self.effect_index.add(i, effect.tool, effect.fields)
+            self.effect_index.add(i, effect.tool, {**effect.fields, "effect_id": effect.id})
         for i, conflict in enumerate(conflicts):
             call, other = conflict.call, conflict.effect
             for tool in {call.tool, other.tool if other else call.tool}:
