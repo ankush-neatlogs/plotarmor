@@ -180,8 +180,9 @@ class _Log:
         """The place in the events that the referee's evidence came from. None for a value that no
         event holds, such as a claim or the policy."""
         if item.source is Source.EFFECTS and item.id in self._effects:
-            event, i = self._effects[item.id]
-            return self._ref(event, f"body.effects.{i}.{item.path}")
+            event, index = self._effects[item.id]
+            path = f"body.effects.{index}.id" if item.path == "fields.effect_id" else f"body.effects.{index}.{item.path}"
+            return self._ref(event, path)
         if item.source is Source.RUN and item.path == "effects" and self._run.effects == ():
             return self._ref(self._reads.get(tool or ""), "body.effects")
         if item.source is Source.CALLS and item.id is not None:

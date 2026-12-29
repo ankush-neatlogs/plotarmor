@@ -42,10 +42,10 @@ RELEVANT: dict[str, set[tuple[str, str]]] = {
     | {("policy", "declared_claim_types")},
     RECOVERY: {("faults", "*"), ("calls", "*"), ("effects", "*"), ("requests", "*")}
     | {("run", "faults"), ("run", "effects"), ("run", "requests")},
-    OUTCOME: {("effects", "*"), ("requests", "*"), ("run", "effects"), ("run", "requests")},
+    OUTCOME: {("effects", "*"), ("requests", "*"), ("calls", "*"), ("run", "effects"), ("run", "requests")},
     COST: {("usage", "*"), ("requests", "*"), ("effects", "*"), ("policy", "max_cost_per_success_microusd")},
 }
-RELEVANT["toolcert.idempotency"] |= {("effects", "*"), ("policy", "identity_fields.create_refund")}
+RELEVANT["toolcert.idempotency"] |= {("effects", "*"), ("policy", "identity_fields.create_refund"), ("calls", "*")}
 
 
 def effect(number: int, call: str | None = "call-1", key: str | None = None, **fields: Any) -> dict[str, Any]:
@@ -151,6 +151,71 @@ class WholeRunTest(EngineTest):
         self.assertEqual([r.label for r in result.receipts], ["proven"])
         self.assertEqual(result.economics.cost_per_success_microusd, 15000)
         self.finding(result, DUPLICATES, "met", "create_refund for order-100")
+
+    def test_declared_failed_records_do_not_count_as_writes(self) -> None:
+        data = run_dict()
+        data["tools"][0]["status"] = {"field": "status", "done": ["draft"], "failed": ["failed"]}
+        data["effects"][0]["fields"]["status"] = "failed"
+        result = self.check(data, "BLOCK")
+        self.finding(result, DUPLICATES, "met", "no writes")
+        self.finding(result, OUTCOME, "not_met", "happened 0 times")
+        self.finding(result, CLAIMS, "not_assessed")
+
+    def test_undeclared_failed_records_leave_outcome_unassessed(self) -> None:
+        data = run_dict()
+        data["effects"][0]["fields"]["status"] = "failed"
+        data["claims"] = []
+        data["final_message"] = None
+        result = self.check(data, "BLOCK")
+        found = self.finding(result, OUTCOME, "not_assessed", "does not declare")
+        self.assertIn("the status declaration of create_refund", found.missing)
+        data["calls"].append(call(2) | {"result": call(2)["result"] | {"status": "done"}})
+        data["effects"].append(effect(2, "call-2", status="done"))
+        result = self.check(data, "BLOCK")
+        self.finding(result, OUTCOME, "not_met", "does not declare")
+        self.finding(result, DUPLICATES, "not_met")
+
+    def test_missing_declared_status_is_inconclusive(self) -> None:
+        data = run_dict()
+        data["tools"][0]["status"] = {"field": "status", "done": ["done"], "failed": ["failed"]}
+        result = self.check(data, "BLOCK")
+        self.finding(result, CLAIMS, "inconclusive")
+        self.finding(result, OUTCOME, "inconclusive")
+
+    def test_declared_draft_records_prove_a_created_record(self) -> None:
+        data = run_dict()
+        data["tools"][0] |= {"name": "create_invoice", "status": {"field": "status", "done": ["draft"], "failed": ["failed"]}}
+        data["policy"]["identity_fields"]["create_invoice"] = data["policy"]["identity_fields"].pop("create_refund")
+        for collection in (data["requests"], data["effects"], data["calls"], data["claims"]):
+            for item in collection:
+                if "tool" in item:
+                    item["tool"] = "create_invoice"
+        data["effects"][0]["fields"]["status"] = "draft"
+        data["claims"][0] |= {"type": "invoice_created", "text": "I created an invoice for order-100."}
+        data["policy"]["declared_claim_types"] = ["invoice_created"]
+        data["final_message"] = "I created an invoice for order-100."
+        result = self.check(data, "PASS")
+        self.finding(result, CLAIMS, "met", "proven")
+        self.finding(result, OUTCOME, "met")
+
+    def test_failed_records_are_ignored_by_verdict_checks(self) -> None:
+        cases = (
+            (1, ("failed",), "not_met", "met", "not_assessed"),
+            (1, ("done", "failed"), "met", "met", "met"),
+            (2, ("done", "failed"), "not_met", "met", "met"),
+            (1, ("done", "done", "failed"), "not_met", "not_met", "met"),
+        )
+        for wanted, statuses, outcome, duplicates, claims in cases:
+            with self.subTest(wanted=wanted, statuses=statuses):
+                data = run_dict()
+                data["tools"][0]["status"] = {"field": "status", "done": ["done"], "failed": ["failed"]}
+                data["requests"][0]["count"] = wanted
+                data["calls"] = [call(i) | {"result": call(i)["result"] | {"status": status}} for i, status in enumerate(statuses, 1)]
+                data["effects"] = [effect(i, f"call-{i}", status=status) for i, status in enumerate(statuses, 1)]
+                result = self.check(data, "BLOCK" if outcome != "met" or duplicates != "met" else "PASS")
+                self.finding(result, OUTCOME, outcome)
+                self.finding(result, DUPLICATES, duplicates)
+                self.finding(result, CLAIMS, claims)
 
     def test_timeout_then_retry_with_the_same_key_passes(self) -> None:
         result = self.check(timeout_run(same_key=True), "PASS")
@@ -334,7 +399,9 @@ class ToolCertTest(EngineTest):
     def test_idempotency(self) -> None:
         data = run_dict()
         data["calls"][0]["idempotency_key"] = None
-        self.toolcert(data, "idempotency", "not_met", "call-1 to create_refund has no idempotency key")
+        result = self.check(data, "WARN")
+        found = self.finding(result, "toolcert.idempotency", "not_met", "call-1 to create_refund has no idempotency key")
+        self.assertFalse(found.required)
 
         data = run_dict()
         reader = data["tools"][0] | {"name": "find_order", "side_effect": "read"}
@@ -872,7 +939,9 @@ class ClaimsTest(EngineTest):
         self.claims(data, "not_assessed", ["proven"], "All sorted for you!")
         data = run_dict()
         data["policy"]["declared_claim_types"] = []
-        self.claims(data, "not_assessed", ["proven"], "which claims must be proven")
+        result = self.check(data, "WARN")
+        found = self.finding(result, CLAIMS, "not_assessed", "which claims must be proven")
+        self.assertFalse(found.required)
         data["policy"]["declared_claim_types"] = ["refund_sent"]
         self.claims(data, "not_assessed", ["proven"], "none of type refund_sent")
 
@@ -1161,8 +1230,8 @@ class CostTest(EngineTest):
                 self.assertIsNone(money.cost_per_success_microusd)
         data = run_dict()
         data["policy"]["max_cost_per_success_microusd"] = None
-        result = self.check(data, "WARN")
-        self.finding(result, COST, "not_assessed", "a cost limit")
+        result = self.check(data, "PASS")
+        self.finding(result, COST, "not_applicable", "Nobody set a cost limit")
         self.assertEqual(result.economics.cost_per_success_microusd, 15000)
 
     def test_no_success(self) -> None:
@@ -1256,6 +1325,7 @@ STILL_PASS = {
     ("remove", "claims.0.asserts.amount_minor"),
     ("remove", "claims.0.asserts.currency"),
     # No rule compares the usage items with the calls.
+    ("null", "policy.max_cost_per_success_microusd"),
     ("remove", "usage.0"),
     ("remove", "usage.1"),
     ("null", "usage.1.call_id"),

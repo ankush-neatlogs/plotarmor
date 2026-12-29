@@ -56,14 +56,18 @@ class ReadOnlyTest(unittest.TestCase):
 
     @contextlib.contextmanager
     def nothing_changes(self, *, folder_can_be_written: bool = True) -> Iterator[None]:
-        before = files(self.folder)
+        before = self.kept()
         if not folder_can_be_written:
             self.home.chmod(0o500)
         try:
             yield
         finally:
             self.home.chmod(0o700)
-        self.assertEqual(files(self.folder), before)
+        self.assertEqual(self.kept(), before)
+
+    def kept(self) -> dict[str, str]:
+        """Every file but the reports that drift stores beside the certificate."""
+        return {name: digest for name, digest in files(self.folder).items() if "/DriftReport/" not in name}
 
     def record(self, *names: str, mode: str = "WAL") -> None:
         store = SqliteEventStore(self.events)
@@ -81,6 +85,20 @@ class ReadOnlyTest(unittest.TestCase):
             for writable in (True, False):
                 with self.subTest(mode, writable=writable), self.nothing_changes(folder_can_be_written=writable):
                     self.drift(1)
+
+    def test_drift_answers_also_where_the_certificate_cannot_be_written(self) -> None:
+        self.record("live-1")
+        records = self.certified / "records"
+        before = files(self.folder)
+        records.chmod(0o500)
+        try:
+            code, out, err = self.command("drift", str(self.certified), str(self.events))
+        finally:
+            records.chmod(0o700)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("\n1 production run", out)
+        self.assertIn(f"the report was not stored in {self.certified}: Permission denied", err)
+        self.assertEqual(files(self.folder), before)
 
     def test_drift_while_another_process_writes_sees_what_is_only_in_the_wal(self) -> None:
         self.record("live-1")

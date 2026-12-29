@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from plotarmor.contract import TOOL_CHECKS, ContractError, added
-from plotarmor.schema.base import Positive, Record, ToolName
+from plotarmor.schema.base import FreeText, Positive, Record, ToolName
 
 
 class SideEffectKind(StrEnum):
@@ -37,6 +37,22 @@ class OnFailure(StrEnum):
 
     REFUSE = "refuse"
     ALLOW = "allow"
+
+
+@dataclass(frozen=True, slots=True)
+class RecordStatus(Record):
+    """The status field of a record and the values that settle its write."""
+
+    field: str
+    done: tuple[FreeText, ...]
+    failed: tuple[FreeText, ...]
+
+    def validate(self) -> None:
+        values = (*self.done, *self.failed)
+        if not values:
+            raise ContractError("done", "or failed must name a value")
+        if len(set(values)) != len(values):
+            raise ContractError("failed", "done and failed must not repeat a value")
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,9 +125,10 @@ class ToolDef(Record):
     """Set by the owner before the run.
 
     `identity_fields` are the arguments that say which thing the write acts on, such as the order.
-    `content_fields` are the arguments that must not change in a repeat, such as the amount. All
-    other arguments, such as a note or a key that the agent made up, are ignored when PlotArmor
-    decides whether two calls are the same write. All are top-level arguments.
+    `content_fields` are the arguments that must not change in a repeat, such as the amount. `worded_by_agent`
+    names arguments whose values may vary when they hold ordinary free text. All other arguments, such as a
+    note or a key that the agent made up, are ignored when PlotArmor decides whether two calls are the same
+    write. All are top-level arguments.
 
     `timeout_ms` is the longest time that a call can still be working. The Shield relies on it.
     """
@@ -125,9 +142,11 @@ class ToolDef(Record):
     permissions: tuple[str, ...] = ()
     identity_fields: tuple[str, ...] = ()
     content_fields: tuple[str, ...] = ()
+    worded_by_agent: tuple[str, ...] = added(())
     idempotency: Idempotency = Idempotency.UNKNOWN
     key_argument: str | None = None
     effect_id_field: str | None = None  # the field of the result that holds the id of the new record
+    status: RecordStatus | None = added(None)  # how a record status settles the write
     read_back: ReadBack | None = None
     errors: dict[str, ErrorMeaning] = field(default_factory=dict)  # error code -> meaning
     on_shield_failure: OnFailure = OnFailure.REFUSE
@@ -153,11 +172,29 @@ class ToolDef(Record):
         if not isinstance(properties, dict):
             raise ContractError("input_schema.properties", "must be an object")
         named = (*self.identity_fields, *self.content_fields)
+        if self.status is not None and self.output_schema is not None:
+            output_properties = self.output_schema.get("properties")
+            if not isinstance(output_properties, dict) or self.status.field not in output_properties:
+                raise ContractError(
+                    "status.field", f"output_schema.properties does not define {self.status.field!r}"
+                )
         if len(set(named)) != len(named):
             raise ContractError("content_fields", "a field may appear once in identity and content")
         for name in (*named, *filter(None, [self.key_argument])):
             if name not in properties:
                 raise ContractError("input_schema.properties", f"does not define {name!r}")
+        for name in self.worded_by_agent:
+            if name not in properties:
+                raise ContractError("worded_by_agent", f"does not define {name!r}")
+            if name in self.identity_fields and len(self.identity_fields) == 1:
+                raise ContractError(
+                    "worded_by_agent",
+                    f"must leave an identity field exact; {name!r} is the only identity field",
+                )
+        if len(set(self.worded_by_agent)) != len(self.worded_by_agent):
+            raise ContractError("worded_by_agent", "a field may appear once")
+        if self.identity_fields and set(self.identity_fields) <= set(self.worded_by_agent):
+            raise ContractError("worded_by_agent", "must leave at least one identity field exact")
         if (self.key_argument is not None) != (self.idempotency is Idempotency.KEY):
             raise ContractError("key_argument", "is needed for idempotency 'key', and only then")
         if self.key_argument in named:

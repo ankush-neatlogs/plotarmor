@@ -53,7 +53,9 @@ export function makeTypes(folder: string): string {
     if (found.has(name) && found.get(name) !== text) throw new Error(`Two schemas define ${name} in different ways`);
     found.set(name, text);
   };
-  for (const file of readdirSync(folder).filter((name) => name.endsWith(".schema.json")).sort()) {
+  // Written by hand for `plotarmor compare`. The page never reads these files.
+  const others = ["compare-scenario.schema.json", "pull-request-result.schema.json"];
+  for (const file of readdirSync(folder).filter((name) => name.endsWith(".schema.json") && !others.includes(name)).sort()) {
     const schema: Schema = JSON.parse(readFileSync(`${folder}/${file}`, "utf8"));
     for (const [name, value] of Object.entries(schema.$defs ?? {})) add(name, value);
     const { $defs: _, ...body } = schema;

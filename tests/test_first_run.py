@@ -16,7 +16,7 @@ from plotarmor.contract import CHECKS, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.interfaces import FoundEffect, WriteRefused
 from plotarmor.runtime import Armor
-from plotarmor.schema import FaultKind, Plane
+from plotarmor.schema import FaultKind, JudgeInput, JudgeOutput, ModelUsage, Plane
 from plotarmor.words import CHECK_WORDS, in_words
 
 SAYS = {"send_voucher": "I sent a voucher of {amount} to {customer_id}."}
@@ -138,20 +138,57 @@ class VerdictTest(FirstRunCase):
             self.assertLessEqual(max(map(len, text.splitlines())), 96)
 
     def test_missing_evidence_is_never_a_pass_and_says_what_to_do(self) -> None:
-        cases: list[tuple[dict[str, Any], dict[str, Any], str, str]] = [
-            ({}, {"says": "Good bye."}, "receipts.final_claims", "leave this out|fixed sentence"),
-            ({}, {"requests": None}, "outcome.requested_effects", r'armor\.run\(requests=\[\{"tool": "send_voucher"'),
-            ({"without": ("read_back",)}, {}, "outcome.requested_effects", "Give send_voucher a read_back"),
-            ({"without": tuple(ALL)}, {}, "toolcert.schema", 'side_effect="read" or side_effect="write"'),
+        cases: list[tuple[dict[str, Any], dict[str, Any], str, str, Verdict]] = [
+            ({}, {"says": "Good bye."}, "receipts.final_claims", "leave this out|fixed sentence", Verdict.WARN),
+            ({}, {"requests": None}, "outcome.requested_effects", r'armor\.run\(requests=\[\{"tool": "send_voucher"', Verdict.BLOCK),
+            ({"without": ("read_back",)}, {}, "outcome.requested_effects", "Give send_voucher a read_back", Verdict.BLOCK),
+            ({"without": tuple(ALL)}, {}, "toolcert.schema", 'side_effect="read" or side_effect="write"', Verdict.BLOCK),
         ]
-        for tool, agent, check, todo in cases:
+        for tool, agent, check, todo, verdict in cases:
             with self.subTest(check, todo=todo):
                 self.vouchers.clear()
                 armor, send = self.shop("observe", **tool)
                 report = armor.check(self.run_agent(armor, send, **agent))
                 self.assertIs(self.status(report, check), Status.NOT_ASSESSED)
-                self.assertIs(report.verdict, Verdict.BLOCK)
+                self.assertIs(report.verdict, verdict)
                 self.assertRegex(" ".join(str(report).split()), todo)
+
+    def test_a_reader_rule_is_not_an_owner_demand(self) -> None:
+        seen: list[str] = []
+
+        class EmptyReader:
+            def split(self, request: JudgeInput) -> JudgeOutput:
+                seen.append(request.message)
+                return JudgeOutput(request.digest(), (), (), ModelUsage("usage-1", "scripted"))
+
+        no = dict.fromkeys(("auth", "pagination", "rate_limits"), "It is a list in memory.")
+        armor, send = self.shop(not_applicable=no)
+        sentence = "The voucher should be in your account by Friday."
+        run = self.run_agent(armor, send, sentence)
+        for reader in (None, EmptyReader()):
+            with self.subTest(reader=reader):
+                report = armor.check(run, reader=reader)
+                self.assertIs(report.verdict, Verdict.WARN, str(report))
+                open_ = [answer for answer in report.answers if not answer.good]
+                self.assertEqual([(a.check, a.status, a.required) for a in open_], [("receipts.final_claims", Status.NOT_ASSESSED, False)])
+                self.assertIn(f'Not proven: what the agent said: "{sentence}"', report.summary)
+                self.assertIn("says=", str(report))
+        self.assertEqual(seen, [sentence])
+        self.assertIs(armor.check(run, says=SAYS).verdict, Verdict.BLOCK)
+
+    def test_wrong_words_and_demanded_words_still_block(self) -> None:
+        armor, send = self.shop("observe")
+        wrong = armor.check(self.run_agent(armor, send, "I sent a voucher of 21 to customer-7."), says=SAYS)
+        self.assertIs(wrong.verdict, Verdict.BLOCK)
+        self.vouchers.clear()
+        unread = armor.check(self.run_agent(armor, send, "Good bye."), says=SAYS)
+        self.assertIs(unread.verdict, Verdict.BLOCK)
+
+    def test_one_write_without_a_key_warns_until_a_retry_happens(self) -> None:
+        armor, send = self.shop("observe")
+        report = armor.check(self.run_agent(armor, send))
+        self.assertIs(report.verdict, Verdict.WARN)
+        self.assertIn("second try", " ".join(str(report).split()))
 
     def test_a_missing_time_limit_costs_one_check(self) -> None:
         armor = self.local("observe")
@@ -215,6 +252,7 @@ class SentenceTest(FirstRunCase):
         armor, send = self.shop()
         text = " ".join(str(armor.check(self.run_agent(armor, send))).split())
         self.assertIn(f"armor.check(run, says={json.dumps(SAYS)})", text)
+        self.assertIn("Not proven: what the agent said", text)
 
     def test_a_rule_for_another_tool_accuses_nobody(self) -> None:
         """"I emailed" is known for the sandbox tool send_email, which this agent does not have."""

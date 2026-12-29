@@ -53,6 +53,7 @@ def setUpModule() -> None:
 
 class ObservedCase(ServiceCase):
     def setUp(self) -> None:
+        self.called, self.calling = 0, threading.Lock()
         super().setUp()
         self.spans, self.reader = InMemorySpanExporter(), InMemoryMetricReader()
         self.tracers = TracerProvider()
@@ -84,9 +85,23 @@ class ObservedCase(ServiceCase):
                 return found
             time.sleep(0.01)
 
-    def lines(self, message: str | None = None) -> list[dict[str, Any]]:
-        found = [json.loads(line) for line in self.stream.getvalue().splitlines()]
-        return [line for line in found if message is None or line["message"] == message]
+    def call(self, method: str, path: str, *rest: Any, **headers: str) -> tuple[int, Any]:
+        answer = super().call(method, path, *rest, **headers)
+        if path != "/healthz":  # a good health check has no line
+            with self.calling:
+                self.called += 1
+        return answer
+
+    def lines(self, message: str | None = None, requests: int | None = None) -> list[dict[str, Any]]:
+        """The log, once it has a line for each request of `call`, or for this many. A line is written after its
+        answer was sent, so the test can be there first."""
+        until = time.monotonic() + 10
+        while True:
+            found = [json.loads(line) for line in self.stream.getvalue().splitlines()]
+            ended = sum(line["message"] == "request" for line in found)
+            if ended >= (self.called if requests is None else requests) or time.monotonic() > until:
+                return [line for line in found if message is None or line["message"] == message]
+            time.sleep(0.01)
 
     def points(self) -> dict[str, list[tuple[dict[str, Any], Any]]]:
         """Every metric with its labels and values."""
@@ -222,8 +237,10 @@ class LogTest(ObservedCase):
 class SpanTest(ObservedCase):
     def test_the_spans_of_a_request_show_its_steps(self) -> None:
         run_id = self.send("guarded")
+        self.requests(1)
         self.spans.clear()
         self.call("GET", f"/v1/runs/{run_id}/passport", self.key(), traceparent=CALLER)
+        self.requests(1)
         *steps, request = self.spans.get_finished_spans()
         self.assertEqual((request.name, request.kind), ("GET /v1/runs/{id}/passport", trace.SpanKind.SERVER))
         assert request.attributes is not None and request.parent is not None
@@ -279,7 +296,7 @@ class SpanTest(ObservedCase):
         self.assertEqual(len(requests), 5)
         self.assertEqual(len({step.context.trace_id for step in requests}), 5)
         self.assertEqual([step.parent for step in requests[1:]], [None] * 4)
-        lines = self.lines("request")
+        lines = self.lines("request", 5)
         self.assertEqual([line.get("org_id") for line in lines], ["org-1", "org-2", None, "org-3", "org-2"])
         self.assertEqual(len({line["trace_id"] for line in lines}), 5)
 
@@ -295,7 +312,7 @@ class SpanTest(ObservedCase):
         with mock.patch("plotarmor.service.runs.passport.finalize", side_effect=RuntimeError(SECRET)):
             run_id = self.send("guarded")
             self.assertEqual(self.call("GET", f"/v1/runs/{run_id}/passport", self.key())[0], 500)
-        request = self.spans.get_finished_spans()[-1]
+        request = self.requests(2)[-1]
         self.assertIs(request.status.status_code, trace.StatusCode.ERROR)
         self.assertNotIn(SECRET, self.told())
 
@@ -304,7 +321,7 @@ class SpanTest(ObservedCase):
         self.assertEqual((self.spans.get_finished_spans(), self.lines()), ((), []))
         with mock.patch.object(self.pool, "anyone", side_effect=StorageError("the database is gone")):
             self.call("GET", "/healthz")
-        self.assertEqual([line["status"] for line in self.lines("request")], [503])
+        self.assertEqual([line["status"] for line in self.lines("request", 1)], [503])
 
 
 class MetricTest(ObservedCase):
@@ -327,7 +344,7 @@ class MetricTest(ObservedCase):
         self.assertEqual(points["plotarmor.writes.ended"], [({"state": "failed", "by": "nobody"}, 1)])
         events = len(recorded("guarded")) + len(recorded("unguarded"))
         self.assertEqual(points["plotarmor.events.stored"], [({}, events)])
-        self.assertEqual(points["plotarmor.runs.closed"], [({"verdict": "block"}, 2)])
+        self.assertEqual(points["plotarmor.runs.closed"], [({"verdict": "warn"}, 1), ({"verdict": "block"}, 1)])
         self.assertEqual(points["plotarmor.runs.outcomes"], [({"outcome": "completed"}, 2)])
         self.assertEqual(points["plotarmor.runs.costs"], [({"state": "unknown"}, 2)])
         self.assertEqual(points["plotarmor.receipts.checked"], [({"status": "not_assessed"}, 2)])

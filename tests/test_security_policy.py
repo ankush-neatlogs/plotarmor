@@ -259,6 +259,32 @@ class SecretTest(RuntimeCase):
         self.assertIn("order-1", text)
         self.assertNotIn(SECRET, text)
 
+    def test_a_seen_effect_id_is_removed_from_a_later_error(self) -> None:
+        previous = "abc-123"
+
+        def send(order_id: str, card_ref: str) -> str:
+            if card_ref == "new-card":
+                raise ValueError(f"card_ref {previous} exists already")
+            return card_ref
+
+        armor = self.make()
+        tool = armor.tool(
+            send,
+            side_effect="write",
+            identity_fields="order_id",
+            effect_id_field="card_ref",
+            redact="card_ref",
+            timeout_ms=1,
+            read_back=lambda _: [],
+        )
+        with armor.run():
+            self.assertEqual(tool("order-1", previous), previous)
+            with self.assertRaises(ValueError):
+                tool("order-1", "new-card")
+        result = [body for body in self.bodies("tool_result") if body.error is not None][-1]
+        self.assertNotIn(previous, result.error.message)
+        self.assertIn("[redacted]", result.error.message)
+
     def pay(self) -> Any:
         """A payment whose answer is lost. The owner keeps the reference of the card out of the record."""
         made: list[dict[str, str]] = []
@@ -286,14 +312,12 @@ class SecretTest(RuntimeCase):
         self.assertEqual([body["decision"] for body in decisions], ["run", "replay"])
         must(SECRET not in str(decisions), "shield_decision holds the id of a redacted field")
 
-    @known_gap("SEC-019")
     def test_the_effects_that_were_read_hold_no_redacted_effect_id(self) -> None:
         read = self.pay().read_effects()
         self.assertEqual(len(read.effects), 1)
         self.assertNotIn(SECRET, str(read.effects[0].fields))
         must(SECRET not in str(self.bodies("effects_read")), "effects_read holds the id of a redacted field")
 
-    @known_gap("SEC-019")
     def test_an_effect_id_with_the_name_of_a_secret_is_not_stored(self) -> None:
         def create_key(name: str) -> dict[str, str]:
             return {"api_key": SECRET, "name": name}
@@ -427,11 +451,37 @@ class RevokedTest(unittest.TestCase):
         file.write_text(file.read_text(encoding="utf-8")[:-20], encoding="utf-8")
         self.assertIs(self.state(), V.REVOCATION_UNKNOWN)
 
-    @known_gap("SEC-020")
+    def test_an_old_unscoped_empty_answer_does_not_make_it_valid(self) -> None:
+        self.revoke()
+        for given in (c.Revocations(ORG, PROJECT, NOW), c.Revocations.from_dict({
+            "org_id": ORG, "project_id": PROJECT, "at_ms": NOW, "items": [],
+        })):
+            with self.subTest(given=given):
+                answer = c.verify(self.signed, KEYS, NOW, given)
+                self.assertIs(answer.state, V.REVOCATION_UNKNOWN)
+                self.assertIn("revocations_of", answer.reason)
+
+    def test_scoped_answers_and_explicit_project_lists_keep_their_meaning(self) -> None:
+        scoped = c.Revocations(ORG, PROJECT, NOW, assessment_id=self.about.assessment_id)
+        project = c.Revocations(ORG, PROJECT, NOW, project_wide=True)
+        for given in (scoped, c.Revocations.from_dict(scoped.to_dict()), project):
+            with self.subTest(given=given):
+                self.assertIs(c.verify(self.signed, KEYS, NOW, given).state, V.VALID)
+        self.revoke()
+        self.assertIs(c.verify(self.signed, KEYS, NOW, project).state, V.VALID)
+        found = self.ask(self.about.assessment_id)
+        assert found is not None
+        project = replace(project, items=found.items)
+        self.assertIs(c.verify(self.signed, KEYS, NOW, project).state, V.REVOKED)
+
+    def test_a_project_list_cannot_also_name_one_assessment(self) -> None:
+        with self.assertRaises(s.ContractError):
+            c.Revocations(ORG, PROJECT, NOW, assessment_id=self.about.assessment_id, project_wide=True)
+
     def test_an_answer_about_another_assessment_does_not_make_it_valid(self) -> None:
         self.revoke()
         self.assertIs(self.state(), V.REVOKED)
-        must(self.state("assessment-other") is not V.VALID, "an answer about another assessment counts for this one")
+        self.assertIs(self.state("assessment-other"), V.REVOCATION_UNKNOWN)
 
 
 # --- Projects --------------------------------------------------------------------------------------------

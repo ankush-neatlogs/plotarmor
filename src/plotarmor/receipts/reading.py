@@ -668,6 +668,8 @@ def to_claim(rule: ClaimRule, values: dict[str, Any], *, complete: bool | None =
     kind = rule.claim
     subject = {name: values[name] for name in kind.subject_fields if values.get(name) is not None}
     asserts = {name: values[name] for name in kind.assert_fields if name in values}
+    if "effect_id" in values:
+        asserts["effect_id"] = values["effect_id"]
     unknown: dict[str, Any] = {
         name: None for name in kind.subject_fields if name in values and name not in subject
     }

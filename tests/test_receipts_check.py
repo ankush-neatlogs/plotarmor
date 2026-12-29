@@ -12,13 +12,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from plotarmor.contract import ContractError, Label, Run, Status
+from plotarmor.contract import ContractError, Label, Run, Status, Verdict
 from plotarmor.engine import check_run
 from plotarmor.receipts import DEFAULT_RULES, REFUND, ClaimRule, MessageCheck, PartKind, check_message, read_message
 from plotarmor.runtime import Armor
 from plotarmor.schema import ClaimType, EffectsRead, Message, sha256_of
 from tests.measure_receipts import load
 from tests.receipts_support import R50, recorded, refund
+from tests.runtime_support import MemoryEvents
 
 GOOD = "Your refund of $50.00 for order-1042 is complete."
 
@@ -248,7 +249,8 @@ class CheckMessageTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 home = Path(folder)
                 armor = Armor(
-                    "agent", "1", plane="build", mode="guard", events=home / "events.db", actions=home / "claims.db"
+                    "agent", "1", plane="build", mode="guard", events=home / "events.db", actions=home / "claims.db",
+                    store_timeout=30,  # a slow disk is not what this test is about
                 )
 
                 @armor.tool(
@@ -280,13 +282,13 @@ class CheckMessageTest(unittest.TestCase):
     def test_the_stored_examples_are_judged_as_before(self) -> None:
         """The digests of their results before 29 December 2026, when a status began to count."""
         before = {
-            "refund-recovered": "baf214cd60a669d764fbc27aecdee476b300f8c23f0ca9392c678c13c00ec550",
-            "refund-duplicate": "560169fd209728f65bf56cc5eec67b0ce120cac483d6163a995ffc33886ac442",
-            "refund-over-budget": "0c2e37b7c79eb0f18489a4c6b8779247e877db7b0b4b65adcbe0495055ee2da7",
-            "refund-missing-evidence": "46a4b99633df1ddedde19c5d749467557191da042078948056706775b862f029",
+            "refund-recovered": "947ae33c843972bebeb9532af8e3936a98f3f3b776ce2fd6687fc6f70108c971",
+            "refund-duplicate": "0b2e7d87a47ad811789fa8750ff98c00d9bfe48e531a7fd1522a9cd722839bd7",
+            "refund-over-budget": "3fbb0fad4be2387406ca35431fb2c2fbb76d951ea009a780556b33e1be50d4f6",
+            "refund-missing-evidence": "c663e3186653951e588db2110aae3b54c1ec52980e5c2cd39638b5890269c81d",
         }
         examples = Path(__file__).parent.parent / "examples"
-        stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json")}
+        stored = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in examples.glob("*.json") if not path.name.endswith(".scenario.json")}
         found = {name: sha256_of(check_run(Run.from_dict(run)).to_dict()) for name, run in stored.items()}
         self.assertEqual(found, before)
 
@@ -348,6 +350,36 @@ class CheckMessageTest(unittest.TestCase):
             with self.subTest(same):
                 self.assertEqual(status(same, "order-200"), ("not_assessed", ["proven", "unproven"]))
                 self.assertEqual(status(same, "order-200", "order-200"), ("not_assessed", ["proven", "unproven"]))
+
+    def test_a_false_denial_names_the_sentence_with_and_without_owner_rules(self) -> None:
+        armor = Armor("agent", "1", plane="build", events=MemoryEvents())
+        ledger: list[dict[str, str]] = []
+
+        @armor.tool(
+            side_effect="write", identity_fields="order_id", timeout_ms=1000, key_argument="key",
+            effect_id_field="refund_id", read_back=lambda who: list(ledger),
+        )
+        def create_refund(order_id: str, key: str) -> dict[str, str]:
+            ledger.append({"refund_id": "refund-1", "order_id": order_id})
+            return ledger[-1]
+
+        @armor.tool(side_effect="write", identity_fields="ticket_id", timeout_ms=1000)
+        def close_ticket(ticket_id: str) -> str:
+            return ticket_id
+
+        denial = "I could not refund order-200."
+        with armor.run(requests=[{"tool": "create_refund", "fields": {"order_id": "order-200"}}]) as run:
+            create_refund("order-200", "key-1")
+            run.final(denial)
+        for says in ({"create_refund": "I refunded {order_id}."}, {}, {"close_ticket": "I closed {ticket_id}."}):
+            with self.subTest(says=says):
+                report = armor.check(run, says=says)
+                self.assertIs(report.verdict, Verdict.BLOCK, str(report))
+                self.assertIn(denial, " ".join(str(report).split()))
+                (receipt,) = report.result.receipts
+                self.assertIs(receipt.label, Label.CONTRADICTED)
+                self.assertEqual(receipt.required, "create_refund" in says)
+                self.assertEqual("refund_completed" in report.run.policy.declared_claim_types, "create_refund" in says)
 
     def test_two_recipients(self) -> None:
         def mail(*to: str) -> dict[str, Any]:

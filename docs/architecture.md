@@ -98,7 +98,7 @@ print(len(refunds), "refund,", report.verdict)
 | 7 to 9 | The agent tries again. The Shield finds the refund and answers with it. The tool does not run, so there is no second fault |
 | 10 to 12 | The final message, the end of the run, and what the payment system holds now |
 
-`armor.check` computes the verdict from these events. It is WARN and not PASS, because nobody told it what the run cost. `print(report)` shows the reasons.
+`armor.check` computes the verdict from these events. It is WARN and not PASS when the actions are right but words or another risk remain open. The cost check does not apply when no cost limit is set. `print(report)` shows the reasons.
 
 ### When something is wrong
 
@@ -408,7 +408,7 @@ One lane owns each directory. [tests/test_module_map.py](../tests/test_module_ma
 | `bench/` | Scenarios, runner, report. `bench/sandbox_tools.py` supplies ToolCert tests to the runner and CLI. `bench/trial.py` runs Receipts after read-back for `full` only. `bench/graders/` is independent | | Benchmark |
 | `result_export.py` | Stable JSON exports for assessed and benchmarked runs | `validate`, `assess_results`, `benchmark_results` | Benchmark |
 
-Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane).
+Outside: `web/` (UI lane), `sdk/typescript/` (SDK lane), `schemas/` (generated), `scenarios/` and `measurements/` (Benchmark lane), `compose.yaml` and `.github/` (Operations lane). `measurements/reader/` stores optional receipt-reader answers by input hash for offline replay.
 
 ### Turning events into the referee's `Run`
 

@@ -220,8 +220,8 @@ class RunTest(ServiceCase):
         checks = {finding["check"]: finding["status"] for finding in result["findings"]}
         self.assertEqual(checks["idempotency.no_duplicate_actions"], "met")
         self.assertEqual(checks["outcome.requested_effects"], "met")
-        # Nobody has given the service prices or claim types, and what is missing is never a pass.
-        self.assertEqual(checks["economics.cost_per_success"], "not_assessed")
+        # No cost limit was given, so the cost check does not apply; missing claim types remain open.
+        self.assertEqual(checks["economics.cost_per_success"], "not_applicable")
         self.assertEqual(checks["receipts.final_claims"], "not_assessed")
         with later(2 * 24 * 60 * 60):  # a run that never ends is closed after a day
             status, closed = self.call("GET", f"/v1/runs/{going}/passport", key)
@@ -367,6 +367,74 @@ class RunTest(ServiceCase):
             self.assertIn(int(ref["record_id"]), events)
         self.assertEqual(self.call("GET", "/v1/action-receipts?run_id=run-none", key)[1]["records"], [])
         self.assertEqual(self.call("GET", f"/v1/runs/{run}/receipts", key), (200, {"records": [], "next_cursor": None}))
+
+    def test_action_receipts_are_visible_only_to_the_right_project_and_scope(self) -> None:
+        run = self.refund_run()
+        good = self.key()
+        with later():
+            self.assertTrue(self.call("GET", f"/v1/runs/{run}/passport", good)[1]["final"])
+        listed = self.call("GET", "/v1/action-receipts", good)[1]["records"]
+        self.assertEqual(len(listed), 1)
+        receipt_id = listed[0]["receipt_id"]
+        paths = (
+            "/v1/action-receipts",
+            f"/v1/action-receipts?receipt_id={receipt_id}",
+            f"/v1/action-receipts?run_id={run}",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                status, page = self.call("GET", path, good)
+                self.assertEqual(status, 200)
+                self.assertEqual([item["receipt_id"] for item in page["records"]], [receipt_id])
+
+        revoked, revoked_who = create_key(self.pool, "org-1", "project-1", ["read"])
+        self.assertTrue(revoke_key(self.pool, "org-1", "project-1", revoked_who.key_id))
+        for key in (None, "pa_wrong", revoked):
+            for path in paths:
+                with self.subTest(key=key, path=path):
+                    status, body = self.call("GET", path, key)
+                    self.assertEqual((status, body["error"]["code"]), (401, "no_key"))
+                    self.assertNotIn(receipt_id, str(body))
+
+        for key in (self.key("org-2"), self.key("org-1", "project-2")):
+            for path in paths:
+                with self.subTest(key=key, path=path):
+                    self.assertEqual(
+                        self.call("GET", path, key),
+                        (200, {"records": [], "next_cursor": None}),
+                    )
+
+        writer = self.key(scopes=("ingest",))
+        for path in paths:
+            with self.subTest(key="writer", path=path):
+                status, body = self.call("GET", path, writer)
+                self.assertEqual((status, body["error"]["code"]), (403, "not_permitted"))
+                self.assertNotIn(receipt_id, str(body))
+
+        for path in (
+            "/v1/action-receipts?receipt_id=receipt-guessed",
+            "/v1/action-receipts?run_id=run-guessed",
+        ):
+            self.assertEqual(self.call("GET", path, good), (200, {"records": [], "next_cursor": None}))
+
+        foreign = [
+            self.refund_run("org-2", "project-1", task="ticket-2", order="order-2"),
+            self.refund_run("org-2", "project-1", task="ticket-3", order="order-3"),
+        ]
+        foreign_key = self.key("org-2", "project-1")
+        with later():
+            for foreign_run in foreign:
+                self.assertTrue(self.call("GET", f"/v1/runs/{foreign_run}/passport", foreign_key)[1]["final"])
+        foreign_ids = {
+            item["receipt_id"]
+            for foreign_run in foreign
+            for item in self.call("GET", f"/v1/action-receipts?run_id={foreign_run}", foreign_key)[1]["records"]
+        }
+        cursor = self.call("GET", "/v1/action-receipts?limit=1", foreign_key)[1]["next_cursor"]
+        self.assertIsNotNone(cursor)
+        status, page = self.call("GET", f"/v1/action-receipts?cursor={cursor}", good)
+        self.assertEqual(status, 200)
+        self.assertTrue(foreign_ids.isdisjoint(item["receipt_id"] for item in page["records"]))
 
     def test_a_list_can_close_a_run_behind_a_full_page_of_active_runs(self) -> None:
         from tests.certificate_support import context, ended, events

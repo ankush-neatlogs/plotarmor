@@ -146,7 +146,7 @@ class _Records:
         self.effect_index = Index(members=True)
         self.conflict_index = Index(members=True)
         for i, effect in enumerate(self.effects):
-            self.effect_index.add(i, effect.tool, effect.fields)
+            self.effect_index.add(i, effect.tool, {**effect.fields, "effect_id": effect.id})
         for i, conflict in enumerate(conflicts):
             call, other = conflict.call, conflict.effect
             for tool in {call.tool, other.tool if other else call.tool}:
@@ -337,6 +337,12 @@ class _Judge:
         """The field in which the record says that it is not done. A field that the claim itself names is
         compared like any other one."""
         said = {**self.claim.subject, **self.claim.asserts}
+        declared = self.facts.status_detail(self.tool)
+        status = self.facts.status_state(self.tool, effect.fields)
+        if declared is not None and declared[0] not in said:
+            if status != "done":
+                return declared[0]
+            return None
         tool = tuple(word.lower() for word in _WORDS.findall(self.tool)) or ("",)
         fine = _NAMED.get(tool) or _DOES.get(tool[-1] if tool[0] in _DO else tool[0], ())
         for name in _STATES:
@@ -361,8 +367,11 @@ class _Judge:
     def may_not_be_done(self, found: int) -> _Label:
         effect = self.records.first(found)[0]
         name = self.state(effect) or ""
-        reason = f"The record {show(effect.id)} has the {name} {show(effect.fields[name])}: {_NOT_SHOWN}"
-        return self.unproven(reason, self.facts.cite(Source.EFFECTS, effect.id, "id", f"fields.{name}"))
+        value = effect.fields.get(name, "missing")
+        reason = f"The record {show(effect.id)} has the {name} {show(value)}: {_NOT_SHOWN}"
+        unknown = self.facts.status_state(effect.tool, effect.fields) == "unknown"
+        paths = ("id", f"fields.{name}") if name in effect.fields else ("id", "fields")
+        return self.unproven(reason, self.facts.cite(Source.EFFECTS, effect.id, *paths), unknown)
 
     def sum_of_all(self, alike: int, unclear: int, names_: list[str]) -> _Label:
         """Whether the fields add up to the claim over these records. `unclear` may belong to them."""
@@ -405,8 +414,8 @@ class _Judge:
         reason = f"{names(absent or partly)} cannot be compared between the claim and {show(effect.id)}."
         return self.unproven(reason, self.compared([effect], fields))
 
-    def unproven(self, reason: str, evidence: tuple[Evidence, ...]) -> _Label:
-        return Label.UNPROVEN, reason, evidence, False
+    def unproven(self, reason: str, evidence: tuple[Evidence, ...], conflict: bool = False) -> _Label:
+        return Label.UNPROVEN, reason, evidence, conflict
 
     def cited(self, *paths: str) -> tuple[Evidence, ...]:
         return self.facts.cite(Source.CLAIMS, self.claim.id, *paths)

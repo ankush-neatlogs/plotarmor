@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
@@ -51,6 +51,7 @@ def to_run(
     unclassified_text: Sequence[str] = (),
     title: str | None = None,
     earlier: Iterable[Event] = (),
+    worded_by_agent: Mapping[str, Sequence[str] | str] | None = None,
 ) -> Run:
     """`events` are those of one run and its sub-agents, as `armor.read` returns them.
 
@@ -68,7 +69,13 @@ def to_run(
     _add_retries(calls, made)
     cut = {call["tool"] for call in made if _not_stored(calls, call["id"], effects) is not None}
     tools = [_tool(tool) for tool in calls.tools.values() if tool.name not in cut]
-    protected = [tool for tool in calls.tools.values() if tool.identity_fields]
+    definitions = _with_worded(calls.tools, worded_by_agent)
+    protected = [tool for tool in definitions.values() if tool.identity_fields]
+    worded = {
+        tool.name: list(tool.worded_by_agent)
+        for tool in definitions.values()
+        if tool.worded_by_agent
+    } or None
     return Run.from_dict(
         {
             "schema_version": RUN_SCHEMA,
@@ -78,7 +85,17 @@ def to_run(
             "scope": {"org_id": context.org_id, "project_id": context.project_id},
             "agent": {"name": context.agent.name, "version": context.agent.version},
             "policy": {
-                "identity_fields": {t.name: [*t.identity_fields, *t.content_fields] for t in protected},
+                "identity_fields": {
+                    t.name: [
+                        *(
+                            name
+                            for name in (*t.identity_fields, *t.content_fields)
+                            if name not in t.worded_by_agent
+                        ),
+                    ]
+                    for t in protected
+                },
+                "worded_by_agent": worded,
                 "declared_claim_types": list(claim_types),
                 "max_cost_per_success_microusd": max_cost_per_success_microusd,
             },
@@ -94,6 +111,25 @@ def to_run(
             "order_unknown": tuple(sorted(calls.order_unknown_tools)),
         }
     )
+
+
+def _with_worded(
+    definitions: Mapping[str, ToolDef],
+    overrides: Mapping[str, Sequence[str] | str] | None,
+) -> dict[str, ToolDef]:
+    """Apply check-time worded fields to stored definitions without changing their events."""
+    found = dict(definitions)
+    if overrides is None:
+        return found
+    for name, fields in overrides.items():
+        if name not in found:
+            continue
+        names = (fields,) if isinstance(fields, str) else tuple(fields)
+        try:
+            found[name] = replace(found[name], worded_by_agent=names)
+        except ContractError as exc:
+            raise ContractError(f"worded_by_agent.{name}", exc.message) from None
+    return found
 
 
 class GapKind(StrEnum):
@@ -211,8 +247,8 @@ def _call(calls: Calls, others: _Earlier, call_id: str) -> dict[str, Any]:
     if result.status is ResultStatus.OK:
         assert result.result is not None
         fields = _fields(result.result)[0]
-        if result.effect_id is not None:
-            fields["effect_id"] = result.effect_id
+        if (effect_id := result.effect_id or calls.hidden_effect_id(call_id)) is not None:
+            fields["effect_id"] = effect_id
         out |= {"status": "ok", "result": fields}
         if calls.maker(call_id) not in calls.made:
             out["answered_from"] = others.write(calls.replay(call_id), call.tool)
@@ -336,6 +372,7 @@ def _tool(tool: ToolDef) -> dict[str, Any] | None:
         "input_fields": types,
         "required_fields": list(tool.input_schema.get("required", ())),
         "not_applicable": dict(tool.not_applicable),
+        "status": None if tool.status is None else tool.status.to_dict(),
     }
 
 

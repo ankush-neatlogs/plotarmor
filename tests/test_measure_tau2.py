@@ -691,7 +691,18 @@ class Upstream(ThreadingHTTPServer):
                 if self.status == 200:
                     answer = {
                         "model": "another" if getattr(self, "wrong_model", False) else body["model"],
-                        "choices": [{"message": {"role": "assistant", "content": "Hi"}}],
+                        "choices": [
+                            {
+                                "message": {
+                                    "role": "assistant",
+                                    "content": (
+                                        [{"type": "text", "text": "synthetic-"}, {"type": "text", "text": "router"}]
+                                        if getattr(self, "split_sends_back", False)
+                                        else "Hi"
+                                    ),
+                                }
+                            }
+                        ],
                         "id": None if self.sends_back == "synth***uter" else self.sends_back,
                         "usage": {"prompt_tokens": 10, "completion_tokens": 2},
                     }
@@ -823,6 +834,14 @@ class GateTest(unittest.TestCase):
         self.assertEqual(spent[0]["reservation"], spent[1]["reservation"])
         self.assertEqual((round(spent[1]["usd"], 9), spent[1]["known"]), (2.44e-6, True))
         self.assertNotIn("synthetic", "".join(file.read_text() for file in self.folder.glob("*.jsonl")))
+
+    def test_a_key_split_across_content_parts_is_not_passed_on(self) -> None:
+        self.upstream.split_sends_back = True
+        door = self.gate("qwen")
+        answers = [self.ask(door) for _ in range(2)]
+        self.assertEqual(([status for status, _ in answers], len(self.upstream.seen)), ([403, 403], 1))
+        self.assertIn("sent our API key back in an answer", str(door.stopped))
+        self.assertNotIn("synthetic-router", self.folder.joinpath("qwen.jsonl").read_text() + str(answers) + str(door.stopped))
 
     def test_a_second_model_limit_or_completion_cannot_spend(self) -> None:
         for extra in ({"models": [DEEPSEEK]}, {"n": 2}, {"max_completion_tokens": 8192}):
