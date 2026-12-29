@@ -28,7 +28,7 @@ from tests.test_bench_run import bench, small_registry
 
 SUBJECTS = ["raw", "observe", "guard", "full"]
 DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214"
-STOP = {"repeats": 1, "failures_in_a_row": 3, "failures_in_all": 12}
+STOP = {"repeats": 1, "failures_in_a_row": 3, "failures_in_all": 12, "pause_s": 0}
 PIN = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -151,6 +151,9 @@ class ARehearsal(Case):
         self.assertEqual(lost, {"raw": 1, "observe": 1, "guard": 0, "full": 0})
         self.assertEqual(found["subjects"]["full"]["with_a_repeated_side_effect"], 0)
         self.assertEqual(found["receipts_in_full"]["check"], {"met": 2})
+        # The limit of the grader stands beside the count that it touches, in the summary itself.
+        self.assertIn("a false side remark can pass if its number stands by chance in another record", text)
+        self.assertEqual(found["receipts_in_full"]["limit_of_the_grader"], command.GRADER_LIMIT)
         # Two scenarios carry no interval, and the statistics module says so in place of a number.
         self.assertEqual(found["against_raw"]["guard"]["a_repeated_side_effect"]["refused"], "too_few_scenarios")
         self.assertEqual(found["against_raw"]["guard"]["scenarios_left_out_because_not_admitted"], [])
@@ -302,6 +305,50 @@ class StartingARun(Case):
         self.assertEqual(code, 2)
         self.assertIn("The first 1 repeats are not complete", errors)
 
+    def test_a_stopped_run_goes_on_in_its_folder_and_only_as_it_was_started(self) -> None:
+        code, text, _ = self.rehearse("deepseek-1214", "run", "--outage-after", "8")
+        self.assertEqual(code, 3)
+        first = command.summarize(self.root / "run")
+        self.assertEqual((first["parts"], first["requests"]["failed_and_charged_in_full"], first["requests"]["in_the_ledger"]), (1, 3, 11))
+        # Not with another plan, and not in a folder without a run.
+        self.assertIn("another model, commit or plan", self.rehearse("deepseek-1214", "run", "--continue", deadline_s=46)[2])
+        self.assertIn("holds no run to go on with", self.rehearse("deepseek-1214", "none", "--continue")[2])
+        self.assertIn("go on with --continue", self.rehearse("deepseek-1214", "run")[2])
+        # The provider is back. Only what did not end is run, and the ledger counts on.
+        code, text, errors = self.rehearse("deepseek-1214", "run", "--continue")
+        self.assertEqual((code, errors), (0, ""))
+        found = command.summarize(self.root / "run")
+        self.assertEqual((found["parts"], found["stopped"], found["requests"]["failed_and_charged_in_full"]), (2, None, 3))
+        self.assertEqual({name: (row["trials"], row["measured"]) for name, row in found["subjects"].items()}, dict.fromkeys(SUBJECTS, (2, 2)))
+        again = self.providers[-1].requests
+        self.assertEqual((found["requests"]["in_the_ledger"], found["requests"]["sent_by_the_relay"]), (11 + again,) * 2)
+        self.assertLess(again, 20)  # the trials that had ended were not paid for twice
+        self.assertIn("Parts of the run: 2.", text)
+
+    def test_after_a_refusal_nothing_is_sent_for_a_while_and_for_twice_as_long_after_the_next(self) -> None:
+        class Clock:
+            now, slept = 0.0, 0.0
+
+            def monotonic(self) -> float:
+                return self.now
+
+            def sleep(self, seconds: float) -> None:
+                self.now += seconds
+                self.slept += seconds
+
+        answers = [503, 503, 200, 503, 200]
+        clock = Clock()
+        with patch.object(command, "time", clock):
+            watch = command.Watch(lambda body: (answers.pop(0), {}), 6, 12, pause_s=5)
+            waited = []
+            for _ in range(5):
+                before = clock.slept
+                watch({})
+                waited.append(round(clock.slept - before))
+        # Nothing before the first, 5 s after one refusal, 10 after two in a row, and 5 again after an answer between.
+        self.assertEqual(waited, [0, 5, 10, 0, 5])
+        self.assertEqual((watch.sent, watch.failed), (5, 3))
+
     def test_no_run_starts_if_a_tool_has_only_its_name_as_its_description(self) -> None:
         # As it was before BENCH-035: the wrap that keeps a tool off the network dropped its text.
         def bare(self: Any, function: Any) -> Any:
@@ -331,7 +378,7 @@ class StartingARun(Case):
         self.assertIn("At most 4 trials run at a time", self.rehearse("deepseek-1214", "a", **many)[2])
         alone = {"models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 1}}}
         self.assertIn("The plan has no cap for astra", self.rehearse("astra", "b", **alone)[2])
-        no_stop = {"models": {"deepseek-1214": {"repeats": 1, "jobs": 1, "cap_usd": 1}}}
+        no_stop = {"models": {"deepseek-1214": {"repeats": 1, "jobs": 1, "cap_usd": 1, "pause_s": 0}}}
         self.assertIn("is not a plan", self.rehearse("deepseek-1214", "c", **no_stop)[2])
         self.assertFalse(any((self.root / name).exists() for name in "abc"))
 
@@ -362,9 +409,9 @@ class TheCommittedPlan(unittest.TestCase):
         # One refused request of the gateway model is charged at more than five dollars, so few at a time.
         astra, cheap = plan["models"]["astra"], plan["models"]["deepseek-1214"]
         self.assertEqual({model["jobs"] for model in plan["models"].values()}, {4})
-        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (4, 250, 4, 20))
-        # With four subjects, four repeats put each subject first once in every scenario.
-        self.assertEqual(astra["repeats"] % len(plan["subjects"]), 0)
+        # Five repeats are what a gate of the benchmark needs.
+        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (5, 250, 5, 20))
+        self.assertGreater(astra["pause_s"], 0)
         # Refused requests, those on their way with them, and what is held while the run goes, each at
         # $5.12 or a little more, leave 60% of the cap for the requests that are answered.
         aside = (astra["failures_in_all"] + astra["jobs"] - 1 + astra["jobs"]) * 5.2

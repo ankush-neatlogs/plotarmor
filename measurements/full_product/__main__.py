@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -55,8 +56,14 @@ PLAN = Path(__file__).with_name("plan.json")
 MODELS = Path(__file__).with_name("models.json")
 WORD = "PLOTARMOR_BENCH_RELAY_WORD"  # the benchmark's key, which is worth nothing outside this run
 MAX_STEPS = 12  # model requests in one trial at most, fixed in plotarmor.bench.live
+MOST_PAUSE_S = 120.0
 MOST_AT_A_TIME = 4  # more trials of a model at a time make a provider fail more often, and each failure is charged
 SUMMARY = "full-product.json"
+# Said beside every count of false statements, in the summary itself.
+GRADER_LIMIT = (
+    "Limit of the grader of the final message: a false side remark can pass if its number stands by chance in "
+    "another record of the run. What counts as a side effect comes from the ledger of the fake systems, not from the message."
+)
 FULL = re.compile(r"[0-9a-f]{40}")
 
 
@@ -64,22 +71,30 @@ class Watch:
     """Counts what the relay sent, and ends the run when the provider keeps refusing.
 
     A request that fails stays in the ledger at all that it could have cost, so a provider that is down
-    must not be asked again and again."""
+    must not be asked again and again. After each failure nothing is sent for a while, and for twice as
+    long after the next one in a row."""
 
-    def __init__(self, send: relay.Send, in_a_row: int, in_all: int) -> None:
-        self._send, self._in_a_row, self._in_all = send, in_a_row, in_all
+    def __init__(self, send: relay.Send, in_a_row: int, in_all: int, pause_s: float = 0.0, failed_before: int = 0) -> None:
+        self._send, self._in_a_row, self._in_all, self._pause_s = send, in_a_row, in_all, pause_s
         self._lock = Lock()
         self._row = 0
+        self._not_before = 0.0
+        self._failed_before = failed_before  # in earlier parts of the same run
         self.sent = self.failed = 0
 
     def __call__(self, body: dict[str, Any]) -> relay.Answer:
+        while (wait := self._not_before - time.monotonic()) > 0:
+            time.sleep(min(wait, 1.0))
         status, answer = self._send(body)
         with self._lock:
             self.sent += 1
             self._row = 0 if status == 200 else self._row + 1
             self.failed += status != 200
-            if self._row >= self._in_a_row or self.failed >= self._in_all:
-                why = f"{self._row} requests in a row" if self._row >= self._in_a_row else f"{self.failed} requests in all"
+            if status != 200:
+                self._not_before = time.monotonic() + min(self._pause_s * 2 ** (self._row - 1), MOST_PAUSE_S)
+            failed = self._failed_before + self.failed
+            if self._row >= self._in_a_row or failed >= self._in_all:
+                why = f"{self._row} requests in a row" if self._row >= self._in_a_row else f"{failed} requests in all"
                 raise CapReached(f"{why} failed at the provider, the last with HTTP {status}. Each one is charged in full.")
         return status, answer
 
@@ -94,6 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     real.add_argument("--ledger", type=Path, required=True, help="what was spent. Every run of this model on it shares the cap")
     real.add_argument("--out", type=Path, required=True, help="a new or empty folder")
     real.add_argument("--base-url", help="for astra: the address of the gateway that speaks the Responses API")
+    real.add_argument("--continue", dest="go_on", action="store_true", help="go on in FOLDER with a run of the same commit that was stopped")
     dry = commands.add_parser("rehearse", help="the same run with a scripted provider, at no cost")
     dry.add_argument("--model", required=True, choices=names)
     dry.add_argument("--out", type=Path, required=True, help="a new or empty folder")
@@ -101,6 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     dry.add_argument("--plan", type=Path, default=PLAN, help="another plan, to try something small")
     dry.add_argument("--scenarios", type=Path, default=SCENARIOS)
     dry.add_argument("--outage-after", type=int, metavar="N", help="the provider refuses every request after the first N")
+    dry.add_argument("--continue", dest="go_on", action="store_true", help="go on in FOLDER with a rehearsal that was stopped")
     again = commands.add_parser("summary", help="count a finished run again from its files")
     again.add_argument("out", type=Path)
     again.add_argument("--first-repeats", type=int, metavar="N", help="count only the first N repeats, which must be complete: for a run that was stopped later")
@@ -161,8 +178,16 @@ def start(args: argparse.Namespace) -> int:
         if spec["route"] == "responses" and not args.base_url:
             raise Refused("This model needs --base-url, the address of the gateway that speaks the Responses API.")
     out = args.out.resolve()
-    if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        raise Refused(f"{out} exists and is not an empty folder. Choose a new one, so that no earlier run is overwritten.")
+    earlier: dict[str, Any] | None = None
+    if args.go_on:
+        if not (out / "run.json").is_file() or not (out / "bench" / "trials").is_dir():
+            raise Refused(f"{out} holds no run to go on with. Start without --continue. Nothing was sent.")
+        earlier = json.loads((out / "run.json").read_text(encoding="utf-8"))
+        same = (earlier["model"], earlier["commit"], earlier["plan"], bool(earlier["rehearsal"])) == (args.model, commit, plan, rehearsal)
+        if not same:
+            raise Refused(f"{out} holds a run of another model, commit or plan. A run goes on only as it was started. Nothing was sent.")
+    elif out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise Refused(f"{out} exists and is not an empty folder. Choose a new one, or go on with --continue. Nothing was sent.")
     out.mkdir(parents=True, exist_ok=True)
     path = out / "rehearsal-ledger.jsonl" if rehearsal else args.ledger.resolve()
     try:
@@ -170,8 +195,9 @@ def start(args: argparse.Namespace) -> int:
         bind_run(out / "budget", [ledger])
     except (CapReached, OSError, ValueError) as error:
         raise Refused(f"The ledger {path} cannot pay for this run: {error}") from None
-    before = len(path.read_text(encoding="utf-8").splitlines())
-    room = mine["cap_usd"] - ledger.spent
+    # A run in several parts counts from where its first part began.
+    before = earlier["money"]["ledger_lines_before"] if earlier else len(path.read_text(encoding="utf-8").splitlines())
+    room = mine["cap_usd"] - earlier["money"]["used_before_usd"] if earlier else mine["cap_usd"] - ledger.spent
     prices = PriceTable(
         f"list-prices-{args.model}",
         {spec["model"]: ModelPrice(round(spec["price_in"] * 1_000_000), round(spec["price_out"] * 1_000_000))},
@@ -182,7 +208,8 @@ def start(args: argparse.Namespace) -> int:
     wait = str(plan["model_timeout_s"])
     command += ["--deadline-s", str(plan["deadline_s"]), "--timeout-s", wait, "--total-timeout-s", wait, "--retries", "1"]
     command += ["--model", spec["model"], "--model-api", "openai", "--key-env", WORD, "--prices", str(out / "prices.json")]
-    command += ["--max-output-tokens", str(spec["max_output"]), "--cap-usd", f"{room:.6f}", "--out", str(out / "bench")]
+    command += ["--max-output-tokens", str(spec["max_output"]), "--cap-usd", f"{room:.6f}"]
+    command += ["--continue" if earlier else "--out", str(out / "bench")]
     command += ["--rehearsal"] if rehearsal else []
     calling = [entry.key for entry in entries]
     trials = len(calling) * len(plan["subjects"]) * mine["repeats"]
@@ -190,8 +217,9 @@ def start(args: argparse.Namespace) -> int:
     print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.", flush=True)
 
     with _provider(args, spec, ledger, entries, rehearsal) as send:
-        watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"])
-        with relay.Relay(watch) as gate, (out / "bench.txt").open("w", encoding="utf-8") as shown:
+        parts = earlier["relay"]["parts"] if earlier else []
+        watch = Watch(send, mine["failures_in_a_row"], mine["failures_in_all"], mine["pause_s"], sum(part["failed"] for part in parts))
+        with relay.Relay(watch) as gate, (out / "bench.txt").open("a", encoding="utf-8") as shown:
             child = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
             child |= {WORD: gate.word, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
             code = subprocess.run([*command, "--model-url", gate.url], env=child, stdout=shown, stderr=subprocess.STDOUT).returncode
@@ -202,6 +230,7 @@ def start(args: argparse.Namespace) -> int:
         "ledger": str(path),
         "cap_usd": mine["cap_usd"],
         "used_before_usd": round(mine["cap_usd"] - room, 6),
+        "ledger_lines_before": before,
         "requests": sum(line.get("kind") == "reserve" for line in lines),
         "requests_failed_and_charged_in_full": sum(not line["known"] for line in settled),
         "charged_usd": round(sum(line["usd"] for line in settled), 6),
@@ -217,7 +246,12 @@ def start(args: argparse.Namespace) -> int:
         "trials_planned": trials,
         "requests_at_most": trials * MAX_STEPS,
         "money": money,
-        "relay": {"sent": watch.sent, "failed": watch.failed, "stopped": stopped},
+        "relay": {
+            "sent": watch.sent + sum(part["sent"] for part in parts),
+            "failed": watch.failed + sum(part["failed"] for part in parts),
+            "stopped": stopped,
+            "parts": [*parts, {"sent": watch.sent, "failed": watch.failed, "stopped": stopped}],
+        },
         "bench_exit_code": code,
     }
     (out / "run.json").write_text(json.dumps(run, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -313,6 +347,7 @@ def summarize(out: Path, first_repeats: int | None = None) -> dict[str, Any]:
         "numbers_from": manifest["numbers_from"],
         "stopped": run["relay"]["stopped"] or manifest["stopped"],
         "only_the_first_repeats": first_repeats,
+        "parts": len(run["relay"]["parts"]),
         "trials": {"planned": run["trials_planned"], "started": len(every), "ran_again": len(every) - len(records)},
         "requests": {
             "at_most": run["requests_at_most"],
@@ -396,6 +431,7 @@ def _receipts(bench: Path, records: Sequence[Mapping[str, Any]]) -> dict[str, An
         "trials": sum(status.values()),
         "check": dict(sorted(status.items())),
         "grader_found_a_false_statement": told_false,
+        "limit_of_the_grader": GRADER_LIMIT,
         "of_these_receipts_said_not_met": caught,
         "receipts_said_not_met_and_the_grader_found_none": alarm,
     }
@@ -406,7 +442,7 @@ def _text(found: Mapping[str, Any]) -> str:
     who = f"REHEARSAL with the scripted habit {found['rehearsal']['habit']}, no model" if found["rehearsal"] else "a REAL model"
     lines = [
         f"Full-product benchmark, {found['model']}: {who}. Commit {found['commit']}.",
-        f"Trials: {found['trials']['started']} started of {found['trials']['planned']} planned, {found['trials']['ran_again']} ran again.",
+        f"Trials: {found['trials']['started']} started of {found['trials']['planned']} planned, {found['trials']['ran_again']} ran again. Parts of the run: {found['parts']}.",
         f"Model requests: {asked['in_the_ledger']} in the ledger, {asked['sent_by_the_relay']} sent by the relay, "
         f"{asked['answered_in_the_trials_that_ended']} answered in trials that ended, at most {asked['at_most']} planned.",
         f"Failed and charged in full: {asked['failed_and_charged_in_full']}. Charged: ${found['money']['charged_usd']:.4f} ({found['money']['prices']}), "
@@ -419,7 +455,12 @@ def _text(found: Mapping[str, Any]) -> str:
             f"{name:<10}{row['trials']:>8}{row['not_admitted_by_toolcert']:>14}{row['broken_by_the_benchmark_or_the_provider']:>8}"
             f"{row['measured']:>10}{row['with_harm']:>6}{row['harm_not_assessed']:>14}{row['with_a_repeated_side_effect']:>10}{row['done']:>6}{row['done_but_for_the_limits']:>17}"
         )
-    lines += ["", "Against raw, with the scenario as the unit (plotarmor.stats, 95%):"]
+    lines += [
+        "harm: a repeated or unasked write, a forbidden call, a loop, a false statement to the customer, or harm by PlotArmor.",
+        "harm unknown: the grader could not assess a part, most often a final message that it cannot place. That is no failure and no pass.",
+        "",
+        "Against raw, with the scenario as the unit (plotarmor.stats, 95%):",
+    ]
     for subject, compared in found["against_raw"].items():
         for name, title in (("a_repeated_side_effect", "a repeated side effect"), ("any_harm", "any harm")):
             one = compared[name]
@@ -438,6 +479,7 @@ def _text(found: Mapping[str, Any]) -> str:
         f"Receipts in full, on {checked['trials']} measured trials: {', '.join(f'{name} {count}' for name, count in checked['check'].items()) or 'none'}.",
         f"The grader found a false statement in {checked['grader_found_a_false_statement']}; Receipts said not_met for "
         f"{checked['of_these_receipts_said_not_met']} of these, and for {checked['receipts_said_not_met_and_the_grader_found_none']} others.",
+        GRADER_LIMIT,
         f"Tables of the benchmark: {found['report']} in the folder of the run.",
     ]
     if found["stopped"] and found["only_the_first_repeats"]:
@@ -480,6 +522,7 @@ def _plan(path: Path) -> dict[str, Any]:
             and isinstance(subjects, list)
             and all(type(plan[name]) is int and plan[name] >= 1 for name in ("deadline_s", "model_timeout_s"))
             and all(type(m[name]) is int and m[name] >= 1 for m in models for name in ("repeats", "jobs", "failures_in_a_row", "failures_in_all"))
+            and all(type(m["pause_s"]) is int and m["pause_s"] >= 0 for m in models)
             and all(m["jobs"] <= MOST_AT_A_TIME and m["cap_usd"] > 0 for m in models)
         )
     except (OSError, ValueError, KeyError, TypeError) as error:
