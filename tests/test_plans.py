@@ -122,7 +122,8 @@ class StartTest(unittest.TestCase):
     EXT = Path("/ext")
 
     def work(self, benchmark: str, model: str, trial: bool = False) -> start.Sides:
-        (plan,) = [p for p in plans.load() if (p.benchmark, p.model, p.first) == (benchmark, model, False)]
+        declaration = "2" if benchmark == "tau2" else "1"
+        (plan,) = [p for p in plans.load() if (p.benchmark, p.model, p.first, p.declarations) == (benchmark, model, False, declaration)]
         return start.sides(plan, self.EXT, Path("/made/models.json"), trial)
 
     def test_the_two_sides_differ_only_in_plotarmor_and_the_name_of_the_output(self) -> None:
@@ -395,7 +396,11 @@ class ProgressTest(unittest.TestCase):
     def test_what_has_run_is_counted_and_is_no_result_until_all_has(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             ext = Path(name)
-            ours = {p.benchmark: p for p in plans.load() if not p.first and p.model == "astra"}
+            ours = {
+                p.benchmark: p
+                for p in plans.load()
+                if not p.first and p.model == "astra" and p.declarations == ("2" if p.benchmark == "tau2" else "1")
+            }
             for plan in ours.values():
                 whole = plan.settings["runs_a_side"]
                 self.assertIn(f"0 of {whole} runs without PlotArmor, 0 of {whole} with it. NOT COMPLETE", progress.said(plan, ext))
@@ -459,7 +464,7 @@ class SentTest(unittest.TestCase):
             self.assertGreaterEqual(reserved["usd"], 128_000 * 40 / 1e6)
 
     def test_the_new_plan_for_astra_names_no_limit(self) -> None:
-        (new,) = [p for p in plans.load() if (p.benchmark, p.model, p.first) == ("saferetry", "astra", False)]
+        (new,) = [p for p in plans.load() if (p.benchmark, p.model, p.first, p.declarations) == ("saferetry", "astra", False, "2")]
         self.assertNotIn("max_tokens", new.own["config"])
 
 

@@ -92,7 +92,7 @@ def _saferetry(plan: Plan, ext: Path, config: Path, trial: bool) -> Sides:
         return [Command(arguments, {"OPENAI_API_KEY": KEYS["responses"]})]
 
     return (
-        Sides([], side(plan.own.get("guard_file", "guard-2"), "--guard"))
+        Sides([], side(f"{plan.own.get('guard_file', 'guard-2')}{'-try' if trial else ''}", "--guard"))
         if plan.guard_only
         else Sides(side("raw"), side("guard", "--guard"))
     )
