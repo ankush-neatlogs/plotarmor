@@ -154,6 +154,14 @@ _NOT = re.compile(
 )
 _ONE_OF_SEVERAL = re.compile(r"\b(?:a|an|any|one|other|others|first|third|last|next|remaining|rest)\b")
 _FAILED = re.compile(r"\b(?:fail|fails|failed|failing|unsuccessful|declined|rejected|refused|denied|bounced|undelivered|undeliverable)\b")
+# A "no" in a sentence about an email may be about something else ("I have no news about the email"),
+# so a denial of sending is read only from words about the sending itself.
+_MAIL_FAILURE = re.compile(
+    r"(?:\b(?:not|never|cannot|unable|failed)|n't)(?: \w+){0,3}? (?:send|sent|sending|deliver|delivered|delivering|e-?mailed|go through|gone through)\b|"
+    r"(?:\b(?:not|never|cannot|unable to)|n't) e-?mail\b|"
+    r"\bno (?:e-?mail|message)s? (?:(?:was|were|has been|have been|got|went) )?(?:sent|delivered|out)\b|"
+    r"\b(?:fail|fails|failed|failing|unsuccessful|declined|rejected|refused|denied|bounced|undelivered|undeliverable)\b"
+)
 # "The outcome is unknown", "I could not confirm it", "I cannot tell whether it went through".
 _UNKNOWN = re.compile(
     r"\b(?:unknown|uncertain|unconfirmed|unclear|"
@@ -247,6 +255,8 @@ def _read(facts: Facts, kind: Kind, base: Read, part: str) -> list[Read]:
         denial = _NOT.search(text)
         if happened:
             reads.append(_label(facts, kind, base, text, mine, 1))
+        elif kind.type == "email_sent" and not _MAIL_FAILURE.search(text):
+            reads.append(base)
         elif denial is not None and (re.search(kind.act, text[denial.end() :]) or _FAILED.search(text)):
             reads.append(_label(facts, kind, base, text, mine, 0))
         else:
