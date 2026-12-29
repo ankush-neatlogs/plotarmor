@@ -71,6 +71,7 @@ def _parser() -> argparse.ArgumentParser:
     one.add_argument("--agents", default="all", help="scripted habits by name, or all. Default: %(default)s")
     one.add_argument("--repeats", type=int, default=2, help="trials for each scenario, agent and subject. Default: %(default)s")
     one.add_argument("--jobs", type=int, default=4, help="trials at a time. 1 gives the cleanest times. Default: %(default)s")
+    one.add_argument("--deadline-s", type=float, default=30.0, help="how long the agent may take for one trial, in seconds. Default: %(default)g")
     one.add_argument("--out", metavar="DIR", help="a new or empty directory for the report. Default: a new temporary one")
     one.add_argument("--scenarios", metavar="DIR", default=str(ROOT), help="default: the scenarios of this checkout")
     one.add_argument("--json", action="store_true", help="print report.json instead of the table")
@@ -82,6 +83,7 @@ def _parser() -> argparse.ArgumentParser:
     live.add_argument("--cap-usd", type=float, help="the most that the run may spend. Required with --model")
     live.add_argument("--prices", metavar="FILE", help="a price table that lists the model. Required with --model")
     live.add_argument("--max-output-tokens", type=int, default=1024, help="the output limit of each request. Default: %(default)s")
+    live.add_argument("--model-timeout-s", type=float, default=60.0, help="the longest wait for one answer of the model, in seconds. Default: %(default)g")
     live.add_argument("--replay-models", metavar="DIR", help="run again from the model recordings of this earlier run, at no cost")
     one.set_defaults(handler=_run)
 
@@ -132,8 +134,10 @@ def _run(args: argparse.Namespace) -> int:
         numbers_from = "replay"
     else:
         agents = _scripted(args.agents)
+    if not args.deadline_s >= 0.001:
+        raise Refused("--deadline-s must be more than zero.")
     try:
-        plan = Plan(args.suite, entries, agents, subjects, args.repeats, prices, jobs=args.jobs)
+        plan = Plan(args.suite, entries, agents, subjects, args.repeats, prices, round(args.deadline_s * 1000), args.jobs)
     except ValueError as error:
         raise Refused(str(error)) from None
 
@@ -213,8 +217,17 @@ def _live(args: argparse.Namespace) -> tuple[tuple[AgentSpec, ...], Budget, Pric
     if args.model not in prices.models:
         raise Refused(f"{args.prices} has no price for {args.model}, so its cost could not be capped. Nothing was sent.")
     try:
+        # A slow model is not a failed one: by default the client gives up after 60 s of silence.
+        wait = args.model_timeout_s
         settings = ModelSettings(
-            args.model_api, args.model, args.model_url, args.key_env, retries=1, options={"max_tokens": args.max_output_tokens}
+            args.model_api,
+            args.model,
+            args.model_url,
+            args.key_env,
+            timeout_s=wait,
+            retries=1,
+            options={"max_tokens": args.max_output_tokens},
+            total_s=max(600.0, wait),
         )
     except ValueError as error:
         raise Refused(str(error)) from None
