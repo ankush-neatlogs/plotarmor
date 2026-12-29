@@ -167,4 +167,4 @@ Each command ends with exit code 0 for PASS and WARN, 1 for BLOCK, and 2 when it
 
 [Trace Passport guide](docs/passport.md), [command and address reference](docs/reference.md), [operations runbook](docs/runbook.md), [Python and TypeScript clients](docs/sdk.md) and [changelog](CHANGELOG.md).
 
-PlotArmor needs Python 3.11 or later. Signatures, the service and the adapters for frameworks need packages of their own, and nothing else does. Without the service it makes no network calls of its own. Everything in this repository is synthetic. To work on it, read [AGENTS.md](AGENTS.md).
+PlotArmor needs Python 3.11 or later. Signatures, the service and the adapters for frameworks need packages of their own, and nothing else does. It makes no network calls of its own unless you start the service or turn on the decision model. Everything in this repository is synthetic. To work on it, read [AGENTS.md](AGENTS.md).

@@ -12,17 +12,15 @@ The proof holds only when the stored records support every story.
 
 ## Which version
 
-Use a tag, not `main`, because `main` moves.
-
-The coordinator sets the number in `jury-1` before the show.
+Use the tag `jury-2`, not `main`, because `main` moves.
 
 ## Install it once
 
 Do this before the rehearsal:
 
 ```sh
-git clone --branch jury-1 https://github.com/ankush-neatlogs/plotarmor jury-1
-cd jury-1
+git clone --branch jury-2 https://github.com/ankush-neatlogs/plotarmor jury-2
+cd jury-2
 uv sync --python 3.13 --no-dev --extra sign
 ```
 
@@ -135,7 +133,7 @@ Open the evidence again when the demo page is not available:
 | The command exits `2` | Use a new directory and read stderr. |
 | The page does not open | Use the terminal tables or run `plotarmor show stage`. |
 | The demo is slow | Say that the agent is running now, then wait. Do not start it again. |
-| The tag is missing | Ask the coordinator for the current `jury-N` tag. |
+| The tag is missing | Use the newest `jury-` tag of the repository. |
 
 ## Measured times
 
@@ -175,22 +173,24 @@ When the owner of a tool says how to read its totals and jobs, both models solve
 
 [The numbers](headline.md) come with their intervals, and with what PlotArmor does not stop yet.
 
+**And how often is the verdict right?** We looked at five sets of runs that nobody had seen before the rules were fixed, with three real models. With everything on, 189 of 321 right runs passed and 25 were blocked by mistake. 13 of 126 wrong runs passed. The agents did something twice in 89 tries without PlotArmor and in 5 with it. These are [our own situations](verdict-numbers.md), so say the numbers of SafeRetry-Bench first.
+
 **What have you not measured?** Anything in production. Our systems are fake, and the faults are planted.
 
 **Is looking before a retry new?** No. [arXiv 2608.02645](https://arxiv.org/abs/2608.02645) wraps tools with a check of the result, a look before the retry, and idempotency keys. [arXiv 2609.29095](https://arxiv.org/abs/2609.29095) shows that looking alone is not enough while the first request may still be on its way: you need to know how long that can last, or a key that the target system honors. That is why PlotArmor asks for `timeout_ms`, waits for it, and refuses when it cannot know. What we add is the way from the test before the release, over the guard, to a verdict that anyone can work out again from the records.
 
 **How is this different from observability?** Observability shows what the agent and its tools said. In this demo the agent said "I refunded $20.00", and each call looks right on its own. PlotArmor reads the payment system and compares it with what was asked for, gives a verdict by rules, breaks the tools before the release, and can stop the second call. It has no dashboards, alerts or search, and does not replace them.
 
-**Does an AI decide the verdict?** No. Rules decide, and the same records give the same verdict again: `plotarmor check` on the file that the demo names.
+**Does an AI decide the verdict?** Not in this demo. Rules decide, and the same records give the same verdict again: `plotarmor check` on the file that the demo names. For what no rule can know, such as what the user meant, you can turn on [a decision model](decide.md). It answers fixed questions with a probability. It cannot turn a wrong action into a right one, and its answers are stored, so the verdict can still be worked out again.
 
-**Can it check anything that an agent says?** No. It checks statements that match a declared form against the records. What it cannot read it reports as not proven, and never as correct. [Receipts](receipts.md) says what is read.
+**Can it check anything that an agent says?** No. Without the decision model it checks statements that match a declared form against the records. What it cannot read it reports as not proven, and never as correct. [Receipts](receipts.md) says what is read.
 
 **What if PlotArmor cannot know?** Then it refuses the repeat, tells the agent to say neither yes nor no, and a person looks. `plotarmor settle` records what that person found. That is safer, and it costs a finished task.
 
-**What can it not stop?** A call that the network delivers twice after it left PlotArmor. Only a tool that honors an idempotency key can stop that. `plotarmor assess --guard --task email` shows such a case, and it is Blocked with the guard too. It also sees only the tools that you wrap.
+**What can it not stop?** A call that the network delivers twice after it left PlotArmor. Only a tool that honors an idempotency key can stop that. `plotarmor assess --guard --task email` shows such a case, and it is Blocked with the guard too. It also does not stop an action on a wrong fact, such as a meeting that the agent books without looking that it is there already. And it sees only the tools that you wrap.
 
 **What does it cost in time?** Little when it only records, and some tens of milliseconds for a guarded write, because the claim is on disk before the write starts. After a lost answer it waits until the first call can no longer be working. [Measured on one laptop](overhead.md).
 
 **What is not finished?** Nobody hosts it for you. A file is enough for the agents of one machine. For several machines there is [a service](service.md) that a team starts itself, and it says there what it does not do yet. The certificate covers the recorded runs of one version, and promises nothing about other versions.
 
-**Is my data safe?** Nothing leaves the machine. Fields with names such as `password` or `token` are removed before anything is stored, and you can name more. The records hold what your tools sent and received, so treat the folder like a log of your payment system.
+**Is my data safe?** Nothing leaves the machine unless you turn on the decision model, which reads the run at Google, or start the service. Fields with names such as `password` or `token` are removed before anything is stored, and you can name more. The records hold what your tools sent and received, so treat the folder like a log of your payment system.

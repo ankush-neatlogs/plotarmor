@@ -49,6 +49,15 @@ class DemoNumbersTest(unittest.TestCase):
         self.assertNotIn("| Claude", self.script)
         self.assertNotIn("all 4 models", self.script)
 
+    def test_the_answer_about_the_verdict_has_the_numbers_of_its_page(self) -> None:
+        answer = " ".join(self.script.split("**And how often is the verdict right?**", 1)[1].split("**What have you not measured?**", 1)[0].split())
+        page = " ".join((DOCS / "verdict-numbers.md").read_text(encoding="utf-8").split())
+        found = re.search(r"(\d+) of (\d+) wrong runs got PASS\. .*?(\d+) of (\d+) right runs got PASS, \d+ WARN, and (\d+) were blocked.*?something twice in (\d+) of \d+ tries without PlotArmor, and in (\d+)", page)
+        assert found is not None
+        missed, wrong, passed, right, blocked, before, after = found.groups()
+        self.assertIn(f"{passed} of {right} right runs passed and {blocked} were blocked by mistake. {missed} of {wrong} wrong runs passed.", answer)
+        self.assertIn(f"in {before} tries without PlotArmor and in {after} with it", answer)
+
 
 if __name__ == "__main__":
     unittest.main()
