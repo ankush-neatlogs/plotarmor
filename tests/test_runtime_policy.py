@@ -179,7 +179,27 @@ class RunPolicyTest(RuntimeCase):
                 lookup("order-1")
         self.assertIn("Give PlotArmor the cost", str(caught.exception))
 
-    def test_handoff_keeps_counters_after_root_collection(self) -> None:
+    def test_handoff_object_holds_policy_without_serializing_it(self) -> None:
+        armor, _, _ = self.tools(max_calls=1)
+        with armor.run() as root:
+            handoff = root.delegate("helper")
+        data = handoff.to_dict()
+        self.assertNotIn("_policy", data)
+        self.assertEqual(handoff.to_dict(), data)
+
+    def test_dropped_handoffs_release_policies(self) -> None:
+        from plotarmor.runtime.runs import _policies
+
+        armor = self.make(mode="guard", actions=self.path.with_name("claims-many.db"))
+        handoffs = []
+        for _ in range(100):
+            with armor.run() as root:
+                handoffs.append(root.delegate("helper"))
+        del handoffs, root, armor
+        gc.collect()
+        self.assertEqual(len(_policies), 0)
+
+    def test_used_handoff_keeps_policy_after_root_collection(self) -> None:
         armor, _, lookup = self.tools(max_calls=1)
         root = armor.run()
         root.start()

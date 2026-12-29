@@ -27,7 +27,6 @@ from plotarmor.runtime.runs import (
     current_run,
     new_id,
     note_wrapped,
-    take_handoff_policy,
     why_no_run,
 )
 from plotarmor.runtime.store import SqliteEventStore, read_earlier, read_work
@@ -351,7 +350,7 @@ class Armor:
         if context.mode is Mode.GUARD:  # it may come from the parent, and nobody said it at wrap time
             for tool in self._tools.values():
                 self._advise(tool)
-        shared_policy = take_handoff_policy(handoff) if handoff is not None else None
+        shared_policy = getattr(handoff, "_policy", None) if handoff is not None else None
         return Run(
             self.events,
             self._patience,

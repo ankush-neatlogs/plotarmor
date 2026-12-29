@@ -97,16 +97,10 @@ class _Namesakes:
 # A sub-agent that was started with a handoff may still be in this process.
 _living: WeakValueDictionary[tuple[str, str, str], _Namesakes] = WeakValueDictionary()
 _policies: WeakValueDictionary[tuple[str, str, str], RunGuard] = WeakValueDictionary()
-_handoff_policies: dict[str, RunGuard] = {}
 _living_lock = threading.Lock()
 _active: ContextVar[Run | None] = ContextVar("plotarmor_run", default=None)
 _call_id: ContextVar[str | None] = ContextVar("plotarmor_call", default=None)
 _about: ContextVar[_About | None] = ContextVar("plotarmor_about", default=None)
-
-
-def take_handoff_policy(handoff: Handoff) -> RunGuard | None:
-    with _living_lock:
-        return _handoff_policies.pop(handoff.run_id, None)
 
 
 def current_run() -> Run | None:
@@ -122,7 +116,7 @@ def why_no_run() -> str:
     return "outside a run" if _active.get() is None else "after its run had ended, or before it started"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Handoff(Record):
     """What a sub-agent needs to carry on the same work, also in another process: send `to_dict()`."""
 
@@ -139,6 +133,9 @@ class Handoff(Record):
     max_calls: int | None = None
     max_seconds: float | None = None
     max_cost_usd: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_policy", None)
 
 
 class Run:
@@ -601,8 +598,7 @@ class Run:
             max_seconds=c.max_seconds,
             max_cost_usd=c.max_cost_usd,
         )
-        with _living_lock:
-            _handoff_policies[handoff.run_id] = self._policy
+        object.__setattr__(handoff, "_policy", self._policy)
         return handoff
 
     # --- For the wrapped tools --------------------------------------------------------------------
