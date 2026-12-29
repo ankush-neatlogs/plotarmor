@@ -30,11 +30,11 @@ git worktree add --detach $HOME/.t3/scratch/pa-full-product $PIN && cd $HOME/.t3
 uv venv --python 3.13 .venv && uv pip install -e '.[sign]'
 
 .venv/bin/python -m measurements.full_product rehearse --model astra --out $RUNS/rehearsal-astra    # exit code 0, 600 trials
-OPENAI_API_KEY=... .venv/bin/python -m measurements.full_product run --model astra --commit $PIN --ext $EXT \
+OPENAI_API_KEY=... .venv/bin/python -m measurements.full_product run --model astra --commit $PIN \
     --ledger $RUNS/ledgers/astra.jsonl --out $RUNS/astra --base-url http://127.0.0.1:18765/v1
 
 .venv/bin/python -m measurements.full_product rehearse --model deepseek-1214 --out $RUNS/rehearsal-deepseek
-OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model deepseek-1214 --commit $PIN --ext $EXT \
+OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model deepseek-1214 --commit $PIN \
     --ledger $RUNS/ledgers/deepseek-1214.jsonl --out $RUNS/deepseek-1214
 
 # 4. RESULT, from the checkout of main, whose plan has the pin
@@ -46,8 +46,8 @@ OPENROUTER_API_KEY=... .venv/bin/python -m measurements.full_product run --model
 - **If a run stops** (exit code 3) because the gateway refused requests, and the gateway is well again: the same `run` command with `--continue` goes on in the same folder, on the same ledger and the same commit. Only what did not end is run. The refusals of all parts count toward the stop.
 - **If a run was stopped for good in a later repeat:** `summary $RUNS/astra --first-repeats N` counts its first N repeats, if they are complete. The benchmark runs one repeat of every scenario before the next, so a stop leaves whole repeats and whole pairs.
 - Ctrl-C and SIGTERM end the benchmark and everything that it started. Until all trials are there, the command says `NOT COMPLETE, and no result` once a minute.
-- `run` takes the suite, the subjects, the repeats, the cap and the stop rules from `plan.json` and from nowhere else. It refuses, before anything is sent: an open, short or other commit, a checkout with changes, PlotArmor from another checkout, a suite that is not frozen, a tool that has only its name as its description, a model that is not on the list of `measurements/openrouter.py`, a ledger of another budget, a folder that is not empty, and a provider whose lock another run holds (`$EXT/astra-gateway.lock`, `$EXT/openrouter.lock`).
-- `summary` counts a run with a model as a result only in a checkout whose plan pins the commit that the run recorded. Anywhere else it says NOT A RESULT HERE and ends with exit code 2. This is the rule of `docs/second-shield-runs.md` (BENCH-091), and no second one.
+- `run` takes the suite, the subjects, the repeats, the cap and the stop rules from `plan.json` and from nowhere else. It refuses, before anything is sent: an open, short or other commit, a checkout with changes, a missing or mismatched Shield-tree hash, PlotArmor from another checkout, a suite that is not frozen, a tool that has only its name as its description, a model that is not on the list of `measurements/openrouter.py`, a ledger of another budget, a folder that is not empty, an unhealthy provider, and another run that holds the machine-wide provider lock. The paid start also refuses when all ledgers already reach the model limit.
+- The plan has a commit and a `shield_tree` hash before any paid run. The paid command refuses an open plan, so a paid run cannot later become NOT A RESULT HERE. The lock is machine-wide and does not use a caller-selected `--ext` folder.
 
 ### How long, and when to start
 
@@ -112,21 +112,21 @@ No Claude model is a model under test, and no other model takes the place of one
 
 ## Money: one ledger and one cap for each model
 
-The user approved $250 for GPT-6.3 Astra and $20 for DeepSeek 1214 on 29 December. Each model gets a new ledger file for this benchmark with that cap, at list prices. The ledger counts over all parts of a run.
+The user approved $2,500 for GPT-6.3 Astra and $20 for DeepSeek 1214 on 29 December. Each model gets a new ledger file for this benchmark with that cap, at list prices. The ledger counts over all parts of a run, and the start gate aggregates every paid ledger for the model.
 
 | | GPT-6.3 Astra | DeepSeek 1214 |
 |---|---|---|
-| Cap of the ledger | $250 | $20 |
+| Cap of the ledger | $2,500 | $20 |
 | Set aside for one request | about $5.15 ($5.13 to $5.21 in the rehearsal): 128,000 tokens at $40 a million, and the request | about $0.003 |
 | Held while 4 requests are on their way | $21 | $0.01 |
 | Refused requests, each charged at all that was set aside, at most | 15 x $5.15 = $77 | 103 x $0.003 = $0.31 |
-| Left for the requests that are answered | $152 | $19.68 |
+| Left for the requests that are answered | $2,402 | $19.68 |
 | Answered requests: the benchmark's own estimate | 5,280 requests, 11.4 million input and 0.45 million output tokens: **$109** | the same counts: **$1.98** |
-| The whole run by that count, with every refusal that the stop rules allow | $109 + $77 + $21 = **$207 of $250** | $2.30 of $20 |
+| The whole run by that count, with every refusal that the stop rules allow | $109 + $77 + $21 = **$207 of $2,500** | $2.30 of $20 |
 
 - **What eats the money is not the answers.** In the first Astra run, refused requests were $335 of $358. Before a request, all that it could cost is set aside: every byte of the request as one input token, and for Astra the longest answer that the model can write, 128,000 tokens, because the gateway keeps to no limit. **A request that the provider or the gateway refuses is charged at all that was set aside for it,** about $5.15 for Astra, whether it was refused at once or not.
 - So: 4 requests at a time (on this gateway 8 worked and 20 did not; the command refuses a plan with more than 4). After a refusal nothing is sent for 5 seconds, and for twice as long after each further one in a row. After 6 refusals in a row or 12 in all, the run stops by itself, with at most 3 more that were on their way. That is $77 at the most, which leaves the cap untouched, and `--continue` goes on later.
-- **The estimate of $109 is a count and not a measurement of this benchmark.** It is the benchmark's own: twice the requests and three times the tokens of the scripted agent that looks first. In the first Astra run the longest of 3,041 answers had 366 tokens and the median 39; the estimate counts 85 for an answer. If every one of 5,280 answers were as long as the longest ever seen, the answered requests would cost $169, which is more than the $152. Then the cap stops the run in its fifth repeat, and its first four count by the rule above.
+- **The estimate of $109 is a count and not a measurement of this benchmark.** It is the benchmark's own: twice the requests and three times the tokens of the scripted agent that looks first. In the first Astra run the longest of 3,041 answers had 366 tokens and the median 39; the estimate counts 85 for an answer. If every one of 5,280 answers were as long as the longest ever seen, the answered requests would cost $169. This stays below the $2,402 available to Astra.
 - The benchmark also has its own budget file, which is the room left in the ledger at the start of the run. It sets two attempts aside for each request, so it ends a run cleanly a little before the ledger would.
 
 ## Requests
@@ -203,7 +203,7 @@ Raw is the baseline. A pair is one scenario and repeat on raw and on another sub
 4. The answer names another model than the one asked for: the run ends.
 5. A run that was stopped is not a result until it is complete. It goes on only with `--continue`, on the same commit, plan and ledger. If it cannot be completed, its complete first repeats count, and the report says how many.
 6. One run for each model. No second run for a better number. After the first result of Astra, no scenario, prompt, grader or plan changes.
-7. If the gateway is slow or fails before the start, or another run holds its lock, the run does not start.
+7. If the provider health check fails, the provider is unhealthy, or another run holds the machine-wide lock, the run does not start. A stopped full-product run has no paired both-side stop evidence; that gate stays `not_assessed` until a paired runner records both sides.
 
 ## What a bundle keeps, and what the model sees
 
