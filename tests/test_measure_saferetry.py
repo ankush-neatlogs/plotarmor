@@ -600,3 +600,7 @@ class ReportTest(unittest.TestCase):
                 said = saferetry_report.compare(raw, guard)
             self.assertIn("Version 2 came after the results of the first Shield and of version 1 were known.", said)
             self.assertIn("ran later; the two sides did not run at the same time", said)
+
+
+if __name__ == "__main__":
+    unittest.main()
