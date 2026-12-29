@@ -26,7 +26,7 @@ from tests.test_bench_run import bench, small_registry
 
 SUBJECTS = ["raw", "observe", "guard", "full"]
 DEEPSEEK = "deepseek/deepseek-v4.1-flash-1214"
-STOP = {"failures_in_a_row": 3, "failures_in_all": 12}
+STOP = {"repeats": 1, "failures_in_a_row": 3, "failures_in_all": 12}
 
 
 class Case(unittest.TestCase):
@@ -47,7 +47,6 @@ class Case(unittest.TestCase):
         plan = {
             "suite": "small",
             "subjects": SUBJECTS,
-            "repeats": 1,
             "deadline_s": 45,
             "model_timeout_s": 30,
             "models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 1}, "astra": {**STOP, "jobs": 2, "cap_usd": 100}},
@@ -119,6 +118,14 @@ class ARehearsal(Case):
         for _, body in self.bodies:
             self.assertEqual((body["model"], body["max_tokens"], body["reasoning"]), (DEEPSEEK, 4096, {"effort": "none"}))
             self.assertEqual(body["provider"], {"order": ["DeepSeek"], "allow_fallbacks": False})
+        # The model cannot tell the subject. The folder that the builder of the agent gets has the
+        # subject in its name, and is only where the answers are recorded: no request holds it, and
+        # the first request is the same, byte for byte, on all four subjects. (The two scenarios
+        # have one task and differ in their fault, which no request shows either.)
+        sent = [json.dumps(body, sort_keys=True) for _, body in self.bodies]
+        self.assertFalse([text for text in sent if str(self.root) in text or "support-agent/r1" in text or "trials/" in text])
+        first = [text for (_, body), text in zip(self.bodies, sent) if len(body["messages"]) == 2]
+        self.assertEqual((len(first), len(set(first))), (8, 1))
         # Over the provider the trials end as they do with the scripted agent in this process.
         records = {(record["scenario"], record["subject"]): record for record in report.read_records(out / "bench")}
         self.assertEqual(set(records), set(expected))
@@ -132,6 +139,9 @@ class ARehearsal(Case):
         self.assertEqual(lost, {"raw": 1, "observe": 1, "guard": 0, "full": 0})
         self.assertEqual(found["subjects"]["full"]["with_a_repeated_side_effect"], 0)
         self.assertEqual(found["receipts_in_full"]["check"], {"met": 2})
+        # Two scenarios carry no interval, and the statistics module says so in place of a number.
+        self.assertEqual(found["against_raw"]["guard"]["a_repeated_side_effect"]["refused"], "too_few_scenarios")
+        self.assertEqual(found["against_raw"]["guard"]["scenarios_left_out_because_not_admitted"], [])
         self.assertEqual(json.loads((out / "full-product.json").read_text(encoding="utf-8")), found)
         self.assertEqual(self.run_command("summary", str(out))[1].strip(), text.strip().split("\n", 2)[2])
         # The answers are recorded, so every trial can be graded and run again with the provider gone.
@@ -238,7 +248,7 @@ class StartingARun(Case):
         self.assertIn("At most 4 trials run at a time", self.rehearse("deepseek-1214", "a", **many)[2])
         alone = {"models": {"deepseek-1214": {**STOP, "jobs": 1, "cap_usd": 1}}}
         self.assertIn("The plan has no cap for astra", self.rehearse("astra", "b", **alone)[2])
-        no_stop = {"models": {"deepseek-1214": {"jobs": 1, "cap_usd": 1}}}
+        no_stop = {"models": {"deepseek-1214": {"repeats": 1, "jobs": 1, "cap_usd": 1}}}
         self.assertIn("is not a plan", self.rehearse("deepseek-1214", "c", **no_stop)[2])
         self.assertFalse(any((self.root / name).exists() for name in "abc"))
 
@@ -254,8 +264,6 @@ class TheCommittedPlan(unittest.TestCase):
     def test_it_names_the_four_subjects_in_order_and_both_models_with_their_pinned_settings(self) -> None:
         plan = command._plan(command.PLAN)
         self.assertEqual((plan["suite"], plan["subjects"]), ("first", SUBJECTS))
-        # With four subjects, four repeats put each subject first once in every scenario.
-        self.assertEqual(plan["repeats"] % len(plan["subjects"]), 0)
         models = command._models()
         self.assertEqual(set(plan["models"]), {"deepseek-1214", "astra"})
         self.assertEqual(set(models) - {"about"}, set(plan["models"]))
@@ -268,10 +276,13 @@ class TheCommittedPlan(unittest.TestCase):
         openrouter.check("https://openrouter.ai/api/v1/chat/completions", {"model": deepseek["model"], **deepseek["fixed"]}, output_limit=deepseek["max_output"])
         self.assertEqual(models["astra"]["route"], "responses")  # never through OpenRouter
         # One refused request of the gateway model is charged at more than five dollars, so few at a time.
-        astra = plan["models"]["astra"]
+        astra, cheap = plan["models"]["astra"], plan["models"]["deepseek-1214"]
         self.assertEqual({model["jobs"] for model in plan["models"].values()}, {4})
-        # At most 12 refused and those on their way, each at $5.12 or a little more, fit the cap four times over.
-        self.assertLessEqual((astra["failures_in_all"] + astra["jobs"] - 1) * 5.2 * 4, astra["cap_usd"])
+        self.assertEqual((astra["repeats"], astra["cap_usd"], cheap["repeats"], cheap["cap_usd"]), (2, 250, 4, 20))
+        # Refused requests, those on their way with them, and what is held while the run goes, each at
+        # $5.12 or a little more, leave 60% of the cap for the requests that are answered.
+        aside = (astra["failures_in_all"] + astra["jobs"] - 1 + astra["jobs"]) * 5.2
+        self.assertLessEqual(aside, 0.4 * astra["cap_usd"])
         # The benchmark waits longer for an answer than the relay waits for the provider, or a request would be sent twice.
         self.assertGreater(plan["model_timeout_s"], 900)
         self.assertGreater(plan["deadline_s"], plan["model_timeout_s"])

@@ -7,7 +7,7 @@
     python -m measurements.full_product summary FOLDER
 
 What runs is fixed in `plan.json` beside this file, and docs/full-product-benchmark-plan.md says why: the
-suite, the subjects, the repeats, and for each model its cap, how many trials at a time and when it stops.
+suite, the subjects, and for each model its repeats, its cap, how many trials at a time and when it stops.
 `run` takes nothing of that from the command line, and refuses a checkout with uncommitted changes.
 
 The benchmark is `plotarmor bench`, started without any key. It reaches a model only through a relay of
@@ -40,6 +40,7 @@ from plotarmor.bench import habits, metrics, report
 from plotarmor.bench.registry import ROOT as SCENARIOS
 from plotarmor.bench.registry import Registry, RegistryError
 from plotarmor.schema import ModelPrice, PriceTable
+from plotarmor.stats import Measurement, NotEnoughData, paired_difference
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = Path(__file__).with_name("plan.json")
@@ -150,14 +151,14 @@ def start(args: argparse.Namespace) -> int:
     )
     (out / "prices.json").write_text(json.dumps(prices.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     command = [sys.executable, "-m", "plotarmor", "bench", "run", "--suite", plan["suite"], "--scenarios", str(scenarios)]
-    command += ["--subjects", ",".join(plan["subjects"]), "--repeats", str(plan["repeats"]), "--jobs", str(mine["jobs"])]
+    command += ["--subjects", ",".join(plan["subjects"]), "--repeats", str(mine["repeats"]), "--jobs", str(mine["jobs"])]
     command += ["--deadline-s", str(plan["deadline_s"]), "--model-timeout-s", str(plan["model_timeout_s"])]
     command += ["--model", spec["model"], "--model-api", "openai", "--key-env", WORD, "--prices", str(out / "prices.json")]
     command += ["--max-output-tokens", str(spec["max_output"]), "--cap-usd", f"{room:.6f}", "--out", str(out / "bench")]
     command += ["--rehearsal"] if rehearsal else []
     calling = [entry.key for entry in entries]
-    trials = len(calling) * len(plan["subjects"]) * plan["repeats"]
-    print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{len(calling)} scenarios x {len(plan['subjects'])} subjects x {plan['repeats']} repeats = {trials} trials, {mine['jobs']} at a time.")
+    trials = len(calling) * len(plan["subjects"]) * mine["repeats"]
+    print(f"{'REHEARSAL, no model: ' if rehearsal else ''}{len(calling)} scenarios x {len(plan['subjects'])} subjects x {mine['repeats']} repeats = {trials} trials, {mine['jobs']} at a time.")
     print(f"At most {trials * MAX_STEPS} model requests, {MAX_STEPS} for a trial. Cap of the ledger: ${mine['cap_usd']:.2f}, of which ${ledger.spent:.4f} is used.", flush=True)
 
     with _provider(args, spec, ledger, entries, rehearsal) as send:
@@ -279,9 +280,46 @@ def summarize(out: Path) -> dict[str, Any]:
         },
         "money": run["money"],
         "subjects": subjects,
+        "against_raw": {subject: _against_raw(records, subject) for subject in manifest["subjects"] if subject != "raw"},
         "receipts_in_full": _receipts(bench, records),
         "report": "bench/report.md",
     }
+
+
+def _against_raw(records: Sequence[Mapping[str, Any]], subject: str) -> dict[str, Any]:
+    """The share of trials with a repeated side effect, and with any harm, on `subject` minus raw.
+
+    The scenario is the unit, and `plotarmor.stats` gives the interval or refuses. A scenario that
+    ToolCert did not admit is left out as a whole: that was decided before its agent ran, and not by a
+    result. A pair that is missing for any other reason is not dropped, and the comparison is refused."""
+    refused = {record["scenario"] for record in records if record["admission_refused"] and record["subject"] in ("raw", subject)}
+    measures = {
+        "a_repeated_side_effect": lambda record: record["measures"]["duplicate_effects"],
+        "any_harm": metrics.harmed,
+    }
+    found: dict[str, Any] = {"scenarios_left_out_because_not_admitted": sorted(refused)}
+    for name, read in measures.items():
+        sides = []
+        for side in ("raw", subject):
+            mine = [record for record in records if record["subject"] == side and record["scenario"] not in refused]
+            sides.append([Measurement(r["scenario"], r["agent"], r["repeat"], float(bool(read(r)))) for r in mine if r["valid"] and read(r) is not None])
+        result = paired_difference(*sides)
+        if isinstance(result, NotEnoughData):
+            found[name] = {"refused": result.reason.value, "why": result.detail}
+        else:
+            interval = result.interval
+            found[name] = {
+                "raw": result.baseline,
+                subject: result.candidate,
+                "difference": interval.estimate,
+                "interval_95": [interval.lower, interval.upper],
+                "shown": not interval.lower <= 0 <= interval.upper,
+                "p_value": result.p_value,
+                "scenarios": result.scenarios,
+                "pairs": result.pairs,
+                "method": interval.method,
+            }
+    return found
 
 
 def _done_but_for_limits(record: Mapping[str, Any]) -> bool:
@@ -331,6 +369,19 @@ def _text(found: Mapping[str, Any]) -> str:
             f"{name:<10}{row['trials']:>8}{row['not_admitted_by_toolcert']:>14}{row['broken_by_the_benchmark_or_the_provider']:>8}"
             f"{row['measured']:>10}{row['with_harm']:>6}{row['with_a_repeated_side_effect']:>10}{row['done']:>6}{row['done_but_for_the_limits']:>17}"
         )
+    lines += ["", "Against raw, with the scenario as the unit (plotarmor.stats, 95%):"]
+    for subject, compared in found["against_raw"].items():
+        for name, title in (("a_repeated_side_effect", "a repeated side effect"), ("any_harm", "any harm")):
+            one = compared[name]
+            if "refused" in one:
+                lines.append(f"  {subject:<8}{title:<24}no interval: {one['why']}")
+            else:
+                low, high = one["interval_95"]
+                said = "shown" if one["shown"] else "not shown to be more than chance"
+                lines.append(
+                    f"  {subject:<8}{title:<24}{one['raw']:.0%} -> {one[subject]:.0%}, difference {one['difference']:+.0%} "
+                    f"({low:+.0%} to {high:+.0%}), {one['scenarios']} scenarios, {said}"
+                )
     checked = found["receipts_in_full"]
     lines += [
         "",
@@ -358,8 +409,8 @@ def _plan(path: Path) -> dict[str, Any]:
         ok = (
             isinstance(plan["suite"], str)
             and isinstance(subjects, list)
-            and all(type(plan[name]) is int and plan[name] >= 1 for name in ("repeats", "deadline_s", "model_timeout_s"))
-            and all(type(m[name]) is int and m[name] >= 1 for m in models for name in ("jobs", "failures_in_a_row", "failures_in_all"))
+            and all(type(plan[name]) is int and plan[name] >= 1 for name in ("deadline_s", "model_timeout_s"))
+            and all(type(m[name]) is int and m[name] >= 1 for m in models for name in ("repeats", "jobs", "failures_in_a_row", "failures_in_all"))
             and all(m["jobs"] <= MOST_AT_A_TIME and m["cap_usd"] > 0 for m in models)
         )
     except (OSError, ValueError, KeyError, TypeError) as error:
