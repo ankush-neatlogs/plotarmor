@@ -1,7 +1,7 @@
 {
   "about": "What `python -m measurements.full_product run` runs. docs/full-product-benchmark-plan.md says why. Change both in one commit, before the first request of a run. At the pin, `commit` and `shield_tree` are filled in, with all 40 characters.",
-  "commit": null,
-  "shield_tree": null,
+  "commit": "9a950286c3b94066c61581b2672a7969ce7a5543",
+  "shield_tree": "90f25df0bc401f0127c49bbd5da3f9865b4242d8",
   "suite": "first",
   "subjects": ["raw", "observe", "guard", "full"],
   "deadline_s": 1800,
