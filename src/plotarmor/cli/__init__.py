@@ -134,6 +134,9 @@ def _parser() -> argparse.ArgumentParser:
         epilog="Exit codes: 0 for PASS and WARN, 1 for BLOCK, 2 when it could not be decided.",
     )
     assess.add_argument(
+        "file", nargs="?", metavar="FILE", help="your own agent with your own tools: a Python file with armor.assessment(...)"
+    )
+    assess.add_argument(
         "--agent", metavar="MODULE:NAME", help="your AgentAdapter, or a function without arguments that makes one"
     )
     task = assess.add_mutually_exclusive_group()
@@ -257,18 +260,30 @@ def _assess(args: argparse.Namespace) -> int:
 
     if args.serve and not show.built():
         raise _InputError(_NO_PAGES)  # before the work, and not after it
+    if args.file is not None and (args.agent or args.scenario or args.task != "refund"):
+        raise _InputError("assess: FILE brings its own agent and task. Leave out --agent, --task and --scenario")
+
+    def tell(line: str) -> None:
+        print(line, file=sys.stderr, flush=True)
+
     try:
         key = None
         if args.key is not None:
             key = LocalKey.load(args.key) if Path(args.key).expanduser().exists() else LocalKey.create(args.key)
+        own = None
+        if args.file is not None:
+            from plotarmor.cli.own import OwnJob
+
+            own = OwnJob(args.file, args.guard, args.repeats, tell)
         done = assess.assess(
             args.dir or tempfile.mkdtemp(prefix="plotarmor-assess-"),
             agent=TASKS[args.task].agent if args.agent is None else target.agent(args.agent),
             scenario=TASKS[args.task].scenario() if args.scenario is None else target.scenario(args.scenario),
+            own=own,
             guard=args.guard,
             repeats=args.repeats,
             key=key,
-            tell=lambda line: print(line, file=sys.stderr, flush=True),
+            tell=tell,
         )
         said = assess.to_text(done, args.json)
     except OSError as exc:

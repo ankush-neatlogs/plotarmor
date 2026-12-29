@@ -559,7 +559,7 @@ def as_text(comparison: Comparison, points: Sequence[Point]) -> str:
         "",
         f"  Evidence: {comparison.directory}",
         "  Check it yourself:",
-        f"    {_command()} check {comparison.directory / 'observe' / 'run.json'}",
+        f"    {command()} check {comparison.directory / 'observe' / 'run.json'}",
         "  Everything here is synthetic: a scripted model and a fake payment system. No network, no key.",
     ]
     # A line with the path stays whole, so that it can be copied.
@@ -588,7 +588,7 @@ def _story(observed: Judged) -> list[str]:
     return told
 
 
-def _command() -> str:
+def command() -> str:
     """How this program was started, so that the line below can be copied."""
     started = Path(sys.argv[0])
     return sys.argv[0] if started.name == "plotarmor" and len(started.parts) > 1 else "plotarmor"

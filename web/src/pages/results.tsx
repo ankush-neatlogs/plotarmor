@@ -18,7 +18,7 @@ export function ResultsPage() {
       <Async query={query} what="the results">
         {({ records, next_cursor }) => (
           <>
-            {records.length === 0 && <Empty title="No results yet"><p>Run <code>plotarmor certify</code> to test a version of your agent.</p></Empty>}
+            {records.length === 0 && <Empty title="No results yet"><p>Run <code>plotarmor assess</code> to test an agent.</p></Empty>}
             <ul className="results">
               {records.map((item) => (
                 <li key={item.assessment_id}>

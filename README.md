@@ -21,6 +21,39 @@ gh repo clone ankush-neatlogs/plotarmor
 cd plotarmor
 uv venv --python 3.13 .venv
 uv pip install -e .
+.venv/bin/plotarmor assess --serve
+```
+
+**Start with this one command.** It tests a built-in support agent: it calls the tools on purpose, runs the agent 5 times, breaks its tools in 17 more runs, and counts what really happened in a fake payment system. After a few seconds it prints a report and the address of a page with all the evidence. The agent refunds some customers twice, so the answer is BLOCK:
+
+```text
+BLOCK: support-agent, version 1, should not be released.
+22 writes were asked for in 22 runs, and 26 happened: 4 too many.
+```
+
+Press Ctrl-C, and run it again with PlotArmor's guard. The same agent gets a PASS:
+
+```sh
+.venv/bin/plotarmor assess --guard --serve
+```
+
+No network, no key and no cost: the agent follows a script. [Assess an agent](docs/assess.md) explains the report.
+
+## Use it with your own agent
+
+**[The quickstart](docs/quickstart.md)** takes about 15 minutes, and your first own tool about 25 more. You wrap a tool that reads and one that writes, see a double write happen, see PlotArmor stop it, and get a verdict that says what to do. At the end you give the same file to `assess` and see your own agent on the page:
+
+```sh
+.venv/bin/plotarmor assess examples/own_agent/studio.py --serve
+```
+
+[That file](examples/own_agent/studio.py) has 45 lines: two tools, an agent, and what PlotArmor has to know. It works with LangGraph, OpenAI Agents and Anthropic too: [Frameworks](docs/frameworks.md).
+
+[Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, what it costs, and what is not covered.
+
+## One double refund, step by step
+
+```sh
 .venv/bin/plotarmor demo
 ```
 
@@ -71,12 +104,6 @@ PlotArmor demo: two refunds against one
 
 The numbers, the verdicts and the story are read from the ledger and the recorded events of these three runs, and the command keeps both in the directory that it names. The exit code is 0 only if every line of the proof holds.
 
-## Use it with your own tool
-
-**[The quickstart](docs/quickstart.md)** takes about 15 minutes, and your first own tool about 25 more. You wrap a tool that reads and one that writes, see a double write happen, see PlotArmor stop it, and get a verdict that says what to do.
-
-[Wrapping tools](docs/wrapping-tools.md) has the rest: sub-agents, threads, secrets, what it costs, and what is not covered.
-
 ## Check a tool
 
 ```sh
@@ -116,6 +143,7 @@ Open the address that it prints, normally http://127.0.0.1:8765, and press Ctrl-
 | Page | What it answers |
 |---|---|
 | [Quickstart](docs/quickstart.md) | How do I start? |
+| [Assess an agent](docs/assess.md) | Is my agent ready, and what is missing? |
 | [Wrapping tools](docs/wrapping-tools.md) | How do I wrap my tools, and what is not covered? |
 | [Frameworks](docs/frameworks.md) | How do I wrap tools in LangGraph, OpenAI Agents or Anthropic? |
 | [The Shield](docs/shield.md) | How does guard mode recognize a repeat, and what if it refuses? |
@@ -123,6 +151,7 @@ Open the address that it prints, normally http://127.0.0.1:8765, and press Ctrl-
 | [Faults](docs/faults.md) | How can I break a tool on purpose? |
 | [Receipts](docs/receipts.md) | How is the final message of an agent checked? |
 | [Contract](docs/contract.md) | When exactly is each check met? |
+| [Certificates](docs/certificates.md) | How do I sign a result and check a signature? |
 | [Architecture](docs/architecture.md) | How is it built? |
 | [Product promise](docs/product-promise.md) | What does it promise, and what not? |
 

@@ -520,3 +520,5 @@ input, select { width: 100%; min-height: 2.5rem; padding: 0.35rem 0.6rem; backgr
   .part th, .part td { padding-inline: 0.75rem; }
   .money th, .money td { padding-inline: 0; }
 }
+.to-add ul { display: grid; gap: 1rem; list-style: none; }
+.to-add pre { margin-top: 0.35rem; white-space: pre-wrap; overflow-wrap: anywhere; }

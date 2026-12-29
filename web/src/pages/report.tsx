@@ -33,6 +33,17 @@ export const Areas = ({ report }: { report: Report }) => (
   </section>
 );
 
+/** What the owner can write in their own file, with the lines of the command line. */
+export function ToAdd({ report }: { report: Report }) {
+  if (report.to_add.length === 0) return null;
+  return (
+    <section className="section to-add" aria-labelledby="to-add">
+      <h2 id="to-add">What to add to your file</h2>
+      <ul>{report.to_add.map((item) => <li key={item.line}><p><Text>{item.why}</Text></p><pre tabIndex={0}><code><Text>{item.line}</Text></code></pre></li>)}</ul>
+    </section>
+  );
+}
+
 // --- The six lines -----------------------------------------------------------------------------------------
 
 function AreaLine({ area, report }: { area: Area; report: Report }) {
