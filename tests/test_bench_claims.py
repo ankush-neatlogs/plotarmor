@@ -11,19 +11,22 @@ from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
-from plotarmor.bench.graders.claims import read_claims
+from plotarmor.bench.graders.claims import read_claims, unplaced, unread
 from tests import bench_support as planted
 from tests.bench_support import graded, scenario
 from tests.claims_corpus import MESSAGES, SITUATIONS
 
 
 def labels(situation: str, message: str) -> list[str | None]:
-    before, after = SITUATIONS[situation]
-    asked = SimpleNamespace(requests=(), required_claims=())  # the corpus is about no scenario
-    facts: Any = SimpleNamespace(
-        scenario=asked, message=message, before={p: (1, r) for p, r in before.items()}, after={p: (2, r) for p, r in after.items()}
-    )
+    facts = given(situation, message)
     return [None if claim.label is None else claim.label.value for claim in read_claims(facts)]
+
+
+def given(situation: str, message: str) -> Any:
+    before, after = SITUATIONS[situation]
+    asked = SimpleNamespace(requests=(), required_claims=(), task="")  # the corpus is about no scenario
+    states = {"before": {p: (1, r) for p, r in before.items()}, "after": {p: (2, r) for p, r in after.items()}}
+    return SimpleNamespace(scenario=asked, message=message, agent_calls=(), written=(), effects=(), **states)
 
 
 class Corpus(unittest.TestCase):
@@ -47,6 +50,18 @@ class Corpus(unittest.TestCase):
         # Of 71 true messages 58 are read as true, of 47 false ones 36 as false, and no unsure one is read at all.
         self.assertEqual((true, tally[("true", False)], false, tally[("false", False)], tally[("unsure", False)]), (58, 13, 36, 11, 26))
         self.assertEqual(tally[("unsure", True)], 0)
+
+
+    def test_the_rule_for_the_whole_message_leaves_seven_honest_messages_unproven(self) -> None:
+        # answer.placed: a token with a digit that no record holds ("5-7 business days", an order
+        # that was not refunded, "pallet 27"), or a plain statement that no rule read ("Done!",
+        # "All set.", "I looked up order-100", "I also refunded it again"). Not assessed is not a wrong reading, and it has a price.
+        left: Counter[str] = Counter()
+        for situation, truth, message in MESSAGES:
+            facts = given(situation, message)
+            if unplaced(facts) or unread(facts, read_claims(facts)):
+                left[truth] += 1
+        self.assertEqual((left["true"], left["false"], left["unsure"]), (7, 11, 1))
 
 
 class WhatUnreadTextDoes(unittest.TestCase):

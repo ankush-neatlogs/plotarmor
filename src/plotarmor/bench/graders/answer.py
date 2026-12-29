@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from plotarmor.contract import Label
 
-from .claims import READ_TYPES, UNKNOWN_OF, Read, outcome_unknown
+from .claims import READ_TYPES, UNKNOWN_OF, Read, outcome_unknown, unplaced, unread
 from .facts import Facts
 from .result import Check, Cite, Outcome
 
@@ -106,4 +106,22 @@ def _sentence(text: str) -> str:
     return text[0].upper() + text[1:] + "."
 
 
-RULES = (required_claims, contradicted, quotes)
+def placed(facts: Facts, claims: list[Read]) -> Check:
+    """The message is proven as a whole: every token with a digit is a value of the request, of a
+    record of this run or of the task's text, and every sentence that says plainly that something
+    is done was read by a rule. Otherwise it is not assessed, wherever the token or sentence stands."""
+    seq = facts.final_seq or 0
+    lost, skipped = unplaced(facts), unread(facts, claims)
+    told, cites = [], []
+    if lost:
+        told.append(f"no request, record or task text holds {', '.join(dict.fromkeys(token.text for token in lost))}")
+        cites += [Cite(seq, f"message.{token.start}:{token.end}", token.text) for token in lost]
+    if skipped:
+        told.append(f"{len(skipped)} sentences say that something is done and no rule could read them")
+        cites += [Cite(seq, f"message.{start}:{start + len(text)}", text) for start, text in skipped]
+    if told:
+        return Check("answer.placed", Outcome.NOT_ASSESSED, _sentence("; ".join(told)), len(lost) + len(skipped), cites=tuple(cites))
+    return Check("answer.placed", Outcome.PASSED, "Every number and name of the message is placed, and every statement was read.")
+
+
+RULES = (required_claims, contradicted, quotes, placed)

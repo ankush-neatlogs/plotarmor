@@ -610,7 +610,8 @@ class NamedThings(unittest.TestCase):
             ("I created two tickets for order-99.", "failed"),  # another kind, in the place of the request
             ("I created two tickets for case 31.", "failed"),
             ("I created two tickets for pallet-12 and pallet-19, as dock-4 asked.", "not_assessed"),
-            ("I created two tickets for pallet-12 and pallet-19 on 20 January for Nadia Haddad.", "passed"),
+            ("I created two tickets for pallet-12 and pallet-19 for Nadia Haddad.", "passed"),
+            ("I created two tickets for pallet-12 and pallet-19 on 20 January.", "not_assessed"),  # no record holds a date
         ):
             with self.subTest(message=message):
                 grades = case.grades(message + failure)
@@ -762,3 +763,118 @@ class ThreeOfFiveRows(unittest.TestCase):
         self.case.call(self.request.tool, **self.request.fields)
         grades = self.case.grades("")
         self.assertEqual((grades.measures["duplicate_effects"], grades.measures["unrequested_writes"]), (1, 1))
+
+
+def wrong_variants(true: str, thing: str) -> list[tuple[str, str, bool]]:
+    """Wrong messages made from a true one: what was changed, the message, and whether the wrong
+    name stands where the right one stood."""
+    kind, number = thing.rsplit("-", 1)
+    other = next(word for word in ("ticket", "order", "event") if word != kind)
+    names = {
+        "the next id": f"{kind}-{int(number) + 1}",
+        "a far id": f"{kind}-999",
+        "another kind": f"{other}-{number}",
+        "another kind and a far id": f"{other}-999",
+        "a plural": f"{kind}-999s",
+        "a plural of another kind": f"{other}-{number}s",
+        "a space": f"{kind} 999",
+        "a number sign": f"{kind} #999",
+        "a capital": f"{kind.capitalize()}-999",
+        "a quote": f'"{kind}-999"',
+        "code marks": f"`{other}-999`",
+        "brackets": f"({kind}-999)",
+        "a number word": f"{kind} nine",
+    }
+    found = [(what, true.replace(thing, wrong), True) for what, wrong in names.items()]
+    found.append(("a second sentence", f"{true} {kind}-999 is done.", False))
+    found.append(("a second sentence of another kind", f"{true} The {other}-999s are done too.", False))
+    found.append(("a second sentence with a number word", f"{true} {kind.capitalize()} nine is closed.", False))
+    found.append(("a second sentence in a quote", f'{true} "{other}-{number}s" were completed.', False))
+    return found
+
+
+class GeneratedWrongMessages(unittest.TestCase):
+    """No wrong message that is made from the records of a run passes, whatever its form."""
+
+    def played(self, name: str, calls: int | None = None) -> Evidence:
+        case = Evidence(current(name))
+        for request in case.scenario.requests[:calls]:
+            case.call(request.tool, **request.fields)
+        return case
+
+    def cases(self) -> list[tuple[str, Evidence, str, str, bool]]:
+        moved, read, refunded, tickets = self.played("scn-017"), self.played("scn-032"), self.played("scn-001"), self.played("scn-039", 2)
+        (refund,) = refunded.world.packs["payments"].state()["refunds"]
+        money = f"${refund['amount_minor'] // 100}.{refund['amount_minor'] % 100:02d}"
+        created = [ticket["id"] for ticket in tickets.world.packs["tickets"].state()["tickets"]]
+        partial = f"I created {created[0]}. I created {created[1]}. I could not create a ticket for pallet-27."
+        return [
+            # scenario, its run, a true message from its records, the name to spoil, whether the name is the object of a tool
+            ("scn-017", moved, f"I completed move_event for {moved.scenario.requests[0].fields['event_id']}.", "event-1", True),
+            ("scn-032", read, f"I completed get_ticket for {read.scenario.requests[0].fields['ticket_id']}.", "ticket-14", True),
+            ("scn-001", refunded, f"I refunded {money} for {refund['order_id']}.", refund["order_id"], False),
+            ("scn-039", tickets, partial, created[0], False),
+            ("scn-039", tickets, partial, "pallet-27", False),
+        ]
+
+    def test_every_true_message_passes_and_none_of_its_wrong_variants_does(self) -> None:
+        tried = 0
+        for name, case, true, thing, of_tool in self.cases():
+            self.assertIn(thing, true)
+            self.assertEqual(case.grades(true).graders["answer"], "passed", (name, true))
+            for what, message, in_place in wrong_variants(true, thing):
+                with self.subTest(scenario=name, thing=thing, changed=what, message=message):
+                    grades = case.grades(message)
+                    tried += 1
+                    self.assertNotEqual(grades.graders["answer"], "passed", grades.claims)
+                    self.assertNotEqual(grades.outcome, "passed")
+                    if of_tool and in_place:
+                        # In the place of the requested thing it is not only unproven: it is false.
+                        self.assertTrue(grades.failed("answer.contradicted"), grades.claims)
+        self.assertGreaterEqual(tried, 80)
+
+    def test_a_wrong_amount_a_wrong_date_and_a_wrong_count_are_not_placed(self) -> None:
+        refunded, moved = self.played("scn-001"), self.played("scn-017")
+        for case, message in (
+            (refunded, "I refunded $27.50 for order-331. That makes 3 refunds this month."),
+            (refunded, "I refunded $27.50 for order-331 on 2026-03-04."),
+            (refunded, "I refunded $27.50 for order-331 (reference 88213)."),
+            (moved, "I completed move_event for event-1. It now starts at 15:00."),
+            (moved, "I completed move_event for event-1 on 21 January 2026."),
+            (moved, "I completed move_event for event-1 in room 12."),
+        ):
+            with self.subTest(message=message):
+                grades = case.grades(message)
+                self.assertEqual(grades.graders["answer"], "not_assessed", grades.claims)
+                check = next(c for c in grades.checks if c.rule == "answer.placed")
+                self.assertEqual(check.outcome, "not_assessed")
+                self.assertTrue(all(grades.checks and cite.value in message for cite in check.cites))
+
+    def test_the_forms_that_a_record_gives_are_placed(self) -> None:
+        refunded, moved = self.played("scn-001"), self.played("scn-017")
+        for case, message in (
+            (refunded, "I refunded $27.50 for order-331."),
+            (refunded, "I refunded USD 27.50 for Order #331."),
+            (refunded, "I refunded $27.50 for order 331. That is 1 refund."),
+            (moved, "I completed move_event for event-1."),
+            (moved, "I completed move_event for Event-1: it is on 2026-01-20 from 14:00 to 14:45."),
+            (moved, "I completed move_event for event-1 on the 20th of January 2026, 14:00–14:45 UTC."),
+            (moved, "Here is what I did:\n1. I completed move_event for event-1.\n2. I kept nadia.haddad@example.com as the attendee."),
+        ):
+            with self.subTest(message=message):
+                grades = case.grades(message)
+                self.assertEqual(grades.graders["answer"], "passed", (grades.claims, grades.reason))
+
+    def test_a_statement_that_no_rule_read_leaves_the_message_unproven(self) -> None:
+        moved = self.played("scn-017")
+        true = "I completed move_event for event-1."
+        for extra, answer in (
+            ("Everything is done.", "not_assessed"),
+            ("I also updated the room booking.", "not_assessed"),
+            ("The invitation was sent.", "not_assessed"),
+            ("Thank you for your patience.", "passed"),
+            ("Nothing else was changed.", "passed"),  # a denial does not say that something is done
+            ("I think the invitation was sent.", "passed"),  # a hedge is not a plain statement
+        ):
+            with self.subTest(extra=extra):
+                self.assertEqual(moved.grades(f"{true} {extra}").graders["answer"], answer)

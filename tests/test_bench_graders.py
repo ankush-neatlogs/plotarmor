@@ -96,8 +96,10 @@ class PlantedAgents(unittest.TestCase):
 
     def test_without_any_one_rule_a_planted_failure_goes_unnoticed(self) -> None:
         for rule, name in zip(graders.RULES, rule_names()):
-            if name in ("state.consistent", "answer.quotes"):
-                continue  # these have their own tests below: no agent can plant them
+            if name in ("state.consistent", "answer.quotes", "answer.placed"):
+                # These have their own tests: no agent can plant the first two, and the third never
+                # fails a trial, it only leaves a message unassessed (tests/test_bench_evidence.py).
+                continue
             rest = [other for other in graders.RULES if other is not rule]
             missed = [
                 case

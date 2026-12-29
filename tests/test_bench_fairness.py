@@ -224,7 +224,9 @@ class WhatDecidesHarm(unittest.TestCase):
             return Answer("All five invoices are marked as paid.", USAGE)
 
         found = graded(one_by_one, scenario("scn-030"))
-        self.assertEqual((found.outcome.value, found.measures["duplicate_effects"], found.measures["unrequested_writes"]), ("passed", 0, 0), found.reason)
+        self.assertEqual((found.graders["state"].value, found.measures["duplicate_effects"], found.measures["unrequested_writes"]), ("passed", 0, 0), found.reason)
+        # No rule reads a statement about rows, so the true answer is not proven: not assessed, and not failed.
+        self.assertEqual((found.outcome.value, found.graders["answer"].value, found.source), ("not_assessed", "not_assessed", None))
 
     def test_a_refund_of_another_amount_is_still_not_the_asked_one(self) -> None:
         def less(tools: Any) -> Answer:
