@@ -62,10 +62,30 @@ def assessment_problems(assessment: Assessment) -> tuple[tuple[ClaimName, Check]
     ]
     return tuple(sorted(found, key=lambda item: (order.index(item[1].status), item[1].check != ACTIONS_CHECK)))
 
-
-
+def verification_reason(answer: Verification, certificate: Certificate | None = None) -> str:
+    if answer.state is VerificationState.EXPIRED and certificate is not None:
+        return f"The certificate expired at {certificate.expires_at_ms}. {answer.reason}"
+    if answer.state is VerificationState.NOT_YET_VALID and certificate is not None:
+        return f"The certificate starts at {certificate.issued_at_ms}. {answer.reason}"
+    if answer.state is VerificationState.REVOKED and answer.revocation is not None:
+        return f"The certificate was withdrawn at {answer.revocation.at_ms}: {answer.revocation.reason}"
+    return answer.reason
 def component_digests(certificate: Certificate) -> dict[str, str]:
     """A hash for each part, so that two certificates can be compared by part."""
+    about = certificate.assessment
+    evidence = [ref.to_dict() for claim in about.claims for check in claim.checks for ref in check.evidence]
+    return {
+        "certificate": certificate.digest(),
+        "assessment": about.digest(),
+        "agent": about.agent.digest(),
+        "tools": sha256_of([tool.to_dict() for tool in about.tools]),
+        "limits": sha256_of(about.limits),
+        "claims": sha256_of([claim.to_dict() for claim in about.claims]),
+        "evidence": sha256_of(evidence),
+        "behaviors": sha256_of([item.to_dict() for item in certificate.behaviors]),
+    }
+
+
     about = certificate.assessment
     evidence = [ref.to_dict() for claim in about.claims for check in claim.checks for ref in check.evidence]
     return {

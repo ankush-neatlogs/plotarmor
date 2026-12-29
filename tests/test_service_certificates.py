@@ -13,6 +13,7 @@ from unittest import mock
 from plotarmor import certificate
 from plotarmor.cli import assess as cli_assess
 from plotarmor.cli.records import KINDS, DirectoryEvents, DirectoryRecords
+from plotarmor.contract import Verdict
 from plotarmor.schema import UnverifiedCertificate
 from tests.certificate_support import Project, key
 from tests.service_support import ServiceCase
@@ -38,6 +39,29 @@ class AssessmentCertificateTest(ServiceCase):
         with psycopg.connect(self.admin_url) as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM plotarmor.certificate_keys").fetchone(), (0,))
 
+    def test_withdrawn_signing_key_cannot_be_restored(self) -> None:
+        project = Project()
+        assessment = project.assess()
+        issued = certificate.issue(assessment, assessment.created_at_ms + 1_000)
+        assert issued is not None
+        signed = project.sign(issued, key())
+        admin = self.key("org-demo", "project-demo", scopes=("assess", "admin"))
+        original = certificate.KeyList((key().public,)).to_dict()
+        self.assertEqual(self.call("POST", "/v1/certificates", admin, {"certificate": signed.to_dict(), "keys": original})[0], 200)
+        withdrawn = certificate.KeyList((key().public.__class__(key().public.key_id, key().public.public_key, 1, "leaked"),)).to_dict()
+        self.assertEqual(self.call("POST", "/v1/certificates", admin, {"certificate": signed.to_dict(), "keys": withdrawn, "reason": "leaked"})[0], 200)
+        status, answer = self.call("POST", "/v1/certificates", admin, {"certificate": signed.to_dict(), "keys": original, "reason": "restore"})
+        self.assertEqual((status, answer["error"]["code"]), (409, "conflict"))
+        self.assertIn("Make a new key", answer["error"]["message"])
+        import psycopg
+
+        with psycopg.connect(self.admin_url) as connection:
+            self.assertEqual(connection.execute("SELECT withdrawn_at_ms FROM plotarmor.certificate_keys").fetchone()[0], 1)
+            self.assertEqual(
+                connection.execute("SELECT count(*) FROM plotarmor.audit_events WHERE action = 'certificate_key.reactivation_refused'").fetchone(),
+                (1,),
+            )
+
     def test_revocation_reason_and_self_revocation_errors_are_clear(self) -> None:
         admin = self.key("org-1", "project-1", scopes=("admin", "read"))
         key_id = self.call("GET", "/v1/key", admin)[1]["key_id"]
@@ -45,6 +69,8 @@ class AssessmentCertificateTest(ServiceCase):
         self.assertEqual((status, answer["error"]["code"]), (409, "self_revocation"))
         status, answer = self.call("POST", "/v1/key:revoke", admin, {"key_id": "key-other", "reason": ""})
         self.assertEqual((status, answer["error"]["code"]), (400, "invalid"))
+        status, answer = self.call("POST", "/v1/key:revoke", admin, {"key_id": "key-other", "reason": "missing"})
+        self.assertEqual((status, answer["error"]["code"]), (404, "not_found"))
 
     def test_concurrent_certificate_revocations_have_one_success_and_one_audit(self) -> None:
         project = Project()
@@ -92,6 +118,33 @@ class AssessmentCertificateTest(ServiceCase):
                 (1,),
             )
 
+    def test_baseline_and_unknown_certificate_kind_never_release(self) -> None:
+        project = Project()
+        baseline = project.certificate(Verdict.WARN)
+        signed = project.sign(baseline, key())
+        admin = self.key("org-demo", "project-demo", scopes=("ingest", "assess", "read", "admin"))
+        records = [baseline.assessment.to_dict(), *(record.to_dict() for record in project.records.rows.values())]
+        self._upload_project(project, admin, records)
+        self.assertEqual(
+            self.call(
+                "POST",
+                "/v1/certificates",
+                admin,
+                {"certificate": signed.to_dict(), "keys": certificate.KeyList((key().public,)).to_dict()},
+            )[0],
+            200,
+        )
+        report = self.call("GET", f"/v1/assessments/{baseline.assessment.assessment_id}/report", admin)[1]
+        self.assertNotEqual(report["verdict"], "PASS")
+        self.assertNotIn("may be released", report["title"])
+        self.assertEqual(report["certificate"]["kind"], "baseline")
+        unknown = signed.to_dict()
+        payload = json.loads(unknown["payload"])
+        payload["kind"] = "future"
+        unknown["payload"] = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+        status, answer = self.call("POST", "/v1/certificates", admin, {"certificate": unknown})
+        self.assertEqual((status, answer["error"]["code"]), (400, "invalid"))
+
     def _upload_project(self, project: Project, key_value: str, records: list[dict[str, Any]]) -> None:
         for run_id in ("run-1", "run-2"):
             events = []
@@ -112,6 +165,7 @@ class AssessmentCertificateTest(ServiceCase):
             )[0],
             200,
         )
+
 
     def test_missing_part_is_not_pass_and_reports_actions_and_problems(self) -> None:
         project = Project()
@@ -202,6 +256,15 @@ class AssessmentCertificateTest(ServiceCase):
             ),
             (200, stored_certificate),
         )
+        with mock.patch(
+            "plotarmor.service.certificates.now_ms",
+            return_value=signed.read_unverified().expires_at_ms + 1,
+        ):
+            expired = self.call("GET", f"/v1/assessments/{assessment.assessment_id}/report", assess_key)[1]
+        self.assertEqual(expired["verdict"], "BLOCK")
+        self.assertIn("expired", expired["title"])
+        self.assertIn(str(signed.read_unverified().expires_at_ms), expired["reason"])
+
         import psycopg
 
         with psycopg.connect(self.admin_url) as connection:

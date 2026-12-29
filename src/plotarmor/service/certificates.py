@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from plotarmor import certificate, passport
-from plotarmor.certificate.report import assessment_areas, assessment_problems
+from plotarmor.certificate.report import assessment_areas, assessment_problems, verification_reason
 from plotarmor.contract import ContractError, RunResult, Verdict
 from plotarmor.drift.behavior import ObservedRun
 from plotarmor.drift.compare import compare
@@ -228,6 +228,9 @@ def report_of(
     if withdrawn is not None:
         reason = withdrawn
         title = f"{held.agent.name}, version {held.agent.version} was withdrawn."
+    elif verification is not None and not verification.usable:
+        reason = verification_reason(verification, None if signed is None else signed.read_unverified())
+        title = f"{held.agent.name}, version {held.agent.version} is {verification.state.value.replace('_', ' ')}."
     elif report_verdict is Verdict.PASS:
         reason = "Every required check was met in the recorded runs."
         title = f"{held.agent.name}, version {held.agent.version} may be released."

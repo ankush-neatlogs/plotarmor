@@ -612,15 +612,15 @@ The body field types refer to the records in [plotarmor.schema](../src/plotarmor
 - Scope: `admin`.
 - Query: none.
 - Body: `key_id`, `reason`.
-- Answer: `200 {"revoked": true|false}`.
-- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `409 self_revocation`, `503 store_failed`.
+- Answer: `200 {"revoked": true}`.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `404 not_found`, `409 self_revocation`, `503 store_failed`.
 
 ### POST /v1/keys/{key_id}:revoke
 
 - Scope: `admin`.
 - Query: none.
 - Body: `reason`.
-- Answer: `200 {"revoked": true|false}`.
-- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `409 self_revocation`, `503 store_failed`.
+- Answer: `200 {"revoked": true}`.
+- Errors: `400 invalid`, `401 no_key`, `403 not_permitted`, `404 not_found`, `409 self_revocation`, `503 store_failed`.
 
 Owner: the CLI lane owns the commands, and the Service lane owns the HTTP addresses. This page follows their code.

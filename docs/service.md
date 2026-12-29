@@ -155,13 +155,16 @@ docker compose start api
 
 Writes that were made after the backup are unknown to it. Check them by hand in the target system before the agents go on. Keep the clock of the database server slewed, not stepped: a clock that jumps forward can take a running write for lost.
 
-An upgrade runs the new migrations at `docker compose up`. `python -m plotarmor.service migrate --to N` goes back to version N, and drops what the later migrations made, with the data in it.
+An upgrade runs the new migrations at `docker compose up`. **Warning: make a backup first before `python -m plotarmor.service migrate --to N`; the way back deletes data from later migrations.** `python -m plotarmor.service migrate --to N` goes back to version N, and drops what the later migrations made, with the data in it.
 
 ## What it does not do yet
 
 - **No worker.** A passport becomes final when someone asks for the run, or lists the runs, and the run is over. Nothing is deleted after its retention time ([storage.md](storage.md) has the times).
 - **Stored assessments and certificates.** `assess` keys may POST an assessment with its stored ToolCert, ChaosBench, Stability, Receipts and economics records. `read` keys may list and read each part. Certificates can be stored, read and verified against project keys and revocations. Production runs stay stored events; the drift address compares them with a stored certificate. These addresses read stored evidence. They never run a customer agent or tool.
 - **Revocation.** `python -m plotarmor.service revoke-key ...` and `revoke-certificate ...` take a key or certificate back with a reason. The same changes are available at `/v1/key:revoke`, `/v1/keys/{id}:revoke` and `/v1/certificates/{id}:revoke` for `admin` keys.
+
+A certificate withdrawal applies to every verification that starts after the withdrawal is stored. A verification already in progress may still return its earlier answer.
+
 - **A run is judged without the owner's prices and claim types.** Cost and the statements of the final message are `not_assessed`, so the verdict of a run is not a PASS.
 - **Keys are made on the command line only.** There is no API address to make a key. Use `revoke-key` to revoke one. The service records key creation and revocation in its append-only audit table.
 - **No command settles a write in doubt here.** `plotarmor settle` works on a local file. With a key that has the scope `settle`, it takes a few lines of Python. The action key and the slot are in the `shield_decision` event of the run:

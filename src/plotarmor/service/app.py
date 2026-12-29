@@ -499,7 +499,7 @@ def create_app(
             raise ContractError("reason", "is required")
         if key_id == who.key_id:
             raise Refused(409, "self_revocation", "Use another admin key to revoke this key.")
-        return {"revoked": revoke_key(
+        revoked = revoke_key(
             database,
             who.org_id,
             who.project_id,
@@ -507,7 +507,10 @@ def create_app(
             actor_key_id=who.key_id,
             actor_label=who.label,
             reason=reason,
-        )}
+        )
+        if not revoked:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return {"revoked": True}
 
     @app.post("/v1/keys/{key_id}:revoke")
     def revoke_api_key_at(key_id: str, body: Json, who: Admin) -> dict[str, Any]:
@@ -516,7 +519,7 @@ def create_app(
             raise ContractError("reason", "is required")
         if key_id == who.key_id:
             raise Refused(409, "self_revocation", "Use another admin key to revoke this key.")
-        return {"revoked": revoke_key(
+        revoked = revoke_key(
             database,
             who.org_id,
             who.project_id,
@@ -524,7 +527,10 @@ def create_app(
             actor_key_id=who.key_id,
             actor_label=who.label,
             reason=reason,
-        )}
+        )
+        if not revoked:
+            raise Refused(404, "not_found", NOT_FOUND)
+        return {"revoked": True}
 
 
     @app.get("/v1/actions:now")

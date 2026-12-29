@@ -21,8 +21,8 @@ from typing import Any, Protocol
 from plotarmor import certificate, chaosbench, passport, receipts, stability
 from plotarmor.agents import Trial, run_trial
 from plotarmor.agents.trial import ORGANIZATION, PROJECT
-from plotarmor.certificate.report import assessment_areas, assessment_problems
 from plotarmor.bench.sandbox_tools import sandbox_tests
+from plotarmor.certificate.report import assessment_areas, assessment_problems, verification_reason
 from plotarmor.cli.demo import ReferenceAgent, command, refund_scenario
 from plotarmor.cli.records import (
     DirectoryEvents,
@@ -386,7 +386,10 @@ def _withdrawn(done: Done) -> Revocation | None:
 
 
 def report_verdict(done: Done) -> Verdict:
-    return Verdict.BLOCK if _withdrawn(done) is not None else done.assessment.verdict
+    if done.certificate is not None and done.verification is not None:
+        if done.verification.state not in (VerificationState.VALID, VerificationState.NOT_CERTIFIED, VerificationState.NOT_CHECKED):
+            return Verdict.BLOCK
+    return done.assessment.verdict
 
 
 def title(done: Done) -> str:
@@ -394,6 +397,10 @@ def title(done: Done) -> str:
     who = f"{agent.name}, version {agent.version}"
     if _withdrawn(done) is not None:
         return f"{who} was withdrawn."
+    if done.certificate is None and done.assessment.verdict is Verdict.PASS:
+        return f"{who} is not certified."
+    if done.verification is not None and done.verification.state not in (VerificationState.VALID, VerificationState.NOT_CERTIFIED):
+        return f"{who} is {done.verification.state.value.replace('_', ' ')}."
     who += " with PlotArmor's guard," if done.guarded else ","
     ending = {
         Verdict.PASS: "may be released.",
@@ -404,8 +411,10 @@ def title(done: Done) -> str:
 
 
 def reason(done: Done) -> str:
-    if (revocation := _withdrawn(done)) is not None:
-        return f"The certificate was withdrawn at {revocation.at_ms}: {revocation.reason}"
+    if done.verification is not None and done.certificate is not None and done.verification.state is not VerificationState.VALID:
+        return verification_reason(done.verification, done.certificate)
+    if done.certificate is None and done.assessment.verdict is Verdict.PASS:
+        return "No certificate was signed for this assessment."
     if done.assessment.verdict is Verdict.PASS:
         return "Every required check was met in the recorded runs."
     if done.assessment.verdict is Verdict.WARN:

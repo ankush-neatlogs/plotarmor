@@ -481,14 +481,24 @@ class PlainInstallTest(ServedCase):
         lines = [shown.stdout.readline().strip() for _ in range(3)]
         shown.terminate()
         shown.communicate(timeout=60)
-        self.assertEqual(lines[0], f"PASS: {assess.title(done)}")
         self.assertEqual(lines[1], f"The certificate cannot be relied on yet. {NOT_INSTALLED}")
         self.assertRegex(lines[2], f"^Open http://127.0.0.1:[0-9]+/results/{done.assessment.assessment_id} ")
         with without_signatures():
             again = assess.load(done.directory, done.assessment.assessment_id)
             assert again is not None
+            self.assertEqual(lines[0], f"PASS: {assess.title(again)}")
             self.assertIn(NOT_INSTALLED, assess.text(again))
             self.assertFalse(again.signed)
+
+    def test_expired_certificate_is_named_and_cannot_release(self) -> None:
+        done = self.assess(guard=True, key=certificate.LocalKey.create(self.folder / "expired.pem"))
+        assert done.certificate is not None
+        with mock.patch.object(assess, "_now", return_value=done.certificate.expires_at_ms + 1):
+            again = assess.load(done.directory, done.assessment.assessment_id)
+        assert again is not None
+        self.assertIn("expired", assess.title(again))
+        self.assertNotIn("may be released", assess.title(again))
+        self.assertIn(str(done.certificate.expires_at_ms), assess.reason(again))
 
     def test_a_certificate_that_was_taken_back_is_not_only_unchecked(self) -> None:
         done = self.signed()
