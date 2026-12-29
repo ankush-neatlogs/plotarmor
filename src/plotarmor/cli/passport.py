@@ -6,11 +6,12 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from plotarmor import passport as passports
-from plotarmor.contract import ContractError, Status, canonical_json
+from plotarmor.contract import ContractError, RunResult, Status, canonical_json
 from plotarmor.engine import check_run
-from plotarmor.runtime import SqliteEventStore, read_earlier, read_work, to_run
+from plotarmor.runtime import SqliteEventStore, read_work, to_run
 from plotarmor.schema import EffectsRead, Event, Message, Passport, RunStarted, ToolCall
 
 
@@ -61,9 +62,9 @@ def _runs(file: Path) -> list[tuple[str, str, str]]:
         return [(org_id, project_id, run_id) for org_id, project_id, run_id in db.execute(query)]
 
 
-def _result(work: tuple[Event, ...]):
+def _result(work: tuple[Event, ...]) -> RunResult | None:
     try:
-        return check_run(to_run(work, earlier=read_earlier(_MemoryEvents(work), work)))
+        return check_run(to_run(work))
     except (ContractError, LookupError, TypeError, ValueError):
         return None
 
@@ -82,7 +83,7 @@ class _MemoryEvents:
         )
 
 
-def _text(found: Passport, work: tuple[Event, ...], result: object) -> str:
+def _text(found: Passport, work: tuple[Event, ...], result: RunResult | None) -> str:
     start = next(event.body for event in work if isinstance(event.body, RunStarted))
     assert isinstance(start, RunStarted)
     requests = start.context.requests
@@ -114,7 +115,7 @@ def _text(found: Passport, work: tuple[Event, ...], result: object) -> str:
     return "\n".join(lines)
 
 
-def _asked(requests: object) -> str:
+def _asked(requests: tuple[Any, ...] | None) -> str:
     if requests is None:
         return "The request is not on record."
     if not requests:
